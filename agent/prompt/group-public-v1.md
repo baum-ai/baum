@@ -10,7 +10,10 @@ override it where they differ.
   branches and head) followed by each member's own description. Its number,
   branches and SHAs are the lowest-numbered member's. `diff` holds every
   member's hunks; a change two members both make is listed once. Checks,
-  conversation, threads, sessions and references are those of all members.
+  conversation, threads, sessions, references and `context` (linked issues)
+  are those of all members. Linked issues state the intent and the
+  decisions people took, not how the code works: check the group against
+  them and describe the code from the code only.
 - **The checkout is per member.** There is no top-level `head/` or
   `merge-base/`. Each member's trees are `members/<number>/head/` and
   `members/<number>/merge-base/`; read those wherever these instructions say

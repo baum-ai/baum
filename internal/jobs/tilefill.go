@@ -232,7 +232,7 @@ func (l *Local) FillTile(ctx context.Context, r addedtiles.FillRequest) (json.Ra
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	assembler := &assemble.Assembler{GitHub: l.Client, Git: clone, Fetcher: clone, Sessions: assemble.LocalSessions{Dir: clone.Dir(), Warn: io.Discard, Repo: clone}, Warn: io.Discard}
+	assembler := &assemble.Assembler{GitHub: l.Client, Git: clone, Fetcher: clone, Sessions: assemble.LocalSessions{Dir: clone.Dir(), Warn: io.Discard, Repo: clone}, Context: l.Context, Warn: io.Discard}
 	options := generate.Options{
 		Assembler: headAssembler{Assembler: assembler, head: latest.Metadata.Head},
 		Request:   assemble.Request{Repository: repository, Number: r.Number, Limits: assemble.LimitsFrom(caps)},

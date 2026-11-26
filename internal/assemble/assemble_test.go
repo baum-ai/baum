@@ -885,3 +885,34 @@ func TestFactsAssemblyExportsNothing(t *testing.T) {
 		t.Error("a facts assembly accepted a checkout archive")
 	}
 }
+
+type contextSource struct {
+	items []bundle.ContextItem
+	err   error
+	pr    bundle.PullRequest
+}
+
+func (c *contextSource) Context(_ context.Context, pr bundle.PullRequest) ([]bundle.ContextItem, error) {
+	c.pr = pr
+	return c.items, c.err
+}
+
+func TestContextIsRedactedAndAFailureIsNoted(t *testing.T) {
+	repo := assembletest.NewRepo(t, assembletest.Options{})
+	secret := "ghp_" + "Zq8wX2mN4vB7kL1pR9tY3uE6iO0aS5dF8gH2"
+	source := &contextSource{items: []bundle.ContextItem{{Source: "linear", Kind: "issue", Key: "TEAM-1", Title: "One", Body: "token " + secret}}, err: errors.New("linked Jira issues unavailable")}
+	r, err := assembleWith(t, repo, repo.Evidence(), nil, func(_ *assemble.Request, a *assemble.Assembler) { a.Context = source })
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := r.result.Bundle
+	if source.pr.Number != assembletest.Number || len(b.Context) != 1 || !b.Sources["context"] {
+		t.Fatalf("context = %+v, sources %v", b.Context, b.Sources)
+	}
+	if strings.Contains(b.Context[0].Body, secret) {
+		t.Error("context body not redacted")
+	}
+	if !slices.Contains(b.Truncated, "linked Jira issues unavailable") || !strings.Contains(r.stderr.String(), "linked Jira issues unavailable") {
+		t.Errorf("failure not noted: %v", b.Truncated)
+	}
+}

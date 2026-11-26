@@ -15,8 +15,12 @@ daemon stores the selected workspace and rotating credential together under
 credential and issue cache. To revoke the grant at Linear, remove baum in
 Linear's application settings.
 
-Issue lookup recognizes explicit Linear issue URLs for the connected workspace
-in a PR description. Only issue identifiers are sent to Linear. Successful
-lookups are cached in daemon memory for five minutes and cleared on account
-changes. Run `just oss-go test -race ./internal/integrations/...` to exercise
+Issue lookup on the PR page recognizes explicit Linear issue URLs for the
+connected workspace in a PR description. Review generation also reads issue
+identifiers (`TEAM-123`) in the PR title, description and commit subjects, and
+in the branch name in any case. It fetches up to twelve issues in one request,
+with their descriptions and comments, for the review's context. Identifiers
+that belong to another tracker find nothing in Linear. Only issue
+identifiers are sent to Linear. Successful page lookups are cached in daemon
+memory for five minutes and cleared on account changes. Run `just oss-go test -race ./internal/integrations/...` to exercise
 callback handling, refresh and lookup with a simulated Linear API.

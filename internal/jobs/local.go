@@ -41,7 +41,10 @@ import (
 type Local struct {
 	Registry *repos.Registry
 	// Groups holds review groups; nil refuses group jobs.
-	Groups   *reviewgroups.Store
+	Groups *reviewgroups.Store
+	// Context reads connected services, such as Linear, for what a reviewed
+	// pull request links to; nil reads none.
+	Context  assemble.Context
 	Config   config.Config
 	Client   *github.Client
 	Backends generate.Backends
@@ -433,7 +436,7 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 			backend.transcript = func(entry agent.TranscriptEntry) { writer.Add(ctx, entry) }
 		}
 	}
-	assembler := &assemble.Assembler{GitHub: l.Client, Git: clone, Fetcher: clone, Sessions: assemble.LocalSessions{Dir: clone.Dir(), Warn: io.Discard, Repo: clone}, Images: assemble.NewHTTPImageFetcher(nil), Warn: io.Discard}
+	assembler := &assemble.Assembler{GitHub: l.Client, Git: clone, Fetcher: clone, Sessions: assemble.LocalSessions{Dir: clone.Dir(), Warn: io.Discard, Repo: clone}, Images: assemble.NewHTTPImageFetcher(nil), Context: l.Context, Warn: io.Discard}
 	// An assembly which observes a changed head must stop before calling a model.
 	var guarded generate.Assembler = headAssembler{Assembler: assembler, head: p.HeadSHA}
 	var published generate.Versions = identityVersions{versions, manager}

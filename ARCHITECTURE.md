@@ -96,6 +96,17 @@ implementation of each source:
 | sessions | coding-agent sessions linked to the pull request's commits | `sessions` and `linkage` over the home directory and Entire checkpoints |
 | attachments | images referenced in the description | GitHub: the user's token reads the rendered body, whose image URLs GitHub has signed, and the images download from those URLs without credentials |
 | previous version | the last stored document for this pull request | the local version store |
+| context | issues in connected services that the pull request links to, with their comments | each connected `integrations.ContextSource` (Linear), at the same time; desktop only |
+
+Context is optional. A service that is not connected adds nothing, and one
+that fails adds a `truncated` note without failing the assembly. Each item's
+text is capped to `MaxContextBodyBytes`, and an item whose text would take
+the total past `MaxContextBytes` keeps its title only. The byte fit empties item text,
+last first, before it cuts generated patches. Prompts treat items as the
+intent and the decisions people took, to check the change against, not as a
+description of the code; baum.review/2 tile calls get their titles only.
+A new service implements `ContextSource` and is
+added to the daemon's `integrations.Context`.
 
 A source that has nothing returns an empty result, and the bundle records in
 `sources` which inputs existed. Missing evidence is reported as missing,
@@ -2597,13 +2608,13 @@ and fails for any other backend. A host may supply another implementation; the
 hosted service does, with its private prompts. `StaticPrompts` is a fixed
 implementation for tests and simple hosts. The prompt is per backend because
 each backend submits its result differently. `GroupPrompts` is the local
-review group's prompt (`group-review-public-v7`): the same text with
+review group's prompt (`group-review-public-v8`): the same text with
 `group-public-v1.md` inserted before the Submitting heading, which says how a
 group's bundle, per-member checkout and `members.json` differ and what a
 combined review covers (see "Review groups").
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
-`prompt.V2Prompts` (`review-v2-public-v2`) embeds the shared text and one
+`prompt.V2Prompts` (`review-v2-public-v3`) embeds the shared text and one
 text per level (`review-map-v1.md`, `review-section-v2.md`,
 `review-context-v2.md`, `review-tile-v1.md` with a part per native type, and
 `review-overview-v2.md`). A library tile's fill opens with
@@ -2614,7 +2625,7 @@ A staged review takes its instructions through `StagedPrompts`, whose
 `StagedInstructions(ctx, backend)` returns a `StagedPrompt`: `Shared` and
 one text per stage (`Outline`, `Details`, `Context`), with a `Version` and a
 `Digest` covering all four. The module's `prompt.StagedPrompts`
-(`review-staged-public-v6`) embeds `review-shared-public-v1.md` (the stages
+(`review-staged-public-v7`) embeds `review-shared-public-v1.md` (the stages
 and what each writes, so none repeats another, plus the ground rules,
 inputs, checks, anchors, writing and calibration of `review-public-v6.md`)
 and `review-outline-public-v1.md`, `review-details-public-v1.md` and

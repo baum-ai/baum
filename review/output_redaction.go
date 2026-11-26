@@ -345,7 +345,8 @@ func (o *outputRedaction) resolvedReference(scope, key, value string) bool {
 			return slices.ContainsFunc(s.CommandEvents, func(e bundlepkg.CommandEvent) bool { return e.ID == value })
 		})
 	case "issue.key":
-		return slices.ContainsFunc(b.References, func(r bundlepkg.Reference) bool { return r.Value == value })
+		return slices.ContainsFunc(b.References, func(r bundlepkg.Reference) bool { return r.Value == value }) ||
+			slices.ContainsFunc(b.Context, func(c bundlepkg.ContextItem) bool { return c.Key == value })
 	}
 	return false
 }

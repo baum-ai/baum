@@ -67,6 +67,12 @@ type Sessions interface {
 	Evidence(ctx context.Context, commits []gitlocal.Commit, maxPrompts, maxCommandEvents int) ([]bundle.Session, error)
 }
 
+// Context reads what connected services hold about the work a pull request
+// links to; integrations.Context implements it.
+type Context interface {
+	Context(ctx context.Context, pr bundle.PullRequest) ([]bundle.ContextItem, error)
+}
+
 // Assembler holds the sources of one assembly. A nil Sessions finds no
 // sessions and a nil Images downloads no description image.
 type Assembler struct {
@@ -74,6 +80,8 @@ type Assembler struct {
 	Git      Git
 	Sessions Sessions
 	Images   ImageFetcher
+	// Context fills the bundle's context; nil reads no connected service.
+	Context Context
 	// Fetcher fetches a pull request commit the clone lacks from the remote
 	// whose URL names the pull request's repository. Nil fetches nothing, and
 	// a missing commit is a MissingCommitError with the fetch to run.
@@ -267,6 +275,19 @@ func (a *Assembler) Assemble(ctx context.Context, req Request) (Result, error) {
 
 	b.References = bundle.CollectReferences(b)
 	b.Sources["references"] = len(b.References) > 0
+	// A connected service that fails leaves out its items, noted, rather
+	// than failing the assembly.
+	if a.Context != nil && !req.Facts {
+		var err error
+		if b.Context, err = a.Context.Context(ctx, b.PullRequest); err != nil {
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			a.warn("%v", err)
+			b.Truncated = append(b.Truncated, err.Error())
+		}
+		b.Sources["context"] = len(b.Context) > 0
+	}
 	b.Attachments = bundle.DescriptionAttachments(b.PullRequest.Body, images)
 	b.Sources["attachments"] = len(b.Attachments) > 0
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/baum-ai/baum/agent"
+	"github.com/baum-ai/baum/agent/prompt"
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/assemble/assembletest"
@@ -167,7 +168,7 @@ func TestGroupRunReviewsEveryMemberAsOneDocument(t *testing.T) {
 	if err := json.Unmarshal(result.Document, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Review.PullRequest != 7 || doc.Review.Head != f.repo.Head || doc.Review.Generator.PromptVersion != "group-review-public-v7" {
+	if doc.Review.PullRequest != 7 || doc.Review.Head != f.repo.Head || doc.Review.Generator.PromptVersion != prompt.GroupVersion {
 		t.Errorf("review block %+v", doc.Review)
 	}
 	want := []reviewgroups.ReviewedMember{{Number: 7, HeadSHA: f.repo.Head, ReviewVersion: 3}, {Number: 8, HeadSHA: f.repo.ShiftHead, ReviewVersion: 1}}

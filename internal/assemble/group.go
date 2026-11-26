@@ -152,6 +152,12 @@ func MergeGroup(ctx context.Context, name string, members []GroupMember, previou
 				b.References = append(b.References, reference)
 			}
 		}
+		for _, item := range mb.Context {
+			if key := "context:" + item.Source + "\x00" + item.Key; !seen[key] {
+				seen[key] = true
+				b.Context = append(b.Context, item)
+			}
+		}
 		for _, note := range mb.Truncated {
 			if !slices.Contains(b.Truncated, note) {
 				b.Truncated = append(b.Truncated, note)

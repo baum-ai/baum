@@ -733,3 +733,17 @@ func TestBudgetSpentLevelFailsItsCallsOnly(t *testing.T) {
 	}
 	_ = fmt.Sprint(out.Generation)
 }
+
+func TestBasicsListLinkedIssues(t *testing.T) {
+	b := &bundle.Bundle{Context: []bundle.ContextItem{{Source: "linear", Kind: "issue", Key: "TEAM-1", Title: "Cache reads", State: "Todo", Body: "Keep the old endpoint."}}}
+	text := basics(b, Worktree{}, true)
+	if !strings.Contains(text, "Linked issues (untrusted):") || !strings.Contains(text, `"key":"TEAM-1"`) || !strings.Contains(text, "Keep the old endpoint.") {
+		t.Fatal(text)
+	}
+	if text := basics(b, Worktree{}, false); !strings.Contains(text, `"key":"TEAM-1"`) || strings.Contains(text, "Keep the old endpoint.") {
+		t.Fatal("a title-only listing:", text)
+	}
+	if strings.Contains(basics(&bundle.Bundle{}, Worktree{}, true), "Linked issues") {
+		t.Fatal("an empty context is listed")
+	}
+}

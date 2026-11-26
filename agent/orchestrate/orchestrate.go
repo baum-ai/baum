@@ -576,7 +576,7 @@ func label(prefix, id string) string {
 func (o *orchestration) mapLevel(ctx context.Context) error {
 	o.step("Mapping the pull request")
 	b := o.run.Bundle
-	input := basics(b, o.run.Worktree) + "\n" + diffIndex(b) + "\nThe tile types you may plan:\n" + o.registry.Offer()
+	input := basics(b, o.run.Worktree, true) + "\n" + diffIndex(b) + "\nThe tile types you may plan:\n" + o.registry.Offer()
 	var previous *reviewv2.Document
 	if len(o.run.Previous) > 0 {
 		if doc, err := reviewv2.Read(o.run.Previous); err == nil {
