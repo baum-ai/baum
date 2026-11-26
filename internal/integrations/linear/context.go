@@ -90,6 +90,10 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		return nil, nil
 	}
 	token, err := p.token(ctx)
+	if err == errReconnect {
+		p.reconnect = true
+		p.cache = nil
+	}
 	p.mu.Unlock()
 	var data struct {
 		Issues struct {
@@ -106,7 +110,7 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	}
 	// A refused token marks only the connection it came from: the person
 	// may have connected again meanwhile.
-	if err == errReconnect {
+	if err == errReconnect && token != "" {
 		p.mu.Lock()
 		if current := cmp.Or(p.rotated, p.credential); current != nil && current.Access == token {
 			p.reconnect = true

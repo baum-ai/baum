@@ -62,4 +62,15 @@ func TestContextReadsNamedIssues(t *testing.T) {
 	if _, err := p.Context(t.Context(), pr); err == nil || !p.reconnect {
 		t.Fatal("expired authorization", err)
 	}
+	p.reconnect = false
+	p.credential.Expires = time.Now()
+	p.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/oauth/token" {
+			t.Error("queried with a refused refresh token")
+		}
+		return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
+	})
+	if _, err := p.Context(t.Context(), pr); err == nil || !p.reconnect {
+		t.Fatal("refused refresh", err)
+	}
 }
