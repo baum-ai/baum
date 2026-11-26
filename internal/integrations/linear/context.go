@@ -29,7 +29,7 @@ const (
 )
 
 // notIssues are prefixes of identifiers that are standards and versions.
-var notIssues = map[string]bool{"UTF": true, "SHA": true, "ISO": true, "CVE": true, "RFC": true, "GPT": true, "HTTP": true, "TLS": true, "IPV": true}
+var notIssues = map[string]bool{"UTF": true, "SHA": true, "ISO": true, "CVE": true, "RFC": true, "GPT": true, "HTTP": true, "TLS": true}
 
 type comment struct {
 	Body      string
@@ -83,8 +83,12 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	if len(filters) == 0 {
 		return nil, nil
 	}
+	// The person may have disconnected or switched workspaces meanwhile.
 	p.mu.Lock()
-	held := p.credential
+	if p.reconnect || p.load(ctx) != nil || p.credential.Workspace != workspace {
+		p.mu.Unlock()
+		return nil, nil
+	}
 	token, err := p.token(ctx)
 	p.mu.Unlock()
 	var data struct {
@@ -100,11 +104,11 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		err = p.query(ctx, token, `query($filter:IssueFilter!,$first:Int!){issues(filter:$filter,first:$first,includeArchived:true){nodes{identifier title url description state{name} comments(first:20,orderBy:createdAt){nodes{body createdAt user{name}}}}}}`,
 			map[string]any{"filter": map[string]any{"or": filters}, "first": maxCandidates}, &data)
 	}
-	// A refused token marks only the credential it came from: the person
+	// A refused token marks only the connection it came from: the person
 	// may have connected again meanwhile.
 	if err == errReconnect {
 		p.mu.Lock()
-		if p.credential == held || p.rotated == held {
+		if current := cmp.Or(p.rotated, p.credential); current != nil && current.Access == token {
 			p.reconnect = true
 			p.cache = nil
 		}
