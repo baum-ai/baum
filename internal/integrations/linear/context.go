@@ -21,7 +21,15 @@ var (
 	branchKeys = regexp.MustCompile(`(?i)\b[a-z][a-z0-9]{1,9}-[0-9]+\b`)
 )
 
-const maxContextIssues = 12
+// Up to maxCandidates identifiers are looked up, as identifiers that are
+// no issue find nothing; the first maxContextIssues found are kept.
+const (
+	maxContextIssues = 12
+	maxCandidates    = 30
+)
+
+// notIssues are prefixes of identifiers that are standards and versions.
+var notIssues = map[string]bool{"UTF": true, "SHA": true, "ISO": true, "CVE": true, "RFC": true, "GPT": true, "HTTP": true, "TLS": true, "IPV": true}
 
 type comment struct {
 	Body      string
@@ -47,7 +55,6 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		return nil, nil
 	}
 	workspace := p.credential.Workspace
-	token, err := p.token(ctx)
 	p.mu.Unlock()
 	// Links and the branch first: they name this workspace's issues, where an
 	// identifier in text may be another tracker's or no issue at all.
@@ -67,7 +74,7 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	for _, key := range wanted {
 		team, number, _ := strings.Cut(key, "-")
 		n, err := strconv.Atoi(number)
-		if err != nil || seen[key] || len(seen) >= maxContextIssues {
+		if err != nil || seen[key] || notIssues[team] || len(seen) >= maxCandidates {
 			continue
 		}
 		seen[key] = true
@@ -76,6 +83,10 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	if len(filters) == 0 {
 		return nil, nil
 	}
+	p.mu.Lock()
+	held := p.credential
+	token, err := p.token(ctx)
+	p.mu.Unlock()
 	var data struct {
 		Issues struct {
 			Nodes []struct {
@@ -86,13 +97,17 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		}
 	}
 	if err == nil {
-		err = p.query(ctx, token, `query($filter:IssueFilter!,$first:Int!){issues(filter:$filter,first:$first,includeArchived:true){nodes{identifier title url description state{name} comments(last:20,orderBy:createdAt){nodes{body createdAt user{name}}}}}}`,
-			map[string]any{"filter": map[string]any{"or": filters}, "first": maxContextIssues}, &data)
+		err = p.query(ctx, token, `query($filter:IssueFilter!,$first:Int!){issues(filter:$filter,first:$first,includeArchived:true){nodes{identifier title url description state{name} comments(first:20,orderBy:createdAt){nodes{body createdAt user{name}}}}}}`,
+			map[string]any{"filter": map[string]any{"or": filters}, "first": maxCandidates}, &data)
 	}
+	// A refused token marks only the credential it came from: the person
+	// may have connected again meanwhile.
 	if err == errReconnect {
 		p.mu.Lock()
-		p.reconnect = true
-		p.cache = nil
+		if p.credential == held || p.rotated == held {
+			p.reconnect = true
+			p.cache = nil
+		}
 		p.mu.Unlock()
 	}
 	if err != nil {
@@ -114,7 +129,6 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	}
 	// The order the pull request names them in, so the first named keeps
 	// its text when the caps cut.
-	// A moved issue answers with its new identifier and goes last.
 	order := map[string]int{}
 	for i, key := range wanted {
 		if _, ok := order[key]; !ok {
@@ -128,5 +142,5 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		return len(wanted)
 	}
 	slices.SortStableFunc(items, func(a, b bundle.ContextItem) int { return rank(a.Key) - rank(b.Key) })
-	return items, nil
+	return items[:min(len(items), maxContextIssues)], nil
 }

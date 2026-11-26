@@ -61,8 +61,8 @@ evidence and decisions do not exist yet.
   `cherry_pick`, `upstream_sync`, `mechanical`, `docs`, `ci`, `translation`,
   `release`, `export`. Pick the one that describes the bulk of the reviewable
   change.
-- `implements`: issues the pull request implements, only from `references`
-  of kind `issue_key` (`{"type":"issue","system":…,"key":…}`, the key copied
+- `implements`: issues the pull request implements, only from `context`
+  keys or `references` of kind `issue_key` (`{"type":"issue","system":…,"key":…}`, the key copied
   exactly; `system` is the tracker the reference makes evident, otherwise
   `"unknown"`). Empty when there are none.
 - `release_note`: one user-facing sentence if users would notice the change,

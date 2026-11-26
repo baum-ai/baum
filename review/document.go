@@ -899,6 +899,9 @@ func resolveDocumentAnchor(a documentAnchor, b *bundlepkg.Bundle, directory stri
 			}
 		}
 	case "issue", "spec", "pr":
+		if a.Type == "issue" && slices.ContainsFunc(b.Context, func(c bundlepkg.ContextItem) bool { return valueOrEmpty(a.Key) == c.Key }) {
+			return true
+		}
 		for _, reference := range b.References {
 			if valueOrEmpty(a.Key) == reference.Value || valueOrEmpty(a.Page) == reference.Value || a.Number != nil && fmt.Sprint(*a.Number) == reference.Value {
 				return true

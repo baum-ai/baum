@@ -14,7 +14,7 @@ import (
 func TestContextReadsNamedIssues(t *testing.T) {
 	p := New(t.Context(), "public")
 	p.store = &memoryStore{}
-	pr := bundle.PullRequest{Title: "TEAM-2: tidy", Body: "See https://linear.app/acme/issue/team-1/x and https://linear.app/other/issue/OPS-9.", HeadRef: "sam/team-3-tidy", Commits: []bundle.Commit{{Subject: "TEAM-2 again"}}}
+	pr := bundle.PullRequest{Title: "TEAM-2: tidy", Body: "See https://linear.app/acme/issue/team-1/x and https://linear.app/other/issue/OPS-9, in UTF-8.", HeadRef: "sam/team-3-tidy", Commits: []bundle.Commit{{Subject: "TEAM-2 again"}}}
 	if items, err := p.Context(t.Context(), pr); items != nil || err != nil {
 		t.Fatal("not connected", items, err)
 	}
@@ -42,7 +42,7 @@ func TestContextReadsNamedIssues(t *testing.T) {
 			t.Errorf("filter %s lacks %s", filter, want)
 		}
 	}
-	if strings.Contains(filter, "OPS") || strings.Count(filter, `"eq":2}`) != 1 {
+	if strings.Contains(filter, "OPS") || strings.Contains(filter, "UTF") || strings.Count(filter, `"eq":2}`) != 1 {
 		t.Errorf("filter %s", filter)
 	}
 	want := []bundle.ContextItem{

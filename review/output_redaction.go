@@ -318,7 +318,8 @@ func (e *mapEntry) set(value string) {
 //     bot report; a review_thread ID: a thread; a check ID: a check;
 //   - a prompt's or session event's session: a session's root session ID; a
 //     session event's event: a command event of that session;
-//   - an issue key: a reference value the bundle extracted.
+//   - an issue key: a reference value the bundle extracted, or a linked
+//     item's key in its context.
 //
 // An issue's system and a prompt's input name nothing on their own, so they
 // are free text, as is every value that does not resolve.

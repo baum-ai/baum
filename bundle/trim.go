@@ -104,11 +104,12 @@ func capContext(bundle *Bundle) {
 // cutText keeps text's leading limit bytes, ending at a paragraph break in
 // the second half when there is one.
 func cutText(text string, limit int) string {
-	text = strings.ToValidUTF8(text[:limit], "")
+	const marker = "\n[…]"
+	text = strings.ToValidUTF8(text[:limit-len(marker)], "")
 	if i := strings.LastIndex(text, "\n\n"); i > limit/2 {
 		text = text[:i]
 	}
-	return text + "\n[…]"
+	return text + marker
 }
 
 // cutContextBody empties the last context item body left, for the byte fit.

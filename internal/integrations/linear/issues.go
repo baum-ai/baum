@@ -44,7 +44,7 @@ func (p *Provider) query(ctx context.Context, token, query string, vars any, dat
 		Data   json.RawMessage
 		Errors []json.RawMessage
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil || len(out.Errors) > 0 || json.Unmarshal(out.Data, data) != nil {
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out) != nil || len(out.Errors) > 0 || json.Unmarshal(out.Data, data) != nil {
 		return errRequest
 	}
 	return nil
