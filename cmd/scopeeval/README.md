@@ -96,6 +96,7 @@ candidate. The output directory holds prompt evaluation pull request review
 attempts (`attempts/`, with `captures/`): the unit's under the root member's
 number and each member's own, and `summary.json` with each review's
 sections and words of prose, each member review's model and prompt
-version, the unit's sections reused from members and written, its calls
+version, the unit's sections reused from members (and those of them pruned of
+items a later rule rejects) and written, its calls
 and cost. It holds
 repository code and session evidence: keep it out of version control.

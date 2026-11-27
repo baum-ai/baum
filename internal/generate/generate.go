@@ -204,6 +204,9 @@ type Result struct {
 	// ReusedSections, for a staged run, are the sections whose details were
 	// taken from a previous version or a member's review, not written.
 	ReusedSections []string
+	// PrunedSections are the reused sections that lost items a rule written
+	// since rejects.
+	PrunedSections []string
 	// V2, for a baum.review/2 run (Options.V2), is what its levels did; its
 	// Outcome is Outcome before masking.
 	V2 *orchestrate.Outcome
@@ -432,7 +435,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		var stages agent.StagedOutcome
 		stages, document, genErr = generator.StagedReview(runCtx, continued)
 		result.OutlineRepairs, result.OutlineRejections = stages.Outline.ValidationRepairs, stages.Outline.StructuredOutputRejections
-		result.ReusedSections = stages.Details.Reused
+		result.ReusedSections, result.PrunedSections = stages.Details.Reused, stages.Details.Pruned
 		if stopDrafts != nil {
 			stopDrafts()
 		}

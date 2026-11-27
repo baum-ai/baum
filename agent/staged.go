@@ -109,6 +109,9 @@ type StageOutcome struct {
 	Written []string `json:"written,omitempty"`
 	Reused  []string `json:"reused,omitempty"`
 	Failed  []string `json:"failed,omitempty"`
+	// Pruned are the reused sections that lost items a rule written since
+	// rejects (review.PruneReusedSectionDetails).
+	Pruned []string `json:"pruned,omitempty"`
 }
 
 // StagedReview writes a review in stages, each a task RunTask runs in the
@@ -426,7 +429,9 @@ func (s *stagedReview) outlineStage(ctx context.Context) error {
 			return Verdict{}, err
 		}
 		prepared, findings := s.g.Validator.PrepareOutline(masked, s.run.Bundle, s.run.Directory)
-		if s.run.Unit {
+		// The bound is asked while repairs remain; the last pass is taken
+		// as it is rather than failing the whole review over its length.
+		if s.run.Unit && pass.Number <= pass.Repairs {
 			findings = strings.Trim(findings+"\n"+unitOverviewFinding(prepared), "\n")
 		}
 		outline = prepared
@@ -504,10 +509,17 @@ func (s *stagedReview) reuse() []string {
 			merged, findings := s.g.Validator.PrepareReusedSectionDetails(s.parts.Outline, details, s.run.Bundle, s.run.Directory)
 			// Details that break only a wording rule written since keep the
 			// rest, without the items the findings name.
-			if pruned, ok := review.PruneReusedSectionDetails(details, findings); findings != "" && ok {
-				merged, findings = s.g.Validator.PrepareReusedSectionDetails(s.parts.Outline, pruned, s.run.Bundle, s.run.Directory)
+			pruned := false
+			if findings != "" {
+				if trimmed, ok := review.PruneReusedSectionDetails(details, findings); ok {
+					merged, findings = s.g.Validator.PrepareReusedSectionDetails(s.parts.Outline, trimmed, s.run.Bundle, s.run.Directory)
+					pruned = true
+				}
 			}
 			if findings == "" {
+				if pruned {
+					s.outcome.Details.Pruned = append(s.outcome.Details.Pruned, section.ID)
+				}
 				s.parts.Sections[section.ID] = merged
 				s.outcome.Details.Reused = append(s.outcome.Details.Reused, section.ID)
 				s.report(StagedProgress{Stage: StageDetails, Section: section.ID, Reused: true})

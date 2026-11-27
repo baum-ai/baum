@@ -200,8 +200,10 @@ type unitResult struct {
 	Unit          reviewSize `json:"unit"`
 	// Reused are the unit's sections taken by reference from a member's
 	// review; Written counts the sections the model wrote.
-	Reused  []string       `json:"reused_sections"`
-	Written int            `json:"written_sections"`
+	Reused  []string `json:"reused_sections"`
+	Written int      `json:"written_sections"`
+	// Pruned are reused sections that lost items a later rule rejects.
+	Pruned  []string       `json:"pruned_sections,omitempty"`
 	Members []memberResult `json:"members"`
 }
 
@@ -236,8 +238,8 @@ func (r unitResult) line() string {
 	if r.CostUSD != nil {
 		cost = fmt.Sprintf("$%.2f", *r.CostUSD)
 	}
-	return fmt.Sprintf("%s: unit %d sections (%d reused) %d words (overview %d); %s; %s, %d calls, %.0fs",
-		r.Case, r.Unit.Sections, len(r.Reused), r.Unit.Words, r.Unit.OverviewWords, strings.Join(members, ", "), cost, r.Calls, r.Seconds)
+	return fmt.Sprintf("%s: unit %d sections (%d reused, %d pruned) %d words (overview %d); %s; %s, %d calls, %.0fs",
+		r.Case, r.Unit.Sections, len(r.Reused), len(r.Pruned), r.Unit.Words, r.Unit.OverviewWords, strings.Join(members, ", "), cost, r.Calls, r.Seconds)
 }
 
 func reviewUnit(ctx context.Context, u unitRun) (r unitResult) {
@@ -311,7 +313,7 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	}
 	r.PromptVersion = result.Metadata.PromptVersion
 	r.Unit = sizeOf(result.Document)
-	r.Reused, r.Written = result.ReusedSections, r.Unit.Sections-len(result.ReusedSections)
+	r.Reused, r.Written, r.Pruned = result.ReusedSections, r.Unit.Sections-len(result.ReusedSections), result.PrunedSections
 	merged, err := os.ReadFile(bundlePath)
 	if err != nil {
 		return err

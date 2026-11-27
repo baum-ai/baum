@@ -299,12 +299,13 @@ prepared and run as below, with its kind, intent and evidence.
    its attention and its risks, without its evidence and blocks. Hunk IDs
    hash their content, so the same hunks are the same code. Details a
    member's review wrote under older rules are still reused: evidence of
-   kind `ci` is dropped, and so are evidence items, behaviour steps and an
-   attention whose wording a later rule rejects
-   (`review.PruneReusedSectionDetails`); a summary or risk that fails sends
-   the section to the details stage. The run is marked `StagedRun.Unit`: an
+   kind `ci` is dropped, and so are evidence items, behaviour steps and the
+   attention's sentences whose wording a later rule rejects
+   (`review.PruneReusedSectionDetails`, reported as the run's pruned
+   sections); a summary or risk that fails sends the section to the details
+   stage. The run is marked `StagedRun.Unit`: an
    overview text over `agent.UnitOverviewWords` words is sent back for
-   repair, and the context keeps only its `area`. Their line
+   repair while repairs remain, and the context keeps only its `area`. Their line
    anchors are first moved to where each hunk is in the merged diff, by the
    member's own hunk ranges (`review.FitPreviousHunkAnchors`). To every
    draft and to the document the host adds `stack` (title: the name on one

@@ -459,8 +459,8 @@ func TestMemberSectionsOfATileReview(t *testing.T) {
 // blocks or references to that evidence.
 func TestMemberSectionsByReference(t *testing.T) {
 	doc := []byte(`{"schema":"baum.review/1","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],
-		"summary":{"text":"Adds notes.","anchors":[]},"attention":{"refs":["rsk_a","ev_a"],"text":"Look."},"risks":[{"id":"rsk_a","text":"Breaks.","state":"active"}],
-		"evidence":[{"id":"ev_a","kind":"test","claim":"Tested."}],"blocks":[{"kind":"behavior","steps":[]}]}],
+		"summary":{"text":"Adds notes.","anchors":[]},"attention":{"refs":["rsk_a","ev_a","dec_a"],"text":"Look."},"risks":[{"id":"rsk_a","text":"Breaks.","state":"active"}],
+		"evidence":[{"id":"ev_a","kind":"test","claim":"Tested."}],"blocks":[{"kind":"behavior","steps":[]},{"kind":"decisions","items":[{"id":"dec_a"}]}]}],
 		"index":{"hunks":[{"id":"h_0123456789ab","path":"notes.go","start_line":1,"line_count":1}]}}`)
 	reuse, err := MemberSections([]MemberReview{{Number: 7, Head: "abc", Version: 1, Document: doc}})
 	if err != nil || len(reuse) != 1 || len(reuse[0].Sections) != 1 {

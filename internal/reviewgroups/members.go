@@ -196,25 +196,37 @@ func byReference(content json.RawMessage, number int) json.RawMessage {
 	if json.Unmarshal(content, &section) != nil {
 		return content
 	}
-	var evidence []string
-	if items, ok := section["evidence"].([]any); ok {
-		for _, item := range items {
-			if object, ok := item.(map[string]any); ok {
-				if id, ok := object["id"].(string); ok {
-					evidence = append(evidence, id)
-				}
+	// The IDs of what stays in the member's review: evidence items and what
+	// the blocks hold (behaviour steps, decisions), which the attention may
+	// cite.
+	var left []string
+	var collect func(any)
+	collect = func(node any) {
+		switch node := node.(type) {
+		case map[string]any:
+			if id, ok := node["id"].(string); ok {
+				left = append(left, id)
+			}
+			for _, child := range node {
+				collect(child)
+			}
+		case []any:
+			for _, child := range node {
+				collect(child)
 			}
 		}
-		section["evidence"] = []any{}
 	}
-	if _, ok := section["blocks"]; ok {
-		section["blocks"] = []any{}
+	for _, key := range []string{"evidence", "blocks"} {
+		if _, ok := section[key]; ok {
+			collect(section[key])
+			section[key] = []any{}
+		}
 	}
 	if attention, ok := section["attention"].(map[string]any); ok {
 		if refs, ok := attention["refs"].([]any); ok {
 			kept := []any{}
 			for _, ref := range refs {
-				if id, _ := ref.(string); !slices.Contains(evidence, id) {
+				if id, _ := ref.(string); !slices.Contains(left, id) {
 					kept = append(kept, ref)
 				}
 			}

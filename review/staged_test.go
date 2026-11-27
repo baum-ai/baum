@@ -412,7 +412,7 @@ func TestReusedDetailsWrittenUnderOlderRules(t *testing.T) {
 		map[string]any{"id": "ev_go_check_pending", "kind": "ci", "claim": "The Go check covers the parser.", "status": "pending", "source": "ci", "anchors": []any{}},
 		map[string]any{"id": "ev_queued", "kind": "test", "claim": "The parser test is still queued.", "status": "asserted", "source": "model", "anchors": []any{map[string]any{"type": "hunk", "id": testHunk}}},
 	}
-	parser["attention"] = map[string]any{"refs": []any{"rsk_live", "ev_go_check_pending"}, "text": "Check the parser's error path."}
+	parser["attention"] = map[string]any{"refs": []any{"rsk_live", "ev_go_check_pending"}, "text": "Check the parser's error path; the required check is still queued."}
 	b.Previous = &bundlepkg.PreviousVersion{Version: 1, Sections: []bundlepkg.PreviousSection{{ID: "sec_parser", HunkContentHashes: []string{testHunk}, Content: encodeJSON(t, parser)}}}
 	outline := preparedOutline(t, v, b)
 	details := ReusableSectionDetails(b.Previous, outline, nil)["sec_parser"]
@@ -431,7 +431,8 @@ func TestReusedDetailsWrittenUnderOlderRules(t *testing.T) {
 		t.Fatalf("pruned details rejected: %s", findings)
 	}
 	doc := mustDecode(t, pruned)
-	if len(jsonObjects(doc["evidence"])) != 0 || len(jsonObjects(doc["risks"])) != 1 || doc["summary"] == nil {
+	if len(jsonObjects(doc["evidence"])) != 0 || len(jsonObjects(doc["risks"])) != 1 || doc["summary"] == nil ||
+		doc["attention"].(map[string]any)["text"] != "Check the parser's error path." {
 		t.Fatalf("pruned %s", pruned)
 	}
 	if again, ok := PruneReusedSectionDetails(pruned, "section 1 (sec_parser) summary text: \"still queued\""); ok || string(again) != string(pruned) {

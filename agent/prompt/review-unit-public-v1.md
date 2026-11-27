@@ -47,7 +47,8 @@ requests together".
   once, more briefly than the members did. Concretely:
   - one to six logical sections for the whole unit, however many members
     it has;
-  - the context: `area` alone, in two sentences;
+  - the context: write only `area`, in at most two sentences; baum keeps
+    no other part;
   - a section's assessment `reasons`: one sentence;
   - a section's `behavior` block: at most three steps, each `text`,
     `before` and `after` one sentence; a level 1 or 2 section has at most

@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -739,17 +740,15 @@ func ReusableSectionDetails(previous *bundlepkg.PreviousVersion, outline []byte,
 // PruneReusedSectionDetails drops from reused section details the items its
 // findings name, so a section a previous version wrote is kept when only some
 // of its wording breaks a rule written since: the evidence items and
-// behaviour steps whose IDs the findings name, and the attention when they
-// name it. A summary or a risk is not dropped. It reports whether it dropped
+// behaviour steps whose IDs the findings name, and the sentences or clauses
+// of the attention whose wording they quote. A summary or a risk is not dropped. It reports whether it dropped
 // anything; the caller validates the result again.
 func PruneReusedSectionDetails(details []byte, findings string) ([]byte, bool) {
 	part, err := decodeObject(details, "section details")
 	if err != nil {
 		return nil, false
 	}
-	named := func(id string) bool {
-		return id != "" && regexp.MustCompile(`\b`+regexp.QuoteMeta(id)+`\b`).MatchString(findings)
-	}
+	named := func(id string) bool { return id != "" && mentions(findings, id) }
 	var dropped []string
 	if part["evidence"] != nil {
 		evidence := []any{}
@@ -777,8 +776,17 @@ func PruneReusedSectionDetails(details []byte, findings string) ([]byte, bool) {
 		block["steps"] = steps
 	}
 	changed := len(dropped) > 0
-	if part["attention"] != nil && regexp.MustCompile(`\) attention\b`).MatchString(findings) {
-		part["attention"], changed = nil, true
+	if attention, ok := part["attention"].(map[string]any); ok {
+		if text, _ := attention["text"].(string); text != "" {
+			if kept, cut := withoutPhrases(text, attentionPhrases(findings)); cut {
+				changed = true
+				if kept == "" {
+					part["attention"] = nil
+				} else {
+					attention["text"] = kept
+				}
+			}
+		}
 	}
 	if !changed {
 		return details, false
@@ -799,6 +807,66 @@ func PruneReusedSectionDetails(details []byte, findings string) ([]byte, bool) {
 		return nil, false
 	}
 	return encoded, true
+}
+
+// mentions reports whether text names id as a whole identifier.
+func mentions(text, id string) bool {
+	for from := 0; ; {
+		at := strings.Index(text[from:], id)
+		if at < 0 {
+			return false
+		}
+		start, end := from+at, from+at+len(id)
+		if (start == 0 || !identifierByte(text[start-1])) && (end == len(text) || !identifierByte(text[end])) {
+			return true
+		}
+		from = end
+	}
+}
+
+func identifierByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+var (
+	attentionFinding = regexp.MustCompile(`^section \d+ \([^)]*\) attention text: ("(?:[^"\\]|\\.)*")`)
+	clause           = regexp.MustCompile(`[^.!?;]+[.!?;]*\s*`)
+)
+
+// attentionPhrases are the phrases the findings quote from a section's
+// attention text.
+func attentionPhrases(findings string) []string {
+	var phrases []string
+	for line := range strings.SplitSeq(findings, "\n") {
+		if match := attentionFinding.FindStringSubmatch(strings.TrimSpace(line)); match != nil {
+			if phrase, err := strconv.Unquote(match[1]); err == nil && phrase != "" {
+				phrases = append(phrases, phrase)
+			}
+		}
+	}
+	return phrases
+}
+
+// withoutPhrases drops the sentences and semicolon clauses of text that
+// hold one of phrases, and reports whether it dropped any.
+func withoutPhrases(text string, phrases []string) (string, bool) {
+	if len(phrases) == 0 {
+		return text, false
+	}
+	var kept strings.Builder
+	cut := false
+	for _, part := range clause.FindAllString(text, -1) {
+		if slices.ContainsFunc(phrases, func(phrase string) bool { return strings.Contains(part, phrase) }) {
+			cut = true
+			continue
+		}
+		kept.WriteString(part)
+	}
+	out := strings.TrimSpace(kept.String())
+	if strings.HasSuffix(out, ";") {
+		out = strings.TrimSuffix(out, ";") + "."
+	}
+	return out, cut
 }
 
 // dropReferences removes the given IDs from every list of strings under
