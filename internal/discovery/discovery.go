@@ -373,12 +373,18 @@ func (s *Service) edit(repository github.Repository, path string, change cacheEd
 	l := s.repo(repository)
 	l.cache.Lock()
 	defer l.cache.Unlock()
+	queued := l.polling == path
+	if queued {
+		l.edits = append(l.edits, change)
+	}
 	cache, err := s.load(path)
 	if err != nil {
+		// A first poll has no cache document yet; the queued edit reaches
+		// what the poll writes.
+		if queued && errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
 		return false, err
-	}
-	if l.polling == path {
-		l.edits = append(l.edits, change)
 	}
 	if !change(&cache) {
 		return false, nil

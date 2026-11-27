@@ -1108,3 +1108,55 @@ func TestAppRecordsDoNotWaitForAPoll(t *testing.T) {
 		t.Fatalf("cached %v, observations %v", numbersOf(cached), states)
 	}
 }
+
+// A repository's first poll has no cache document yet: what the app records
+// while it reads GitHub still reaches what the poll writes.
+func TestAppRecordsDuringAFirstPollReachItsSnapshot(t *testing.T) {
+	h := newHub()
+	h.add("acme/app", &hubPR{number: 1, updated: minutes(-25), threads: 2})
+	h.add("acme/app", &hubPR{number: 3, updated: minutes(-15)})
+	s, _ := hubService(t, h)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	h.before = func(_ *http.Request, q hubQuery) (*http.Response, error) {
+		if q.repo == "acme/app" && q.cursor == "" {
+			once.Do(func() { close(started) })
+			<-release
+		}
+		return nil, nil
+	}
+	type result struct {
+		snapshot Snapshot
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		snapshot, err := s.PollNow(context.Background(), appRepo)
+		done <- result{snapshot, err}
+	}()
+	<-started
+	if err := s.Merged(context.Background(), appRepo, 3, "head3"); err != nil {
+		t.Fatalf("merged during the first poll: %v", err)
+	}
+	if _, err := s.Unresolved(context.Background(), appRepo, 1, 1); err != nil {
+		t.Fatalf("unresolved during the first poll: %v", err)
+	}
+	close(release)
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if slices.Contains(numbersOf(got.snapshot), 3) {
+		t.Fatalf("the first poll listed the merged pull request open: %v", numbersOf(got.snapshot))
+	}
+	var one *PullRequest
+	for i, pr := range got.snapshot.PullRequests {
+		if pr.Number == 1 {
+			one = &got.snapshot.PullRequests[i]
+		}
+	}
+	if one == nil || one.Unresolved == nil || *one.Unresolved != 1 {
+		t.Fatalf("thread count %+v, want the app's 1", one)
+	}
+}
