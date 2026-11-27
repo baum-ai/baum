@@ -71,7 +71,7 @@ func TestContextReadsNamedIssues(t *testing.T) {
 	for _, failed := range []struct {
 		status int
 		body   string
-	}{{502, "bad gateway"}, {400, `{"errors":[{"extensions":{"code":"RATELIMITED"}}]}`}} {
+	}{{502, "bad gateway"}, {503, `{"errors":[{"message":"down"}]}`}, {400, `{"errors":[{"extensions":{"code":"RATELIMITED"}}]}`}} {
 		p.client.Transport = transport(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: failed.status, Body: io.NopCloser(strings.NewReader(failed.body))}, nil
 		})
