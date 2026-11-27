@@ -46,6 +46,11 @@ type ScopeWorker interface {
 	Extract(context.Context, Target) (Report, error)
 }
 
+// UnitsWorker scopes one repository's review units; *SessionScoper is one.
+type UnitsWorker interface {
+	Run(ctx context.Context, repository string) error
+}
+
 // memo is what the scheduler remembers of a session between ticks.
 type memo struct {
 	// fired is the LastActivityAt a settled session was queued for.
@@ -110,6 +115,9 @@ type Scheduler struct {
 	// Scope, when set, extracts the scope of a session once it is idle, once
 	// per last activity.
 	Scope ScopeWorker
+	// Units, when set, scopes the session's repository's review units after
+	// its scope was extracted or found unchanged.
+	Units UnitsWorker
 	Now   func() time.Time
 	// Tick is how often the triggers are evaluated; zero is TickEvery.
 	Tick time.Duration
@@ -281,6 +289,13 @@ func (s *Scheduler) work(ctx context.Context) {
 			if report.Outcome == OutcomeFailed || report.Outcome == OutcomeThrottled ||
 				(report.Outcome == OutcomeSkipped && report.Reason == ReasonUnavailable) {
 				time.AfterFunc(cmp.Or(s.scopeRetry, FailureDelay), func() { s.enqueue(k) })
+			}
+			// A new or unchanged scope may join units: its pull requests
+			// gain commits after it is extracted.
+			if s.Units != nil && target.Repository != "" && (report.Outcome == OutcomeExtracted || report.Outcome == OutcomeUnchanged) {
+				if err := s.Units.Run(ctx, target.Repository); err != nil && ctx.Err() == nil {
+					s.logger().Warn("review units not scoped", "repository", target.Repository, "error", err)
+				}
 			}
 			continue
 		}

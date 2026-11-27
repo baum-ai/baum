@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -12,19 +13,45 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 
+	"github.com/baum-ai/baum/agent/prompt"
 	"github.com/baum-ai/baum/internal/appdb"
+	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/livesessions"
+	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/sessions/session"
 )
 
 // scopeSessions proposes the units of one case's root sessions from their
-// scope signals. The session scoper's core goes here; until then it proposes
-// none and a run shows the expected units alone.
-func scopeSessions(context.Context, string, []decisionlog.ScopeSignals) ([]reviewgroups.Unit, error) {
-	return nil, nil
+// scope signals: it extracts each session's scope, as the app does once the
+// session is idle, then runs the session scoper over them. A session whose
+// scope could not be extracted is in no unit.
+func scopeSessions(ctx context.Context, scoper *decisionlog.SessionScoper, repository string, sessions []decisionlog.ScopeSignals) ([]reviewgroups.Unit, error) {
+	for _, s := range sessions {
+		report, err := scoper.Scopes.Extract(ctx, decisionlog.Target{Agent: s.Agent, ID: s.SessionID, Repository: repository})
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			fmt.Fprintf(os.Stderr, "scopeeval: session %s: %s %s: %v\n", s.SessionID, report.Outcome, report.Reason, err)
+		}
+	}
+	return scoper.Propose(ctx, repository, sessions)
+}
+
+// registry turns session scope on for every repository, with the backend's
+// default data extraction model unless model is set.
+type registry struct{ prefs repos.Preferences }
+
+func (r registry) Preferences(context.Context) (repos.Preferences, error) { return r.prefs, nil }
+func (r registry) RepositorySettings(context.Context, string) (repos.Settings, bool, error) {
+	return repos.Settings{}, true, nil
+}
+func (r registry) ResolvePrompts(context.Context, string) (prompt.Overrides, map[prompt.ID]repos.PromptSource, error) {
+	return prompt.Overrides{}, nil, nil
 }
 
 // attempt is a prompt evaluation job attempt: the viewer opens View in the
@@ -45,9 +72,11 @@ type named struct {
 
 type caseResult struct {
 	labelledCase
-	Signals  []decisionlog.ScopeSignals `json:"signals"`
-	Proposed []reviewgroups.Unit        `json:"proposed"`
-	Failure  string                     `json:"failure,omitempty"`
+	Signals []decisionlog.ScopeSignals `json:"signals"`
+	// Scopes are the sessions' extracted scopes the scoper read.
+	Scopes   []*decisionlog.SessionScope `json:"scopes"`
+	Proposed []reviewgroups.Unit         `json:"proposed"`
+	Failure  string                      `json:"failure,omitempty"`
 }
 
 func main() {
@@ -55,16 +84,18 @@ func main() {
 	db := flag.String("db", "", "the app's database, opened read-only (default: this computer's)")
 	home := flag.String("home", "", "the home directory holding the agents' sessions (default: yours)")
 	out := flag.String("out", "", "the attempt file to write")
+	backend := flag.String("backend", "claude", "the agent that makes the model calls: claude or codex")
+	model := flag.String("model", "", "the data extraction model (default: the backend's)")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, *cases, *db, *home, *out); err != nil {
+	if err := run(ctx, *cases, *db, *home, *out, config.Backend(*backend), *model); err != nil {
 		fmt.Fprintln(os.Stderr, "scopeeval:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, casesPath, dbPath, home, out string) error {
+func run(ctx context.Context, casesPath, dbPath, home, out string, backend config.Backend, model string) error {
 	if casesPath == "" || out == "" {
 		return errors.New("-cases and -out are required")
 	}
@@ -82,18 +113,37 @@ func run(ctx context.Context, casesPath, dbPath, home, out string) error {
 			return err
 		}
 	}
-	store, err := decisionlog.Open(dbPath, decisionlog.OpenOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = store.Close() }()
 	db, err := appdb.Open(dbPath, true)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
+	// The scopes and the calls' ledger are written to a private copy; the
+	// app's database stays as it was.
+	private, err := os.MkdirTemp("", "scopeeval-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(private) }()
+	copyPath := filepath.Join(private, "app.sqlite")
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, copyPath); err != nil {
+		return fmt.Errorf("copying the database: %w", err)
+	}
+	if err := os.Chmod(copyPath, 0o600); err != nil {
+		return err
+	}
+	store, err := decisionlog.Open(copyPath, decisionlog.OpenOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	prefs := repos.DefaultPreferences()
+	if model != "" {
+		prefs.Decisions.Model = &model
+	}
+	scoper := &decisionlog.SessionScoper{Scopes: &decisionlog.Scopes{Store: store, Registry: registry{prefs}, Config: config.Config{Backend: backend}, Home: home}}
 
-	a := attempt{Job: "session_scope", Repository: set.Repository, Prompt: named{"session scoper"}, Model: named{"none"}, Repeat: 1}
+	a := attempt{Job: "session_scope", Repository: set.Repository, Prompt: named{decisionlog.UnitPromptVersion}, Model: named{cmp.Or(model, string(backend))}, Repeat: 1}
 	v := newViewBuilder(func(number int) (viewPullRequest, error) { return describePull(ctx, db, set.Repository, number) })
 	for _, c := range set.Cases {
 		result := caseResult{labelledCase: c}
@@ -104,8 +154,15 @@ func run(ctx context.Context, casesPath, dbPath, home, out string) error {
 			}
 			result.Signals = append(result.Signals, signals)
 		}
-		if result.Proposed, err = scopeSessions(ctx, set.Repository, result.Signals); err != nil {
+		if result.Proposed, err = scopeSessions(ctx, scoper, set.Repository, result.Signals); err != nil {
 			result.Failure = err.Error()
+		}
+		for _, sig := range result.Signals {
+			scope, err := store.SessionScope(ctx, sig.Agent, sig.SessionID)
+			if err != nil {
+				return err
+			}
+			result.Scopes = append(result.Scopes, scope)
 		}
 		if err := v.addCase(result); err != nil {
 			return fmt.Errorf("case %s: %w", c.ID, err)
@@ -113,6 +170,17 @@ func run(ctx context.Context, casesPath, dbPath, home, out string) error {
 		a.Output = append(a.Output, result)
 	}
 	a.View = v.view()
+	var calls int
+	var spent float64
+	ledger, err := appdb.Open(copyPath, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ledger.Close() }()
+	if err := ledger.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(cost_usd),0) FROM capture_attempt WHERE stage IN (?,?)`,
+		decisionlog.StageSessionScope, decisionlog.StageSessionUnit).Scan(&calls, &spent); err == nil {
+		fmt.Fprintf(os.Stderr, "scopeeval: %d model calls, $%.4f\n", calls, spent)
+	}
 	data, err := json.MarshalIndent(a, "", "  ")
 	if err != nil {
 		return err

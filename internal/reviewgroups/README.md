@@ -163,6 +163,10 @@ feature, a Linear issue), with pull requests as members.
   or a session is in; `Units` lists a repository's units, of one scoper or
   all.
 
+The first scoper is the session scoper (`decisionlog.SessionScoper`, named
+`session`): root sessions and the pull requests they opened or made commits
+in form a unit (see `internal/decisionlog`, "Session scoper").
+`baum internal units <owner/name>` prints a repository's units as JSON.
 Units have no routes, and nothing reviews them.
 
 ## Storage

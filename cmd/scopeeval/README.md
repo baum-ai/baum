@@ -5,11 +5,13 @@ real sessions and writes the units it proposes beside the units a person
 expects, so a scoper or prompt change can be judged by reading both.
 
 It is developer tooling, not part of the `baum` binary. It reads this
-computer's agent sessions and the desktop app's database read-only, calls
-nothing else and writes one file.
+computer's agent sessions and the desktop app's database read-only, writes
+the scopes and the calls' ledger to a private copy of that database, which it
+removes, and writes one file. It makes the scoper's model calls through the
+Claude Code or Codex CLI signed in on this computer, so it runs on the host.
 
 ```sh
-go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] [-home <dir>]
+go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] [-home <dir>] [-backend claude|codex] [-model <model>]
 ```
 
 - `-cases`: the labelled set (below). Labelled sets hold session IDs and pull
@@ -17,6 +19,8 @@ go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] 
 - `-db`: the app database (default: this computer's), opened read-only.
 - `-home`: the home directory holding the Claude Code, Codex and Cursor
   session stores (default: yours).
+- `-backend` and `-model`: the agent that makes the calls (default
+  `claude`) and the data extraction model (default: the backend's).
 
 ## The labelled set
 
@@ -48,9 +52,10 @@ there is one.
 
 For each case it reads every session's scope signals
 (`decisionlog.ScopeSignals`, with subagents through `livesessions.LocateTree`)
-and gives them to the scoper, `scopeSessions` in `main.go`, which returns
-the case's units. Until the session scoper's core is called there, it
-proposes none and a run shows the expected units alone.
+and gives them to `scopeSessions` in `main.go`: it extracts each session's
+scope as the app does (`decisionlog.Scopes`), then has the session scoper
+propose the case's units (`decisionlog.SessionScoper.Propose`). It prints the
+number of model calls and what they cost.
 
 The output is a prompt evaluation job attempt (`job: session_scope`):
 `output` holds each case with its labels, the signals the scoper read and

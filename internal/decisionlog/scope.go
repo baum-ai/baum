@@ -70,11 +70,17 @@ const (
 // is nothing to name its goal from.
 const ReasonNoSignals = "no_signals"
 
+// ReasonNoWork is a session of one prompt that produced no pull request,
+// linked commit or decision, such as a greeting or a quick question: it is
+// no review unit's work.
+const ReasonNoWork = "no_work"
+
 const scopeSchema = `
 CREATE TABLE IF NOT EXISTS session_scope(
   agent TEXT NOT NULL, session_id TEXT NOT NULL, repository TEXT NOT NULL DEFAULT '',
   fingerprint TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
-  kind TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', intent TEXT NOT NULL DEFAULT '', other_work TEXT NOT NULL DEFAULT '[]', extracted_at INTEGER,
+  kind TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', intent TEXT NOT NULL DEFAULT '', other_work TEXT NOT NULL DEFAULT '[]',
+  created_pulls TEXT NOT NULL DEFAULT '[]', extracted_at INTEGER,
   tried_fingerprint TEXT NOT NULL DEFAULT '', skip_reason TEXT NOT NULL DEFAULT '', failures INTEGER NOT NULL DEFAULT 0, failed_at INTEGER,
   PRIMARY KEY(agent, session_id));`
 
@@ -91,6 +97,10 @@ type SessionScope struct {
 	// its intent; empty when there is none. A unit of this session alone
 	// is split when there is (the session scoper).
 	OtherWork []string `json:"other_work"`
+	// CreatedPullRequests are the numbers of the repository's pull requests
+	// the session reported creating, read from its transcript when the scope
+	// was extracted, for the session scoper.
+	CreatedPullRequests []int `json:"created_pull_requests"`
 	// Fingerprint is the signals' fingerprint it was extracted from: a
 	// session whose signals moved on keeps it until it is extracted again.
 	Fingerprint string    `json:"fingerprint"`
@@ -120,10 +130,10 @@ func (s *Store) scopeRow(ctx context.Context, agent, id string) (scopeRow, error
 	var row scopeRow
 	scope := SessionScope{Agent: agent, SessionID: id}
 	var extracted, failed sql.NullInt64
-	var other string
-	err := s.db.QueryRowContext(ctx, `SELECT repository, fingerprint, prompt, model, kind, title, intent, other_work, extracted_at,
+	var other, created string
+	err := s.db.QueryRowContext(ctx, `SELECT repository, fingerprint, prompt, model, kind, title, intent, other_work, created_pulls, extracted_at,
 tried_fingerprint, skip_reason, failures, failed_at FROM session_scope WHERE agent=? AND session_id=?`, agent, id).
-		Scan(&scope.Repository, &scope.Fingerprint, &scope.Prompt, &scope.Model, &scope.Kind, &scope.Title, &scope.Intent, &other, &extracted,
+		Scan(&scope.Repository, &scope.Fingerprint, &scope.Prompt, &scope.Model, &scope.Kind, &scope.Title, &scope.Intent, &other, &created, &extracted,
 			&row.triedFingerprint, &row.skipReason, &row.failures, &failed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, nil
@@ -131,7 +141,7 @@ tried_fingerprint, skip_reason, failures, failed_at FROM session_scope WHERE age
 	if err != nil {
 		return row, err
 	}
-	if err := json.Unmarshal([]byte(other), &scope.OtherWork); err != nil {
+	if err := errors.Join(json.Unmarshal([]byte(other), &scope.OtherWork), json.Unmarshal([]byte(created), &scope.CreatedPullRequests)); err != nil {
 		return row, err
 	}
 	if extracted.Valid {
@@ -150,16 +160,23 @@ func (s *Store) putScope(ctx context.Context, scope SessionScope) error {
 	if scope.OtherWork == nil {
 		scope.OtherWork = []string{}
 	}
+	if scope.CreatedPullRequests == nil {
+		scope.CreatedPullRequests = []int{}
+	}
 	other, err := json.Marshal(scope.OtherWork)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO session_scope(agent, session_id, repository, fingerprint, prompt, model, kind, title, intent, other_work, extracted_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent, session_id) DO UPDATE SET repository=excluded.repository, fingerprint=excluded.fingerprint,
+	created, err := json.Marshal(scope.CreatedPullRequests)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO session_scope(agent, session_id, repository, fingerprint, prompt, model, kind, title, intent, other_work, created_pulls, extracted_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent, session_id) DO UPDATE SET repository=excluded.repository, fingerprint=excluded.fingerprint,
 prompt=excluded.prompt, model=excluded.model, kind=excluded.kind, title=excluded.title, intent=excluded.intent, other_work=excluded.other_work,
-extracted_at=excluded.extracted_at, tried_fingerprint='', skip_reason='', failures=0, failed_at=NULL`,
+created_pulls=excluded.created_pulls, extracted_at=excluded.extracted_at, tried_fingerprint='', skip_reason='', failures=0, failed_at=NULL`,
 		scope.Agent, scope.SessionID, scope.Repository, scope.Fingerprint, scope.Prompt, scope.Model, scope.Kind, scope.Title, scope.Intent,
-		string(other), scope.ExtractedAt.UnixMilli())
+		string(other), string(created), scope.ExtractedAt.UnixMilli())
 	return err
 }
 
@@ -425,9 +442,8 @@ func (x *Scopes) graph(t Target, path string) *session.Graph {
 }
 
 func (x *Scopes) extract(ctx context.Context, t Target) (Report, error) {
-	x.once.Do(func() { x.redactor, x.initErr = bundle.NewRedactor() })
-	if x.initErr != nil {
-		return Report{}, x.initErr
+	if err := x.ready(); err != nil {
+		return Report{}, err
 	}
 	prefs, err := x.Registry.Preferences(ctx)
 	if err != nil {
@@ -479,9 +495,9 @@ func (x *Scopes) extract(ctx context.Context, t Target) (Report, error) {
 	case row.triedFingerprint == signals.Fingerprint && x.Store.now().Sub(row.failedAt) < FailureDelay:
 		return Report{Outcome: OutcomeThrottled, Reason: "failed_recently"}, nil
 	}
-	if len(signals.Prompts) == 0 && len(signals.PullRequests) == 0 {
-		return Report{Outcome: OutcomeSkipped, Reason: ReasonNoSignals},
-			x.Store.triedScope(ctx, t.Agent, t.ID, t.Repository, signals.Fingerprint, ReasonNoSignals)
+	if reason := noScope(signals); reason != "" {
+		return Report{Outcome: OutcomeSkipped, Reason: reason},
+			x.Store.triedScope(ctx, t.Agent, t.ID, t.Repository, signals.Fingerprint, reason)
 	}
 
 	request, err := scopeRequest(ctx, x.redactor, signals)
@@ -517,6 +533,32 @@ func (x *Scopes) extract(ctx context.Context, t Target) (Report, error) {
 	}
 	report.Outcome = OutcomeExtracted
 	return report, x.Store.putScope(context.WithoutCancel(ctx), SessionScope{Agent: t.Agent, SessionID: t.ID, Repository: t.Repository,
-		Kind: reply.Kind, Title: reply.Title, Intent: reply.Intent, OtherWork: reply.OtherWork, Fingerprint: signals.Fingerprint, Prompt: ScopePromptVersion, Model: result.Model,
-		ExtractedAt: x.Store.now().UTC().Truncate(time.Millisecond)})
+		Kind: reply.Kind, Title: reply.Title, Intent: reply.Intent, OtherWork: reply.OtherWork, CreatedPullRequests: createdNumbers(signals),
+		Fingerprint: signals.Fingerprint, Prompt: ScopePromptVersion, Model: result.Model, ExtractedAt: x.Store.now().UTC().Truncate(time.Millisecond)})
+}
+
+// noScope is why a session gets no scope without a call: ReasonNoSignals or
+// ReasonNoWork, else "". Decisions that were never read count as unknown,
+// not as none.
+func noScope(signals ScopeSignals) string {
+	switch {
+	case len(signals.Prompts) == 0 && len(signals.PullRequests) == 0:
+		return ReasonNoSignals
+	case len(signals.Prompts) <= 1 && len(signals.PullRequests) == 0 && len(signals.Commits) == 0 &&
+		signals.Decisions != nil && len(signals.Decisions) == 0:
+		return ReasonNoWork
+	}
+	return ""
+}
+
+// createdNumbers are the numbers of the pull requests of the session's
+// repository that it created.
+func createdNumbers(signals ScopeSignals) []int {
+	numbers := []int{}
+	for _, p := range signals.PullRequests {
+		if p.Created && strings.EqualFold(p.Repository, signals.Repository) {
+			numbers = append(numbers, p.Number)
+		}
+	}
+	return numbers
 }

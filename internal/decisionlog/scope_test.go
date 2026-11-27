@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -240,6 +241,25 @@ func (s *fakeScopes) Extract(_ context.Context, t Target) (Report, error) {
 	return Report{Outcome: OutcomeExtracted}, nil
 }
 
+// fakeUnits records the repositories whose units the scheduler scopes.
+type fakeUnits struct {
+	mu    sync.Mutex
+	repos []string
+}
+
+func (u *fakeUnits) Run(_ context.Context, repository string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.repos = append(u.repos, repository)
+	return nil
+}
+
+func (u *fakeUnits) runs() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.repos...)
+}
+
 func (s *fakeScopes) ids() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -258,8 +278,8 @@ func TestSchedulerExtractsTheScopeOfIdleSessions(t *testing.T) {
 	ended := livesessions.Session{Agent: "claude-code", ID: "ended", State: livesessions.StateEnded, LastActivityAt: t0, Repository: "o/r"}
 	running := livesessions.Session{Agent: "claude-code", ID: "busy", State: livesessions.StateRunning, LastActivityAt: t0.Add(-time.Hour), Repository: "o/r"}
 	tracker := &fakeTracker{sessions: []livesessions.Session{quiet, ended, running}}
-	worker, scopes := &fakeWorker{outcome: OutcomeUnchanged}, &fakeScopes{}
-	s := &Scheduler{Tracker: tracker, Worker: worker, Scope: scopes, Now: now, Tick: time.Millisecond}
+	worker, scopes, units := &fakeWorker{outcome: OutcomeUnchanged}, &fakeScopes{}, &fakeUnits{}
+	s := &Scheduler{Tracker: tracker, Worker: worker, Scope: scopes, Units: units, Now: now, Tick: time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
@@ -270,6 +290,8 @@ func TestSchedulerExtractsTheScopeOfIdleSessions(t *testing.T) {
 	if got := scopes.ids(); got[0] != "ended" || len(worker.targets()) < 2 {
 		t.Fatalf("%v, %d captures", got, len(worker.targets()))
 	}
+	// Its repository's units follow the new scope.
+	waitFor(t, "the units", func() bool { return slices.Equal(units.runs(), []string{"o/r"}) })
 	// A quiet one once it has been idle long enough, and only once.
 	clockMu.Lock()
 	c.now = c.now.Add(ScopeIdleAfter)
@@ -283,8 +305,8 @@ func TestSchedulerExtractsTheScopeOfIdleSessions(t *testing.T) {
 
 func TestSchedulerRetriesAFailedScope(t *testing.T) {
 	ended := livesessions.Session{Agent: "claude-code", ID: "ended", State: livesessions.StateEnded, LastActivityAt: t0, Repository: "o/r"}
-	scopes := &fakeScopes{fail: map[string]bool{"ended": true}}
-	s := &Scheduler{Tracker: &fakeTracker{sessions: []livesessions.Session{ended}}, Worker: &fakeWorker{outcome: OutcomeUnchanged}, Scope: scopes,
+	scopes, units := &fakeScopes{fail: map[string]bool{"ended": true}}, &fakeUnits{}
+	s := &Scheduler{Tracker: &fakeTracker{sessions: []livesessions.Session{ended}}, Worker: &fakeWorker{outcome: OutcomeUnchanged}, Scope: scopes, Units: units,
 		Now: (&clock{t0}).Now, Tick: time.Millisecond, scopeRetry: 50 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -292,6 +314,10 @@ func TestSchedulerRetriesAFailedScope(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	waitFor(t, "the first try", func() bool { return len(scopes.ids()) == 1 })
 	waitFor(t, "the retry", func() bool { return len(scopes.ids()) == 2 })
+	// A failed scope changes no unit.
+	if got := units.runs(); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
 }
 
 // A capture that saved decisions after the session went idle queues its
