@@ -3,6 +3,7 @@ package reviewgroups
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -154,7 +155,7 @@ func TestUnitsSurviveRestart(t *testing.T) {
 	if other, err := s.UnitsOfPullRequest(ctx, "acme/other", 4); err != nil || len(other) != 0 {
 		t.Fatalf("units of another repository's #4 = %v, %v", unitIDs(other), err)
 	}
-	if _, err := s.Unit(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Unit(ctx, "missing"); !errors.Is(err, ErrUnitNotFound) {
 		t.Fatalf("missing unit: %v", err)
 	}
 }
@@ -219,33 +220,69 @@ func TestPullRequestInSeveralUnits(t *testing.T) {
 	}
 }
 
-func TestSourceAddsMembers(t *testing.T) {
+func TestSourceMembersSurviveScoperRuns(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	unit, err := s.ReplaceUnits(ctx, "acme/widgets", "test", []Unit{{
-		Title:   "ABC-12 and ABC-13",
-		Members: []Member{{Ref: PullRequestRef(3), Method: "manual", Confidence: 1, Reason: "picked"}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gathered, err := issueSource{text: map[string]string{"ABC-12": "Fix the widget"}}.Gather(ctx, unit[0])
+	scoper := sessionScoper{created: map[string][]int{"s1": {3}}}
+	unit := scope(t, s, scoper, "acme/widgets")[0]
+	unit.Title = "ABC-12 and ABC-13"
+	source := issueSource{text: map[string]string{"ABC-12": "Fix the widget"}}
+	gathered, err := source.Gather(ctx, unit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(gathered.Context) != 2 || gathered.Context[0].Text != "Fix the widget" || !slices.Equal(gathered.Context[1].Missing, []string{"description"}) {
 		t.Fatalf("context = %+v", gathered.Context)
 	}
-	unit[0].Members = append(unit[0].Members, gathered.Members...)
-	if _, err := s.ReplaceUnits(ctx, "acme/widgets", "test", unit); err != nil {
+	if err := s.AddMembers(ctx, unit.ID, source.Name(), gathered.Members); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Unit(ctx, unit[0].ID)
+	// A source's claim on a member the scoper added leaves the scoper's.
+	if err := s.AddMembers(ctx, unit.ID, source.Name(), []Member{{Ref: SessionRef("s1"), Reason: "source"}}); err != nil {
+		t.Fatal(err)
+	}
+	// The scoper runs again with a new session; the source's members stay.
+	scoper.created["s2"] = []int{3}
+	scope(t, s, scoper, "acme/widgets")
+	got, err := s.Unit(ctx, unit.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Members) != 3 || got.Members[0].Ref != (Ref{Type: MemberLinearIssue, ID: "ABC-12"}) || got.Members[0].Reason != "the title names it" {
-		t.Fatalf("members = %+v", got.Members)
+	var refs []string
+	for _, m := range got.Members {
+		refs = append(refs, m.ID+"/"+m.AddedBy+"/"+m.Reason)
+	}
+	want := []string{"ABC-12/test_linear/the title names it", "ABC-13/test_linear/the title names it", "3/test_session/s1 created it", "s1/test_session/the session did the work", "s2/test_session/the session did the work"}
+	if !slices.Equal(refs, want) {
+		t.Fatalf("members = %v, want %v", refs, want)
+	}
+	if err := s.AddMembers(ctx, "missing", source.Name(), gathered.Members); !errors.Is(err, ErrUnitNotFound) {
+		t.Fatalf("members of a missing unit: %v", err)
+	}
+}
+
+func TestScoperMergesUnits(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	scoper := sessionScoper{created: map[string][]int{"s1": {3}, "s2": {7}}}
+	first := scope(t, s, scoper, "acme/widgets")
+	scope(t, s, scoper, "acme/other")
+	// s3 bridges both units: the scoper keeps s1's unit and drops s2's.
+	scoper.created["s3"] = []int{3, 7}
+	scoper.created["s2"] = []int{3, 7}
+	merged := scope(t, s, scoper, "acme/widgets")
+	if len(merged) != 1 || merged[0].ID != first[0].ID {
+		t.Fatalf("merged = %v, first %v", unitIDs(merged), unitIDs(first))
+	}
+	if _, err := s.Unit(ctx, first[1].ID); !errors.Is(err, ErrUnitNotFound) {
+		t.Fatalf("the merged-away unit: %v", err)
+	}
+	// Another repository's units of the same scoper are untouched.
+	if units, err := s.Units(ctx, "acme/other", "test_session"); err != nil || len(units) != 2 {
+		t.Fatalf("other repository's units = %v, %v", unitIDs(units), err)
+	}
+	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 7); err != nil || !slices.Equal(unitIDs(units), []string{first[0].ID}) {
+		t.Fatalf("units of #7 = %v, %v", unitIDs(units), err)
 	}
 }
 
@@ -257,24 +294,27 @@ func TestReplaceUnitsRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	pr := Member{Ref: PullRequestRef(1)}
-	for name, unit := range map[string]Unit{
-		"kind":                {Kind: "epic", Members: []Member{pr}},
-		"no members":          {},
-		"member twice":        {Members: []Member{pr, pr}},
-		"pull request number": {Members: []Member{{Ref: Ref{Type: MemberPullRequest, ID: "01"}}}},
-		"member type":         {Members: []Member{{Ref: Ref{Type: "branch", ID: "main"}}}},
-		"confidence":          {Members: []Member{{Ref: SessionRef("s2"), Confidence: 1.5}}},
-		"repository":          {Repository: "acme/other", Members: []Member{pr}},
-		"another scoper's ID": {ID: saved[0].ID, Members: []Member{pr}},
-		"unknown ID":          {ID: "nope", Members: []Member{pr}},
+	for _, c := range []struct {
+		name, scoper string
+		unit         Unit
+		invalid      bool
+	}{
+		{"kind", "b", Unit{Kind: "epic", Members: []Member{pr}}, true},
+		{"no members", "b", Unit{}, true},
+		{"only a source's members", "b", Unit{Members: []Member{{Ref: SessionRef("s1"), AddedBy: "linear"}}}, true},
+		{"member twice", "b", Unit{Members: []Member{pr, pr}}, true},
+		{"pull request number", "b", Unit{Members: []Member{{Ref: Ref{Type: MemberPullRequest, ID: "01"}}}}, true},
+		{"member type", "b", Unit{Members: []Member{{Ref: Ref{Type: "branch", ID: "main"}}}}, true},
+		{"confidence", "b", Unit{Members: []Member{{Ref: SessionRef("s2"), Confidence: 1.5}}}, true},
+		{"NaN confidence", "b", Unit{Members: []Member{{Ref: SessionRef("s2"), Confidence: math.NaN()}}}, true},
+		{"repository", "b", Unit{Repository: "acme/other", Members: []Member{pr}}, true},
+		{"another scoper's ID", "b", Unit{ID: saved[0].ID, Members: []Member{pr}}, false},
+		{"unknown ID", "a", Unit{ID: "nope", Members: []Member{pr}}, false},
 	} {
-		scoper := "b"
-		if name == "unknown ID" {
-			scoper = "a"
-		}
 		var invalidErr *InvalidError
-		if _, err := s.ReplaceUnits(ctx, "acme/widgets", scoper, []Unit{unit}); !errors.As(err, &invalidErr) {
-			t.Errorf("%s: err = %v, want invalid", name, err)
+		_, err := s.ReplaceUnits(ctx, "acme/widgets", c.scoper, []Unit{c.unit})
+		if err == nil || errors.As(err, &invalidErr) != c.invalid {
+			t.Errorf("%s: err = %v, want invalid %v", c.name, err, c.invalid)
 		}
 	}
 	// A refused replacement writes nothing.

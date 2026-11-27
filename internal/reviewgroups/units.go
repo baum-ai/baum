@@ -54,11 +54,13 @@ func SessionRef(id string) Ref { return Ref{Type: MemberSession, ID: id} }
 // Member is one member of a unit and why it belongs, as a linkage match
 // records it: the method that found it (a linkage.Method when a linkage edge
 // did), the confidence in it (0 to 1) and a reason a reviewer can read.
+// AddedBy is the scoper or source that added it.
 type Member struct {
 	Ref
 	Method     string  `json:"method"`
 	Confidence float64 `json:"confidence"`
 	Reason     string  `json:"reason"`
+	AddedBy    string  `json:"added_by"`
 }
 
 // Unit is a review unit: an intent and the pull requests, sessions, commits
@@ -76,14 +78,16 @@ type Unit struct {
 	Reasons    []string  `json:"reasons"`
 	Members    []Member  `json:"members"`
 	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
 }
+
+// ErrUnitNotFound is a review unit that does not exist.
+var ErrUnitNotFound = errors.New("review unit not found")
 
 // Scoper decides review units: which members form one, its intent, title and
 // kind, and why. Scope returns every unit of the repository it makes, given
 // those it made before (current): a unit that goes on keeps its ID as members
 // join or leave, and one with no ID is new. Store.ReplaceUnits saves the
-// result.
+// result. The caller runs one scoper for a repository at a time.
 type Scoper interface {
 	Name() string
 	Scope(ctx context.Context, repository string, current []Unit) ([]Unit, error)
@@ -92,7 +96,7 @@ type Scoper interface {
 // Source adds members and context to a unit: Linear issues it references, a
 // pull request's diff and checks, a session's prompts. A source never decides
 // a unit, and what it cannot read it reports as missing rather than failing
-// the unit.
+// the unit. Store.AddMembers saves the members it adds.
 type Source interface {
 	Name() string
 	Gather(ctx context.Context, unit Unit) (Gathered, error)
@@ -117,15 +121,47 @@ type Context struct {
 }
 
 func createUnitTables(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS units(id TEXT PRIMARY KEY, repository TEXT NOT NULL, scoper TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, intent TEXT NOT NULL, reasons TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS units(id TEXT PRIMARY KEY, repository TEXT NOT NULL, scoper TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, intent TEXT NOT NULL, reasons TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS units_repository ON units(repository,scoper);
-CREATE TABLE IF NOT EXISTS unit_members(unit_id TEXT NOT NULL, type TEXT NOT NULL, ref TEXT NOT NULL, method TEXT NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(unit_id,type,ref));
+CREATE TABLE IF NOT EXISTS unit_members(unit_id TEXT NOT NULL, type TEXT NOT NULL, ref TEXT NOT NULL, method TEXT NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, added_by TEXT NOT NULL, PRIMARY KEY(unit_id,type,ref));
 CREATE INDEX IF NOT EXISTS unit_members_ref ON unit_members(type,ref);`)
 	return err
 }
 
-// checkUnit validates a unit of repository made by scoper and returns it
-// cleaned: members sorted and listed once.
+// checkUnitMembers validates members added by addedBy and returns them sorted,
+// each marked as addedBy's.
+func checkUnitMembers(members []Member, addedBy string) ([]Member, error) {
+	members = slices.Clone(members)
+	slices.SortFunc(members, func(a, b Member) int {
+		return strings.Compare(string(a.Type)+"\x00"+a.ID, string(b.Type)+"\x00"+b.ID)
+	})
+	for i, m := range members {
+		switch m.Type {
+		case MemberPullRequest:
+			if n, err := strconv.Atoi(m.ID); err != nil || n <= 0 || strconv.Itoa(n) != m.ID {
+				return nil, invalid("A pull request member is a positive number, not %q.", m.ID)
+			}
+		case MemberSession, MemberCommit, MemberLinearIssue:
+			if strings.TrimSpace(m.ID) == "" {
+				return nil, invalid("A %s member needs an ID.", m.Type)
+			}
+		default:
+			return nil, invalid("Unknown member type %q.", m.Type)
+		}
+		if !(m.Confidence >= 0 && m.Confidence <= 1) {
+			return nil, invalid("A member's confidence is between 0 and 1.")
+		}
+		if i > 0 && members[i-1].Ref == m.Ref {
+			return nil, invalid("%s %s is in the unit once.", m.Type, m.ID)
+		}
+		members[i].AddedBy = addedBy
+	}
+	return members, nil
+}
+
+// checkUnit validates a unit of repository made by scoper and returns it with
+// only the scoper's members: those without AddedBy or with the scoper's.
+// Members a source added are kept as stored.
 func checkUnit(u Unit, repository, scoper string) (Unit, error) {
 	if u.Repository != "" && !strings.EqualFold(u.Repository, repository) {
 		return u, invalid("A unit of %s was returned for %s.", u.Repository, repository)
@@ -136,32 +172,18 @@ func checkUnit(u Unit, repository, scoper string) (Unit, error) {
 	default:
 		return u, invalid("A unit's kind is feature, fix, refactor, chore or investigation, not %q.", u.Kind)
 	}
-	if len(u.Members) == 0 {
+	own := []Member{}
+	for _, m := range u.Members {
+		if m.AddedBy == "" || m.AddedBy == scoper {
+			own = append(own, m)
+		}
+	}
+	if len(own) == 0 {
 		return u, invalid("A unit has at least one member.")
 	}
-	members := slices.Clone(u.Members)
-	slices.SortFunc(members, func(a, b Member) int {
-		return strings.Compare(string(a.Type)+"\x00"+a.ID, string(b.Type)+"\x00"+b.ID)
-	})
-	for i, m := range members {
-		switch m.Type {
-		case MemberPullRequest:
-			if n, err := strconv.Atoi(m.ID); err != nil || n <= 0 || strconv.Itoa(n) != m.ID {
-				return u, invalid("A pull request member is a positive number, not %q.", m.ID)
-			}
-		case MemberSession, MemberCommit, MemberLinearIssue:
-			if strings.TrimSpace(m.ID) == "" {
-				return u, invalid("A %s member needs an ID.", m.Type)
-			}
-		default:
-			return u, invalid("Unknown member type %q.", m.Type)
-		}
-		if m.Confidence < 0 || m.Confidence > 1 {
-			return u, invalid("A member's confidence is between 0 and 1.")
-		}
-		if i > 0 && members[i-1].Ref == m.Ref {
-			return u, invalid("%s %s is in the unit once.", m.Type, m.ID)
-		}
+	members, err := checkUnitMembers(own, scoper)
+	if err != nil {
+		return u, err
 	}
 	u.Members = members
 	if u.Reasons == nil {
@@ -171,10 +193,11 @@ func checkUnit(u Unit, repository, scoper string) (Unit, error) {
 }
 
 // ReplaceUnits saves units as every unit scoper makes for repository, in one
-// transaction. A unit with an ID keeps it, so its identity survives members
-// joining; the ID must be one of the scoper's units of this repository. A unit
-// without an ID gets a new one. The scoper's units missing from units are
-// removed. It returns the saved units.
+// transaction, and returns them as stored. A unit with an ID keeps it, so its
+// identity survives members joining; the ID must be one of the scoper's units
+// of this repository. A unit without an ID gets a new one. The scoper's units
+// missing from units are removed. The scoper's members of a unit are replaced;
+// those a source added stay.
 func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, units []Unit) ([]Unit, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
 	if repository == "" || scoper == "" {
@@ -185,58 +208,57 @@ func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, uni
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	created := map[string]int64{}
-	rows, err := tx.QueryContext(ctx, `SELECT id, created FROM units WHERE repository=? AND scoper=?`, repository, scoper)
+	existing := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM units WHERE repository=? AND scoper=?`, repository, scoper)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id string
-		var at int64
-		if err := rows.Scan(&id, &at); err != nil {
+		if err := rows.Scan(&id); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		created[id] = at
+		existing[id] = true
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	out := make([]Unit, 0, len(units))
+	now := time.Now().UTC().Truncate(time.Millisecond).UnixMilli()
+	ids := make([]string, 0, len(units))
 	kept := map[string]bool{}
 	for _, unit := range units {
 		u, err := checkUnit(unit, repository, scoper)
 		if err != nil {
 			return nil, err
 		}
-		u.CreatedAt = now
 		if u.ID == "" {
 			u.ID = newID()
-		} else if at, ok := created[u.ID]; ok && !kept[u.ID] {
-			u.CreatedAt = time.UnixMilli(at).UTC()
-		} else {
-			return nil, invalid("Unit %s is not one of %s's units of %s, or is returned twice.", u.ID, scoper, repository)
+		} else if !existing[u.ID] || kept[u.ID] {
+			// A scoper's bug or two runs at once, not a person's input.
+			return nil, fmt.Errorf("unit %s is not one of %s's units of %s, or is returned twice", u.ID, scoper, repository)
 		}
 		kept[u.ID] = true
-		u.UpdatedAt = now
+		ids = append(ids, u.ID)
 		reasons, _ := json.Marshal(u.Reasons)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO units(id,repository,scoper,kind,title,intent,reasons,created,updated) VALUES(?,?,?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, title=excluded.title, intent=excluded.intent, reasons=excluded.reasons, updated=excluded.updated`,
-			u.ID, repository, scoper, string(u.Kind), u.Title, u.Intent, string(reasons), u.CreatedAt.UnixMilli(), now.UnixMilli()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO units(id,repository,scoper,kind,title,intent,reasons,created) VALUES(?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, title=excluded.title, intent=excluded.intent, reasons=excluded.reasons`,
+			u.ID, repository, scoper, string(u.Kind), u.Title, u.Intent, string(reasons), now); err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM unit_members WHERE unit_id=?`, u.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM unit_members WHERE unit_id=? AND added_by=?`, u.ID, scoper); err != nil {
 			return nil, err
 		}
+		// The scoper's claim on a member replaces a source's.
 		for _, m := range u.Members {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO unit_members(unit_id,type,ref,method,confidence,reason) VALUES(?,?,?,?,?,?)`, u.ID, string(m.Type), m.ID, m.Method, m.Confidence, m.Reason); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO unit_members(unit_id,type,ref,method,confidence,reason,added_by) VALUES(?,?,?,?,?,?,?)
+ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=excluded.confidence, reason=excluded.reason, added_by=excluded.added_by`,
+				u.ID, string(m.Type), m.ID, m.Method, m.Confidence, m.Reason, scoper); err != nil {
 				return nil, err
 			}
 		}
-		out = append(out, u)
 	}
-	for id := range created {
+	for id := range existing {
 		if kept[id] {
 			continue
 		}
@@ -247,7 +269,52 @@ ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, title=excluded.title, intent=e
 			return nil, err
 		}
 	}
-	return out, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	saved, err := s.Units(ctx, repository, scoper)
+	if err != nil {
+		return nil, err
+	}
+	order := make(map[string]int, len(ids))
+	for i, id := range ids {
+		order[id] = i
+	}
+	slices.SortFunc(saved, func(a, b Unit) int { return order[a.ID] - order[b.ID] })
+	return saved, nil
+}
+
+// AddMembers adds the members source found for a unit. A member already in
+// the unit keeps what the scoper or another source recorded; the source's own
+// members are updated. They stay when the scoper runs again.
+func (s *Store) AddMembers(ctx context.Context, unitID, source string, members []Member) error {
+	if source == "" {
+		return invalid("Members need the source that adds them.")
+	}
+	members, err := checkUnitMembers(members, source)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var found int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM units WHERE id=?`, unitID).Scan(&found); err != nil {
+		return err
+	}
+	if found == 0 {
+		return fmt.Errorf("unit %s: %w", unitID, ErrUnitNotFound)
+	}
+	for _, m := range members {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO unit_members(unit_id,type,ref,method,confidence,reason,added_by) VALUES(?,?,?,?,?,?,?)
+ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=excluded.confidence, reason=excluded.reason WHERE added_by=excluded.added_by`,
+			unitID, string(m.Type), m.ID, m.Method, m.Confidence, m.Reason, source); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Units returns the units scoper made for repository, oldest first; every
@@ -256,14 +323,14 @@ func (s *Store) Units(ctx context.Context, repository, scoper string) ([]Unit, e
 	return s.queryUnits(ctx, `repository=? AND (?='' OR scoper=?)`, strings.ToLower(strings.TrimSpace(repository)), scoper, scoper)
 }
 
-// Unit returns one unit, ErrNotFound when it does not exist.
+// Unit returns one unit, ErrUnitNotFound when it does not exist.
 func (s *Store) Unit(ctx context.Context, id string) (Unit, error) {
 	units, err := s.queryUnits(ctx, `id=?`, id)
 	if err != nil {
 		return Unit{}, err
 	}
 	if len(units) == 0 {
-		return Unit{}, fmt.Errorf("unit %s: %w", id, ErrNotFound)
+		return Unit{}, fmt.Errorf("unit %s: %w", id, ErrUnitNotFound)
 	}
 	return units[0], nil
 }
@@ -281,7 +348,7 @@ func (s *Store) UnitsOfSession(ctx context.Context, id string) ([]Unit, error) {
 }
 
 func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Unit, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created,updated FROM units WHERE `+where+` ORDER BY created, id`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created FROM units WHERE `+where+` ORDER BY created, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -291,14 +358,14 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 	for rows.Next() {
 		var u Unit
 		var reasons string
-		var created, updated int64
-		if err := rows.Scan(&u.ID, &u.Repository, &u.Scoper, &u.Kind, &u.Title, &u.Intent, &reasons, &created, &updated); err != nil {
+		var created int64
+		if err := rows.Scan(&u.ID, &u.Repository, &u.Scoper, &u.Kind, &u.Title, &u.Intent, &reasons, &created); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(reasons), &u.Reasons); err != nil {
 			return nil, err
 		}
-		u.CreatedAt, u.UpdatedAt = time.UnixMilli(created).UTC(), time.UnixMilli(updated).UTC()
+		u.CreatedAt = time.UnixMilli(created).UTC()
 		u.Members = []Member{}
 		index[u.ID] = len(out)
 		out = append(out, u)
@@ -310,7 +377,7 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 	for _, u := range out {
 		ids = append(ids, u.ID)
 	}
-	members, err := s.db.QueryContext(ctx, `SELECT unit_id,type,ref,method,confidence,reason FROM unit_members WHERE unit_id IN (`+strings.Repeat("?,", len(ids)-1)+`?) ORDER BY unit_id, type, ref`, ids...)
+	members, err := s.db.QueryContext(ctx, `SELECT unit_id,type,ref,method,confidence,reason,added_by FROM unit_members WHERE unit_id IN (`+strings.Repeat("?,", len(ids)-1)+`?) ORDER BY unit_id, type, ref`, ids...)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +385,7 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 	for members.Next() {
 		var id string
 		var m Member
-		if err := members.Scan(&id, &m.Type, &m.ID, &m.Method, &m.Confidence, &m.Reason); err != nil {
+		if err := members.Scan(&id, &m.Type, &m.ID, &m.Method, &m.Confidence, &m.Reason, &m.AddedBy); err != nil {
 			return nil, err
 		}
 		out[index[id]].Members = append(out[index[id]].Members, m)

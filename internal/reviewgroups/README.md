@@ -137,23 +137,30 @@ feature, a Linear issue), with pull requests as members.
 - Its members are pull requests (by number), root sessions (by ID), commits
   (by SHA) and Linear issues (by key), at least one, each once. Each member
   records why it belongs as a linkage match does: the method that found it,
-  a confidence from 0 to 1 and a reason a reviewer can read.
+  a confidence from 0 to 1 and a reason a reviewer can read, and which
+  scoper or source added it.
 - A pull request can be in several units, of one scoper or of several.
 - A **scoper** (`Scoper`) decides units: given the units it made before for a
   repository, it returns all of them now. A unit that goes on keeps its ID,
   so its identity survives members joining or leaving; one without an ID is
-  new. `Store.ReplaceUnits` saves the result in one transaction and removes
-  the scoper's units it no longer returns. Another scoper's units are never
-  touched. Invalid units refuse the whole replacement with `invalid_group`.
+  new. `Store.ReplaceUnits` saves the result in one transaction: it replaces
+  the scoper's members of each unit and removes the scoper's units it no
+  longer returns. Another scoper's units are never touched. Invalid units
+  refuse the whole replacement with `invalid_group`; an ID that is not one
+  of the scoper's units of the repository refuses it too. One scoper runs
+  for a repository at a time.
 - A **source** (`Source`) adds members and context to a unit, such as the
   Linear issues it references or a pull request's diff. Its context text is
   untrusted data for a prompt, and what it could not read it lists as
-  missing rather than failing.
+  missing rather than failing. `Store.AddMembers` saves the members it adds;
+  they stay when the scoper runs again. A member the scoper or another
+  source already added keeps their reason; the scoper's claim on a member a
+  source added replaces the source's.
 - `UnitsOfPullRequest` and `UnitsOfSession` look up the units a pull request
   or a session is in; `Units` lists a repository's units, of one scoper or
   all.
 
-Nothing lists or reviews units yet, and they have no routes.
+Units have no routes, and nothing reviews them.
 
 ## Storage
 
@@ -166,9 +173,8 @@ any one clone.
 | `groups(id, repository, name, members, stack, chain, created, updated, deleted)` | definitions; `members` is a JSON array of numbers; `stack` marks a stack group; `chain` is a stack group's saved placements (parent, branches, author, merged flag) for every member, merged ones included; `deleted` is a soft-delete time, 0 while live |
 | `versions(group_id, version, metadata, members, document)` | immutable combined reviews keyed by group ID and version; `metadata` is `store.Metadata`; `members` is the reviewed `stack.members` copied out of the document for listing |
 | `stack_summaries(group_id, summary)` | one row per stack group, replaced when written again: `summary` is JSON with the text, the member reviews it read (`members`, each `{number, review_version}`), the model, the prompt and the time |
-
-| `units(id, repository, scoper, kind, title, intent, reasons, created, updated)` | review units; `reasons` is a JSON array of strings; `created` is kept while the unit keeps its ID |
-| `unit_members(unit_id, type, ref, method, confidence, reason)` | each unit's members, keyed by unit, type and ref; the `(type, ref)` index answers which units a pull request or session is in |
+| `units(id, repository, scoper, kind, title, intent, reasons, created)` | review units; `reasons` is a JSON array of strings |
+| `unit_members(unit_id, type, ref, method, confidence, reason, added_by)` | each unit's members, keyed by unit, type and ref; the `(type, ref)` index answers which units a pull request or session is in |
 
 A stack summary is not a review version: it has no document and no
 history, and keeping the member review versions it read in the row lets
