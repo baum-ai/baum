@@ -6256,6 +6256,17 @@ is left behind and logged, so a stop ends well inside the client's 35 s wait.
 The client waits until the lock is free.
 SIGINT and SIGTERM stop it the same way.
 
+A daemon that crashes or is killed cannot cancel its jobs, and the next start
+retries an interrupted automatic job, so it first stops the agents the crash
+left running. Each agent CLI runs in its own process group (`internal/proc`),
+which the daemon records with its leader's start time and the boot in
+`agent-groups.json` in its state directory while the agent runs. On start,
+before the queue opens, it kills each recorded group of this boot whose leader
+is still that process, or whose leader is gone (no new process gets a pid
+while a group of that id exists), and removes the file. On Linux the agent CLI
+also gets `SIGKILL` as soon as the daemon dies (`Pdeathsig`); macOS has no such
+signal, so there an agent runs on until the next start.
+
 ### Environment
 
 Whatever started it (an agent hook with the agent's environment, the desktop
