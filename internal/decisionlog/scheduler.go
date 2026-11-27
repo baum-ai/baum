@@ -1,6 +1,7 @@
 package decisionlog
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"sync"
@@ -122,9 +123,9 @@ type Scheduler struct {
 	queued map[key]bool
 	order  []key
 	wake   chan struct{}
-	// retry is when a scope extraction that failed, or could not be made
-	// for now, is queued again, by session.
-	retry map[key]time.Time
+	// scopeRetry is how long a scope extraction that failed, or could not
+	// be made for now, waits to be queued again; zero is FailureDelay.
+	scopeRetry time.Duration
 }
 
 // key is a queued session; scope marks a queued scope extraction, apart
@@ -142,7 +143,7 @@ func (s *Scheduler) now() time.Time {
 }
 
 func (s *Scheduler) init() {
-	s.once.Do(func() { s.queued, s.wake, s.retry = map[key]bool{}, make(chan struct{}, 1), map[key]time.Time{} })
+	s.once.Do(func() { s.queued, s.wake = map[key]bool{}, make(chan struct{}, 1) })
 }
 
 // Enqueue asks for the session to be captured; a session already waiting is
@@ -191,7 +192,7 @@ func (s *Scheduler) tick(memos map[key]memo, backstop bool) {
 			s.enqueue(k)
 		}
 		// Queued after its capture, so the scope reads its decisions.
-		if s.Scope != nil && idle(session, now) && (!session.LastActivityAt.Equal(m.scoped) || s.retryDue(k, now)) {
+		if s.Scope != nil && idle(session, now) && !session.LastActivityAt.Equal(m.scoped) {
 			m.scoped = session.LastActivityAt
 			s.enqueue(key{agent: k.agent, id: k.id, scope: true})
 		}
@@ -202,26 +203,6 @@ func (s *Scheduler) tick(memos map[key]memo, backstop bool) {
 			delete(memos, k)
 		}
 	}
-	s.mu.Lock()
-	for k := range s.retry {
-		if !seen[k] {
-			delete(s.retry, k)
-		}
-	}
-	s.mu.Unlock()
-}
-
-// retryDue reports whether the session's scope extraction is to be tried
-// again now.
-func (s *Scheduler) retryDue(k key, now time.Time) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	at, ok := s.retry[k]
-	if ok && !now.Before(at) {
-		delete(s.retry, k)
-		return true
-	}
-	return false
 }
 
 // Run evaluates the triggers every Tick, queues a session that is about to
@@ -297,18 +278,18 @@ func (s *Scheduler) work(ctx context.Context) {
 			}
 			// A failure, its backoff or a missing backend is tried again
 			// once the failure delay passed, without new activity.
-			retry := report.Outcome == OutcomeFailed || report.Outcome == OutcomeThrottled ||
-				(report.Outcome == OutcomeSkipped && report.Reason == ReasonUnavailable)
-			s.mu.Lock()
-			if retry {
-				s.retry[key{agent: k.agent, id: k.id}] = s.now().Add(FailureDelay)
-			} else {
-				delete(s.retry, key{agent: k.agent, id: k.id})
+			if report.Outcome == OutcomeFailed || report.Outcome == OutcomeThrottled ||
+				(report.Outcome == OutcomeSkipped && report.Reason == ReasonUnavailable) {
+				time.AfterFunc(cmp.Or(s.scopeRetry, FailureDelay), func() { s.enqueue(k) })
 			}
-			s.mu.Unlock()
 			continue
 		}
 		report, err := s.Worker.Capture(ctx, target, Options{})
+		// A capture that saved decisions after the session went idle changes
+		// its scope signals: the scope follows, at no cost when unchanged.
+		if s.Scope != nil && report.Outcome == OutcomeExtracted && idle(session, s.now()) {
+			s.enqueue(key{agent: k.agent, id: k.id, scope: true})
+		}
 		// What the Timeline shows changes with saved decisions, a skip or a
 		// settled attempt; a capture that stopped before any is not one.
 		if s.Changed != nil && ctx.Err() == nil && (report.Outcome == OutcomeExtracted || report.Outcome == OutcomeSkipped ||

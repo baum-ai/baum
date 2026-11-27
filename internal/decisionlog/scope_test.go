@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -11,14 +12,15 @@ import (
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/livesessions"
+	"github.com/baum-ai/baum/internal/reviewgroups"
 )
 
-const scopeReply = `{"intent":"Cache sessions in SQLite.","title":"SQLite session cache.","kind":"feature"}`
+const scopeReplyJSON = `{"intent":"Cache sessions in SQLite.","title":"SQLite session cache.","kind":"feature","other_work":["Fix the login page."]}`
 
 func newScopeFixture(t *testing.T) (*fixture, *Scopes) {
 	t.Helper()
 	f := newFixture(t)
-	f.backend.document = scopeReply
+	f.backend.document = scopeReplyJSON
 	write(t, f.path, claudeTurn("s1", 1, "Use SQLite for the cache, not Redis. Mail "+plantedMail+" when done.", "Done."))
 	return f, &Scopes{Store: f.store, Registry: f.registry, Config: f.capturer.Config, Backends: f.capturer.Backends, Home: f.home}
 }
@@ -34,7 +36,7 @@ func TestScopeExtractsOnceAndAgainWhenTheSessionChanges(t *testing.T) {
 	if err != nil || scope == nil {
 		t.Fatalf("%+v %v", scope, err)
 	}
-	if scope.Kind != KindFeature || scope.Title != "SQLite session cache" || scope.Intent != "Cache sessions in SQLite." ||
+	if scope.Kind != reviewgroups.KindFeature || len(scope.OtherWork) != 1 || scope.OtherWork[0] != "Fix the login page" || scope.Title != "SQLite session cache" || scope.Intent != "Cache sessions in SQLite." ||
 		scope.Prompt != ScopePromptVersion || scope.Repository != "o/r" || scope.Fingerprint == "" || !scope.ExtractedAt.Equal(f.clock.now) {
 		t.Fatalf("%+v", scope)
 	}
@@ -100,7 +102,7 @@ func TestScopeKeepsTheLastScopeThroughFailures(t *testing.T) {
 	}
 	// A change gives the session its tries again.
 	f.appendTurn(t, 3, "Use the pool.")
-	f.backend.document = scopeReply
+	f.backend.document = scopeReplyJSON
 	if report, err := scopes.Extract(ctx, f.target); err != nil || report.Outcome != OutcomeExtracted {
 		t.Fatalf("%+v %v", report, err)
 	}
@@ -120,6 +122,27 @@ func TestScopeEnsureExtractsANewSession(t *testing.T) {
 	f.backend.fail = errors.New("provider down")
 	if scope, _, err := scopes.Ensure(ctx, f.target); err == nil || scope != nil {
 		t.Fatalf("%+v %v", scope, err)
+	}
+}
+
+func TestScopeEnsureDoesNotWaitForAnotherExtraction(t *testing.T) {
+	f, scopes := newScopeFixture(t)
+	scopes.mu.Lock()
+	defer scopes.mu.Unlock()
+	if scope, report, err := scopes.Ensure(context.Background(), f.target); err != nil || scope != nil || report.Outcome != OutcomeThrottled || f.backend.calls != 0 {
+		t.Fatalf("%+v %+v %v", scope, report, err)
+	}
+}
+
+// A transcript that is gone leaves the store's signals; with none of those
+// there is nothing to call for.
+func TestScopeWithoutATranscriptReadsTheStore(t *testing.T) {
+	f, scopes := newScopeFixture(t)
+	if err := os.Remove(f.path); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := scopes.Extract(context.Background(), f.target); err != nil || report.Outcome != OutcomeSkipped || report.Reason != ReasonNoSignals {
+		t.Fatalf("%+v %v", report, err)
 	}
 }
 
@@ -160,15 +183,17 @@ func TestParseScope(t *testing.T) {
 		`{"intent":"Do it.","title":"T","kind":"epic"}`,
 		`{"intent":"","title":"T","kind":"fix"}`,
 		`{"intent":"Do it.","title":"` + strings.Repeat("t", maxScopeTitleRunes+1) + `","kind":"fix"}`,
-		`{"intent":"Do it.","title":"T","kind":"fix","why":"extra"}`,
+		`{"intent":"Do it.","title":"T","kind":"fix","other_work":[],"why":"extra"}`,
+		`{"intent":"Do it.","title":"T","kind":"fix","other_work":[""]}`,
+		`{"intent":"Do it.","title":"T","kind":"fix","other_work":["a","b","c","d","e","f"]}`,
 	} {
-		if _, _, _, err := parseScope([]byte(reply)); err == nil {
+		if _, err := parseScope([]byte(reply)); err == nil {
 			t.Errorf("accepted %s", reply)
 		}
 	}
-	kind, title, intent, err := parseScope([]byte(`{"intent":" Fix  the\nmenus. ","title":"Menus over panels.","kind":"fix"}`))
-	if err != nil || kind != KindFix || title != "Menus over panels" || intent != "Fix the menus." {
-		t.Fatalf("%q %q %q %v", kind, title, intent, err)
+	reply, err := parseScope([]byte(`{"intent":" Fix  the\nmenus. ","title":"Menus over panels.","kind":"fix"}`))
+	if err != nil || reply.Kind != reviewgroups.KindFix || reply.Title != "Menus over panels" || reply.Intent != "Fix the menus." || reply.OtherWork == nil {
+		t.Fatalf("%+v %v", reply, err)
 	}
 }
 
@@ -233,7 +258,7 @@ func TestSchedulerExtractsTheScopeOfIdleSessions(t *testing.T) {
 	ended := livesessions.Session{Agent: "claude-code", ID: "ended", State: livesessions.StateEnded, LastActivityAt: t0, Repository: "o/r"}
 	running := livesessions.Session{Agent: "claude-code", ID: "busy", State: livesessions.StateRunning, LastActivityAt: t0.Add(-time.Hour), Repository: "o/r"}
 	tracker := &fakeTracker{sessions: []livesessions.Session{quiet, ended, running}}
-	worker, scopes := &fakeWorker{}, &fakeScopes{}
+	worker, scopes := &fakeWorker{outcome: OutcomeUnchanged}, &fakeScopes{}
 	s := &Scheduler{Tracker: tracker, Worker: worker, Scope: scopes, Now: now, Tick: time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -257,28 +282,35 @@ func TestSchedulerExtractsTheScopeOfIdleSessions(t *testing.T) {
 }
 
 func TestSchedulerRetriesAFailedScope(t *testing.T) {
-	c := &clock{t0}
-	var clockMu sync.Mutex
-	now := func() time.Time {
-		clockMu.Lock()
-		defer clockMu.Unlock()
-		return c.now
-	}
 	ended := livesessions.Session{Agent: "claude-code", ID: "ended", State: livesessions.StateEnded, LastActivityAt: t0, Repository: "o/r"}
 	scopes := &fakeScopes{fail: map[string]bool{"ended": true}}
-	s := &Scheduler{Tracker: &fakeTracker{sessions: []livesessions.Session{ended}}, Worker: &fakeWorker{}, Scope: scopes, Now: now, Tick: time.Millisecond}
+	s := &Scheduler{Tracker: &fakeTracker{sessions: []livesessions.Session{ended}}, Worker: &fakeWorker{outcome: OutcomeUnchanged}, Scope: scopes,
+		Now: (&clock{t0}).Now, Tick: time.Millisecond, scopeRetry: 50 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
-
 	waitFor(t, "the first try", func() bool { return len(scopes.ids()) == 1 })
-	time.Sleep(20 * time.Millisecond)
-	if n := len(scopes.ids()); n != 1 {
-		t.Fatalf("tried again before the delay: %d", n)
-	}
-	clockMu.Lock()
-	c.now = c.now.Add(FailureDelay)
-	clockMu.Unlock()
 	waitFor(t, "the retry", func() bool { return len(scopes.ids()) == 2 })
+}
+
+// A capture that saved decisions after the session went idle queues its
+// scope again: the first one may have read the session before them.
+func TestSchedulerRescopesAfterALateCapture(t *testing.T) {
+	ended := livesessions.Session{Agent: "claude-code", ID: "ended", State: livesessions.StateEnded, LastActivityAt: t0, Repository: "o/r"}
+	scopes, source := &fakeScopes{}, &fakeSource{}
+	worker := &fakeWorker{outcome: OutcomeUnchanged}
+	s := &Scheduler{Tracker: &fakeTracker{sessions: []livesessions.Session{ended}}, Source: source, Worker: worker, Scope: scopes,
+		Now: (&clock{t0}).Now, Tick: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "the scope", func() bool { return len(scopes.ids()) == 1 })
+	waitFor(t, "the subscription", func() bool { source.mu.Lock(); defer source.mu.Unlock(); return source.ch != nil })
+	worker.mu.Lock()
+	worker.outcome = OutcomeExtracted
+	worker.mu.Unlock()
+	source.send("claude-code", "ended")
+	waitFor(t, "the scope after the capture", func() bool { return len(scopes.ids()) == 2 })
 }

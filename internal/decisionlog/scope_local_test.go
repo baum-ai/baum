@@ -49,7 +49,14 @@ func TestLocalSessionScopes(t *testing.T) {
 		if !ok {
 			continue
 		}
-		report, err := scopes.Extract(ctx, Target{Agent: agent, ID: id})
+		// A session capture never stored is found by its file name.
+		target := Target{Agent: agent, ID: id, Repository: os.Getenv("BAUM_SCOPE_REPO")}
+		if agent == "claude-code" {
+			if found, _ := filepath.Glob(filepath.Join(sessionHome(""), ".claude", "projects", "*", id+".jsonl")); len(found) == 1 {
+				target.Path = found[0]
+			}
+		}
+		report, err := scopes.Extract(ctx, target)
 		scope, readErr := store.SessionScope(ctx, agent, id)
 		if readErr != nil {
 			t.Fatal(readErr)

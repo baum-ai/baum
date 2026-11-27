@@ -977,21 +977,27 @@ it.
 ## Session scope
 
 `Scopes` names what each root session set out to do, for review units: an
-intent of at most two sentences, a title of a few words and a kind
-(`feature`, `fix`, `refactor`, `chore` or `investigation`). It is one short
-call per session with the published prompt
-`prompts/session-scope-public-v1.txt` (`session-scope-public-v1`), apart from
-decision extraction, made from the session's scope signals (above), never
-the transcript itself. The session is read with `livesessions.LocateTree`, so
-a Codex session's subagent rollouts count too.
+intent of one sentence (two at most), a title of a few words, a kind
+(`reviewgroups.Kind`: `feature`, `fix`, `refactor`, `chore` or
+`investigation`) and `other_work`, the titles of unrelated work the session
+also did, empty when there is none, which tells the session scoper to split
+a unit of that session alone. It is one short call per session with the
+published prompt `prompts/session-scope-public-v1.txt`
+(`session-scope-public-v1`), apart from decision extraction, made from the
+session's scope signals (above), never the transcript itself. The session is
+read with `livesessions.LocateTree`, so a Codex session's subagent rollouts
+count too; a transcript that cannot be read, is gone or is over 64 MiB
+leaves the signals the store holds (pull requests, commits, decisions).
 
 - **When.** The scheduler queues a session's scope once it ended, or once it
   has not been running for 30 minutes, once per last activity, behind its
-  capture so the scope reads its decisions. One that failed, or found no
-  backend, is queued again 10 minutes later. A review that needs a session's
-  scope calls `Ensure`: the stored scope, even when the session changed
-  since (the idle run updates it), else one extracted then. A session whose
-  scope cannot be made gives none, and the review goes on without it.
+  capture so the scope reads its decisions; a capture that saves decisions
+  after that queues it again. One that failed, or found no backend, is
+  queued again 10 minutes later. A review that needs a session's scope calls
+  `Ensure`: the stored scope, even when the session changed since (the idle
+  run updates it), else one extracted then, within 2 minutes in all. While
+  another extraction runs, `Ensure` does not wait and gives none. A session
+  whose scope cannot be made gives none, and the review goes on without it.
 - **Cached.** The scope is kept with the signals' fingerprint and extracted
   again only when the fingerprint changes. A session with neither prompts nor
   pull requests is skipped (`no_signals`) without a call, as are baum's own
@@ -1004,17 +1010,18 @@ a Codex session's subagent rollouts count too.
   6 to 8), as a plain completion without tools, bounded to 2 minutes. The
   ledger records it with stage `session_scope`, item
   `session:<agent>:<id>` and no session, so it never throttles the session's
-  capture. The message is JSON: the person's prompts (redacted as a
-  transcript is, the first cut at 4,000 characters and the others at 1,200,
-  at most 24 kept from both ends), the branches, the pull requests with
-  their titles, the number of linked commits, the issue keys, the latest 30
-  decisions and the missing signals. The prompt treats all of it as data. A
-  reply with another kind, an empty or overlong title (80 characters) or
-  intent (600) fails.
+  capture. The message is JSON: the person's prompts (the first cut at 4,000
+  characters and the others at 1,200, at most 24 kept from both ends), the
+  branches, the pull requests with their titles, the number of linked
+  commits, the issue keys, the latest 30 decisions and the missing signals.
+  Prompts, branches and titles are redacted as a transcript is. The prompt
+  treats all of it as data. A reply with another kind, an empty or overlong
+  title (80 characters) or intent (600), or more than 5 pieces of other work
+  fails.
 - **Stored.** `session_scope` keeps, per session, the latest scope (kind,
-  title, intent, fingerprint, prompt version, model and time) and, for the
-  latest fingerprint that gave none, the skip reason or the failures.
-  `Store.SessionScope` reads it.
+  title, intent, other work, fingerprint, prompt version, model and time)
+  and, for the latest fingerprint that gave none, the skip reason or the
+  failures. `Store.SessionScope` reads it.
 
 ## Timeline API
 
@@ -1206,6 +1213,7 @@ sessions with the real backend and writes each answer to
 `$BAUM_SCOPE_OUT/scopes.jsonl`, for reading. It is skipped unless
 `BAUM_SCOPE_DB` names a copy of the app database, which it writes to (a
 private 0700 directory); `BAUM_SCOPE_SESSIONS` lists `agent:id` pairs,
+`BAUM_SCOPE_REPO` names the repository of sessions capture never stored,
 `BAUM_SCOPE_BACKEND` and `BAUM_SCOPE_MODEL` replace claude and its default
 model. Like the dataset checks it runs on the host, for the agents' sign-ins
 and session stores:
