@@ -1,0 +1,64 @@
+# scopeeval
+
+`scopeeval` runs the session scoper of review units over a labelled set of
+real sessions and writes the units it proposes beside the units a person
+expects, so a scoper or prompt change can be judged by reading both.
+
+It is developer tooling, not part of the `baum` binary. It reads this
+computer's agent sessions and the desktop app's database read-only, calls
+nothing else and writes one file.
+
+```sh
+go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] [-home <dir>]
+```
+
+- `-cases`: the labelled set (below). Labelled sets hold session IDs and pull
+  request numbers of a real repository, so they are not kept in this module.
+- `-db`: the app database (default: this computer's), opened read-only.
+- `-home`: the home directory holding the Claude Code, Codex and Cursor
+  session stores (default: yours).
+
+## The labelled set
+
+A JSON object with the `repository` (owner/name) and its `cases`. A case is
+the root sessions a scoper is given together, and what it should make of
+them:
+
+- `id`, `note`, and `covers`: what the case exercises, any of
+  `several_prs` (one session with several pull requests), `several_sessions`
+  (several sessions on one pull request), `side_task` (unrelated work inside
+  a session), `no_pr` (a session with no pull request), `shared_branch`
+  (sessions that share a branch but not their work) and `single`.
+- `sessions`: each root session's `agent` (`claude-code`, `codex` or
+  `cursor`) and `id`.
+- `expected`: the units, each with a `title`, a `kind` (as review units
+  have), a one-sentence `intent`, its `sessions` (IDs) and `pull_requests`
+  (numbers), and the labeller's `confidence` (`high`, `medium` or `low`)
+  with a short `reason`.
+- `no_unit`: sessions that should be in no unit, such as one that did no
+  work in the repository, each with a `confidence` and a `reason`.
+
+Every session of a case is in at least one expected unit (a session with a
+side task is in two) or in `no_unit`, never both; a set that breaks this is
+refused before anything is read. A test checks a set kept at
+`../../../tools/prompt-eval/scoper/cases.json` (or `SCOPEEVAL_CASES`) when
+there is one.
+
+## What it writes
+
+For each case it reads every session's scope signals
+(`decisionlog.ScopeSignals`, with subagents through `livesessions.LocateTree`)
+and gives them to the scoper, `scopeSessions` in `main.go`, which returns
+the case's units. Until the session scoper's core is called there, it
+proposes none and a run shows the expected units alone.
+
+The output is a prompt evaluation job attempt (`job: session_scope`):
+`output` holds each case with its labels, the signals the scoper read and
+the units it proposed (or why it failed), and `view` is a feature log in
+which every unit is a feature titled `<case> · expected · <title>` or
+`<case> · proposed · <title>`, with its pull requests and sessions, and
+the intent, the confidence and reasons and the sessions' short IDs in its
+description (the feature list counts sessions by their decisions, which
+this view has none of). Searching the
+log for a case's ID lists its expected and proposed units together. The
+file holds the sessions' prompts: keep it out of version control.
