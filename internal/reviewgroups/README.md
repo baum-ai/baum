@@ -289,7 +289,9 @@ prepared and run as below, with its kind, intent and evidence.
    `review-unit-public-v1.md` after the shared text. It leads the overview
    with what the unit achieves against its intent, then how its pull
    requests fit together; the sections, which may cover hunks of several
-   members, carry what needs attention. A section of the outline with a
+   members, carry what needs attention. It is about as long as one pull
+   request's review: one to six logical sections for the whole unit, and
+   details sized as for one pull request. A section of the outline with a
    member section's `MemberSectionID` and the same hunks takes that
    section's saved details (`MemberSections`, as `StagedRun.Reuse`, with the
    group's own previous version, whose sections win an ID both hold): hunk

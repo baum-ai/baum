@@ -3,10 +3,12 @@
 `scopeeval` runs the session scoper of review units over a labelled set of
 real sessions and writes the units it proposes beside the units a person
 expects, so a scoper or prompt change can be judged by reading both.
+Its `review` subcommand writes the reviews of the set's units beside their
+members' reviews ([Unit reviews](#unit-reviews)).
 
 It is developer tooling, not part of the `baum` binary. It reads this
 computer's agent sessions and the desktop app's database read-only, calls
-nothing else and writes one file.
+nothing else and writes one file (the scoper run; `review` calls the model).
 
 ```sh
 go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] [-home <dir>]
@@ -62,3 +64,31 @@ description (the feature list counts sessions by their decisions, which
 this view has none of). Searching the
 log for a case's ID lists its expected and proposed units together. The
 file holds the sessions' prompts: keep it out of version control.
+
+## Unit reviews
+
+```sh
+scopeeval review -cases <set.json> -clone <clone> -out <dir> -units <case>,<case> [-prompt <file>] [-model <name>] [-max-cost-usd 15] [-db <app.sqlite>]
+```
+
+`review` writes the review of every unit of the named cases with two or more
+pull requests, as the desktop app's composer writes a unit's review
+(`generate.Run` with a group, the unit prompts, staged), beside each
+member's saved review. Everything it reads is local, so it needs no GitHub
+token:
+
+- each member's latest saved review from the clone's review store, and its
+  code from the clone at the head and base that review read;
+- each member's title, description, author and branches from the app's
+  database, opened read-only; checks, comments and review threads are left
+  out;
+- the unit's kind and intent from the set, and its sessions' prompts and
+  decisions through the session unit source.
+
+It runs Claude Code with your sign-in, as the desktop app does, so run it on
+the host. `-prompt` replaces the unit text (`review-group`) with a
+candidate. The output directory holds prompt evaluation pull request review
+attempts (`attempts/`, with `captures/`): the unit's under the root member's
+number and each member's own, and `summary.json` with each review's
+sections and words of prose, the unit's calls and cost. It holds
+repository code and session evidence: keep it out of version control.

@@ -2601,7 +2601,7 @@ prompt of a review of several pull requests, a review group's or a review
 unit's (`unit-review-public-v1`): the staged review's prompts with
 `review-unit-public-v1.md` after the shared text, which says how its bundle,
 per-member checkout and `members.json` differ, what the review leads with,
-and how a section reuses a member's saved section (see "Review groups").
+that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
 `prompt.V2Prompts` (`review-v2-public-v3`) embeds the shared text and one

@@ -34,9 +34,25 @@ requests together".
 - **What the reader needs, in this order.** The overview's `text` first says
   what the unit achieves, measured against its intent when it has one: is
   the intent met, partly met, or exceeded by work outside it? Then how the
-  pull requests fit together: what each contributes, where one depends on
-  another, and whether they must merge in a particular order. The sections
-  then carry what needs a reviewer's attention, the riskiest first.
+  pull requests fit together: where one depends on another, and whether they
+  must merge in a particular order; name a member (`#N`) only where its
+  part matters to that. Three or four sentences in all, under 80 words, not
+  a sentence per member. What needs a reviewer's attention comes next: the
+  recommendation names the sections to look at, and the sections carry it,
+  the riskiest first.
+- **One review's length.** The reader has the time of one pull request's
+  review, not one for each member, and each member keeps its own review.
+  The whole review is about as long as the longest member's review in
+  `members.json`, not the sum of them: where the work is the same, say it
+  once, more briefly than the members did. Concretely:
+  - one to six logical sections for the whole unit, however many members
+    it has;
+  - the context: `area`, and at most one other part, two sentences each;
+  - a section's assessment `reasons`: one sentence;
+  - a section's `behavior` block: at most three steps, each `text`,
+    `before` and `after` one sentence; a level 1 or 2 section has at most
+    two steps and no `intent` block;
+  - evidence: only items a reviewer would act on, at most three a section.
 - **Sections follow the work, not the pull requests.** A section may cover
   hunks of several members when they make one change together, such as an
   interface in one and its caller in another. Report what only shows across
