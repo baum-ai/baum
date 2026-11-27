@@ -336,17 +336,20 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
   lists it, so the app has a page for it. The index's title and state come
   first; the decision log's pull requests (`decisionlog.Store.UnitFacts`)
   fill in one the index does not list, such as a merged one.
-- `issues`: the unit's Linear issue members, completed from Linear (`key`,
-  `title`, `state`, `url`); one Linear cannot read (not connected, or not
-  found) keeps its key with the rest empty. An issue key a member pull
-  request's branch or title names is added when Linear reads it, with method
+- `issues`: the unit's Linear issue members, completed from what Linear
+  answered in the last five minutes (`key`, `title`, `state`, `url`), never
+  asking Linear, so the units never wait on it. A member Linear did not find
+  keeps its key with the rest empty. An issue key a member pull request's
+  branch or title names is added when Linear found it, with method
   `named_by` and a reason naming the pull requests, so text like `UTF-8`
-  adds nothing.
+  adds nothing. A key not read lately is `pending`, with its key only.
 - `sessions`, by root session ID, with the `agent` and scope `title` the
   decision log holds, empty when it holds none.
 
-A missing or invalid `repository` or `pr` is `invalid_request` (400). The
-daemon mounts it beside `/api/groups`.
+A missing or invalid `repository` or `pr` is `invalid_request` (400).
+`POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
+answers `{"issues":{KEY: {key, title, state, url}}}` with those it read. The
+daemon mounts both beside `/api/groups`.
 
 `PATCH` goes through `API.Update`, which a chat's proposal to rename a group
 or add and remove its pull requests also saves with (see "MCP server for

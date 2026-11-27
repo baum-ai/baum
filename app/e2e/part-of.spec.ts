@@ -26,7 +26,9 @@ test("a pull request in a unit shows it, with each member and why it is there", 
   const toggle = unitToggles(page);
   await expect(toggle).toHaveCount(1);
   await expect(toggle).toHaveText(
-    /Feature\s*Reuse the hosted review viewer\s*4 pull requests · 3 issues/,
+    // DEMO-42 was read from Linear lately and DEMO-99 is a member; DEMO-41,
+    // which #3's branch names, counts once Linear has read it.
+    /Feature\s*Reuse the hosted review viewer\s*4 pull requests · 2 issues/,
   );
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
@@ -49,13 +51,17 @@ test("a pull request in a unit shows it, with each member and why it is there", 
   ).toHaveAttribute("href", "https://github.com/acme/demo/pull/3");
   await expect(unit.getByText("Merged")).toBeVisible();
   await expect(unit.getByText("Holds commits made by session live-e2e (2).")).toBeVisible();
-  await expect(unit.getByText("commit_ref · 95%")).toBeVisible();
+  await expect(unit.getByText("commit link · 95%")).toBeVisible();
 
   // Linear issues link to Linear; one Linear cannot read keeps its key.
   await expect(unit.getByRole("link", { name: "Improve review navigation" })).toHaveAttribute(
     "href",
     "https://linear.app/acme/issue/DEMO-42",
   );
+  // Opening the unit reads the issues not read lately: DEMO-41 joins and
+  // Linear does not find DEMO-99, which keeps its key.
+  await expect(toggle).toHaveText(/4 pull requests · 3 issues/);
+  await expect(unit.getByRole("link", { name: "Extract the review header" })).toHaveCount(2);
   await expect(unit.getByText("DEMO-99")).toBeVisible();
   await expect(unit.getByText("Not read from Linear")).toBeVisible();
   await expect(unit.getByText("Named by the branch or title of #3.")).toBeVisible();

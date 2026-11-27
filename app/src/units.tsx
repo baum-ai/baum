@@ -16,7 +16,10 @@ type UnitPullRequest = Why & {
   url: string;
   review_page: boolean;
 };
-type UnitIssue = Why & { key: string; title: string; state: string; url: string };
+type LinearIssue = { key: string; title: string; state: string; url: string };
+/** `pending`: not read from Linear lately; the page reads it when the unit
+ *  is opened. */
+type UnitIssue = Why & LinearIssue & { pending?: boolean };
 type UnitSession = Why & { id: string; agent: string; title: string };
 /** A review unit the pull request is in (`GET api/units`). */
 export type Unit = {
@@ -68,6 +71,35 @@ const kindLabel: Record<string, string> = {
 
 const stateLabel: Record<string, string> = { open: "Open", closed: "Closed", merged: "Merged" };
 
+/** How a member was found, in words; an unknown method shows as written. */
+const methodLabel: Record<string, string> = {
+  pr_created: "opened in the session",
+  root_session: "root session",
+  unit_call: "split by the unit call",
+  commit_ref: "commit link",
+  entire_checkpoint: "Entire checkpoint",
+  trailer: "co-author trailer",
+  files_overlap: "same files",
+  start_commit: "start commit",
+  manual: "linked by hand",
+  named_by: "named by a pull request",
+};
+
+/** The unit's Linear issues as the page shows them: a pending one waits for
+ *  read (null while reading), then takes what Linear answered. A pending
+ *  member Linear did not answer keeps its key; a pending issue a pull request
+ *  only named is dropped, as it was no issue. `reading` marks one still
+ *  waiting. */
+function shownIssues(issues: UnitIssue[], read: Record<string, LinearIssue> | null) {
+  return issues.flatMap((issue): (UnitIssue & { reading?: boolean })[] => {
+    if (!issue.pending) return [issue];
+    if (!read) return [{ ...issue, reading: true }];
+    const found = read[issue.key];
+    if (found) return [{ ...issue, ...found }];
+    return issue.method === "named_by" ? [] : [issue];
+  });
+}
+
 function count(n: number, one: string, many: string) {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -117,6 +149,34 @@ function UnitFold({
   const [open, setOpen] = useState(false);
   const id = useId();
   const kind = kindLabel[unit.kind];
+  // Issues not read from Linear lately are read once the unit is opened, so
+  // the page never waits on Linear for the units.
+  const pending = unit.issues.filter((issue) => issue.pending).map((issue) => issue.key);
+  const [read, setRead] = useState<Record<string, LinearIssue> | null>(null);
+  const wantsRead = open && pending.length > 0 && read === null;
+  const pendingKeys = pending.join(",");
+  useEffect(() => {
+    if (!wantsRead) return;
+    const abort = new AbortController();
+    request<{ issues?: Record<string, LinearIssue> }>(
+      "api/units/issues",
+      { keys: pendingKeys.split(",") },
+      "POST",
+      abort.signal,
+    )
+      .then((answer) => {
+        if (!abort.signal.aborted) setRead(answer.issues ?? {});
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setRead({});
+      });
+    return () => abort.abort();
+  }, [wantsRead, pendingKeys]);
+  const issues = shownIssues(unit.issues, read);
+  // A key a pull request only named counts once Linear has read it.
+  const issueCount = issues.filter(
+    (issue) => !(issue.reading && issue.method === "named_by"),
+  ).length;
   return (
     <div className="local-group-fold local-unit">
       <button
@@ -133,10 +193,12 @@ function UnitFold({
             {kind}
           </Badge>
         ) : null}
-        <span className="local-unit-title">{unit.title}</span>
+        <span className="local-unit-title" title={unit.title}>
+          {unit.title}
+        </span>
         <span className="flex-none text-tertiary">
           {count(unit.pull_requests.length, "pull request", "pull requests")}
-          {unit.issues.length > 0 ? ` · ${count(unit.issues.length, "issue", "issues")}` : ""}
+          {issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""}
         </span>
       </button>
       {open ? (
@@ -146,7 +208,9 @@ function UnitFold({
           className="local-group-panel local-unit-panel"
         >
           <header className="local-unit-head">
-            <p className="text-base text-primary">{unit.intent}</p>
+            {/* The line above may cut a long title short. */}
+            <p className="text-base font-medium text-primary">{unit.title}</p>
+            <p className="text-base text-secondary">{unit.intent}</p>
             {unit.reasons.map((reason) => (
               <p key={reason} className="text-xs text-tertiary">
                 {reason}
@@ -194,9 +258,9 @@ function UnitFold({
               </li>
             ))}
           </UnitList>
-          {unit.issues.length > 0 ? (
+          {issues.length > 0 ? (
             <UnitList label="Linear issues">
-              {unit.issues.map((issue) => (
+              {issues.map((issue) => (
                 <li key={issue.key} className="local-group-member local-unit-member">
                   <span className="local-group-number inline-flex items-center gap-1.5">
                     <LinearIcon size={12} />
@@ -208,7 +272,9 @@ function UnitFold({
                         {issue.title || issue.key}
                       </a>
                     ) : (
-                      <span className="local-unit-name text-tertiary">Not read from Linear</span>
+                      <span className="local-unit-name text-tertiary">
+                        {issue.reading ? "Reading from Linear…" : "Not read from Linear"}
+                      </span>
                     )}
                     <MemberWhy why={issue}>
                       {issue.state ? <span>{issue.state}</span> : null}
@@ -267,10 +333,11 @@ function MemberWhy({ why, children }: { why: Why; children?: ReactNode }) {
       {why.reason ? <span className="text-secondary">{why.reason}</span> : null}
       {why.method ? (
         <span
-          className="font-mono text-tertiary"
+          className="text-tertiary"
           title={`Found by ${why.method}, with confidence ${Math.round(why.confidence * 100)}%`}
         >
-          {why.method} · {Math.round(why.confidence * 100)}%
+          {methodLabel[why.method] ?? why.method.replaceAll("_", " ")} ·{" "}
+          {Math.round(why.confidence * 100)}%
         </span>
       ) : null}
     </span>

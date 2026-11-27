@@ -284,4 +284,8 @@ func TestSessionScoperReportsSavedUnits(t *testing.T) {
 	if changed != 1 || f.backend.calls != 0 {
 		t.Errorf("changed %d times with %d calls, want once without a call", changed, f.backend.calls)
 	}
+	// The same units again change nothing.
+	if err := scoper.Run(context.Background(), "o/r"); err != nil || changed != 1 {
+		t.Errorf("an unchanged run sent a change (%d), err %v", changed, err)
+	}
 }

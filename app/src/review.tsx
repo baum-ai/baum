@@ -1187,7 +1187,8 @@ export function LocalReview({
                       </>
                     ) : undefined,
                   // The review units it is part of, each folded to a line
-                  // under the head.
+                  // under the head. The slot's name is historical: it is the
+                  // head's last, ruled line, whatever it holds.
                   statistics:
                     units.length > 0 ? (
                       <PartOf

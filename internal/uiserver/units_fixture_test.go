@@ -69,6 +69,21 @@ func fixtureUnitFacts(decided *decisionlog.Store) func(context.Context, string, 
 	}
 }
 
+// fixtureCachedIssues has read DEMO-42 lately and nothing else, so DEMO-41
+// and DEMO-99 are read when their unit is opened.
+func fixtureCachedIssues(keys []string) (map[string]integrations.Issue, []string) {
+	found := map[string]integrations.Issue{}
+	var unread []string
+	for _, key := range keys {
+		if key == "DEMO-42" {
+			found[key] = integrations.Issue{Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL}
+		} else {
+			unread = append(unread, key)
+		}
+	}
+	return found, unread
+}
+
 // fixtureUnitIssues reads DEMO-41 and DEMO-42, as a connected Linear would.
 func fixtureUnitIssues(_ context.Context, keys []string) map[string]integrations.Issue {
 	known := map[string]integrations.Issue{

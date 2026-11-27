@@ -133,6 +133,33 @@ func (p *Provider) ReadIssues(ctx context.Context, keys []string) map[string]Iss
 	return out
 }
 
+// CachedIssues answers keys from what reads of the last five minutes found,
+// without asking Linear: the issues found, by upper-case key, and the keys
+// not read in that time, which ReadIssues would ask Linear for. A key Linear
+// did not find is in neither. While a read holds the provider, every key is
+// unread, so this never waits on Linear.
+func (p *Provider) CachedIssues(keys []string) (map[string]Issue, []string) {
+	found := map[string]Issue{}
+	var unread []string
+	if !p.mu.TryLock() {
+		for _, key := range keys {
+			unread = append(unread, strings.ToUpper(key))
+		}
+		return found, unread
+	}
+	defer p.mu.Unlock()
+	for _, key := range keys {
+		key = strings.ToUpper(key)
+		switch item, ok := p.cache[key]; {
+		case !ok || time.Since(item.at) >= 5*time.Minute:
+			unread = append(unread, key)
+		case item.found:
+			found[key] = item.issue
+		}
+	}
+	return found, unread
+}
+
 // read returns one issue by upper-case key, from the cache when it was read,
 // or found missing, in the last five minutes. An expired authorization marks
 // the connection for reconnecting and clears the cache. The caller holds p.mu.

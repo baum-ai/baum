@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/discovery"
@@ -44,14 +45,21 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 			return MemberFacts{Pulls: map[int]PullFacts{3: {Title: "Extract the header", State: "merged", IssueKeys: []string{"DEMO-41", "UTF-8"}}},
 				Sessions: map[string]SessionFacts{"s1": {Agent: "claude-code", Title: "Reuse"}}}, nil
 		},
-		Issues: func(_ context.Context, keys []string) map[string]integrations.Issue {
+		// DEMO-42 was read lately, Linear did not find UTF-8, and DEMO-99 and
+		// DEMO-41 were not read lately.
+		Cached: func(keys []string) (map[string]integrations.Issue, []string) {
 			if !reflect.DeepEqual(keys, []string{"DEMO-42", "DEMO-99", "DEMO-41", "UTF-8"}) {
-				t.Errorf("issues asked for %v", keys)
+				t.Errorf("cached issues asked for %v", keys)
 			}
 			return map[string]integrations.Issue{
-				"DEMO-41": {Key: "DEMO-41", Title: "Header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"},
 				"DEMO-42": {Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42"},
+			}, []string{"DEMO-99", "DEMO-41"}
+		},
+		Issues: func(_ context.Context, keys []string) map[string]integrations.Issue {
+			if !reflect.DeepEqual(keys, []string{"DEMO-99", "DEMO-41"}) {
+				t.Errorf("issues read for %v", keys)
 			}
+			return map[string]integrations.Issue{"DEMO-41": {Key: "DEMO-41", Title: "Header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"}}
 		}}
 	get := func(query string) (int, map[string][]UnitView) {
 		rec := httptest.NewRecorder()
@@ -78,8 +86,8 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	}
 	wantIssues := []UnitIssue{
 		{Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42", Why: Why{"prompt", 0.9, "Named."}},
-		{Key: "DEMO-99", Why: Why{"prompt", 0.9, "Named."}},
-		{Key: "DEMO-41", Title: "Header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41", Why: Why{"named_by", 1, "Named by the branch or title of #3."}},
+		{Key: "DEMO-99", Pending: true, Why: Why{"prompt", 0.9, "Named."}},
+		{Key: "DEMO-41", Pending: true, Why: Why{"named_by", 1, "Named by the branch or title of #3."}},
 	}
 	if !reflect.DeepEqual(u.Issues, wantIssues) {
 		t.Errorf("issues = %+v", u.Issues)
@@ -93,5 +101,13 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	}
 	if code, _ := get("repository=acme/demo"); code != http.StatusBadRequest {
 		t.Errorf("no pr: %d", code)
+	}
+
+	// The page reads the pending issues from Linear when the unit is opened.
+	rec := httptest.NewRecorder()
+	api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/units/issues", strings.NewReader(`{"keys":["DEMO-99","DEMO-41"]}`)))
+	var read map[string]map[string]integrations.Issue
+	if err := json.Unmarshal(rec.Body.Bytes(), &read); err != nil || rec.Code != http.StatusOK || len(read["issues"]) != 1 || read["issues"]["DEMO-41"].Title != "Header" {
+		t.Errorf("issues read: %d %s", rec.Code, rec.Body)
 	}
 }

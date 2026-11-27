@@ -45,10 +45,17 @@ type UnitsAPI struct {
 	// Facts reads the members' titles, states and issue keys beyond the
 	// index; nil reads none.
 	Facts func(ctx context.Context, repository string, pulls []int, sessions []string) (MemberFacts, error)
-	// Issues reads Linear issues by key, answering those it read by upper-case
-	// key; nil, or a key it could not read, leaves an issue member its key.
+	// Cached answers Linear issues by key from what was read lately, without
+	// asking Linear: those found, by upper-case key, and the keys not read
+	// lately. A key Linear did not find is in neither. Nil reads none.
+	Cached func(keys []string) (map[string]integrations.Issue, []string)
+	// Issues reads Linear issues by key from Linear, answering those it read
+	// by upper-case key, for POST /api/units/issues; nil reads none.
 	Issues func(ctx context.Context, keys []string) map[string]integrations.Issue
 }
+
+// maxIssueReads bounds the keys one POST /api/units/issues reads.
+const maxIssueReads = 24
 
 // UnitView is a unit as the pull request page shows it.
 type UnitView struct {
@@ -85,12 +92,14 @@ type UnitPullRequest struct {
 }
 
 // UnitIssue is a Linear issue of the unit; Title, State and URL are empty
-// when Linear could not be read.
+// when Linear could not be read. Pending is an issue not read from Linear
+// lately, which POST /api/units/issues reads.
 type UnitIssue struct {
-	Key   string `json:"key"`
-	Title string `json:"title"`
-	State string `json:"state"`
-	URL   string `json:"url"`
+	Key     string `json:"key"`
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	URL     string `json:"url"`
+	Pending bool   `json:"pending,omitempty"`
 	Why
 }
 
@@ -106,6 +115,7 @@ type UnitSession struct {
 func (h *UnitsAPI) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/units", h.units)
+	mux.HandleFunc("POST /api/units/issues", h.readIssues)
 	return mux
 }
 
@@ -197,17 +207,19 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 			}
 		}
 		slices.SortStableFunc(v.PullRequests, func(a, b UnitPullRequest) int { return a.Number - b.Number })
-		v.Issues = h.issues(ctx, v.Issues, v.PullRequests, facts)
+		v.Issues = h.issues(v.Issues, v.PullRequests, facts)
 		out = append(out, v)
 	}
 	return out, nil
 }
 
-// issues completes a unit's Linear issue members from Linear and adds the
-// issues its pull requests' branches and titles name. A member Linear cannot
-// read keeps its key; a named key is listed only when Linear reads it, so a
-// title naming UTF-8 lists nothing.
-func (h *UnitsAPI) issues(ctx context.Context, members []UnitIssue, pulls []UnitPullRequest, facts MemberFacts) []UnitIssue {
+// issues completes a unit's Linear issue members from what Linear answered
+// lately and adds the issues its pull requests' branches and titles name,
+// without asking Linear, so the units never wait on it. A member keeps its
+// key when Linear did not find it; a named key is listed when Linear found
+// it, so a title naming UTF-8 lists nothing. A key not read lately is
+// pending, for the page to read when the unit is opened.
+func (h *UnitsAPI) issues(members []UnitIssue, pulls []UnitPullRequest, facts MemberFacts) []UnitIssue {
 	keys := []string{}
 	named := map[string][]string{}
 	for _, m := range members {
@@ -224,25 +236,46 @@ func (h *UnitsAPI) issues(ctx context.Context, members []UnitIssue, pulls []Unit
 			}
 		}
 	}
-	if len(keys) == 0 || h.Issues == nil {
+	if len(keys) == 0 || h.Cached == nil {
 		return members
 	}
-	read := h.Issues(ctx, keys)
+	found, unread := h.Cached(keys)
 	out := slices.Clone(members)
 	for i, m := range out {
-		if issue, ok := read[m.Key]; ok {
+		if issue, ok := found[m.Key]; ok {
 			out[i].Key, out[i].Title, out[i].State, out[i].URL = issue.Key, issue.Title, issue.State, issue.URL
 		}
+		out[i].Pending = slices.Contains(unread, m.Key)
 	}
 	for _, key := range keys {
-		issue, ok := read[key]
-		if !ok || len(named[key]) == 0 || slices.ContainsFunc(out, func(m UnitIssue) bool { return m.Key == issue.Key }) {
+		if len(named[key]) == 0 {
 			continue
 		}
-		out = append(out, UnitIssue{Key: issue.Key, Title: issue.Title, State: issue.State, URL: issue.URL,
-			Why: Why{Method: "named_by", Confidence: 1, Reason: "Named by the branch or title of " + strings.Join(named[key], ", ") + "."}})
+		why := Why{Method: "named_by", Confidence: 1, Reason: "Named by the branch or title of " + strings.Join(named[key], ", ") + "."}
+		if issue, ok := found[key]; ok && !slices.ContainsFunc(out, func(m UnitIssue) bool { return m.Key == issue.Key }) {
+			out = append(out, UnitIssue{Key: issue.Key, Title: issue.Title, State: issue.State, URL: issue.URL, Why: why})
+		} else if slices.Contains(unread, key) {
+			out = append(out, UnitIssue{Key: key, Pending: true, Why: why})
+		}
 	}
 	return out
+}
+
+// readIssues answers POST /api/units/issues {"keys":[...]}: the Linear issues
+// Linear reads of at most maxIssueReads keys, by upper-case key. A key it
+// cannot read is absent.
+func (h *UnitsAPI) readIssues(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Keys []string `json:"keys"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	read := map[string]integrations.Issue{}
+	if h.Issues != nil && len(req.Keys) > 0 {
+		read = h.Issues(r.Context(), req.Keys[:min(len(req.Keys), maxIssueReads)])
+	}
+	respond(w, http.StatusOK, map[string]any{"issues": read})
 }
 
 // pullState is an index entry's state in lower case, a merged one "merged";
