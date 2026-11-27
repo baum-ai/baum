@@ -1,6 +1,7 @@
 // Package reviewgroups keeps review groups: named sets of open pull requests
 // of one repository that a person reviews together, and the versions of
-// their combined review. See README.md.
+// their combined review; and review units, an intent and the work that
+// carries it out. See README.md.
 package reviewgroups
 
 import (
@@ -133,6 +134,10 @@ CREATE TABLE IF NOT EXISTS versions(group_id TEXT NOT NULL, version INTEGER NOT 
 		return nil, err
 	}
 	if err = createSummaryTable(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err = createUnitTables(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
