@@ -925,6 +925,27 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
 };
 
+/** A few repository names inline; past that, a count that opens to the list,
+ *  so a long list does not become a paragraph. */
+const INLINE_REPOSITORIES = 3;
+function RepositoryNames({ names }: { names: string[] }) {
+  const [open, setOpen] = useState(false);
+  if (names.length <= INLINE_REPOSITORIES) return <>{names.join(", ")}</>;
+  return (
+    <>
+      <button
+        type="button"
+        className="analytics-more"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {names.length} repositories
+      </button>
+      {open ? <span> ({names.join(", ")})</span> : null}
+    </>
+  );
+}
+
 /** Pull requests created and shipped, the merge rate and the time to merge,
  *  the person's own or the team's, as the hosted velocity charts draw them,
  *  from the pull requests the Timeline's feature log keeps. */
@@ -1026,14 +1047,14 @@ function Flow({ data }: { data: Analytics }) {
       )}
       {flow.unlisted.length ? (
         <p className="analytics-note">
-          Not counted: {flow.unlisted.join(", ")}. The Timeline reads a repository's pull requests
-          once its decisions are on and it has a clone.
+          Not counted: <RepositoryNames names={flow.unlisted} />. The Timeline reads a repository's
+          pull requests once its decisions are on and it has a clone.
         </p>
       ) : null}
       {flow.unread?.length ? (
         <p className="analytics-note">
-          Could not read the pull requests of {flow.unread.join(", ")}. They are tried again on the
-          next refresh.
+          Could not read the pull requests of <RepositoryNames names={flow.unread} />. They are
+          tried again on the next refresh.
         </p>
       ) : null}
     </Card>

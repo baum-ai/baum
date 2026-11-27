@@ -444,7 +444,8 @@ The daemon outlives the app, so the app's presence is a tray icon.
   which opens the jobs list while reviews run or wait and is inert otherwise;
   an item for each reason the icon is red, which goes where to look (see
   "Icon states"); each agent session asking for a permission or
-  an answer (clicking one opens its transcript); "Plan usage left" with a
+  an answer (clicking one opens its transcript; the menu lists five, then "N more
+  waiting…", which opens the app); "Plan usage left" with a
   line per readable plan window ("Claude Code · 5-hour: 62% left · resets in
   3 h"); Open baum; Pause or Resume automatic reviews; Start at login;
   a Notifications submenu (see

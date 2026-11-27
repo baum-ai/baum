@@ -8,6 +8,7 @@ import { UsageDetails } from "./usage";
 import { applyJobUsage, useJobHistory, useOpenJob, usePullRequestJobs } from "./job-history";
 import { JobTiming, jobOrigin, jobTarget, jobType } from "./job-info";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -2283,11 +2284,20 @@ function Workspace({ url }: { url: UrlState }) {
                     . Showing what was saved.
                   </Notice>
                 ) : null}
-                {snapshot.problems.map((p) => (
-                  <Notice key={p.clone_id + p.reason}>
-                    {clones.find((c) => c.id === p.clone_id)?.repository ?? "Clone"}: {p.reason}
+                {snapshot.problems.length > 0 ? (
+                  // One notice however many clones have a problem.
+                  <Notice>
+                    {snapshot.problems.length > 1
+                      ? `${snapshot.problems.length} clones have problems:`
+                      : null}
+                    {snapshot.problems.map((p) => (
+                      <Fragment key={p.clone_id + p.reason}>
+                        {snapshot.problems.length > 1 ? <br /> : null}
+                        {clones.find((c) => c.id === p.clone_id)?.repository ?? "Clone"}: {p.reason}
+                      </Fragment>
+                    ))}
                   </Notice>
-                ))}
+                ) : null}
                 {loading ? (
                   <LoadingStatus block>Loading local inbox…</LoadingStatus>
                 ) : rows.length === 0 && !(error && revision === 0) ? (
