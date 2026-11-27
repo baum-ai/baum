@@ -29,6 +29,7 @@ const fixThreadsQuery = `query FixReviewThreads($owner: String!, $name: String!,
  repository(owner: $owner, name: $name) {
   pullRequest(number: $number) {
    headRefOid viewerDidAuthor
+   latestOpinionatedReviews(first: 20) { nodes { state body author { __typename login } } }
    reviewThreads(first: 50, after: $cursor) {
     pageInfo { hasNextPage endCursor }
     nodes {
@@ -67,6 +68,14 @@ type ThreadComment struct {
 	URL string `json:"-"`
 }
 
+// Review is a reviewer's latest review that asks for changes, with the text
+// of its summary, which is untrusted. Its inline comments are review threads.
+type Review struct {
+	Author string
+	Bot    bool
+	Body   string
+}
+
 // ReviewThread is an unresolved review thread as a fix reads it.
 type ReviewThread struct {
 	// ID is the thread's GraphQL node id, which baum alone uses.
@@ -93,6 +102,10 @@ type ReviewThreads struct {
 	HeadSHA string
 	// ViewerDidAuthor: the signed-in account opened the pull request.
 	ViewerDidAuthor bool
+	// ChangesRequested are the reviews that still ask for changes: each
+	// reviewer's latest review, when it requests them and has a summary. It
+	// is read with the first page of threads.
+	ChangesRequested []Review
 	// Unresolved are the unresolved threads in GitHub's order.
 	Unresolved []ReviewThread
 	// All are every thread, resolved or not, in GitHub's order; AllThreads
@@ -147,9 +160,18 @@ func (c *Client) readThreads(ctx context.Context, repository Repository, number 
 		var data struct {
 			Repository *struct {
 				PullRequest *struct {
-					HeadRefOid      string
-					ViewerDidAuthor bool
-					ReviewThreads   struct {
+					HeadRefOid               string
+					ViewerDidAuthor          bool
+					LatestOpinionatedReviews struct {
+						Nodes []struct {
+							State, Body string
+							Author      *struct {
+								Typename string `json:"__typename"`
+								Login    string
+							}
+						}
+					}
+					ReviewThreads struct {
 						PageInfo struct {
 							HasNextPage bool
 							EndCursor   *string
@@ -185,6 +207,12 @@ func (c *Client) readThreads(ctx context.Context, repository Repository, number 
 		pr := data.Repository.PullRequest
 		if page == 0 {
 			out.HeadSHA, out.ViewerDidAuthor = pr.HeadRefOid, pr.ViewerDidAuthor
+			for _, review := range pr.LatestOpinionatedReviews.Nodes {
+				if review.State != "CHANGES_REQUESTED" || strings.TrimSpace(review.Body) == "" || review.Author == nil {
+					continue
+				}
+				out.ChangesRequested = append(out.ChangesRequested, Review{Author: review.Author.Login, Bot: review.Author.Typename == "Bot", Body: review.Body})
+			}
 		} else if pr.HeadRefOid != out.HeadSHA {
 			return ReviewThreads{}, ErrHeadMoved
 		}
