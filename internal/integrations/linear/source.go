@@ -48,7 +48,7 @@ func (s Source) Gather(ctx context.Context, unit reviewgroups.Unit) (reviewgroup
 	named := 0
 	for _, text := range []string{unit.Title, unit.Intent} {
 		for _, ref := range bundle.ExtractReferences(text, "") {
-			if ref.Kind != bundle.ReferenceIssueKey || members[ref.Value] || named >= maxNamed {
+			if _, ok := members[ref.Value]; ref.Kind != bundle.ReferenceIssueKey || ok || named >= maxNamed {
 				continue
 			}
 			members[ref.Value] = false

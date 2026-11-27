@@ -134,8 +134,8 @@ func (p *Provider) ReadIssues(ctx context.Context, keys []string) map[string]Iss
 }
 
 // read returns one issue by upper-case key, from the cache when it was read,
-// or found missing, in the last five minutes. An expired authorization marks the connection for
-// reconnecting and clears the cache. The caller holds p.mu.
+// or found missing, in the last five minutes. An expired authorization marks
+// the connection for reconnecting and clears the cache. The caller holds p.mu.
 func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 	if item, ok := p.cache[key]; ok && time.Since(item.at) < 5*time.Minute {
 		if !item.found {

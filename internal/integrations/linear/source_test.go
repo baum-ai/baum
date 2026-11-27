@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestSourceReadsIssues(t *testing.T) {
 		"WID-4": `{"data":{"issue":{"identifier":"WID-5","title":"Moved","description":"","url":"https://linear.app/acme/issue/WID-5","state":{"name":"Done"},"project":null}}}`,
 		"WID-5": `{"data":{"issue":{"identifier":"WID-5","title":"Moved","description":"","url":"https://linear.app/acme/issue/WID-5","state":{"name":"Done"},"project":null}}}`,
 	})
-	u := unit("Finish WID-3 after WID-5", "Keep UTF-8 names, see WID-1.", "WID-1", "WID-2", "wid-2", "WID-4")
+	u := unit("Finish WID-3 after WID-5", "Keep UTF-8 names, see WID-1 and WID-3.", "WID-1", "WID-2", "wid-2", "WID-4")
 	got, err := NewSource(p).Gather(t.Context(), u)
 	if err != nil {
 		t.Fatal(err)
@@ -131,5 +132,17 @@ func TestTruncateDescription(t *testing.T) {
 	}
 	if truncate("short") != "short" {
 		t.Fatal("short description cut")
+	}
+}
+
+func TestSourceCountsNamedKeysOnce(t *testing.T) {
+	p := connected(t)
+	asked := fakeLinear(t, p, 0, nil)
+	text := "WID-1 WID-1"
+	for i := 2; i <= maxNamed; i++ {
+		text += " WID-" + strconv.Itoa(i)
+	}
+	if _, err := NewSource(p).Gather(t.Context(), unit(text, "")); err != nil || len(*asked) != maxNamed {
+		t.Fatal(err, *asked)
 	}
 }
