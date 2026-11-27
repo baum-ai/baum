@@ -939,10 +939,11 @@ the cost of a scan of the first record of every rollout in the store.
   non-zero exit or gh's "already exists", creates none. A Codex command that
   yielded while it ran is read through the `write_stdin` and `wait` polls of
   its process that follow it. The command is parsed as shell: gh is the
-  program by any path or a variable naming it (`$GH`), and a mention in a
-  quoted argument or heredoc is no command. A Codex code-mode program, which
-  is no shell, is matched as text. Title, state and branch come from the
-  feature log's listing.
+  program by any path (`$S/bin/gh` too) or a variable naming it (`$GH`), and a
+  mention in a quoted argument or heredoc is no command. Codex code-mode
+  programs come with their commands extracted and are parsed alike; the call's
+  text is matched only when no command could be read or it does not parse.
+  Title, state and branch come from the feature log's listing.
 - **Commits:** the session's links in `session_commit`, with their method and
   confidence.
 - **Issue keys:** issue keys (`bundle.ExtractReferences`) in the prompts, the

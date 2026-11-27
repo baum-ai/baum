@@ -19,6 +19,7 @@ import (
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/decisions"
+	"github.com/baum-ai/baum/sessions/prompttext"
 	"github.com/baum-ai/baum/sessions/session"
 )
 
@@ -302,8 +303,8 @@ func (s *Store) scopeDecisions(ctx context.Context, out *ScopeSignals) error {
 
 // scopePrompts are the root session's prompts from its person, in order, as
 // decision capture reads them (decisions.HumanText): no compaction summaries,
-// notifications, bash-mode input or subagent reports. Subagent prompts are
-// the agent's.
+// notifications or bash-mode input, and no other agents' messages either.
+// Subagent prompts are the agent's.
 func scopePrompts(g *session.Graph) []ScopePrompt {
 	prompts := []ScopePrompt{}
 	root := g.Root()
@@ -314,7 +315,9 @@ func scopePrompts(g *session.Graph) []ScopePrompt {
 		if in.SessionID != root.ID || (in.Kind != session.KindPrompt && in.Kind != session.KindSlashCommand) {
 			continue
 		}
-		if text := decisions.HumanText(in); text != "" {
+		// Another agent's message reaches Claude Code under its user's name;
+		// nobody typed it.
+		if text := decisions.HumanText(in); text != "" && !prompttext.FromAgent(in.Text) {
 			prompts = append(prompts, ScopePrompt{Text: text, At: in.TriggeredAt})
 		}
 	}
@@ -396,8 +399,9 @@ func createdPulls(g *session.Graph) []ScopePull {
 // createsPull reports whether a shell call runs `gh pr create`: a command
 // whose program is gh (by any path) or a variable naming it ($GH), with the
 // words pr create after it. Text that only mentions it (a quoted argument, a
-// heredoc) is no command. A Codex code-mode program, which is no shell, is
-// matched as text.
+// heredoc) is no command. Codex code-mode programs come with their commands
+// extracted (traceprocessing.NormalizeCodexExecInput), parsed alike; the text
+// is matched only when no command could be read or it does not parse.
 func createsPull(input json.RawMessage) bool {
 	command := bundle.CommandText(input)
 	if command == "" {
@@ -417,8 +421,8 @@ func createsPull(input json.RawMessage) bool {
 	return found
 }
 
-// ghProgram reports whether word runs gh: gh by any path, or a parameter
-// expansion, quoted or not.
+// ghProgram reports whether word runs gh: gh by any path, a path under a
+// variable ($S/bin/gh), or a parameter expansion, quoted or not.
 func ghProgram(word *syntax.Word) bool {
 	if lit := word.Lit(); lit != "" {
 		return path.Base(lit) == "gh"
@@ -429,11 +433,13 @@ func ghProgram(word *syntax.Word) bool {
 			parts = quoted.Parts
 		}
 	}
-	if len(parts) != 1 {
-		return false
+	switch last := parts[len(parts)-1].(type) {
+	case *syntax.Lit:
+		return len(parts) > 1 && strings.HasSuffix(last.Value, "/gh")
+	case *syntax.ParamExp:
+		return len(parts) == 1
 	}
-	_, expansion := parts[0].(*syntax.ParamExp)
-	return expansion
+	return false
 }
 
 func toolOutput(r session.ToolResult) string {

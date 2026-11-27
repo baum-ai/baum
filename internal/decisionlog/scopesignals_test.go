@@ -335,10 +335,11 @@ func TestScopePromptsLeaveOutWhatNobodyTyped(t *testing.T) {
 
 func TestCreatedPullsReadsRealCommandForms(t *testing.T) {
 	for name, command := range map[string]string{
-		"heredoc":  "cat > body.md <<'EOF'\nWhy\nEOF\ngh pr create --body-file body.md",
-		"variable": "G=/opt/gh/bin/gh; $G pr create --fill",
-		"path":     "/opt/gh/bin/gh pr create --fill",
-		"quoted":   `"$GH" pr create --fill`,
+		"heredoc":          "cat > body.md <<'EOF'\nWhy\nEOF\ngh pr create --body-file body.md",
+		"variable":         "G=/opt/gh/bin/gh; $G pr create --fill",
+		"path":             "/opt/gh/bin/gh pr create --fill",
+		"quoted":           `"$GH" pr create --fill`,
+		"under a variable": "$S/gh-dl/bin/gh pr create --fill",
 	} {
 		input, _ := json.Marshal(map[string]string{"command": command})
 		out := "https://github.com/acme/widgets/pull/50\n"
