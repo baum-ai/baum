@@ -67,6 +67,10 @@ type PullRequest struct {
 	// user or team, whoever they are. Snapshots cached before it existed
 	// decode as false.
 	ReviewRequested bool `json:"review_requested"`
+	// ReviewRequestsUnknown is true when the pull request has more review
+	// requests than discovery reads (100), so ReviewRequestedFromMe may be
+	// false for a request it did not see.
+	ReviewRequestsUnknown bool `json:"review_requests_unknown,omitempty"`
 	// Nil means the token could not establish repository write permission.
 	AuthorHasWrite *bool `json:"author_has_write"`
 	// ViewerCanPush is whether the signed-in account may push to the
@@ -930,6 +934,7 @@ func (p *poll) build(ctx context.Context, repository github.Repository, fresh bo
 		}
 		item.Assigned = len(row.Assignees.Nodes) > 0
 		item.ReviewRequested = len(pr.RequestedReviewers) > 0 || len(pr.RequestedTeams) > 0
+		item.ReviewRequestsUnknown = row.ReviewRequests.PageInfo.HasNextPage
 		for _, user := range row.Assignees.Nodes {
 			if strings.EqualFold(user.Login, snapshot.Viewer) {
 				item.AssignedToMe = true
