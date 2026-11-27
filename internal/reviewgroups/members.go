@@ -8,6 +8,7 @@ import (
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/review"
+	"github.com/baum-ai/baum/schema"
 )
 
 // MemberReview is one member's saved review, as a group run reads it.
@@ -89,6 +90,8 @@ func MembersFile(members []MemberReview) ([]byte, error) {
 				Summary *struct {
 					Text string `json:"text"`
 				} `json:"summary"`
+				// Gist is a baum.review/2 section's summary.
+				Gist  string `json:"gist"`
 				Risks []struct {
 					Tier     string `json:"tier"`
 					Category string `json:"category"`
@@ -123,6 +126,8 @@ func MembersFile(members []MemberReview) ([]byte, error) {
 			// knows this member's review is incomplete there.
 			if section.Details == "" && section.Summary != nil {
 				item.Summary = section.Summary.Text
+			} else if section.Gist != "" {
+				item.Summary = section.Gist
 			}
 			for _, risk := range section.Risks {
 				if risk.State == "" || strings.EqualFold(risk.State, "active") {
@@ -155,10 +160,17 @@ func MemberSectionID(number int, id string) string {
 // version whose section details a review of several pull requests reuses
 // (agent.StagedRun.Reuse): a section of that review with a member section's
 // MemberSectionID and the same hunks takes its details. Hunk IDs hash their
-// content, so the same hunks are the same code.
+// content, so the same hunks are the same code. Only a baum.review/1 review's
+// sections can be reused; a tile review's (baum.review/2) are not.
 func MemberSections(members []MemberReview) (*bundle.PreviousVersion, error) {
 	out := &bundle.PreviousVersion{HunkRanges: map[string][2]int{}}
 	for _, member := range members {
+		var doc struct {
+			Schema string `json:"schema"`
+		}
+		if json.Unmarshal(member.Document, &doc) != nil || doc.Schema != schema.Name {
+			continue
+		}
 		previous, err := review.PreviousVersionOf(member.Document, member.Version)
 		if err != nil {
 			return nil, fmt.Errorf("the saved review of #%d: %w", member.Number, err)

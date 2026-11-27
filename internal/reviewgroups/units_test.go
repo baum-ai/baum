@@ -426,15 +426,29 @@ func TestEvidenceTextQuotesTitlesWithinTheBudget(t *testing.T) {
 	long := Quote(strings.Repeat("prompt ", MaxUnitEvidence))
 	text := EvidenceText([]Evidence{
 		{Member: SessionRef("s1"), Title: "# not a heading", Text: long, Missing: []string{"decisions"}},
-		{Member: Ref{Type: MemberLinearIssue, ID: "ENG-1"}, Title: "Notes", Text: Quote("Keep notes.")},
+		{Member: Ref{Type: MemberLinearIssue, ID: "ABC-1"}, Title: "Notes", Text: Quote("Keep notes.")},
 	})
 	if len(text) > MaxUnitEvidence || !strings.Contains(text, "### session s1\n\n> # not a heading\n") || !strings.Contains(text, "Not read: decisions.") || !strings.Contains(text, "[cut]") {
 		t.Fatalf("evidence %q", text[:200])
 	}
-	if !strings.Contains(text, "### linear_issue ENG-1\n\n> Notes\n\n> Keep notes.\n") {
+	if !strings.Contains(text, "### linear_issue ABC-1\n\n> Notes\n\n> Keep notes.\n") {
 		t.Fatal("the second item lost its share")
 	}
 	if EvidenceText(nil) != "" {
 		t.Fatal("no evidence is no text")
+	}
+}
+
+// A tile review's sections read in brief from their gist, and are never
+// offered for reuse, which takes a baum.review/1 review's sections only.
+func TestMemberSectionsOfATileReview(t *testing.T) {
+	tile := []byte(`{"schema":"baum.review/2","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],"gist":"Adds notes.","risks":[]}]}`)
+	members := []MemberReview{{Number: 7, Head: "abc", Version: 2, Document: tile}}
+	file, err := MembersFile(members)
+	if err != nil || !strings.Contains(string(file), `"summary": "Adds notes."`) || !strings.Contains(string(file), `"id": "sec_pr7_notes"`) {
+		t.Fatalf("members.json %s %v", file, err)
+	}
+	if reuse, err := MemberSections(members); err != nil || len(reuse.Sections) != 0 {
+		t.Fatalf("a tile review offered for reuse: %+v %v", reuse, err)
 	}
 }
