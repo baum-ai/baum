@@ -63,9 +63,9 @@ const missingDetailsNote = "Details for this section are unavailable."
 
 // MembersFile is members.json, the members' saved reviews in brief for the
 // group run: each member's title, the head the run reviews, and its review's
-// summary, current sections (with their MemberSectionID and hunks) and
-// active risks. Stale sections and mitigated
-// risks are left out, and so is what does not fit a member's share.
+// summary, current sections (with their MemberSectionID and hunks) and active
+// risks. Stale sections and mitigated risks are left out, and so is what does
+// not fit a member's share.
 func MembersFile(members []MemberReview) ([]byte, error) {
 	out := make([]memberContext, 0, len(members))
 	for _, member := range members {
@@ -156,14 +156,16 @@ func MemberSectionID(number int, id string) string {
 	return "sec_pr" + strconv.Itoa(number) + "_" + strings.TrimPrefix(id, "sec_")
 }
 
-// MemberSections is the members' saved review sections as a previous
+// MemberSections is each member's saved review sections as a previous
 // version whose section details a review of several pull requests reuses
 // (agent.StagedRun.Reuse): a section of that review with a member section's
 // MemberSectionID and the same hunks takes its details. Hunk IDs hash their
-// content, so the same hunks are the same code. Only a baum.review/1 review's
-// sections can be reused; a tile review's (baum.review/2) are not.
-func MemberSections(members []MemberReview) (*bundle.PreviousVersion, error) {
-	out := &bundle.PreviousVersion{HunkRanges: map[string][2]int{}}
+// content, so the same hunks are the same code; each version keeps its
+// member's hunk ranges, so the run can move its line anchors to where the
+// hunks are now. Only a baum.review/1 review's sections can be reused; a
+// tile review's (baum.review/2) are not.
+func MemberSections(members []MemberReview) ([]*bundle.PreviousVersion, error) {
+	var out []*bundle.PreviousVersion
 	for _, member := range members {
 		var doc struct {
 			Schema string `json:"schema"`
@@ -175,14 +177,10 @@ func MemberSections(members []MemberReview) (*bundle.PreviousVersion, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the saved review of #%d: %w", member.Number, err)
 		}
-		for _, section := range previous.Sections {
-			section.ID = MemberSectionID(member.Number, section.ID)
-			out.Sections = append(out.Sections, section)
+		for i := range previous.Sections {
+			previous.Sections[i].ID = MemberSectionID(member.Number, previous.Sections[i].ID)
 		}
-		for id, lines := range previous.HunkRanges {
-			out.HunkRanges[id] = lines
-		}
-		out.Attachments = append(out.Attachments, previous.Attachments...)
+		out = append(out, previous)
 	}
 	return out, nil
 }

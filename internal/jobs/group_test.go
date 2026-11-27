@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -292,6 +293,17 @@ func TestGroupJobRefusalsOverHTTP(t *testing.T) {
 	if response.StatusCode != http.StatusConflict || refusal.Code != "one_pull_request" {
 		t.Fatalf("a unit of one pull request answered %d %+v", response.StatusCode, refusal)
 	}
+	f.prepareErr = fmt.Errorf("%w: at most 8, not 9", reviewgroups.ErrTooManyPullRequests)
+	response, err = http.Post(server.URL+"/api/jobs", "application/json", strings.NewReader(`{"items":[{"clone":"clone","pr":0,"group":"unit"}],"mode":"single"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal.Code = ""
+	_ = json.NewDecoder(response.Body).Decode(&refusal)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusConflict || refusal.Code != "too_many_pull_requests" {
+		t.Fatalf("a unit of nine pull requests answered %d %+v", response.StatusCode, refusal)
+	}
 }
 
 // saveReview stores a minimal saved review of pull request number in the
@@ -440,7 +452,7 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	if !strings.Contains(group.Evidence, "> Add notes") || strings.Contains(group.Evidence, "left out") {
 		t.Errorf("evidence %q", group.Evidence)
 	}
-	if group.MemberSections == nil || len(group.Members) != 2 || group.Members[0].ReviewVersion != 1 {
+	if len(group.MemberSections) != 2 || len(group.Members) != 2 || group.Members[0].ReviewVersion != 1 {
 		t.Errorf("group %+v", group)
 	}
 	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[1].ID}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {

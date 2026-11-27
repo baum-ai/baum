@@ -45,7 +45,8 @@ pull request review.
 - A group's review runs under a longer time limit than a member's: the
   review time limit plus half of it for each member after the first, at
   most three times it (15 minutes for two members with the default 10). It
-  is written in stages, with a draft while they run, like a pull request's.
+  is written in stages like a pull request's; its job serves drafts
+  (`GET /api/jobs/{id}/draft`), which the group page does not show yet.
 - A group review is **outdated** when its latest version covered a different
   set of members, or a member's head (from discovery) differs from the head
   the version reviewed. An unknown current head is not outdated.
@@ -198,7 +199,8 @@ feature, a Linear issue), with pull requests as members.
   unit's merged or closed pull requests are left out of its review; one with
   fewer than two open pull requests has none (`ErrOnePullRequest`, a 409
   `one_pull_request` from `POST /api/jobs`): its pull request's review stands
-  in for it. Every kind of unit, of any scoper, is reviewed the same way,
+  in for it. One with more than 8 open pull requests is refused too
+  (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit, of any scoper, is reviewed the same way,
   with no setting to turn on.
 
 Units have no routes of their own yet; their reviews are read with the group
@@ -291,7 +293,9 @@ prepared and run as below, with its kind, intent and evidence.
    member section's `MemberSectionID` and the same hunks takes that
    section's saved details (`MemberSections`, as `StagedRun.Reuse`, with the
    group's own previous version, whose sections win an ID both hold): hunk
-   IDs hash their content, so the same hunks are the same code. To every
+   IDs hash their content, so the same hunks are the same code. Their line
+   anchors are first moved to where each hunk is in the merged diff, by the
+   member's own hunk ranges (`review.FitPreviousHunkAnchors`). To every
    draft and to the document the host adds `stack` (title: the name on one
    line, cut to 80 characters; `members`: number, head SHA and member review
    version) and each section's `pull_requests`, the members whose hunks the
@@ -309,6 +313,22 @@ they show in the job's progress and in baum's work (the jobs ledger).
 The stored document is a stack-shaped `baum.review/1`: `review.pull_request`
 is the lowest member's number, as a hosted stack review holds its root
 member, and `stack` names the members. No schema change.
+
+### Unit review checks
+
+`internal/jobs/unit_local_test.go` composes a unit's review of real pull
+requests through the job path the daemon runs, with the real backend and
+GitHub, and writes it to `$BAUM_UNIT_OUT/unit-review.json` for reading. It is
+skipped unless `BAUM_UNIT_CLONE` names a clone whose review store holds a
+saved review of every pull request `BAUM_UNIT_PRS` lists; it fetches into
+that clone. `BAUM_UNIT_KIND`, `BAUM_UNIT_TITLE` and `BAUM_UNIT_INTENT` give
+the unit. It runs on the host, for the agent's sign-in and the GitHub
+connection:
+
+```sh
+BAUM_UNIT_CLONE=<clone> BAUM_UNIT_OUT=<dir> BAUM_UNIT_PRS=<n>,<m> BAUM_UNIT_INTENT=<text> \
+  go test ./internal/jobs -run TestLocalUnitReview -count=1 -v
+```
 
 ## Viewing
 

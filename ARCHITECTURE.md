@@ -5742,17 +5742,19 @@ description images, an equal share of the checkout budget), merges the
 bundles with `assemble.MergeGroup` (the first member's header titled with the
 group's name and a body listing the members, every hunk once in member order,
 the union of the other evidence, one `FileComparison` per member, refitted to
-the caps), unpacks each checkout at `members/<number>/` with no top-level
-`head/`, writes `members.json` (each member's saved review in brief) and runs
-the group prompt. The model names the group in `stack.title`. Its decorator
-sets `stack` (a title and each member's number, head and saved review
-version) and each section's `pull_requests` from the members whose hunks it
-lists, so the stored document is stack-shaped like a hosted stack review, with
-`review.pull_request` the lowest member. The title is the model's name, on
-one line and cut to 80 characters, for a stack group
-(`generate.Group.GeneratedName`), and the group's name otherwise or when the
-model wrote none. Storing the version renames a stack group to its title, in
-the same transaction and only while the group is still a stack group, so a
+the caps, with a review unit's kind, intent and source evidence in the
+body), unpacks each checkout at `members/<number>/` with no top-level
+`head/`, writes `members.json` (each member's saved review in brief, its
+sections with their IDs and hunks) and writes the review in stages with the
+unit prompt (`prompt.UnitPrompts`). A section that keeps a member section's
+ID and hunks reuses that member's saved details. The host sets `stack` (the
+group's or unit's name on one line, cut to 80 characters, and each member's
+number, head and saved review version) and each section's `pull_requests`
+from the members whose hunks it lists in every draft and in the document, so
+the stored document is stack-shaped like a hosted stack review, with
+`review.pull_request` the lowest member. Storing a version of a stack group
+written by an earlier release renames it to its title, in the same
+transaction and only while the group is still a stack group, so a
 person's rename is never written over. The group page reads patches from the member whose comparison
 changes the file and whose patch holds the cited hunk's range; it lists no
 linked sessions or commits.

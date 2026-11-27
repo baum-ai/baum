@@ -116,7 +116,7 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 		return groupInputs{}, reviewgroups.ErrOnePullRequest
 	}
 	if len(parts) > generate.MaxGroupMembers {
-		return groupInputs{}, fmt.Errorf("a review of several pull requests reads at most %d, not %d", generate.MaxGroupMembers, len(parts))
+		return groupInputs{}, fmt.Errorf("%w: at most %d, not %d", reviewgroups.ErrTooManyPullRequests, generate.MaxGroupMembers, len(parts))
 	}
 	if len(missing) > 0 && !await {
 		return groupInputs{}, &MembersNeedReviewsError{Numbers: missing}

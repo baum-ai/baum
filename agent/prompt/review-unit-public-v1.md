@@ -53,4 +53,3 @@ requests together".
 - **Members and the stack.** A section lists in `hunks` the hunks it covers,
   and baum names the members it covers from them. Do not write a section's
   `pull_requests` or the document's `stack`: baum fills them.
-- `summary.review_minutes` estimates the time to review the whole unit.

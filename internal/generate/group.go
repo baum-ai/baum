@@ -36,10 +36,11 @@ type Group struct {
 	// MemberReviews is written to the run directory as members.json, the
 	// members' own reviews in brief for the model to read.
 	MemberReviews []byte
-	// MemberSections are the members' saved review sections, whose details
-	// the review reuses where it keeps a section's ID and hunks
-	// (reviewgroups.MemberSections); nil reuses none.
-	MemberSections *bundle.PreviousVersion
+	// MemberSections are the members' saved review sections, one version a
+	// member, whose details the review reuses where it keeps a section's ID
+	// and hunks (reviewgroups.MemberSections); their hunk anchors are moved
+	// to where the hunks are in the merged diff first. Nil reuses none.
+	MemberSections []*bundle.PreviousVersion
 }
 
 // GroupMember is one pull request of a group.
@@ -219,14 +220,26 @@ func groupDecorator(stack documentStack, hunkMembers map[string][]int) func([]by
 }
 
 // withMemberSections is the version whose section details a review of several
-// pull requests reuses: the members' sections and, when it has one, the
-// review's own previous version, whose sections win an ID both hold.
-func withMemberSections(previous, members *bundle.PreviousVersion) *bundle.PreviousVersion {
-	if previous == nil {
-		return members
+// pull requests reuses: the members' sections, their line anchors moved to
+// where their hunks are in diff (review.FitPreviousHunkAnchors, with each
+// member's own hunk ranges), and, when it has one, the review's own previous
+// version, whose sections win an ID both hold.
+func withMemberSections(previous *bundle.PreviousVersion, members []*bundle.PreviousVersion, diff []bundle.Hunk) (*bundle.PreviousVersion, error) {
+	reuse := &bundle.PreviousVersion{}
+	if previous != nil {
+		copied := *previous
+		reuse = &copied
 	}
-	reuse := *previous
-	reuse.Sections = append(slices.Clone(members.Sections), previous.Sections...)
-	reuse.Attachments = append(slices.Clone(previous.Attachments), members.Attachments...)
-	return &reuse
+	var sections []bundle.PreviousSection
+	for _, member := range members {
+		fitted := *member
+		fitted.Sections = slices.Clone(member.Sections)
+		if err := review.FitPreviousHunkAnchors(&bundle.Bundle{Diff: diff, Previous: &fitted}); err != nil {
+			return nil, err
+		}
+		sections = append(sections, fitted.Sections...)
+		reuse.Attachments = append(slices.Clone(reuse.Attachments), member.Attachments...)
+	}
+	reuse.Sections = append(sections, reuse.Sections...)
+	return reuse, nil
 }

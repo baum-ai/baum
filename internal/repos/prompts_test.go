@@ -206,3 +206,23 @@ func TestOpenReadOnlyWithoutPromptTable(t *testing.T) {
 		t.Fatalf("%v %v %v", ov, sources, e)
 	}
 }
+
+// A review-group text written for the one-pass group prompt replaced the
+// whole review; it is not added to the staged review of several pull
+// requests, which uses the built-in unit text instead.
+func TestOnePassGroupOverrideIsNotUsed(t *testing.T) {
+	ctx := context.Background()
+	r := registry(t)
+	if _, e := r.SetPromptOverride(ctx, GlobalPrompts, prompt.IDReviewGroup, "Review the group. Write stack.title."); e != nil {
+		t.Fatal(e)
+	}
+	if got, _, e := r.ResolvePrompts(ctx, GlobalPrompts); e != nil || got[prompt.IDReviewGroup] == "" {
+		t.Fatalf("a current group override is not used: %v %v", got, e)
+	}
+	if _, e := r.db.ExecContext(ctx, `UPDATE prompt_overrides SET based_on='group-review-public-v7' WHERE prompt_id=?`, string(prompt.IDReviewGroup)); e != nil {
+		t.Fatal(e)
+	}
+	if got, _, e := r.ResolvePrompts(ctx, GlobalPrompts); e != nil || got[prompt.IDReviewGroup] != "" {
+		t.Fatalf("a one-pass group override is used: %v %v", got, e)
+	}
+}

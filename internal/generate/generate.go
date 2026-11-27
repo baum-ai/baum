@@ -395,8 +395,10 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	closed := 0
 	if staged {
 		continued.Run, continued.Prompts, continued.NoReuse = run, stagedPrompts, o.NoReuse
-		if o.Group != nil && o.Group.MemberSections != nil {
-			continued.Reuse = withMemberSections(b.Previous, o.Group.MemberSections)
+		if o.Group != nil && len(o.Group.MemberSections) > 0 {
+			if continued.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff); err != nil {
+				return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))
+			}
 		}
 		draftModel := o.Model
 		if o.Continue != nil {

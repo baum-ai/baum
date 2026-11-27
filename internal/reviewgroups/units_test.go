@@ -448,7 +448,7 @@ func TestMemberSectionsOfATileReview(t *testing.T) {
 	if err != nil || !strings.Contains(string(file), `"summary": "Adds notes."`) || !strings.Contains(string(file), `"id": "sec_pr7_notes"`) {
 		t.Fatalf("members.json %s %v", file, err)
 	}
-	if reuse, err := MemberSections(members); err != nil || len(reuse.Sections) != 0 {
+	if reuse, err := MemberSections(members); err != nil || len(reuse) != 0 {
 		t.Fatalf("a tile review offered for reuse: %+v %v", reuse, err)
 	}
 }
