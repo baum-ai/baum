@@ -72,6 +72,9 @@ const session = (over: Partial<LiveSession> = {}): LiveSession => ({
 let root: Root, node: HTMLDivElement;
 let liveBody: unknown;
 let liveFails = false;
+// Reads of the sessions started, and a promise they wait on when set.
+let liveReads = 0;
+let liveHold: Promise<void> | null = null;
 let indexEntries: Entry[] = [];
 const streams: EventTarget[] = [];
 beforeEach(() => {
@@ -81,6 +84,8 @@ beforeEach(() => {
   localStorage.clear();
   liveBody = { sessions: [] };
   liveFails = false;
+  liveReads = 0;
+  liveHold = null;
   indexEntries = [entry(7), entry(8)];
   streams.length = 0;
   node = document.createElement("div");
@@ -98,8 +103,12 @@ beforeEach(() => {
   );
   vi.stubGlobal(
     "fetch",
-    mockStateFetch(async (path: string) =>
-      path === "/s/test-ns/api/live-sessions"
+    mockStateFetch(async (path: string) => {
+      if (path === "/s/test-ns/api/live-sessions") {
+        liveReads++;
+        await liveHold;
+      }
+      return path === "/s/test-ns/api/live-sessions"
         ? liveFails
           ? new Response("failed", { status: 500 })
           : Response.json(liveBody)
@@ -129,8 +138,8 @@ beforeEach(() => {
                         ? Response.json([])
                         : path.startsWith("/s/test-ns/api/sessions")
                           ? Response.json({ available: true, sessions: [], commits: [] })
-                          : new Response("missing", { status: 404 }),
-    ),
+                          : new Response("missing", { status: 404 });
+    }),
   );
 });
 afterEach(async () => {
@@ -530,4 +539,32 @@ it("uses known merged PR metadata when an older daemon omits session PR state", 
   liveBody = { sessions: [session()] };
   await act(async () => root.render(<App />));
   expect(node.querySelector('.local-session-pr [title="PR #7 · Merged"]')).not.toBeNull();
+});
+
+it("reads the sessions once at a time, with one more for a burst of events", async () => {
+  await act(async () => root.render(<App />));
+  expect(liveReads).toBe(1);
+  let release!: () => void;
+  liveHold = new Promise<void>((resolve) => (release = resolve));
+  await act(async () => {
+    for (let i = 0; i < 20; i++) streams[0]!.dispatchEvent(new Event("live"));
+  });
+  // One read waits on the daemon; the other nineteen events queued one more.
+  expect(liveReads).toBe(2);
+  liveBody = { sessions: [session({ state: "idle" })] };
+  await act(async () => {
+    release();
+    liveHold = null;
+  });
+  expect(liveReads).toBe(3);
+  expect(node.textContent).toContain("Agent idle");
+});
+
+it("says the event stream was lost until it is back", async () => {
+  await act(async () => root.render(<App />));
+  expect(node.textContent).not.toContain("Lost the connection");
+  await act(async () => streams[0]!.dispatchEvent(new Event("error")));
+  expect(node.textContent).toContain("Lost the connection to baum");
+  await act(async () => streams[0]!.dispatchEvent(new Event("open")));
+  expect(node.textContent).not.toContain("Lost the connection");
 });
