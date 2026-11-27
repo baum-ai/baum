@@ -86,8 +86,10 @@ var ErrUnitNotFound = errors.New("review unit not found")
 // Scoper decides review units: which members form one, its intent, title and
 // kind, and why. Scope returns every unit of the repository it makes, given
 // those it made before (current): a unit that goes on keeps its ID as members
-// join or leave, and one with no ID is new. Store.ReplaceUnits saves the
-// result. The caller runs one scoper for a repository at a time.
+// join or leave, and one with no ID is new. current holds only live units, so
+// a scoper brings a removed unit back only by keeping or deriving its ID.
+// Store.ReplaceUnits saves the result. The caller runs one scoper for a
+// repository at a time.
 type Scoper interface {
 	Name() string
 	Scope(ctx context.Context, repository string, current []Unit) ([]Unit, error)
@@ -197,8 +199,8 @@ func checkUnit(u Unit, repository, scoper string) (Unit, error) {
 // identity survives members joining; the ID must be one of the scoper's units
 // of this repository, a removed one included, which comes back. A unit without
 // an ID gets a new one. The scoper's units missing from units are removed:
-// marked deleted, so what refers to their IDs still resolves in the store, and
-// left out of every lookup. The scoper's members of a unit are replaced; those
+// marked deleted and left out of every lookup, so the scoper can bring one
+// back, with the members sources added, by returning its ID again. The scoper's members of a unit are replaced; those
 // a source added stay.
 func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, units []Unit) ([]Unit, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
@@ -263,7 +265,7 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 			}
 		}
 	}
-	// A removed unit is kept, marked deleted, for what refers to its ID.
+	// A removed unit is kept, marked deleted, so the scoper can bring it back.
 	for id, live := range existing {
 		if !live || kept[id] {
 			continue

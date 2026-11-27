@@ -12,9 +12,9 @@ no combined review: its page is an overview of its members' own reviews (see
 Stack overview).
 
 This package owns the group definitions, the group review versions, the stack
-summaries, the review units and the `/api/groups` routes. Generation itself runs through the
-job queue (`internal/jobs`) and `generate.Publish`, like a pull request
-review.
+summaries, the review units and the `/api/groups` routes. Generation itself
+runs through the job queue (`internal/jobs`) and `generate.Publish`, like a
+pull request review.
 
 ## Rules
 
@@ -145,13 +145,13 @@ feature, a Linear issue), with pull requests as members.
   so its identity survives members joining or leaving; one without an ID is
   new. `Store.ReplaceUnits` saves the result in one transaction: it replaces
   the scoper's members of each unit and removes the scoper's units it no
-  longer returns. A removed unit is marked deleted, not erased, so what
-  refers to its ID still resolves; lookups leave it out, and it comes back
-  when the scoper returns its ID again. Another scoper's units are never touched. Invalid units
-  refuse the whole replacement with `invalid_group`; an ID that is not one
-  of the scoper's units of the repository, removed ones included, refuses
-  it too. One scoper runs
-  for a repository at a time.
+  longer returns. A removed unit is marked deleted, not erased, so the
+  scoper can bring it back by returning its ID again, with the members
+  sources added to it; every lookup leaves it out until then. Another
+  scoper's units are never touched. Invalid units refuse the whole
+  replacement with `invalid_group`; an ID that is not one of the scoper's
+  units of the repository, removed ones included, refuses it too. One
+  scoper runs for a repository at a time.
 - A **source** (`Source`) adds members and context to a unit, such as the
   Linear issues it references or a pull request's diff. Its evidence text is
   untrusted data for a prompt, and what it could not read it lists as

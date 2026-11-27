@@ -304,6 +304,9 @@ func TestRemovedUnitComesBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.AddMembers(ctx, saved[0].ID, "test_linear", []Member{{Ref: Ref{Type: MemberLinearIssue, ID: "ABC-7"}}}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.ReplaceUnits(ctx, "acme/widgets", "a", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -318,6 +321,9 @@ func TestRemovedUnitComesBack(t *testing.T) {
 	back, err := s.ReplaceUnits(ctx, "acme/widgets", "a", []Unit{unit})
 	if err != nil || len(back) != 1 || back[0].ID != saved[0].ID || !back[0].CreatedAt.Equal(saved[0].CreatedAt) {
 		t.Fatalf("revived = %+v, %v", back, err)
+	}
+	if len(back[0].Members) != 2 || back[0].Members[0].ID != "ABC-7" || back[0].Members[0].AddedBy != "test_linear" {
+		t.Fatalf("revived members = %+v, want the source's issue back", back[0].Members)
 	}
 	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 3); err != nil || !slices.Equal(unitIDs(units), []string{saved[0].ID}) {
 		t.Fatalf("units of #3 after revival = %v, %v", unitIDs(units), err)
