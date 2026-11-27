@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/baum-ai/baum/sessions/prompttext"
 )
 
 // Bounds on the activity kept of a session: the steps served, the longest
@@ -122,7 +120,7 @@ func (a *activityScan) said(text string) {
 // harness's: a background task's notification, or another agent's message,
 // such as a subagent's report.
 func harnessWrote(text string) bool {
-	return strings.HasPrefix(text, "<task-notification>") || prompttext.FromAgent(text)
+	return strings.HasPrefix(text, "<task-notification>") || strings.HasPrefix(text, "<agent-message ")
 }
 
 // prompted records a user line: it ends the tool calls still open, since the

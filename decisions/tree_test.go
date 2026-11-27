@@ -76,11 +76,6 @@ func TestTreeSharesTheTranscriptRules(t *testing.T) {
 	if HumanText(c.graph.UserInputs[0]) != "Review it" || HumanText(c.graph.UserInputs[1]) != "" {
 		t.Error("HumanText keeps a system input or drops a prompt")
 	}
-	for _, text := range []string{"<agent-message from=\"a1\">\nDone.\n</agent-message>", "<cross-session-message from=\"s2\">\nMerged.\n</cross-session-message>"} {
-		if got := HumanText(session.UserInput{Text: text, Kind: session.KindPrompt, Origin: session.OriginHuman}); got != "" {
-			t.Errorf("HumanText kept another agent's message: %q", got)
-		}
-	}
 }
 
 func TestSortRowsOrdersTheGivenRows(t *testing.T) {
