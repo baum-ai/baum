@@ -67,11 +67,17 @@ func TestContextReadsNamedIssues(t *testing.T) {
 			t.Errorf("item %d: %+v, want %+v", i, items[i], want[i])
 		}
 	}
-	p.client.Transport = transport(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 502, Body: io.NopCloser(strings.NewReader("bad gateway"))}, nil
-	})
-	if items, err := p.Context(t.Context(), pr); items != nil || err == nil || p.reconnect {
-		t.Fatal("Linear down", items, err)
+	// An outage and a rate limit are failures, never "no such issue".
+	for _, failed := range []struct {
+		status int
+		body   string
+	}{{502, "bad gateway"}, {400, `{"errors":[{"extensions":{"code":"RATELIMITED"}}]}`}} {
+		p.client.Transport = transport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: failed.status, Body: io.NopCloser(strings.NewReader(failed.body))}, nil
+		})
+		if items, err := p.Context(t.Context(), pr); items != nil || err == nil || p.reconnect {
+			t.Fatal("Linear failing with", failed.status, items, err)
+		}
 	}
 	p.client.Transport = transport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("{}"))}, nil

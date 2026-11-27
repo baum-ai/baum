@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,12 +45,17 @@ func (p *Provider) query(ctx context.Context, token, query string, vars any, dat
 	}
 	var out struct {
 		Data   json.RawMessage
-		Errors []json.RawMessage
+		Errors []struct {
+			Extensions struct{ Code string }
+		}
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out) != nil {
 		return errRequest
 	}
-	if len(out.Errors) > 0 {
+	// An outage or a rate limit is a failed request, not an answer.
+	if len(out.Errors) > 0 && resp.StatusCode < 500 && !slices.ContainsFunc(out.Errors, func(e struct{ Extensions struct{ Code string } }) bool {
+		return e.Extensions.Code == "RATELIMITED"
+	}) {
 		return errAnswered
 	}
 	if resp.StatusCode != 200 || json.Unmarshal(out.Data, data) != nil {
