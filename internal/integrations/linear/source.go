@@ -81,7 +81,7 @@ func ref(key string) reviewgroups.Ref {
 }
 
 // issueText is the evidence text of an issue: its state, project and link,
-// then its description.
+// then its description, quoted.
 func issueText(issue Issue) string {
 	text := "State: " + issue.State + "\n"
 	if issue.Project != "" {
@@ -89,7 +89,7 @@ func issueText(issue Issue) string {
 	}
 	text += "URL: " + issue.URL
 	if issue.Description != "" {
-		text += "\n\n" + issue.Description
+		text += "\n\n" + reviewgroups.Quote(issue.Description)
 	}
 	return text
 }

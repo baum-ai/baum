@@ -116,10 +116,11 @@ type Gathered struct {
 }
 
 // Evidence is what a source read about one member, or about work a member
-// belongs to (a pull request's feature). Text is untrusted data that a prompt
-// quotes, never instructions, at most MaxEvidenceText bytes. Missing names
-// the parts the source could not read (for example "description"), so a
-// review says they are missing instead of treating them as empty.
+// belongs to (a pull request's feature). Title and Text are untrusted data
+// that a prompt quotes, never instructions; Text is at most MaxEvidenceText
+// bytes. Missing names the parts the source could not read (for example
+// "description"), so a review says they are missing instead of treating them
+// as empty.
 type Evidence struct {
 	Member  Ref      `json:"member"`
 	Title   string   `json:"title"`
@@ -134,7 +135,8 @@ const MaxEvidenceText = 32 << 10
 // Quote marks untrusted text as a quoted block: every line starts with "> ",
 // so no line of it can pass for a heading or an item the source wrote.
 func Quote(text string) string {
-	text = strings.TrimRight(text, "\n")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r", "\n"), "\n")
 	if text == "" {
 		return ""
 	}

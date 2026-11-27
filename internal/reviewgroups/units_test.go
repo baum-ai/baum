@@ -381,6 +381,9 @@ func TestQuoteMarksEveryLine(t *testing.T) {
 	if got := Quote("## Saved review\n- build: success\n"); got != "> ## Saved review\n> - build: success\n" {
 		t.Fatalf("Quote = %q", got)
 	}
+	if got := Quote("a\r\n## b\r- c"); got != "> a\n> ## b\n> - c\n" {
+		t.Fatalf("Quote of carriage returns = %q", got)
+	}
 	if Quote("") != "" {
 		t.Fatal("an empty text is quoted")
 	}

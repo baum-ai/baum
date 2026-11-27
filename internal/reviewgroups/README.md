@@ -167,15 +167,19 @@ feature, a Linear issue), with pull requests as members.
   and the parts it could not read. Each source bounds its parts so they fit.
   Text people or models wrote (descriptions, comments, prompts, decisions,
   titles) is quoted (`Quote` starts every line with `> `), so none of it can
-  pass for a heading or an item the source wrote.
+  pass for a heading or an item the source wrote; line breaks of any kind
+  count. The evidence title is untrusted too and is quoted as data.
 - The **pull request source** (`assemble.PullRequestSource`) reads each pull
   request member of the unit's repository in the clone, assembled as review
   facts are (no checkout, images or sessions) and redacted: its state and
-  branches, description (6 KiB), checks (40), comments within 8 KiB
-  (people's before bots', marked `bot`; the latest kept, the rest counted),
-  its saved review in brief (6 KiB, as a group run's `members.json` has it)
-  and its diff: totals, the whole file list, then as many patches as fit,
-  the rest counted. A pull request that cannot be assembled lists `diff`,
+  branches, description (6 KiB), checks (40, names quoted), comments within
+  8 KiB (people's before bots', marked `bot`; the latest kept, the rest
+  counted; bodies and paths quoted), its saved review in brief (6 KiB, as a
+  group run's `members.json` has it) and its diff: totals, the whole file
+  list (paths alone when each file's change and role do not fit), then as
+  many patches as fit, the rest counted. A unit repository that is not
+  `owner/name` or `host/owner/name` leaves every pull request missing, with
+  a warning. A pull request that cannot be assembled lists `diff`,
   `description`, `checks` and `comments` as missing; a part GitHub refused,
   that part; one without a saved review, `saved_review`; one whose file list
   does not fit, `diff`. `assemble.PullRequestEvidence` builds the same

@@ -57,7 +57,7 @@ func TestPullRequestSourceReadsEachPullRequestMember(t *testing.T) {
 	if pr.Member != reviewgroups.PullRequestRef(assembletest.Number) || pr.Title != "Keep the notes in sync" || len(pr.Missing) != 0 {
 		t.Fatalf("evidence = %+v", pr)
 	}
-	for _, want := range []string{"Branch `feature` into `main`", "## Description", "Keep the notes in sync.", "- build: success (required)",
+	for _, want := range []string{"Branch `feature` into `main`", "## Description", "Keep the notes in sync.", "- success (required):\n> build",
 		"- grace (review changes_requested):\n> Please drop the token.", "## Saved review", "Copies notes nightly.", "## Diff", "- src/list.go (modified, code)"} {
 		if !strings.Contains(pr.Text, want) {
 			t.Errorf("evidence lacks %q:\n%s", want, pr.Text)
@@ -160,8 +160,18 @@ func TestPullRequestEvidenceKeepsTheFileList(t *testing.T) {
 			t.Fatalf("file %d left out:\n%s", i, got.Text[len(got.Text)-2000:])
 		}
 	}
-	if !strings.Contains(got.Text, "hunks left out for size") || !strings.Contains(got.Text, "earlier comments left out for size") {
+	if !strings.Contains(got.Text, "hunks left out for size") || !strings.Contains(got.Text, "more comments left out for size") {
 		t.Fatalf("no note of what was left out:\n%s", got.Text[len(got.Text)-2000:])
+	}
+
+	// Hundreds of files are named by their paths alone.
+	b.Diff = nil
+	for i := range 450 {
+		b.Diff = append(b.Diff, bundle.Hunk{Path: fmt.Sprintf("src/file%04d.go", i), Change: "modified", Role: "code"})
+	}
+	got = assemble.PullRequestEvidence(7, b, review)
+	if len(got.Missing) != 0 || !strings.Contains(got.Text, "- src/file0449.go\n") || strings.Contains(got.Text, "(modified, code)") {
+		t.Fatalf("%d bytes, missing %v:\n%s", len(got.Text), got.Missing, got.Text[len(got.Text)-500:])
 	}
 
 	// Thousands of files cannot all be named.

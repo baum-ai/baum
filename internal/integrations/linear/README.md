@@ -29,7 +29,8 @@ reads, by key, each Linear issue member and up to 12 issue keys (`ABC-123`)
 the unit's title or intent names, through the same lookup and cache, and
 returns each issue's title as the evidence title and its state, project, link
 and description as the evidence text: untrusted data a prompt quotes as a
-whole, never instructions. It adds no members; which issues belong to a unit
+whole, never instructions, with the description quoted line by line
+(`reviewgroups.Quote`). It adds no members; which issues belong to a unit
 is its scoper's call.
 
 - A Linear issue member Linear cannot read (not connected, authorization

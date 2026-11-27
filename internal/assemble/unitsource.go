@@ -68,6 +68,9 @@ func (s PullRequestSource) Gather(ctx context.Context, unit reviewgroups.Unit) (
 	assembler := *s.Assembler
 	assembler.Sessions, assembler.Images = nil, nil
 	repository, repositoryErr := github.ParseRepository(unit.Repository)
+	if repositoryErr != nil {
+		assembler.warn("pull requests of unit %s left out of its evidence: repository %q: %v", unit.ID, unit.Repository, repositoryErr)
+	}
 	got := reviewgroups.Gathered{}
 	for _, m := range unit.Members {
 		number, err := strconv.Atoi(m.ID)
@@ -139,7 +142,7 @@ func PullRequestEvidence(number int, b *bundle.Bundle, review *store.Version) re
 				if check.Required != nil && *check.Required {
 					required = " (required)"
 				}
-				fmt.Fprintf(&text, "- %s: %s%s\n", check.Name, result, required)
+				fmt.Fprintf(&text, "- %s%s:\n%s", result, required, reviewgroups.Quote(check.Name))
 			}
 		} else {
 			out.Missing = append(out.Missing, PartChecks)
@@ -187,13 +190,14 @@ func comments(items []bundle.ConversationItem) string {
 			if item.State != "" {
 				kind += " " + item.State
 			}
-			if item.Path != "" {
-				kind += " on " + item.Path
-			}
 			if item.Bot {
 				kind += ", bot"
 			}
-			entry := fmt.Sprintf("- %s (%s):\n%s", item.AuthorLogin, kind, reviewgroups.Quote(reviewgroups.Clip(strings.TrimSpace(item.Body), maxEvidenceComment)))
+			body := reviewgroups.Clip(strings.TrimSpace(item.Body), maxEvidenceComment)
+			if item.Path != "" {
+				body = "On " + item.Path + ":\n" + body
+			}
+			entry := fmt.Sprintf("- %s (%s):\n%s", item.AuthorLogin, kind, reviewgroups.Quote(body))
 			if size+len(entry) > maxEvidenceComments {
 				left += i + 1
 				break
@@ -205,7 +209,7 @@ func comments(items []bundle.ConversationItem) string {
 		kept = append(kept, entries...)
 	}
 	if left > 0 {
-		kept = append(kept, fmt.Sprintf("- %d earlier comments left out for size\n", left))
+		kept = append(kept, fmt.Sprintf("- %d more comments left out for size\n", left))
 	}
 	return strings.Join(kept, "")
 }
@@ -214,16 +218,23 @@ func comments(items []bundle.ConversationItem) string {
 // MaxEvidenceText. It reports false when the file list itself does not fit.
 func diff(text *strings.Builder, hunks []bundle.Hunk) bool {
 	additions, deletions := 0, 0
-	var files []string
+	var files, paths []string
+	size := 0
 	for i, hunk := range hunks {
 		additions, deletions = additions+hunk.Additions, deletions+hunk.Deletions
 		if i == 0 || hunk.Path != hunks[i-1].Path {
 			files = append(files, fmt.Sprintf("- %s (%s, %s)\n", hunk.Path, hunk.Change, hunk.Role))
+			paths = append(paths, "- "+hunk.Path+"\n")
+			size += len(files[len(files)-1])
 		}
 	}
 	fmt.Fprintf(text, "\n## Diff (+%d -%d, %d files)\n\n", additions, deletions, len(files))
 	// A line naming what was left out needs room of its own.
 	const room = 64
+	// Too long with each file's change and role: the paths alone may fit.
+	if text.Len()+size > reviewgroups.MaxEvidenceText-room {
+		files = paths
+	}
 	for i, file := range files {
 		if text.Len()+len(file) > reviewgroups.MaxEvidenceText-room {
 			fmt.Fprintf(text, "- and %d more files\n", len(files)-i)
