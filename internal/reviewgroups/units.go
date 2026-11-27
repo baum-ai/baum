@@ -28,13 +28,14 @@ const (
 type MemberType string
 
 // The member types. A pull request member's ID is its number in the unit's
-// repository, a session's its root session ID, a commit's its SHA and a Linear
-// issue's its key.
+// repository, a session's its root session ID, a commit's its SHA, a Linear
+// issue's its key and a feature's its ID in the feature log.
 const (
 	MemberPullRequest MemberType = "pull_request"
 	MemberSession     MemberType = "session"
 	MemberCommit      MemberType = "commit"
 	MemberLinearIssue MemberType = "linear_issue"
+	MemberFeature     MemberType = "feature"
 )
 
 // Ref names one unit member.
@@ -111,15 +112,33 @@ type Gathered struct {
 	Evidence []Evidence
 }
 
-// Evidence is what a source read about one member. Text is untrusted data that
-// a prompt quotes, never instructions. Missing names the parts the source
-// could not read (for example "description"), so a review says they are
-// missing instead of treating them as empty.
+// Evidence is what a source read about one member, or about work a member
+// belongs to (a pull request's feature). Text is untrusted data that a prompt
+// quotes, never instructions, at most MaxEvidenceText bytes. Missing names
+// the parts the source could not read (for example "description"), so a
+// review says they are missing instead of treating them as empty.
 type Evidence struct {
 	Member  Ref      `json:"member"`
 	Title   string   `json:"title"`
 	Text    string   `json:"text"`
 	Missing []string `json:"missing,omitempty"`
+}
+
+// MaxEvidenceText bounds one Evidence's text, so a unit's evidence stays
+// within what its composer can budget.
+const MaxEvidenceText = 32 << 10
+
+// Clip cuts text to at most limit bytes, at a character boundary, ending a
+// cut text with a line that says so.
+func Clip(text string, limit int) string {
+	const mark = "\n[cut]"
+	if len(text) <= limit {
+		return text
+	}
+	if limit <= len(mark) {
+		return ""
+	}
+	return strings.ToValidUTF8(text[:limit-len(mark)], "") + mark
 }
 
 func createUnitTables(db *sql.DB) error {
@@ -143,7 +162,7 @@ func checkUnitMembers(members []Member, addedBy string) ([]Member, error) {
 			if n, err := strconv.Atoi(m.ID); err != nil || n <= 0 || strconv.Itoa(n) != m.ID {
 				return nil, invalid("A pull request member is a positive number, not %q.", m.ID)
 			}
-		case MemberSession, MemberCommit, MemberLinearIssue:
+		case MemberSession, MemberCommit, MemberLinearIssue, MemberFeature:
 			if strings.TrimSpace(m.ID) == "" {
 				return nil, invalid("A %s member needs an ID.", m.Type)
 			}

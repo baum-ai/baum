@@ -366,3 +366,22 @@ func TestReplaceUnitsRefuses(t *testing.T) {
 		t.Fatalf("units after refusals = %v, %v", unitIDs(units), err)
 	}
 }
+
+func TestFeatureMembersAreStored(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	saved, err := s.ReplaceUnits(ctx, "acme/widgets", "a", []Unit{{Members: []Member{{Ref: Ref{Type: MemberFeature, ID: "F1"}}, {Ref: PullRequestRef(3)}}}})
+	if err != nil || len(saved) != 1 || len(saved[0].Members) != 2 || saved[0].Members[0].Type != MemberFeature {
+		t.Fatalf("saved = %+v, %v", saved, err)
+	}
+}
+
+func TestClipCutsAtACharacterAndSaysSo(t *testing.T) {
+	if got := Clip("short", 10); got != "short" {
+		t.Fatalf("Clip(short) = %q", got)
+	}
+	got := Clip("ééééééééé", 12)
+	if got != "ééé\n[cut]" || len(got) > 12 {
+		t.Fatalf("Clip = %q", got)
+	}
+}
