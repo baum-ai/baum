@@ -1016,7 +1016,7 @@ leaves the signals the store holds (pull requests, commits, decisions).
   commits, the issue keys, the latest 30 decisions and the missing signals.
   Prompts, branches and titles are redacted as a transcript is. The prompt
   treats all of it as data. A reply with another kind, an empty or overlong
-  title (80 characters) or intent (600), or more than 5 pieces of other work
+  title (80 characters) or intent (300), or more than 5 pieces of other work
   fails.
 - **Stored.** `session_scope` keeps, per session, the latest scope (kind,
   title, intent, other work, fingerprint, prompt version, model and time)

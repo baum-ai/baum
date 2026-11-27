@@ -62,7 +62,7 @@ const (
 	// maxScopeTitleRunes and maxScopeIntentRunes bound a usable reply; a
 	// title of other work is bounded as a title.
 	maxScopeTitleRunes  = 80
-	maxScopeIntentRunes = 600
+	maxScopeIntentRunes = 300
 	maxScopeOtherWork   = 5
 )
 
@@ -367,9 +367,8 @@ type Scopes struct {
 // Extract extracts the session's scope when its signals changed since the
 // last extraction. The report's outcome says what happened: OutcomeExtracted,
 // OutcomeUnchanged (the stored scope, or the skip or failures recorded for
-// these signals, stand), OutcomeDisabled, OutcomeUnavailable (no transcript),
-// OutcomeSkipped with a reason, OutcomeThrottled (a recent failure) or
-// OutcomeFailed. An error is a failed call or one the store or registry
+// these signals, stand), OutcomeDisabled, OutcomeSkipped with a reason,
+// OutcomeThrottled (a recent failure), OutcomeFailed or OutcomeAbandoned. An error is a failed call or one the store or registry
 // returned.
 func (x *Scopes) Extract(ctx context.Context, t Target) (Report, error) {
 	x.mu.Lock()
