@@ -91,14 +91,19 @@ const methodLabel: Record<string, string> = {
  *  only named is dropped, as it was no issue. `reading` marks one still
  *  waiting. */
 function shownIssues(issues: UnitIssue[], read: Record<string, LinearIssue> | null) {
-  return issues.flatMap((issue): (UnitIssue & { reading?: boolean })[] => {
-    if (!issue.pending) return [issue];
-    if (!read) return [{ ...issue, reading: true }];
+  // `asked` is the key the unit holds, which Linear may answer under another.
+  return issues.flatMap((issue): (UnitIssue & { asked: string; reading?: boolean })[] => {
+    const asked = issue.key;
+    if (!issue.pending) return [{ ...issue, asked }];
+    if (!read) return [{ ...issue, asked, reading: true }];
     const found = read[issue.key];
-    if (found) return [{ ...issue, ...found }];
-    return issue.method === "named_by" ? [] : [issue];
+    if (found) return [{ ...issue, ...found, asked }];
+    return issue.method === "named_by" ? [] : [{ ...issue, asked }];
   });
 }
+
+/** The most keys one read asks Linear for, as the daemon bounds it. */
+const MAX_ISSUE_READS = 24;
 
 function count(n: number, one: string, many: string) {
   return `${n} ${n === 1 ? one : many}`;
@@ -152,23 +157,34 @@ function UnitFold({
   // Issues not read from Linear lately are read once the unit is opened, so
   // the page never waits on Linear for the units.
   const pending = unit.issues.filter((issue) => issue.pending).map((issue) => issue.key);
-  const [read, setRead] = useState<Record<string, LinearIssue> | null>(null);
-  const wantsRead = open && pending.length > 0 && read === null;
+  // What Linear answered for these pending keys; a refetch that brings other
+  // keys reads again, and a failed read is tried again when the unit is
+  // opened next.
   const pendingKeys = pending.join(",");
+  const [answered, setAnswered] = useState<{
+    keys: string;
+    issues: Record<string, LinearIssue>;
+    failed?: boolean;
+  } | null>(null);
+  const read = answered?.keys === pendingKeys ? answered.issues : null;
+  const wantsRead = open && pending.length > 0 && read === null;
+  useEffect(() => {
+    if (!open) setAnswered((a) => (a?.failed ? null : a));
+  }, [open]);
   useEffect(() => {
     if (!wantsRead) return;
     const abort = new AbortController();
     request<{ issues?: Record<string, LinearIssue> }>(
       "api/units/issues",
-      { keys: pendingKeys.split(",") },
+      { keys: pendingKeys.split(",").slice(0, MAX_ISSUE_READS) },
       "POST",
       abort.signal,
     )
       .then((answer) => {
-        if (!abort.signal.aborted) setRead(answer.issues ?? {});
+        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: answer.issues ?? {} });
       })
       .catch(() => {
-        if (!abort.signal.aborted) setRead({});
+        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: {}, failed: true });
       });
     return () => abort.abort();
   }, [wantsRead, pendingKeys]);
@@ -261,7 +277,7 @@ function UnitFold({
           {issues.length > 0 ? (
             <UnitList label="Linear issues">
               {issues.map((issue) => (
-                <li key={issue.key} className="local-group-member local-unit-member">
+                <li key={issue.asked} className="local-group-member local-unit-member">
                   <span className="local-group-number inline-flex items-center gap-1.5">
                     <LinearIcon size={12} />
                     {issue.key}

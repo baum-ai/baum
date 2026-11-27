@@ -5298,10 +5298,13 @@ dialog.local-message-reader[open] {
 .local-unit-toggle {
   max-width: 100%;
   min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 2px;
   text-align: left;
 }
+/* On a narrow window the title keeps some room and the counts wrap under it. */
 .local-unit-title {
-  min-width: 0;
+  min-width: min(8rem, 100%);
   overflow: hidden;
   color: var(--text-primary);
   font-weight: 500;
