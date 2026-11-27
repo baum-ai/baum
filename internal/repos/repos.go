@@ -86,13 +86,23 @@ func (s Settings) DecisionsEnabled(p Preferences) bool {
 	return p.Automatic && (p.Decisions.Enabled == nil || *p.Decisions.Enabled) && (s.Decisions == nil || *s.Decisions)
 }
 
+// ScopeEnabled reports whether the daemon extracts the scope of this
+// repository's agent sessions: decision capture is on for it
+// (DecisionsEnabled) and the session scope switch is not off.
+func (s Settings) ScopeEnabled(p Preferences) bool {
+	return s.DecisionsEnabled(p) && (p.Decisions.Scope == nil || *p.Decisions.Scope)
+}
+
 // DecisionPreferences are the global choices for local decision capture and
 // the feature log, the data extraction the app's settings name. A nil Enabled
 // is on. A nil Backend follows the reviews' backend. Model, when set,
 // replaces the backend's default decision model. Effort is the reasoning
 // effort (config.Efforts), empty or nil for the harness's own.
 type DecisionPreferences struct {
-	Enabled *bool           `json:"enabled,omitempty"`
+	Enabled *bool `json:"enabled,omitempty"`
+	// Scope is the session scope extraction's switch, what each session set
+	// out to do; nil is on.
+	Scope   *bool           `json:"scope,omitempty"`
 	Backend *config.Backend `json:"backend,omitempty"`
 	Model   *string         `json:"model,omitempty"`
 	Effort  *string         `json:"effort,omitempty"`

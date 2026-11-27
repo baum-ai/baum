@@ -53,6 +53,8 @@ type fakeBackend struct {
 	onCall  func()
 	// hangCall blocks the call until its context ends.
 	hangCall bool
+	// document, when set, is every reply.
+	document string
 }
 
 func (f *fakeBackend) Name() string { return f.name }
@@ -94,6 +96,10 @@ func (f *fakeBackend) Complete(ctx context.Context, request agent.CompleteReques
 	completion := agent.Completion{Model: "claude-haiku-5-5", Usage: agent.Usage{Input: 1000, Output: 100, Speed: &standard, MinPrompt: &prompt, MaxPrompt: &prompt}}
 	if f.fail != nil {
 		return completion, f.fail
+	}
+	if f.document != "" {
+		completion.Document = []byte(f.document)
+		return completion, nil
 	}
 	last := 0
 	for _, match := range turnPattern.FindAllStringSubmatch(request.User, -1) {

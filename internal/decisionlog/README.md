@@ -176,7 +176,8 @@ the transcript changes; other skips only when it changes.
   with others.
 - `capture_attempt`: the ledger of calls (backend, model, full or extend,
   reservation, cost, tokens, state, failure reason, rejected replies), with the `stage` that made the call
-  (`capture`, a feature log stage, `decision_relevance`, or `stack_summary`)
+  (`capture`, a feature log stage, `decision_relevance`, `session_scope` or
+  `stack_summary`)
   and the `item` it was about. `Calls` makes one such call for another part
   of the daemon, a stack's summary (`internal/reviewgroups`, item
   `group:<id>`): the backend and model resolved as capture's, the cost
@@ -306,7 +307,7 @@ a save, an attempt beginning or settling; the beginning is what shows
 "Capturing…", and the settling ends it when no save or skip follows); the
 daemon publishes the app's `decisions` event, which carries no data, with it,
 and also after the settings or a repository's are saved. The settings are
-`preferences.decisions` (`enabled`, `backend` and `model`), served only by
+`preferences.decisions` (`enabled`, `scope`, `backend` and `model`), served only by
 `GET` and `PUT /api/settings/decisions` (in `internal/uiserver`), which add
 `EffectiveModel`: the backend and model a capture would use, resolved by the
 same helper a capture uses, `auto` included, and whether the chosen model is
@@ -316,7 +317,8 @@ unknown (empty) and ignores nothing. `baum internal reviews show` reports the
 chosen backend and model as `decisions_chosen_backend` and `decisions_model`,
 and the effective ones as `decisions_backend`, `decisions_effective_model`
 and `decisions_model_ignored`; `baum internal reviews set --decisions-backend`
-and `--decisions-model` change them. A repository's own setting is `settings.decisions`,
+and `--decisions-model` change them; `session_scope` and
+`--session-scope` show and change the session scope switch. A repository's own setting is `settings.decisions`,
 through the repository settings API. Analytics counts capture's calls in
 the ledger (`Store.Ledger`) under baum's work.
 
@@ -972,6 +974,47 @@ skipped, with its skip reason.
 a caller can tell whether the scope changed; a merge alone does not change
 it.
 
+## Session scope
+
+`Scopes` names what each root session set out to do, for review units: an
+intent of at most two sentences, a title of a few words and a kind
+(`feature`, `fix`, `refactor`, `chore` or `investigation`). It is one short
+call per session with the published prompt
+`prompts/session-scope-public-v1.txt` (`session-scope-public-v1`), apart from
+decision extraction, made from the session's scope signals (above), never
+the transcript itself. The session is read with `livesessions.LocateTree`, so
+a Codex session's subagent rollouts count too.
+
+- **When.** The scheduler queues a session's scope once it ended, or once it
+  has not been running for 30 minutes, once per last activity, behind its
+  capture so the scope reads its decisions. A review that needs a session's
+  scope calls `Ensure`: the stored scope, even when the session changed
+  since (the idle run updates it), else one extracted then. A session whose
+  scope cannot be made gives none, and the review goes on without it.
+- **Cached.** The scope is kept with the signals' fingerprint and extracted
+  again only when the fingerprint changes. A session with neither prompts nor
+  pull requests is skipped (`no_signals`) without a call, as are baum's own
+  generation runs. Failed calls are tried again after 10 minutes, at most 3
+  times per fingerprint; the earlier scope stays meanwhile. One extraction
+  runs at a time.
+- **Gate.** It runs where decision capture runs (Gate, above) unless
+  `preferences.decisions.scope` is false. It is on by default.
+- **The call.** Backend, model, reservation and ledger are capture's (steps
+  6 to 8), as a plain completion without tools, bounded to 2 minutes. The
+  ledger records it with stage `session_scope`, item
+  `session:<agent>:<id>` and no session, so it never throttles the session's
+  capture. The message is JSON: the person's prompts (redacted as a
+  transcript is, the first cut at 4,000 characters and the others at 1,200,
+  at most 24 kept from both ends), the branches, the pull requests with
+  their titles, the number of linked commits, the issue keys, the latest 30
+  decisions and the missing signals. The prompt treats all of it as data. A
+  reply with another kind, an empty or overlong title (80 characters) or
+  intent (600) fails.
+- **Stored.** `session_scope` keeps, per session, the latest scope (kind,
+  title, intent, fingerprint, prompt version, model and time) and, for the
+  latest fingerprint that gave none, the skip reason or the failures.
+  `Store.SessionScope` reads it.
+
 ## Timeline API
 
 `Timeline` serves the app's Timeline page under `/api/timeline/`, mounted in
@@ -1154,6 +1197,22 @@ and a distinct explicit replacement preserving current features. Fresh jobs are
 not replayed after they fail or are interrupted. The browser fixture establishes
 positive semantic relevance through a Run-only fake backend and actual committed
 source, rather than fabricated attribution cache hashes.
+
+### Session scope checks
+
+`scope_local_test.go` runs the session scope prompt on this machine's own
+sessions with the real backend and writes each answer to
+`$BAUM_SCOPE_OUT/scopes.jsonl`, for reading. It is skipped unless
+`BAUM_SCOPE_DB` names a copy of the app database, which it writes to (a
+private 0700 directory); `BAUM_SCOPE_SESSIONS` lists `agent:id` pairs,
+`BAUM_SCOPE_BACKEND` and `BAUM_SCOPE_MODEL` replace claude and its default
+model. Like the dataset checks it runs on the host, for the agents' sign-ins
+and session stores:
+
+```sh
+BAUM_SCOPE_DB=<copy> BAUM_SCOPE_OUT=<dir> BAUM_SCOPE_SESSIONS=claude-code:<id>,codex:<id> \
+  go test ./internal/decisionlog -run TestLocalSessionScopes -count=1 -v
+```
 
 ### Dataset checks
 

@@ -47,6 +47,8 @@ type reviewSettings struct {
 	DecisionsBackend        string `json:"decisions_backend"`
 	DecisionsEffectiveModel string `json:"decisions_effective_model"`
 	DecisionsModelIgnored   bool   `json:"decisions_model_ignored"`
+	// SessionScope is whether the scope of agent sessions is extracted.
+	SessionScope bool `json:"session_scope"`
 }
 
 const pullRequestsBoth = "both"
@@ -77,6 +79,7 @@ func newReviewsCommand() *cobra.Command {
 			Automatic:    prefs.Automatic,
 			PullRequests: cmp.Or(prefs.PullRequests, pullRequestsBoth),
 			Updates:      prefs.ReviewUpdates(),
+			SessionScope: prefs.Decisions.Scope == nil || *prefs.Decisions.Scope,
 		}
 		settings.FixNetwork = prefs.FixNetworkAllowed()
 		if prefs.FixBackend != nil {
@@ -201,6 +204,12 @@ func newReviewsCommand() *cobra.Command {
 			if flags.Changed("decisions-backend") {
 				next.Decisions.Backend = decisionsBackend
 			}
+			if flags.Changed("session-scope") {
+				next.Decisions.Scope = nil
+				if on, _ := flags.GetBool("session-scope"); !on {
+					next.Decisions.Scope = new(false)
+				}
+			}
 			if flags.Changed("decisions-model") {
 				v, _ := flags.GetString("decisions-model")
 				next.Decisions.Model = nil
@@ -236,6 +245,7 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().String("updates", "", "how automatic reviews follow later pushes: always, on_open (review once) or on_change (review again only when the agent finds the push changes the review)")
 	set.Flags().String("decisions-backend", "", "backend for data extraction, the decisions of agent sessions and the feature log: claude or codex (empty follows reviews again)")
 	set.Flags().String("decisions-model", "", "model for data extraction (empty uses the backend's default)")
+	set.Flags().Bool("session-scope", true, "extract what each agent session set out to do, for review units (--session-scope=false turns it off)")
 	root.AddCommand(show, set)
 	return root
 }
