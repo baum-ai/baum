@@ -1620,7 +1620,8 @@ mono). This pull request is marked and not linked; a sibling the app lists
 opens its review page, keeping the way back, and another opens GitHub. A
 Linear issue opens in Linear; one Linear could not read shows its key and
 "Not read from Linear". A session opens its transcript. Each line starts
-closed.
+closed. The units are read again when the pull request changes and on the
+decisions event, which the session scoper sends when it saves units.
 
 The sidebar keeps plan usage in view above Jobs and Settings: per provider,
 each window (for example 5-hour and weekly) with the share left, when it

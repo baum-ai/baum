@@ -1,9 +1,10 @@
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useContext, useEffect, useId, useState } from "react";
 import { ChevronRightIcon, MergeIcon, SessionsIcon } from "@baum/viewer/components/icons";
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
 import { appURL, request, type PR } from "./api";
+import { DecisionsRevision } from "./decisions";
 import { LinearIcon } from "./integrations";
 
 /** Why a member is in its unit, as the scoper or source that added it says. */
@@ -30,12 +31,16 @@ export type Unit = {
 };
 
 /** The review units a pull request is in, none until read or when the daemon
- *  has none to give. */
+ *  has none to give. They are read again on the decisions event, which the
+ *  session scoper sends when it saves units. */
 export function useUnits({ repository, number, updated_at }: PR) {
   const [units, setUnits] = useState<Unit[]>([]);
+  const events = useContext(DecisionsRevision);
+  useEffect(() => {
+    setUnits([]);
+  }, [repository, number]);
   useEffect(() => {
     const abort = new AbortController();
-    setUnits([]);
     request<{ units?: Unit[] }>(
       `api/units?repository=${encodeURIComponent(repository)}&pr=${number}`,
       undefined,
@@ -49,7 +54,7 @@ export function useUnits({ repository, number, updated_at }: PR) {
         /* Units are optional: the page reads the same without them. */
       });
     return () => abort.abort();
-  }, [repository, number, updated_at]);
+  }, [repository, number, updated_at, events]);
   return units;
 }
 

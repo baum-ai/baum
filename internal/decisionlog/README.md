@@ -1068,7 +1068,9 @@ requests they opened or made commits in form a unit.
   members with, each ID going to one unit; a unit no current one claims
   takes the ID of the removed unit (`reviewgroups.Store.RemovedUnits`) it
   shares most with, so units merged by a failed call come apart again under
-  their IDs. `reviewgroups.Store.ReplaceUnits` saves the result.
+  their IDs. `reviewgroups.Store.ReplaceUnits` saves the result, and the
+  store's `Changed` sends the app's decisions event, so an open pull request
+  page reads its units again.
 - **When.** The decision log's scheduler runs it for a session's
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
