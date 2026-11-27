@@ -34,7 +34,7 @@ func pushers(logins ...string) PushAccess {
 // selectThreads selects with alice and bob as the accounts that may push.
 func selectThreads(t *testing.T, list github.ReviewThreads) Selection {
 	t.Helper()
-	selection, err := SelectThreads(context.Background(), list, pushers("alice", "bob"))
+	selection, err := SelectThreads(context.Background(), list, pushers("alice", "bob"), BotPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestSelectThreadsTrustsOnlyAuthorsWhoMayPush(t *testing.T) {
 		reviewThread("RT_6", collaborator("erin", "Custom role with push."), member("alice", "Yes.")),
 		reviewThread("RT_7", github.ThreadComment{Association: "MEMBER", Body: "A deleted account."}),
 	}}
-	selection, err := SelectThreads(context.Background(), list, canPush)
+	selection, err := SelectThreads(context.Background(), list, canPush, BotPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestSelectThreadsTrustsOnlyAuthorsWhoMayPush(t *testing.T) {
 	}
 	// GitHub failing to answer fails the selection rather than trusting.
 	reader.answers["zoe"] = "500"
-	if _, err := SelectThreads(context.Background(), github.ReviewThreads{Unresolved: []github.ReviewThread{reviewThread("RT_8", member("zoe", "x"))}}, canPush); err == nil {
+	if _, err := SelectThreads(context.Background(), github.ReviewThreads{Unresolved: []github.ReviewThread{reviewThread("RT_8", member("zoe", "x"))}}, canPush, BotPolicy{}); err == nil {
 		t.Fatal("an unanswered permission read was not an error")
 	}
 }
@@ -443,5 +443,35 @@ func TestThreadFixWithoutAPushRepliesNothing(t *testing.T) {
 				t.Fatalf("calls %v outcome %+v", f.calls, out)
 			}
 		})
+	}
+}
+
+func TestBotPolicy(t *testing.T) {
+	copilot := github.ThreadComment{Author: "copilot-pull-request-reviewer[bot]", Bot: true, Body: "x"}
+	rabbit := github.ThreadComment{Author: "coderabbitai", Bot: true, Body: "y"}
+	deny := func(context.Context, string) (bool, error) { return false, nil }
+	for _, c := range []struct {
+		name   string
+		policy BotPolicy
+		want   []bool // copilot, coderabbit
+	}{
+		{"empty trusts every bot", BotPolicy{}, []bool{true, true}},
+		{"empty only list trusts every bot", BotPolicy{Only: true}, []bool{true, true}},
+		{"except", BotPolicy{Logins: []string{"CodeRabbitAI[bot]"}}, []bool{true, false}},
+		{"only", BotPolicy{Only: true, Logins: []string{"copilot-pull-request-reviewer"}}, []bool{true, false}},
+	} {
+		for i, comment := range []github.ThreadComment{copilot, rabbit} {
+			got, err := trusted(context.Background(), comment, deny, c.policy)
+			if err != nil || got != c.want[i] {
+				t.Errorf("%s: %s trusted = %v, %v; want %v", c.name, comment.Author, got, err, c.want[i])
+			}
+		}
+	}
+	// The policy leaves people alone: a pusher is trusted, a stranger not.
+	if ok, _ := trusted(context.Background(), member("alice", "z"), pushers("alice"), BotPolicy{Only: true, Logins: []string{"x"}}); !ok {
+		t.Error("a bot policy distrusted a pusher")
+	}
+	if ok, _ := trusted(context.Background(), member("mallory", "z"), pushers("alice"), BotPolicy{}); ok {
+		t.Error("a stranger was trusted")
 	}
 }

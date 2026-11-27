@@ -150,6 +150,9 @@ export type ReviewDefaults = {
   fix_effort?: string;
   /** Whether the fix agent's commands get network access; absent is on. */
   fix_network?: boolean;
+  /** Whose bot comments fixes act on: every bot except the listed ones, or
+   *  only the listed ones; no logins is every bot. */
+  fix_bots?: { mode: "except" | "only"; logins: string[] };
   /** The Claude Code configuration directories reviews and fixes run with;
    *  empty leaves it to the environment, which gives
    *  `default_claude_config_dir`. `claude_config_dirs` are the ones baum
@@ -1181,6 +1184,24 @@ function FixesSection({
     setNetwork(fix_network);
     save({ fix_network });
   };
+  const savedBots = {
+    mode: defaults.fix_bots?.mode ?? "except",
+    logins: defaults.fix_bots?.logins ?? [],
+  };
+  const botsKey = JSON.stringify(savedBots);
+  const [botMode, setBotMode] = useState(savedBots.mode);
+  const [botText, setBotText] = useState(savedBots.logins.join(", "));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `botsKey` stands for `savedBots`
+  useEffect(() => {
+    setBotMode(savedBots.mode);
+    setBotText(savedBots.logins.join(", "));
+  }, [botsKey, failures]);
+  const saveBots = (mode: string, text: string) => {
+    const logins = text.split(/[\s,]+/).filter(Boolean);
+    setBotText(logins.join(", "));
+    if (mode === savedBots.mode && logins.join(",") === savedBots.logins.join(",")) return;
+    save({ fix_bots: { mode, logins } });
+  };
   const change = (next: typeof saved) => {
     setDraft(next);
     save({
@@ -1274,6 +1295,40 @@ function FixesSection({
             checked={network}
             onChange={(event) => changeNetwork(event.target.checked)}
           />
+        </SettingRow>
+        <SettingRow
+          pick
+          label="Review bots"
+          htmlFor="fix-bots-logins"
+          detail="Whose bot comments fixes act on. With no logins every bot counts, such as Copilot and CodeRabbit."
+        >
+          <div className="settings-pick">
+            <select
+              id="fix-bots-mode"
+              aria-label="Which bots fixes act on"
+              className={cn(SELECT_FIELD, "settings-select")}
+              value={botMode}
+              onChange={(event) => {
+                setBotMode(event.target.value as "except" | "only");
+                saveBots(event.target.value, botText);
+              }}
+            >
+              <option value="except">Every bot except…</option>
+              <option value="only">Only these bots…</option>
+            </select>
+            <input
+              id="fix-bots-logins"
+              className={cn(INPUT_FIELD, "settings-select")}
+              placeholder="login, login"
+              spellCheck={false}
+              value={botText}
+              onChange={(event) => setBotText(event.target.value)}
+              onBlur={() => saveBots(botMode, botText)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") saveBots(botMode, botText);
+              }}
+            />
+          </div>
         </SettingRow>
         <AccountAdvanced
           id={draft.backend === "codex" ? "fix-codex-home" : "fix-claude-config-dir"}

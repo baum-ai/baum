@@ -113,8 +113,40 @@ func CollaboratorPushAccess(r Reader, repository github.Repository) PushAccess {
 	}
 }
 
+// BotPolicy narrows which apps' bot accounts a fix trusts. With no Logins
+// every bot is trusted. Otherwise Only trusts just the listed bots, and
+// without it every bot but the listed ones is trusted. Logins match without
+// regard to case or a trailing "[bot]".
+type BotPolicy struct {
+	Only   bool
+	Logins []string
+}
+
+// BotLogin is a bot login as BotPolicy compares it: lower case, without
+// "[bot]".
+func BotLogin(login string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(login)), "[bot]")
+}
+
+// Trusts reports whether the policy lets a fix act on the bot's comments.
+func (p BotPolicy) Trusts(login string) bool {
+	if len(p.Logins) == 0 {
+		return true
+	}
+	login = BotLogin(login)
+	listed := false
+	for _, l := range p.Logins {
+		if BotLogin(l) == login {
+			listed = true
+			break
+		}
+	}
+	return listed == p.Only
+}
+
 // trusted reports a comment whose text a fix may act on: from an account
-// that may push to the repository (canPush), or from an app's bot account.
+// that may push to the repository (canPush), or from an app's bot account
+// that bots allows.
 // Bots are trusted so that review bots' comments (Copilot, CodeRabbit…) can
 // be fixed: an app is installed by someone who administers the repository,
 // and its words reach the agent like everyone's, as untrusted data under
@@ -125,12 +157,12 @@ func CollaboratorPushAccess(r Reader, repository github.Repository) PushAccess {
 // COLLABORATOR includes read and triage access. Anyone with a GitHub
 // account can comment on a public repository's pull request; their threads
 // are left out.
-func trusted(ctx context.Context, comment github.ThreadComment, canPush PushAccess) (bool, error) {
+func trusted(ctx context.Context, comment github.ThreadComment, canPush PushAccess, bots BotPolicy) (bool, error) {
 	if comment.Author == "" {
 		return false, nil
 	}
 	if comment.Bot {
-		return true, nil
+		return bots.Trusts(comment.Author), nil
 	}
 	return canPush(ctx, comment.Author)
 }
@@ -139,14 +171,14 @@ func trusted(ctx context.Context, comment github.ThreadComment, canPush PushAcce
 // returned: those the signed-in account can reply to and resolve, whose
 // first comment comes from a trusted author, the first MaxThreads in
 // GitHub's order. Within a thread, comments of untrusted authors are left
-// out. Its error is canPush's.
-func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushAccess) (Selection, error) {
+// out. Bots are trusted as bots allows. Its error is canPush's.
+func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushAccess, bots BotPolicy) (Selection, error) {
 	out := Selection{Capped: list.Capped}
 	for _, thread := range list.Unresolved {
 		if !thread.CanReply || !thread.CanResolve || len(thread.Comments) == 0 {
 			continue
 		}
-		ok, err := trusted(ctx, thread.Comments[0], canPush)
+		ok, err := trusted(ctx, thread.Comments[0], canPush, bots)
 		if err != nil {
 			return Selection{}, err
 		}
@@ -160,7 +192,7 @@ func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushA
 		}
 		t := Thread{Ref: fmt.Sprintf("T%d", len(out.Threads)+1), ID: thread.ID, Path: bounded(thread.Path, 512), Line: thread.Line, Outdated: thread.Outdated}
 		for _, comment := range thread.Comments[:min(len(thread.Comments), github.MaxThreadComments)] {
-			ok, err := trusted(ctx, comment, canPush)
+			ok, err := trusted(ctx, comment, canPush, bots)
 			if err != nil {
 				return Selection{}, err
 			}

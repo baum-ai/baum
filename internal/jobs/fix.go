@@ -176,7 +176,12 @@ func (l *Local) fixThreads(ctx context.Context, reader fix.Reader, repository gi
 	if !list.ViewerDidAuthor {
 		return fix.Selection{}, nil
 	}
-	selection, err := fix.SelectThreads(ctx, list, fix.CollaboratorPushAccess(reader, repository))
+	prefs, err := l.Registry.Preferences(ctx)
+	if err != nil {
+		return fix.Selection{}, err
+	}
+	only, logins := prefs.FixBotPolicy()
+	selection, err := fix.SelectThreads(ctx, list, fix.CollaboratorPushAccess(reader, repository), fix.BotPolicy{Only: only, Logins: logins})
 	if err != nil {
 		if ctx.Err() != nil {
 			return fix.Selection{}, ctx.Err()
