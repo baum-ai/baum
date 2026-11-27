@@ -374,7 +374,7 @@ func writeAttempt(out, capture, attempt string, bundleJSON []byte, version, dige
 
 // sizeOf measures what a person reads of a review: its sections, and the
 // words of its prose (strings with a space, so IDs and paths are left out)
-// in the overview and in all of it.
+// in the overview text and in all of it.
 func sizeOf(document []byte) reviewSize {
 	var doc struct {
 		Summary  any   `json:"summary"`
@@ -386,8 +386,13 @@ func sizeOf(document []byte) reviewSize {
 	if json.Unmarshal(document, &doc) != nil {
 		return reviewSize{}
 	}
-	overview := words(doc.Summary) + words(doc.Overview)
-	return reviewSize{Sections: len(doc.Sections), OverviewWords: overview, Words: overview + words(doc.Context) + words(doc.Sections) + words(doc.Tiles)}
+	// The overview is a baum.review/1 summary's text, or a tile review's
+	// overview.
+	overview := words(doc.Overview)
+	if summary, ok := doc.Summary.(map[string]any); ok {
+		overview += words(summary["text"])
+	}
+	return reviewSize{Sections: len(doc.Sections), OverviewWords: overview, Words: words(doc.Summary) + words(doc.Overview) + words(doc.Context) + words(doc.Sections) + words(doc.Tiles)}
 }
 
 func words(v any) int {
