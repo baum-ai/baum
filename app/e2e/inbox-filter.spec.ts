@@ -31,8 +31,11 @@ async function clearFilters(page: Page) {
 }
 
 test.afterEach(async ({ page }) => {
-  await clearFilters(page);
+  // resetInboxes needs the signed-in page, which clearFilters leaves for
+  // about:blank, so it goes first; otherwise the inboxes this test made
+  // outlive it and the next run's "Filtered" and "Approved" names collide.
   await resetInboxes(page);
+  await clearFilters(page);
 });
 
 // Pictures for a pull request are taken only when asked for
