@@ -8,7 +8,7 @@ The user message is a JSON object read from the session's records:
 - "branches": the git branches the session worked on.
 - "pull_requests": pull requests the session opened ("created": true) or added commits to, with their titles. These show what the session produced.
 - "linked_commits": how many commits were traced to the session. Commits or pull requests mean the session changed code.
-- "issue_keys": issue tracker keys (such as ENG-123) that appeared in the prompts, branches or pull requests.
+- "issue_keys": issue tracker keys (such as WID-123) that appeared in the prompts, branches or pull requests.
 - "decisions": choices recorded during the session, each a title and a summary.
 - "missing": signals that could not be read, with why. A missing signal is unknown, not empty.
 
