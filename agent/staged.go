@@ -24,8 +24,7 @@ const (
 )
 
 // StagedRun is one staged generation: a Run, written in stages with the
-// instructions of Prompts. Run.Decorate is not supported: a review group's
-// combined review is written in one pass (Generate).
+// instructions of Prompts.
 type StagedRun struct {
 	Run
 	Prompts StagedPrompts
@@ -292,9 +291,6 @@ type stagedReview struct {
 
 func (s *stagedReview) prepare(ctx context.Context) error {
 	g, run := s.g, s.run
-	if run.Decorate != nil {
-		return errors.New("a staged review cannot decorate its documents: write a review group in one pass")
-	}
 	if run.Prompts == nil {
 		return errors.New("a staged review needs its prompts")
 	}

@@ -514,7 +514,10 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		// token; the server is built after the executor, which reviewMCP
 		// learns once it is (Serve, below).
 		reviewMCP := &agentcontext.ReviewMCP{}
-		executor := &jobs.Local{Registry: registry, Groups: groups, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
+		// The Linear connection, which the integrations routes manage and a
+		// review unit's review reads its Linear issues through.
+		linearProvider := linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
+		executor := &jobs.Local{Registry: registry, Groups: groups, UnitSources: []reviewgroups.Source{linear.NewSource(linearProvider)}, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
 			Attributions: &commitattribution.Store{}}
 		// The tiles a person added that a version has no data for are
 		// filled beside the queue.
@@ -639,8 +642,12 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 					Worker: &decisionlog.Capturer{Store: decisionStore, Registry: registry, Config: cfg, Log: log, Changed: timelineChanged}}
 				featureLog = &decisionlog.FeatureWorker{Store: decisionStore, Registry: registry, GitHub: githubReaders(cfg), Config: cfg, Log: log, Changed: func() { timelineChanged(); decisionStore.Changed() }}
 				builds.worker.Store(featureLog)
-				timeline = (&decisionlog.Timeline{Store: decisionStore, Registry: registry, Clone: decisionlog.LocalClones(registry), Transcripts: transcripts,
-					Login: func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }}).Handler()
+				features := &decisionlog.Timeline{Store: decisionStore, Registry: registry, Clone: decisionlog.LocalClones(registry), Transcripts: transcripts,
+					Login: func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }}
+				timeline = features.Handler()
+				// A unit's review reads its sessions and features from the
+				// decision log; the queue is still held, so no job reads them yet.
+				executor.UnitSources = append(executor.UnitSources, &decisionlog.SessionSource{Store: decisionStore}, decisionlog.FeatureSource{Timeline: features})
 				// A stack summary is one short call with the cheap data
 				// extraction model, recorded in the decision log's ledger.
 				calls := &decisionlog.Calls{Store: decisionStore, Registry: registry, Config: cfg, Log: log}
@@ -836,7 +843,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		drafts := &tiledrafts.Store{Changed: func(pr string) {
 			_ = server.Publish("added_tiles", map[string]any{"pr": pr})
 		}}
-		local := uiserver.LocalAPI{Integrations: integrations.Handler(linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))), Drafts: drafts, TileChecks: tileChecks.Handler(), TileImportCheck: tileChecks.ImportCheck, Console: consoleRoutes, GitHubAuth: githubConnection.Handler(), Registry: registry, Config: cfg, PRs: uiserver.DiscoveryHandler(registry, askedRefresh{discover, worker.Asked}, changed), Index: inboxQueue.CountHandler(index.Handler()), Inbox: inboxQueue.Handler(), Jobs: queue.Handler(), Chat: uiserver.ChatHandler(registry, queue), Background: worker.Handler(), Automatic: scheduler.Handler(), Live: liveAPI, AgentRequests: requestsAPI, Clones: clones.Handler(), GitHubRepositories: pickList.Handler(), CurrentName: currentName(githubClient), PlanUsage: plans.Handler(), PlanUsageCached: func() []json.RawMessage {
+		local := uiserver.LocalAPI{Integrations: integrations.Handler(linearProvider), Drafts: drafts, TileChecks: tileChecks.Handler(), TileImportCheck: tileChecks.ImportCheck, Console: consoleRoutes, GitHubAuth: githubConnection.Handler(), Registry: registry, Config: cfg, PRs: uiserver.DiscoveryHandler(registry, askedRefresh{discover, worker.Asked}, changed), Index: inboxQueue.CountHandler(index.Handler()), Inbox: inboxQueue.Handler(), Jobs: queue.Handler(), Chat: uiserver.ChatHandler(registry, queue), Background: worker.Handler(), Automatic: scheduler.Handler(), Live: liveAPI, AgentRequests: requestsAPI, Clones: clones.Handler(), GitHubRepositories: pickList.Handler(), CurrentName: currentName(githubClient), PlanUsage: plans.Handler(), PlanUsageCached: func() []json.RawMessage {
 			var cached []json.RawMessage
 			for _, plan := range plans.Cached() {
 				if raw, err := json.Marshal(plan); err == nil {

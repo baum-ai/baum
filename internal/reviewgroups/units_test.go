@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
+	"github.com/baum-ai/baum/internal/store"
 )
 
 // sessionScoper is a test Scoper: each session and the pull requests it
@@ -386,5 +388,53 @@ func TestQuoteMarksEveryLine(t *testing.T) {
 	}
 	if Quote("") != "" {
 		t.Fatal("an empty text is quoted")
+	}
+}
+
+// A unit is reviewed as a group of its pull requests, and its review
+// versions are kept as a group's, keyed by the unit's ID.
+func TestUnitIsReviewableAsAGroup(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	pr := func(n int) Member { return Member{Ref: PullRequestRef(n), Method: "test", Confidence: 1, Reason: "r"} }
+	units, err := s.ReplaceUnits(ctx, "acme/demo", "test", []Unit{{Title: " Ship notes ", Members: []Member{pr(8), pr(7), {Ref: SessionRef("s1"), Method: "test", Confidence: 1, Reason: "r"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, unit, err := s.Reviewable(ctx, units[0].ID)
+	if err != nil || unit == nil || g.Name != "Ship notes" || !slices.Equal(g.Members, []int{7, 8}) || g.Repository != "acme/demo" || g.Stack {
+		t.Fatalf("reviewable %+v %+v %v", g, unit, err)
+	}
+	if _, unit, err := s.Reviewable(ctx, "gone"); !errors.Is(err, ErrNotFound) || unit != nil {
+		t.Fatalf("a missing id: %v", err)
+	}
+	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1}}
+	if err := (Publisher{Store: s, Group: units[0].ID}).Put(ctx, store.Key{}, store.Version{}, groupReview(t, "acme/demo", 1, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	if latest, err := s.Latest(ctx, units[0].ID); err != nil || latest.Metadata.Version != 1 {
+		t.Fatalf("latest %+v %v", latest.Metadata, err)
+	}
+	if list, err := s.List(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("a unit listed as a group: %+v %v", list, err)
+	}
+}
+
+// A unit's evidence keeps every item's title quoted and stays within its
+// budget, each item cut to its share.
+func TestEvidenceTextQuotesTitlesWithinTheBudget(t *testing.T) {
+	long := Quote(strings.Repeat("prompt ", MaxUnitEvidence))
+	text := EvidenceText([]Evidence{
+		{Member: SessionRef("s1"), Title: "# not a heading", Text: long, Missing: []string{"decisions"}},
+		{Member: Ref{Type: MemberLinearIssue, ID: "ENG-1"}, Title: "Notes", Text: Quote("Keep notes.")},
+	})
+	if len(text) > MaxUnitEvidence || !strings.Contains(text, "### session s1\n\n> # not a heading\n") || !strings.Contains(text, "Not read: decisions.") || !strings.Contains(text, "[cut]") {
+		t.Fatalf("evidence %q", text[:200])
+	}
+	if !strings.Contains(text, "### linear_issue ENG-1\n\n> Notes\n\n> Keep notes.\n") {
+		t.Fatal("the second item lost its share")
+	}
+	if EvidenceText(nil) != "" {
+		t.Fatal("no evidence is no text")
 	}
 }

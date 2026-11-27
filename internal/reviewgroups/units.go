@@ -434,3 +434,78 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 	}
 	return out, members.Err()
 }
+
+// Reviewable returns what a review of several pull requests reads by ID: a
+// group, or else a review unit as a group (its title as the name, falling
+// back to "Review unit", and its pull request members) with the unit itself.
+// A unit's review versions are kept as a group's, keyed by the unit's ID.
+// ErrNotFound when neither exists.
+func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error) {
+	g, err := s.Get(ctx, id)
+	if !errors.Is(err, ErrNotFound) {
+		return g, nil, err
+	}
+	u, unitErr := s.Unit(ctx, id)
+	if errors.Is(unitErr, ErrUnitNotFound) {
+		return Group{}, nil, err
+	}
+	if unitErr != nil {
+		return Group{}, nil, unitErr
+	}
+	g = Group{ID: u.ID, Repository: u.Repository, Name: strings.TrimSpace(u.Title), Members: []int{}, CreatedAt: u.CreatedAt, UpdatedAt: u.CreatedAt}
+	if g.Name == "" {
+		g.Name = "Review unit"
+	}
+	for _, m := range u.Members {
+		if n, err := strconv.Atoi(m.ID); m.Type == MemberPullRequest && err == nil {
+			g.Members = append(g.Members, n)
+		}
+	}
+	slices.Sort(g.Members)
+	return g, &u, nil
+}
+
+// MaxUnitEvidence bounds the evidence a unit's review reads from its sources
+// (EvidenceText), so it takes its share of the review's one bundle budget
+// beside the members' code.
+const MaxUnitEvidence = 64 << 10
+
+// EvidenceText is the evidence about a unit's members for its review, within
+// MaxUnitEvidence: for each item its quoted title, what it is about, the parts
+// its source could not read, and its text, which the sources quoted. Each
+// item gets an equal share of what the items before it left.
+func EvidenceText(evidence []Evidence) string {
+	var out strings.Builder
+	for i, e := range evidence {
+		var item strings.Builder
+		fmt.Fprintf(&item, "### %s %s\n\n%s", e.Member.Type, e.Member.ID, Quote(e.Title))
+		if len(e.Missing) > 0 {
+			fmt.Fprintf(&item, "\nNot read: %s.\n", strings.Join(e.Missing, ", "))
+		}
+		if text := strings.TrimSpace(e.Text); text != "" {
+			item.WriteString("\n" + text + "\n")
+		}
+		item.WriteString("\n")
+		share := (MaxUnitEvidence - out.Len()) / (len(evidence) - i)
+		out.WriteString(Clip(item.String(), share))
+	}
+	return out.String()
+}
+
+// ErrOnePullRequest refuses the review of a unit with fewer than two open
+// pull requests: its pull request's own review stands in for it.
+var ErrOnePullRequest = errors.New("a review unit with one open pull request has no review of its own: its pull request's review stands in for it")
+
+// About is the unit's kind and intent as its review's bundle opens with
+// them, the intent quoted: a scoper's model may have written it.
+func (u Unit) About() string {
+	kind := string(u.Kind)
+	if kind == "" {
+		kind = "not known"
+	}
+	intent := Quote(u.Intent)
+	if intent == "" {
+		intent = "No intent was recorded.\n"
+	}
+	return "Kind of work: " + kind + ".\n\nIntent:\n\n" + intent
+}

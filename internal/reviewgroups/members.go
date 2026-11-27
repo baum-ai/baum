@@ -3,7 +3,11 @@ package reviewgroups
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+
+	"github.com/baum-ai/baum/bundle"
+	"github.com/baum-ai/baum/review"
 )
 
 // MemberReview is one member's saved review, as a group run reads it.
@@ -32,6 +36,10 @@ type memberContext struct {
 }
 
 type memberSection struct {
+	// ID is the section's ID in a review of several pull requests that
+	// reuses its details (MemberSectionID).
+	ID      string       `json:"id"`
+	Hunks   []string     `json:"hunks"`
 	Title   string       `json:"title"`
 	Kind    string       `json:"kind"`
 	Summary string       `json:"summary"`
@@ -54,7 +62,8 @@ const missingDetailsNote = "Details for this section are unavailable."
 
 // MembersFile is members.json, the members' saved reviews in brief for the
 // group run: each member's title, the head the run reviews, and its review's
-// summary, current sections and active risks. Stale sections and mitigated
+// summary, current sections (with their MemberSectionID and hunks) and
+// active risks. Stale sections and mitigated
 // risks are left out, and so is what does not fit a member's share.
 func MembersFile(members []MemberReview) ([]byte, error) {
 	out := make([]memberContext, 0, len(members))
@@ -72,9 +81,11 @@ func MembersFile(members []MemberReview) ([]byte, error) {
 				} `json:"risk_score"`
 			} `json:"summary"`
 			Sections []struct {
-				Title   string `json:"title"`
-				Kind    string `json:"kind"`
-				Details string `json:"details"`
+				ID      string   `json:"id"`
+				Hunks   []string `json:"hunks"`
+				Title   string   `json:"title"`
+				Kind    string   `json:"kind"`
+				Details string   `json:"details"`
 				Summary *struct {
 					Text string `json:"text"`
 				} `json:"summary"`
@@ -104,7 +115,10 @@ func MembersFile(members []MemberReview) ([]byte, error) {
 			if section.Derived.State == "stale" {
 				continue
 			}
-			item := memberSection{Title: section.Title, Kind: section.Kind, Summary: missingDetailsNote}
+			item := memberSection{ID: MemberSectionID(member.Number, section.ID), Hunks: section.Hunks, Title: section.Title, Kind: section.Kind, Summary: missingDetailsNote}
+			if item.Hunks == nil {
+				item.Hunks = []string{}
+			}
 			// A section that lacks its details says so, so the group run
 			// knows this member's review is incomplete there.
 			if section.Details == "" && section.Summary != nil {
@@ -128,4 +142,35 @@ func MembersFile(members []MemberReview) ([]byte, error) {
 		return nil, err
 	}
 	return append(encoded, '\n'), nil
+}
+
+// MemberSectionID is the ID a member's section has in a review of several
+// pull requests: the member's number and the section's own ID, so the
+// sections of two members never share one.
+func MemberSectionID(number int, id string) string {
+	return "sec_pr" + strconv.Itoa(number) + "_" + strings.TrimPrefix(id, "sec_")
+}
+
+// MemberSections is the members' saved review sections as a previous
+// version whose section details a review of several pull requests reuses
+// (agent.StagedRun.Reuse): a section of that review with a member section's
+// MemberSectionID and the same hunks takes its details. Hunk IDs hash their
+// content, so the same hunks are the same code.
+func MemberSections(members []MemberReview) (*bundle.PreviousVersion, error) {
+	out := &bundle.PreviousVersion{HunkRanges: map[string][2]int{}}
+	for _, member := range members {
+		previous, err := review.PreviousVersionOf(member.Document, member.Version)
+		if err != nil {
+			return nil, fmt.Errorf("the saved review of #%d: %w", member.Number, err)
+		}
+		for _, section := range previous.Sections {
+			section.ID = MemberSectionID(member.Number, section.ID)
+			out.Sections = append(out.Sections, section)
+		}
+		for id, lines := range previous.HunkRanges {
+			out.HunkRanges[id] = lines
+		}
+		out.Attachments = append(out.Attachments, previous.Attachments...)
+	}
+	return out, nil
 }

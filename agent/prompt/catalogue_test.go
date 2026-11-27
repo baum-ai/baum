@@ -20,16 +20,16 @@ var backends = []string{agent.BackendClaude, agent.BackendAnthropic, agent.Backe
 // digests of the built-in texts; update them with the prompt versions.
 var baseline = map[string]string{
 	"claude review":       "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
-	"claude group":        "25e5ca654e5f6e50a7eb8b31e7ac35fe107dfb89c6faaca94c0ab0819d3d8ae5",
+	"claude unit":         "b1555ae21273dd95de3adeb07b5669c2f3ff559228eff88df4371761605d739f",
 	"claude staged":       "20577aacd326cf267c58b66ee5f311fd5269f588bc9aeb994df5777055004269",
 	"anthropic review":    "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
-	"anthropic group":     "25e5ca654e5f6e50a7eb8b31e7ac35fe107dfb89c6faaca94c0ab0819d3d8ae5",
+	"anthropic unit":      "b1555ae21273dd95de3adeb07b5669c2f3ff559228eff88df4371761605d739f",
 	"anthropic staged":    "20577aacd326cf267c58b66ee5f311fd5269f588bc9aeb994df5777055004269",
 	"codex review":        "98aa0b576212d2d4a09a4f22fa489ccadcdb8e984341a0255d2eebde22310d09",
-	"codex group":         "753d3250ff6c10f62e2d000cc280946ce02377fcf025be4f45deea4a24e15fe3",
+	"codex unit":          "c968ee89b26534656774ff5da05440e6f27f34dda7ecce4627f8668bceb331fb",
 	"codex staged":        "9b0107271f1e54414fc05284752ab2c1570accaa66d641133dea18ab97c6721b",
 	"cursor-agent review": "d5998d7816dd1f46a8649fe185259d8d457fd1969246d8ed56f043258999c269",
-	"cursor-agent group":  "3d0a6153c400e943252ce317c4cc0e4939f4e90087bfeb6dfa1e8e7a22dc4129",
+	"cursor-agent unit":   "4a2cc91e629ac68df22c16d41e723665e15f5a0ebfd5d506024c8e128684a2b4",
 	"cursor-agent staged": "fbe1aded2dfd446ba70d8fdaf95085df1e90ac4d7e4ccfc0ce76bd603baaa3c9",
 	"fix 0":               "fe66f520877324fce47415babd1b6a499ae14439c3b54228110ac37e642370ee",
 	"fix 1":               "fb8a3cbd108bfcf1a9a3ddc8fa27cb32c5cd9617d20c69cde9af0cd389334871",
@@ -62,9 +62,9 @@ func TestZeroValueMatchesPreviousOutput(t *testing.T) {
 			t.Errorf("%s review: %v %q %s", b, err, p.Version, p.Digest)
 		}
 		for _, o := range []prompt.Overrides{nil, {}, {prompt.IDReviewGroup: "", prompt.IDFix: ""}} {
-			g, err := prompt.GroupPrompts{Overrides: o}.Instructions(ctx, b)
-			if err != nil || g.Version != prompt.GroupVersion || g.Digest != baseline[b+" group"] {
-				t.Errorf("%s group: %v %q %s", b, err, g.Version, g.Digest)
+			u, err := prompt.UnitPrompts{Overrides: o}.StagedInstructions(ctx, b)
+			if err != nil || u.Version != prompt.UnitVersion || u.Digest != baseline[b+" unit"] {
+				t.Errorf("%s unit: %v %q %s", b, err, u.Version, u.Digest)
 			}
 			s, err := prompt.StagedPrompts{Overrides: o}.StagedInstructions(ctx, b)
 			if err != nil || s.Version != prompt.StagedVersion || s.Digest != baseline[b+" staged"] {
@@ -88,25 +88,27 @@ func TestZeroValueMatchesPreviousOutput(t *testing.T) {
 func TestOverridesAreUsed(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range backends {
-		submit := readFile(t, map[string]string{"claude": "submit-claude.md", "anthropic": "submit-claude.md", "codex": "submit-codex.md", "cursor-agent": "submit-cursor.md"}[b])
 		stageSubmit := readFile(t, map[string]string{"claude": "submit-stage-claude.md", "anthropic": "submit-stage-claude.md", "codex": "submit-stage-codex.md", "cursor-agent": "submit-stage-cursor.md"}[b])
 
-		// group: one text before the Submitting heading, with and without a
-		// trailing newline
-		for _, text := range []string{"MY GROUP\n", "MY GROUP"} {
-			g, _ := prompt.GroupPrompts{Overrides: prompt.Overrides{prompt.IDReviewGroup: text}}.Instructions(ctx, b)
-			if g.Body != "MY GROUP\n## 10. Submitting\n\n"+submit || g.Version != prompt.GroupVersion+"+custom" || g.Digest != sha(g.Body) {
-				t.Errorf("%s group override: %q %q", b, g.Version, g.Body)
+		// unit: its text follows the shared text, with and without a
+		// trailing newline; a staged override applies to it too
+		def, _ := prompt.StagedPrompts{}.StagedInstructions(ctx, b)
+		for _, text := range []string{"MY UNIT\n", "MY UNIT"} {
+			u, _ := prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDReviewGroup: text}}.StagedInstructions(ctx, b)
+			if u.Shared != def.Shared+"\nMY UNIT\n" || u.Outline != def.Outline || u.Version != prompt.UnitVersion+"+custom" {
+				t.Errorf("%s unit override: %q %q", b, u.Version, u.Shared)
 			}
 		}
-		// a fix or staged override does not touch the group
-		g, _ := prompt.GroupPrompts{Overrides: prompt.Overrides{prompt.IDFix: "x", prompt.IDReviewStagedShared: "x"}}.Instructions(ctx, b)
-		if g.Digest != baseline[b+" group"] || g.Version != prompt.GroupVersion {
-			t.Errorf("%s: unrelated overrides changed the group", b)
+		u, _ := prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDReviewStagedOutline: "MINE"}}.StagedInstructions(ctx, b)
+		if !strings.HasPrefix(u.Outline, "MINE\n") || u.Version != prompt.UnitVersion+"+custom" {
+			t.Errorf("%s: a staged override did not reach the unit", b)
+		}
+		u, _ = prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDFix: "x"}}.StagedInstructions(ctx, b)
+		if u.Digest != baseline[b+" unit"] || u.Version != prompt.UnitVersion {
+			t.Errorf("%s: an unrelated override changed the unit", b)
 		}
 
 		// staged: each of the four parts
-		def, _ := prompt.StagedPrompts{}.StagedInstructions(ctx, b)
 		for _, id := range []prompt.ID{prompt.IDReviewStagedShared, prompt.IDReviewStagedOutline, prompt.IDReviewStagedDetails, prompt.IDReviewStagedContext} {
 			s, err := prompt.StagedPrompts{Overrides: prompt.Overrides{id: "CUSTOM"}}.StagedInstructions(ctx, b)
 			if err != nil || s.Version != prompt.StagedVersion+"+custom" {
@@ -216,11 +218,9 @@ func TestCatalogue(t *testing.T) {
 	if _, ok := prompt.Lookup("nope"); ok {
 		t.Error("unknown id found")
 	}
-	// the group default is the review file without its heading, then the
-	// group file; the others are their files
-	review := strings.TrimSuffix(readFile(t, "review-public-v6.md"), "## 10. Submitting\n")
-	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != review+readFile(t, "group-public-v1.md") || e.DefaultVersion != prompt.GroupVersion {
-		t.Error("group default")
+	// the defaults are their files
+	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != readFile(t, "review-unit-public-v1.md") || e.DefaultVersion != prompt.UnitVersion {
+		t.Error("unit default")
 	}
 	if e, _ := prompt.Lookup(prompt.IDReviewStagedOutline); e.Default+"## Submitting\n" != readFile(t, "review-outline-public-v1.md") {
 		t.Error("outline default")
@@ -250,7 +250,7 @@ func TestCatalogue(t *testing.T) {
 
 func TestSafetyRulesPerEntry(t *testing.T) {
 	want := map[prompt.ID][]string{
-		prompt.IDReviewGroup:         {"review-group.untrusted-data", "review-group.no-secrets", "review-group.run-directory", "review-group.restricted-sessions", "review-group.untrusted-member-reviews"},
+		prompt.IDReviewGroup:         {"review-group.run-directory", "review-group.untrusted-member-reviews", "review-group.untrusted-unit-evidence"},
 		prompt.IDReviewStagedShared:  {"review-staged-shared.untrusted-data", "review-staged-shared.no-secrets", "review-staged-shared.run-directory", "review-staged-shared.restricted-sessions"},
 		prompt.IDReviewStagedOutline: {"review-staged-outline.no-injected-instructions"},
 		prompt.IDReviewStagedDetails: {"review-staged-details.no-injected-instructions"},

@@ -45,7 +45,7 @@ pull request review.
 - A group's review runs under a longer time limit than a member's: the
   review time limit plus half of it for each member after the first, at
   most three times it (15 minutes for two members with the default 10). It
-  is written in one pass, and writing its document alone takes minutes.
+  is written in stages, with a draft while they run, like a pull request's.
 - A group review is **outdated** when its latest version covered a different
   set of members, or a member's head (from discovery) differs from the head
   the version reviewed. An unknown current head is not outdated.
@@ -190,8 +190,19 @@ feature, a Linear issue), with pull requests as members.
 - `UnitsOfPullRequest` and `UnitsOfSession` look up the units a pull request
   or a session is in; `Units` lists a repository's units, of one scoper or
   all.
+- A unit is **reviewed as a group** of its open pull requests (the
+  composer, see Generation): `Store.Reviewable` reads a group or, failing
+  that, a unit by ID, the unit as a group named after its title (or "Review
+  unit") with its pull request members. A job item's `group` may name a
+  unit, and its versions are kept as a group's, keyed by the unit's ID. A
+  unit's merged or closed pull requests are left out of its review; one with
+  fewer than two open pull requests has none (`ErrOnePullRequest`, a 409
+  `one_pull_request` from `POST /api/jobs`): its pull request's review stands
+  in for it. Every kind of unit, of any scoper, is reviewed the same way,
+  with no setting to turn on.
 
-Units have no routes, and nothing reviews them.
+Units have no routes of their own yet; their reviews are read with the group
+routes' store.
 
 ## Storage
 
@@ -227,10 +238,7 @@ recorded for groups; the job queue shows a running group job.
 
 ## Generation
 
-Only a group a person made is generated. What follows says how a stack
-group's review was named and queued automatically too; that applied before
-stacks had overviews, and is how the combined versions stored for stack
-groups were written.
+Only a group a person made, or a review unit, is generated.
 
 A job item names `{clone, group}` instead of `{clone, pr}`; its `pr` is 0, so
 no pull request logic (automatic scheduling of pull requests, notices)
@@ -243,7 +251,10 @@ for the whole group. Its budgets are one run's, as for a pull request. A
 queued job is rechecked before running: every member head must be the one it
 started from.
 
-`generate.Run` with `Options.Group`:
+A review unit's job is a group job whose `group` names the unit; it is
+prepared and run as below, with its kind, intent and evidence.
+
+`generate.Run` with `Options.Group`, the composer:
 
 1. Assembles each member with the ordinary assembler (no description
    images), each into its own checkout archive. Each member's checkout gets
@@ -253,28 +264,47 @@ started from.
    (number and branches of the lowest member), every member's hunks in member
    order with duplicates (the same change in two members) listed once,
    the union of checks, conversation, threads, sessions and references,
-   and `FileComparisons` with one comparison per member. The merged bundle is
-   fitted to the configured caps again and digested.
+   and `FileComparisons` with one comparison per member. A unit's body opens
+   with its kind and quoted intent (`Unit.About`) and ends with its evidence:
+   what the job's unit sources (`jobs.Local.UnitSources`: sessions, Linear
+   issues and features; the pull requests are the bundle itself) read about
+   its members, each item's title quoted, within 64 KiB
+   (`EvidenceText`, `MaxUnitEvidence`), each item cut to an equal share of
+   what is left. A source that fails is left out. The merged bundle, unit
+   text included, is fitted to the configured caps again and digested: one
+   budget for all of it.
 3. Unpacks each member's checkout at `members/<number>/head/` and
    `members/<number>/merge-base/` in the run directory, and writes
    `members.json`: each member's number, title, reviewed head and a compact
-   projection of its saved review (summary, sections and risks). A section
+   projection of its saved review (summary, and sections with their ID and
+   hunks, and risks). A section's ID there is `MemberSectionID`:
+   `sec_pr<number>_` and the section's own ID without `sec_`. A section
    whose details are pending or failed has "Details for this section are
    unavailable." in place of its summary.
-4. Runs the agent loop with the public group prompt
-   (`agent/prompt` `GroupPrompts`, version `group-review-public-v7`).
-   The model names the group: its schema asks for `stack` with only a
-   `title` (`agent.Run.ModelSchema`). Before validation the host fills the
-   rest of `stack` (`members` = number, head SHA and member review version)
-   and each section's `pull_requests`, the members whose hunks the section
-   lists. The `title` is the model's name, on one line and cut to 80
-   characters, for a stack group, and the group's name for a group the
-   person made or took over, or when the model wrote none. A previous group
-   version's sections keep only the members still in the group.
-5. `Store.Put` stores the version and, in the same transaction, renames a
-   group that is still a stack group to the document's `stack.title` when
-   the name rules accept it. A person's rename made the group theirs
-   (`stack` false) and is never written over.
+4. Writes the review in stages (`agent.Generator.StagedReview`) with the
+   unit prompts (`agent/prompt` `UnitPrompts`, version
+   `unit-review-public-v1`): the staged review's prompts with
+   `review-unit-public-v1.md` after the shared text. It leads the overview
+   with what the unit achieves against its intent, then how its pull
+   requests fit together; the sections, which may cover hunks of several
+   members, carry what needs attention. A section of the outline with a
+   member section's `MemberSectionID` and the same hunks takes that
+   section's saved details (`MemberSections`, as `StagedRun.Reuse`, with the
+   group's own previous version, whose sections win an ID both hold): hunk
+   IDs hash their content, so the same hunks are the same code. To every
+   draft and to the document the host adds `stack` (title: the name on one
+   line, cut to 80 characters; `members`: number, head SHA and member review
+   version) and each section's `pull_requests`, the members whose hunks the
+   section lists. A previous version's sections are carried without their
+   `pull_requests`, which are named again from their hunks.
+5. `Store.Put` stores the version of the group or unit. For a group that is
+   still a stack group (written by an earlier release) it also renames the
+   group, in the same transaction, to the document's `stack.title` when the
+   name rules accept it. A person's rename made the group theirs (`stack`
+   false) and is never written over.
+
+The run's calls, tokens and cost are the job's, as a pull request review's:
+they show in the job's progress and in baum's work (the jobs ledger).
 
 The stored document is a stack-shaped `baum.review/1`: `review.pull_request`
 is the lowest member's number, as a hosted stack review holds its root

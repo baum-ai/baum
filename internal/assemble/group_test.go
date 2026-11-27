@@ -26,7 +26,7 @@ func TestMergeGroupKeepsTheMembersOfACollapsedFile(t *testing.T) {
 		return assemble.GroupMember{Number: number, Result: assemble.Result{Bundle: b, Head: "head", Base: "base", MergeBase: "base"}}
 	}
 	members := []assemble.GroupMember{member(7, 0, 20), member(9, 20, 40)}
-	merged, err := assemble.MergeGroup(context.Background(), "Group", members, nil, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
+	merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Group"}, members, nil, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestMergeGroupKeepsTheMembersOfACollapsedFile(t *testing.T) {
 			ID: "h_00000000aaaa", Path: "yarn.lock", Change: "modified", Role: bundle.RoleGenerated, StartLine: 10, LineCount: 400,
 			Textless: true, TextlessReason: bundle.OmittedSizeReason,
 		})
-		merged, err := assemble.MergeGroup(context.Background(), "Group", []assemble.GroupMember{first, member(9, 20, to)}, nil, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
+		merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Group"}, []assemble.GroupMember{first, member(9, 20, to)}, nil, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

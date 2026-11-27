@@ -483,13 +483,13 @@ type versionSummary struct {
 	RiskScore json.RawMessage  `json:"risk_score,omitempty"`
 }
 
-// Put appends v only while previous is still the group's latest version (0
-// for none). The document must be the group's: a review of its repository
+// Put appends v only while previous is still the latest version of the
+// group, or of the review unit (Reviewable), id names (0 for none). The document must be the group's: a review of its repository
 // with a stack, at version previous+1. A stack group, whose name is baum's,
 // takes the name the review gave it (the document's stack title); a group
 // the person made or took over keeps theirs.
 func (s *Store) Put(ctx context.Context, id string, previous int, v store.Version) error {
-	g, err := s.Get(ctx, id)
+	g, _, err := s.Reviewable(ctx, id)
 	if err != nil {
 		return err
 	}

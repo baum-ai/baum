@@ -52,17 +52,6 @@ type Run struct {
 	Budgets   Budgets
 	// Endpoint is how the backend reaches the model; nil leaves its own.
 	Endpoint *Endpoint
-	// Decorate, when set, adds to every document the model returns what the
-	// host decides and the model never writes, such as a group review's
-	// stack and its sections' members, before the document is masked and
-	// validated. It must not fail: a document it cannot read is returned
-	// as it came, for the validator to report.
-	Decorate func([]byte) []byte
-	// ModelSchema, when set, adjusts the model schema the run offers, such
-	// as a group review's, which asks the model to name the group. What it
-	// asks for must still prepare into a document the validator accepts,
-	// with Decorate's help.
-	ModelSchema func([]byte) ([]byte, error)
 	// PersistSession keeps the backend's session of every call, so the
 	// Outcome's SessionID can be resumed later (Request.PersistSession).
 	PersistSession bool
@@ -114,11 +103,6 @@ func (g *Generator) ReviewTask(ctx context.Context, run Run) (Task, error) {
 	// written in any pass fails the run.
 	identifiers := review.NewOutputRedactor(g.Validator, redactor, run.Bundle, nil)
 	schema := g.Validator.Schema
-	if run.ModelSchema != nil {
-		if schema, err = run.ModelSchema(schema); err != nil {
-			return Task{}, fmt.Errorf("model schema: %w", err)
-		}
-	}
 	if err := os.WriteFile(filepath.Join(run.Directory, "bundle.json"), run.EncodedBundle, 0400); err != nil {
 		return Task{}, err
 	}
@@ -155,9 +139,6 @@ func (g *Generator) ReviewTask(ctx context.Context, run Run) (Task, error) {
 		},
 		Accept: func(ctx context.Context, pass TaskPass, reply []byte, outcome *Outcome) (Verdict, error) {
 			document := reply
-			if run.Decorate != nil {
-				document = run.Decorate(document)
-			}
 			if pass.Number == 1 {
 				assessed = document
 			} else {

@@ -123,9 +123,10 @@ type Options struct {
 	// then the sections' details and the context. A section whose details
 	// fail is published without them and a context that fails is left out;
 	// only a failed outline (or no section with details) fails the run. A
-	// review group is always written in one pass.
+	// review of several pull requests (Group) is always staged.
 	Staged bool
-	// StagedPrompts defaults to this module's public staged prompt.
+	// StagedPrompts defaults to this module's public staged prompt, or for
+	// a Group its unit prompt.
 	StagedPrompts agent.StagedPrompts
 	// OnDraft, for a staged run, receives the review so far each time a
 	// stage result lands, masked and completed as the published document is
@@ -169,9 +170,8 @@ type Options struct {
 	DiagnosticsOut string
 	// Now defaults to time.Now.
 	Now func() time.Time
-	// Group, when set, generates a review group's combined review of the
-	// pull requests it names instead of the one Request names; Prompts then
-	// defaults to the public group prompt.
+	// Group, when set, generates the review of the pull requests it names,
+	// a review group's or a review unit's, instead of the one Request names.
 	Group *Group
 	// V2, for a new review of a single pull request (no Group, no
 	// Continue), writes it as a baum.review/2 document in the levels of
@@ -250,18 +250,18 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	prompts := o.Prompts
 	if prompts == nil {
 		prompts = prompt.Prompts{}
-		if o.Group != nil {
-			prompts = prompt.GroupPrompts{}
-		}
 	}
 	prompts = markedPrompts{prompts}
-	staged := o.Staged && o.Group == nil
+	staged := o.Staged || o.Group != nil
 	stagedPrompts := o.StagedPrompts
 	if stagedPrompts == nil {
 		stagedPrompts = prompt.StagedPrompts{}
+		if o.Group != nil {
+			stagedPrompts = prompt.UnitPrompts{}
+		}
 	}
 	stagedPrompts = markedStagedPrompts{stagedPrompts}
-	if o.Continue != nil && !staged {
+	if o.Continue != nil && (!staged || o.Group != nil) {
 		return result, errors.New("only a staged run of a pull request continues a saved version")
 	}
 	now := o.Now
@@ -380,11 +380,11 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		Backend: backend, Prompts: prompts, Validator: validator, Redactor: redactor,
 		Logger: slog.New(&progressHandler{w: o.Progress, repairs: o.OnRepairs, stages: map[string]int{}}),
 	}
-	run := agent.Run{
-		Bundle: &b, EncodedBundle: assembled.JSON, Directory: runDir, Budgets: o.Budgets, Decorate: decorate,
-	}
-	if o.Group != nil {
-		run.ModelSchema = groupModelSchema
+	run := agent.Run{Bundle: &b, EncodedBundle: assembled.JSON, Directory: runDir, Budgets: o.Budgets}
+	// A review of several pull requests fills its stack and its sections'
+	// members in every draft and in the document (groupDecorator).
+	if decorate == nil {
+		decorate = func(document []byte) []byte { return document }
 	}
 	// What the loop returned is masked on every path, as the hosted worker
 	// does, before any of it is shown, written or put in an error.
@@ -395,6 +395,9 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	closed := 0
 	if staged {
 		continued.Run, continued.Prompts, continued.NoReuse = run, stagedPrompts, o.NoReuse
+		if o.Group != nil && o.Group.MemberSections != nil {
+			continued.Reuse = withMemberSections(b.Previous, o.Group.MemberSections)
+		}
 		draftModel := o.Model
 		if o.Continue != nil {
 			draftModel = o.Continue.Metadata.Model
@@ -406,7 +409,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		if o.OnDraft != nil {
 			continued.Progress, stopDrafts = drafts(runCtx, o.OnDraft, func(p agent.StagedProgress) (Draft, bool) {
 				var scratch agent.Outcome
-				masked, closed, err := agent.RedactOutput(redactCtx, validator, redactor, p.Document, &b, checkout, &scratch)
+				masked, closed, err := agent.RedactOutput(redactCtx, validator, redactor, decorate(p.Document), &b, checkout, &scratch)
 				if err != nil || closed > 0 {
 					return Draft{}, false
 				}
@@ -427,7 +430,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		if stopDrafts != nil {
 			stopDrafts()
 		}
-		document, closed, redactErr = agent.RedactStagedOutput(redactCtx, validator, redactor, document, &b, checkout, &stages)
+		document, closed, redactErr = agent.RedactStagedOutput(redactCtx, validator, redactor, decorate(document), &b, checkout, &stages)
 		outcome = stages.Outcome
 	} else {
 		outcome, document, genErr = generator.Generate(runCtx, run)

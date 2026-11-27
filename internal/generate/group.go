@@ -19,22 +19,27 @@ import (
 	"github.com/baum-ai/baum/review"
 )
 
-// Group asks Run for a review group's combined review instead of one pull
-// request's: Request names the repository and the limits, and its Number is
-// ignored. See internal/reviewgroups.
+// Group asks Run for the review of several pull requests, a review group's
+// or a review unit's, instead of one pull request's: Request names the
+// repository and the limits, and its Number is ignored. It is written in
+// stages with the unit prompts (prompt.UnitPrompts). See
+// internal/reviewgroups.
 type Group struct {
-	// Name is the group's name, the document's stack title unless
-	// GeneratedName.
+	// Name is the group's or the unit's name, the document's stack title.
 	Name string
-	// GeneratedName gives the document's stack title the name the model
-	// writes for the group, when it wrote a usable one: a stack group's,
-	// whose name is baum's. A group the person named keeps Name.
-	GeneratedName bool
+	// About and Evidence are a unit's text in the bundle (assemble.GroupText):
+	// its kind and intent, and what its sources read about its other
+	// members. Empty for a group.
+	About, Evidence string
 	// Members are the group's pull requests in group order.
 	Members []GroupMember
 	// MemberReviews is written to the run directory as members.json, the
 	// members' own reviews in brief for the model to read.
 	MemberReviews []byte
+	// MemberSections are the members' saved review sections, whose details
+	// the review reuses where it keeps a section's ID and hunks
+	// (reviewgroups.MemberSections); nil reuses none.
+	MemberSections *bundle.PreviousVersion
 }
 
 // GroupMember is one pull request of a group.
@@ -101,7 +106,7 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 		members = append(members, assemble.GroupMember{Number: member.Number, Result: assembled})
 		paths = append(paths, path)
 	}
-	merged, err := assemble.MergeGroup(ctx, group.Name, members, request.Previous, limits.Caps, o.Redactor)
+	merged, err := assemble.MergeGroup(ctx, assemble.GroupText{Name: group.Name, About: group.About, Evidence: group.Evidence}, members, request.Previous, limits.Caps, o.Redactor)
 	if err != nil {
 		if err = interrupted(err); CategoryOf(err) != "" {
 			return assemble.Result{}, nil, err
@@ -130,48 +135,22 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 	if err := os.WriteFile(filepath.Join(runDir, "members.json"), reviews, 0o400); err != nil {
 		return assemble.Result{}, nil, err
 	}
-	stack := documentStack{Title: merged.Bundle.PullRequest.Title}
+	stack := documentStack{Title: stackTitle(merged.Bundle.PullRequest.Title)}
 	for i, member := range group.Members {
 		stack.Members = append(stack.Members, stackMember{Number: member.Number, HeadSHA: members[i].Result.Head, ReviewVersion: member.ReviewVersion})
 	}
-	return merged.Result, groupDecorator(stack, group.GeneratedName, merged.HunkMembers), nil
+	return merged.Result, groupDecorator(stack, merged.HunkMembers), nil
 }
 
-// groupModelSchema is the model schema of a group review: the model always
-// writes the stack, with a name for the group as its title. Its members stay
-// allowed, as a repair pass shows the model the decorated document, and the
-// host replaces them.
-func groupModelSchema(schema []byte) ([]byte, error) {
-	var root map[string]any
-	if err := json.Unmarshal(schema, &root); err != nil {
-		return nil, err
-	}
-	properties, _ := root["properties"].(map[string]any)
-	stack, _ := properties["stack"].(map[string]any)
-	inner, _ := stack["properties"].(map[string]any)
-	title, _ := inner["title"].(map[string]any)
-	if title == nil {
-		return nil, errors.New("the model schema offers no stack title")
-	}
-	title["description"] = "A name for the group of pull requests: what they do together, in a few words, as a pull request title reads. Not a member's title unless it names the whole group."
-	stack["type"] = "object"
-	stack["required"] = []any{"title"}
-	stack["description"] = "The group. Write its title; baum fills its members."
-	required, _ := root["required"].([]any)
-	if !slices.Contains(required, any("stack")) {
-		root["required"] = append(required, "stack")
-	}
-	return json.Marshal(root)
-}
-
-// generatedName is the stack title the model wrote, on one line and cut to a
-// title's length; empty when it wrote none.
-func generatedName(doc map[string]any) string {
-	stack, _ := doc["stack"].(map[string]any)
-	title, _ := stack["title"].(string)
-	title = strings.Join(strings.FieldsFunc(title, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+// stackTitle is a name as a stack title: on one line and cut to a title's
+// length, or "Review unit" when nothing is left.
+func stackTitle(name string) string {
+	title := strings.Join(strings.FieldsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 	if runes := []rune(title); len(runes) > maxStackTitle {
 		title = strings.TrimSpace(string(runes[:maxStackTitle]))
+	}
+	if title == "" {
+		return "Review unit"
 	}
 	return title
 }
@@ -190,12 +169,12 @@ type stackMember struct {
 	ReviewVersion int    `json:"review_version"`
 }
 
-// groupDecorator returns the agent.Run decorator of a group review: it sets
-// the document's stack, titled with the name the model wrote when generated
-// and it wrote one, and gives each section the members whose hunks it lists,
+// groupDecorator returns the decorator of a review of several pull
+// requests, applied to every draft and to the document: it sets the
+// document's stack and gives each section the members whose hunks it lists,
 // in member order, replacing whatever the model wrote there; a section
 // listing no member's hunk names none.
-func groupDecorator(stack documentStack, generated bool, hunkMembers map[string][]int) func([]byte) []byte {
+func groupDecorator(stack documentStack, hunkMembers map[string][]int) func([]byte) []byte {
 	return func(document []byte) []byte {
 		decoder := json.NewDecoder(bytes.NewReader(document))
 		decoder.UseNumber()
@@ -203,11 +182,7 @@ func groupDecorator(stack documentStack, generated bool, hunkMembers map[string]
 		if decoder.Decode(&doc) != nil || doc == nil {
 			return document
 		}
-		titled := stack
-		if name := generatedName(doc); generated && name != "" {
-			titled.Title = name
-		}
-		doc["stack"] = titled
+		doc["stack"] = stack
 		sections, _ := doc["sections"].([]any)
 		for _, raw := range sections {
 			section, ok := raw.(map[string]any)
@@ -241,4 +216,17 @@ func groupDecorator(stack documentStack, generated bool, hunkMembers map[string]
 		}
 		return encoded
 	}
+}
+
+// withMemberSections is the version whose section details a review of several
+// pull requests reuses: the members' sections and, when it has one, the
+// review's own previous version, whose sections win an ID both hold.
+func withMemberSections(previous, members *bundle.PreviousVersion) *bundle.PreviousVersion {
+	if previous == nil {
+		return members
+	}
+	reuse := *previous
+	reuse.Sections = append(slices.Clone(members.Sections), previous.Sections...)
+	reuse.Attachments = append(slices.Clone(previous.Attachments), members.Attachments...)
+	return &reuse
 }
