@@ -347,8 +347,15 @@ func (s *Store) UnitsOfSession(ctx context.Context, id string) ([]Unit, error) {
 	return s.queryUnits(ctx, `id IN (SELECT unit_id FROM unit_members WHERE type=? AND ref=?)`, string(MemberSession), id)
 }
 
+// queryUnits reads units and their members in one transaction, so a unit
+// never pairs one ReplaceUnits' metadata with another's members.
 func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Unit, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created FROM units WHERE `+where+` ORDER BY created, id`, args...)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created FROM units WHERE `+where+` ORDER BY created, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +384,7 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 	for _, u := range out {
 		ids = append(ids, u.ID)
 	}
-	members, err := s.db.QueryContext(ctx, `SELECT unit_id,type,ref,method,confidence,reason,added_by FROM unit_members WHERE unit_id IN (`+strings.Repeat("?,", len(ids)-1)+`?) ORDER BY unit_id, type, ref`, ids...)
+	members, err := tx.QueryContext(ctx, `SELECT unit_id,type,ref,method,confidence,reason,added_by FROM unit_members WHERE unit_id IN (`+strings.Repeat("?,", len(ids)-1)+`?) ORDER BY unit_id, type, ref`, ids...)
 	if err != nil {
 		return nil, err
 	}

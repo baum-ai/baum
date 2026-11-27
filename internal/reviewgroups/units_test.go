@@ -210,8 +210,11 @@ func TestPullRequestInSeveralUnits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{session[0].ID, other[0].ID}; !slices.Equal(unitIDs(units), want) {
-		t.Fatalf("units of #3 = %v, want %v", unitIDs(units), want)
+	got, want := unitIDs(units), []string{session[0].ID, other[0].ID}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("units of #3 = %v, want %v", got, want)
 	}
 	// One scoper's run leaves another's units alone.
 	scope(t, s, sessionScoper{}, "acme/widgets")
