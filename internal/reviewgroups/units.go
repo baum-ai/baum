@@ -492,9 +492,9 @@ func EvidenceText(evidence []Evidence) string {
 	return out.String()
 }
 
-// ErrTooManyPullRequests refuses the review of a unit with more open pull
-// requests than one review reads (generate.MaxGroupMembers).
-var ErrTooManyPullRequests = errors.New("a review unit has more open pull requests than one review reads")
+// ErrTooManyPullRequests refuses a review of more open pull requests than one
+// review reads (generate.MaxGroupMembers).
+var ErrTooManyPullRequests = errors.New("more open pull requests than one review reads")
 
 // ErrOnePullRequest refuses the review of a unit with fewer than two open
 // pull requests: its pull request's own review stands in for it.

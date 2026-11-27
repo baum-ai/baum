@@ -200,8 +200,8 @@ feature, a Linear issue), with pull requests as members.
   fewer than two open pull requests has none (`ErrOnePullRequest`, a 409
   `one_pull_request` from `POST /api/jobs`): its pull request's review stands
   in for it. One with more than 8 open pull requests is refused too
-  (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit, of any scoper, is reviewed the same way,
-  with no setting to turn on.
+  (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit,
+  of any scoper, is reviewed the same way, with no setting to turn on.
 
 Units have no routes of their own yet; their reviews are read with the group
 routes' store.

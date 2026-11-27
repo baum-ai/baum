@@ -38,3 +38,32 @@ func TestMemberSectionAnchorsFollowTheirHunks(t *testing.T) {
 		t.Fatal("the member's own version was changed")
 	}
 }
+
+// Two members holding the same hunk at different lines each move their
+// anchors by their own range to where the merged diff has it.
+func TestMembersSharingAHunkMoveByTheirOwnRanges(t *testing.T) {
+	member := func(id string, start, anchor int) *bundle.PreviousVersion {
+		content, _ := json.Marshal(map[string]any{"summary": map[string]any{"anchors": []any{map[string]any{"type": "hunk", "id": "h_0123456789ab", "lines": []int{anchor, anchor}}}}})
+		return &bundle.PreviousVersion{
+			HunkRanges: map[string][2]int{"h_0123456789ab": {start, 5}},
+			Sections:   []bundle.PreviousSection{{ID: id, HunkContentHashes: []string{"h_0123456789ab"}, Content: content}},
+		}
+	}
+	diff := []bundle.Hunk{{ID: "h_0123456789ab", StartLine: 30, LineCount: 5}}
+	reuse, err := withMemberSections(nil, []*bundle.PreviousVersion{member("sec_pr7_a", 10, 12), member("sec_pr8_b", 40, 42)}, diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range reuse.Sections {
+		var content struct {
+			Summary struct {
+				Anchors []struct {
+					Lines []int `json:"lines"`
+				} `json:"anchors"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal(section.Content, &content); err != nil || content.Summary.Anchors[0].Lines[0] != 32 {
+			t.Errorf("%s: %s %v", section.ID, section.Content, err)
+		}
+	}
+}

@@ -136,22 +136,22 @@ type resolvedPrompt struct {
 // place jobs (ResolvePrompts) and the app's entries agree on.
 func resolvePrompt(c prompt.Entry, global, own map[prompt.ID]PromptOverride) resolvedPrompt {
 	out := resolvedPrompt{Source: PromptSourceDefault, Text: c.Default, Inherited: c.Default}
-	if o, ok := global[c.ID]; ok && usable(o) == nil {
+	if o, ok := global[c.ID]; ok && Usable(o) == nil {
 		out.Source, out.Text, out.Inherited = PromptSourceGlobal, o.Text, o.Text
 	}
 	if o, ok := own[c.ID]; ok {
-		if out.OwnInvalid = usable(o); out.OwnInvalid == nil {
+		if out.OwnInvalid = Usable(o); out.OwnInvalid == nil {
 			out.Source, out.Text = PromptSourceRepository, o.Text
 		}
 	}
 	return out
 }
 
-// usable reports why a stored override is not used, else nil: a text Validate
+// Usable reports why a stored override is not used, else nil: a text Validate
 // refuses, or a review-group text written for the one-pass group prompt
 // (based on group-review-*), which replaced the whole review and would now
 // contradict the staged review it is added to.
-func usable(o PromptOverride) error {
+func Usable(o PromptOverride) error {
 	if o.ID == prompt.IDReviewGroup && strings.HasPrefix(o.BasedOn, "group-review-") {
 		return errors.New("it was written for the earlier one-pass group prompt; reviews of several pull requests are now staged")
 	}
