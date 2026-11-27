@@ -6259,13 +6259,19 @@ SIGINT and SIGTERM stop it the same way.
 A daemon that crashes or is killed cannot cancel its jobs, and the next start
 retries an interrupted automatic job, so it first stops the agents the crash
 left running. Each agent CLI runs in its own process group (`internal/proc`),
-which the daemon records with its leader's start time and the boot in
-`agent-groups.json` in its state directory while the agent runs. On start,
-before the queue opens, it kills each recorded group of this boot whose leader
-is still that process, or whose leader is gone (no new process gets a pid
-while a group of that id exists), and removes the file. On Linux the agent CLI
-also gets `SIGKILL` as soon as the daemon dies (`Pdeathsig`); macOS has no such
-signal, so there an agent runs on until the next start.
+which the daemon records with its leader's start time, the boot, the daemon's
+session id and, on Linux, its pid namespace in `agent-groups.json` in its
+state directory while the agent runs. On start, before the queue opens, it
+kills each recorded group of this boot and pid namespace whose leader is still
+that process, or whose leader is gone while a live member of the group is
+still in the recorded session, and removes the file. Agents keep the daemon's
+session, while a reused pid's group in someone's terminal is in another
+session; a group it cannot check is left running rather than risk killing
+another program. On Linux the agent CLI also gets `SIGKILL` as soon as the
+daemon dies (`Pdeathsig`); macOS has no such signal, so there an agent runs on
+until the next start. A subprocess that leaves the agent's group or session
+is not stopped: Codex can run sandboxed tool commands in their own session,
+and those can outlive a crash.
 
 ### Environment
 

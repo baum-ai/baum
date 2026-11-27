@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // startGroup starts a shell in its own group, as an agent is, with one
@@ -99,6 +101,33 @@ func TestKillOrphansKillsTheGroupACrashLeft(t *testing.T) {
 	}
 }
 
+// readFile and writeFile read and replace the groups file at path.
+func readFile(t *testing.T, path string) groupsFile {
+	t.Helper()
+	var file groupsFile
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func writeFile(t *testing.T, path string, file groupsFile) {
+	t.Helper()
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestKillOrphansKillsSubprocessesOfALeaderThatDied: the group's leader is
+// gone and its subprocess is still in the daemon's session.
 func TestKillOrphansKillsSubprocessesOfALeaderThatDied(t *testing.T) {
 	cmd, child := startGroup(t)
 	left := crash(t, cmd)
@@ -110,26 +139,132 @@ func TestKillOrphansKillsSubprocessesOfALeaderThatDied(t *testing.T) {
 	if dead(child) {
 		t.Fatal("the subprocess died with its leader")
 	}
-	if _, err := KillOrphans(left); err != nil {
+	if session, err := unix.Getsid(child); err != nil || session != readFile(t, left).Session {
+		t.Fatalf("the subprocess is in session %d (%v), want the recorded %d", session, err, readFile(t, left).Session)
+	}
+	killed, err := KillOrphans(left)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if len(killed) != 1 || killed[0] != cmd.Process.Pid {
+		t.Fatalf("killed %v, want [%d]", killed, cmd.Process.Pid)
+	}
 	waitDead(t, child)
+}
+
+// TestKillOrphansLeavesAGroupInAnotherSession: the recorded leader's pid went
+// to a process that led its own group in its own session and exited before
+// its subprocess, as the first command of a pipeline in a terminal can.
+func TestKillOrphansLeavesAGroupInAnotherSession(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "sleep 60 & echo $!; wait")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() })
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, err := unix.Getsid(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns, err := pidNamespace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(t.TempDir(), "agent-groups.json")
+	writeFile(t, left, groupsFile{
+		Boot: bootID(), Session: ours, PidNS: ns,
+		Groups: []groupRecord{{PGID: cmd.Process.Pid, Start: "1"}},
+	})
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if dead(child) {
+		t.Fatal("the subprocess died with its leader")
+	}
+	if killed, err := KillOrphans(left); err != nil || len(killed) != 0 {
+		t.Fatalf("KillOrphans = %v, %v; want nothing killed", killed, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if dead(child) {
+		t.Fatal("a group in another session was killed")
+	}
+}
+
+func TestKillOrphansIgnoresAnotherPidNamespace(t *testing.T) {
+	cmd, child := startGroup(t)
+	left := crash(t, cmd)
+	file := readFile(t, left)
+	file.PidNS = "pid:[1]"
+	writeFile(t, left, file)
+	if killed, err := KillOrphans(left); err != nil || len(killed) != 0 {
+		t.Fatalf("KillOrphans = %v, %v; want nothing killed", killed, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if dead(cmd.Process.Pid) || dead(child) {
+		t.Fatal("a group another pid namespace recorded was killed")
+	}
+}
+
+// TestKillOrphansKillsTheRestAfterAFailure: a group that cannot be signalled
+// does not leave the others running.
+func TestKillOrphansKillsTheRestAfterAFailure(t *testing.T) {
+	first, firstChild := startGroup(t)
+	second, secondChild := startGroup(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent-groups.json")
+	RecordGroups(path)
+	t.Cleanup(func() { current.Store(nil) })
+	Track(first)
+	Track(second)
+	refused := min(first.Process.Pid, second.Process.Pid)
+	kill := killGroup
+	killGroup = func(pgid int) error {
+		if pgid == refused {
+			return syscall.EPERM
+		}
+		return kill(pgid)
+	}
+	t.Cleanup(func() { killGroup = kill })
+	killed, err := KillOrphans(path)
+	if !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("KillOrphans error = %v, want EPERM", err)
+	}
+	other, otherChild, refusedChild := second, secondChild, firstChild
+	if refused == second.Process.Pid {
+		other, otherChild, refusedChild = first, firstChild, secondChild
+	}
+	if len(killed) != 1 || killed[0] != other.Process.Pid {
+		t.Fatalf("killed %v, want [%d]", killed, other.Process.Pid)
+	}
+	waitDead(t, otherChild)
+	if dead(refusedChild) {
+		t.Fatal("the refused group was killed")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the file is still there: %v", err)
+	}
 }
 
 func TestKillOrphansLeavesAPidAnotherProcessHas(t *testing.T) {
 	cmd, child := startGroup(t)
 	left := crash(t, cmd)
 	// The recorded leader started at another time: the pid is reused.
-	var file groupsFile
-	data, _ := os.ReadFile(left)
-	if err := json.Unmarshal(data, &file); err != nil {
-		t.Fatal(err)
-	}
+	file := readFile(t, left)
 	file.Groups[0].Start = "1"
-	data, _ = json.Marshal(file)
-	if err := os.WriteFile(left, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, left, file)
 	killed, err := KillOrphans(left)
 	if err != nil || len(killed) != 0 {
 		t.Fatalf("KillOrphans = %v, %v; want nothing killed", killed, err)
@@ -142,15 +277,10 @@ func TestKillOrphansLeavesAPidAnotherProcessHas(t *testing.T) {
 
 func TestKillOrphansIgnoresAnotherBoot(t *testing.T) {
 	cmd, child := startGroup(t)
-	left := filepath.Join(t.TempDir(), "agent-groups.json")
-	start, err := processStart(cmd.Process.Pid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := fmt.Sprintf(`{"boot":"another","groups":[{"pgid":%d,"start":%q}]}`, cmd.Process.Pid, start)
-	if err := os.WriteFile(left, []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	left := crash(t, cmd)
+	file := readFile(t, left)
+	file.Boot = "another"
+	writeFile(t, left, file)
 	if killed, err := KillOrphans(left); err != nil || len(killed) != 0 {
 		t.Fatalf("KillOrphans = %v, %v; want nothing killed", killed, err)
 	}
