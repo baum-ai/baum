@@ -40,21 +40,25 @@ them:
 
 Every session of a case is in at least one expected unit (a session with a
 side task is in two) or in `no_unit`, never both; a set that breaks this is
-refused before anything is read.
+refused before anything is read. A test checks a set kept at
+`../../../tools/prompt-eval/scoper/cases.json` (or `SCOPEEVAL_CASES`) when
+there is one.
 
 ## What it writes
 
 For each case it reads every session's scope signals
 (`decisionlog.ScopeSignals`, with subagents through `livesessions.LocateTree`)
 and gives them to the scoper, `scopeSessions` in `main.go`, which returns
-the case's units. Until a scoper sets it, a run shows the expected units
-alone.
+the case's units. Until the session scoper's core is called there, it
+proposes none and a run shows the expected units alone.
 
 The output is a prompt evaluation job attempt (`job: session_scope`):
 `output` holds each case with its labels, the signals the scoper read and
 the units it proposed (or why it failed), and `view` is a feature log in
 which every unit is a feature titled `<case> · expected · <title>` or
-`<case> · proposed · <title>`, with its pull requests and sessions, the
-intent, and the confidence and reasons in its description. Searching the
+`<case> · proposed · <title>`, with its pull requests and sessions, and
+the intent, the confidence and reasons and the sessions' short IDs in its
+description (the feature list counts sessions by their decisions, which
+this view has none of). Searching the
 log for a case's ID lists its expected and proposed units together. The
 file holds the sessions' prompts: keep it out of version control.

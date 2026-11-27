@@ -93,13 +93,13 @@ func (b *viewBuilder) addCase(r caseResult) error {
 		}
 	}
 	for _, u := range r.Expected {
-		text := fmt.Sprintf("%s\n\nKind %s, %s confidence: %s", u.Intent, u.Kind, u.Confidence, u.Reason)
+		text := fmt.Sprintf("%s\n\nKind %s, %s confidence: %s\n\nSessions: %s", u.Intent, u.Kind, u.Confidence, u.Reason, shortIDs(u.Sessions))
 		if err := b.feature(r.ID+" · expected · "+u.Title, text, u.Sessions, u.PullRequests, first, last); err != nil {
 			return err
 		}
 	}
 	for _, n := range r.NoUnit {
-		text := fmt.Sprintf("Expected in no unit, %s confidence: %s", n.Confidence, n.Reason)
+		text := fmt.Sprintf("Expected in no unit, %s confidence: %s\n\nSessions: %s", n.Confidence, n.Reason, shortIDs([]string{n.Session}))
 		if err := b.feature(r.ID+" · expected · no unit", text, []string{n.Session}, nil, first, last); err != nil {
 			return err
 		}
@@ -122,6 +122,7 @@ func (b *viewBuilder) addCase(r caseResult) error {
 				}
 			}
 		}
+		lines = append(lines, "", "Sessions: "+shortIDs(sessions))
 		if err := b.feature(r.ID+" · proposed · "+u.Title, strings.Join(lines, "\n"), sessions, pulls, first, last); err != nil {
 			return err
 		}
@@ -185,4 +186,15 @@ func (b *viewBuilder) feature(title, description string, sessions []string, pull
 	}
 	b.out.Features = append(b.out.Features, f)
 	return nil
+}
+
+// shortIDs names sessions by the first eight characters of their IDs: the
+// feature list counts a feature's sessions by its decisions, of which this
+// view has none.
+func shortIDs(ids []string) string {
+	short := make([]string, len(ids))
+	for i, id := range ids {
+		short[i] = id[:min(8, len(id))]
+	}
+	return strings.Join(short, ", ")
 }

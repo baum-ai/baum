@@ -1,7 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +102,18 @@ func TestViewPutsProposedBesideExpected(t *testing.T) {
 		t.Fatalf("sessions %+v", s)
 	}
 	if _, err := json.Marshal(v.view()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The labelled set kept beside this module, when there is one, passes the
+// checks a run makes before reading anything.
+func TestKeptSetIsValid(t *testing.T) {
+	path := cmp.Or(os.Getenv("SCOPEEVAL_CASES"), "../../../tools/prompt-eval/scoper/cases.json")
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("no labelled set at " + path)
+	}
+	if _, err := loadSet(path); err != nil {
 		t.Fatal(err)
 	}
 }

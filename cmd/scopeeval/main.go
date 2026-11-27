@@ -21,9 +21,11 @@ import (
 )
 
 // scopeSessions proposes the units of one case's root sessions from their
-// scope signals. The session scoper sets it; until then a run shows the
-// expected units alone.
-var scopeSessions func(ctx context.Context, repository string, sessions []decisionlog.ScopeSignals) ([]reviewgroups.Unit, error)
+// scope signals. The session scoper's core goes here; until then it proposes
+// none and a run shows the expected units alone.
+func scopeSessions(context.Context, string, []decisionlog.ScopeSignals) ([]reviewgroups.Unit, error) {
+	return nil, nil
+}
 
 // attempt is a prompt evaluation job attempt: the viewer opens View in the
 // feature log, and Output keeps what each case gave the scoper and got back.
@@ -91,10 +93,7 @@ func run(ctx context.Context, casesPath, dbPath, home, out string) error {
 	}
 	defer func() { _ = db.Close() }()
 
-	a := attempt{Job: "session_scope", Repository: set.Repository, Prompt: named{"expected only"}, Model: named{"none"}, Repeat: 1}
-	if scopeSessions != nil {
-		a.Prompt.Name = "session scoper"
-	}
+	a := attempt{Job: "session_scope", Repository: set.Repository, Prompt: named{"session scoper"}, Model: named{"none"}, Repeat: 1}
 	v := newViewBuilder(func(number int) (viewPullRequest, error) { return describePull(ctx, db, set.Repository, number) })
 	for _, c := range set.Cases {
 		result := caseResult{labelledCase: c}
@@ -105,10 +104,8 @@ func run(ctx context.Context, casesPath, dbPath, home, out string) error {
 			}
 			result.Signals = append(result.Signals, signals)
 		}
-		if scopeSessions != nil {
-			if result.Proposed, err = scopeSessions(ctx, set.Repository, result.Signals); err != nil {
-				result.Failure = err.Error()
-			}
+		if result.Proposed, err = scopeSessions(ctx, set.Repository, result.Signals); err != nil {
+			result.Failure = err.Error()
 		}
 		if err := v.addCase(result); err != nil {
 			return fmt.Errorf("case %s: %w", c.ID, err)
