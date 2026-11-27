@@ -280,18 +280,13 @@
   width: 10rem;
 }
 .upnext-filter-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
   margin: 0;
   color: var(--status-critical);
   font-size: var(--text-xs);
-}
-.upnext-filter-error button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
 }
 .local-tab-name {
   display: flex;

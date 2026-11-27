@@ -8,7 +8,7 @@ import {
   formatShare,
   formatUSD,
 } from "@baum/viewer/components/format";
-import { Alert, Badge, Button, SegmentedControl } from "@baum/viewer/components/ui";
+import { Alert, Badge, SegmentedControl } from "@baum/viewer/components/ui";
 import { MUTED } from "@baum/viewer/series";
 import { useUrlState, type ViewerLinkProps } from "@baum/viewer/navigation";
 import { agentName, appURL, request } from "./api";
@@ -24,7 +24,7 @@ import {
   type Series,
 } from "./analytics-charts";
 import { LoadingStatus } from "./nine-dots";
-import { PageRead, readState } from "./page-state";
+import { PageRead, RetryButton, readState } from "./page-state";
 import { lasted } from "./sessions";
 import { Notice, PageBar, RefreshButton, useReread } from "./shell";
 import { visibleTimeout } from "./visible-interval";
@@ -1312,14 +1312,12 @@ export function AnalyticsPage({ Link }: { Link: ComponentType<ViewerLinkProps> }
         {error && data ? (
           <Alert>
             {error}{" "}
-            <Button
+            <RetryButton
               onClick={() => {
                 setError("");
                 setAttempt((n) => n + 1);
               }}
-            >
-              Retry
-            </Button>
+            />
           </Alert>
         ) : null}
         {unavailable ? (
