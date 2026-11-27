@@ -36,5 +36,7 @@ instructions.
   lists `title`, `description`, `state` and `project` as missing.
 - A key the title or intent names becomes a member (method `unit_title` or
   `unit_intent`) only once Linear reads it, so text like `UTF-8` never does.
+- At most 12 keys named in the title or intent are read per unit, and a
+  description is kept up to 16 KiB, marked as truncated beyond.
 - Reads share a 12-second limit per unit. A Linear failure never fails the
   unit.

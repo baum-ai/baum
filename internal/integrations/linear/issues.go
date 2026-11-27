@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/baum-ai/baum/internal/integrations"
 )
@@ -154,7 +155,7 @@ func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 	if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
 		return Issue{}, errRequest
 	}
-	issue := Issue{Issue: integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name}, Description: i.Description}
+	issue := Issue{Issue: integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name}, Description: truncate(i.Description)}
 	if i.Project != nil {
 		issue.Project = i.Project.Name
 	}
@@ -163,4 +164,20 @@ func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 	}
 	p.cache[key] = cachedIssue{issue, time.Now()}
 	return issue, nil
+}
+
+// maxDescription bounds the description kept of an issue.
+const maxDescription = 16 << 10
+
+// truncate cuts a description longer than maxDescription at a character
+// boundary and says it was cut.
+func truncate(description string) string {
+	if len(description) <= maxDescription {
+		return description
+	}
+	cut := maxDescription
+	for cut > 0 && !utf8.RuneStart(description[cut]) {
+		cut--
+	}
+	return description[:cut] + "\n[Description truncated.]"
 }
