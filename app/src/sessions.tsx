@@ -1105,6 +1105,23 @@ function SendButton({
   );
 }
 
+/** Text typed for a session, kept while its field is swapped for the other
+ *  kind (a running session's box becomes the reply when its turn ends) or
+ *  its card moves between sections, which remount the field. */
+const replyDrafts = new Map<string, string>();
+function useReplyDraft(s: LiveSession): [string, (text: string) => void] {
+  const key = `${s.agent}:${s.session_id}`;
+  const [text, setText] = useState(() => replyDrafts.get(key) ?? "");
+  return [
+    text,
+    (next) => {
+      if (next === "") replyDrafts.delete(key);
+      else replyDrafts.set(key, next);
+      setText(next);
+    },
+  ];
+}
+
 /** A reply to a session waiting at its prompt, where the daemon offers it
  *  (`messageable`), opened with r, a click on its card or from the card's
  *  menu: Enter sends it,
@@ -1128,7 +1145,7 @@ function Reply({
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useReplyDraft(s);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -1380,7 +1397,7 @@ function SendWhenFinished({
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useReplyDraft(s);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // What this card queued or cancelled shows until the `live` refresh
