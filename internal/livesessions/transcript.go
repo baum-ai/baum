@@ -445,6 +445,35 @@ func Locate(home, cursorStore, agent, id, path string) (Location, error) {
 	return Location{}, unavailable(fmt.Sprintf("baum cannot read the transcripts of %s sessions.", agent))
 }
 
+// LocateTree is Locate with a Codex session's subagent and fork rollouts as
+// well. Finding them scans the first record of every rollout in the store:
+// too much on each write of a running session, which Locate serves, but fine
+// for a read once it settles. When the store cannot place them, the root
+// rollout alone is read, as with Locate.
+func LocateTree(home, cursorStore, agent, id, path string) (Location, error) {
+	loc, err := Locate(home, cursorStore, agent, id, path)
+	if err != nil || agent != AgentCodex {
+		return loc, err
+	}
+	_, codexHome, _, err := codexRollout(home, id, loc.main)
+	if err != nil {
+		return loc, nil
+	}
+	index, _, err := codex.ScanStore(codexHome)
+	if err != nil {
+		return loc, nil
+	}
+	for _, entry := range index {
+		if entry.Meta != nil && entry.Meta.ID == id {
+			if files, err := codex.NewTree(index).Find(entry); err == nil {
+				loc.files = files
+			}
+			break
+		}
+	}
+	return loc, nil
+}
+
 // errNoStore is inStore's error for a session store that is not there.
 var errNoStore error = unavailable("The agent's session folder was not found on this computer.")
 

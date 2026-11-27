@@ -131,6 +131,11 @@ func TestScopeSignalsClaudeCodeWithSubagentAndStore(t *testing.T) {
 	if again.Fingerprint != got.Fingerprint {
 		t.Fatal("fingerprint moved without a change")
 	}
+	// A merge is not a change of scope.
+	execScope(t, s, `UPDATE pull_request SET state='merged' WHERE repository=? AND number=42`, scopeRepo)
+	if merged, _ := s.ScopeSignals(ctx, "claude-code", claudeScope, scopeRepo, g); merged.Fingerprint != got.Fingerprint || merged.PullRequests[0].State != "merged" {
+		t.Fatalf("after a merge: %+v", merged.PullRequests[0])
+	}
 	execScope(t, s, `INSERT INTO session_commit(agent,session_id,repository,sha,method,confidence) VALUES ('claude-code',?,?,'c3','reflog',0.9)`, claudeScope, scopeRepo)
 	changed, _ := s.ScopeSignals(ctx, "claude-code", claudeScope, scopeRepo, g)
 	if changed.Fingerprint == got.Fingerprint || changed.PullRequests[1].LinkedCommits != 2 {
@@ -205,11 +210,15 @@ func TestScopeSignalsCursorWithoutBranch(t *testing.T) {
 	out := "https://github.com/Acme/Widgets/pull/45\n"
 	g := &session.Graph{
 		Sessions:   []session.Session{{ID: "cur1", Outcome: session.OutcomeUnknown}},
-		UserInputs: []session.UserInput{{ID: "i1", SessionID: "cur1", Text: "Ship WID-9 and open the PR", Kind: session.KindPrompt, Origin: session.OriginHuman}},
+		UserInputs: []session.UserInput{{ID: "i1", SessionID: "cur1", Text: "Ship WID-9 and open the PR, keeping UTF-8 and SHA-256", Kind: session.KindPrompt, Origin: session.OriginHuman}},
 		ToolUses: []session.ToolUse{{ID: "t1", SessionID: "cur1", UserInputID: "i1", Name: "run_terminal_cmd", Verb: session.VerbExecute,
 			Input: json.RawMessage(`{"command":"gh pr create --fill"}`), Status: session.StatusOK}},
 		ToolResults: []session.ToolResult{{ID: "r1", ToolUseID: "t1", SessionID: "cur1", UserInputID: "i1", Status: session.StatusOK, OutputText: &out}},
 	}
+	// The repository's pull requests use WID keys, so the prompt's WID-9
+	// counts; UTF-8 and SHA-256 do not.
+	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
+(?,3,'Older work','merged','paul/wid-3-older','h3','b',0,0)`, scopeRepo)
 	got, err := s.ScopeSignals(ctx, "cursor", "cur1", scopeRepo, g)
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +256,7 @@ func TestBranchKeysReadLinearBranchesOnly(t *testing.T) {
 		"daniel/wid-2056-review-tabs": {"WID-2056"},
 	} {
 		var got []string
-		for _, k := range scopeIssueKeys(ScopeSignals{Branches: []string{branch}}) {
+		for _, k := range scopeIssueKeys(ScopeSignals{Branches: []string{branch}}, nil) {
 			got = append(got, k.Key)
 		}
 		if !reflect.DeepEqual(got, want) {
@@ -270,5 +279,74 @@ func TestFailedExitReadsEachAgentsFailure(t *testing.T) {
 	}
 	if failedExit.MatchString("Process exited with code 0\nhttps://github.com/o/r/pull/1") {
 		t.Error("a success read as failed")
+	}
+}
+
+func TestScopeSignalsPromptKeysNeedAKnownPrefix(t *testing.T) {
+	sig := ScopeSignals{Prompts: []ScopePrompt{{Text: "Fix UTF-8 for WID-4 per CVE-2024-1, see OPS-9"}}, Branches: []string{"paul/ops-2-x"}}
+	var got []string
+	for _, k := range scopeIssueKeys(sig, []string{"WID"}) {
+		got = append(got, k.Key)
+	}
+	if want := []string{"WID-4", "OPS-9", "OPS-2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("keys = %v", got)
+	}
+}
+
+func TestScopeSignalsDropTheDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, &clock{t0})
+	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,default_branch,created_at,updated_at) VALUES
+(?,1,'x','open','feature','h','b','trunk',0,0)`, scopeRepo)
+	trunk := "trunk"
+	g := &session.Graph{Sessions: []session.Session{{ID: "s", GitBranch: &trunk, Outcome: session.OutcomeUnknown}}}
+	got, err := s.ScopeSignals(ctx, "claude-code", "s", scopeRepo, g)
+	if err != nil || got.Branches == nil || len(got.Branches) != 0 || got.Missing[SignalBranches] != "" {
+		t.Fatalf("branches %v, missing %v, %v", got.Branches, got.Missing, err)
+	}
+}
+
+// Prompts are the person's, as decision capture reads them: no compaction
+// summary, notification or bash-mode input.
+func TestScopePromptsLeaveOutWhatNobodyTyped(t *testing.T) {
+	in := func(id, text string, meta string) session.UserInput {
+		return session.UserInput{ID: id, SessionID: "s", Text: text, Kind: session.KindPrompt, Origin: session.OriginHuman, Metadata: json.RawMessage(meta)}
+	}
+	g := &session.Graph{
+		Sessions: []session.Session{{ID: "s", Outcome: session.OutcomeUnknown}},
+		UserInputs: []session.UserInput{
+			in("1", "Add retries", ""),
+			in("2", "This session is being continued from a previous conversation that ran out of context. Summary: ...", ""),
+			in("3", "<task-notification>done</task-notification>", `{"isMeta":true}`),
+			in("4", "<bash-input>ls</bash-input>", ""),
+			in("4b", "<agent-message from=\"a1\">\n[Subagent hand-back] The report follows: done</agent-message>", ""),
+			in("5", "Now the docs", ""),
+		},
+	}
+	var got []string
+	for _, p := range scopePrompts(g) {
+		got = append(got, p.Text)
+	}
+	if want := []string{"Add retries", "Now the docs"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("prompts = %q", got)
+	}
+}
+
+func TestCreatedPullsReadsRealCommandForms(t *testing.T) {
+	for name, command := range map[string]string{
+		"heredoc":  "cat > body.md <<'EOF'\nWhy\nEOF\ngh pr create --body-file body.md",
+		"variable": "G=/opt/gh/bin/gh; $G pr create --fill",
+		"path":     "/opt/gh/bin/gh pr create --fill",
+		"quoted":   `"$GH" pr create --fill`,
+	} {
+		input, _ := json.Marshal(map[string]string{"command": command})
+		out := "https://github.com/acme/widgets/pull/50\n"
+		g := &session.Graph{
+			ToolUses:    []session.ToolUse{{ID: "t", SessionID: "s", Name: "Bash", Verb: session.VerbExecute, Input: input}},
+			ToolResults: []session.ToolResult{{ToolUseID: "t", Status: session.StatusOK, OutputText: &out}},
+		}
+		if pulls := createdPulls(g); len(pulls) != 1 || pulls[0].Number != 50 {
+			t.Errorf("%s: %+v", name, pulls)
+		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,7 +16,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/bundle"
-	"github.com/baum-ai/baum/sessions/prompttext"
+	"github.com/baum-ai/baum/decisions"
 	"github.com/baum-ai/baum/sessions/session"
 )
 
@@ -115,6 +116,13 @@ func (s *Store) ScopeSignals(ctx context.Context, agent, id, repository string, 
 		if len(out.Branches) == 0 {
 			out.Branches = nil
 			out.Missing[SignalBranches] = MissingNotRecorded
+		} else {
+			// The default branch says nothing of what the session set out to do.
+			defaults, err := s.defaultBranches(ctx, repository)
+			if err != nil {
+				return ScopeSignals{}, err
+			}
+			out.Branches = slices.DeleteFunc(out.Branches, func(b string) bool { return slices.Contains(defaults, b) })
 		}
 		created = createdPulls(graph)
 	}
@@ -141,11 +149,22 @@ func (s *Store) ScopeSignals(ctx context.Context, agent, id, repository string, 
 	if err := s.scopeDecisions(ctx, &out); err != nil {
 		return ScopeSignals{}, err
 	}
-	out.IssueKeys = scopeIssueKeys(out)
+	prefixes, err := s.issuePrefixes(ctx, repository)
+	if err != nil {
+		return ScopeSignals{}, err
+	}
+	out.IssueKeys = scopeIssueKeys(out, prefixes)
 	if len(out.Missing) == 0 {
 		out.Missing = nil
 	}
-	sum, err := json.Marshal(out)
+	// A pull request's state moving (merged, closed) is not a change of the
+	// session's scope, so it does not move the fingerprint.
+	hashed := out
+	hashed.PullRequests = slices.Clone(out.PullRequests)
+	for i := range hashed.PullRequests {
+		hashed.PullRequests[i].State = ""
+	}
+	sum, err := json.Marshal(hashed)
 	if err != nil {
 		return ScopeSignals{}, err
 	}
@@ -204,6 +223,46 @@ func (s *Store) describePulls(ctx context.Context, repository string, pulls []Sc
 	return nil
 }
 
+// defaultBranches is the repository's default branch as its pull requests
+// name it, else main and master.
+func (s *Store) defaultBranches(ctx context.Context, repository string) ([]string, error) {
+	var branch string
+	err := s.db.QueryRowContext(ctx, `SELECT default_branch FROM pull_request WHERE repository=? AND default_branch!=''
+ORDER BY updated_at DESC LIMIT 1`, repository).Scan(&branch)
+	if errors.Is(err, sql.ErrNoRows) {
+		return []string{"main", "master"}, nil
+	}
+	return []string{branch}, err
+}
+
+// issuePrefixes are the issue key prefixes (WID of WID-12) the repository's
+// recent pull requests name in their titles and branches.
+func (s *Store) issuePrefixes(ctx context.Context, repository string) ([]string, error) {
+	var prefixes []string
+	rows, err := s.db.QueryContext(ctx, `SELECT title, head_ref FROM pull_request WHERE repository=? ORDER BY updated_at DESC LIMIT 500`, repository)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var title, head string
+		if err := rows.Scan(&title, &head); err != nil {
+			return nil, err
+		}
+		for _, ref := range bundle.ExtractReferences(title+" "+branchKeys(head), "") {
+			if prefix := keyPrefix(ref.Value); ref.Kind == bundle.ReferenceIssueKey && !slices.Contains(prefixes, prefix) {
+				prefixes = append(prefixes, prefix)
+			}
+		}
+	}
+	return prefixes, rows.Err()
+}
+
+func keyPrefix(key string) string {
+	prefix, _, _ := strings.Cut(key, "-")
+	return prefix
+}
+
 // scopeDecisions reads the session's current decisions, missing when no
 // capture extracted the session.
 func (s *Store) scopeDecisions(ctx context.Context, out *ScopeSignals) error {
@@ -238,13 +297,10 @@ func (s *Store) scopeDecisions(ctx context.Context, out *ScopeSignals) error {
 	return nil
 }
 
-var (
-	slashName = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
-	slashArgs = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
-)
-
-// scopePrompts are the root session's prompts from its person, in order.
-// Subagent prompts are the agent's, not the person's.
+// scopePrompts are the root session's prompts from its person, in order, as
+// decision capture reads them (decisions.HumanText): no compaction summaries,
+// notifications, bash-mode input or subagent reports. Subagent prompts are
+// the agent's.
 func scopePrompts(g *session.Graph) []ScopePrompt {
 	prompts := []ScopePrompt{}
 	root := g.Root()
@@ -252,34 +308,16 @@ func scopePrompts(g *session.Graph) []ScopePrompt {
 		return prompts
 	}
 	for _, in := range g.UserInputs {
-		if in.SessionID != root.ID || in.Origin != session.OriginHuman {
+		if in.SessionID != root.ID || (in.Kind != session.KindPrompt && in.Kind != session.KindSlashCommand) {
 			continue
 		}
-		var text string
-		switch in.Kind {
-		case session.KindPrompt:
-			text = prompttext.Strip(in.Text)
-		case session.KindSlashCommand:
-			text = slashCommand(in.Text)
-		}
-		if text != "" {
+		// A subagent's report reaches Claude Code as a message to its user's
+		// session; nobody typed it.
+		if text := decisions.HumanText(in); text != "" && !strings.HasPrefix(text, "<agent-message") {
 			prompts = append(prompts, ScopePrompt{Text: text, At: in.TriggeredAt})
 		}
 	}
 	return prompts
-}
-
-// slashCommand is a recorded slash command as typed: its name and arguments.
-func slashCommand(text string) string {
-	name := slashName.FindStringSubmatch(text)
-	if name == nil {
-		return prompttext.Strip(text)
-	}
-	command := strings.TrimSpace(name[1])
-	if args := slashArgs.FindStringSubmatch(text); args != nil && strings.TrimSpace(args[1]) != "" {
-		command += " " + strings.TrimSpace(args[1])
-	}
-	return command
 }
 
 // scopeBranches are the branches the root session and its subagents
@@ -312,9 +350,10 @@ func scopeBranches(g *session.Graph) []string {
 
 var (
 	pullURL = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
-	// ghPRCreate is `gh pr create` in a call's JSON input, the gh binary
-	// named by its path or by a variable ("$GH") too.
-	ghPRCreate = regexp.MustCompile(`(?i)\bgh[\\"'}]*\s+pr\s+create\b`)
+	// prCreate is `pr create` after a command word: gh, or gh named by its
+	// path or a variable ($GH). The URL its output must hold keeps out text
+	// that only mentions it.
+	prCreate = regexp.MustCompile(`\S\s+pr\s+create\b`)
 	// failedExit is a non-zero exit status in a shell result, as Codex and
 	// Cursor report it, or gh's refusal to open a second pull request for a
 	// branch.
@@ -334,7 +373,7 @@ func createdPulls(g *session.Graph) []ScopePull {
 	var pulls []ScopePull
 	for i, use := range g.ToolUses {
 		creates := strings.Contains(strings.ToLower(use.Name), "create_pull_request") ||
-			(use.Verb == session.VerbExecute && ghPRCreate.Match(use.Input))
+			(use.Verb == session.VerbExecute && prCreate.MatchString(commandOf(use.Input)))
 		result, ok := results[use.ID]
 		if !creates || !ok || (result.Status != session.StatusOK && result.Status != session.StatusUnknown) {
 			continue
@@ -352,6 +391,31 @@ func createdPulls(g *session.Graph) []ScopePull {
 		}
 	}
 	return pulls
+}
+
+// commandOf is a shell call's command (Claude Code's and Cursor's command,
+// Codex's cmd), else its whole input, such as a Codex code-mode program.
+func commandOf(input json.RawMessage) string {
+	var shape struct {
+		Command any    `json:"command"`
+		Cmd     string `json:"cmd"`
+	}
+	if json.Unmarshal(input, &shape) == nil {
+		switch command := shape.Command.(type) {
+		case string:
+			return command
+		case []any:
+			words := make([]string, len(command))
+			for i, w := range command {
+				words[i] = fmt.Sprint(w)
+			}
+			return strings.Join(words, " ")
+		}
+		if shape.Cmd != "" {
+			return shape.Cmd
+		}
+	}
+	return string(input)
 }
 
 func toolOutput(r session.ToolResult) string {
@@ -431,8 +495,11 @@ func branchKeys(branch string) string {
 }
 
 // scopeIssueKeys are the issue keys in the prompts, the branches and the
-// pull requests' titles and branches, in the order first seen.
-func scopeIssueKeys(sig ScopeSignals) []ScopeIssueKey {
+// pull requests' titles and branches, in the order first seen. Prompts name
+// many things shaped like keys (UTF-8, SHA-256, GPT-4), so a key read only
+// from a prompt is kept when the session's branches or pull requests, or
+// prefixes, the repository's, use its prefix.
+func scopeIssueKeys(sig ScopeSignals, prefixes []string) []ScopeIssueKey {
 	keys := []ScopeIssueKey{}
 	add := func(text, source string) {
 		for _, ref := range bundle.ExtractReferences(text, source) {
@@ -459,5 +526,13 @@ func scopeIssueKeys(sig ScopeSignals) []ScopeIssueKey {
 		add(p.Title, "pull_request")
 		add(branchKeys(p.HeadRef), "pull_request")
 	}
-	return keys
+	known := slices.Clone(prefixes)
+	for _, k := range keys {
+		if !slices.Equal(k.Sources, []string{"prompt"}) {
+			known = append(known, keyPrefix(k.Key))
+		}
+	}
+	return slices.DeleteFunc(keys, func(k ScopeIssueKey) bool {
+		return !slices.Contains(known, keyPrefix(k.Key))
+	})
 }

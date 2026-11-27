@@ -911,46 +911,60 @@ project (`internal/sampleapp`) as a build would have left it.
 
 `Store.ScopeSignals` reads, without a model, what one root session set out to
 do and what it produced, for the session scope prompt and the session scoper
-of review units. It takes the session's mapped graph (subagents included) and
-reads the rest from the store; it stores nothing, so a call after the session
-changed reads the change. `Fingerprint` hashes every other field, so a caller
-can tell whether anything changed. The graph is vendor-neutral, so Claude
-Code, Codex and Cursor sessions read alike.
+of review units. It takes the session's mapped graph and reads the rest from
+the store; it stores nothing, so a call after the session changed reads the
+change. The graph is vendor-neutral, so Claude Code, Codex and Cursor
+sessions read alike. Subagent work is in the graph for Claude Code and
+Cursor. A Codex subagent is a rollout of its own, which
+`livesessions.Locate` leaves out; `livesessions.LocateTree` reads it too, at
+the cost of a scan of the first record of every rollout in the store.
 
 - **Prompts:** the person's prompts to the root session in order, the first
-  one, then the steering ones, with wrapper text stripped (`prompttext`). A
-  slash command reads as typed (`/review focus on the tests`). Subagent prompts
-  are the agent's and are left out. The text is not redacted; a caller that
-  sends it to a model redacts it as capture does.
-- **Branches:** every branch the root session and its subagents recorded:
-  each session's own branch, then the branch changes in time order.
-- **Pull requests:** those a successful `gh pr create` command (the binary
-  named by path or variable too) or `create_pull_request` tool call anywhere
-  in the tree reported creating, read from the GitHub URL in its output, and
-  those holding a commit linked to the session. A pull request counts for
-  every session that created it or contributed a linked commit. A failed
-  call, one whose result reports a non-zero exit or gh's "already exists",
-  creates none. A Codex command that yielded while it ran is read through
-  the `write_stdin` and `wait` polls of its process that follow it. Title,
-  state and branch come from the feature log's listing.
+  one, then the steering ones, as decision capture reads them
+  (`decisions.HumanText`): wrapper text stripped, slash commands as typed
+  (`/review focus on the tests`), and no compaction summaries, notifications,
+  bash-mode input or subagent reports delivered as messages. Subagent prompts are the agent's and are left out. The
+  text is not redacted; a caller that sends it to a model redacts it as
+  capture does.
+- **Branches:** every branch the root session and its subagents recorded,
+  each session's own branch first, then the branch changes in time order. The
+  repository's default branch (as its pull requests name it, else `main` and
+  `master`) is left out.
+- **Pull requests:** those a successful `pr create` command (gh named by
+  path or variable too) or `create_pull_request` tool call anywhere in the
+  tree reported creating, read from the GitHub URL in its output, and those
+  holding a commit linked to the session. A pull request counts for every
+  session that created it or contributed a linked commit. A failed call, one
+  whose result reports a non-zero exit or gh's "already exists", creates
+  none. A Codex command that yielded while it ran is read through the
+  `write_stdin` and `wait` polls of its process that follow it. Title, state
+  and branch come from the feature log's listing.
 - **Commits:** the session's links in `session_commit`, with their method and
   confidence.
 - **Issue keys:** issue keys (`bundle.ExtractReferences`) in the prompts, the
   branches and the pull requests' titles and branches, with where each
   appeared. A lower-case key opening a segment of a branch name
   (`paul/eng-123-fix`, as Linear writes it) counts too, but not one inside a
-  segment (`setup-go-7.1.0`).
+  segment (`setup-go-7.1.0`). Prompts name many things shaped like keys
+  (`UTF-8`, `SHA-256`), so a key found only in prompts is kept when its
+  prefix is one the session's branches or pull requests, or the repository's
+  500 most recent pull requests, use.
 - **Decisions:** the session's current decisions.
 
 A signal that could not be read is null and named in `missing` with why:
 `transcript_unavailable` (no graph: prompts and branches), `not_recorded`
-(no branch recorded), `not_linked` (the feature log never finished a
-full link of the repository's commits, `pull_sync.relinked_at`), and `not_captured` or the capture's skip reason
-(decisions never extracted). A signal that was read and holds nothing is an
-empty list. Pull requests read from one source only (the transcript's
-created ones, or the linked commits' ones) are kept and still named in
-`missing` with why the other is unknown; so are the decisions of an earlier
-extraction when a later capture was skipped, with its skip reason.
+(no branch recorded), `not_linked` (the feature log never finished a full
+link of the repository's commits, `pull_sync.relinked_at`), and
+`not_captured` or the capture's skip reason (decisions never extracted). A
+signal that was read and holds nothing is an empty list. Pull requests read
+from one source only (the transcript's created ones, or the linked commits'
+ones) are kept and still named in `missing` with why the other is unknown;
+so are the decisions of an earlier extraction when a later capture was
+skipped, with its skip reason.
+
+`Fingerprint` hashes every other field except the pull requests' states, so
+a caller can tell whether the scope changed; a merge alone does not change
+it.
 
 ## Timeline API
 
