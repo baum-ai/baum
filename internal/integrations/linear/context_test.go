@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,31 +21,38 @@ func TestContextReadsNamedIssues(t *testing.T) {
 		t.Fatal("not connected", items, err)
 	}
 	p.credential = &credential{Access: "access", Refresh: "refresh", Expires: time.Now().Add(time.Hour), Workspace: "acme"}
-	var filter string
+	var mu sync.Mutex
+	var asked []string
 	status := 200
+	// TEAM-1 by link, TEAM-3 by branch, then TEAM-2 and TEAM-9 by text;
+	// TEAM-9 names no issue, and Linear answers it with an error.
+	answers := map[string]string{
+		"TEAM-1": `{"identifier":"TEAM-1","title":"One","url":"https://linear.app/acme/issue/TEAM-1","description":"","state":{"name":"Done"},"comments":{"nodes":[]}}`,
+		"TEAM-3": `{"identifier":"TEAM-3","title":"Bad","url":"https://evil.example/TEAM-3","state":{"name":"Done"},"comments":{"nodes":[]}}`,
+		"TEAM-2": `{"identifier":"TEAM-2","title":"Two","url":"https://linear.app/acme/issue/TEAM-2","description":"Do two.","state":{"name":"Todo"},"comments":{"nodes":[
+			{"body":"Use the cache.","createdAt":"2026-11-21T10:00:00Z","user":{"name":"Kim"}},
+			{"body":"Agreed.","createdAt":"2026-11-20T10:00:00Z","user":{"name":"Sam"}}]}}`,
+	}
 	p.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
-		var req struct{ Variables json.RawMessage }
+		var req struct{ Variables struct{ ID string } }
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		filter = string(req.Variables)
-		// TEAM-1 by link, TEAM-3 by branch, then TEAM-2 by text; an
-		// identifier that names no issue errs beside the others' data.
-		body := `{"data":{
-			"i0":{"identifier":"TEAM-1","title":"One","url":"https://linear.app/acme/issue/TEAM-1","description":"","state":{"name":"Done"},"comments":{"nodes":[]}},
-			"i1":{"identifier":"TEAM-3","title":"Bad","url":"https://evil.example/TEAM-3","state":{"name":"Done"},"comments":{"nodes":[]}},
-			"i2":{"identifier":"TEAM-2","title":"Two","url":"https://linear.app/acme/issue/TEAM-2","description":"Do two.","state":{"name":"Todo"},"comments":{"nodes":[
-				{"body":"Use the cache.","createdAt":"2026-11-21T10:00:00Z","user":{"name":"Kim"}},
-				{"body":"Agreed.","createdAt":"2026-11-20T10:00:00Z","user":{"name":"Sam"}}]}},
-			"i3":null},
-			"errors":[{"message":"Entity not found: Issue","path":["i3"]}]}`
+		mu.Lock()
+		asked = append(asked, req.Variables.ID)
+		mu.Unlock()
+		body := `{"data":null,"errors":[{"message":"Entity not found: Issue"}]}`
+		if a, ok := answers[req.Variables.ID]; ok {
+			body = `{"data":{"issue":` + a + `}}`
+		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
+	pr.Body += " Also TEAM-9."
 	items, err := p.Context(t.Context(), pr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(filter, `"k0":"TEAM-1"`) || !strings.Contains(filter, `"k1":"TEAM-3"`) || !strings.Contains(filter, `"k2":"TEAM-2"`) ||
-		strings.Contains(filter, "OPS") || strings.Contains(filter, "UTF") || strings.Count(filter, "TEAM-2") != 1 {
-		t.Errorf("variables %s", filter)
+	slices.Sort(asked)
+	if !slices.Equal(asked, []string{"TEAM-1", "TEAM-2", "TEAM-3", "TEAM-9"}) {
+		t.Errorf("asked for %v", asked)
 	}
 	want := []bundle.ContextItem{
 		{Source: "linear", Kind: "issue", Key: "TEAM-1", Title: "One", State: "Done", URL: "https://linear.app/acme/issue/TEAM-1"},
@@ -58,6 +67,15 @@ func TestContextReadsNamedIssues(t *testing.T) {
 			t.Errorf("item %d: %+v, want %+v", i, items[i], want[i])
 		}
 	}
+	p.client.Transport = transport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 502, Body: io.NopCloser(strings.NewReader("bad gateway"))}, nil
+	})
+	if items, err := p.Context(t.Context(), pr); items != nil || err == nil || p.reconnect {
+		t.Fatal("Linear down", items, err)
+	}
+	p.client.Transport = transport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})
 	status = 401
 	if _, err := p.Context(t.Context(), pr); err == nil || !p.reconnect {
 		t.Fatal("expired authorization", err)

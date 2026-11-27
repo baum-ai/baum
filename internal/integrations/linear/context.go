@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baum-ai/baum/bundle"
@@ -30,6 +30,12 @@ const (
 
 // notIssues are prefixes of identifiers that are standards and versions.
 var notIssues = map[string]bool{"UTF": true, "SHA": true, "ISO": true, "CVE": true, "RFC": true, "GPT": true, "HTTP": true, "TLS": true}
+
+type issueNode struct {
+	Identifier, Title, URL, Description string
+	State                               struct{ Name string }
+	Comments                            struct{ Nodes []comment }
+}
 
 type comment struct {
 	Body      string
@@ -69,10 +75,7 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	}
 	// A link names its workspace, so its identifier is not read again.
 	wanted = append(wanted, keys.FindAllString(links.ReplaceAllString(joined, ""), 64)...)
-	// One request asks for every identifier by its own alias, so one that
-	// names no issue fails alone.
-	var params, fields []string
-	vars := map[string]any{}
+	var candidates []string
 	seen := map[string]bool{}
 	for _, key := range wanted {
 		team, _, _ := strings.Cut(key, "-")
@@ -80,12 +83,9 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 			continue
 		}
 		seen[key] = true
-		n := strconv.Itoa(len(vars))
-		params = append(params, "$k"+n+":String!")
-		fields = append(fields, "i"+n+":issue(id:$k"+n+"){...f}")
-		vars["k"+n] = key
+		candidates = append(candidates, key)
 	}
-	if len(vars) == 0 {
+	if len(candidates) == 0 {
 		return nil, nil
 	}
 	// The person may have disconnected or switched workspaces meanwhile.
@@ -100,13 +100,28 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		p.cache = nil
 	}
 	p.mu.Unlock()
-	var data map[string]*struct {
-		Identifier, Title, URL, Description string
-		State                               struct{ Name string }
-		Comments                            struct{ Nodes []comment }
-	}
+	// One request per identifier, a few at a time: an identifier that
+	// names no issue is answered with an error and only skipped.
+	issues := make([]*issueNode, len(candidates))
 	if err == nil {
-		err = p.request(ctx, token, "query("+strings.Join(params, ",")+"){"+strings.Join(fields, " ")+"} fragment f on Issue{identifier title url description state{name} comments(first:20,orderBy:createdAt){nodes{body createdAt user{name}}}}", vars, &data, true)
+		errs := make([]error, len(candidates))
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, 6)
+		for n, key := range candidates {
+			wg.Go(func() {
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				var data struct{ Issue *issueNode }
+				errs[n] = p.query(ctx, token, `query($id:String!){issue(id:$id){identifier title url description state{name} comments(first:20,orderBy:createdAt){nodes{body createdAt user{name}}}}}`, map[string]string{"id": key}, &data)
+				issues[n] = data.Issue
+			})
+		}
+		wg.Wait()
+		for _, e := range errs {
+			if e != nil && e != errAnswered && (err == nil || e == errReconnect) {
+				err = e
+			}
+		}
 	}
 	// A refused token marks only the connection it came from: the person
 	// may have connected again meanwhile.
@@ -118,7 +133,7 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		}
 		p.mu.Unlock()
 	}
-	if err != nil {
+	if err != nil && !slices.ContainsFunc(issues, func(i *issueNode) bool { return i != nil }) {
 		return nil, fmt.Errorf("linked Linear issues unavailable: %w", err)
 	}
 	// In the order the pull request names them, so the first named keeps
@@ -126,8 +141,7 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	// it under its new one.
 	var items []bundle.ContextItem
 	found := map[string]bool{}
-	for n := range len(vars) {
-		i := data["i"+strconv.Itoa(n)]
+	for _, i := range issues {
 		if i == nil || found[i.Identifier] {
 			continue
 		}
@@ -144,5 +158,8 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		}
 		items = append(items, bundle.ContextItem{Source: "linear", Kind: "issue", Key: i.Identifier, Title: i.Title, State: i.State.Name, URL: i.URL, Body: strings.TrimSpace(strings.Join(body, "\n\n"))})
 	}
-	return items[:min(len(items), maxContextIssues)], nil
+	if err != nil {
+		err = fmt.Errorf("some linked Linear issues unavailable: %w", err)
+	}
+	return items[:min(len(items), maxContextIssues)], err
 }

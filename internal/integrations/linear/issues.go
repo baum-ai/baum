@@ -21,13 +21,9 @@ type cachedIssue struct {
 	at    time.Time
 }
 
+// query posts a GraphQL query. Linear answering with errors, as for an
+// identifier that names no issue, is errAnswered.
 func (p *Provider) query(ctx context.Context, token, query string, vars any, data any) error {
-	return p.request(ctx, token, query, vars, data, false)
-}
-
-// request posts a GraphQL query. With partial, errors beside data (an
-// identifier that names no issue) leave the rest of the data readable.
-func (p *Provider) request(ctx context.Context, token, query string, vars any, data any, partial bool) error {
 	b, err := json.Marshal(map[string]any{"query": query, "variables": vars})
 	if err != nil {
 		return errRequest
@@ -50,7 +46,13 @@ func (p *Provider) request(ctx context.Context, token, query string, vars any, d
 		Data   json.RawMessage
 		Errors []json.RawMessage
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out) != nil || (len(out.Errors) > 0 && (!partial || len(out.Data) == 0 || string(out.Data) == "null")) || json.Unmarshal(out.Data, data) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out) != nil {
+		return errRequest
+	}
+	if len(out.Errors) > 0 {
+		return errAnswered
+	}
+	if resp.StatusCode != 200 || json.Unmarshal(out.Data, data) != nil {
 		return errRequest
 	}
 	return nil
