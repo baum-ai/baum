@@ -2239,7 +2239,7 @@ function TileReviewsRow() {
         type="checkbox"
         role="switch"
         className="local-switch"
-        disabled={on === null}
+        disabled={on === null || saving}
         checked={on ?? false}
         onChange={(event) => void choose(event.target.checked)}
       />
@@ -2294,7 +2294,7 @@ function JobConcurrencyRow() {
       <select
         id="job-concurrency"
         className={cn(SELECT_FIELD, "settings-select")}
-        disabled={value === null}
+        disabled={value === null || saving}
         value={value ?? MAX_JOB_CONCURRENCY}
         onChange={(e) => void choose(Number(e.target.value))}
       >
@@ -2370,7 +2370,7 @@ function TimeLimitRows() {
         <select
           id={id}
           className={cn(SELECT_FIELD, "settings-select")}
-          disabled={value === null}
+          disabled={value === null || saving}
           value={current}
           onChange={(e) => void choose(key, Number(e.target.value))}
         >

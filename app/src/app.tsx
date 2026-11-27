@@ -264,6 +264,9 @@ const PULLS_TAB_KEY = "baum.pulls.tab.v1";
 // GitHub keeps answering reads every open pull request, minutes for a busy
 // repository; this bounds only a daemon that never answers at all.
 const REFRESH_TIMEOUT_MS = 600_000;
+/** How long Timeline waits after a `timeline` event before reading again,
+ *  taking later events meanwhile. */
+const TIMELINE_REREAD_MS = 1000;
 /** The Pull requests tab last shown in this window's browser, if any. */
 function lastPullsTab(): string | null {
   try {
@@ -746,7 +749,14 @@ function Workspace({ url }: { url: UrlState }) {
     void checkWaitingJobs();
     source.addEventListener("reset", () => markStale(allReloadParts));
     const refreshTimeline = () => gate.run("timeline", () => setTimelineTick((n) => n + 1));
-    source.addEventListener("timeline", refreshTimeline);
+    // Each read takes every loaded row again, so a burst of events asks once.
+    let timelineTimer: ReturnType<typeof setTimeout> | undefined;
+    source.addEventListener("timeline", () => {
+      timelineTimer ??= setTimeout(() => {
+        timelineTimer = undefined;
+        refreshTimeline();
+      }, TIMELINE_REREAD_MS);
+    });
     source.addEventListener("reset", refreshTimeline);
     // The first connection is the page's first read, made above; a later one
     // may have missed events, so it reads everything again.
@@ -763,6 +773,7 @@ function Workspace({ url }: { url: UrlState }) {
     });
     return () => {
       clearTimeout(decisionsTimer);
+      clearTimeout(timelineTimer);
       source.close();
     };
   }, [gate, reload, reloadLive, markStale]);
@@ -1128,6 +1139,8 @@ function Workspace({ url }: { url: UrlState }) {
   // The pages that show the diagnostics run them themselves.
   // The diagnostics dialog runs them itself while it is open.
   const diagnostics = useDiagnosticProblems(page !== "diagnostics");
+  // A generation's refusal belongs to the page it was asked on.
+  useEffect(() => setGenerationError(""), [page]);
   const codexTrust = useCodexHookTrust();
   const commandLine = useCommandLineCheck();
   const appUpdates = useAppUpdates();
@@ -2598,6 +2611,7 @@ function Jobs({
     return next;
   };
   const cancel = (job: Job) => {
+    setError("");
     setCancelling((previous) => new Set(previous).add(job.id));
     void request(`api/jobs/${encodeURIComponent(job.id)}/cancel`, {})
       .then(changed)
