@@ -53,6 +53,12 @@ func TestSessionSourceReadsPromptsDecisionsAndImages(t *testing.T) {
 			t.Errorf("evidence lacks %q:\n%s", want, read.Text)
 		}
 	}
+	// A capture skipped after the extraction leaves its decisions, named missing.
+	execScope(t, s, `UPDATE capture_session SET skip_reason=? WHERE session_id=?`, ReasonTooLarge, claudeScope)
+	stale, err := source.Gather(ctx, reviewgroups.Unit{Repository: scopeRepo, Members: []reviewgroups.Member{{Ref: reviewgroups.SessionRef(claudeScope)}}})
+	if err != nil || !slices.Equal(stale.Evidence[0].Missing, []string{PartDecisions}) || !strings.Contains(stale.Evidence[0].Text, "Signals are read without a model.") {
+		t.Fatalf("stale decisions = %+v, %v", stale, err)
+	}
 	if gone := got.Evidence[1]; !slices.Equal(gone.Missing, []string{PartPrompts, PartImages}) || !strings.Contains(gone.Text, "Signals are read without a model.") {
 		t.Errorf("session without its transcript = %+v", gone)
 	}

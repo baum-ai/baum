@@ -136,7 +136,10 @@ func (x *SessionSource) session(ctx context.Context, repository, id string) (rev
 		fmt.Fprintf(&text, "Images pasted with the prompts: %d\n", images)
 	}
 	_, noPrompts := signals.Missing[SignalPrompts]
-	missing := map[string]bool{PartPrompts: noPrompts, PartDecisions: signals.Decisions == nil, PartImages: !readable}
+	// Decisions of an earlier extraction, a later capture skipped, may miss
+	// the session's latest turns: they are shown and still named missing.
+	_, staleDecisions := signals.Missing[SignalDecisions]
+	missing := map[string]bool{PartPrompts: noPrompts, PartDecisions: staleDecisions || signals.Decisions == nil, PartImages: !readable}
 	for _, part := range sessionParts {
 		if missing[part] {
 			out.Missing = append(out.Missing, part)
@@ -303,16 +306,21 @@ func (t *Timeline) featureEvidence(ctx context.Context, snap *timelineSnapshot, 
 	for _, d := range f.row.KeyDecisions {
 		fmt.Fprintf(&text, "- %s: %s\n", d.Category, d.Summary)
 	}
-	var others []timelinePull
+	var pulls []snapshotPull
 	for _, p := range f.pulls {
 		if !unitPulls[p.number] {
-			others = append(others, pullOf(ctx, snap.clone, p))
+			pulls = append(pulls, p)
 		}
 	}
 	text.WriteString("\n## Other pull requests\n\n")
-	if len(others) > maxEvidencePulls {
-		fmt.Fprintf(&text, "The latest %d of %d.\n", maxEvidencePulls, len(others))
-		others = others[:maxEvidencePulls]
+	if len(pulls) > maxEvidencePulls {
+		fmt.Fprintf(&text, "The latest %d of %d.\n", maxEvidencePulls, len(pulls))
+		pulls = pulls[:maxEvidencePulls]
+	}
+	// Only the pull requests listed have their saved reviews read.
+	others := make([]timelinePull, 0, len(pulls))
+	for _, p := range pulls {
+		others = append(others, pullOf(ctx, snap.clone, p))
 	}
 	if err := t.pullSummaries(ctx, snap.repository, others); err != nil {
 		return out, err

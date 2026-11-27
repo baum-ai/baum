@@ -986,7 +986,8 @@ most 32 KiB.
   cut to 2 KiB. A session capture never recorded lists `prompts`,
   `decisions` and `images` as missing; one whose transcript cannot be read
   or is over 64 MiB, `prompts` and `images`; one without extracted
-  decisions, `decisions`.
+  decisions, `decisions`; one whose later capture was skipped shows the
+  earlier decisions and still lists `decisions`.
 - **`FeatureSource`** reads, through the Timeline, the features of the
   current version that hold the unit's pull requests or sessions, and its
   feature members (a merged one followed to the feature it was merged
