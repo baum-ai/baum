@@ -11,7 +11,7 @@ configuration is still read from `config.toml`.
 | Tables / document bucket and key | Owner and contents |
 | --- | --- |
 | `repositories`, `clones`, `picked`, `aliases`, `preferences`, `prompt_overrides` | `repos`: picked repositories, clones, settings and global preferences |
-| `groups`, `versions` | `reviewgroups`: group definitions and combined review versions |
+| `groups`, `versions`, `stack_summaries`, `units`, `unit_members` | `reviewgroups`: group definitions, combined review versions, stack summaries and review units with their members |
 | `tile_checked` | `tilechecks`: the render check's verdict for each pair of a custom tile type's digest and its data's SHA-256, the newest 10,000, so the review page preflights a pair once |
 | `capture_session`, `decision`, `decision_file`, `capture_attempt`, feature/PR/link/search tables | `decisionlog`: decisions, coverage, call ledger and feature history |
 | `jobs`, `job_heads` | `jobs`: queue/history, progress, accounting and fix outcomes, one row per job, kept when archived 120 days after the job ended; and the archived runs of each pull request or group head, which keep automatic generation from running it again. `jobs` replaces the `state/jobs` document, which the queue moves into it on first open |
