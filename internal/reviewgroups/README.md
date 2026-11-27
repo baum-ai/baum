@@ -293,9 +293,18 @@ prepared and run as below, with its kind, intent and evidence.
    request's review: one to six logical sections for the whole unit, and
    details sized as for one pull request. A section of the outline with a
    member section's `MemberSectionID` and the same hunks takes that
-   section's saved details (`MemberSections`, as `StagedRun.Reuse`, with the
-   group's own previous version, whose sections win an ID both hold): hunk
-   IDs hash their content, so the same hunks are the same code. Their line
+   section's saved details by reference (`MemberSections`, as
+   `StagedRun.Reuse`, with the group's own previous version, whose sections
+   win an ID both hold): its summary, ending "Details are in #N's review.",
+   its attention and its risks, without its evidence and blocks. Hunk IDs
+   hash their content, so the same hunks are the same code. Details a
+   member's review wrote under older rules are still reused: evidence of
+   kind `ci` is dropped, and so are evidence items, behaviour steps and an
+   attention whose wording a later rule rejects
+   (`review.PruneReusedSectionDetails`); a summary or risk that fails sends
+   the section to the details stage. The run is marked `StagedRun.Unit`: an
+   overview text over `agent.UnitOverviewWords` words is sent back for
+   repair, and the context keeps only its `area`. Their line
    anchors are first moved to where each hunk is in the merged diff, by the
    member's own hunk ranges (`review.FitPreviousHunkAnchors`). To every
    draft and to the document the host adds `stack` (title: the name on one

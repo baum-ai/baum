@@ -85,10 +85,17 @@ token:
 - the unit's kind and intent from the set, and its sessions' prompts and
   decisions through the session unit source.
 
+A unit with a member whose saved review is of an older head than the pull
+request's current one (stale: its description may describe code the review
+did not read) is not run, and `summary.json` says why; `-allow-stale` runs
+it anyway, with the member marked `stale`.
+
 It runs Claude Code with your sign-in, as the desktop app does, so run it on
 the host. `-prompt` replaces the unit text (`review-group`) with a
 candidate. The output directory holds prompt evaluation pull request review
 attempts (`attempts/`, with `captures/`): the unit's under the root member's
 number and each member's own, and `summary.json` with each review's
-sections and words of prose, the unit's calls and cost. It holds
+sections and words of prose, each member review's model and prompt
+version, the unit's sections reused from members and written, its calls
+and cost. It holds
 repository code and session evidence: keep it out of version control.

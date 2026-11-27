@@ -36,6 +36,7 @@ type reviewSettings struct {
 	cases, clone, db, out, promptFile, model string
 	units                                    []string
 	maxCost                                  float64
+	allowStale                               bool
 }
 
 // runReview writes the unit reviews of the labelled set's multi-PR units, as
@@ -55,6 +56,7 @@ func runReview(ctx context.Context, args []string) error {
 	fs.StringVar(&s.out, "out", "", "an empty directory for the run")
 	fs.StringVar(&s.promptFile, "prompt", "", "a candidate unit text (review-group) instead of the built-in one")
 	fs.StringVar(&s.model, "model", "", "the Claude Code model; empty is its own")
+	fs.BoolVar(&s.allowStale, "allow-stale", false, "review a unit whose members' saved reviews are of an older head")
 	fs.Float64Var(&s.maxCost, "max-cost-usd", 15, "stop starting units once the priced cost reaches this")
 	units := fs.String("units", "", "case IDs, comma-separated; each case's units with two or more pull requests are reviewed")
 	if err := fs.Parse(args); err != nil {
@@ -151,7 +153,7 @@ func review(ctx context.Context, s reviewSettings) error {
 				name += "-" + strconv.Itoa(n+1)
 			}
 			r := reviewUnit(ctx, unitRun{name: name, repository: repository, unit: u, clone: clone, versions: versions, db: db,
-				sessions: sessions, caps: caps, cfg: cfg, selected: selected, prices: prices, overrides: overrides, out: s.out})
+				sessions: sessions, caps: caps, cfg: cfg, selected: selected, prices: prices, overrides: overrides, out: s.out, allowStale: s.allowStale})
 			if r.CostUSD != nil {
 				spent += *r.CostUSD
 			}
@@ -181,27 +183,39 @@ type unitRun struct {
 	prices     *pricing.List
 	overrides  prompt.Overrides
 	out        string
+	allowStale bool
 }
 
 // unitResult is one unit's line of summary.json: the unit review's size
 // beside each member review's, in sections and words of prose.
 type unitResult struct {
-	Case          string         `json:"case"`
-	Title         string         `json:"title"`
-	Failure       string         `json:"failure,omitempty"`
-	PromptVersion string         `json:"prompt_version,omitempty"`
-	Model         string         `json:"model,omitempty"`
-	Seconds       float64        `json:"seconds"`
-	Calls         int            `json:"calls"`
-	CostUSD       *float64       `json:"cost_usd"`
-	Unit          reviewSize     `json:"unit"`
-	Members       []memberResult `json:"members"`
+	Case          string     `json:"case"`
+	Title         string     `json:"title"`
+	Failure       string     `json:"failure,omitempty"`
+	PromptVersion string     `json:"prompt_version,omitempty"`
+	Model         string     `json:"model,omitempty"`
+	Seconds       float64    `json:"seconds"`
+	Calls         int        `json:"calls"`
+	CostUSD       *float64   `json:"cost_usd"`
+	Unit          reviewSize `json:"unit"`
+	// Reused are the unit's sections taken by reference from a member's
+	// review; Written counts the sections the model wrote.
+	Reused  []string       `json:"reused_sections"`
+	Written int            `json:"written_sections"`
+	Members []memberResult `json:"members"`
 }
 
 type memberResult struct {
 	Number int `json:"number"`
 	reviewSize
 	Schema string `json:"schema"`
+	// Model and PromptVersion wrote the member's review: a review by an
+	// older prompt is not the length the current one writes.
+	Model         string `json:"model"`
+	PromptVersion string `json:"prompt_version"`
+	// Stale is a saved review of an older head than the pull request's
+	// current one, whose description may describe code it did not read.
+	Stale bool `json:"stale,omitempty"`
 }
 
 type reviewSize struct {
@@ -213,7 +227,7 @@ type reviewSize struct {
 func (r unitResult) line() string {
 	var members []string
 	for _, m := range r.Members {
-		members = append(members, fmt.Sprintf("#%d %d sections %d words", m.Number, m.Sections, m.Words))
+		members = append(members, fmt.Sprintf("#%d %d sections %d words (%s)", m.Number, m.Sections, m.Words, m.PromptVersion))
 	}
 	if r.Failure != "" {
 		return fmt.Sprintf("%s: failed: %s", r.Case, r.Failure)
@@ -222,8 +236,8 @@ func (r unitResult) line() string {
 	if r.CostUSD != nil {
 		cost = fmt.Sprintf("$%.2f", *r.CostUSD)
 	}
-	return fmt.Sprintf("%s: unit %d sections %d words (overview %d); %s; %s, %d calls, %.0fs",
-		r.Case, r.Unit.Sections, r.Unit.Words, r.Unit.OverviewWords, strings.Join(members, ", "), cost, r.Calls, r.Seconds)
+	return fmt.Sprintf("%s: unit %d sections (%d reused) %d words (overview %d); %s; %s, %d calls, %.0fs",
+		r.Case, r.Unit.Sections, len(r.Reused), r.Unit.Words, r.Unit.OverviewWords, strings.Join(members, ", "), cost, r.Calls, r.Seconds)
 }
 
 func reviewUnit(ctx context.Context, u unitRun) (r unitResult) {
@@ -240,6 +254,7 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	unit := reviewgroups.Unit{Repository: repository, Kind: u.unit.Kind, Title: u.unit.Title, Intent: u.unit.Intent}
 	group := &generate.Group{Name: u.unit.Title, About: unit.About()}
 	var reviews []reviewgroups.MemberReview
+	var stale []string
 	for _, number := range u.unit.PullRequests {
 		latest, err := u.versions.Latest(ctx, store.Key{Repository: repository, Number: number})
 		if err != nil {
@@ -250,7 +265,16 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 		reviews = append(reviews, reviewgroups.MemberReview{Number: number, Head: latest.Metadata.Head, Version: latest.Metadata.Version, Document: latest.Document})
 		unit.Members = append(unit.Members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(number)})
 		size := sizeOf(latest.Document)
-		r.Members = append(r.Members, memberResult{Number: number, reviewSize: size, Schema: latest.Metadata.Schema})
+		member := memberResult{Number: number, reviewSize: size, Schema: latest.Metadata.Schema, Model: latest.Metadata.Model, PromptVersion: latest.Metadata.PromptVersion}
+		var head string
+		if err := u.db.QueryRowContext(ctx, `SELECT head_sha FROM pull_request WHERE repository=? AND number=?`, repository, number).Scan(&head); err == nil && head != latest.Metadata.Head {
+			member.Stale = true
+			stale = append(stale, "#"+strconv.Itoa(number))
+		}
+		r.Members = append(r.Members, member)
+	}
+	if len(stale) > 0 && !u.allowStale {
+		return fmt.Errorf("not run: the saved reviews of %s are of an older head than the pull request's; review them again, or pass -allow-stale", strings.Join(stale, ", "))
 	}
 	for _, id := range u.unit.Sessions {
 		unit.Members = append(unit.Members, reviewgroups.Member{Ref: reviewgroups.SessionRef(id)})
@@ -287,6 +311,7 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	}
 	r.PromptVersion = result.Metadata.PromptVersion
 	r.Unit = sizeOf(result.Document)
+	r.Reused, r.Written = result.ReusedSections, r.Unit.Sections-len(result.ReusedSections)
 	merged, err := os.ReadFile(bundlePath)
 	if err != nil {
 		return err

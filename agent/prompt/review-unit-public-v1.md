@@ -47,12 +47,15 @@ requests together".
   once, more briefly than the members did. Concretely:
   - one to six logical sections for the whole unit, however many members
     it has;
-  - the context: `area`, and at most one other part, two sentences each;
+  - the context: `area` alone, in two sentences;
   - a section's assessment `reasons`: one sentence;
   - a section's `behavior` block: at most three steps, each `text`,
     `before` and `after` one sentence; a level 1 or 2 section has at most
     two steps and no `intent` block;
-  - evidence: only items a reviewer would act on, at most three a section.
+  - evidence: only items a reviewer would act on, at most three a section;
+  - risks: at most three a section, the ones that matter most;
+  - a `decisions` block: at most three decisions, those a reviewer would
+    question.
 - **Sections follow the work, not the pull requests.** A section may cover
   hunks of several members when they make one change together, such as an
   interface in one and its caller in another. Report what only shows across
@@ -64,8 +67,11 @@ requests together".
 - **Reusing member sections.** When a section of this review covers exactly
   the hunks of a section in `members.json` (the same set of hunk IDs) and the
   same concern, give it that section's `id`: baum then reuses that member's
-  section details instead of writing them again. Otherwise write a new `id`;
-  never give a member section's `id` to a section with other hunks.
+  section by reference (its summary, attention and risks, pointing to the
+  member's review for the rest) instead of writing its details again.
+  Prefer this for any member section no other member changes. Otherwise
+  write a new `id`; never give a member section's `id` to a section with
+  other hunks.
 - **Members and the stack.** A section lists in `hunks` the hunks it covers,
   and baum names the members it covers from them. Do not write a section's
   `pull_requests` or the document's `stack`: baum fills them.
