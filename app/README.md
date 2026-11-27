@@ -3,7 +3,7 @@
 For desktop UI development, run `just desktop::dev` from the repository root
 on Linux in a Wayland or X11 session. The native app and shared daemon run on the
 host; Vite and frontend dependencies stay in Docker. Changes to the daemon-served
-app and `../viewer` hot reload without rebuilding Go or Rust. See
+app and `../viewer` hot reload without rebuilding Go or the shell. See
 [desktop development](../desktop/README.md#development).
 
 A hidden window or closed tray panel makes no requests and repaints nothing,
@@ -50,9 +50,8 @@ JSON, what it recorded since the page opened or since `__baumPerf.reset()`:
 interactions were recorded, without copying the rest, for a scenario to
 wait on (`just desktop::profile`, [desktop](../desktop/README.md#profiling)).
 
-It measures by hand rather than with the Event Timing or Long Tasks APIs,
-which WebKit lacks, so WebKitGTK, WKWebView and Chromium report the same
-things. Every other build leaves it out, and fails if `__baumPerf` reaches a
+It measures by hand rather than with the Event Timing or Long Tasks APIs.
+Every other build leaves it out, and fails if `__baumPerf` reaches a
 chunk.
 
 The desktop app's own screens are React too: `setup.html` mounts
@@ -115,7 +114,7 @@ specific artwork modules may define literal colors; tests and generated files
 are excluded. Inbox filter color names are persisted palette keys, not CSS colors.
 
 The multi-page production build emits every entry and assembles `../desktop/dist`
-for Tauri, where the connecting screen becomes `index.html`, the page the
+for the desktop app, where the connecting screen becomes `index.html`, the page the
 window opens on; it is taken out of the daemon's copy. Every loading state uses
 one component, `NineDots` or `LoadingStatus` in `src/nine-dots.tsx`, whose look
 lives only in `src/nine-dots.css`. A page that reads something says which of four things it is
@@ -132,8 +131,8 @@ viewer (`../viewer/src/fonts/fonts.css`), Instrument Sans for text and Manrope f
 headings, through its `--font-text` and `--font-heading` tokens. Both fonts are
 under the SIL Open Font License, listed in the third-party notices. Fonts and
 icons are bundled as local assets rather than requiring a network. The setup
-screen keeps its Tauri-local origin and permissions; serving it from the daemon
-or Vite does not grant native access. Setup changes currently require restarting
+screen keeps its bundled origin (`app://bundle`) and the commands that origin
+may call; serving it from the daemon does not grant native access. Setup changes currently require restarting
 `just desktop::dev` to rebuild the embedded assets.
 
 `just local_app::e2e` checks the built app, development proxy and compiled native
@@ -1125,9 +1124,7 @@ over the page, which does not move, and it folds again shortly after the
 pointer leaves or when a link in it is chosen. It folds at once when the
 pointer leaves the window or the window loses focus, since a pointer that
 leaves straight off the rail at the window's edge may never send the rail
-its own leave event. On Linux under Wayland, WebKitGTK may send the page no
-leave at all, so the desktop app announces it with a `baum:pointer-left`
-event; keyboard focus in the rail
+its own leave event. Keyboard focus in the rail
 opens it too. The choice is the `sidebar` appearance preference (`pinned` or
 `folded`), saved by the daemon like the theme, so it survives restarts and
 port changes; `localStorage` keeps a copy so a reload draws the sidebar as it
@@ -1714,29 +1711,44 @@ starts a `feature_build` job for each clone at once, as every run the person
 asks for starts (`src/feature-build.tsx`, `POST api/jobs` with `kind:
 "feature_build"`, one request per repository): there is no dialog, no estimate
 and nothing about the price stops it. A rebuild of a repository whose build
-stopped resumes it, as **Resume build** does. The build places the merged and open pull requests of the
-repository's whole history, discovering its features first when it has none
-newer, and the weekly consolidation pass takes the new features right after
-they become current. The button reads "Starting…" while the request is under
-way; a start the daemon refuses says why in the build's own words above the
-page ("Couldn't start the feature build: …"). While the job runs the Features
-tab says "Building feature history… N of M pull requests placed" (from
-`api/timeline/build`) and links to it. A build that stopped says why (its
-version's reason, else its latest job's: one that failed, was cancelled or was
-interrupted) with what it spent at API prices and offers **Resume build**,
-which starts it again at once; a building version with no reason and no job
-says that a build is in progress or stopped and offers Resume too, which goes
-on with the same version. A latest build that ended before it made a version
-shows "The last feature history build stopped before it made a version" with
-its reason and **Try again**, until a version newer than the job is current or
-the person closes it; closed jobs are remembered in `localStorage`, so a later
-job shows again. One the person cancelled shows nothing.
-Feature builds' reasons have their own words, here and in Jobs (`jobReasonText`
-with the job's kind). A failed read of the build state keeps what was shown.
-The current features stay listed throughout, and the lists are read again when
-a build finishes. Without a local clone the build buttons are disabled. The
-page also says when the daemon has no decision store, when the decisions switch
-is off, and which picked repositories have their decisions turned off.
+stopped resumes it, as **Resume build** does. New builds explore a committed
+repository snapshot and recent pull request metadata, including older open work.
+The agent chooses the history window and requests descriptions, selected code
+and captured decision evidence as needed. It saves accepted progress between
+steps and completes its selected work before replacing the current Timeline.
+There is no fixed PR-count default or whole-run performance deadline.
+
+The existing build panel and Jobs show metadata available, evidence requested,
+selected/completed/remaining work, the updated-since horizon, listing truncation
+and committed source revision/omissions when provided. Available titles do not
+prove every title was read. A completed recent window is not called full history;
+Last build coverage remains visible after completion, including when no substantial features
+were found. A GitHub wait shows its retry time and disables an early Resume.
+Older daemon responses without these optional fields retain the prior display.
+
+A stopped legacy build explicitly says it covers full history and Resume keeps
+its original workflow. **Start new build** replaces the stopped build's saved
+progress and starts recent discovery again; current features stay until the new
+selected work completes. It uses the same `POST api/jobs` with
+`feature_build_mode: "fresh"` on its feature-build item, through the normal
+namespace and CSRF checks. Admission never archives a candidate. A queued/running
+repository build, including one using another clone, refuses a fresh action;
+execution checks eligibility again before replacing the saved candidate.
+
+Jobs execute an admitted fresh action once. Failed or interrupted jobs remain
+terminal when the daemon reopens; no feature-job retry endpoint replays them.
+Resume starts a new ordinary item without fresh mode and preserves the accepted
+candidate, assignments and source. A distinct Start new build deliberately
+replaces it. Old journals without the mode retain ordinary Resume behavior.
+
+The button reads "Starting…" while the request is under way; a refused start
+says why above the page. The panel links to Jobs and keeps current features
+usable throughout. A latest job stopped before creating a version offers
+Try again until a newer version is current or the person dismisses it. A failed
+build-state read keeps the last display for that repository; switching repositories
+never reuses another repository's candidate or coverage. Without a local clone build buttons
+are disabled. Decision-store and decision-capture availability retain their
+existing explanations.
 
 The Analytics page (`?page=analytics&days=7|30|90&repo=&agent=`, `src/analytics.tsx`)
 reads `GET api/analytics` (see the daemon's [analytics README](../internal/analytics/README.md)).
@@ -1817,8 +1829,9 @@ and ⌘. (Ctrl+.) with the radio focused open the same menu
 have no menu. The six built-ins fit one row at the usual desktop width.
 Preferences
 are read and saved through `GET`/`PUT api/settings/appearance` (`theme`,
-`key_hints`, `page_modifier`, the sidebar's `sidebar` and `review_page`, which is
-`full` (the default) or `tiles`), in the daemon’s SQLite registry, so they survive daemon restarts
+`key_hints`, `page_modifier`, the sidebar's `sidebar`, `review_page`, which is
+`full` (the default) or `tiles`, and `how_it_works`, which is `pages` (the
+default) or `one_page`), in the daemon’s SQLite registry, so they survive daemon restarts
 and loopback port changes. The same document carries the custom colour themes:
 `light_theme` and `dark_theme` are the ids of the themes the Light and Dark
 slots use (`theme` still picks which slot is active; any theme may sit in
@@ -1891,7 +1904,12 @@ and keep the previous choice;
 returning to a window rereads the saved preferences. Orange or red markers
 beside section names identify issues needing attention. Fixes needs attention when it follows reviews whose
 harness cannot fix. **Reviews** holds
-the global review settings, one per row: whether reviews run automatically,
+the global review settings in three groups, so the agent and its model are
+not read as part of what gets reviewed: **Automatic reviews** (whether, and
+for which pull requests), **Agent and model** (the agent, its model and
+effort, and its account) and **Review page** (tile reviews, and **How it
+works**: a page per section, the default, or one scrolling page; see the
+review page below). Its rows: whether reviews run automatically,
 for which pull requests (a select of authored, requested, both, all open
 pull requests in the repository, or "In my inboxes": those held by an inbox
 whose own **Review automatically** switch is on), the **Agent** (Claude Code or Codex) and the
@@ -1966,7 +1984,7 @@ api/settings/job-concurrency` and reported as `job_concurrency` by `GET
 api/settings`; the daemon applies it at once, and lowering it lets running jobs
 finish), **Review time limit** (10 minutes by default; a review group gets half
 as much again per member after the first, up to three times it) and **Fix time limit**
-(how long a fix, a question to a review's agent or a feature build may run, 30
+(how long a fix or a question to a review's agent may run, 30
 minutes by default), each chosen from 5 to 240 minutes, saved together with
 `PUT api/settings/time-limits` as `review_time_limit_minutes` and
 `run_time_limit_minutes`, reported by `GET api/settings` and applied to runs
@@ -2310,10 +2328,10 @@ stays; everywhere else that offers no menu of its own, a right click does nothin
 the tray and the connecting screen).
 
 Undo and redo in text fields are the app's own (`installTextHistory` in
-`src/text-history.ts`, installed by the app and setup windows): the desktop
-app's WebKitGTK web view never undoes on Ctrl+Z, so every text `input` and
-`textarea` keeps a history the app answers ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z
-and Ctrl+Y (not on a Mac) from, in a browser too. Typing is one step until a
+`src/text-history.ts`, installed by the app and setup windows), so a field
+behaves the same wherever the app runs: every text `input` and `textarea`
+keeps a history the app answers ⌘Z / Ctrl+Z, ⇧⌘Z / Ctrl+Shift+Z and Ctrl+Y
+(not on a Mac) from, in the desktop app and in a browser. Typing is one step until a
 pause of a second, a caret move or a switch between typing and deleting; a
 paste, a cut or a line break is a step of its own. A step restores the text and
 selection and sends an `input` event, so a React field's `onChange` follows; a
@@ -2588,24 +2606,21 @@ How it works section the tile stands on). With that variable the fixture
 stores acme/demo#7's versions and #13 as `baum.review/2` documents with
 their tiles (`browserV2`): #7's with the synthetic custom tiles on the
 section of its first hunk, #13's with its composition's library and
-authored tiles. The well-behaved tile at 1440, 900 and
-390px in light and dark (pictures into `test-results/custom-tiles` with
-`CUSTOM_TILE_SHOTS=1`), a review generated with library and authored tiles
-(`library-tiles.spec.ts`, acme/demo#13, with the same widths, themes and
-pictures), and the escape probes on the real frame route
-(`tile-frames.spec.ts`), with a server on port 4170 that must hear nothing.
+authored tiles. The layout checks exercise the well-behaved tile and the library and
+authored tiles at 1440px and 900px in light mode and 390px in dark mode.
+A separate test changes the theme on an open frame. With `CUSTOM_TILE_SHOTS=1`
+both suites capture all three widths in both themes in `test-results/custom-tiles`.
+The escape probes on the real frame route (`tile-frames.spec.ts`) use a server
+on port 4170 that must hear nothing.
 The synthetic tiles share a section, so each test serves the document with
 only the ones it drives (`showOnly`, which drops the others' tiles and tile
-blocks). `just local_app::e2e-webkit`
-runs those probes in WebKit (`BAUM_E2E_WEBKIT=1`), which approximates the
-macOS desktop app's engine; it is opt-in, not part of `e2e` or per-PR CI.
+blocks).
 The main suite starts the fixture without custom tiles.
 `e2e/tile-check.spec.ts` (main suite) submits candidates through a route
 only the fixture has (`POST api/tile-checks/submit`) and lets the page's own
 runner draw them: one tile per problem in `e2e/tile-check/`, the built-in
 library types and the starter, which pass, and a busy tile that a runner
-claims and never answers, which hangs. `just local_app::e2e-webkit` runs it
-in WebKit too.
+claims and never answers, which hangs.
 `just local_app::tile-kit-screens` composes the demo tiles in `e2e/tile-kit/`
 (synthetic data) with the Go kit and takes pictures of them in sandboxed
 frames under the frame route's headers, glance at each card size and detail at
@@ -3016,6 +3031,23 @@ lists, in order:
   nested under it (the group's own row opens the first real section; an
   obsolete section is muted), then **Files changed** with the number of changed
   files. These are the page's places; the rail's other rows are the viewer's.
+  A brief (below) has no How it works.
+- A section's row ends with how closely to read it: its level as five steps
+  (the section's `level`, else its derived review score; 4 and 5 in the
+  caution and critical colours, the rest quiet), named for assistive
+  technology in the row's description. The sections that want a look come
+  first, then the routine ones (mechanical, or rated 1 of 5) under a quiet
+  **Low risk** label (words a reader knows without the rubric), each group in the review's own order, since sections
+  often build on each other (`listedSections`; the keys step through the same
+  order). A review whose sections are all routine has no label.
+- A row gains a tick once the reader has been through its section: they
+  stayed on it for a moment (`READ_AFTER_MS`, so stepping past with the keys
+  does not count) and then left it, for another place or by closing or
+  reloading the window. The ticks are kept on this computer
+  (`localStorage`, `baum.review.read`, in `review-view/read-marks.ts`) for
+  each review version, the 200 touched last; a new version starts unread, and
+  an earlier version shown from history marks nothing. There is no way to
+  untick a section yet.
 - **Decisions**, **Sessions** and **Commits** are plain rows, with no
   disclosure and nothing nested under them (`flatRail`; the group page keeps
   the viewer's disclosures). Each has its count and a live or waiting dot, and opens a
@@ -3057,15 +3089,66 @@ builds the rail's model (the sections and the file list) from it.
   section), and Files changed is `pane=tile&tile=code&tile_item=<path>` (the
   address keeps `code`). A link to a tile opens the section it is placed on.
   The Files changed row opens the first file that is not generated.
-- **Overview**, always in this order: the summary (`summary.text`), the risk
-  (score, level and why: `risk_why`, or else the score's first reason) with
-  the verdict inside its card when it has points (each linking to its
-  section), the description's clips of the change (`overview.videos`, under
+- **Overview**, always in this order: the summary (`summary.text`), what to
+  decide (`DecisionPart`, one card), the description's clips of the change (`overview.videos`, under
   Video), what it looks like (`overview.screenshots`), the main diagram
   (`overview.diagram`) under its title, the tiles the person added to the
   Overview (owner `overview`, with their pending cards), and what was asked (`overview.intent`,
   else each linked session's first prompt), each linking to the prompt in its
   session.
+- **What to decide** opens with the verdict: its decision as a pill (Safe to
+  merge, Look first or Changes needed for `approve`, `look_first` and
+  `request_changes`) and its sentence, on every review that has a verdict,
+  points or not, beside the risk score, its meter and its level. Under them is
+  the list of what to check (`decisionChecks` in `review-view/model.ts`): the
+  verdict's points (each linking to its section), then the open risks of the
+  sections still in the code that are above low, the most severe first, each
+  opening its section at the risk. The low risks are folded under their count
+  ("7 low risks in 5 sections"), since most risks are low and the list is for
+  what needs a look. Last comes why the score is what it is (`risk_why`, or
+  else the score's first reason). The risks still stand on their sections; a
+  brief lists none here, since its section is on the same page.
+- **A brief** is the review of a small change, read whole on the Overview, so
+  a five-line change is not spread over four places with its diff on none of
+  them. A review is a brief (`isBrief` in `review-view/model.ts`) when it has
+  one section and none left from earlier commits, changes at most 60 lines
+  (`BRIEF_LINES`, added and removed), has an assessed risk of 1 or 2, and has
+  nothing placed on "Where this fits". The rail then has no How it works:
+  Overview, Files changed and the viewer's rows. Under what to decide the Overview
+  shows what the one section says (its body and risks, without its gist, which
+  would restate the summary) and then **The change** (every changed file's
+  diff, as a section's Code view draws it), then the Overview's usual parts, and
+  last "Where this fits" in a fold that starts closed, its files opening in
+  the dialog. An address that names the section, a risk or a tile of it shows
+  the Overview. There is no setting: a review that stops qualifying (a second
+  section, a higher risk, more lines) reads in the full layout again.
+- **How it works as one scrolling page** is the reader's choice (Settings,
+  Reviews, Review page; `how_it_works: one_page`). The default stays a page
+  per section, which suits reading with the keys; the one page suits a mouse.
+  When chosen, the pane holds one document (`review-view/how-it-works.tsx`):
+  "Where this fits", then every section in the rail's order, each drawn as
+  its own page draws it, with a rule between them.
+  - The rail is its outline. A row scrolls to its section, and the row of the
+    section being read is marked and follows the scroll (`scroll-spy.ts`: of
+    the sections whose top is in the upper third of the pane, the one nearest
+    the top; the first before any reaches it and the last at the page's end).
+    A section the reader was taken to stays marked until they scroll.
+  - The address names the section being read. A jump adds a history entry;
+    scrolling replaces the current one.
+  - j and k run on across sections. After a jump to a section (its row, or
+    Shift+J and Shift+K) the next j marks that section's first block and k
+    the block above it, whatever was marked before: the page names the part
+    with `data-review-keys-from`, which the viewer's item keys use up. h, l
+    and `]` act on the section being read.
+  - Each section keeps its own side column, which stays within its section.
+    Its fold and width are shared, so opening one opens all. A column draws
+    its code only near what is on screen, once the page rests.
+  - A section is read (its row ticked) once it was the one being read for the
+    usual time and the reader moved on.
+  - Two versions compared, a brief and a `baum.review/1` version keep their
+    pages.
+- Each part of "Where this fits" is a stop of j and k and is washed while they
+  are on it, as a section's blocks are, in both layouts.
 - **How it works** lists "Where this fits" first in the rail (the review's
   context, its files as chips, and the tiles `context` owns) and opens on the
   first real section. A file chip there opens the whole file at the review's
@@ -3292,8 +3375,8 @@ their bullets and numbers.
   page opens the shell's check window (`open_check_window`, which loads
   `?page=tile-check`, the runner alone) on a `tile_check` event and closes it
   (`close_check_window`) when a check hangs or after 2 minutes without one.
-  In a browser and on macOS the runner draws inside the page; a desktop shell
-  without frames draws nothing.
+  In a browser the runner draws inside the page; a desktop shell without
+  frames draws nothing.
 - **First-show preflight** (`src/tiles/custom/preflight.ts`). Where the check
   window exists, a custom tile that is not of a built-in type waits (its
   box's `data-frame-state` reads `checking`) while the daemon draws its data

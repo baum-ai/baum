@@ -5,6 +5,7 @@ import { parseReviewV2, type ReviewV2, type V2Section } from "./document";
 import { REVIEW_1303, review1303 } from "./fixture-1303";
 import { bodyOfSteps } from "./from-v1";
 import {
+  BRIEF_LINES,
   CODE_PLACE,
   commentSelection,
   CONTEXT_ID,
@@ -12,6 +13,7 @@ import {
   detailsOf,
   groupFiles,
   intentRows,
+  isBrief,
   listedSections,
   placeOf,
   reviewOf,
@@ -1071,5 +1073,124 @@ describe("grouping the changed files", () => {
     const rows = groupFiles(real, "feature", listedSections(REVIEW));
     const listed = new Set(rows.flatMap((row) => row.files.map((each) => each.path)));
     expect([...listed].toSorted()).toEqual(real.map((each) => each.path).toSorted());
+  });
+});
+
+describe("listedSections' groups", () => {
+  const leveled = (levels: (1 | 2 | 3 | 4 | 5 | "mechanical")[]): ReviewV2 => ({
+    ...REVIEW,
+    context: null,
+    tiles: [],
+    sections: levels.map((level, at) => ({
+      ...REVIEW.sections[0]!,
+      id: `sec_${at}`,
+      title: `Section ${at}`,
+      kind: level === "mechanical" ? "mechanical" : "logical",
+      level: level === "mechanical" ? null : level,
+      derived: { ...REVIEW.sections[0]!.derived, review_score: undefined },
+    })),
+  });
+  const rows = (review: ReviewV2) =>
+    listedSections(review).map((each) => [each.id, each.level ?? null, each.routine ?? false]);
+
+  it("lists the sections that want a look first, then the routine ones, each in the review's order", () => {
+    expect(rows(leveled([1, 3, "mechanical", 2, 4, 1]))).toEqual([
+      ["sec_1", 3, false],
+      ["sec_3", 2, false],
+      ["sec_4", 4, false],
+      ["sec_0", 1, true],
+      ["sec_2", null, true],
+      ["sec_5", 1, true],
+    ]);
+  });
+
+  it("makes no group of a review with only routine sections, or with none", () => {
+    expect(rows(leveled([1, "mechanical", 1]))).toEqual([
+      ["sec_0", 1, false],
+      ["sec_1", null, false],
+      ["sec_2", 1, false],
+    ]);
+    expect(rows(leveled([3, 2]))).toEqual([
+      ["sec_0", 3, false],
+      ["sec_1", 2, false],
+    ]);
+  });
+
+  it("falls back to the derived score for a section without a level", () => {
+    const review = leveled([3, 2]);
+    review.sections[1] = {
+      ...review.sections[1]!,
+      level: null,
+      derived: { ...review.sections[1]!.derived, review_score: 1 },
+    };
+    expect(rows(review)).toEqual([
+      ["sec_0", 3, false],
+      ["sec_1", 1, true],
+    ]);
+  });
+});
+
+describe("isBrief", () => {
+  const section = REVIEW.sections.find((each) => each.hunks.includes("h_routes"))!;
+  const small: ReviewV2 = {
+    ...REVIEW,
+    summary: { ...REVIEW.summary, risk_score: { ...REVIEW.summary.risk_score!, score: 2 } },
+    sections: [{ ...section, hunks: ["h_routes"] }],
+    tiles: [],
+    index: { ...REVIEW.index, hunks: REVIEW.index.hunks.filter((hunk) => hunk.id === "h_routes") },
+  };
+  const hunk = small.index.hunks[0]!;
+
+  it("is a one-section, low-risk change of at most BRIEF_LINES lines", () => {
+    expect(isBrief(small)).toBe(true);
+    expect(listedSections(small)).toEqual([]);
+    expect(placeOf({ kind: "section", id: section.id }, small)).toEqual({ tab: "overview" });
+    expect(isBrief(REVIEW)).toBe(false);
+  });
+
+  it("counts added and removed lines against the limit", () => {
+    const sized = (additions: number, deletions: number): ReviewV2 => ({
+      ...small,
+      index: { ...small.index, hunks: [{ ...hunk, additions, deletions }] },
+    });
+    expect(isBrief(sized(BRIEF_LINES - 10, 10))).toBe(true);
+    expect(isBrief(sized(BRIEF_LINES - 10, 11))).toBe(false);
+    expect(isBrief({ ...small, index: { ...small.index, hunks: [] } })).toBe(false);
+  });
+
+  it("is not a change rated 3 or more, unrated, or only a lower bound", () => {
+    const scored = (risk_score: ReviewV2["summary"]["risk_score"]): ReviewV2 => ({
+      ...small,
+      summary: { ...small.summary, risk_score },
+    });
+    const score = small.summary.risk_score!;
+    expect(isBrief(scored({ ...score, score: 3 }))).toBe(false);
+    expect(isBrief(scored({ ...score, status: "lower_bound" }))).toBe(false);
+    expect(isBrief(scored({ ...score, status: "not_assessed", score: null }))).toBe(false);
+    expect(isBrief(scored(undefined))).toBe(false);
+  });
+
+  it("is not a change with a second or a stale section, or tiles on Where this fits", () => {
+    expect(isBrief({ ...small, sections: [...small.sections, { ...section, id: "sec_b" }] })).toBe(
+      false,
+    );
+    expect(
+      isBrief({
+        ...small,
+        sections: [{ ...small.sections[0]!, derived: { ...section.derived, state: "stale" } }],
+      }),
+    ).toBe(false);
+    const tile = REVIEW.tiles.find((each) => each.id !== REVIEW.overview.diagram)!;
+    expect(isBrief({ ...small, tiles: [{ ...tile, owner: CONTEXT_ID }] })).toBe(false);
+  });
+
+  it("is never a baum.review/1 version, whose section pages the viewer draws", () => {
+    // The same small review as a stored baum.review/1 document: the model
+    // the rail reads is converted from it.
+    const converted = reviewOf(chromeOf(small));
+    expect(converted).not.toBe(small);
+    expect(isBrief({ ...converted })).toBe(true);
+    expect(isBrief(converted)).toBe(false);
+    expect(listedSections(converted).map((each) => each.id)).toEqual([section.id]);
   });
 });

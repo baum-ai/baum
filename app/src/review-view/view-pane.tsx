@@ -1,9 +1,11 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ReviewFilesProvider } from "@baum/viewer/components/code-file-link";
 import type { ReviewPlaceContext } from "@baum/viewer/components/review-viewer";
 import { reviewRefs, type ReviewDocument } from "@baum/viewer/review-document";
 import { tileSourceOf, type TileContext } from "../tiles/types";
 import { CodeTab } from "./code-tab";
+import { usePreferences } from "../preferences";
+import { HowItWorks } from "./how-it-works";
 import {
   listedSections,
   placeOf,
@@ -14,9 +16,9 @@ import {
   shownFile,
   viewFiles,
   type ReviewV2,
-  type ViewPlace,
 } from "./model";
 import { OverviewTab } from "./overview-tab";
+import { READ_AFTER_MS, useReadMarks } from "./read-marks";
 import { SectionsTab } from "./sections-tab";
 
 /** The review page for one snapshot of the review (the current version, an
@@ -40,20 +42,45 @@ export function ViewPane({
   const files = useMemo(() => viewFiles(review), [review]);
   const file = place.tab === "code" ? shownFile(files, place.file) : undefined;
   const ctx = useViewTileContext(snapshot, review, historical, context);
-  const go = (next: ViewPlace) => context.select(selectionOf(next));
+  // A section the reader stayed on is read once they leave it (for another
+  // place, or the page), which ticks its row in the rail. An earlier version
+  // shown from history marks nothing.
+  const { mark } = useReadMarks(historical ? null : snapshot);
+  // `mark` changes with every stored mark; only the section shown restarts
+  // the clock.
+  const marker = useRef(mark);
+  marker.current = mark;
+  const shown = place.tab === "sections" ? place.section : null;
+  useEffect(() => {
+    if (!shown) return;
+    const since = Date.now();
+    const leave = () => {
+      if (Date.now() - since >= READ_AFTER_MS) marker.current(shown);
+    };
+    // Closing or reloading the window runs no cleanup, so the page's own
+    // leaving marks the section too.
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [shown]);
   // A code link on the page (a hunk chip, a file in "Where this fits", a
   // diff's file name) opens the file in Files changed rather than the viewer's
   // Files pane.
+  const { select } = context;
+  // One scrolling page is the reader's choice (Settings, General).
+  const onePage = usePreferences().preferences.how_it_works === "one_page";
   const reviewFiles = useMemo(
     () => ({
       has: (path: string) => files.some((each) => each.path === path),
       open: (path: string) => {
         if (!files.some((each) => each.path === path)) return false;
-        context.select(selectionOf({ tab: "code", file: path }));
+        select(selectionOf({ tab: "code", file: path }));
         return true;
       },
     }),
-    [files, context],
+    [files, select],
   );
   // A baum.review/1 version keeps its own Summary and section pages (the
   // viewer's), in this rail; the Files changed list is the same for both.
@@ -76,7 +103,22 @@ export function ViewPane({
             ctx={ctx}
             idPrefix={prefix}
             historical={historical}
-            go={go}
+            context={context}
+          />
+        ) : place.tab === "sections" && onePage && !context.comparing ? (
+          // How it works is one scrolling page; two versions compared keep
+          // a page per section, so the two panes stay side by side.
+          <HowItWorks
+            document={snapshot}
+            review={review}
+            list={list}
+            section={place.section}
+            item={place.item}
+            sectionView={place.view}
+            ctx={ctx}
+            idPrefix={prefix}
+            context={context}
+            historical={historical}
           />
         ) : place.tab === "sections" ? (
           <SectionsTab
@@ -125,26 +167,28 @@ function useViewTileContext(
       words.set(hunk.id, hunk.path.slice(hunk.path.lastIndexOf("/") + 1));
     return words;
   }, [snapshot]);
+  const { select, hunkPatches } = place;
   return useMemo(
     () =>
       ({
         source: tileSourceOf(snapshot, review.tiles),
         review: snapshot,
         open: (tile) =>
-          place.select(
-            sectionOfTile(review, tile) ? { kind: "tile", id: tile } : { kind: "summary" },
-          ),
+          select(sectionOfTile(review, tile) ? { kind: "tile", id: tile } : { kind: "summary" }),
         openChange: (change, item) =>
-          place.select(
+          select(
             item && review.sections.some((s) => s.risks.some((risk) => risk.id === item))
               ? { kind: "risk", section: change, id: item }
               : { kind: "section", id: change },
           ),
-        openPane: (pane) => place.select({ kind: pane }),
-        patches: place.hunkPatches,
+        openPane: (pane) => select({ kind: pane }),
+        patches: hunkPatches,
         idPrefix: historical ? `history-v${snapshot.review.version}-` : "",
         labels,
       }) satisfies TileContext,
-    [snapshot, review, historical, place, labels],
+    // Made anew whenever the place's context changes, as it always was: a
+    // custom tile's frame takes its new height (after the window is resized,
+    // say) from the update this sends it.
+    [snapshot, review, historical, select, hunkPatches, labels, place],
   );
 }

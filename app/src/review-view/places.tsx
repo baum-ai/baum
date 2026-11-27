@@ -1,6 +1,6 @@
 import { useMemo, useRef } from "react";
 import { cn } from "@baum/viewer/components/classnames";
-import { FilesIcon, SectionIcon, SummaryIcon } from "@baum/viewer/components/icons";
+import { CheckIcon, FilesIcon, SectionIcon, SummaryIcon } from "@baum/viewer/components/icons";
 import type {
   ReviewPlaceContext,
   ReviewPlaces,
@@ -8,8 +8,14 @@ import type {
   ReviewRailRow,
 } from "@baum/viewer/components/review-viewer";
 import { SideNavButton, SideNavNest } from "@baum/viewer/components/side-nav";
-import type { ReviewDocument } from "@baum/viewer/review-document";
+import {
+  RISK_SCORE_MEANING,
+  type ReviewDocument,
+  type RiskScoreLevel,
+} from "@baum/viewer/review-document";
 import type { Selection } from "@baum/viewer/review-selection";
+import { usePreferences } from "../preferences";
+import { useReadMarks } from "./read-marks";
 import {
   CODE_PLACE,
   CONTEXT_ID,
@@ -19,6 +25,7 @@ import {
   placeOf,
   reviewOf,
   selectionOf,
+  servedReview,
   shownFile,
   viewFiles,
   type FileGrouping,
@@ -27,6 +34,7 @@ import {
   type ViewPlace,
 } from "./model";
 import { readFileGrouping } from "./file-grouping";
+import { askJump } from "./scroll-spy";
 import { ViewPane } from "./view-pane";
 
 const TAB_LABEL = {
@@ -46,6 +54,9 @@ export function useViewPlaces(): ReviewPlaces {
   // The latest document the viewer named, for the chips of its prose, which
   // are resolved without a context.
   const latest = useRef<ReviewDocument | null>(null);
+  // How it works as one scrolling page is the reader's choice (Settings,
+  // General); otherwise each section is a page of its own.
+  const onePage = usePreferences().preferences.how_it_works === "one_page";
   return useMemo<ReviewPlaces>(
     () => ({
       flatRail: true,
@@ -71,13 +82,22 @@ export function useViewPlaces(): ReviewPlaces {
           return { kind: "risk", section, id: item };
         return { kind: "section", id: section };
       },
+      // When How it works is one scrolling page, moving between its sections
+      // keeps the page (and its scroll), which scrolls to the section
+      // itself. Two compared versions keep a page per section.
+      paneKey: (selection, context) => {
+        const document = context.document;
+        if (!onePage || context.comparing || !document || !servedReview(document)) return null;
+        if (!["section", "risk", "changes", "tile"].includes(selection.kind)) return null;
+        return placeOf(selection, reviewOf(document)).tab === "sections" ? "how-it-works" : null;
+      },
       // The side pane starts folded on the review's own places, which want
       // the width; on a session, the commits or the decisions it is as the
       // reader left it.
       sidePaneFolded: onPage,
       quietHistory: true,
     }),
-    [],
+    [onePage],
   );
 }
 
@@ -121,6 +141,7 @@ function railRows(context: ReviewPlaceContext): ReviewRailRow[] {
  *  changed. The viewer follows with Decisions, Sessions and Commits. */
 function ViewRail({ context }: { context: ReviewPlaceContext }) {
   const document = context.document;
+  const { read } = useReadMarks(document);
   if (!document) return <EmptyRail context={context} />;
   const review = reviewOf(document);
   // A session, a commit or the decisions are none of the page's places.
@@ -149,10 +170,13 @@ function ViewRail({ context }: { context: ReviewPlaceContext }) {
             tint="accent"
             active={false}
             controls="review-section"
-            onSelect={go({ tab: "sections", section: first })}
+            onSelect={() => {
+              askJump(first);
+              context.select(selectionOf({ tab: "sections", section: first }));
+            }}
           />
           <SideNavNest id="review-sections">
-            {list.map((section) => (
+            {list.map((section, at) => (
               <div
                 key={section.id}
                 title={
@@ -160,13 +184,43 @@ function ViewRail({ context }: { context: ReviewPlaceContext }) {
                 }
                 className={cn(section.obsolete && "opacity-60 grayscale")}
               >
+                {/* The routine sections follow the ones that want a look,
+                    under their own quiet label. */}
+                {section.routine && !list[at - 1]?.routine ? (
+                  <p
+                    data-rail-group=""
+                    className="px-2 pt-2 pb-0.5 text-xs font-medium tracking-[0.08em] text-tertiary uppercase"
+                  >
+                    Low risk
+                  </p>
+                ) : null}
                 <SideNavButton
                   label={section.title}
                   wrap
                   depth={1}
                   active={place?.tab === "sections" && place.section === section.id}
                   controls="review-section"
-                  onSelect={go({ tab: "sections", section: section.id })}
+                  aside={
+                    section.level || read.has(section.id) ? (
+                      <SectionMark level={section.level} read={read.has(section.id)} />
+                    ) : undefined
+                  }
+                  description={
+                    [
+                      section.level
+                        ? `Level ${section.level} of 5: ${RISK_SCORE_MEANING[section.level]}`
+                        : "",
+                      read.has(section.id) ? "Read" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(". ") || undefined
+                  }
+                  onSelect={() => {
+                    // On the one page the row scrolls to its section, also
+                    // when the address already names it.
+                    askJump(section.id);
+                    context.select(selectionOf({ tab: "sections", section: section.id }));
+                  }}
                 />
               </div>
             ))}
@@ -183,6 +237,41 @@ function ViewRail({ context }: { context: ReviewPlaceContext }) {
         onSelect={go({ tab: "code", file: null })}
       />
     </>
+  );
+}
+
+/** A section's marks at the end of its rail row: a tick once the reader has
+ *  been through it, and how closely to read it as five steps, the filled
+ *  ones in the level's colour (4 and 5 stand out; the rest stay quiet). */
+function SectionMark({ level, read }: { level?: RiskScoreLevel; read: boolean }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      {read ? (
+        <span data-rail-read="" className="flex text-tertiary">
+          <CheckIcon size={12} />
+        </span>
+      ) : null}
+      {level ? (
+        <span
+          data-rail-level={level}
+          className={cn(
+            "flex gap-0.5",
+            level === 5
+              ? "text-status-critical"
+              : level === 4
+                ? "text-status-caution"
+                : "text-secondary",
+          )}
+        >
+          {[1, 2, 3, 4, 5].map((step) => (
+            <span
+              key={step}
+              className={cn("h-2.5 w-1 rounded-[1px] bg-current", step > level && "opacity-20")}
+            />
+          ))}
+        </span>
+      ) : null}
+    </span>
   );
 }
 

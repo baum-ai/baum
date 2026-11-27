@@ -1591,9 +1591,9 @@ faint edge the page draws, under a "Custom tile" caption. A tile still being
 written (`pending`) is drawn as built-in ones are, without a frame.
 
 - **Where.** `environment.ts` decides once: in a browser frames mount; in a
-  desktop shell (`__TAURI_INTERNALS__` on the page) only when the shell set
+  desktop shell (`window.baumDesktop` on the page) only when the shell set
   `window.__BAUM_DESKTOP__ = { tileFrames: true }` (an own property, exactly
-  `true`) by init script before the page's scripts, which it does once it
+  `true`) from its preload before the page's scripts, which it does once it
   refuses frame navigations to anything but the daemon's pages and its
   commands are out of a frame's reach. Otherwise every custom tile says
   "Custom tiles aren't available in this version of the desktop app yet".
@@ -1638,8 +1638,7 @@ written (`pending`) is drawn as built-in ones are, without a frame.
   on it is not a click; the page cannot see clicks inside a frame). The page
   looks as its window loses or regains focus and whenever the frame speaks;
   a frame holding the keyboard otherwise loses it to the page's element that
-  last had it, else by `iframe.blur()` (Chromium), else to the body (WebKit
-  keeps focus in the frame through `blur()`). A fourth taking unmounts it.
+  last had it, else by `iframe.blur()`. A fourth taking unmounts it.
   The gift ends when the keyboard comes back to the page.
 - **Asking the page.** `jump`, `ask` and `key` count only from a detail the
   reader gave the keyboard while the page has focus. `jump` and `ask` also
@@ -1800,24 +1799,23 @@ also reports `timeout` (5 s after `init`, or the kit's own at 3 s), the kit's er
 `render_failed`, `empty`, `overflow_glance`, `overflow_x`,
 `unresolved_citation` and `slow` from the ready metrics, and `layout_loop`
 when a detail set to the height it asks for keeps growing by the same
-amount. It may run in a hidden window, which on Linux WebKitGTK runs no
-animation frames, ResizeObserver or IntersectionObserver callbacks and runs
-timers about once a second while its layout and fonts are right; so it
+amount. It may run in a hidden window, where animation frames and observer
+callbacks need not run while layout and fonts are right; so it
 measures with layout reads and messages after the kit settled on its fonts,
 and uses timers only as deadlines. For the same reason it drives frames
 itself rather than through `TileFrame`, which mounts on an
 IntersectionObserver and follows heights by animation frame.
 
 Where it runs: when the desktop shell declares
-`window.__BAUM_DESKTOP__.checkWindow === true` (a shell that provides one:
-the Electron shell, and the Tauri shell on Linux), the main page calls
+`window.__BAUM_DESKTOP__.checkWindow === true` (the desktop app provides
+one), the main page calls
 the shell's `open_check_window` on a queued check, which loads
 `?page=tile-check` in a hidden window with its own renderer process, and
 `close_check_window` on `hung` (ending that process and the loop with it) or
 after 2 minutes without a check; the shell's commands are sent one after
 another, so the `queued` the daemon announces again for waiting checks after
 a hang reopens the window. Anywhere else frames are allowed (a
-browser, the Tauri shell on macOS) the main page draws queued checks inside itself,
+browser) the main page draws queued checks inside itself,
 where a hang freezes the page until the daemon gives up on the job. A shell
 that allows no frames draws nothing, and checks are `unavailable`.
 
@@ -1829,7 +1827,7 @@ frame's own failure faces show those); `hang` shows "This tile stopped
 responding when it was checked." and the frame route refuses the type. Each
 pair is asked about once per page, one pair at a time: a preflight request
 stays open until its tile is drawn, and the check window shares the page's
-connections to the daemon (WebKit opens at most 6 to one host), so a page
+connections to the daemon (Chromium opens at most 6 to one host), so a page
 asking for all its tiles at once would leave the check window none to claim
 them with. A browser skips the preflight.
 
@@ -2162,7 +2160,7 @@ sentences and 320 characters, the area required), `CheckTile` (title within
 80, caption within 200, native data within `tiles/view`'s limits through
 `view.CheckNative`, a code tile's hunk and lines on its new side, and its
 focus lines within them) and
-`CheckOverview` (summary text, verdict line within 120 and at most three
+`CheckOverview` (summary text, verdict line within 120 characters and two sentences and at most three
 points within 200, `risk_why` within two sentences and 260 characters,
 screenshots and intent that the pull request has, videos that are its
 video clips, a main diagram that is a tile). Every model text is refused the word "evidence" and hunk IDs, and
@@ -2269,7 +2267,8 @@ Every run has no MCP server: Claude Code gets `--strict-mcp-config` with an empt
 
 A backend may also implement `agent.Completer`: one structured completion
 with a system prompt, a user message and a schema, no working files, used by
-decision capture. It is normally one model call. The anthropic backend makes one Messages call offering only
+single structured-output workflows. Local decision capture instead uses a
+code-capable task (see "Decision capture"). A completion is normally one model call. The anthropic backend makes one Messages call offering only
 the StructuredOutput tool (`tool_choice` auto, one call, since current models
 refuse a forced choice while thinking); claude runs `claude -p` with no tools
 but StructuredOutput, no settings, MCP servers or session persistence, and at
@@ -2614,10 +2613,13 @@ group's bundle, per-member checkout and `members.json` differ and what a
 combined review covers (see "Review groups").
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
-`prompt.V2Prompts` (`review-v2-public-v3`) embeds the shared text and one
-text per level (`review-map-v1.md`, `review-section-v2.md`,
-`review-context-v2.md`, `review-tile-v1.md` with a part per native type, and
-`review-overview-v2.md`). A library tile's fill opens with
+`prompt.V2Prompts` (`review-v2-public-v4`) embeds the shared text and one
+text per level (`review-map-v2.md`, `review-section-v3.md`,
+`review-context-v3.md`, `review-tile-v1.md` with a part per native type, and
+`review-overview-v3.md`). The shared text asks for a review whose length
+follows the size and risk of the change: a brief's (one section of at most
+60 changed lines at level 1 or 2) is about 150 words, with "Where this fits"
+as its area alone, and every limit is a ceiling. A library tile's fill opens with
 `review-tiles-fill-public-v1.md` (`prompt.TilesPrompts`, version
 `review-tiles-public-v1`), which is built in and not replaceable.
 
@@ -2916,8 +2918,14 @@ the levels of `agent/orchestrate` instead of the staged review:
    types, the code tile and the dedicated types the run offers
    (`orchestrate.Registry`: baum's library and the person's saved types,
    `generate.Tiles`). Only a map that fails after its repair fails the run.
-2. **Sections and context.** One section agent per logical section and the
-   context agent run at once. A section whose hunks are unchanged since the
+2. **Sections, then context.** One section agent per logical section runs
+   at once with the others. Once every section is written (or reused, or
+   failed), the context agent writes "Where this fits" with the sections'
+   gists, bodies and risks in its input, so it says only what a reader needs
+   that the sections do not; it shares the sections' call and token budgets
+   and ends with the tiles' time, and the sections' tiles are drawn while it
+   runs. The context is written again on every version, so it always reads
+   the current sections. A section whose hunks are unchanged since the
    previous version, under its ID or renamed, keeps its text and tiles
    without a call; a kept tile whose type is no longer offered with the
    definition it was filled with stays under its ID and brief, pending, and
@@ -3173,11 +3181,13 @@ keeps the last answer on screen while it does.
 
 ### Review view
 
-With tile reviews on, a review's page is three tabs: an overview (the
-summary, a verdict when one is needed, the risk score with a short
-justification, the main screenshots, a main diagram and what the linked
-sessions asked for), "How it works" (the review's context as "Where this
-fits", then each section with the tiles placed on it) and the code. A
+With tile reviews on, a review's page has three places: an overview (the
+summary, a card with the verdict, what blocks the merge, the open risks and
+the risk score with a short justification, the main screenshots, a main
+diagram and what the linked sessions asked for), "How it works" (the
+review's context as "Where this fits", then each section with the tiles
+placed on it) and the files changed. A small change is a brief, read whole
+on the overview (see the app's README). A
 `baum.review/2` document holds all of it; package `tiles/view` holds what
 the daemon reads and serves for a `baum.review/1` version that has a
 composition.
@@ -7578,8 +7588,18 @@ A capture locates the transcript with `livesessions.Locate` (the agent's own
 store, symbolic links resolved, the mapped root session the event's), skips
 files over 64 MiB, baum's own generation runs and prompts over 272,000
 estimated tokens, and reuses, extends or replaces the session's head
-extraction as hosted extraction does. Its structured completion goes through
-the data extraction backend's `agent.Completer`, the reviews' unless the
+extraction as hosted extraction does. Its extraction goes through
+`generate.RunTask` on the data extraction backend, with a pinned read-only
+`head/`, source manifest, resolved extraction instructions and cleaned session
+transcript. The backend's source tools remain available. The task wraps the
+existing extraction schema with validated source references; the `decisions`
+parser/citation validator still interprets the inner reply. `capture_source`
+records the successful head's revision/context and `decision_source` preserves
+new decisions' extraction-level provenance. Context versioning invalidates old
+context-free hits once without remapping unchanged sessions after unrelated
+code changes. Source comes from a recorded session commit, else an available
+clone on its branch; unavailable source preserves decisions and reports a skip.
+The backend follows the reviews' unless the
 preferences choose another (`preferences.decisions.backend`; default models
 `claude-haiku-5-5` and `gpt-6-luna`); cursor-agent has none. A model the price list cannot price
 runs, reserved at 0, and every call is recorded in a ledger that throttles a session (5
@@ -7606,15 +7626,41 @@ clone's own objects (a failed read is retried after 15 minutes, and after 3
 failures at one head its paths are unknown until the daily re-link), and
 links commits to this machine's sessions with `locallink.LinkCommits`, the
 per-commit matching `Resolve` uses. It then places pending pull requests
-and sessions in features (`FeatureWorker.Assign`: hosted triggers, a Go port
-of the hosted weighted candidate ranking, `assign.Public`) and writes the
-text of features whose members changed (`FeatureWorker.Summarize`,
-`summary.Public`, reusing text and generated pull request summaries whose
-input hash is unchanged), and at most weekly, when the features'
+and sessions in features (`FeatureWorker.Assign`: existing triggers plus durable
+scope/path/example relevance). Local placement, decision attribution, feature
+text and consolidation use the repository task adapter in `taskmodel.go`, with
+pinned incoming source and separately recorded map revisions. `featurecontext.go`
+keeps source-only scopes and merged aliases valid candidates. `featureattribution.go`
+stores input-hashed semantic answers and key eligibility under a repository input
+revision guard inside the transaction. One attribution task precedes each default
+text pass, so backlog work yields to useful summaries. `feature_scope_target`
+reconciles live scope targets after a split without rewriting original map
+definitions; unsupported/conflicting lineage is inactive. Timeline and
+`summarySource` bulk-read the
+same resolver, never call models, and accept only single-feature positive file
+support while an answer is stale. Hosted attribution stays unchanged.
+`FeatureWorker.Summarize` refreshes attribution first, then writes dirty text
+without live per-PR summary fanout; explicit legacy builds retain that fallback, and at most weekly, when the features'
 fingerprint changed, consolidates them (`FeatureWorker.Consolidate`,
 `consolidate.Public`: one merge call, at most three split calls, every call
 made before a write, each write checked against the membership versions it
-read). A first build (`FeatureWorker.Build`) lists a repository's whole
+read). A new desktop-requested build (`FeatureWorker.Build` with
+`BuildOptions.Adaptive`) uses the `features/adaptive` protocol over a pinned
+checkout and host-managed PR evidence. `adaptivebuild.go` drives valid
+request/checkpoint/finish task steps through `generate.RunTask`; semantic work
+steps are independent of JSON validation repairs. `feature_build_state` pins
+catalog/head/source evidence and accepts checkpoints by sequence compare-and-swap.
+`feature_scope` retains purpose, boundaries and source references after a first
+membership. Source-only scope identities materialize inside placement's
+transaction. An additive unique active-candidate index protects adaptive
+`building_adaptive` versions from older legacy writers. The host fetches code
+only for requested selected PRs, checkpoints progress and promotes only when all
+selected work is settled with concise text. It has per-unit recovery guards and
+soft exploration guidance, no outer performance deadline. Coverage remains
+readable after promotion. Existing stopped legacy builds explicitly resume
+under their original workflow; a replacement archives only the candidate.
+
+The explicit legacy full-history path lists a repository's whole
 history once (`FeatureWorker.ListHistory`), reads its paths, seeds a new
 `building` version from a feature taxonomy (`featureseed.go`), running
 feature discovery first when there is none newer than the version
@@ -8562,8 +8608,8 @@ Hooks…".
 
 ## Desktop app
 
-`desktop/` is a Tauri v2 shell, a Rust crate outside the Go module's
-packages. It bundles the release `baum` binary and depends on it only through
+`desktop/` is an Electron shell (TypeScript in `desktop/electron/`) outside
+the Go module's packages. It bundles the release `baum` binary and depends on it only through
 `baum daemon ensure --json` and the daemon's private credential file.
 Everything that knows where the daemon lives stays in Go. The shell owns the
 window, its navigation policy and the reconnect screen, the tray (job counts,
@@ -8576,8 +8622,8 @@ reads `GET /api/jobs`, `/api/automatic` and `/api/diagnostics`, sets
 `PUT /api/automatic` and, once when first-run setup finishes, sends
 `POST /api/automatic/catch-up` (see "Setup catch-up"), with the launch token
 as a bearer, over the app API the window uses. It also owns first-run setup
-(`src/onboarding.rs`, `src/install.rs`, `../app/src/desktop/setup.tsx`): a bundled screen,
-with its own narrow capability, from which the user installs the bundled
+(`electron/main/onboarding.ts`, `electron/main/install.ts`, `../app/src/desktop/setup.tsx`): a bundled screen,
+with its own narrow set of commands, from which the user installs the bundled
 `baum` as the `baum` command on the login shell's `PATH` (a symbolic link to a
 stable path of the bundled binary; an AppImage and Windows run and link a
 copy in the app's data directory, which Windows adds to the user `PATH`;
@@ -8586,7 +8632,7 @@ native `baum@baum` marketplace plugins; after that the window opens the
 daemon's diagnostics page. The `setup` section of the native shell's
 `desktop.json` records onboarding and the command links/copies it installed;
 its other sections hold notification settings, zoom and failed updates.
-Section updates share one lock and atomic file replacement, and the file is
+Section updates replace one section at a time with an atomic file replacement, and the file is
 readable before the daemon connects. Agent registries own plugin installation
 and enablement. Plugin status/install/removal use the resolved login shell PATH,
 with an inherited-PATH fallback warning if resolution fails. Command removal
@@ -8618,3 +8664,14 @@ well as branch names. Discovery retains fork head identity; local Git records
 the origin and configured upstream identities. Thus equal branch names in the
 base, a fork and another GitHub host cannot alias one another. Older cache
 entries lacking fork head identity remain unlinked until discovery refreshes.
+
+Local adaptive build coverage is optional in both Timeline build responses and
+job progress/journals; completed zero-feature windows retain current coverage.
+A feature-build item may explicitly request `feature_build_mode=fresh`; the queue
+refuses it while that repository has active feature work, including another
+clone. Preparation is read-only, and execution rechecks eligibility before
+archiving the candidate. Current features stay until complete atomic promotion.
+Failed/interrupted jobs are not executed again on reopen; Resume submits a new
+ordinary item without replaying the replacement. Live sync's Git path reads are
+restricted to post-activation/lookback work and active selected memberships;
+explicit legacy full-history preparation keeps its unrestricted reads.

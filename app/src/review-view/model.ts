@@ -4,9 +4,17 @@ import type {
   IndexedHunk,
   IndexedHunkLine,
   ReviewDocument,
+  RiskScoreLevel,
 } from "@baum/viewer/review-document";
 import type { Selection } from "@baum/viewer/review-selection";
-import { firstSentence, leadProse, type ReviewV2, type V2Section, type ViewTile } from "./document";
+import {
+  firstSentence,
+  leadProse,
+  type ReviewV2,
+  type V2Risk,
+  type V2Section,
+  type ViewTile,
+} from "./document";
 import { isRecord, isString } from "../tiles/types";
 import { fromV1 } from "./from-v1";
 
@@ -93,6 +101,9 @@ export function servedReview(document: ReviewDocument | null | undefined): Revie
 }
 
 const converted = new WeakMap<ReviewDocument, ReviewV2>();
+/** The reviews converted from a baum.review/1 version, whose pages the
+ *  viewer draws: they are never a brief. */
+const legacy = new WeakSet<ReviewV2>();
 
 /** The baum.review/2 document the tabs read for a review: the one it was
  *  served with, else the review converted on its own (no tiles, no overview
@@ -108,6 +119,7 @@ export function reviewOf(document: ReviewDocument): ReviewV2 {
     // viewer draws: no "Where this fits" place of its own.
     review = { ...fromV1(document), context: null };
     converted.set(document, review);
+    legacy.add(review);
   }
   return review;
 }
@@ -139,6 +151,69 @@ export function detailsOf(section: V2Section): "complete" | "pending" | "failed"
   return section.details === "failed" ? "failed" : "complete";
 }
 
+// ---------- the brief ----------
+
+/** The most lines a change may add and remove and still read as a brief. */
+export const BRIEF_LINES = 60;
+
+/** Whether the review is drawn as a brief: one page that holds the summary,
+ *  the change's own diff, what its one section says and where it fits, with
+ *  no How it works. A change qualifies when it is small enough to read whole
+ *  and nothing in the review asks for a closer look: one section, none left
+ *  over from earlier commits, at most BRIEF_LINES changed lines, an assessed
+ *  risk of 1 or 2, and nothing placed on "Where this fits". A baum.review/1
+ *  version never is: the viewer draws its Summary and section pages, so its
+ *  section has no place on the Overview and must stay in the rail. */
+export function isBrief(review: ReviewV2): boolean {
+  if (legacy.has(review)) return false;
+  if (review.sections.length !== 1 || review.sections[0]!.derived.state === "stale") return false;
+  const score = review.summary.risk_score;
+  if (!score || score.status !== "assessed" || score.score === null || score.score > 2)
+    return false;
+  if (review.index.hunks.length === 0) return false;
+  const lines = review.index.hunks.reduce((sum, hunk) => sum + hunk.additions + hunk.deletions, 0);
+  if (lines > BRIEF_LINES) return false;
+  return (
+    tilesOn(review, CONTEXT_ID).length === 0 &&
+    !review.drafts?.some((draft) => draft.section === CONTEXT_ID)
+  );
+}
+
+// ---------- what to check ----------
+
+/** A risk with the section it stands on. */
+export type CheckedRisk = { risk: V2Risk; section: string };
+
+const TIER_ORDER = ["critical", "high", "medium", "low"];
+
+/** What the Overview lists under the verdict: the verdict's points, then the
+ *  open risks of the sections still in the code, the most severe first (a
+ *  tier's risks in the review's order), the low ones apart, since most risks
+ *  are low and the list is for what needs a look. */
+export function decisionChecks(review: ReviewV2): {
+  points: { text: string; section?: string }[];
+  risks: CheckedRisk[];
+  low: CheckedRisk[];
+} {
+  const open = review.sections
+    .filter((section) => section.derived.state !== "stale")
+    .flatMap((section) =>
+      section.risks
+        .filter((risk) => risk.state !== "mitigated")
+        .map((risk): CheckedRisk => ({ risk, section: section.id })),
+    );
+  const rank = (each: CheckedRisk) => {
+    const at = TIER_ORDER.indexOf(each.risk.tier);
+    return at < 0 ? TIER_ORDER.length : at;
+  };
+  const sorted = open.toSorted((a, b) => rank(a) - rank(b));
+  return {
+    points: review.summary.verdict?.points ?? [],
+    risks: sorted.filter((each) => each.risk.tier !== "low"),
+    low: sorted.filter((each) => each.risk.tier === "low"),
+  };
+}
+
 // ---------- the sections list ----------
 
 export type ListedSection = {
@@ -148,13 +223,22 @@ export type ListedSection = {
   line?: string;
   /** No longer in the pull request's code. */
   obsolete?: boolean;
+  /** How closely to read it, 1 to 5; absent for "Where this fits" and for a
+   *  section the review did not rate. */
+  level?: RiskScoreLevel;
+  /** Listed under Routine: see `listedSections`. */
+  routine?: boolean;
 };
 
 /** How it works lists "Where this fits" first (when the review has a context,
- *  or tiles or pending cards stand on it), then the review's sections in its
- *  order, the ones no longer in the code last. A section's line is its gist
- *  (else its summary's first sentence). */
+ *  or tiles or pending cards stand on it), then the review's sections: those
+ *  that want a look, then the routine ones (mechanical, or rated 1 of 5),
+ *  each group in the review's own order, and the ones no longer in the code
+ *  last. A section's line is its gist
+ *  (else its summary's first sentence). A brief lists none: its Overview
+ *  holds what they would say. */
 export function listedSections(review: ReviewV2): ListedSection[] {
+  if (isBrief(review)) return [];
   const context = review.context;
   const contextLine = context
     ? (context.area ?? context.reached_by ?? context.contracts ?? context.related)?.text
@@ -171,19 +255,32 @@ export function listedSections(review: ReviewV2): ListedSection[] {
           },
         ]
       : [];
-  const sections = review.sections.map(
-    (section): ListedSection => ({
+  const sections = review.sections.map((section): ListedSection => {
+    const level = section.level ?? section.derived.review_score;
+    return {
       id: section.id,
       title: section.title,
       line:
         section.gist || (leadProse(section).trim() ? firstSentence(leadProse(section)) : undefined),
       ...(section.derived.state === "stale" ? { obsolete: true } : {}),
-    }),
-  );
+      ...(level ? { level } : {}),
+      ...(section.kind === "mechanical" || level === 1 ? { routine: true } : {}),
+    };
+  });
+  const live = sections.filter((section) => !section.obsolete);
+  // Routine is a group only beside sections that want a closer look: a review
+  // of nothing but routine sections lists them plainly.
+  const grouped = live.some((section) => section.routine) && live.some((each) => !each.routine);
+  const plain = ({ routine: _routine, ...section }: ListedSection): ListedSection => section;
   return [
     ...listed,
-    ...sections.filter((section) => !section.obsolete),
-    ...sections.filter((section) => section.obsolete),
+    ...(grouped
+      ? [
+          ...live.filter((section) => !section.routine),
+          ...live.filter((section) => section.routine),
+        ]
+      : live.map(plain)),
+    ...sections.filter((section) => section.obsolete).map(plain),
   ];
 }
 
