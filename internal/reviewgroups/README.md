@@ -161,7 +161,8 @@ feature, a Linear issue), with pull requests as members.
   source added replaces the source's.
 - `UnitsOfPullRequest` and `UnitsOfSession` look up the units a pull request
   or a session is in; `Units` lists a repository's units, of one scoper or
-  all.
+  all; `RemovedUnits` lists a scoper's removed units, which
+  it can bring back.
 
 The first scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits

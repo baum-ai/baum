@@ -25,12 +25,14 @@ import (
 	"github.com/baum-ai/baum/sessions/session"
 )
 
-// scopeSessions proposes the units of one case's root sessions from their
-// scope signals: it extracts each session's scope, as the app does once the
-// session is idle, then runs the session scoper over them. A session whose
-// scope could not be extracted is in no unit.
+// scopeSessions proposes the units of one case's root sessions: it extracts
+// each session's scope, as the app does once the session is idle, then runs
+// the session scoper over the database copy, limited to these sessions. A
+// session whose scope could not be extracted is in no unit.
 func scopeSessions(ctx context.Context, scoper *decisionlog.SessionScoper, repository string, sessions []decisionlog.ScopeSignals) ([]reviewgroups.Unit, error) {
+	inCase := map[string]bool{}
 	for _, s := range sessions {
+		inCase[s.Agent+":"+s.SessionID] = true
 		report, err := scoper.Scopes.Extract(ctx, decisionlog.Target{Agent: s.Agent, ID: s.SessionID, Repository: repository})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -39,7 +41,8 @@ func scopeSessions(ctx context.Context, scoper *decisionlog.SessionScoper, repos
 			fmt.Fprintf(os.Stderr, "scopeeval: session %s: %s %s: %v\n", s.SessionID, report.Outcome, report.Reason, err)
 		}
 	}
-	return scoper.Propose(ctx, repository, sessions)
+	scoper.Filter = func(agent, id string) bool { return inCase[agent+":"+id] }
+	return scoper.Scope(ctx, repository, nil)
 }
 
 // registry turns session scope on for every repository, with the backend's

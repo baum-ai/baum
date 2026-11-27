@@ -1061,11 +1061,14 @@ requests they opened or made commits in form a unit.
   bounded to 2 minutes. Replies are kept by their input in
   `session_unit_call`, so an unchanged unit makes no new call; those a run
   did not use are dropped. A failed or impossible call leaves one unit
-  named by the scope of the session that opened the most pull requests,
-  tried again on the next run.
+  named by the scope of the session that opened the most pull requests. A
+  failed input is tried again on a run 10 minutes later at the earliest, at
+  most 3 times until its members change.
 - **Identity.** A unit keeps the ID of the current unit it shares most
-  members with, each ID going to one unit; `reviewgroups.Store.ReplaceUnits`
-  saves the result.
+  members with, each ID going to one unit; a unit no current one claims
+  takes the ID of the removed unit (`reviewgroups.Store.RemovedUnits`) it
+  shares most with, so units merged by a failed call come apart again under
+  their IDs. `reviewgroups.Store.ReplaceUnits` saves the result.
 - **When.** The decision log's scheduler runs it for a session's
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The

@@ -32,6 +32,8 @@ Membership:
 
 # Fields of each unit
 
+Write the fields for the whole unit. When a unit keeps other work or several pull requests, its title, intent and kind name the goal that covers all of them, not the earlier step's title or intent of one part: a session titled after one fix whose unit also holds the second fix of the same problem names the problem, and a cleanup that spans several pull requests is named as the cleanup.
+
 intent: the unit's goal, as a reviewer would check the change against it.
 - Write one sentence of at most 200 characters, about 30 words, with the reason in it when the input gives one. Write a second sentence only when the goal has a second part that the first cannot hold.
 - Start with a verb: "Let reviewers resize the image viewer…", "Fix menus opening behind the session panel…", "Find out why…". Never start a sentence with "The session", "The sessions", "The user", "The change" or "This".

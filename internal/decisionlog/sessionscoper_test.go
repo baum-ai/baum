@@ -3,6 +3,7 @@ package decisionlog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -212,5 +213,61 @@ func TestNoScopeForASessionWithoutWork(t *testing.T) {
 	}
 	if got := noScope(ScopeSignals{Prompts: append(one, one...), Decisions: []ScopeDecision{}}); got != "" {
 		t.Fatal(got)
+	}
+}
+
+// A failed call merges units a session's work was split into; once a call
+// succeeds they come apart under their old IDs. The failed input waits
+// before it is paid for again.
+func TestSessionScoperKeepsIDsThroughAFailedCall(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	scoped(t, f, "a", []int{20, 21}, "Recheck remote aliases")
+	f.backend.document = `{"units":[{"title":"One","intent":"Do one.","kind":"fix","sessions":["s1"],"pull_requests":[20]},` +
+		`{"title":"Two","intent":"Do two.","kind":"fix","sessions":["s1"],"pull_requests":[21]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	ids := func() []string {
+		units, err := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, u := range units {
+			out = append(out, u.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	split := ids()
+	if len(split) != 2 {
+		t.Fatal(split)
+	}
+
+	scoped(t, f, "b", nil)
+	committed(t, f, "b", 21, "c1", "commit_ref")
+	f.backend.fail = errors.New("provider down")
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	merged := ids()
+	if len(merged) != 1 || !slices.Contains(split, merged[0]) {
+		t.Fatalf("%v from %v", merged, split)
+	}
+	calls := f.backend.calls
+	if err := scoper.Run(ctx, "o/r"); err != nil || f.backend.calls != calls {
+		t.Fatalf("%v: the failed call was made again at once (%d calls)", err, f.backend.calls)
+	}
+
+	f.later(FailureDelay)
+	f.backend.fail = nil
+	f.backend.document = `{"units":[{"title":"One","intent":"Do one.","kind":"fix","sessions":["s1"],"pull_requests":[20]},` +
+		`{"title":"Two","intent":"Do two.","kind":"fix","sessions":["s1","s2"],"pull_requests":[21]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); !slices.Equal(got, split) {
+		t.Fatalf("%v, want %v", got, split)
 	}
 }

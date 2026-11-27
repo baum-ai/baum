@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/baum-ai/baum/bundle"
@@ -63,6 +64,7 @@ const (
 const unitCallSchema = `
 CREATE TABLE IF NOT EXISTS session_unit_call(
   repository TEXT NOT NULL, input TEXT NOT NULL, reply TEXT NOT NULL, used_at INTEGER NOT NULL,
+  failures INTEGER NOT NULL DEFAULT 0, failed_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(repository, input));`
 
 // SessionScoper is the session scoper of review units (README.md, "Session
@@ -72,6 +74,9 @@ type SessionScoper struct {
 	// Scopes supplies the store, the gate and the model calls.
 	Scopes *Scopes
 	Units  *reviewgroups.Store
+	// Filter, when set, limits the scoper to the sessions it accepts, such
+	// as one labelled case's in an evaluation.
+	Filter func(agent, id string) bool
 
 	mu sync.Mutex
 }
@@ -105,46 +110,23 @@ func (x *SessionScoper) Run(ctx context.Context, repository string) error {
 }
 
 // Scope returns the repository's units from the root sessions whose scope was
-// extracted, keeping the IDs of current units they go on.
+// extracted, keeping the IDs of current units they go on, else of removed
+// ones they bring back.
 func (x *SessionScoper) Scope(ctx context.Context, repository string, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
 	sessions, err := x.Scopes.Store.unitSessions(ctx, repository)
 	if err != nil {
 		return nil, err
 	}
-	return x.units(ctx, repository, sessions, current)
-}
-
-// Propose returns the units of the sessions whose signals are given, from
-// their stored scopes; a session without one is in none. It saves nothing,
-// for evaluating the scoper on a labelled set.
-func (x *SessionScoper) Propose(ctx context.Context, repository string, signals []ScopeSignals) ([]reviewgroups.Unit, error) {
-	var sessions []unitSession
-	for _, sig := range signals {
-		scope, err := x.Scopes.Store.SessionScope(ctx, sig.Agent, sig.SessionID)
-		if err != nil {
+	if x.Filter != nil {
+		sessions = slices.DeleteFunc(sessions, func(s unitSession) bool { return !x.Filter(s.scope.Agent, s.scope.SessionID) })
+	}
+	var removed []reviewgroups.Unit
+	if x.Units != nil {
+		if removed, err = x.Units.RemovedUnits(ctx, repository, SessionScoperName); err != nil {
 			return nil, err
 		}
-		if scope == nil {
-			continue
-		}
-		// The signals give a count of linked commits per pull request; the
-		// strongest of the session's links stands for them.
-		method, confidence := MethodPullCreated, 0.0
-		for _, c := range sig.Commits {
-			if c.Confidence > confidence {
-				method, confidence = c.Method, c.Confidence
-			}
-		}
-		s := unitSession{scope: *scope}
-		for _, p := range sig.PullRequests {
-			if strings.EqualFold(p.Repository, repository) && (p.Created || p.LinkedCommits > 0) {
-				s.pulls = append(s.pulls, unitPull{Number: p.Number, Title: p.Title, Created: p.Created, Commits: p.LinkedCommits,
-					Method: method, Confidence: confidence})
-			}
-		}
-		sessions = append(sessions, s)
 	}
-	return x.units(ctx, repository, sessions, nil)
+	return x.units(ctx, repository, sessions, current, removed)
 }
 
 // unitSession is a root session with an extracted scope and the pull
@@ -195,29 +177,38 @@ ORDER BY extracted_at, agent, session_id`, repository))
 	links, err := collect(func(rows *sql.Rows) (l linked, err error) {
 		return l, rows.Scan(&l.key.Agent, &l.key.ID, &l.Number, &l.Commits, &l.Confidence, &l.Method)
 	})(s.db.QueryContext(ctx, `SELECT sc.agent, sc.session_id, pc.number, COUNT(DISTINCT pc.sha), MAX(sc.confidence), sc.method
-FROM session_commit sc JOIN pull_commit pc ON pc.repository=sc.repository AND pc.sha=sc.sha
+FROM session_commit sc JOIN pull_commit pc INDEXED BY pull_commit_sha ON pc.repository=sc.repository AND pc.sha=sc.sha
 WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agent, sc.session_id, pc.number`, repository))
 	if err != nil {
 		return nil, err
 	}
+	// One read of the titles: the spelling of the repository may differ, so
+	// no key finds them.
 	titles := map[int]string{}
-	title := func(number int) (string, error) {
-		if t, ok := titles[number]; ok {
-			return t, nil
+	rows, err := s.db.QueryContext(ctx, `SELECT number, title FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var number int
+		var title string
+		if err := rows.Scan(&number, &title); err != nil {
+			_ = rows.Close()
+			return nil, err
 		}
-		var t string
-		err := s.db.QueryRowContext(ctx, `SELECT title FROM pull_request WHERE repository=? COLLATE NOCASE AND number=?`, repository, number).Scan(&t)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		}
-		titles[number] = t
-		return t, err
+		titles[number] = title
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
 	}
 	out := make([]unitSession, 0, len(keys))
 	for _, k := range keys {
 		row, err := s.scopeRow(ctx, k.Agent, k.ID)
-		if err != nil || row.scope == nil {
+		if err != nil {
 			return nil, err
+		}
+		if row.scope == nil {
+			continue
 		}
 		u := unitSession{scope: *row.scope}
 		for _, n := range row.scope.CreatedPullRequests {
@@ -235,9 +226,7 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 		}
 		slices.SortFunc(u.pulls, func(a, b unitPull) int { return a.Number - b.Number })
 		for i := range u.pulls {
-			if u.pulls[i].Title, err = title(u.pulls[i].Number); err != nil {
-				return nil, err
-			}
+			u.pulls[i].Title = titles[u.pulls[i].Number]
 		}
 		out = append(out, u)
 	}
@@ -316,8 +305,9 @@ type unitDraft struct {
 	split bool
 }
 
-// units makes the units of sessions and carries the IDs of current over.
-func (x *SessionScoper) units(ctx context.Context, repository string, sessions []unitSession, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
+// units makes the units of sessions and carries the IDs of current, then of
+// removed, over.
+func (x *SessionScoper) units(ctx context.Context, repository string, sessions []unitSession, current, removed []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
 	var units []reviewgroups.Unit
 	for _, component := range components(sessions) {
 		drafts, err := x.drafts(ctx, repository, sessions, component)
@@ -328,7 +318,10 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 			units = append(units, d.unit(repository, sessions))
 		}
 	}
+	// A removed unit's ID comes back only to a unit no current one claims,
+	// so units split apart again keep their IDs after a merge.
 	carryIDs(units, current)
+	carryIDs(units, removed)
 	return units, nil
 }
 
@@ -586,12 +579,23 @@ func (x *SessionScoper) call(ctx context.Context, repository string, sessions []
 	parse := func(data []byte) ([]unitDraft, error) { return parseUnits(data, input, component) }
 
 	db := x.Scopes.Store.db
+	now := x.Scopes.Store.now()
 	var cached string
-	switch err := db.QueryRowContext(ctx, `SELECT reply FROM session_unit_call WHERE repository=? AND input=?`, repo, key).Scan(&cached); {
+	var failures int
+	var failedAt int64
+	switch err := db.QueryRowContext(ctx, `SELECT reply, failures, failed_at FROM session_unit_call WHERE repository=? AND input=?`, repo, key).
+		Scan(&cached, &failures, &failedAt); {
 	case err == nil:
-		if drafts, err := parse([]byte(cached)); err == nil {
-			_, err = db.ExecContext(ctx, `UPDATE session_unit_call SET used_at=? WHERE repository=? AND input=?`, x.Scopes.Store.now().UnixMilli(), repo, key)
-			return drafts, err
+		if _, err := db.ExecContext(ctx, `UPDATE session_unit_call SET used_at=? WHERE repository=? AND input=?`, now.UnixMilli(), repo, key); err != nil {
+			return nil, err
+		}
+		if drafts, err := parse([]byte(cached)); cached != "" && err == nil {
+			return drafts, nil
+		}
+		// A failed input waits, as a failed scope does, and gives up after
+		// MaxFailures until its members change.
+		if failures >= MaxFailures || now.Sub(time.UnixMilli(failedAt)) < FailureDelay {
+			return nil, fmt.Errorf("%w: the unit call failed %d times for these members", ErrNoCall, failures)
 		}
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
@@ -618,10 +622,16 @@ func (x *SessionScoper) call(ctx context.Context, repository string, sessions []
 		return nil, errors.Join(fmt.Errorf("%w: %s", ErrNoCall, result.Skip), err)
 	}
 	if err != nil {
+		if ctx.Err() == nil {
+			_, dbErr := db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO session_unit_call(repository, input, reply, used_at, failures, failed_at)
+VALUES (?,?,'',?,1,?) ON CONFLICT(repository, input) DO UPDATE SET failures=failures+1, failed_at=excluded.failed_at, used_at=excluded.used_at`,
+				repo, key, now.UnixMilli(), now.UnixMilli())
+			err = errors.Join(err, dbErr)
+		}
 		return nil, err
 	}
 	_, err = db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO session_unit_call(repository, input, reply, used_at) VALUES (?,?,?,?)
-ON CONFLICT(repository, input) DO UPDATE SET reply=excluded.reply, used_at=excluded.used_at`, repo, key, string(result.JSON), x.Scopes.Store.now().UnixMilli())
+ON CONFLICT(repository, input) DO UPDATE SET reply=excluded.reply, used_at=excluded.used_at, failures=0, failed_at=0`, repo, key, string(result.JSON), now.UnixMilli())
 	return drafts, err
 }
 
