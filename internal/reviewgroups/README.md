@@ -145,12 +145,15 @@ feature, a Linear issue), with pull requests as members.
   so its identity survives members joining or leaving; one without an ID is
   new. `Store.ReplaceUnits` saves the result in one transaction: it replaces
   the scoper's members of each unit and removes the scoper's units it no
-  longer returns. Another scoper's units are never touched. Invalid units
+  longer returns. A removed unit is marked deleted, not erased, so what
+  refers to its ID still resolves; lookups leave it out, and it comes back
+  when the scoper returns its ID again. Another scoper's units are never touched. Invalid units
   refuse the whole replacement with `invalid_group`; an ID that is not one
-  of the scoper's units of the repository refuses it too. One scoper runs
+  of the scoper's units of the repository, removed ones included, refuses
+  it too. One scoper runs
   for a repository at a time.
 - A **source** (`Source`) adds members and context to a unit, such as the
-  Linear issues it references or a pull request's diff. Its context text is
+  Linear issues it references or a pull request's diff. Its evidence text is
   untrusted data for a prompt, and what it could not read it lists as
   missing rather than failing. `Store.AddMembers` saves the members it adds;
   they stay when the scoper runs again. A member the scoper or another
@@ -173,7 +176,7 @@ any one clone.
 | `groups(id, repository, name, members, stack, chain, created, updated, deleted)` | definitions; `members` is a JSON array of numbers; `stack` marks a stack group; `chain` is a stack group's saved placements (parent, branches, author, merged flag) for every member, merged ones included; `deleted` is a soft-delete time, 0 while live |
 | `versions(group_id, version, metadata, members, document)` | immutable combined reviews keyed by group ID and version; `metadata` is `store.Metadata`; `members` is the reviewed `stack.members` copied out of the document for listing |
 | `stack_summaries(group_id, summary)` | one row per stack group, replaced when written again: `summary` is JSON with the text, the member reviews it read (`members`, each `{number, review_version}`), the model, the prompt and the time |
-| `units(id, repository, scoper, kind, title, intent, reasons, created)` | review units; `reasons` is a JSON array of strings |
+| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted)` | review units; `reasons` is a JSON array of strings; `deleted` is the time the scoper removed the unit, 0 while live |
 | `unit_members(unit_id, type, ref, method, confidence, reason, added_by)` | each unit's members, keyed by unit, type and ref; the `(type, ref)` index answers which units a pull request or session is in |
 
 A stack summary is not a review version: it has no document and no

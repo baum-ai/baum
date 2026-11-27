@@ -103,17 +103,17 @@ type Source interface {
 }
 
 // Gathered is what a Source found for a unit: members to add, each with why it
-// belongs, and context about members for the unit's review.
+// belongs, and evidence about members for the unit's review.
 type Gathered struct {
-	Members []Member
-	Context []Context
+	Members  []Member
+	Evidence []Evidence
 }
 
-// Context is what a source read about one member. Text is untrusted data that
+// Evidence is what a source read about one member. Text is untrusted data that
 // a prompt quotes, never instructions. Missing names the parts the source
 // could not read (for example "description"), so a review says they are
 // missing instead of treating them as empty.
-type Context struct {
+type Evidence struct {
 	Member  Ref      `json:"member"`
 	Title   string   `json:"title"`
 	Text    string   `json:"text"`
@@ -121,7 +121,7 @@ type Context struct {
 }
 
 func createUnitTables(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS units(id TEXT PRIMARY KEY, repository TEXT NOT NULL, scoper TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, intent TEXT NOT NULL, reasons TEXT NOT NULL, created INTEGER NOT NULL);
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS units(id TEXT PRIMARY KEY, repository TEXT NOT NULL, scoper TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, intent TEXT NOT NULL, reasons TEXT NOT NULL, created INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS units_repository ON units(repository,scoper);
 CREATE TABLE IF NOT EXISTS unit_members(unit_id TEXT NOT NULL, type TEXT NOT NULL, ref TEXT NOT NULL, method TEXT NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, added_by TEXT NOT NULL, PRIMARY KEY(unit_id,type,ref));
 CREATE INDEX IF NOT EXISTS unit_members_ref ON unit_members(type,ref);`)
@@ -195,9 +195,11 @@ func checkUnit(u Unit, repository, scoper string) (Unit, error) {
 // ReplaceUnits saves units as every unit scoper makes for repository, in one
 // transaction, and returns them as stored. A unit with an ID keeps it, so its
 // identity survives members joining; the ID must be one of the scoper's units
-// of this repository. A unit without an ID gets a new one. The scoper's units
-// missing from units are removed. The scoper's members of a unit are replaced;
-// those a source added stay.
+// of this repository, a removed one included, which comes back. A unit without
+// an ID gets a new one. The scoper's units missing from units are removed:
+// marked deleted, so what refers to their IDs still resolves in the store, and
+// left out of every lookup. The scoper's members of a unit are replaced; those
+// a source added stay.
 func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, units []Unit) ([]Unit, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
 	if repository == "" || scoper == "" {
@@ -208,18 +210,21 @@ func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, uni
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// existing holds the scoper's units of the repository, removed ones
+	// too, and whether each is live.
 	existing := map[string]bool{}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM units WHERE repository=? AND scoper=?`, repository, scoper)
+	rows, err := tx.QueryContext(ctx, `SELECT id, deleted=0 FROM units WHERE repository=? AND scoper=?`, repository, scoper)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var live bool
+		if err := rows.Scan(&id, &live); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		existing[id] = true
+		existing[id] = live
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
@@ -234,7 +239,7 @@ func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, uni
 		}
 		if u.ID == "" {
 			u.ID = newID()
-		} else if !existing[u.ID] || kept[u.ID] {
+		} else if _, ok := existing[u.ID]; !ok || kept[u.ID] {
 			// A scoper's bug or two runs at once, not a person's input.
 			return nil, fmt.Errorf("unit %s is not one of %s's units of %s, or is returned twice", u.ID, scoper, repository)
 		}
@@ -242,7 +247,7 @@ func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, uni
 		ids = append(ids, u.ID)
 		reasons, _ := json.Marshal(u.Reasons)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO units(id,repository,scoper,kind,title,intent,reasons,created) VALUES(?,?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, title=excluded.title, intent=excluded.intent, reasons=excluded.reasons`,
+ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, title=excluded.title, intent=excluded.intent, reasons=excluded.reasons, deleted=0`,
 			u.ID, repository, scoper, string(u.Kind), u.Title, u.Intent, string(reasons), now); err != nil {
 			return nil, err
 		}
@@ -258,14 +263,12 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 			}
 		}
 	}
-	for id := range existing {
-		if kept[id] {
+	// A removed unit is kept, marked deleted, for what refers to its ID.
+	for id, live := range existing {
+		if !live || kept[id] {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM unit_members WHERE unit_id=?`, id); err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM units WHERE id=?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE units SET deleted=? WHERE id=?`, now, id); err != nil {
 			return nil, err
 		}
 	}
@@ -301,7 +304,7 @@ func (s *Store) AddMembers(ctx context.Context, unitID, source string, members [
 	}
 	defer func() { _ = tx.Rollback() }()
 	var found int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM units WHERE id=?`, unitID).Scan(&found); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM units WHERE id=? AND deleted=0`, unitID).Scan(&found); err != nil {
 		return err
 	}
 	if found == 0 {
@@ -355,7 +358,7 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created FROM units WHERE `+where+` ORDER BY created, id`, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created FROM units WHERE deleted=0 AND `+where+` ORDER BY created, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -380,11 +383,7 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 	if err := rows.Err(); err != nil || len(out) == 0 {
 		return out, err
 	}
-	ids := make([]any, 0, len(out))
-	for _, u := range out {
-		ids = append(ids, u.ID)
-	}
-	members, err := tx.QueryContext(ctx, `SELECT unit_id,type,ref,method,confidence,reason,added_by FROM unit_members WHERE unit_id IN (`+strings.Repeat("?,", len(ids)-1)+`?) ORDER BY unit_id, type, ref`, ids...)
+	members, err := tx.QueryContext(ctx, `SELECT unit_id,type,ref,method,confidence,reason,added_by FROM unit_members WHERE unit_id IN (SELECT id FROM units WHERE deleted=0 AND `+where+`) ORDER BY unit_id, type, ref`, args...)
 	if err != nil {
 		return nil, err
 	}

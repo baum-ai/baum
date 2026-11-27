@@ -77,13 +77,13 @@ func (s issueSource) Gather(_ context.Context, unit Unit) (Gathered, error) {
 	for _, key := range issueKey.FindAllString(unit.Title, -1) {
 		ref := Ref{Type: MemberLinearIssue, ID: key}
 		out.Members = append(out.Members, Member{Ref: ref, Method: "reference", Confidence: 0.9, Reason: "the title names it"})
-		context := Context{Member: ref, Title: key}
+		evidence := Evidence{Member: ref, Title: key}
 		if text, ok := s.text[key]; ok {
-			context.Text = text
+			evidence.Text = text
 		} else {
-			context.Missing = []string{"description"}
+			evidence.Missing = []string{"description"}
 		}
-		out.Context = append(out.Context, context)
+		out.Evidence = append(out.Evidence, evidence)
 	}
 	return out, nil
 }
@@ -234,8 +234,8 @@ func TestSourceMembersSurviveScoperRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(gathered.Context) != 2 || gathered.Context[0].Text != "Fix the widget" || !slices.Equal(gathered.Context[1].Missing, []string{"description"}) {
-		t.Fatalf("context = %+v", gathered.Context)
+	if len(gathered.Evidence) != 2 || gathered.Evidence[0].Text != "Fix the widget" || !slices.Equal(gathered.Evidence[1].Missing, []string{"description"}) {
+		t.Fatalf("evidence = %+v", gathered.Evidence)
 	}
 	if err := s.AddMembers(ctx, unit.ID, source.Name(), gathered.Members); err != nil {
 		t.Fatal(err)
@@ -280,12 +280,47 @@ func TestScoperMergesUnits(t *testing.T) {
 	if _, err := s.Unit(ctx, first[1].ID); !errors.Is(err, ErrUnitNotFound) {
 		t.Fatalf("the merged-away unit: %v", err)
 	}
+	// acme/other's unit of s2 is listed too; the merged-away one is not.
+	if units, err := s.UnitsOfSession(ctx, "s2"); err != nil || len(units) != 2 || !slices.Contains(unitIDs(units), first[0].ID) || slices.Contains(unitIDs(units), first[1].ID) {
+		t.Fatalf("units of s2 = %v, %v", unitIDs(units), err)
+	}
+	if err := s.AddMembers(ctx, first[1].ID, "test_linear", []Member{{Ref: SessionRef("s9")}}); !errors.Is(err, ErrUnitNotFound) {
+		t.Fatalf("members of a removed unit: %v", err)
+	}
 	// Another repository's units of the same scoper are untouched.
 	if units, err := s.Units(ctx, "acme/other", "test_session"); err != nil || len(units) != 2 {
 		t.Fatalf("other repository's units = %v, %v", unitIDs(units), err)
 	}
 	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 7); err != nil || !slices.Equal(unitIDs(units), []string{first[0].ID}) {
 		t.Fatalf("units of #7 = %v, %v", unitIDs(units), err)
+	}
+}
+
+func TestRemovedUnitComesBack(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	unit := Unit{Kind: KindFix, Members: []Member{{Ref: PullRequestRef(3)}}}
+	saved, err := s.ReplaceUnits(ctx, "acme/widgets", "a", []Unit{unit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceUnits(ctx, "acme/widgets", "a", nil); err != nil {
+		t.Fatal(err)
+	}
+	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 3); err != nil || len(units) != 0 {
+		t.Fatalf("units of #3 after removal = %v, %v", unitIDs(units), err)
+	}
+	if units, err := s.Units(ctx, "acme/widgets", ""); err != nil || len(units) != 0 {
+		t.Fatalf("units after removal = %v, %v", unitIDs(units), err)
+	}
+	// The removed row is kept, and the scoper can bring the unit back by ID.
+	unit.ID = saved[0].ID
+	back, err := s.ReplaceUnits(ctx, "acme/widgets", "a", []Unit{unit})
+	if err != nil || len(back) != 1 || back[0].ID != saved[0].ID || !back[0].CreatedAt.Equal(saved[0].CreatedAt) {
+		t.Fatalf("revived = %+v, %v", back, err)
+	}
+	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 3); err != nil || !slices.Equal(unitIDs(units), []string{saved[0].ID}) {
+		t.Fatalf("units of #3 after revival = %v, %v", unitIDs(units), err)
 	}
 }
 
