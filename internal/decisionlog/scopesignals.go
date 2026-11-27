@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/decisions"
@@ -236,20 +238,21 @@ ORDER BY updated_at DESC LIMIT 1`, repository).Scan(&branch)
 }
 
 // issuePrefixes are the issue key prefixes (WID of WID-12) the repository's
-// recent pull requests name in their titles and branches.
+// recent pull requests' branches open with, as Linear names them. Titles are
+// left out: they name DNS-01 or ISO-8601 as readily as issues.
 func (s *Store) issuePrefixes(ctx context.Context, repository string) ([]string, error) {
 	var prefixes []string
-	rows, err := s.db.QueryContext(ctx, `SELECT title, head_ref FROM pull_request WHERE repository=? ORDER BY updated_at DESC LIMIT 500`, repository)
+	rows, err := s.db.QueryContext(ctx, `SELECT head_ref FROM pull_request WHERE repository=? ORDER BY updated_at DESC LIMIT 500`, repository)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var title, head string
-		if err := rows.Scan(&title, &head); err != nil {
+		var head string
+		if err := rows.Scan(&head); err != nil {
 			return nil, err
 		}
-		for _, ref := range bundle.ExtractReferences(title+" "+branchKeys(head), "") {
+		for _, ref := range bundle.ExtractReferences(branchKeys(head), "") {
 			if prefix := keyPrefix(ref.Value); ref.Kind == bundle.ReferenceIssueKey && !slices.Contains(prefixes, prefix) {
 				prefixes = append(prefixes, prefix)
 			}
@@ -311,9 +314,7 @@ func scopePrompts(g *session.Graph) []ScopePrompt {
 		if in.SessionID != root.ID || (in.Kind != session.KindPrompt && in.Kind != session.KindSlashCommand) {
 			continue
 		}
-		// A subagent's report reaches Claude Code as a message to its user's
-		// session; nobody typed it.
-		if text := decisions.HumanText(in); text != "" && !strings.HasPrefix(text, "<agent-message") {
+		if text := decisions.HumanText(in); text != "" {
 			prompts = append(prompts, ScopePrompt{Text: text, At: in.TriggeredAt})
 		}
 	}
@@ -350,9 +351,8 @@ func scopeBranches(g *session.Graph) []string {
 
 var (
 	pullURL = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
-	// prCreate is `pr create` after a command word: gh, or gh named by its
-	// path or a variable ($GH). The URL its output must hold keeps out text
-	// that only mentions it.
+	// prCreate is `pr create` after a command word, for a call that is no
+	// shell script.
 	prCreate = regexp.MustCompile(`\S\s+pr\s+create\b`)
 	// failedExit is a non-zero exit status in a shell result, as Codex and
 	// Cursor report it, or gh's refusal to open a second pull request for a
@@ -373,7 +373,7 @@ func createdPulls(g *session.Graph) []ScopePull {
 	var pulls []ScopePull
 	for i, use := range g.ToolUses {
 		creates := strings.Contains(strings.ToLower(use.Name), "create_pull_request") ||
-			(use.Verb == session.VerbExecute && prCreate.MatchString(commandOf(use.Input)))
+			(use.Verb == session.VerbExecute && createsPull(use.Input))
 		result, ok := results[use.ID]
 		if !creates || !ok || (result.Status != session.StatusOK && result.Status != session.StatusUnknown) {
 			continue
@@ -393,29 +393,47 @@ func createdPulls(g *session.Graph) []ScopePull {
 	return pulls
 }
 
-// commandOf is a shell call's command (Claude Code's and Cursor's command,
-// Codex's cmd), else its whole input, such as a Codex code-mode program.
-func commandOf(input json.RawMessage) string {
-	var shape struct {
-		Command any    `json:"command"`
-		Cmd     string `json:"cmd"`
+// createsPull reports whether a shell call runs `gh pr create`: a command
+// whose program is gh (by any path) or a variable naming it ($GH), with the
+// words pr create after it. Text that only mentions it (a quoted argument, a
+// heredoc) is no command. A Codex code-mode program, which is no shell, is
+// matched as text.
+func createsPull(input json.RawMessage) bool {
+	command := bundle.CommandText(input)
+	if command == "" {
+		return prCreate.Match(input)
 	}
-	if json.Unmarshal(input, &shape) == nil {
-		switch command := shape.Command.(type) {
-		case string:
-			return command
-		case []any:
-			words := make([]string, len(command))
-			for i, w := range command {
-				words[i] = fmt.Sprint(w)
-			}
-			return strings.Join(words, " ")
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		return prCreate.MatchString(command)
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if call, ok := node.(*syntax.CallExpr); ok && !found && len(call.Args) >= 3 {
+			found = ghProgram(call.Args[0]) && call.Args[1].Lit() == "pr" && call.Args[2].Lit() == "create"
 		}
-		if shape.Cmd != "" {
-			return shape.Cmd
+		return !found
+	})
+	return found
+}
+
+// ghProgram reports whether word runs gh: gh by any path, or a parameter
+// expansion, quoted or not.
+func ghProgram(word *syntax.Word) bool {
+	if lit := word.Lit(); lit != "" {
+		return path.Base(lit) == "gh"
+	}
+	parts := word.Parts
+	if len(parts) == 1 {
+		if quoted, ok := parts[0].(*syntax.DblQuoted); ok {
+			parts = quoted.Parts
 		}
 	}
-	return string(input)
+	if len(parts) != 1 {
+		return false
+	}
+	_, expansion := parts[0].(*syntax.ParamExp)
+	return expansion
 }
 
 func toolOutput(r session.ToolResult) string {

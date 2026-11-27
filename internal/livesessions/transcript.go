@@ -465,7 +465,7 @@ func LocateTree(home, cursorStore, agent, id, path string) (Location, error) {
 	}
 	for _, entry := range index {
 		if entry.Meta != nil && entry.Meta.ID == id {
-			if files, err := codex.NewTree(index).Find(entry); err == nil {
+			if files, err := codex.Find(index, entry); err == nil {
 				loc.files = files
 			}
 			break

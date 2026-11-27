@@ -82,6 +82,14 @@ func formatQuestionReply(block string) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// FromAgent reports whether a recorded user input is another agent's message
+// delivered under the person's name, such as a subagent's report or a
+// message from another session: nobody typed it.
+func FromAgent(text string) bool {
+	text = strings.TrimSpace(text)
+	return strings.HasPrefix(text, "<agent-message ") || strings.HasPrefix(text, "<cross-session-message ")
+}
+
 // IsBoilerplate reports whether text is only wrapper constructs, and so
 // describes no prompt a person actually typed.
 func IsBoilerplate(text string) bool {

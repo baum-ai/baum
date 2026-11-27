@@ -741,7 +741,7 @@ func harnessInput(input session.UserInput) bool {
 // subagent's report coming back: the local mapping keeps it as a person's,
 // but nobody typed it.
 func agentInput(input session.UserInput) bool {
-	return strings.HasPrefix(strings.TrimSpace(input.Text), `<agent-message from="`)
+	return prompttext.FromAgent(input.Text)
 }
 
 // metaInput is an input the agent's harness wrote under the person's name

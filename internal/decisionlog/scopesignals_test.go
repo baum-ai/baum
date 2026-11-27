@@ -320,6 +320,7 @@ func TestScopePromptsLeaveOutWhatNobodyTyped(t *testing.T) {
 			in("3", "<task-notification>done</task-notification>", `{"isMeta":true}`),
 			in("4", "<bash-input>ls</bash-input>", ""),
 			in("4b", "<agent-message from=\"a1\">\n[Subagent hand-back] The report follows: done</agent-message>", ""),
+			in("4c", "<cross-session-message from=\"s2\">\nMerged, carry on.</cross-session-message>", ""),
 			in("5", "Now the docs", ""),
 		},
 	}
@@ -346,6 +347,23 @@ func TestCreatedPullsReadsRealCommandForms(t *testing.T) {
 			ToolResults: []session.ToolResult{{ToolUseID: "t", Status: session.StatusOK, OutputText: &out}},
 		}
 		if pulls := createdPulls(g); len(pulls) != 1 || pulls[0].Number != 50 {
+			t.Errorf("%s: %+v", name, pulls)
+		}
+	}
+	// Only mentioned, in a quoted argument or another gh command's body: the
+	// output's pull request URL is not one it created.
+	for name, command := range map[string]string{
+		"quoted":  "git log -G 'gh pr create --attach' --oneline -p",
+		"pr edit": `gh pr edit 50 --body "Run gh pr create with --attach"`,
+		"heredoc": "cat > notes.md <<'EOF'\ngh pr create --fill\nEOF\ncat notes.md",
+	} {
+		input, _ := json.Marshal(map[string]string{"command": command})
+		out := "https://github.com/acme/widgets/pull/50\n"
+		g := &session.Graph{
+			ToolUses:    []session.ToolUse{{ID: "t", SessionID: "s", Name: "Bash", Verb: session.VerbExecute, Input: input}},
+			ToolResults: []session.ToolResult{{ToolUseID: "t", Status: session.StatusOK, OutputText: &out}},
+		}
+		if pulls := createdPulls(g); len(pulls) != 0 {
 			t.Errorf("%s: %+v", name, pulls)
 		}
 	}

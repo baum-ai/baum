@@ -517,7 +517,7 @@ func storedEdit(path string, stored []string) (string, bool) {
 // HumanText is the prompt a person typed, cleaned as the transcript shows it,
 // or empty for inputs nobody typed.
 func HumanText(input session.UserInput) string {
-	if input.Origin != session.OriginHuman || isMeta(input.Metadata) || bashMode.MatchString(input.Text) ||
+	if input.Origin != session.OriginHuman || isMeta(input.Metadata) || bashMode.MatchString(input.Text) || prompttext.FromAgent(input.Text) ||
 		strings.HasPrefix(strings.TrimSpace(input.Text), compactionPrefix) {
 		return ""
 	}

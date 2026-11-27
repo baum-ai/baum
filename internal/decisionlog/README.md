@@ -923,22 +923,25 @@ the cost of a scan of the first record of every rollout in the store.
   one, then the steering ones, as decision capture reads them
   (`decisions.HumanText`): wrapper text stripped, slash commands as typed
   (`/review focus on the tests`), and no compaction summaries, notifications,
-  bash-mode input or subagent reports delivered as messages. Subagent prompts are the agent's and are left out. The
+  bash-mode input or other agents' messages (`<agent-message>`,
+  `<cross-session-message>`). Subagent prompts are the agent's and are left out. The
   text is not redacted; a caller that sends it to a model redacts it as
   capture does.
 - **Branches:** every branch the root session and its subagents recorded,
   each session's own branch first, then the branch changes in time order. The
   repository's default branch (as its pull requests name it, else `main` and
   `master`) is left out.
-- **Pull requests:** those a successful `pr create` command (gh named by
-  path or variable too) or `create_pull_request` tool call anywhere in the
-  tree reported creating, read from the GitHub URL in its output, and those
+- **Pull requests:** those a successful `gh pr create` command or
+  `create_pull_request` tool call anywhere in the tree reported creating, read from the GitHub URL in its output, and those
   holding a commit linked to the session. A pull request counts for every
   session that created it or contributed a linked commit. A failed call, one
   whose result reports a non-zero exit or gh's "already exists", creates
   none. A Codex command that yielded while it ran is read through the
-  `write_stdin` and `wait` polls of its process that follow it. Title, state
-  and branch come from the feature log's listing.
+  `write_stdin` and `wait` polls of its process that follow it. The command
+  is parsed as shell: gh is the program by any path or a variable naming it
+  (`$GH`), and a mention in a quoted argument or heredoc is no command. A
+  Codex code-mode program, which is no shell, is matched as text. Title,
+  state and branch come from the feature log's listing.
 - **Commits:** the session's links in `session_commit`, with their method and
   confidence.
 - **Issue keys:** issue keys (`bundle.ExtractReferences`) in the prompts, the
@@ -947,8 +950,9 @@ the cost of a scan of the first record of every rollout in the store.
   (`paul/eng-123-fix`, as Linear writes it) counts too, but not one inside a
   segment (`setup-go-7.1.0`). Prompts name many things shaped like keys
   (`UTF-8`, `SHA-256`), so a key found only in prompts is kept when its
-  prefix is one the session's branches or pull requests, or the repository's
-  500 most recent pull requests, use.
+  prefix is one the session's branches or pull requests use, or one the
+  branches of the repository's 500 most recent pull requests open with
+  (their titles name `DNS-01` as readily as issues).
 - **Decisions:** the session's current decisions.
 
 A signal that could not be read is null and named in `missing` with why:
