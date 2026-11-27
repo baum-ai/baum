@@ -20,10 +20,16 @@ const maxNamed = 12
 // unit references through the Linear connection: the unit's Linear issue
 // members and the issue keys its title and intent name. It adds no members:
 // which issues belong to a unit is its scoper's call.
-type Source struct{ provider *Provider }
+type Source struct{ issues IssueReader }
 
-// NewSource returns the Linear issue source reading through provider.
-func NewSource(provider *Provider) Source { return Source{provider} }
+// IssueReader reads Linear issues by key (Provider.ReadIssues); *Provider is
+// one.
+type IssueReader interface {
+	ReadIssues(ctx context.Context, keys []string) map[string]Issue
+}
+
+// NewSource returns the Linear issue source reading through issues.
+func NewSource(issues IssueReader) Source { return Source{issues} }
 
 // Name is the source's name.
 func (Source) Name() string { return "linear" }
@@ -60,7 +66,7 @@ func (s Source) Gather(ctx context.Context, unit reviewgroups.Unit) (reviewgroup
 	if len(keys) == 0 {
 		return got, nil
 	}
-	issues := s.provider.ReadIssues(ctx, keys)
+	issues := s.issues.ReadIssues(ctx, keys)
 	seen := map[string]bool{}
 	for _, key := range keys {
 		issue, ok := issues[strings.ToUpper(key)]
