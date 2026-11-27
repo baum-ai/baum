@@ -77,27 +77,6 @@ func TestClaudeCodePastedImagesAreServed(t *testing.T) {
 	}
 }
 
-func TestPromptImagesCountsPastedImages(t *testing.T) {
-	f := newTranscriptFixture(t)
-	data := base64.StdEncoding.EncodeToString(pixel)
-	appendLines(t, f.path,
-		fmt.Sprintf(`{"type":"user","uuid":"u-img","sessionId":"s1","timestamp":"2026-10-27T18:05:00.000Z","promptId":"p-img","message":{"role":"user","content":[{"type":"text","text":"Two [Image #1] [Image #2]"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":%q}},{"type":"image","source":{"type":"base64","media_type":"image/png","data":%q}}]}}`, data, data))
-	loc, err := Locate(f.home, "", AgentClaudeCode, "s1", f.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	graph, err := loc.Graph()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count, readable, err := loc.PromptImages(graph); err != nil || !readable || count != 2 {
-		t.Fatalf("images = %d, %v, %v", count, readable, err)
-	}
-	if _, readable, _ := (Location{Vendor: "cursor"}).PromptImages(graph); readable {
-		t.Fatal("a Cursor conversation's images read as known")
-	}
-}
-
 func TestCodexPastedImagesAreServed(t *testing.T) {
 	f := newTranscriptFixture(t)
 	const id = "019f0000-0000-7000-8000-000000000002"

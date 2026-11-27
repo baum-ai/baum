@@ -67,7 +67,8 @@ func (s Source) Gather(ctx context.Context, unit reviewgroups.Unit) (reviewgroup
 		switch {
 		case ok && !seen[issue.Key]:
 			seen[issue.Key] = true
-			got.Evidence = append(got.Evidence, reviewgroups.Evidence{Member: ref(issue.Key), Title: issue.Title, Text: issueText(issue)})
+			got.Evidence = append(got.Evidence, reviewgroups.Evidence{Member: ref(issue.Key), Title: issue.Title,
+				Text: reviewgroups.Clip(issueText(issue), reviewgroups.MaxEvidenceText)})
 		case !ok && members[strings.ToUpper(key)]:
 			got.Evidence = append(got.Evidence, reviewgroups.Evidence{Member: ref(key), Missing: slices.Clone(issueParts)})
 		}

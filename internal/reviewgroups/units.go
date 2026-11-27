@@ -28,15 +28,18 @@ const (
 type MemberType string
 
 // The member types. A pull request member's ID is its number in the unit's
-// repository, a session's its root session ID, a commit's its SHA, a Linear
-// issue's its key and a feature's its ID in the feature log.
+// repository, a session's its root session ID, a commit's its SHA and a Linear
+// issue's its key.
 const (
 	MemberPullRequest MemberType = "pull_request"
 	MemberSession     MemberType = "session"
 	MemberCommit      MemberType = "commit"
 	MemberLinearIssue MemberType = "linear_issue"
-	MemberFeature     MemberType = "feature"
 )
+
+// RefFeature names a feature of the feature log, by its ID, in evidence about
+// the feature a member is in. A feature is not a member.
+const RefFeature MemberType = "feature"
 
 // Ref names one unit member.
 type Ref struct {
@@ -128,6 +131,16 @@ type Evidence struct {
 // within what its composer can budget.
 const MaxEvidenceText = 32 << 10
 
+// Quote marks untrusted text as a quoted block: every line starts with "> ",
+// so no line of it can pass for a heading or an item the source wrote.
+func Quote(text string) string {
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return ""
+	}
+	return "> " + strings.ReplaceAll(text, "\n", "\n> ") + "\n"
+}
+
 // Clip cuts text to at most limit bytes, at a character boundary, ending a
 // cut text with a line that says so.
 func Clip(text string, limit int) string {
@@ -162,7 +175,7 @@ func checkUnitMembers(members []Member, addedBy string) ([]Member, error) {
 			if n, err := strconv.Atoi(m.ID); err != nil || n <= 0 || strconv.Itoa(n) != m.ID {
 				return nil, invalid("A pull request member is a positive number, not %q.", m.ID)
 			}
-		case MemberSession, MemberCommit, MemberLinearIssue, MemberFeature:
+		case MemberSession, MemberCommit, MemberLinearIssue:
 			if strings.TrimSpace(m.ID) == "" {
 				return nil, invalid("A %s member needs an ID.", m.Type)
 			}

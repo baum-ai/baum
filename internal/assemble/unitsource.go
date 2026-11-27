@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,14 +23,15 @@ const (
 	PartSavedReview = "saved_review"
 )
 
-// Bounds on the parts of a pull request's evidence, so the diff, which comes
-// last, keeps most of MaxEvidenceText.
+// Bounds on the parts of a pull request's evidence before its diff, so
+// together they stay well under MaxEvidenceText and the diff's file list
+// always fits.
 const (
-	maxEvidenceDescription = 8 << 10
+	maxEvidenceDescription = 6 << 10
+	maxEvidenceComments    = 8 << 10
 	maxEvidenceComment     = 1 << 10
-	maxEvidenceComments    = 20
 	maxEvidenceChecks      = 40
-	maxEvidenceReview      = 8 << 10
+	maxEvidenceReview      = 6 << 10
 )
 
 // SavedReviews reads a pull request's latest saved review; *store.Store is
@@ -39,13 +41,12 @@ type SavedReviews interface {
 }
 
 // PullRequestSource is the review unit source for pull requests, in the
-// clone the Assembler reads, of Repository. For each pull request member it
-// assembles the pull request as review facts are (no checkout, no images, no
-// sessions: the session source reads those) and reads its saved review.
-// It adds no members.
+// clone the Assembler reads. For each pull request member of a unit it
+// assembles the pull request of the unit's repository as review facts are
+// (no checkout, no images, no sessions: the session source reads those) and
+// reads its saved review. It adds no members.
 type PullRequestSource struct {
-	Assembler  *Assembler
-	Repository github.Repository
+	Assembler *Assembler
 	// Reviews reads saved reviews; nil reads none, so each is missing.
 	Reviews SavedReviews
 	// Limits bound the assembly; zero is DefaultLimits.
@@ -66,6 +67,7 @@ func (s PullRequestSource) Gather(ctx context.Context, unit reviewgroups.Unit) (
 	}
 	assembler := *s.Assembler
 	assembler.Sessions, assembler.Images = nil, nil
+	repository, repositoryErr := github.ParseRepository(unit.Repository)
 	got := reviewgroups.Gathered{}
 	for _, m := range unit.Members {
 		number, err := strconv.Atoi(m.ID)
@@ -73,14 +75,16 @@ func (s PullRequestSource) Gather(ctx context.Context, unit reviewgroups.Unit) (
 			continue
 		}
 		var assembled *bundle.Bundle
-		result, err := assembler.Assemble(ctx, Request{Repository: s.Repository, Number: number, Limits: limits, Facts: true})
-		switch {
-		case ctx.Err() != nil:
-			return reviewgroups.Gathered{}, ctx.Err()
-		case err != nil:
-			assembler.warn("pull request #%d left out of the unit's evidence: %v", number, err)
-		default:
-			assembled = &result.Bundle
+		if repositoryErr == nil {
+			result, err := assembler.Assemble(ctx, Request{Repository: repository, Number: number, Limits: limits, Facts: true})
+			switch {
+			case ctx.Err() != nil:
+				return reviewgroups.Gathered{}, ctx.Err()
+			case err != nil:
+				assembler.warn("pull request #%d left out of the unit's evidence: %v", number, err)
+			default:
+				assembled = &result.Bundle
+			}
 		}
 		var review *store.Version
 		if s.Reviews != nil {
@@ -102,8 +106,10 @@ func (s PullRequestSource) Gather(ctx context.Context, unit reviewgroups.Unit) (
 // PullRequestEvidence is the evidence of pull request number from its
 // assembled, redacted bundle (nil when it could not be assembled) and its
 // latest saved review (nil when it has none): its header, description,
-// checks, comments, saved review in brief and diff, in that order, so a cut
-// to MaxEvidenceText takes the diff's patches first.
+// checks, comments, saved review in brief and diff, in that order. The
+// description and comments are quoted (reviewgroups.Quote). The diff's file
+// list is kept whole when it fits, and only as many patches as fit follow
+// it; a file list that does not fit lists the diff as missing.
 func PullRequestEvidence(number int, b *bundle.Bundle, review *store.Version) reviewgroups.Evidence {
 	out := reviewgroups.Evidence{Member: reviewgroups.PullRequestRef(number), Title: "#" + strconv.Itoa(number)}
 	var text strings.Builder
@@ -117,7 +123,7 @@ func PullRequestEvidence(number int, b *bundle.Bundle, review *store.Version) re
 			state += ", draft"
 		}
 		fmt.Fprintf(&text, "State: %s\nBranch `%s` into `%s`, head %s\nAuthor: %s\n", state, pr.HeadRef, pr.BaseRef, shortSHA(pr.HeadSHA), pr.AuthorLogin)
-		fmt.Fprintf(&text, "\n## Description\n\n%s\n", reviewgroups.Clip(strings.TrimSpace(pr.Body), maxEvidenceDescription))
+		fmt.Fprintf(&text, "\n## Description\n\n%s", reviewgroups.Quote(reviewgroups.Clip(strings.TrimSpace(pr.Body), maxEvidenceDescription)))
 		if b.Sources[github.SourceChecks] {
 			text.WriteString("\n## Checks\n\n")
 			for i, check := range b.Checks {
@@ -139,19 +145,7 @@ func PullRequestEvidence(number int, b *bundle.Bundle, review *store.Version) re
 			out.Missing = append(out.Missing, PartChecks)
 		}
 		if b.Sources[github.SourceComments] && b.Sources[github.SourceReviews] {
-			text.WriteString("\n## Comments\n\n")
-			// The latest comments, oldest of them first.
-			items := b.Conversation[max(len(b.Conversation)-maxEvidenceComments, 0):]
-			for _, item := range items {
-				kind := item.Kind
-				if item.State != "" {
-					kind += " " + item.State
-				}
-				if item.Path != "" {
-					kind += " on " + item.Path
-				}
-				fmt.Fprintf(&text, "- %s (%s): %s\n", item.AuthorLogin, kind, reviewgroups.Clip(strings.TrimSpace(item.Body), maxEvidenceComment))
-			}
+			text.WriteString("\n## Comments\n\n" + comments(b.Conversation))
 		} else {
 			out.Missing = append(out.Missing, PartComments)
 		}
@@ -170,28 +164,83 @@ func PullRequestEvidence(number int, b *bundle.Bundle, review *store.Version) re
 			fmt.Fprintf(&text, "\n## Saved review\n\n%s", reviewgroups.Clip(string(brief), maxEvidenceReview))
 		}
 	}
-	if b != nil {
-		additions, deletions := 0, 0
-		for _, hunk := range b.Diff {
-			additions, deletions = additions+hunk.Additions, deletions+hunk.Deletions
-		}
-		fmt.Fprintf(&text, "\n## Diff (+%d -%d)\n\n", additions, deletions)
-		file := ""
-		for _, hunk := range b.Diff {
-			if hunk.Path != file {
-				file = hunk.Path
-				fmt.Fprintf(&text, "- %s (%s, %s)\n", hunk.Path, hunk.Change, hunk.Role)
-			}
-		}
-		for _, hunk := range b.Diff {
-			if text.Len() > reviewgroups.MaxEvidenceText {
-				break
-			}
-			if hunk.Patch != "" {
-				fmt.Fprintf(&text, "\n%s\n%s\n", hunk.Path, hunk.Patch)
-			}
-		}
+	if b != nil && !diff(&text, b.Diff) {
+		out.Missing = append(out.Missing, PartDiff)
 	}
 	out.Text = reviewgroups.Clip(text.String(), reviewgroups.MaxEvidenceText)
 	return out
+}
+
+// comments lists the conversation within maxEvidenceComments, each body
+// quoted: people's comments before bots', the latest of each kept when not
+// all fit, each kind in time order.
+func comments(items []bundle.ConversationItem) string {
+	people := slices.DeleteFunc(slices.Clone(items), func(item bundle.ConversationItem) bool { return item.Bot })
+	bots := slices.DeleteFunc(slices.Clone(items), func(item bundle.ConversationItem) bool { return !item.Bot })
+	var kept []string
+	size, left := 0, 0
+	for _, group := range [][]bundle.ConversationItem{people, bots} {
+		var entries []string
+		for i := len(group) - 1; i >= 0; i-- {
+			item := group[i]
+			kind := item.Kind
+			if item.State != "" {
+				kind += " " + item.State
+			}
+			if item.Path != "" {
+				kind += " on " + item.Path
+			}
+			if item.Bot {
+				kind += ", bot"
+			}
+			entry := fmt.Sprintf("- %s (%s):\n%s", item.AuthorLogin, kind, reviewgroups.Quote(reviewgroups.Clip(strings.TrimSpace(item.Body), maxEvidenceComment)))
+			if size+len(entry) > maxEvidenceComments {
+				left += i + 1
+				break
+			}
+			size += len(entry)
+			entries = append(entries, entry)
+		}
+		slices.Reverse(entries)
+		kept = append(kept, entries...)
+	}
+	if left > 0 {
+		kept = append(kept, fmt.Sprintf("- %d earlier comments left out for size\n", left))
+	}
+	return strings.Join(kept, "")
+}
+
+// diff writes the diff's totals, its file list and as many patches as fit
+// MaxEvidenceText. It reports false when the file list itself does not fit.
+func diff(text *strings.Builder, hunks []bundle.Hunk) bool {
+	additions, deletions := 0, 0
+	var files []string
+	for i, hunk := range hunks {
+		additions, deletions = additions+hunk.Additions, deletions+hunk.Deletions
+		if i == 0 || hunk.Path != hunks[i-1].Path {
+			files = append(files, fmt.Sprintf("- %s (%s, %s)\n", hunk.Path, hunk.Change, hunk.Role))
+		}
+	}
+	fmt.Fprintf(text, "\n## Diff (+%d -%d, %d files)\n\n", additions, deletions, len(files))
+	// A line naming what was left out needs room of its own.
+	const room = 64
+	for i, file := range files {
+		if text.Len()+len(file) > reviewgroups.MaxEvidenceText-room {
+			fmt.Fprintf(text, "- and %d more files\n", len(files)-i)
+			return false
+		}
+		text.WriteString(file)
+	}
+	for i, hunk := range hunks {
+		if hunk.Patch == "" {
+			continue
+		}
+		patch := fmt.Sprintf("\n%s\n%s\n", hunk.Path, hunk.Patch)
+		if text.Len()+len(patch) > reviewgroups.MaxEvidenceText-room {
+			fmt.Fprintf(text, "\nPatches of %d of %d hunks left out for size.\n", len(hunks)-i, len(hunks))
+			break
+		}
+		text.WriteString(patch)
+	}
+	return true
 }

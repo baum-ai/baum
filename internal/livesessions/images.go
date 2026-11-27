@@ -208,21 +208,6 @@ func findImages(src Location, graph *session.Graph) (map[string]promptImages, er
 	return found, err
 }
 
-// PromptImages counts the images pasted with the prompts of the session s
-// locates, whose mapped graph is graph; false when baum cannot read the
-// agent's images (a Cursor conversation). No image is decoded.
-func (s Location) PromptImages(graph *session.Graph) (int, bool, error) {
-	if _, ok := imageReaders[s.Vendor]; !ok || s.main == "" {
-		return 0, false, nil
-	}
-	images, err := findImages(s, graph)
-	count := 0
-	for _, found := range images {
-		count += len(found.types)
-	}
-	return count, true, err
-}
-
 // imageRefs is the prompt each ref belongs to, by the prompt's turn. A
 // Claude Code prompt's ref is the uuid the graph has for it. A Codex prompt
 // is the rollout line the graph names, by its number in the file, whose

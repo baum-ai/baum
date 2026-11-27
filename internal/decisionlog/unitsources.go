@@ -24,14 +24,13 @@ import (
 const (
 	PartPrompts      = "prompts"
 	PartDecisions    = "decisions"
-	PartImages       = "images"
 	PartDescription  = "description"
 	PartKeyDecisions = "key_decisions"
 	PartPullRequests = "pull_requests"
 )
 
 // sessionParts are the parts of a session's evidence, in order.
-var sessionParts = []string{PartPrompts, PartDecisions, PartImages}
+var sessionParts = []string{PartPrompts, PartDecisions}
 
 // Bounds on a session's and a feature's evidence, within
 // reviewgroups.MaxEvidenceText.
@@ -46,8 +45,9 @@ const (
 
 // SessionSource is the review unit source for sessions. For each session
 // member it reads, as session scope signals do, the person's prompts to the
-// root session (masked for secrets), the session's current decisions and how
-// many images were pasted with its prompts. It adds no members.
+// root session (masked for secrets) and the session's current decisions. It
+// adds no members. Images stay with the pull request review, which reads them
+// from linked sessions (assemble.SessionImages).
 type SessionSource struct {
 	Store *Store
 	// Home holds the agents' session stores; empty is the user's home.
@@ -66,10 +66,10 @@ type SessionSource struct {
 func (*SessionSource) Name() string { return "session" }
 
 // Gather reads every session member of the unit. A session decision capture
-// never recorded has its prompts, decisions and images listed as missing;
-// one whose transcript cannot be read, its prompts and images; one without
-// captured decisions, its decisions. Only a store error or cancellation
-// fails.
+// never recorded has its prompts and decisions listed as missing; one whose
+// transcript cannot be read, its prompts; one without captured decisions, or
+// whose later capture was skipped, its decisions. Only a store error or
+// cancellation fails.
 func (x *SessionSource) Gather(ctx context.Context, unit reviewgroups.Unit) (reviewgroups.Gathered, error) {
 	x.once.Do(func() { x.redactor, x.initErr = bundle.NewRedactor() })
 	if x.initErr != nil {
@@ -125,21 +125,11 @@ func (x *SessionSource) session(ctx context.Context, repository, id string) (rev
 	if len(signals.Branches) > 0 {
 		fmt.Fprintf(&text, "Branches: %s\n", strings.Join(signals.Branches, ", "))
 	}
-	images, readable := 0, false
-	if graph != nil {
-		var err error
-		if images, readable, err = loc.PromptImages(graph); err != nil {
-			readable = false
-		}
-	}
-	if readable {
-		fmt.Fprintf(&text, "Images pasted with the prompts: %d\n", images)
-	}
 	_, noPrompts := signals.Missing[SignalPrompts]
 	// Decisions of an earlier extraction, a later capture skipped, may miss
 	// the session's latest turns: they are shown and still named missing.
 	_, staleDecisions := signals.Missing[SignalDecisions]
-	missing := map[string]bool{PartPrompts: noPrompts, PartDecisions: staleDecisions || signals.Decisions == nil, PartImages: !readable}
+	missing := map[string]bool{PartPrompts: noPrompts, PartDecisions: staleDecisions || signals.Decisions == nil}
 	for _, part := range sessionParts {
 		if missing[part] {
 			out.Missing = append(out.Missing, part)
@@ -154,7 +144,7 @@ func (x *SessionSource) session(ctx context.Context, repository, id string) (rev
 				fmt.Fprintf(&list, "- %s\n", d.Summary)
 			}
 		}
-		fmt.Fprintf(&text, "\n## Decisions\n\n%s", reviewgroups.Clip(list.String(), maxEvidenceDecisions))
+		fmt.Fprintf(&text, "\n## Decisions\n\n%s", reviewgroups.Quote(reviewgroups.Clip(list.String(), maxEvidenceDecisions)))
 	}
 	if !noPrompts {
 		text.WriteString("\n## Prompts\n")
@@ -166,7 +156,7 @@ func (x *SessionSource) session(ctx context.Context, repository, id string) (rev
 			if err != nil {
 				return out, err
 			}
-			fmt.Fprintf(&text, "\n%d. %s\n", i+1, reviewgroups.Clip(strings.TrimSpace(masked), maxEvidencePrompt))
+			fmt.Fprintf(&text, "\nPrompt %d:\n%s", i+1, reviewgroups.Quote(reviewgroups.Clip(strings.TrimSpace(masked), maxEvidencePrompt)))
 		}
 	}
 	out.Text = reviewgroups.Clip(text.String(), reviewgroups.MaxEvidenceText)
@@ -174,80 +164,43 @@ func (x *SessionSource) session(ctx context.Context, repository, id string) (rev
 }
 
 // FeatureSource is the review unit source for features: the features of the
-// feature log that hold the unit's pull requests or sessions, and its feature
-// members, as the Timeline shows them. Each gets its description, key
-// decisions and its other pull requests with their summaries. It adds no
-// members. A repository the Timeline does not serve has none.
+// feature log that hold the unit's pull requests or sessions, as the Timeline
+// shows them. Each gets its description, key decisions and its other pull
+// requests with their summaries. It adds no members. A repository the
+// Timeline does not serve has none.
 type FeatureSource struct{ Timeline *Timeline }
 
 // Name is the source's name.
 func (FeatureSource) Name() string { return "feature" }
 
-// Gather reads the unit's features, up to eight. A feature member that is
-// unknown, archived or of another repository has its description, key
-// decisions and pull requests listed as missing; a feature whose text the
-// feature log has not written, its description. Only a store or registry
-// error or cancellation fails.
+// Gather reads the unit's features, up to eight; the last one read notes how
+// many more there are. A feature whose text the feature log has not written
+// lists its description as missing. Only a store or registry error or
+// cancellation fails.
 func (x FeatureSource) Gather(ctx context.Context, unit reviewgroups.Unit) (reviewgroups.Gathered, error) {
 	got := reviewgroups.Gathered{}
 	t := x.Timeline
-	missing := func(id string) {
-		got.Evidence = append(got.Evidence, reviewgroups.Evidence{Member: reviewgroups.Ref{Type: reviewgroups.MemberFeature, ID: id},
-			Missing: []string{PartDescription, PartKeyDecisions, PartPullRequests}})
-	}
 	repository, err := t.allowed(ctx, unit.Repository)
 	if errors.Is(err, errTimelineRepository) {
-		for _, m := range unit.Members {
-			if m.Type == reviewgroups.MemberFeature {
-				missing(m.ID)
-			}
-		}
 		return got, nil
 	}
 	if err != nil {
 		return got, err
 	}
-	// in names, by feature, the unit's members it holds.
-	in := map[string][]string{}
-	var ids []string
-	add := func(id, member string) {
-		if _, seen := in[id]; !seen {
-			ids = append(ids, id)
-		}
-		if member != "" {
-			in[id] = append(in[id], member)
-		} else if in[id] == nil {
-			in[id] = []string{}
-		}
-	}
-	pulls := map[int]bool{}
-	for _, m := range unit.Members {
-		switch m.Type {
-		case reviewgroups.MemberFeature:
-			resolved, err := t.Store.ResolveFeature(ctx, m.ID)
-			switch {
-			case errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrMergeChain) || err == nil && (resolved.Archived || !strings.EqualFold(resolved.Repository, repository)):
-				missing(m.ID)
-			case err != nil:
-				return got, err
-			default:
-				add(resolved.ID, "")
-			}
-		case reviewgroups.MemberPullRequest:
-			if number, err := strconv.Atoi(m.ID); err == nil {
-				pulls[number] = true
-			}
-		}
-	}
 	version, err := liveVersion(ctx, t.Store.db, repository, false, t.Store.now())
 	if err != nil || version == 0 {
 		return got, err
 	}
+	// in names, by feature, the unit's members it holds.
+	in := map[string][]string{}
+	var ids []string
+	pulls := map[int]bool{}
 	for _, m := range unit.Members {
 		var rows *sql.Rows
 		var err error
 		switch number, _ := strconv.Atoi(m.ID); m.Type {
 		case reviewgroups.MemberPullRequest:
+			pulls[number] = true
 			rows, err = t.Store.db.QueryContext(ctx, `SELECT feature_id, '#'||number FROM feature_pull WHERE version_id=? AND repository=? AND number=?`,
 				version, repository, number)
 		case reviewgroups.MemberSession:
@@ -263,7 +216,10 @@ func (x FeatureSource) Gather(ctx context.Context, unit reviewgroups.Unit) (revi
 			return got, err
 		}
 		for _, pair := range found {
-			add(pair[0], pair[1])
+			if _, seen := in[pair[0]]; !seen {
+				ids = append(ids, pair[0])
+			}
+			in[pair[0]] = append(in[pair[0]], pair[1])
 		}
 	}
 	reader := t.reader()
@@ -274,7 +230,6 @@ func (x FeatureSource) Gather(ctx context.Context, unit reviewgroups.Unit) (revi
 		}
 		f := snap.features[id]
 		if f == nil {
-			missing(id)
 			continue
 		}
 		evidence, err := t.featureEvidence(ctx, snap, f, in[id], pulls)
@@ -283,6 +238,10 @@ func (x FeatureSource) Gather(ctx context.Context, unit reviewgroups.Unit) (revi
 		}
 		got.Evidence = append(got.Evidence, evidence)
 	}
+	if more := len(ids) - maxUnitFeatures; more > 0 && len(got.Evidence) > 0 {
+		last := &got.Evidence[len(got.Evidence)-1]
+		last.Text = reviewgroups.Clip(last.Text+fmt.Sprintf("\nThe unit's members are in %d more features, not read here.\n", more), reviewgroups.MaxEvidenceText)
+	}
 	return got, nil
 }
 
@@ -290,7 +249,7 @@ func (x FeatureSource) Gather(ctx context.Context, unit reviewgroups.Unit) (revi
 // status and description, its key decisions, and its pull requests that are
 // not the unit's, with their summaries.
 func (t *Timeline) featureEvidence(ctx context.Context, snap *timelineSnapshot, f *snapshotFeature, members []string, unitPulls map[int]bool) (reviewgroups.Evidence, error) {
-	out := reviewgroups.Evidence{Member: reviewgroups.Ref{Type: reviewgroups.MemberFeature, ID: f.row.ID}, Title: "Feature " + f.row.ID}
+	out := reviewgroups.Evidence{Member: reviewgroups.Ref{Type: reviewgroups.RefFeature, ID: f.row.ID}, Title: "Feature " + f.row.ID}
 	var text strings.Builder
 	if len(members) > 0 {
 		fmt.Fprintf(&text, "Holds this unit's %s\n", strings.Join(members, ", "))
@@ -298,14 +257,15 @@ func (t *Timeline) featureEvidence(ctx context.Context, snap *timelineSnapshot, 
 	fmt.Fprintf(&text, "Status: %s\n", f.row.Status)
 	if f.row.Title != nil && *f.row.Title != "" {
 		out.Title = *f.row.Title
-		fmt.Fprintf(&text, "\n## Description\n\n%s\n", strings.TrimSpace(*f.row.Description))
+		fmt.Fprintf(&text, "\n## Description\n\n%s", reviewgroups.Quote(strings.TrimSpace(*f.row.Description)))
 	} else {
 		out.Missing = append(out.Missing, PartDescription)
 	}
-	text.WriteString("\n## Key decisions\n\n")
+	var keys strings.Builder
 	for _, d := range f.row.KeyDecisions {
-		fmt.Fprintf(&text, "- %s: %s\n", d.Category, d.Summary)
+		fmt.Fprintf(&keys, "- %s: %s\n", d.Category, d.Summary)
 	}
+	text.WriteString("\n## Key decisions\n\n" + reviewgroups.Quote(keys.String()))
 	var pulls []snapshotPull
 	for _, p := range f.pulls {
 		if !unitPulls[p.number] {
@@ -330,11 +290,11 @@ func (t *Timeline) featureEvidence(ctx context.Context, snap *timelineSnapshot, 
 		if p.Merged {
 			state = "merged"
 		}
-		fmt.Fprintf(&text, "- #%d %s (%s)", p.Number, p.Title, state)
+		item := p.Title
 		if p.Summary != nil {
-			fmt.Fprintf(&text, ": %s", reviewgroups.Clip(strings.TrimSpace(*p.Summary), maxEvidenceSummary))
+			item += "\n" + reviewgroups.Clip(strings.TrimSpace(*p.Summary), maxEvidenceSummary)
 		}
-		text.WriteString("\n")
+		fmt.Fprintf(&text, "- #%d (%s):\n%s", p.Number, state, reviewgroups.Quote(item))
 	}
 	out.Text = reviewgroups.Clip(text.String(), reviewgroups.MaxEvidenceText)
 	return out, nil

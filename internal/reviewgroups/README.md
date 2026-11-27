@@ -135,8 +135,7 @@ feature, a Linear issue), with pull requests as members.
   `investigation`, or none while it is not known), a title, an intent, the
   scoper that made it and the scoper's reasons.
 - Its members are pull requests (by number), root sessions (by ID), commits
-  (by SHA), Linear issues (by key) and features of the feature log (by ID),
-  at least one, each once. Each member
+  (by SHA) and Linear issues (by key), at least one, each once. Each member
   records why it belongs as a linkage match does: the method that found it,
   a confidence from 0 to 1 and a reason a reviewer can read, and which
   scoper or source added it.
@@ -163,20 +162,24 @@ feature, a Linear issue), with pull requests as members.
   source](../integrations/linear/README.md#review-unit-source) reads a unit's
   Linear issues.
 - A source's evidence is about one member, or about work a member belongs
-  to (a pull request's feature): a title, a text of at most 32 KiB
-  (`MaxEvidenceText`; `Clip` cuts a text and says so) and the parts it could
-  not read. Each source bounds its parts, so a cut takes the least useful
-  first.
+  to (a feature, ref type `feature`, which is never a member): a title, a
+  text of at most 32 KiB (`MaxEvidenceText`; `Clip` cuts a text and says so)
+  and the parts it could not read. Each source bounds its parts so they fit.
+  Text people or models wrote (descriptions, comments, prompts, decisions,
+  titles) is quoted (`Quote` starts every line with `> `), so none of it can
+  pass for a heading or an item the source wrote.
 - The **pull request source** (`assemble.PullRequestSource`) reads each pull
-  request member in the clone, assembled as review facts are (no checkout,
-  images or sessions) and redacted: its state and branches, description,
-  checks, the latest 20 comments and reviews, its saved review in brief (as
-  a group run's `members.json` has it) and its diff, the file list then the
-  patches. A pull request that cannot be assembled lists `diff`,
+  request member of the unit's repository in the clone, assembled as review
+  facts are (no checkout, images or sessions) and redacted: its state and
+  branches, description (6 KiB), checks (40), comments within 8 KiB
+  (people's before bots', marked `bot`; the latest kept, the rest counted),
+  its saved review in brief (6 KiB, as a group run's `members.json` has it)
+  and its diff: totals, the whole file list, then as many patches as fit,
+  the rest counted. A pull request that cannot be assembled lists `diff`,
   `description`, `checks` and `comments` as missing; a part GitHub refused,
-  that part; one without a saved review, `saved_review`.
-  `assemble.PullRequestEvidence` builds the same evidence from a bundle the
-  caller already assembled.
+  that part; one without a saved review, `saved_review`; one whose file list
+  does not fit, `diff`. `assemble.PullRequestEvidence` builds the same
+  evidence from a bundle the caller already assembled.
 - The [session and feature
   sources](../decisionlog/README.md#review-unit-sources) read a unit's
   sessions and the features its members are in.

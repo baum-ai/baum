@@ -975,29 +975,26 @@ it.
 ## Review unit sources
 
 Two [review unit](../reviewgroups/README.md#review-units) sources read the
-store. Neither adds members, and each evidence text is untrusted data of at
-most 32 KiB.
+store. Neither adds members. Each evidence text is at most 32 KiB, and what
+people or models wrote in it is quoted.
 
 - **`SessionSource`** reads each session member, by the agent and transcript
-  path decision capture recorded for it: its branches, how many images were
-  pasted with its prompts (`livesessions.Location.PromptImages`, counted
-  without decoding them; Cursor's are unknown), its current decisions, and
-  its prompts as session scope signals read them, masked for secrets, each
-  cut to 2 KiB. A session capture never recorded lists `prompts`,
-  `decisions` and `images` as missing; one whose transcript cannot be read
-  or is over 64 MiB, `prompts` and `images`; one without extracted
+  path decision capture recorded for it: its branches, its current
+  decisions, and its prompts as session scope signals read them, masked for
+  secrets, each cut to 2 KiB. Images are left to the pull request review,
+  which reads them from its linked sessions. A session capture never
+  recorded lists `prompts` and `decisions` as missing; one whose transcript
+  cannot be read or is over 64 MiB, `prompts`; one without extracted
   decisions, `decisions`; one whose later capture was skipped shows the
   earlier decisions and still lists `decisions`.
 - **`FeatureSource`** reads, through the Timeline, the features of the
-  current version that hold the unit's pull requests or sessions, and its
-  feature members (a merged one followed to the feature it was merged
-  into), up to eight: which of the unit's members each holds, its status,
-  description and key decisions, and its other pull requests, the latest
-  20, with their saved review's or generated summary. A feature member that
-  is unknown, archived, of another repository, or of a repository the
-  Timeline does not serve lists `description`, `key_decisions` and
-  `pull_requests` as missing; a feature whose text is not written yet,
-  `description`. A repository the Timeline does not serve has no features.
+  current version that hold the unit's pull requests or sessions, up to
+  eight, the last one read noting how many more there are: which of the
+  unit's members each holds, its status, description and key decisions, and
+  its other pull requests, the latest 20, with their saved review's or
+  generated summary. A feature whose text is not written yet lists
+  `description` as missing. A repository the Timeline does not serve has no
+  features.
 
 ## Timeline API
 

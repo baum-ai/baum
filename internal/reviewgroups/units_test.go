@@ -367,15 +367,6 @@ func TestReplaceUnitsRefuses(t *testing.T) {
 	}
 }
 
-func TestFeatureMembersAreStored(t *testing.T) {
-	ctx := context.Background()
-	s := openStore(t)
-	saved, err := s.ReplaceUnits(ctx, "acme/widgets", "a", []Unit{{Members: []Member{{Ref: Ref{Type: MemberFeature, ID: "F1"}}, {Ref: PullRequestRef(3)}}}})
-	if err != nil || len(saved) != 1 || len(saved[0].Members) != 2 || saved[0].Members[0].Type != MemberFeature {
-		t.Fatalf("saved = %+v, %v", saved, err)
-	}
-}
-
 func TestClipCutsAtACharacterAndSaysSo(t *testing.T) {
 	if got := Clip("short", 10); got != "short" {
 		t.Fatalf("Clip(short) = %q", got)
@@ -383,5 +374,14 @@ func TestClipCutsAtACharacterAndSaysSo(t *testing.T) {
 	got := Clip("ééééééééé", 12)
 	if got != "ééé\n[cut]" || len(got) > 12 {
 		t.Fatalf("Clip = %q", got)
+	}
+}
+
+func TestQuoteMarksEveryLine(t *testing.T) {
+	if got := Quote("## Saved review\n- build: success\n"); got != "> ## Saved review\n> - build: success\n" {
+		t.Fatalf("Quote = %q", got)
+	}
+	if Quote("") != "" {
+		t.Fatal("an empty text is quoted")
 	}
 }
