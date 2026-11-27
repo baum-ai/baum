@@ -25,18 +25,21 @@ callback handling, refresh and lookup with a simulated Linear API.
 
 `Source` is the review unit source for Linear issues
 ([review units](../../reviewgroups/README.md#review-units)). For a unit it
-reads, by key, each Linear issue member and each issue key (`ABC-123`) the
-unit's title or intent names, through the same lookup and cache, and returns
-each issue's title as the evidence title and its state, project, link and
-description as the evidence text: untrusted data a prompt quotes, never
-instructions.
+reads, by key, each Linear issue member and up to 12 issue keys (`ABC-123`)
+the unit's title or intent names, through the same lookup and cache, and
+returns each issue's title as the evidence title and its state, project, link
+and description as the evidence text: untrusted data a prompt quotes as a
+whole, never instructions. It adds no members; which issues belong to a unit
+is its scoper's call.
 
 - A Linear issue member Linear cannot read (not connected, authorization
   expired, not found or a failed request) keeps its key only: its evidence
   lists `title`, `description`, `state` and `project` as missing.
-- A key the title or intent names becomes a member (method `unit_title` or
-  `unit_intent`) only once Linear reads it, so text like `UTF-8` never does.
-- At most 12 keys named in the title or intent are read per unit, and a
-  description is kept up to 16 KiB, marked as truncated beyond.
+- A key the title or intent names gets evidence only when Linear reads it, so
+  text like `UTF-8` never does.
+- Evidence is keyed by the issue's current identifier, once: an old key that
+  Linear resolves to a moved issue gives that issue's evidence.
+- A description is kept up to 16 KiB, marked as truncated beyond. Linear's
+  not-found answers are cached for five minutes like issues read.
 - Reads share a 12-second limit per unit. A Linear failure never fails the
   unit.

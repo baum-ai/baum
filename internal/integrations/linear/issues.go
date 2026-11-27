@@ -17,8 +17,10 @@ import (
 
 var links = regexp.MustCompile(`(?i)https://linear\.app/([a-z0-9_-]+)/issue/([a-z][a-z0-9_]*-[0-9]+)\b`)
 
+// cachedIssue is a read issue, or an issue Linear did not find (found false).
 type cachedIssue struct {
 	issue Issue
+	found bool
 	at    time.Time
 }
 
@@ -43,9 +45,15 @@ func (p *Provider) query(ctx context.Context, token, query string, vars any, dat
 	}
 	var out struct {
 		Data   json.RawMessage
-		Errors []json.RawMessage
+		Errors []struct{ Message string }
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil || len(out.Errors) > 0 || json.Unmarshal(out.Data, data) != nil {
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil {
+		return errRequest
+	}
+	if len(out.Errors) == 1 && strings.HasPrefix(out.Errors[0].Message, "Entity not found") {
+		return errNotFound
+	}
+	if len(out.Errors) > 0 || json.Unmarshal(out.Data, data) != nil {
 		return errRequest
 	}
 	return nil
@@ -125,11 +133,14 @@ func (p *Provider) ReadIssues(ctx context.Context, keys []string) map[string]Iss
 	return out
 }
 
-// read returns one issue by upper-case key, from the cache when it was read
-// in the last five minutes. An expired authorization marks the connection for
+// read returns one issue by upper-case key, from the cache when it was read,
+// or found missing, in the last five minutes. An expired authorization marks the connection for
 // reconnecting and clears the cache. The caller holds p.mu.
 func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 	if item, ok := p.cache[key]; ok && time.Since(item.at) < 5*time.Minute {
+		if !item.found {
+			return Issue{}, errNotFound
+		}
 		return item.issue, nil
 	}
 	token, err := p.token(ctx)
@@ -147,6 +158,9 @@ func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 		p.reconnect = true
 		p.cache = nil
 	}
+	if err == errNotFound {
+		p.remember(key, cachedIssue{})
+	}
 	if err != nil {
 		return Issue{}, err
 	}
@@ -159,11 +173,17 @@ func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 	if i.Project != nil {
 		issue.Project = i.Project.Name
 	}
+	p.remember(key, cachedIssue{issue: issue, found: true})
+	return issue, nil
+}
+
+// remember caches what a read of key found for five minutes.
+func (p *Provider) remember(key string, item cachedIssue) {
 	if p.cache == nil || len(p.cache) >= 512 {
 		p.cache = map[string]cachedIssue{}
 	}
-	p.cache[key] = cachedIssue{issue, time.Now()}
-	return issue, nil
+	item.at = time.Now()
+	p.cache[key] = item
 }
 
 // maxDescription bounds the description kept of an issue.
