@@ -59,10 +59,28 @@ export function canMerge(entry: Entry) {
   );
 }
 
-/** Whether GitHub reports the pull request as ready to merge with nothing in
- *  its way: what puts it in Up next's "Ready to merge". */
+/** Needs the author before it could merge: changes requested, a conflict,
+ *  failing checks or review threads left open. */
+export function needsFix(entry: Entry) {
+  return (
+    entry.review === "changes_requested" ||
+    entry.merge === "conflict" ||
+    entry.checks === "failing" ||
+    (entry.unresolved ?? 0) > 0
+  );
+}
+
+/** Whether the pull request is "Ready to merge" on Up next and Pull requests:
+ *  GitHub reports it ready with nothing in its way, nothing waits on the
+ *  author and no checks are still running (GitHub can call a head just pushed
+ *  clean before its checks are queued). A stacked pull request is also not
+ *  ready while an open one lies under it; that needs the stack
+ *  (`stackBases`), so the lists apply it themselves. The Merge action itself
+ *  is offered for any `canMerge` pull request: the person's call. */
 export function readyToMerge(entry: Entry) {
-  return canMerge(entry) && entry.merge === "ready";
+  return (
+    canMerge(entry) && entry.merge === "ready" && !needsFix(entry) && entry.checks !== "running"
+  );
 }
 
 /** Confirms and performs one merge on GitHub. The merge uses the head commit

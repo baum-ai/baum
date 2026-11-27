@@ -1456,8 +1456,10 @@ dot before the title (see above), with agent sessions in progress under it. Inco
 “at least” description and caution styling rather than a reassuring low-risk
 colour. Collapsible groups say who acts next, with each row in one group:
 Review requested; the person's own pull requests as Needs changes (changes
-requested, failing checks or a conflict), Ready to merge (GitHub's merge state
-is ready and the person can act on it) and Your pull requests (the rest); Other pull requests; and Saved
+requested, unresolved threads, failing checks or a conflict), Ready to merge
+(the same definition as Up next's: GitHub's merge state is ready, the person can
+act on it, nothing waits on the author, no checks are running and no open pull
+request of its stack lies under it) and Your pull requests (the rest); Other pull requests; and Saved
 history. Its tabs are **Open**, every open pull request, then the saved tabs,
 then **Closed** (`filter=history`), the saved reviews of pull requests closed,
 merged or no longer listed, always last; a tab with nothing in it is dimmed,
@@ -1493,7 +1495,8 @@ refresh's alert; the app gives up on an answer after 10 minutes and names
 the repository as one baum did not answer for in time, so a
 connection that drops mid-refresh cannot leave the loader running. While anything is selected a dark bar over
 the list counts it and offers **Merge N** for the selected pull requests that
-can merge (one opens its Merge confirmation; more open the Inbox's Merge all
+can merge, each once however many clones hold it and not one stacked on an open
+pull request (one opens its Merge confirmation; more open the Inbox's Merge all
 confirmation), **Generate reviews (N)**, **Review together (N)** for two or
 more, and **Clear**. Generate, for one pull request or a checkbox
 selection, starts at once (`POST api/jobs` with the items): no dialog, no

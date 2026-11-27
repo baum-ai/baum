@@ -55,7 +55,7 @@ import { ListSection, type ListTone } from "./list";
 import { ListPagination, useListPage } from "./list-pagination";
 import { LiveBadge, useNow } from "./live";
 import { LoadingStatus, NineDots } from "./nine-dots";
-import { canMerge, MergeDialog, readyToMerge } from "./merge";
+import { canMerge, MergeDialog, needsFix, readyToMerge } from "./merge";
 import { groupDotState, ReviewDot, reviewDotState } from "./review-dot";
 import {
   GITHUB_KEY_LABEL,
@@ -68,7 +68,13 @@ import {
   useLastRow,
   useShortcuts,
 } from "./shortcuts";
-import { MergeReadyDialog, useSavedReview, type SavedReviews } from "./up-next";
+import {
+  MergeReadyDialog,
+  stackBases,
+  upNextKey,
+  useSavedReview,
+  type SavedReviews,
+} from "./up-next";
 import { SMALL } from "./action-classes";
 import { sortBy, type SortKey } from "./pr-sort";
 
@@ -153,12 +159,11 @@ export function inboxGroups(
       groups: [],
     },
   ];
+  // Ready to merge is Up next's: nothing for the author to fix, no checks
+  // running and no open pull request of its stack lying under it.
+  const stackedOn = stackBases(rows, reviewGroups);
   const own = (row: Entry) =>
-    row.review === "changes_requested" || row.checks === "failing" || row.merge === "conflict"
-      ? 1
-      : readyToMerge(row)
-        ? 2
-        : 3;
+    needsFix(row) ? 1 : readyToMerge(row) && !stackedOn.has(upNextKey(row.pull_request)) ? 2 : 3;
   const bucket = (row: Entry) =>
     row.historical
       ? 5
@@ -421,7 +426,16 @@ export function Inbox({
       return next;
     });
   const selected = rows.filter((row) => selection.has(rowKey(row)));
-  const mergeable = selected.filter(canMerge);
+  // A pull request stacked on an open one would merge into that one's branch,
+  // which Up next avoids; one held by two clones merges once.
+  const stackedOnOpen = stackBases(rows, reviewGroups);
+  const mergeable = [
+    ...new Map(
+      selected
+        .filter((row) => canMerge(row) && !stackedOnOpen.has(upNextKey(row.pull_request)))
+        .map((row) => [upNextKey(row.pull_request), row]),
+    ).values(),
+  ];
   // A row's actions, behind its ⋯ and a right click on it: what its keys do,
   // with the key beside each.
   const menu = useContextMenu();

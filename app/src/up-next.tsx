@@ -91,6 +91,7 @@ import { useDeadlineNow } from "./live";
 import { inPanel, peekHref } from "./sessions";
 import {
   canMerge,
+  needsFix,
   readyToMerge,
   defaultMergeMethod,
   mergeMethodLabel,
@@ -193,17 +194,6 @@ const isOpen = (entry: Entry) =>
   !entry.historical &&
   (!entry.pull_request.state || entry.pull_request.state.toUpperCase() === "OPEN");
 
-/** Needs the author: changes requested, a conflict, failing checks or review
- *  threads left open. */
-function blocked(entry: Entry) {
-  return (
-    entry.review === "changes_requested" ||
-    entry.merge === "conflict" ||
-    entry.checks === "failing" ||
-    (entry.unresolved ?? 0) > 0
-  );
-}
-
 function kindOf(entry: Entry, jobs: Job[]): UpNextKind | null {
   const pr = entry.pull_request;
   if (!isOpen(entry)) return null;
@@ -213,10 +203,8 @@ function kindOf(entry: Entry, jobs: Job[]): UpNextKind | null {
   if (!pr.authored_by_me) return null;
   // An agent already fixing it leaves nothing for the person until it ends.
   if (isActiveJob(fixJob(entry, jobs))) return null;
-  if (blocked(entry)) return "fix";
-  // GitHub can call a head just pushed clean before its checks are queued;
-  // checks running say the merge is not ready yet, whatever the merge state.
-  if (readyToMerge(entry) && entry.checks !== "running") return "merge";
+  if (needsFix(entry)) return "fix";
+  if (readyToMerge(entry)) return "merge";
   if (canUpdateBranch(entry)) return "update";
   return null;
 }
