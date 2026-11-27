@@ -987,7 +987,8 @@ a Codex session's subagent rollouts count too.
 
 - **When.** The scheduler queues a session's scope once it ended, or once it
   has not been running for 30 minutes, once per last activity, behind its
-  capture so the scope reads its decisions. A review that needs a session's
+  capture so the scope reads its decisions. One that failed, or found no
+  backend, is queued again 10 minutes later. A review that needs a session's
   scope calls `Ensure`: the stored scope, even when the session changed
   since (the idle run updates it), else one extracted then. A session whose
   scope cannot be made gives none, and the review goes on without it.

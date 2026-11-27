@@ -201,12 +201,17 @@ func TestScopeRequestKeepsTheEnds(t *testing.T) {
 type fakeScopes struct {
 	mu        sync.Mutex
 	extracted []string
+	// fail fails the extractions of these sessions.
+	fail map[string]bool
 }
 
 func (s *fakeScopes) Extract(_ context.Context, t Target) (Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.extracted = append(s.extracted, t.ID)
+	if s.fail[t.ID] {
+		return Report{Outcome: OutcomeFailed}, errors.New("provider down")
+	}
 	return Report{Outcome: OutcomeExtracted}, nil
 }
 
@@ -249,4 +254,31 @@ func TestSchedulerExtractsTheScopeOfIdleSessions(t *testing.T) {
 	if got := scopes.ids(); len(got) != 2 || got[1] != "quiet" {
 		t.Fatalf("%v", got)
 	}
+}
+
+func TestSchedulerRetriesAFailedScope(t *testing.T) {
+	c := &clock{t0}
+	var clockMu sync.Mutex
+	now := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return c.now
+	}
+	ended := livesessions.Session{Agent: "claude-code", ID: "ended", State: livesessions.StateEnded, LastActivityAt: t0, Repository: "o/r"}
+	scopes := &fakeScopes{fail: map[string]bool{"ended": true}}
+	s := &Scheduler{Tracker: &fakeTracker{sessions: []livesessions.Session{ended}}, Worker: &fakeWorker{}, Scope: scopes, Now: now, Tick: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor(t, "the first try", func() bool { return len(scopes.ids()) == 1 })
+	time.Sleep(20 * time.Millisecond)
+	if n := len(scopes.ids()); n != 1 {
+		t.Fatalf("tried again before the delay: %d", n)
+	}
+	clockMu.Lock()
+	c.now = c.now.Add(FailureDelay)
+	clockMu.Unlock()
+	waitFor(t, "the retry", func() bool { return len(scopes.ids()) == 2 })
 }
