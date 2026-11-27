@@ -930,7 +930,8 @@ Code, Codex and Cursor sessions read alike.
   those holding a commit linked to the session. A pull request counts for
   every session that created it or contributed a linked commit. A failed
   call, one whose result reports a non-zero exit or gh's "already exists",
-  creates none. Title,
+  creates none. A Codex command that yielded while it ran is read through
+  the `write_stdin` and `wait` polls of its process that follow it. Title,
   state and branch come from the feature log's listing.
 - **Commits:** the session's links in `session_commit`, with their method and
   confidence.
@@ -943,8 +944,8 @@ Code, Codex and Cursor sessions read alike.
 
 A signal that could not be read is null and named in `missing` with why:
 `transcript_unavailable` (no graph: prompts and branches), `not_recorded`
-(no branch recorded), `not_linked` (the feature log never linked the
-repository's commits), and `not_captured` or the capture's skip reason
+(no branch recorded), `not_linked` (the feature log never finished a
+full link of the repository's commits, `pull_sync.relinked_at`), and `not_captured` or the capture's skip reason
 (decisions never extracted). A signal that was read and holds nothing is an
 empty list. Pull requests read from one source only (the transcript's
 created ones, or the linked commits' ones) are kept and still named in

@@ -46,6 +46,15 @@ func scopeGraph(t *testing.T, agent, id, fixture, storePath string) *session.Gra
 	return g
 }
 
+// linkedRepository records that the feature log linked scopeRepo's commits.
+func linkedRepository(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.Activate(context.Background(), scopeRepo); err != nil {
+		t.Fatal(err)
+	}
+	execScope(t, s, `UPDATE pull_sync SET relinked_at=1 WHERE repository=?`, scopeRepo)
+}
+
 func execScope(t *testing.T, s *Store, query string, args ...any) {
 	t.Helper()
 	if _, err := s.db.Exec(query, args...); err != nil {
@@ -61,9 +70,7 @@ func TestScopeSignalsClaudeCodeWithSubagentAndStore(t *testing.T) {
 	// The feature log linked two of the session's commits: one in the pull
 	// request its subagent opened, one in a pull request another session
 	// opened. Another session's commit stays out.
-	if _, err := s.Activate(ctx, scopeRepo); err != nil {
-		t.Fatal(err)
-	}
+	linkedRepository(t, s)
 	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
 (?,42,'Session scope signals','open','paul/wid-2318-session-scope-signals','h42','b',0,0),
 (?,44,'Scoper for WID-2320','open','paul/scoper','h44','b',0,0)`, scopeRepo, scopeRepo)
@@ -143,6 +150,9 @@ func TestScopeSignalsCodexMarksUnlinkedAndUncapturedMissing(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t, &clock{t0})
 	g := scopeGraph(t, livesessions.AgentCodex, codexScope, "codex", filepath.Join(".codex", "sessions", "2026", "11", "27"))
+	if _, err := s.Activate(ctx, scopeRepo); err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := s.ScopeSignals(ctx, "codex", codexScope, scopeRepo, g)
 	if err != nil {
@@ -154,13 +164,15 @@ func TestScopeSignalsCodexMarksUnlinkedAndUncapturedMissing(t *testing.T) {
 	if !reflect.DeepEqual(got.Branches, []string{"fix/wid-77-retry-backoff"}) {
 		t.Fatalf("branches = %q", got.Branches)
 	}
-	if want := []ScopePull{{Repository: scopeRepo, Number: 43, Created: true}}; !reflect.DeepEqual(got.PullRequests, want) {
+	// 46 was opened by a command that yielded; its poll reported the URL.
+	if want := []ScopePull{{Repository: scopeRepo, Number: 43, Created: true}, {Repository: scopeRepo, Number: 46, Created: true}}; !reflect.DeepEqual(got.PullRequests, want) {
 		t.Fatalf("pulls = %+v", got.PullRequests)
 	}
 	if want := []ScopeIssueKey{{Key: "WID-77", Sources: []string{"branch"}}}; !reflect.DeepEqual(got.IssueKeys, want) {
 		t.Fatalf("issue keys = %+v", got.IssueKeys)
 	}
-	// The feature log never linked this repository, and no capture ran:
+	// The feature log activated the repository but never finished linking it,
+	// and no capture ran:
 	// missing, not empty.
 	// The created pull request is kept; the linked ones are unknown.
 	if want := map[string]string{SignalCommits: MissingNotLinked, SignalPullRequests: MissingNotLinked, SignalDecisions: MissingNotCaptured}; !reflect.DeepEqual(got.Missing, want) {
@@ -175,9 +187,7 @@ func TestScopeSignalsCodexMarksUnlinkedAndUncapturedMissing(t *testing.T) {
 
 	// A capture skipped before any extraction names its reason; linked with
 	// no commits is empty.
-	if _, err := s.Activate(ctx, scopeRepo); err != nil {
-		t.Fatal(err)
-	}
+	linkedRepository(t, s)
 	if err := s.Skip(ctx, Meta{Agent: "codex", ID: codexScope, Repository: scopeRepo}, ReasonTooLarge); err != nil {
 		t.Fatal(err)
 	}

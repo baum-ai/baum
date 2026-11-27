@@ -156,10 +156,11 @@ func (s *Store) ScopeSignals(ctx context.Context, agent, id, repository string, 
 
 // linkedScope reads the session's linked commits and the pull requests they
 // are in. It reports false, marking both missing, when the feature log never
-// linked the repository's commits.
+// finished linking the repository's commits (activation alone is not enough:
+// a first sync can stop before it links).
 func (s *Store) linkedScope(ctx context.Context, out *ScopeSignals) (bool, error) {
 	var one int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM pull_sync WHERE repository=?`, out.Repository).Scan(&one)
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM pull_sync WHERE repository=? AND relinked_at IS NOT NULL`, out.Repository).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		out.Missing[SignalCommits] = MissingNotLinked
 		return false, nil
@@ -323,23 +324,24 @@ var (
 // createdPulls are the pull requests a successful `gh pr create` command or
 // create_pull_request tool call in the tree reported creating. Codex leaves
 // a call's status unknown, so only a call recorded as failed, or whose
-// result reports a non-zero exit, is left out.
+// result reports a non-zero exit, is left out. A Codex command that yielded
+// while it ran is read through the polls of its process that follow it.
 func createdPulls(g *session.Graph) []ScopePull {
 	results := make(map[string]session.ToolResult, len(g.ToolResults))
 	for _, r := range g.ToolResults {
 		results[r.ToolUseID] = r
 	}
 	var pulls []ScopePull
-	for _, use := range g.ToolUses {
+	for i, use := range g.ToolUses {
 		creates := strings.Contains(strings.ToLower(use.Name), "create_pull_request") ||
 			(use.Verb == session.VerbExecute && ghPRCreate.Match(use.Input))
 		result, ok := results[use.ID]
 		if !creates || !ok || (result.Status != session.StatusOK && result.Status != session.StatusUnknown) {
 			continue
 		}
-		output := string(result.Output)
-		if result.OutputText != nil {
-			output = *result.OutputText
+		output := toolOutput(result)
+		if m := runningProcess.FindStringSubmatch(output); m != nil && !pullURL.MatchString(output) {
+			output += polledOutput(g, results, i, m[1]+m[2])
 		}
 		if failedExit.MatchString(output) {
 			continue
@@ -350,6 +352,41 @@ func createdPulls(g *session.Graph) []ScopePull {
 		}
 	}
 	return pulls
+}
+
+func toolOutput(r session.ToolResult) string {
+	if r.OutputText != nil {
+		return *r.OutputText
+	}
+	return string(r.Output)
+}
+
+// runningProcess is the id of a process a Codex command left running when
+// it yielded, which later write_stdin and wait calls poll.
+var runningProcess = regexp.MustCompile(`"session_id"\s*:\s*(\d+)|session ID (\d+)`)
+
+// polledOutput is the output of the polls of process id in the same session
+// after the call at index i, up to the one that found it exited.
+func polledOutput(g *session.Graph, results map[string]session.ToolResult, i int, id string) string {
+	var out strings.Builder
+	for _, use := range g.ToolUses[i+1:] {
+		name := strings.ToLower(use.Name)
+		if use.SessionID != g.ToolUses[i].SessionID || (name != "write_stdin" && name != "wait") {
+			continue
+		}
+		var shape struct {
+			SessionID json.Number `json:"session_id"`
+		}
+		if json.Unmarshal(use.Input, &shape) != nil || shape.SessionID.String() != id {
+			continue
+		}
+		text := toolOutput(results[use.ID])
+		out.WriteString("\n" + text)
+		if strings.Contains(text, "Process exited with code") {
+			break
+		}
+	}
+	return out.String()
 }
 
 // mergePulls joins two lists of pull requests, one entry per pull request.
