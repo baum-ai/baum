@@ -66,7 +66,7 @@ type ScopePrompt struct {
 	At   *time.Time `json:"at,omitempty"`
 }
 
-// ScopeIssueKey is an issue key (ENG-123) and where it appeared: "prompt",
+// ScopeIssueKey is an issue key (WID-123) and where it appeared: "prompt",
 // "branch" or "pull_request".
 type ScopeIssueKey struct {
 	Key     string   `json:"key"`
@@ -123,13 +123,19 @@ func (s *Store) ScopeSignals(ctx context.Context, agent, id, repository string, 
 	if err != nil {
 		return ScopeSignals{}, err
 	}
+	// A list read from one source only is kept, and still marked missing
+	// with why the other is unknown.
+	switch {
+	case graph == nil:
+		out.Missing[SignalPullRequests] = MissingTranscript
+	case !linked:
+		out.Missing[SignalPullRequests] = MissingNotLinked
+	}
 	if graph != nil || linked {
 		out.PullRequests = mergePulls(created, out.PullRequests)
 		if err := s.describePulls(ctx, out.Repository, out.PullRequests); err != nil {
 			return ScopeSignals{}, err
 		}
-	} else {
-		out.Missing[SignalPullRequests] = MissingTranscript
 	}
 
 	if err := s.scopeDecisions(ctx, &out); err != nil {
@@ -214,6 +220,11 @@ func (s *Store) scopeDecisions(ctx context.Context, out *ScopeSignals) error {
 	if !extracted.Valid {
 		out.Missing[SignalDecisions] = cmp.Or(reason, MissingNotCaptured)
 		return nil
+	}
+	// A capture skipped since the last extraction leaves those decisions,
+	// which may miss the session's latest turns.
+	if reason != "" {
+		out.Missing[SignalDecisions] = reason
 	}
 	current, err := s.Current(ctx, SessionKey{Agent: out.Agent, ID: out.SessionID})
 	if err != nil {
@@ -303,9 +314,10 @@ var (
 	// ghPRCreate is `gh pr create` in a call's JSON input, the gh binary
 	// named by its path or by a variable ("$GH") too.
 	ghPRCreate = regexp.MustCompile(`(?i)\bgh[\\"'}]*\s+pr\s+create\b`)
-	// failedExit is a non-zero exit status in a shell result, as Codex
-	// reports it.
-	failedExit = regexp.MustCompile(`Process exited with code -?[1-9]|"exit_code"\s*:\s*-?[1-9]`)
+	// failedExit is a non-zero exit status in a shell result, as Codex and
+	// Cursor report it, or gh's refusal to open a second pull request for a
+	// branch.
+	failedExit = regexp.MustCompile(`(?i)process exited with code -?[1-9]|exit[_ ]?code\\?"?\s*[:=]\s*-?[1-9]|pull request for branch .* already exists`)
 )
 
 // createdPulls are the pull requests a successful `gh pr create` command or
@@ -366,9 +378,23 @@ func mergePulls(a, b []ScopePull) []ScopePull {
 	return out
 }
 
+// branchKey is a lower-case issue key opening a segment of a branch name, as
+// Linear writes it (paul/wid-123-fix).
+var branchKey = regexp.MustCompile(`(?:^|/)([a-z][a-z0-9]{1,9}-\d+)(?:[-/_]|$)`)
+
+// branchKeys is the text of a branch to find issue keys in: the branch, and
+// its lower-case keys upper-cased. Upper-casing the whole name would read
+// keys out of setup-go-7.1.0 or fix-utf-8.
+func branchKeys(branch string) string {
+	text := branch
+	for _, m := range branchKey.FindAllStringSubmatch(branch, -1) {
+		text += " " + strings.ToUpper(m[1])
+	}
+	return text
+}
+
 // scopeIssueKeys are the issue keys in the prompts, the branches and the
-// pull requests' titles and branches, in the order first seen. Branch names
-// are matched case-insensitively, as Linear writes them in lower case.
+// pull requests' titles and branches, in the order first seen.
 func scopeIssueKeys(sig ScopeSignals) []ScopeIssueKey {
 	keys := []ScopeIssueKey{}
 	add := func(text, source string) {
@@ -390,11 +416,11 @@ func scopeIssueKeys(sig ScopeSignals) []ScopeIssueKey {
 		add(p.Text, "prompt")
 	}
 	for _, b := range sig.Branches {
-		add(strings.ToUpper(b), "branch")
+		add(branchKeys(b), "branch")
 	}
 	for _, p := range sig.PullRequests {
 		add(p.Title, "pull_request")
-		add(strings.ToUpper(p.HeadRef), "pull_request")
+		add(branchKeys(p.HeadRef), "pull_request")
 	}
 	return keys
 }

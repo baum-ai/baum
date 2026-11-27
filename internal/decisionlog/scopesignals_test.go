@@ -65,8 +65,8 @@ func TestScopeSignalsClaudeCodeWithSubagentAndStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
-(?,42,'Session scope signals','open','paul/eng-2318-session-scope-signals','h42','b',0,0),
-(?,44,'Scoper for ENG-2320','open','paul/scoper','h44','b',0,0)`, scopeRepo, scopeRepo)
+(?,42,'Session scope signals','open','paul/wid-2318-session-scope-signals','h42','b',0,0),
+(?,44,'Scoper for WID-2320','open','paul/scoper','h44','b',0,0)`, scopeRepo, scopeRepo)
 	execScope(t, s, `INSERT INTO pull_commit(repository,number,sha,committed_at) VALUES (?,42,'c1',0),(?,44,'c2',0),(?,44,'c3',0)`, scopeRepo, scopeRepo, scopeRepo)
 	execScope(t, s, `INSERT INTO session_commit(agent,session_id,repository,sha,method,confidence) VALUES
 ('claude-code',?,?,'c1','commit_ref',1),('claude-code',?,?,'c2','reflog',0.9),('codex','other',?,'c3','commit_ref',1)`,
@@ -85,23 +85,23 @@ func TestScopeSignalsClaudeCodeWithSubagentAndStore(t *testing.T) {
 		prompts = append(prompts, p.Text)
 	}
 	if want := []string{
-		"Implement ENG-2318: collect each session's scope signals without a model.",
+		"Implement WID-2318: collect each session's scope signals without a model.",
 		"/review focus on the tests",
-		"Also open one for the Codex fixture, as in ENG-2320.",
+		"Also open one for the Codex fixture, as in WID-2320.",
 	}; !reflect.DeepEqual(prompts, want) {
 		t.Fatalf("prompts = %q", prompts)
 	}
 	if got.Prompts[0].At == nil || !got.Prompts[0].At.Equal(time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)) {
 		t.Fatalf("first prompt at %v", got.Prompts[0].At)
 	}
-	if !reflect.DeepEqual(got.Branches, []string{"paul/eng-2318-session-scope-signals"}) {
+	if !reflect.DeepEqual(got.Branches, []string{"paul/wid-2318-session-scope-signals"}) {
 		t.Fatalf("branches = %q", got.Branches)
 	}
 	// 42 was created by the subagent and holds a linked commit; 44 only
 	// holds one; 7 was a failed `gh pr create` and is not the session's.
 	wantPulls := []ScopePull{
-		{Repository: scopeRepo, Number: 42, Title: "Session scope signals", State: "open", HeadRef: "paul/eng-2318-session-scope-signals", Created: true, LinkedCommits: 1},
-		{Repository: scopeRepo, Number: 44, Title: "Scoper for ENG-2320", State: "open", HeadRef: "paul/scoper", LinkedCommits: 1},
+		{Repository: scopeRepo, Number: 42, Title: "Session scope signals", State: "open", HeadRef: "paul/wid-2318-session-scope-signals", Created: true, LinkedCommits: 1},
+		{Repository: scopeRepo, Number: 44, Title: "Scoper for WID-2320", State: "open", HeadRef: "paul/scoper", LinkedCommits: 1},
 	}
 	if !reflect.DeepEqual(got.PullRequests, wantPulls) {
 		t.Fatalf("pulls = %+v", got.PullRequests)
@@ -109,7 +109,7 @@ func TestScopeSignalsClaudeCodeWithSubagentAndStore(t *testing.T) {
 	if want := []ScopeCommit{{SHA: "c1", Method: "commit_ref", Confidence: 1}, {SHA: "c2", Method: "reflog", Confidence: 0.9}}; !reflect.DeepEqual(got.Commits, want) {
 		t.Fatalf("commits = %+v", got.Commits)
 	}
-	if want := []ScopeIssueKey{{Key: "ENG-2318", Sources: []string{"prompt", "branch", "pull_request"}}, {Key: "ENG-2320", Sources: []string{"prompt", "pull_request"}}}; !reflect.DeepEqual(got.IssueKeys, want) {
+	if want := []ScopeIssueKey{{Key: "WID-2318", Sources: []string{"prompt", "branch", "pull_request"}}, {Key: "WID-2320", Sources: []string{"prompt", "pull_request"}}}; !reflect.DeepEqual(got.IssueKeys, want) {
 		t.Fatalf("issue keys = %+v", got.IssueKeys)
 	}
 	if want := []ScopeDecision{{ID: "d1", Title: "No model", Summary: "Signals are read without a model."}}; !reflect.DeepEqual(got.Decisions, want) {
@@ -129,6 +129,14 @@ func TestScopeSignalsClaudeCodeWithSubagentAndStore(t *testing.T) {
 	if changed.Fingerprint == got.Fingerprint || changed.PullRequests[1].LinkedCommits != 2 {
 		t.Fatalf("after a new commit: %+v", changed.PullRequests)
 	}
+	// A capture skipped after the extraction keeps its decisions, marked.
+	if err := s.Skip(ctx, Meta{Agent: "claude-code", ID: claudeScope, Repository: scopeRepo}, ReasonTooLarge); err != nil {
+		t.Fatal(err)
+	}
+	skipped, _ := s.ScopeSignals(ctx, "claude-code", claudeScope, scopeRepo, g)
+	if len(skipped.Decisions) != 1 || skipped.Missing[SignalDecisions] != ReasonTooLarge {
+		t.Fatalf("after a skip: %+v, missing %v", skipped.Decisions, skipped.Missing)
+	}
 }
 
 func TestScopeSignalsCodexMarksUnlinkedAndUncapturedMissing(t *testing.T) {
@@ -143,18 +151,19 @@ func TestScopeSignalsCodexMarksUnlinkedAndUncapturedMissing(t *testing.T) {
 	if len(got.Prompts) != 1 || got.Prompts[0].Text != "Fix the retry backoff and open a PR." {
 		t.Fatalf("prompts = %+v", got.Prompts)
 	}
-	if !reflect.DeepEqual(got.Branches, []string{"fix/eng-77-retry-backoff"}) {
+	if !reflect.DeepEqual(got.Branches, []string{"fix/wid-77-retry-backoff"}) {
 		t.Fatalf("branches = %q", got.Branches)
 	}
 	if want := []ScopePull{{Repository: scopeRepo, Number: 43, Created: true}}; !reflect.DeepEqual(got.PullRequests, want) {
 		t.Fatalf("pulls = %+v", got.PullRequests)
 	}
-	if want := []ScopeIssueKey{{Key: "ENG-77", Sources: []string{"branch"}}}; !reflect.DeepEqual(got.IssueKeys, want) {
+	if want := []ScopeIssueKey{{Key: "WID-77", Sources: []string{"branch"}}}; !reflect.DeepEqual(got.IssueKeys, want) {
 		t.Fatalf("issue keys = %+v", got.IssueKeys)
 	}
 	// The feature log never linked this repository, and no capture ran:
 	// missing, not empty.
-	if want := map[string]string{SignalCommits: MissingNotLinked, SignalDecisions: MissingNotCaptured}; !reflect.DeepEqual(got.Missing, want) {
+	// The created pull request is kept; the linked ones are unknown.
+	if want := map[string]string{SignalCommits: MissingNotLinked, SignalPullRequests: MissingNotLinked, SignalDecisions: MissingNotCaptured}; !reflect.DeepEqual(got.Missing, want) {
 		t.Fatalf("missing = %v", got.Missing)
 	}
 	encoded, _ := json.Marshal(got)
@@ -186,7 +195,7 @@ func TestScopeSignalsCursorWithoutBranch(t *testing.T) {
 	out := "https://github.com/Acme/Widgets/pull/45\n"
 	g := &session.Graph{
 		Sessions:   []session.Session{{ID: "cur1", Outcome: session.OutcomeUnknown}},
-		UserInputs: []session.UserInput{{ID: "i1", SessionID: "cur1", Text: "Ship ENG-9 and open the PR", Kind: session.KindPrompt, Origin: session.OriginHuman}},
+		UserInputs: []session.UserInput{{ID: "i1", SessionID: "cur1", Text: "Ship WID-9 and open the PR", Kind: session.KindPrompt, Origin: session.OriginHuman}},
 		ToolUses: []session.ToolUse{{ID: "t1", SessionID: "cur1", UserInputID: "i1", Name: "run_terminal_cmd", Verb: session.VerbExecute,
 			Input: json.RawMessage(`{"command":"gh pr create --fill"}`), Status: session.StatusOK}},
 		ToolResults: []session.ToolResult{{ID: "r1", ToolUseID: "t1", SessionID: "cur1", UserInputID: "i1", Status: session.StatusOK, OutputText: &out}},
@@ -201,7 +210,7 @@ func TestScopeSignalsCursorWithoutBranch(t *testing.T) {
 	if got.Branches != nil || got.Missing[SignalBranches] != MissingNotRecorded {
 		t.Fatalf("branches %v, missing %v", got.Branches, got.Missing)
 	}
-	if len(got.IssueKeys) != 1 || got.IssueKeys[0].Key != "ENG-9" {
+	if len(got.IssueKeys) != 1 || got.IssueKeys[0].Key != "WID-9" {
 		t.Fatalf("issue keys = %+v", got.IssueKeys)
 	}
 }
@@ -216,5 +225,40 @@ func TestScopeSignalsWithoutTranscript(t *testing.T) {
 		SignalCommits: MissingNotLinked, SignalDecisions: MissingNotCaptured}
 	if !reflect.DeepEqual(got.Missing, want) || got.Prompts != nil || got.PullRequests != nil || len(got.IssueKeys) != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestBranchKeysReadLinearBranchesOnly(t *testing.T) {
+	for branch, want := range map[string][]string{
+		"paul/wid-2318-session-scope-signals":              {"WID-2318"},
+		"WID-12-fix":                                       {"WID-12"},
+		"dependabot/github_actions/actions/setup-go-7.1.0": nil,
+		"fix-utf-8":                   nil,
+		"daniel/wid-2056-review-tabs": {"WID-2056"},
+	} {
+		var got []string
+		for _, k := range scopeIssueKeys(ScopeSignals{Branches: []string{branch}}) {
+			got = append(got, k.Key)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v, want %v", branch, got, want)
+		}
+	}
+}
+
+func TestFailedExitReadsEachAgentsFailure(t *testing.T) {
+	for _, out := range []string{
+		"Process exited with code 1\nOutput:\nhttps://github.com/o/r/pull/1",
+		`{"exitCode": 1, "output": "https://github.com/o/r/pull/1"}`,
+		`{\"exit_code\":1}`,
+		"Exit code: 1\nhttps://github.com/o/r/pull/1",
+		"a pull request for branch \"x\" into branch \"main\" already exists:\nhttps://github.com/o/r/pull/1",
+	} {
+		if !failedExit.MatchString(out) {
+			t.Errorf("not read as failed: %q", out)
+		}
+	}
+	if failedExit.MatchString("Process exited with code 0\nhttps://github.com/o/r/pull/1") {
+		t.Error("a success read as failed")
 	}
 }

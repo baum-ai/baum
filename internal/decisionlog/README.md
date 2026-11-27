@@ -922,29 +922,34 @@ Code, Codex and Cursor sessions read alike.
   slash command reads as typed (`/review focus on the tests`). Subagent prompts
   are the agent's and are left out. The text is not redacted; a caller that
   sends it to a model redacts it as capture does.
-- **Branches:** every branch the root session and its subagents recorded, in
-  the order first recorded.
+- **Branches:** every branch the root session and its subagents recorded:
+  each session's own branch, then the branch changes in time order.
 - **Pull requests:** those a successful `gh pr create` command (the binary
   named by path or variable too) or `create_pull_request` tool call anywhere
   in the tree reported creating, read from the GitHub URL in its output, and
   those holding a commit linked to the session. A pull request counts for
   every session that created it or contributed a linked commit. A failed
-  call, or one whose result reports a non-zero exit, creates none. Title,
+  call, one whose result reports a non-zero exit or gh's "already exists",
+  creates none. Title,
   state and branch come from the feature log's listing.
 - **Commits:** the session's links in `session_commit`, with their method and
   confidence.
 - **Issue keys:** issue keys (`bundle.ExtractReferences`) in the prompts, the
   branches and the pull requests' titles and branches, with where each
-  appeared. Branches are matched in upper case, as Linear writes them in
-  lower case.
+  appeared. A lower-case key opening a segment of a branch name
+  (`paul/eng-123-fix`, as Linear writes it) counts too, but not one inside a
+  segment (`setup-go-7.1.0`).
 - **Decisions:** the session's current decisions.
 
 A signal that could not be read is null and named in `missing` with why:
-`transcript_unavailable` (no graph: prompts, branches and, when commits are
-not linked either, pull requests), `not_recorded` (no branch recorded),
-`not_linked` (the feature log never linked the repository's commits), and
-`not_captured` or the capture's skip reason (decisions never extracted). A
-signal that was read and holds nothing is an empty list.
+`transcript_unavailable` (no graph: prompts and branches), `not_recorded`
+(no branch recorded), `not_linked` (the feature log never linked the
+repository's commits), and `not_captured` or the capture's skip reason
+(decisions never extracted). A signal that was read and holds nothing is an
+empty list. Pull requests read from one source only (the transcript's
+created ones, or the linked commits' ones) are kept and still named in
+`missing` with why the other is unknown; so are the decisions of an earlier
+extraction when a later capture was skipped, with its skip reason.
 
 ## Timeline API
 
