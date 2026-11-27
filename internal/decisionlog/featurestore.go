@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS session_commit(
 CREATE INDEX IF NOT EXISTS session_commit_session ON session_commit(agent, session_id);
 CREATE TABLE IF NOT EXISTS pull_sync(
   repository TEXT PRIMARY KEY, etag TEXT NOT NULL DEFAULT '', cursor_updated_at INTEGER,
-  activated_at INTEGER NOT NULL, relinked_at INTEGER, history_listed_at INTEGER);
+  activated_at INTEGER NOT NULL, relinked_at INTEGER, history_listed_at INTEGER,
+  link_version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS feature_version(
   id INTEGER PRIMARY KEY AUTOINCREMENT, repository TEXT NOT NULL, state TEXT NOT NULL,
   created_at INTEGER NOT NULL, switched_at INTEGER, stopped TEXT NOT NULL DEFAULT '',
@@ -205,6 +206,8 @@ type PullSync struct {
 	// HistoryListedAt is when a first build listed the whole history, zero
 	// before.
 	HistoryListedAt time.Time
+	// LinkVersion is the LinkVersion of the last re-link since activation.
+	LinkVersion int
 }
 
 // Activate reads the repository's sync state, activating the repository the
@@ -214,8 +217,8 @@ func (s *Store) Activate(ctx context.Context, repository string) (PullSync, erro
 	var cursor, relinked, history sql.NullInt64
 	var activated int64
 	read := func() error {
-		return s.db.QueryRowContext(ctx, `SELECT etag, cursor_updated_at, activated_at, relinked_at, history_listed_at FROM pull_sync WHERE repository=?`,
-			repository).Scan(&st.ETag, &cursor, &activated, &relinked, &history)
+		return s.db.QueryRowContext(ctx, `SELECT etag, cursor_updated_at, activated_at, relinked_at, history_listed_at, link_version FROM pull_sync WHERE repository=?`,
+			repository).Scan(&st.ETag, &cursor, &activated, &relinked, &history, &st.LinkVersion)
 	}
 	err := read()
 	if errors.Is(err, sql.ErrNoRows) {
@@ -237,6 +240,24 @@ func (s *Store) Activate(ctx context.Context, repository string) (PullSync, erro
 		st.HistoryListedAt = time.UnixMilli(history.Int64)
 	}
 	return st, nil
+}
+
+// SetLinkVersion records that the commits since activation were linked by
+// the rules of version.
+func (s *Store) SetLinkVersion(ctx context.Context, repository string, version int) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE pull_sync SET link_version=? WHERE repository=?`, version, repository)
+	return err
+}
+
+// addLinkVersionColumn adds pull_sync.link_version to a store created before
+// it existed.
+func addLinkVersionColumn(ctx context.Context, db *sql.DB) error {
+	var found int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('pull_sync') WHERE name='link_version'`).Scan(&found); err != nil || found > 0 {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `ALTER TABLE pull_sync ADD COLUMN link_version INTEGER NOT NULL DEFAULT 0`)
+	return err
 }
 
 // SavePulls upserts the listed pull requests, marking the feature of one

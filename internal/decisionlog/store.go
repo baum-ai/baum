@@ -127,6 +127,9 @@ func Open(path string, o OpenOptions) (*Store, error) {
 		err = migrateSearch(context.Background(), db)
 	}
 	if err == nil {
+		err = addLinkVersionColumn(context.Background(), db)
+	}
+	if err == nil {
 		err = s.dropInferredLinks(context.Background())
 	}
 	if err == nil && o.AbandonPending {

@@ -392,7 +392,11 @@ marking the features they placed sessions in:
 - every 15 minutes, the commits within the session window of now, which a
   session still running may yet link to, read from the clone without
   fetching, at the head their commits were recorded at;
-- once a day, every commit of the last 7 days.
+- once a day, every commit of the last 7 days;
+- once after the linking rules change (`LinkVersion` rises, recorded as
+  `pull_sync.link_version`), every commit since the repository's activation,
+  so commits past the 7 days get the links the new rules find. Older
+  commits keep the links they had.
 
 A 15-minute re-link without fresh commits reads no session when its commits,
 the session stores it reads (`sessions.Discovery`'s fingerprint) and the
@@ -883,7 +887,8 @@ paths as a build does.
 
 - `pull_request`, `pull_commit`, `pull_sync`: the listed pull requests with
   their paths at a head and failed reads, their commits, and the listing's
-  ETag, cursor, activation, last full re-link and history listing.
+  ETag, cursor, activation, last full re-link, history listing and the
+  linking rules' version of the last re-link since activation.
 - `session_commit`: each session linked to a commit, with the method and
   confidence.
 - `feature_judgment`, `feature_decision`, `feature_reconcile`,

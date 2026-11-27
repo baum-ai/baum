@@ -460,7 +460,8 @@ var agents = map[string]string{
 // links: the fresh commits Sync recorded within FeatureLookback; every
 // FeatureQuiet, the commits within the session window of now, which
 // sessions still running may yet link to; and every FeatureRelinkEvery, or
-// with full, every commit within FeatureLookback. A window re-link whose
+// with full, every commit within FeatureLookback, or since activation once
+// LinkVersion rose. A window re-link whose
 // commits, sessions and observed commit creations are as at the repository's
 // last links would link the same: it reads no session.
 func (w *FeatureWorker) Index(ctx context.Context, repository, dir string, fresh []gitlocal.Commit, full bool) (IndexReport, error) {
@@ -472,7 +473,13 @@ func (w *FeatureWorker) Index(ctx context.Context, repository, dir string, fresh
 		return report, err
 	}
 	lookback := now.Add(-FeatureLookback)
-	full = full || now.Sub(state.RelinkedAt) >= FeatureRelinkEvery
+	// Commits older than the lookback keep the links they got. Under newer
+	// rules, those since activation are linked again once.
+	rules := state.LinkVersion < LinkVersion
+	if rules && state.ActivatedAt.Before(lookback) {
+		lookback = state.ActivatedAt
+	}
+	full = full || rules || now.Sub(state.RelinkedAt) >= FeatureRelinkEvery
 	w.mu.Lock()
 	window := full || now.Sub(w.windowLinked[repository]) >= FeatureQuiet
 	w.mu.Unlock()
@@ -569,6 +576,9 @@ func (w *FeatureWorker) Index(ctx context.Context, repository, dir string, fresh
 		w.linked[repository] = inputs
 	}
 	w.linkMu.Unlock()
+	if err == nil && rules {
+		err = w.Store.SetLinkVersion(ctx, repository, LinkVersion)
+	}
 	if err != nil {
 		return report, err
 	}
