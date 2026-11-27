@@ -12,22 +12,28 @@ import (
 // experimental features in force, each off unless turned on.
 type labsSettings struct {
 	TileReviews bool `json:"tile_reviews"`
+	Sync        bool `json:"sync"`
 }
 
 func labsOf(p repos.Preferences) labsSettings {
-	return labsSettings{TileReviews: p.Labs.TileReviewsOn()}
+	return labsSettings{TileReviews: p.Labs.TileReviewsOn(), Sync: p.Labs.SyncOn()}
 }
 
 // labsInput is the body of PUT /api/settings/labs: each field set is a
 // change.
 type labsInput struct {
 	TileReviews *bool `json:"tile_reviews,omitempty"`
+	Sync        *bool `json:"sync,omitempty"`
 }
 
 func (in labsInput) edit(p repos.Preferences) repos.Preferences {
 	if in.TileReviews != nil {
 		on := *in.TileReviews
 		p.Labs.TileReviews = &on
+	}
+	if in.Sync != nil {
+		on := *in.Sync
+		p.Labs.Sync = &on
 	}
 	return p
 }

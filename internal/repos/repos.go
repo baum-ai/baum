@@ -264,10 +264,18 @@ type LabsPreferences struct {
 	// without tools, chooses which tiles lead and their sizes, and the
 	// layout is stored with the version.
 	TileReviews *bool `json:"tile_reviews,omitempty"`
+	// Sync is the unreleased desktop sync. It has no switch in the app and
+	// the in-app agent does not see it; `baum internal labs set sync on`
+	// turns it on.
+	Sync *bool `json:"sync,omitempty"`
 }
 
 // TileReviewsOn reports whether reviews are arranged as tiles.
 func (l LabsPreferences) TileReviewsOn() bool { return l.TileReviews != nil && *l.TileReviews }
+
+// SyncOn reports whether desktop sync is turned on. All sync behaviour must
+// be gated through it, so one answer decides whether the daemon syncs.
+func (l LabsPreferences) SyncOn() bool { return l.Sync != nil && *l.Sync }
 
 // PanelPreferences are the session panel's defaults. An empty Agent follows
 // the fix agent, model included; a nil Model is the fix agent's model when

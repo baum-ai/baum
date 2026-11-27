@@ -56,7 +56,10 @@ its HTTP handler uses.
   (see "Session panel conversations" in `ARCHITECTURE.md`). Its `labs`
   object turns experimental features on, each off by default:
   `tile_reviews` arranges every new review of one pull request as tiles
-  (`generate.Options.Tiles`; `LabsPreferences.TileReviewsOn`).
+  (`generate.Options.Tiles`; `LabsPreferences.TileReviewsOn`). `sync` is a
+  hidden lab for unreleased desktop sync: it has no switch in the app and the
+  in-app agent neither sees nor proposes it. `baum internal labs set sync on`
+  turns it on, and sync code asks only `LabsPreferences.SyncOn`.
   `UpdatePreferences` edits them in one transaction that holds the write lock
   from its start; `UpdatePreferencesIf` is the same with an edit that may
   refuse, rolling back and writing nothing. A chat's proposal of a setting is

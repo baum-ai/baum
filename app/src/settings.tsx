@@ -2190,6 +2190,12 @@ export function SettingsPage({
 /** The most jobs the daemon runs at once (repos.MaxJobConcurrency). */
 const MAX_JOB_CONCURRENCY = 4;
 
+/** GET api/settings/labs. `sync` is for later work: no switch shows it. */
+export interface LabsSettings {
+  tile_reviews?: boolean;
+  sync?: boolean;
+}
+
 /** The labs switch that arranges new reviews as tiles: one more model call
  *  after a review is written chooses which tiles lead. Off by default. */
 function TileReviewsRow() {
@@ -2197,7 +2203,7 @@ function TileReviewsRow() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    request<{ tile_reviews?: boolean }>("api/settings/labs").then(
+    request<LabsSettings>("api/settings/labs").then(
       (labs) => setOn(labs.tile_reviews ?? false),
       (e) => setError(errorText(e)),
     );
