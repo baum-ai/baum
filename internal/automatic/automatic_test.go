@@ -1,6 +1,7 @@
 package automatic
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -422,6 +423,38 @@ func TestOneJobPerPRAndNewerHeadWaitsForTheRunningJob(t *testing.T) {
 	h.observe(pr{number: 1, head: "a3", authored: true})
 	h.pass()
 	h.want("org/repo#1@a2:new_head")
+	close(h.exec.block)
+	h.waitIdle()
+	h.pass()
+	h.want("org/repo#1@a2:new_head", "org/repo#1@a3:new_head")
+}
+
+// A pull request whose job still runs stays pending, and the passes that find
+// it busy do not write the state again.
+func TestBusyPullRequestIsNotWrittenOnEveryPass(t *testing.T) {
+	h := newHarness(t)
+	h.exec.block = make(chan struct{})
+	h.exec.started = make(chan struct{}, 10)
+	h.observe(pr{number: 1, head: "a1", authored: true})
+	h.observe(pr{number: 1, head: "a2", authored: true})
+	h.pass()
+	<-h.exec.started
+	h.observe(pr{number: 1, head: "a3", authored: true})
+	h.pass()
+	// Mark the stored state: any later write replaces it.
+	raw, err := appdb.Read(h.scheduler.Path, "state", "automatic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := append([]byte(`{"marker":true,`), raw[1:]...)
+	if err := appdb.Write(h.scheduler.Path, "state", "automatic", marked); err != nil {
+		t.Fatal(err)
+	}
+	h.pass()
+	h.pass()
+	if raw, err = appdb.Read(h.scheduler.Path, "state", "automatic"); err != nil || !bytes.Contains(raw, []byte(`"marker"`)) {
+		t.Fatalf("a pass that found the pull request busy wrote the state: %s %v", raw, err)
+	}
 	close(h.exec.block)
 	h.waitIdle()
 	h.pass()
