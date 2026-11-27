@@ -1078,6 +1078,30 @@ requests they opened or made commits in form a unit.
 - `baum internal units <owner/name> [--scoper session]` prints a
   repository's units as JSON.
 
+## Review unit sources
+
+Two [review unit](../reviewgroups/README.md#review-units) sources read the
+store. Neither adds members. Each evidence text is at most 32 KiB, and what
+people or models wrote in it is quoted.
+
+- **`SessionSource`** reads each session member, by the agent and transcript
+  path decision capture recorded for it: its branches, its current
+  decisions, and its prompts as session scope signals read them, masked for
+  secrets, each cut to 2 KiB. Images are left to the pull request review,
+  which reads them from its linked sessions. A session capture never
+  recorded lists `prompts` and `decisions` as missing; one whose transcript
+  cannot be read or is over 64 MiB, `prompts`; one without extracted
+  decisions, `decisions`; one whose later capture was skipped shows the
+  earlier decisions and still lists `decisions`.
+- **`FeatureSource`** reads, through the Timeline, the features of the
+  current version that hold the unit's pull requests or sessions, up to
+  eight, the last one read noting how many more there are: which of the
+  unit's members each holds, its status, description and key decisions, and
+  its other pull requests, the latest 20, with their saved review's or
+  generated summary. A feature whose text is not written yet lists
+  `description` as missing. A repository the Timeline does not serve has no
+  features.
+
 ## Timeline API
 
 `Timeline` serves the app's Timeline page under `/api/timeline/`, mounted in

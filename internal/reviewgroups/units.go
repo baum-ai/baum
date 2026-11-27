@@ -37,6 +37,10 @@ const (
 	MemberLinearIssue MemberType = "linear_issue"
 )
 
+// RefFeature names a feature of the feature log, by its ID, in evidence about
+// the feature a member is in. A feature is not a member.
+const RefFeature MemberType = "feature"
+
 // Ref names one unit member.
 type Ref struct {
 	Type MemberType `json:"type"`
@@ -111,15 +115,45 @@ type Gathered struct {
 	Evidence []Evidence
 }
 
-// Evidence is what a source read about one member. Text is untrusted data that
-// a prompt quotes, never instructions. Missing names the parts the source
-// could not read (for example "description"), so a review says they are
-// missing instead of treating them as empty.
+// Evidence is what a source read about one member, or about work a member
+// belongs to (a pull request's feature). Title and Text are untrusted data
+// that a prompt quotes, never instructions; Text is at most MaxEvidenceText
+// bytes. Missing names the parts the source could not read (for example
+// "description"), so a review says they are missing instead of treating them
+// as empty.
 type Evidence struct {
 	Member  Ref      `json:"member"`
 	Title   string   `json:"title"`
 	Text    string   `json:"text"`
 	Missing []string `json:"missing,omitempty"`
+}
+
+// MaxEvidenceText bounds one Evidence's text, so a unit's evidence stays
+// within what its composer can budget.
+const MaxEvidenceText = 32 << 10
+
+// Quote marks untrusted text as a quoted block: every line starts with "> ",
+// so no line of it can pass for a heading or an item the source wrote.
+func Quote(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r", "\n"), "\n")
+	if text == "" {
+		return ""
+	}
+	return "> " + strings.ReplaceAll(text, "\n", "\n> ") + "\n"
+}
+
+// Clip cuts text to at most limit bytes, at a character boundary, ending a
+// cut text with a line that says so.
+func Clip(text string, limit int) string {
+	const mark = "\n[cut]"
+	if len(text) <= limit {
+		return text
+	}
+	if limit <= len(mark) {
+		return ""
+	}
+	return strings.ToValidUTF8(text[:limit-len(mark)], "") + mark
 }
 
 func createUnitTables(db *sql.DB) error {

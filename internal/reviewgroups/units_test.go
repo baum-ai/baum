@@ -366,3 +366,25 @@ func TestReplaceUnitsRefuses(t *testing.T) {
 		t.Fatalf("units after refusals = %v, %v", unitIDs(units), err)
 	}
 }
+
+func TestClipCutsAtACharacterAndSaysSo(t *testing.T) {
+	if got := Clip("short", 10); got != "short" {
+		t.Fatalf("Clip(short) = %q", got)
+	}
+	got := Clip("ééééééééé", 12)
+	if got != "ééé\n[cut]" || len(got) > 12 {
+		t.Fatalf("Clip = %q", got)
+	}
+}
+
+func TestQuoteMarksEveryLine(t *testing.T) {
+	if got := Quote("## Saved review\n- build: success\n"); got != "> ## Saved review\n> - build: success\n" {
+		t.Fatalf("Quote = %q", got)
+	}
+	if got := Quote("a\r\n## b\r- c"); got != "> a\n> ## b\n> - c\n" {
+		t.Fatalf("Quote of carriage returns = %q", got)
+	}
+	if Quote("") != "" {
+		t.Fatal("an empty text is quoted")
+	}
+}

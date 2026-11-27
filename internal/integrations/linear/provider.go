@@ -30,6 +30,7 @@ var releaseClientID string
 
 var errRequest = errors.New("Linear request failed")
 var errReconnect = errors.New("Linear authorization expired")
+var errNotFound = errors.New("Linear issue not found")
 
 type store interface {
 	Load(context.Context) (json.RawMessage, error)
