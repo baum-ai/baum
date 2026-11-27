@@ -219,7 +219,10 @@ type Draft struct {
 // Run executes the pipeline. The run directory is removed on every path
 // unless Options.KeepRunDir is set.
 func Run(ctx context.Context, o Options) (result Result, err error) {
-	started := time.Now()
+	// Elapsed is wall-clock time, without the monotonic reading: that clock
+	// stops while the computer sleeps, and a run across a sleep would record
+	// less than it took (background reads the start back from it).
+	started := time.Now().Round(0)
 	defer func() { result.Elapsed = time.Since(started) }()
 	// Written for every outcome, early failures included.
 	defer func() {
