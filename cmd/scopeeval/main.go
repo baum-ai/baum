@@ -137,6 +137,18 @@ func run(ctx context.Context, casesPath, dbPath, home, out string, backend confi
 		return err
 	}
 	defer func() { _ = store.Close() }()
+	// Scopes and unit replies the app already made would stand for the
+	// chosen backend and model: every run makes its own.
+	scratch, err := appdb.Open(copyPath, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = scratch.Close() }()
+	for _, table := range []string{"session_scope", "session_unit_call"} {
+		if _, err := scratch.ExecContext(ctx, `DELETE FROM `+table); err != nil {
+			return err
+		}
+	}
 	prefs := repos.DefaultPreferences()
 	if model != "" {
 		prefs.Decisions.Model = &model
@@ -172,12 +184,7 @@ func run(ctx context.Context, casesPath, dbPath, home, out string, backend confi
 	a.View = v.view()
 	var calls int
 	var spent float64
-	ledger, err := appdb.Open(copyPath, true)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = ledger.Close() }()
-	if err := ledger.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(cost_usd),0) FROM capture_attempt WHERE stage IN (?,?)`,
+	if err := scratch.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(cost_usd),0) FROM capture_attempt WHERE stage IN (?,?)`,
 		decisionlog.StageSessionScope, decisionlog.StageSessionUnit).Scan(&calls, &spent); err == nil {
 		fmt.Fprintf(os.Stderr, "scopeeval: %d model calls, $%.4f\n", calls, spent)
 	}
