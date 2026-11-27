@@ -779,7 +779,8 @@ with no estimate, as every requested run does.
   paths of every pull request due, as a sync does, and, before it places
   any, links to this machine's sessions those of the commits it read that
   were made in the last 7 days (`FeatureLookback`), as a sync links its
-  fresh commits; older commits are not linked.
+  fresh commits; older commits are linked only by the one-time pass over
+  every commit since activation that follows a rules change (`LinkVersion`).
 - **No cap.** As for a requested review, there is no spending cap and
   nothing about the price stops a build: a model with no price runs as any
   other, and the build runs to the end. Costs are recorded at API prices

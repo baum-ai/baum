@@ -8,6 +8,9 @@ as `checkpoint_sessions`, separately from `links`. Membership survives missing
 transcripts, but does not add linked session cards, transcript access, review
 context or feature attribution.
 
+When these linking rules change, raise `decisionlog.LinkVersion`, so the feature
+log links its commits since activation again.
+
 A link requires a recorded creation of the commit (`commit_ref`): a Git hook
 observation, a reflog entry or a transcript, described below. Every session
 with one links. Creation does not prove that the session authored all
