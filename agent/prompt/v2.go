@@ -17,8 +17,8 @@ import (
 // levels of agent/orchestrate). Change it with the text of any of its files:
 // review-v2-shared.md, review-map-v2.md, review-section-v3.md,
 // review-context-v3.md, review-tile-v1.md and its review-tile-<type>-v1.md
-// parts, and review-overview-v3.md.
-const V2Version = "review-v2-public-v3"
+// parts, and review-overview-v4.md.
+const V2Version = "review-v2-public-v4"
 
 //go:embed review-v2-shared.md
 var v2Shared string
@@ -47,7 +47,7 @@ var v2TileSequence string
 //go:embed review-tile-table-v1.md
 var v2TileTable string
 
-//go:embed review-overview-v3.md
+//go:embed review-overview-v4.md
 var v2Overview string
 
 // The baum.review/2 prompts a host can replace.

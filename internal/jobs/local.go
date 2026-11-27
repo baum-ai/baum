@@ -19,6 +19,7 @@ import (
 
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/agent/prompt"
+	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/addedtiles"
 	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/commitattribution"
@@ -70,6 +71,10 @@ type Local struct {
 	// token once the run ends. A nil server, or a nil ReviewMCP, runs the
 	// review without one.
 	ReviewMCP func(repository string, number int) (*agent.MCPServer, func(), error)
+	// UnitContext gives a tile review of a pull request in a review unit
+	// the unit's intent, Linear issues and sibling pull requests; nil gives
+	// none.
+	UnitContext *assemble.UnitContext
 }
 
 type identityVersions struct {
@@ -485,6 +490,9 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		// It is written as a baum.review/2 document, in levels, in a git
 		// worktree of the clone at the head.
 		options.V2 = &generate.V2{Clone: c.Path, MCP: l.ReviewMCP, Step: backend.step}
+		if l.UnitContext != nil {
+			options.V2.Unit = func(ctx context.Context, b *bundle.Bundle) string { return l.UnitContext.Text(ctx, p.Repository, b) }
+		}
 	}
 	// A details retry of a baum.review/2 version writes its failed
 	// sections again in levels (completeV2Details), whatever the setting is

@@ -56,6 +56,11 @@ type V2 struct {
 	Step func(string)
 	// Record receives every call's prompt, input and reply (replay).
 	Record func(orchestrate.Call)
+	// Unit, when set, reads the review unit context of the assembled pull
+	// request (assemble.UnitContext.Text). It starts with the run, beside
+	// the map and the sections, and its text is masked before the overview
+	// reads it (orchestrate.Run.Unit).
+	Unit func(ctx context.Context, b *bundle.Bundle) string
 	// Complete replaces reviewv2.Complete, for tests.
 	Complete orchestrate.CompleteFunc
 	// PreviousVersion is Previous's version number; Publish sets it.
@@ -127,6 +132,9 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 				v.Step(text)
 			}
 		},
+	}
+	if v.Unit != nil {
+		run.Unit = unitContext(runCtx, v.Unit, &b, redactor)
 	}
 	// A shell that reads, where the backend can sandbox it.
 	shellOff := ""
@@ -278,4 +286,27 @@ func (p markedV2Prompts) ReviewV2Instructions(ctx context.Context, backend strin
 	out.Shared = sessions.GenerationRunMarker + "\n" + out.Shared
 	out.Digest = prompt.V2Digest(out)
 	return out, nil
+}
+
+// unitContext starts reading the pull request's unit context now and
+// returns what the overview calls to wait for it: the masked text, or ""
+// when ctx ends first or masking fails.
+func unitContext(runCtx context.Context, read func(context.Context, *bundle.Bundle) string, b *bundle.Bundle, redactor *bundle.Redactor) func(context.Context) string {
+	ready := make(chan string, 1)
+	go func() {
+		text, _, err := redactor.RedactString(runCtx, read(runCtx, b))
+		if err != nil {
+			text = ""
+		}
+		ready <- text
+	}()
+	return func(ctx context.Context) string {
+		select {
+		case text := <-ready:
+			ready <- text
+			return text
+		case <-ctx.Done():
+			return ""
+		}
+	}
 }

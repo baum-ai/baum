@@ -3,6 +3,7 @@ package bundle
 import (
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // Reference kinds.
@@ -37,6 +38,22 @@ var (
 	imageURLPattern = regexp.MustCompile(`(?i)\bhttps?://\S+\.(?:png|jpe?g|gif|webp|svg)\b`)
 	videoURLPattern = regexp.MustCompile(`(?i)\bhttps?://\S+\.(?:mp4|mov|webm)\b`)
 )
+
+// branchKey is a lower-case issue key opening a segment of a branch name, as
+// Linear writes it (paul/wid-123-fix).
+var branchKey = regexp.MustCompile(`(?:^|/)([a-z][a-z0-9]{1,9}-\d+)(?:[-/_]|$)`)
+
+// BranchKeyText is the text of a branch to find issue keys in
+// (ExtractReferences): the branch, and its lower-case keys upper-cased.
+// Upper-casing the whole name would read keys out of setup-go-7.1.0 or
+// fix-utf-8.
+func BranchKeyText(branch string) string {
+	text := branch
+	for _, m := range branchKey.FindAllStringSubmatch(branch, -1) {
+		text += " " + strings.ToUpper(m[1])
+	}
+	return text
+}
 
 // ExtractReferences finds every recognised reference in text, tagging each
 // with source.

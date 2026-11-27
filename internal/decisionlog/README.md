@@ -1074,7 +1074,11 @@ requests they opened or made commits in form a unit.
   so new sessions and new links join on the next idle session. The
   scheduler runs one thing at a time, and `Run` holds a lock, so one run
   per repository (and one overall) goes at a time. A repository whose
-  session scope is off (Session scope, "Gate") is left as it is.
+  session scope is off (Session scope, "Gate") is left as it is. A tile
+  review calls `EnsureUnits` with its pull request's linked sessions: each
+  one never scoped gets its scope through `Ensure`, and when one did, `Run`
+  scopes the repository again, so the pull request is in its unit for that
+  review. It logs what fails and never fails the review.
 - `baum internal units <owner/name> [--scoper session]` prints a
   repository's units as JSON.
 

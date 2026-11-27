@@ -109,6 +109,30 @@ func (x *SessionScoper) Run(ctx context.Context, repository string) error {
 	return err
 }
 
+// EnsureUnits readies the units of a pull request's linked root sessions for
+// its review: a session whose scope was never extracted gets one now
+// (Scopes.Ensure), and when one was, the repository's units are scoped again.
+// Sessions with a stored scope cost nothing. It never fails: what it cannot
+// do it logs, and the review reads the units as they are.
+func (x *SessionScoper) EnsureUnits(ctx context.Context, repository string, sessions []Target) {
+	extracted := false
+	for _, t := range sessions {
+		t.Repository = repository
+		_, report, err := x.Scopes.Ensure(ctx, t)
+		if err != nil {
+			x.Scopes.logger().Warn("session scope for a review not extracted", "agent", t.Agent, "session", t.ID, "error", err)
+			continue
+		}
+		extracted = extracted || report.Outcome == OutcomeExtracted
+	}
+	if !extracted {
+		return
+	}
+	if err := x.Run(ctx, repository); err != nil {
+		x.Scopes.logger().Warn("review units for a review not scoped", "repository", repository, "error", err)
+	}
+}
+
 // Scope returns the repository's units from the root sessions whose scope was
 // extracted, keeping the IDs of current units they go on, else of removed
 // ones they bring back.

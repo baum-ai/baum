@@ -271,3 +271,21 @@ func TestSessionScoperKeepsIDsThroughAFailedCall(t *testing.T) {
 		t.Fatalf("%v, want %v", got, split)
 	}
 }
+
+// A review readies the units of its sessions: one never extracted gets its
+// scope and a unit at once; one with a stored scope costs nothing.
+func TestSessionScoperEnsureUnitsExtractsOnlyWhatIsMissing(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	write(t, f.path, claudeTurn("s1", 1, "Use SQLite for the cache.", "Done."))
+	f.backend.document = `{"intent":"Cache sessions in SQLite.","title":"SQLite session cache.","kind":"feature","other_work":[]}`
+	scoper.EnsureUnits(ctx, "o/r", []Target{{Agent: f.target.Agent, ID: f.target.ID}})
+	units, err := scoper.Units.UnitsOfSession(ctx, f.target.ID)
+	if err != nil || len(units) != 1 || units[0].Title != "SQLite session cache" || f.backend.calls != 1 {
+		t.Fatalf("%+v %v calls=%d", units, err, f.backend.calls)
+	}
+	scoper.EnsureUnits(ctx, "o/r", []Target{{Agent: f.target.Agent, ID: f.target.ID}})
+	if f.backend.calls != 1 {
+		t.Fatalf("calls=%d", f.backend.calls)
+	}
+}

@@ -766,6 +766,13 @@ func (o *orchestration) overviewLevel(ctx context.Context) {
 	session := o.mapSession
 	o.mu.Unlock()
 	results := overviewInput(sections, tiles, o.run.Bundle)
+	if o.run.Unit != nil {
+		wait, stop := context.WithTimeout(ctx, UnitWait)
+		if unit := o.run.Unit(wait); unit != "" {
+			results += "\n" + unit
+		}
+		stop()
+	}
 	if !o.run.NoReuse {
 		if prev := previousOverview(o.run.Previous); prev != "" {
 			results += "\n" + prev
