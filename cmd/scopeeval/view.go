@@ -85,7 +85,7 @@ func (b *viewBuilder) addCase(r caseResult) error {
 	var first, last time.Time
 	for i, s := range r.Sessions {
 		session := b.session(s.ID, s.Agent, r.Signals[i])
-		if first.IsZero() || session.StartedAt.Before(first) {
+		if !session.StartedAt.IsZero() && (first.IsZero() || session.StartedAt.Before(first)) {
 			first = session.StartedAt
 		}
 		if session.EndedAt.After(last) {
@@ -131,10 +131,17 @@ func (b *viewBuilder) addCase(r caseResult) error {
 
 // session adds a root session once, dated by its prompts.
 func (b *viewBuilder) session(id, agent string, signals decisionlog.ScopeSignals) *viewSession {
-	if s, ok := b.sessions[id]; ok {
+	s, ok := b.sessions[id]
+	if ok && (s.Vendor != "" || agent == "") {
 		return s
 	}
-	s := &viewSession{ID: id, Vendor: strings.ReplaceAll(agent, "-", "_")}
+	if !ok {
+		s = &viewSession{ID: id}
+		b.sessions[id] = s
+		b.out.Sessions = append(b.out.Sessions, s)
+	}
+	// A proposed unit can name a session before its own case adds it.
+	s.Vendor = strings.ReplaceAll(agent, "-", "_")
 	if len(signals.Branches) > 0 {
 		s.Branch = signals.Branches[0]
 	}
@@ -149,8 +156,6 @@ func (b *viewBuilder) session(id, agent string, signals decisionlog.ScopeSignals
 			s.EndedAt = p.At.UTC()
 		}
 	}
-	b.sessions[id] = s
-	b.out.Sessions = append(b.out.Sessions, s)
 	return s
 }
 
