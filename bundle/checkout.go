@@ -201,9 +201,11 @@ const binarySniffBytes = 8000
 // export, so the archive always stays within MaxTotalBytes and MaxTotalFiles.
 // Binary files are omitted with OmittedBinaryReason.
 //
-// A compared path the diff holds as text is never treated as binary: the
-// archive applies working-tree-encoding, so a UTF-16 text file arrives with
-// NUL bytes although git diffs its canonical content as text.
+// A compared path the diff holds as text is never treated as binary: git's
+// decision on the committed bytes stands over the sniff. The export holds
+// those bytes (no attribute such as working-tree-encoding is applied), so
+// the two agree; the rule keeps a text file in the checkout if they ever
+// differ.
 func (b *CheckoutBuilder) WriteArchive(ctx context.Context, pinned PinnedExport, head, mergeBase string, hunks []Hunk, output io.Writer) (omissions []CheckoutOmission, err error) {
 	submodules, err := submodulePaths(ctx, pinned, head)
 	if err != nil {
