@@ -201,6 +201,9 @@ type Result struct {
 	// outline stage's validation repairs and the replies its harness
 	// rejected against the schema, which tile reviews widen.
 	OutlineRepairs, OutlineRejections int
+	// ReusedSections, for a staged run, are the sections whose details were
+	// taken from a previous version or a member's review, not written.
+	ReusedSections []string
 	// V2, for a baum.review/2 run (Options.V2), is what its levels did; its
 	// Outcome is Outcome before masking.
 	V2 *orchestrate.Outcome
@@ -394,7 +397,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	var genErr, redactErr error
 	closed := 0
 	if staged {
-		continued.Run, continued.Prompts, continued.NoReuse = run, stagedPrompts, o.NoReuse
+		continued.Run, continued.Prompts, continued.NoReuse, continued.Unit = run, stagedPrompts, o.NoReuse, o.Group != nil
 		if o.Group != nil && len(o.Group.MemberSections) > 0 {
 			if continued.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff); err != nil {
 				return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))
@@ -429,6 +432,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		var stages agent.StagedOutcome
 		stages, document, genErr = generator.StagedReview(runCtx, continued)
 		result.OutlineRepairs, result.OutlineRejections = stages.Outline.ValidationRepairs, stages.Outline.StructuredOutputRejections
+		result.ReusedSections = stages.Details.Reused
 		if stopDrafts != nil {
 			stopDrafts()
 		}

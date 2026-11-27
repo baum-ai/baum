@@ -52,7 +52,16 @@ type StagedRun struct {
 	// version could supply. Tools that measure the prompts, not the reuse, set
 	// it; the desktop never does.
 	NoReuse bool
+	// Unit marks a review of several pull requests (a review unit's or a
+	// group's), which is about as long as one pull request's: its overview
+	// text has at most UnitOverviewWords words, and its context keeps only
+	// its area.
+	Unit bool
 }
+
+// UnitOverviewWords bounds the overview text of a review of several pull
+// requests (StagedRun.Unit). The unit prompt asks for under 80 words.
+const UnitOverviewWords = 90
 
 // StagedProgress is one stage result of a staged review.
 type StagedProgress struct {
@@ -417,6 +426,9 @@ func (s *stagedReview) outlineStage(ctx context.Context) error {
 			return Verdict{}, err
 		}
 		prepared, findings := s.g.Validator.PrepareOutline(masked, s.run.Bundle, s.run.Directory)
+		if s.run.Unit {
+			findings = strings.Trim(findings+"\n"+unitOverviewFinding(prepared), "\n")
+		}
 		outline = prepared
 		s.log(ctx, StageOutline, pass.Number, findings, prepared)
 		// A repair corrects the outline alone.
@@ -681,6 +693,9 @@ func (s *stagedReview) contextStage(ctx context.Context, budgets Budgets) {
 		if findings != "" {
 			return Verdict{Document: reply, Findings: findings, Stop: outcome.IdentifierRedaction.MaskedClosed > 0}, nil
 		}
+		if s.run.Unit {
+			prepared = areaOnly(prepared)
+		}
 		accepted = prepared
 		return Verdict{Document: []byte(`{"context":` + string(prepared) + `}`)}, nil
 	}
@@ -781,4 +796,34 @@ func (o *Outcome) add(stage Outcome) {
 	}
 	o.Diagnostics = append(o.Diagnostics, stage.Diagnostics[:min(len(stage.Diagnostics), MaxDiagnostics-len(o.Diagnostics))]...)
 	o.Sessions = append(o.Sessions, stage.Sessions...)
+}
+
+// unitOverviewFinding is the finding of a unit's overview text longer than
+// UnitOverviewWords words, or "".
+func unitOverviewFinding(outline []byte) string {
+	var document struct {
+		Summary struct {
+			Text string `json:"text"`
+		} `json:"summary"`
+	}
+	if json.Unmarshal(outline, &document) != nil {
+		return ""
+	}
+	if n := len(strings.Fields(document.Summary.Text)); n > UnitOverviewWords {
+		return fmt.Sprintf("summary text has %d words; the overview of several pull requests has at most %d: say what the unit achieves and how its pull requests fit together, and leave each part's specifics to its section", n, UnitOverviewWords)
+	}
+	return ""
+}
+
+// areaOnly keeps only the area of a context, as a unit's review shows it.
+func areaOnly(context []byte) []byte {
+	var parts map[string]json.RawMessage
+	if json.Unmarshal(context, &parts) != nil || parts["area"] == nil {
+		return context
+	}
+	encoded, err := json.Marshal(map[string]json.RawMessage{"area": parts["area"]})
+	if err != nil {
+		return context
+	}
+	return encoded
 }

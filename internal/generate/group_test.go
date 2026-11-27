@@ -357,7 +357,7 @@ func TestUnitRunReusesMemberSections(t *testing.T) {
 	if err := json.Unmarshal(result.Document, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "The whole change." || !slices.Contains(doc.Sections[1].PullRequests, 8) {
+	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "The whole change. Details are in #7's review." || !slices.Equal(result.ReusedSections, []string{reused}) || !slices.Contains(doc.Sections[1].PullRequests, 8) {
 		t.Errorf("sections %+v", doc.Sections)
 	}
 	f.requireClean(t)
