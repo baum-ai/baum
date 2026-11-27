@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -712,11 +713,122 @@ func ReusableSectionDetails(previous *bundlepkg.PreviousVersion, outline []byte,
 			risks = append(risks, risk)
 		}
 		part["risks"] = risks
+		// Evidence of kind "ci" is no longer authored (the page shows the
+		// checks), but versions written when it was still carry it.
+		var dropped []string
+		evidence := []any{}
+		for _, item := range jsonObjects(part["evidence"]) {
+			if item["kind"] == "ci" {
+				id, _ := item["id"].(string)
+				dropped = append(dropped, id)
+				continue
+			}
+			evidence = append(evidence, item)
+		}
+		if part["evidence"] != nil {
+			part["evidence"] = evidence
+		}
+		dropReferences(part, dropped)
 		if encoded, err := json.Marshal(part); err == nil {
 			reusable[section.ID] = encoded
 		}
 	}
 	return reusable
+}
+
+// PruneReusedSectionDetails drops from reused section details the items its
+// findings name, so a section a previous version wrote is kept when only some
+// of its wording breaks a rule written since: the evidence items and
+// behaviour steps whose IDs the findings name, and the attention when they
+// name it. A summary or a risk is not dropped. It reports whether it dropped
+// anything; the caller validates the result again.
+func PruneReusedSectionDetails(details []byte, findings string) ([]byte, bool) {
+	part, err := decodeObject(details, "section details")
+	if err != nil {
+		return nil, false
+	}
+	named := func(id string) bool {
+		return id != "" && regexp.MustCompile(`\b`+regexp.QuoteMeta(id)+`\b`).MatchString(findings)
+	}
+	var dropped []string
+	if part["evidence"] != nil {
+		evidence := []any{}
+		for _, item := range jsonObjects(part["evidence"]) {
+			if id, _ := item["id"].(string); named(id) {
+				dropped = append(dropped, id)
+				continue
+			}
+			evidence = append(evidence, item)
+		}
+		part["evidence"] = evidence
+	}
+	for _, block := range jsonObjects(part["blocks"]) {
+		if block["kind"] != "behavior" {
+			continue
+		}
+		steps := []any{}
+		for _, step := range jsonObjects(block["steps"]) {
+			if id, _ := step["id"].(string); named(id) {
+				dropped = append(dropped, id)
+				continue
+			}
+			steps = append(steps, step)
+		}
+		block["steps"] = steps
+	}
+	changed := len(dropped) > 0
+	if part["attention"] != nil && regexp.MustCompile(`\) attention\b`).MatchString(findings) {
+		part["attention"], changed = nil, true
+	}
+	if !changed {
+		return details, false
+	}
+	blocks := []any{}
+	for _, block := range jsonObjects(part["blocks"]) {
+		if block["kind"] == "behavior" && len(jsonObjects(block["steps"])) == 0 {
+			continue
+		}
+		blocks = append(blocks, block)
+	}
+	if part["blocks"] != nil {
+		part["blocks"] = blocks
+	}
+	dropReferences(part, dropped)
+	encoded, err := json.Marshal(part)
+	if err != nil {
+		return nil, false
+	}
+	return encoded, true
+}
+
+// dropReferences removes the given IDs from every list of strings under
+// node, such as an attention's refs or a behaviour step's evidence.
+func dropReferences(node any, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	switch node := node.(type) {
+	case map[string]any:
+		for key, child := range node {
+			if list, ok := child.([]any); ok && len(list) > 0 {
+				if _, isString := list[0].(string); isString {
+					kept := []any{}
+					for _, item := range list {
+						if text, _ := item.(string); !slices.Contains(ids, text) {
+							kept = append(kept, item)
+						}
+					}
+					node[key] = kept
+					continue
+				}
+			}
+			dropReferences(child, ids)
+		}
+	case []any:
+		for _, child := range node {
+			dropReferences(child, ids)
+		}
+	}
 }
 
 // NewImages reports whether offered holds an image the previous version was

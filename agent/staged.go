@@ -490,6 +490,11 @@ func (s *stagedReview) reuse() []string {
 	for _, section := range outline.Sections {
 		if details, ok := reusable[section.ID]; ok {
 			merged, findings := s.g.Validator.PrepareReusedSectionDetails(s.parts.Outline, details, s.run.Bundle, s.run.Directory)
+			// Details that break only a wording rule written since keep the
+			// rest, without the items the findings name.
+			if pruned, ok := review.PruneReusedSectionDetails(details, findings); findings != "" && ok {
+				merged, findings = s.g.Validator.PrepareReusedSectionDetails(s.parts.Outline, pruned, s.run.Bundle, s.run.Directory)
+			}
 			if findings == "" {
 				s.parts.Sections[section.ID] = merged
 				s.outcome.Details.Reused = append(s.outcome.Details.Reused, section.ID)
