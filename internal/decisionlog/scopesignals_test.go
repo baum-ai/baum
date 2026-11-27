@@ -1,0 +1,220 @@
+package decisionlog
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/baum-ai/baum/decisions"
+	"github.com/baum-ai/baum/internal/livesessions"
+	"github.com/baum-ai/baum/sessions/session"
+)
+
+const (
+	scopeRepo   = "acme/widgets"
+	claudeScope = "5f0c2a1e-7b3d-4c8e-9a6f-0d1e2f3a4b5c"
+	codexScope  = "019f1111-2222-7000-8000-333344445555"
+)
+
+// scopeGraph maps a fixture of testdata/scope, copied into a home of its own
+// at the agent's store path, as the daemon would find it.
+func scopeGraph(t *testing.T, agent, id, fixture, storePath string) *session.Graph {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.CopyFS(filepath.Join(home, storePath), os.DirFS(filepath.Join("testdata", "scope", fixture))); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(home, storePath))
+	var path string
+	for _, e := range entries {
+		if !e.IsDir() {
+			path = filepath.Join(home, storePath, e.Name())
+		}
+	}
+	loc, err := livesessions.Locate(home, "", agent, id, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := loc.Graph()
+	if err != nil || g == nil {
+		t.Fatalf("graph: %v", err)
+	}
+	return g
+}
+
+func execScope(t *testing.T, s *Store, query string, args ...any) {
+	t.Helper()
+	if _, err := s.db.Exec(query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScopeSignalsClaudeCodeWithSubagentAndStore(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, &clock{t0})
+	g := scopeGraph(t, livesessions.AgentClaudeCode, claudeScope, "claude", filepath.Join(".claude", "projects", "-work-widgets"))
+
+	// The feature log linked two of the session's commits: one in the pull
+	// request its subagent opened, one in a pull request another session
+	// opened. Another session's commit stays out.
+	if _, err := s.Activate(ctx, scopeRepo); err != nil {
+		t.Fatal(err)
+	}
+	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
+(?,42,'Session scope signals','open','paul/eng-2318-session-scope-signals','h42','b',0,0),
+(?,44,'Scoper for ENG-2320','open','paul/scoper','h44','b',0,0)`, scopeRepo, scopeRepo)
+	execScope(t, s, `INSERT INTO pull_commit(repository,number,sha,committed_at) VALUES (?,42,'c1',0),(?,44,'c2',0),(?,44,'c3',0)`, scopeRepo, scopeRepo, scopeRepo)
+	execScope(t, s, `INSERT INTO session_commit(agent,session_id,repository,sha,method,confidence) VALUES
+('claude-code',?,?,'c1','commit_ref',1),('claude-code',?,?,'c2','reflog',0.9),('codex','other',?,'c3','commit_ref',1)`,
+		claudeScope, scopeRepo, claudeScope, scopeRepo, scopeRepo)
+	if err := s.Save(ctx, Extraction{Meta: Meta{Agent: "claude-code", ID: claudeScope, Repository: scopeRepo, Fingerprint: "f"}, ContentHash: "h",
+		Decisions: []decisions.Decision{{ID: "d1", Title: "No model", Summary: "Signals are read without a model.", Category: decisions.CategoryImplementation, Who: decisions.WhoHuman, Turns: []int{1}}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.ScopeSignals(ctx, "claude-code", claudeScope, scopeRepo, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prompts []string
+	for _, p := range got.Prompts {
+		prompts = append(prompts, p.Text)
+	}
+	if want := []string{
+		"Implement ENG-2318: collect each session's scope signals without a model.",
+		"/review focus on the tests",
+		"Also open one for the Codex fixture, as in ENG-2320.",
+	}; !reflect.DeepEqual(prompts, want) {
+		t.Fatalf("prompts = %q", prompts)
+	}
+	if got.Prompts[0].At == nil || !got.Prompts[0].At.Equal(time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("first prompt at %v", got.Prompts[0].At)
+	}
+	if !reflect.DeepEqual(got.Branches, []string{"paul/eng-2318-session-scope-signals"}) {
+		t.Fatalf("branches = %q", got.Branches)
+	}
+	// 42 was created by the subagent and holds a linked commit; 44 only
+	// holds one; 7 was a failed `gh pr create` and is not the session's.
+	wantPulls := []ScopePull{
+		{Repository: scopeRepo, Number: 42, Title: "Session scope signals", State: "open", HeadRef: "paul/eng-2318-session-scope-signals", Created: true, LinkedCommits: 1},
+		{Repository: scopeRepo, Number: 44, Title: "Scoper for ENG-2320", State: "open", HeadRef: "paul/scoper", LinkedCommits: 1},
+	}
+	if !reflect.DeepEqual(got.PullRequests, wantPulls) {
+		t.Fatalf("pulls = %+v", got.PullRequests)
+	}
+	if want := []ScopeCommit{{SHA: "c1", Method: "commit_ref", Confidence: 1}, {SHA: "c2", Method: "reflog", Confidence: 0.9}}; !reflect.DeepEqual(got.Commits, want) {
+		t.Fatalf("commits = %+v", got.Commits)
+	}
+	if want := []ScopeIssueKey{{Key: "ENG-2318", Sources: []string{"prompt", "branch", "pull_request"}}, {Key: "ENG-2320", Sources: []string{"prompt", "pull_request"}}}; !reflect.DeepEqual(got.IssueKeys, want) {
+		t.Fatalf("issue keys = %+v", got.IssueKeys)
+	}
+	if want := []ScopeDecision{{ID: "d1", Title: "No model", Summary: "Signals are read without a model."}}; !reflect.DeepEqual(got.Decisions, want) {
+		t.Fatalf("decisions = %+v", got.Decisions)
+	}
+	if got.Missing != nil || got.Fingerprint == "" {
+		t.Fatalf("missing = %v, fingerprint %q", got.Missing, got.Fingerprint)
+	}
+
+	// Read again unchanged, the fingerprint holds; a new linked commit moves it.
+	again, _ := s.ScopeSignals(ctx, "claude-code", claudeScope, scopeRepo, g)
+	if again.Fingerprint != got.Fingerprint {
+		t.Fatal("fingerprint moved without a change")
+	}
+	execScope(t, s, `INSERT INTO session_commit(agent,session_id,repository,sha,method,confidence) VALUES ('claude-code',?,?,'c3','reflog',0.9)`, claudeScope, scopeRepo)
+	changed, _ := s.ScopeSignals(ctx, "claude-code", claudeScope, scopeRepo, g)
+	if changed.Fingerprint == got.Fingerprint || changed.PullRequests[1].LinkedCommits != 2 {
+		t.Fatalf("after a new commit: %+v", changed.PullRequests)
+	}
+}
+
+func TestScopeSignalsCodexMarksUnlinkedAndUncapturedMissing(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, &clock{t0})
+	g := scopeGraph(t, livesessions.AgentCodex, codexScope, "codex", filepath.Join(".codex", "sessions", "2026", "11", "27"))
+
+	got, err := s.ScopeSignals(ctx, "codex", codexScope, scopeRepo, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Prompts) != 1 || got.Prompts[0].Text != "Fix the retry backoff and open a PR." {
+		t.Fatalf("prompts = %+v", got.Prompts)
+	}
+	if !reflect.DeepEqual(got.Branches, []string{"fix/eng-77-retry-backoff"}) {
+		t.Fatalf("branches = %q", got.Branches)
+	}
+	if want := []ScopePull{{Repository: scopeRepo, Number: 43, Created: true}}; !reflect.DeepEqual(got.PullRequests, want) {
+		t.Fatalf("pulls = %+v", got.PullRequests)
+	}
+	if want := []ScopeIssueKey{{Key: "ENG-77", Sources: []string{"branch"}}}; !reflect.DeepEqual(got.IssueKeys, want) {
+		t.Fatalf("issue keys = %+v", got.IssueKeys)
+	}
+	// The feature log never linked this repository, and no capture ran:
+	// missing, not empty.
+	if want := map[string]string{SignalCommits: MissingNotLinked, SignalDecisions: MissingNotCaptured}; !reflect.DeepEqual(got.Missing, want) {
+		t.Fatalf("missing = %v", got.Missing)
+	}
+	encoded, _ := json.Marshal(got)
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(encoded, &fields)
+	if string(fields["commits"]) != "null" || string(fields["decisions"]) != "null" {
+		t.Fatalf("missing signals encode as %s and %s", fields["commits"], fields["decisions"])
+	}
+
+	// A capture skipped before any extraction names its reason; linked with
+	// no commits is empty.
+	if _, err := s.Activate(ctx, scopeRepo); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Skip(ctx, Meta{Agent: "codex", ID: codexScope, Repository: scopeRepo}, ReasonTooLarge); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.ScopeSignals(ctx, "codex", codexScope, scopeRepo, g)
+	if want := map[string]string{SignalDecisions: ReasonTooLarge}; !reflect.DeepEqual(got.Missing, want) || got.Commits == nil || len(got.Commits) != 0 {
+		t.Fatalf("missing = %v, commits %v", got.Missing, got.Commits)
+	}
+}
+
+// A Cursor session, as its mapper writes one: terminal commands under
+// run_terminal_cmd, and no branch recorded.
+func TestScopeSignalsCursorWithoutBranch(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, &clock{t0})
+	out := "https://github.com/Acme/Widgets/pull/45\n"
+	g := &session.Graph{
+		Sessions:   []session.Session{{ID: "cur1", Outcome: session.OutcomeUnknown}},
+		UserInputs: []session.UserInput{{ID: "i1", SessionID: "cur1", Text: "Ship ENG-9 and open the PR", Kind: session.KindPrompt, Origin: session.OriginHuman}},
+		ToolUses: []session.ToolUse{{ID: "t1", SessionID: "cur1", UserInputID: "i1", Name: "run_terminal_cmd", Verb: session.VerbExecute,
+			Input: json.RawMessage(`{"command":"gh pr create --fill"}`), Status: session.StatusOK}},
+		ToolResults: []session.ToolResult{{ID: "r1", ToolUseID: "t1", SessionID: "cur1", UserInputID: "i1", Status: session.StatusOK, OutputText: &out}},
+	}
+	got, err := s.ScopeSignals(ctx, "cursor", "cur1", scopeRepo, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []ScopePull{{Repository: scopeRepo, Number: 45, Created: true}}; !reflect.DeepEqual(got.PullRequests, want) {
+		t.Fatalf("pulls = %+v", got.PullRequests)
+	}
+	if got.Branches != nil || got.Missing[SignalBranches] != MissingNotRecorded {
+		t.Fatalf("branches %v, missing %v", got.Branches, got.Missing)
+	}
+	if len(got.IssueKeys) != 1 || got.IssueKeys[0].Key != "ENG-9" {
+		t.Fatalf("issue keys = %+v", got.IssueKeys)
+	}
+}
+
+func TestScopeSignalsWithoutTranscript(t *testing.T) {
+	s := openStore(t, &clock{t0})
+	got, err := s.ScopeSignals(context.Background(), "claude-code", "gone", scopeRepo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{SignalPrompts: MissingTranscript, SignalBranches: MissingTranscript, SignalPullRequests: MissingTranscript,
+		SignalCommits: MissingNotLinked, SignalDecisions: MissingNotCaptured}
+	if !reflect.DeepEqual(got.Missing, want) || got.Prompts != nil || got.PullRequests != nil || len(got.IssueKeys) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

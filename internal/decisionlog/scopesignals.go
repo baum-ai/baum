@@ -1,0 +1,400 @@
+package decisionlog
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/baum-ai/baum/bundle"
+	"github.com/baum-ai/baum/sessions/prompttext"
+	"github.com/baum-ai/baum/sessions/session"
+)
+
+// The signals ScopeSignals.Missing names.
+const (
+	SignalPrompts      = "prompts"
+	SignalBranches     = "branches"
+	SignalCommits      = "commits"
+	SignalPullRequests = "pull_requests"
+	SignalDecisions    = "decisions"
+)
+
+// Why a signal is missing. A skipped decision capture gives its skip reason
+// (ReasonTooLarge and the others) instead.
+const (
+	MissingTranscript  = "transcript_unavailable"
+	MissingNotRecorded = "not_recorded"
+	MissingNotLinked   = "not_linked"
+	MissingNotCaptured = "not_captured"
+)
+
+// ScopeSignals is what one root session set out to do and what it produced,
+// read without a model (README.md, "Session scope signals"). A signal that
+// could not be read is nil and named in Missing; an empty one was read and
+// holds nothing.
+type ScopeSignals struct {
+	Agent      string `json:"agent"`
+	SessionID  string `json:"session_id"`
+	Repository string `json:"repository"`
+	// Prompts are the person's prompts to the root session in order: the
+	// first prompt, then the steering ones.
+	Prompts      []ScopePrompt   `json:"prompts"`
+	IssueKeys    []ScopeIssueKey `json:"issue_keys"`
+	Branches     []string        `json:"branches"`
+	PullRequests []ScopePull     `json:"pull_requests"`
+	Commits      []ScopeCommit   `json:"commits"`
+	Decisions    []ScopeDecision `json:"decisions"`
+	// Missing maps a signal (SignalPrompts and the others) to why it could not
+	// be read.
+	Missing map[string]string `json:"missing,omitempty"`
+	// Fingerprint changes whenever any other field does.
+	Fingerprint string `json:"fingerprint"`
+}
+
+// ScopePrompt is one prompt the person sent; a slash command reads as typed.
+type ScopePrompt struct {
+	Text string     `json:"text"`
+	At   *time.Time `json:"at,omitempty"`
+}
+
+// ScopeIssueKey is an issue key (ENG-123) and where it appeared: "prompt",
+// "branch" or "pull_request".
+type ScopeIssueKey struct {
+	Key     string   `json:"key"`
+	Sources []string `json:"sources"`
+}
+
+// ScopePull is a pull request the session created (a recorded `gh pr create`
+// or create_pull_request call) or contributed linked commits to.
+type ScopePull struct {
+	Repository    string `json:"repository"`
+	Number        int    `json:"number"`
+	Title         string `json:"title,omitempty"`
+	State         string `json:"state,omitempty"`
+	HeadRef       string `json:"head_ref,omitempty"`
+	Created       bool   `json:"created"`
+	LinkedCommits int    `json:"linked_commits"`
+}
+
+// ScopeCommit is a commit linked to the session, as the feature log links it.
+type ScopeCommit struct {
+	SHA        string  `json:"sha"`
+	Method     string  `json:"method"`
+	Confidence float64 `json:"confidence"`
+}
+
+// ScopeDecision is one of the session's current decisions.
+type ScopeDecision struct {
+	ID      string `json:"id"`
+	Title   string `json:"title,omitempty"`
+	Summary string `json:"summary"`
+}
+
+// ScopeSignals reads the signals of the root session agent/id in repository
+// (owner/name). graph is the session's mapped tree, subagents included, or
+// nil when its transcript cannot be read. Nothing is stored: called again
+// after the session changed, it reads the change.
+func (s *Store) ScopeSignals(ctx context.Context, agent, id, repository string, graph *session.Graph) (ScopeSignals, error) {
+	out := ScopeSignals{Agent: agent, SessionID: id, Repository: repository, Missing: map[string]string{}}
+	var created []ScopePull
+	if graph == nil {
+		out.Missing[SignalPrompts] = MissingTranscript
+		out.Missing[SignalBranches] = MissingTranscript
+	} else {
+		out.Prompts = scopePrompts(graph)
+		out.Branches = scopeBranches(graph)
+		if len(out.Branches) == 0 {
+			out.Branches = nil
+			out.Missing[SignalBranches] = MissingNotRecorded
+		}
+		created = createdPulls(graph)
+	}
+
+	linked, err := s.linkedScope(ctx, &out)
+	if err != nil {
+		return ScopeSignals{}, err
+	}
+	if graph != nil || linked {
+		out.PullRequests = mergePulls(created, out.PullRequests)
+		if err := s.describePulls(ctx, out.Repository, out.PullRequests); err != nil {
+			return ScopeSignals{}, err
+		}
+	} else {
+		out.Missing[SignalPullRequests] = MissingTranscript
+	}
+
+	if err := s.scopeDecisions(ctx, &out); err != nil {
+		return ScopeSignals{}, err
+	}
+	out.IssueKeys = scopeIssueKeys(out)
+	if len(out.Missing) == 0 {
+		out.Missing = nil
+	}
+	sum, err := json.Marshal(out)
+	if err != nil {
+		return ScopeSignals{}, err
+	}
+	hash := sha256.Sum256(sum)
+	out.Fingerprint = hex.EncodeToString(hash[:])
+	return out, nil
+}
+
+// linkedScope reads the session's linked commits and the pull requests they
+// are in. It reports false, marking both missing, when the feature log never
+// linked the repository's commits.
+func (s *Store) linkedScope(ctx context.Context, out *ScopeSignals) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM pull_sync WHERE repository=?`, out.Repository).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		out.Missing[SignalCommits] = MissingNotLinked
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	out.Commits, err = collect(func(rows *sql.Rows) (c ScopeCommit, err error) {
+		return c, rows.Scan(&c.SHA, &c.Method, &c.Confidence)
+	})(s.db.QueryContext(ctx, `SELECT sha, method, confidence FROM session_commit
+WHERE repository=? AND agent=? AND session_id=? ORDER BY sha`, out.Repository, out.Agent, out.SessionID))
+	if err != nil {
+		return false, err
+	}
+	out.PullRequests, err = collect(func(rows *sql.Rows) (p ScopePull, err error) {
+		p.Repository = out.Repository
+		return p, rows.Scan(&p.Number, &p.LinkedCommits)
+	})(s.db.QueryContext(ctx, `SELECT pc.number, COUNT(DISTINCT pc.sha) FROM session_commit sc
+JOIN pull_commit pc ON pc.repository=sc.repository AND pc.sha=sc.sha
+WHERE sc.repository=? AND sc.agent=? AND sc.session_id=? GROUP BY pc.number ORDER BY pc.number`, out.Repository, out.Agent, out.SessionID))
+	if out.Commits == nil {
+		out.Commits = []ScopeCommit{}
+	}
+	return true, err
+}
+
+// describePulls fills in the title, state and head branch of the pull
+// requests of repository the feature log listed.
+func (s *Store) describePulls(ctx context.Context, repository string, pulls []ScopePull) error {
+	for i := range pulls {
+		if !strings.EqualFold(pulls[i].Repository, repository) {
+			continue
+		}
+		pulls[i].Repository = repository
+		err := s.db.QueryRowContext(ctx, `SELECT title, state, head_ref FROM pull_request WHERE repository=? AND number=?`,
+			pulls[i].Repository, pulls[i].Number).Scan(&pulls[i].Title, &pulls[i].State, &pulls[i].HeadRef)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
+}
+
+// scopeDecisions reads the session's current decisions, missing when no
+// capture extracted the session.
+func (s *Store) scopeDecisions(ctx context.Context, out *ScopeSignals) error {
+	var reason string
+	var extracted sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT skip_reason, extracted_at FROM capture_session WHERE agent=? AND session_id=?`,
+		out.Agent, out.SessionID).Scan(&reason, &extracted)
+	if errors.Is(err, sql.ErrNoRows) {
+		out.Missing[SignalDecisions] = MissingNotCaptured
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !extracted.Valid {
+		out.Missing[SignalDecisions] = cmp.Or(reason, MissingNotCaptured)
+		return nil
+	}
+	current, err := s.Current(ctx, SessionKey{Agent: out.Agent, ID: out.SessionID})
+	if err != nil {
+		return err
+	}
+	out.Decisions = make([]ScopeDecision, 0, len(current))
+	for _, d := range current {
+		out.Decisions = append(out.Decisions, ScopeDecision{ID: d.ID, Title: d.Title, Summary: d.Summary})
+	}
+	return nil
+}
+
+var (
+	slashName = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
+	slashArgs = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+)
+
+// scopePrompts are the root session's prompts from its person, in order.
+// Subagent prompts are the agent's, not the person's.
+func scopePrompts(g *session.Graph) []ScopePrompt {
+	prompts := []ScopePrompt{}
+	root := g.Root()
+	if root == nil {
+		return prompts
+	}
+	for _, in := range g.UserInputs {
+		if in.SessionID != root.ID || in.Origin != session.OriginHuman {
+			continue
+		}
+		var text string
+		switch in.Kind {
+		case session.KindPrompt:
+			text = prompttext.Strip(in.Text)
+		case session.KindSlashCommand:
+			text = slashCommand(in.Text)
+		}
+		if text != "" {
+			prompts = append(prompts, ScopePrompt{Text: text, At: in.TriggeredAt})
+		}
+	}
+	return prompts
+}
+
+// slashCommand is a recorded slash command as typed: its name and arguments.
+func slashCommand(text string) string {
+	name := slashName.FindStringSubmatch(text)
+	if name == nil {
+		return prompttext.Strip(text)
+	}
+	command := strings.TrimSpace(name[1])
+	if args := slashArgs.FindStringSubmatch(text); args != nil && strings.TrimSpace(args[1]) != "" {
+		command += " " + strings.TrimSpace(args[1])
+	}
+	return command
+}
+
+// scopeBranches are the branches the root session and its subagents
+// recorded working on, in the order first recorded.
+func scopeBranches(g *session.Graph) []string {
+	var branches []string
+	add := func(b string) {
+		if b = strings.TrimSpace(b); b != "" && b != "HEAD" && !slices.Contains(branches, b) {
+			branches = append(branches, b)
+		}
+	}
+	for _, s := range g.Sessions {
+		if s.GitBranch != nil {
+			add(*s.GitBranch)
+		}
+	}
+	attrs := slices.Clone(g.Attributes)
+	slices.SortStableFunc(attrs, func(a, b session.SessionAttribute) int { return a.ValidFrom.Compare(b.ValidFrom) })
+	for _, a := range attrs {
+		if a.Key != "gitBranch" && a.Key != "git.branch" {
+			continue
+		}
+		var b string
+		if json.Unmarshal(a.Value, &b) == nil {
+			add(b)
+		}
+	}
+	return branches
+}
+
+var (
+	pullURL = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
+	// ghPRCreate is `gh pr create` in a call's JSON input, the gh binary
+	// named by its path or by a variable ("$GH") too.
+	ghPRCreate = regexp.MustCompile(`(?i)\bgh[\\"'}]*\s+pr\s+create\b`)
+	// failedExit is a non-zero exit status in a shell result, as Codex
+	// reports it.
+	failedExit = regexp.MustCompile(`Process exited with code -?[1-9]|"exit_code"\s*:\s*-?[1-9]`)
+)
+
+// createdPulls are the pull requests a successful `gh pr create` command or
+// create_pull_request tool call in the tree reported creating. Codex leaves
+// a call's status unknown, so only a call recorded as failed, or whose
+// result reports a non-zero exit, is left out.
+func createdPulls(g *session.Graph) []ScopePull {
+	results := make(map[string]session.ToolResult, len(g.ToolResults))
+	for _, r := range g.ToolResults {
+		results[r.ToolUseID] = r
+	}
+	var pulls []ScopePull
+	for _, use := range g.ToolUses {
+		creates := strings.Contains(strings.ToLower(use.Name), "create_pull_request") ||
+			(use.Verb == session.VerbExecute && ghPRCreate.Match(use.Input))
+		result, ok := results[use.ID]
+		if !creates || !ok || (result.Status != session.StatusOK && result.Status != session.StatusUnknown) {
+			continue
+		}
+		output := string(result.Output)
+		if result.OutputText != nil {
+			output = *result.OutputText
+		}
+		if failedExit.MatchString(output) {
+			continue
+		}
+		for _, m := range pullURL.FindAllStringSubmatch(output, -1) {
+			number, _ := strconv.Atoi(m[2])
+			pulls = mergePulls(pulls, []ScopePull{{Repository: m[1], Number: number, Created: true}})
+		}
+	}
+	return pulls
+}
+
+// mergePulls joins two lists of pull requests, one entry per pull request.
+func mergePulls(a, b []ScopePull) []ScopePull {
+	out := slices.Clone(a)
+	for _, p := range b {
+		i := slices.IndexFunc(out, func(q ScopePull) bool {
+			return q.Number == p.Number && strings.EqualFold(q.Repository, p.Repository)
+		})
+		if i < 0 {
+			out = append(out, p)
+			continue
+		}
+		out[i].Created = out[i].Created || p.Created
+		out[i].LinkedCommits += p.LinkedCommits
+	}
+	slices.SortFunc(out, func(x, y ScopePull) int {
+		if c := strings.Compare(strings.ToLower(x.Repository), strings.ToLower(y.Repository)); c != 0 {
+			return c
+		}
+		return x.Number - y.Number
+	})
+	if out == nil {
+		out = []ScopePull{}
+	}
+	return out
+}
+
+// scopeIssueKeys are the issue keys in the prompts, the branches and the
+// pull requests' titles and branches, in the order first seen. Branch names
+// are matched case-insensitively, as Linear writes them in lower case.
+func scopeIssueKeys(sig ScopeSignals) []ScopeIssueKey {
+	keys := []ScopeIssueKey{}
+	add := func(text, source string) {
+		for _, ref := range bundle.ExtractReferences(text, source) {
+			if ref.Kind != bundle.ReferenceIssueKey {
+				continue
+			}
+			i := slices.IndexFunc(keys, func(k ScopeIssueKey) bool { return k.Key == ref.Value })
+			if i < 0 {
+				keys = append(keys, ScopeIssueKey{Key: ref.Value})
+				i = len(keys) - 1
+			}
+			if !slices.Contains(keys[i].Sources, source) {
+				keys[i].Sources = append(keys[i].Sources, source)
+			}
+		}
+	}
+	for _, p := range sig.Prompts {
+		add(p.Text, "prompt")
+	}
+	for _, b := range sig.Branches {
+		add(strings.ToUpper(b), "branch")
+	}
+	for _, p := range sig.PullRequests {
+		add(p.Title, "pull_request")
+		add(strings.ToUpper(p.HeadRef), "pull_request")
+	}
+	return keys
+}

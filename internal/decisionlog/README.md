@@ -907,6 +907,45 @@ These rows are not pruned. Only placement, text, consolidation and a build
 write features, except `SeedSample`, which fills a store of the tour's sample
 project (`internal/sampleapp`) as a build would have left it.
 
+## Session scope signals
+
+`Store.ScopeSignals` reads, without a model, what one root session set out to
+do and what it produced, for the session scope prompt and the session scoper
+of review units. It takes the session's mapped graph (subagents included) and
+reads the rest from the store; it stores nothing, so a call after the session
+changed reads the change. `Fingerprint` hashes every other field, so a caller
+can tell whether anything changed. The graph is vendor-neutral, so Claude
+Code, Codex and Cursor sessions read alike.
+
+- **Prompts:** the person's prompts to the root session in order, the first
+  one, then the steering ones, with wrapper text stripped (`prompttext`). A
+  slash command reads as typed (`/review focus on the tests`). Subagent prompts
+  are the agent's and are left out. The text is not redacted; a caller that
+  sends it to a model redacts it as capture does.
+- **Branches:** every branch the root session and its subagents recorded, in
+  the order first recorded.
+- **Pull requests:** those a successful `gh pr create` command (the binary
+  named by path or variable too) or `create_pull_request` tool call anywhere
+  in the tree reported creating, read from the GitHub URL in its output, and
+  those holding a commit linked to the session. A pull request counts for
+  every session that created it or contributed a linked commit. A failed
+  call, or one whose result reports a non-zero exit, creates none. Title,
+  state and branch come from the feature log's listing.
+- **Commits:** the session's links in `session_commit`, with their method and
+  confidence.
+- **Issue keys:** issue keys (`bundle.ExtractReferences`) in the prompts, the
+  branches and the pull requests' titles and branches, with where each
+  appeared. Branches are matched in upper case, as Linear writes them in
+  lower case.
+- **Decisions:** the session's current decisions.
+
+A signal that could not be read is null and named in `missing` with why:
+`transcript_unavailable` (no graph: prompts, branches and, when commits are
+not linked either, pull requests), `not_recorded` (no branch recorded),
+`not_linked` (the feature log never linked the repository's commits), and
+`not_captured` or the capture's skip reason (decisions never extracted). A
+signal that was read and holds nothing is an empty list.
+
 ## Timeline API
 
 `Timeline` serves the app's Timeline page under `/api/timeline/`, mounted in
