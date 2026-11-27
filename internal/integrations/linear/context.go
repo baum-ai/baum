@@ -21,8 +21,8 @@ var (
 	branchKeys = regexp.MustCompile(`(?i)\b[a-z][a-z0-9]{1,9}-[0-9]+\b`)
 )
 
-// Up to maxCandidates identifiers are looked up, as identifiers that are
-// no issue find nothing; the first maxContextIssues found are kept.
+// Up to maxCandidates identifiers are looked up, as one that names no issue
+// finds nothing; the first maxContextIssues found are kept.
 const (
 	maxContextIssues = 12
 	maxCandidates    = 30
@@ -69,18 +69,23 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	}
 	// A link names its workspace, so its identifier is not read again.
 	wanted = append(wanted, keys.FindAllString(links.ReplaceAllString(joined, ""), 64)...)
-	var filters []map[string]any
+	// One request asks for every identifier by its own alias, so one that
+	// names no issue fails alone.
+	var params, fields []string
+	vars := map[string]any{}
 	seen := map[string]bool{}
 	for _, key := range wanted {
-		team, number, _ := strings.Cut(key, "-")
-		n, err := strconv.Atoi(number)
-		if err != nil || seen[key] || notIssues[team] || len(seen) >= maxCandidates {
+		team, _, _ := strings.Cut(key, "-")
+		if seen[key] || notIssues[team] || len(seen) >= maxCandidates {
 			continue
 		}
 		seen[key] = true
-		filters = append(filters, map[string]any{"team": map[string]any{"key": map[string]string{"eq": team}}, "number": map[string]int{"eq": n}})
+		n := strconv.Itoa(len(vars))
+		params = append(params, "$k"+n+":String!")
+		fields = append(fields, "i"+n+":issue(id:$k"+n+"){...f}")
+		vars["k"+n] = key
 	}
-	if len(filters) == 0 {
+	if len(vars) == 0 {
 		return nil, nil
 	}
 	// The person may have disconnected or switched workspaces meanwhile.
@@ -95,18 +100,13 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		p.cache = nil
 	}
 	p.mu.Unlock()
-	var data struct {
-		Issues struct {
-			Nodes []struct {
-				Identifier, Title, URL, Description string
-				State                               struct{ Name string }
-				Comments                            struct{ Nodes []comment }
-			}
-		}
+	var data map[string]*struct {
+		Identifier, Title, URL, Description string
+		State                               struct{ Name string }
+		Comments                            struct{ Nodes []comment }
 	}
 	if err == nil {
-		err = p.query(ctx, token, `query($filter:IssueFilter!,$first:Int!){issues(filter:$filter,first:$first,includeArchived:true){nodes{identifier title url description state{name} comments(first:20,orderBy:createdAt){nodes{body createdAt user{name}}}}}}`,
-			map[string]any{"filter": map[string]any{"or": filters}, "first": maxCandidates}, &data)
+		err = p.request(ctx, token, "query("+strings.Join(params, ",")+"){"+strings.Join(fields, " ")+"} fragment f on Issue{identifier title url description state{name} comments(first:20,orderBy:createdAt){nodes{body createdAt user{name}}}}", vars, &data, true)
 	}
 	// A refused token marks only the connection it came from: the person
 	// may have connected again meanwhile.
@@ -121,8 +121,17 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	if err != nil {
 		return nil, fmt.Errorf("linked Linear issues unavailable: %w", err)
 	}
+	// In the order the pull request names them, so the first named keeps
+	// its text when the caps cut. An old identifier of a moved issue finds
+	// it under its new one.
 	var items []bundle.ContextItem
-	for _, i := range data.Issues.Nodes {
+	found := map[string]bool{}
+	for n := range len(vars) {
+		i := data["i"+strconv.Itoa(n)]
+		if i == nil || found[i.Identifier] {
+			continue
+		}
+		found[i.Identifier] = true
 		u, err := url.Parse(i.URL)
 		if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
 			continue
@@ -135,20 +144,5 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		}
 		items = append(items, bundle.ContextItem{Source: "linear", Kind: "issue", Key: i.Identifier, Title: i.Title, State: i.State.Name, URL: i.URL, Body: strings.TrimSpace(strings.Join(body, "\n\n"))})
 	}
-	// The order the pull request names them in, so the first named keeps
-	// its text when the caps cut.
-	order := map[string]int{}
-	for i, key := range wanted {
-		if _, ok := order[key]; !ok {
-			order[key] = i
-		}
-	}
-	rank := func(key string) int {
-		if i, ok := order[key]; ok {
-			return i
-		}
-		return len(wanted)
-	}
-	slices.SortStableFunc(items, func(a, b bundle.ContextItem) int { return rank(a.Key) - rank(b.Key) })
 	return items[:min(len(items), maxContextIssues)], nil
 }

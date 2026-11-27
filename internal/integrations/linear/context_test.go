@@ -25,25 +25,25 @@ func TestContextReadsNamedIssues(t *testing.T) {
 		var req struct{ Variables json.RawMessage }
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		filter = string(req.Variables)
-		body := `{"data":{"issues":{"nodes":[
-			{"identifier":"TEAM-2","title":"Two","url":"https://linear.app/acme/issue/TEAM-2","description":"Do two.","state":{"name":"Todo"},"comments":{"nodes":[
+		// TEAM-1 by link, TEAM-3 by branch, then TEAM-2 by text; an
+		// identifier that names no issue errs beside the others' data.
+		body := `{"data":{
+			"i0":{"identifier":"TEAM-1","title":"One","url":"https://linear.app/acme/issue/TEAM-1","description":"","state":{"name":"Done"},"comments":{"nodes":[]}},
+			"i1":{"identifier":"TEAM-3","title":"Bad","url":"https://evil.example/TEAM-3","state":{"name":"Done"},"comments":{"nodes":[]}},
+			"i2":{"identifier":"TEAM-2","title":"Two","url":"https://linear.app/acme/issue/TEAM-2","description":"Do two.","state":{"name":"Todo"},"comments":{"nodes":[
 				{"body":"Use the cache.","createdAt":"2026-11-21T10:00:00Z","user":{"name":"Kim"}},
 				{"body":"Agreed.","createdAt":"2026-11-20T10:00:00Z","user":{"name":"Sam"}}]}},
-			{"identifier":"TEAM-1","title":"One","url":"https://linear.app/acme/issue/TEAM-1","description":"","state":{"name":"Done"},"comments":{"nodes":[]}},
-			{"identifier":"TEAM-3","title":"Bad","url":"https://evil.example/TEAM-3","state":{"name":"Done"},"comments":{"nodes":[]}}]}}}`
+			"i3":null},
+			"errors":[{"message":"Entity not found: Issue","path":["i3"]}]}`
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	items, err := p.Context(t.Context(), pr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"eq":"TEAM"`, `"eq":1}`, `"eq":2}`, `"eq":3}`} {
-		if !strings.Contains(filter, want) {
-			t.Errorf("filter %s lacks %s", filter, want)
-		}
-	}
-	if strings.Contains(filter, "OPS") || strings.Contains(filter, "UTF") || strings.Count(filter, `"eq":2}`) != 1 {
-		t.Errorf("filter %s", filter)
+	if !strings.Contains(filter, `"k0":"TEAM-1"`) || !strings.Contains(filter, `"k1":"TEAM-3"`) || !strings.Contains(filter, `"k2":"TEAM-2"`) ||
+		strings.Contains(filter, "OPS") || strings.Contains(filter, "UTF") || strings.Count(filter, "TEAM-2") != 1 {
+		t.Errorf("variables %s", filter)
 	}
 	want := []bundle.ContextItem{
 		{Source: "linear", Kind: "issue", Key: "TEAM-1", Title: "One", State: "Done", URL: "https://linear.app/acme/issue/TEAM-1"},
