@@ -3,6 +3,7 @@ package reviewgroups
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -179,8 +180,55 @@ func MemberSections(members []MemberReview) ([]*bundle.PreviousVersion, error) {
 		}
 		for i := range previous.Sections {
 			previous.Sections[i].ID = MemberSectionID(member.Number, previous.Sections[i].ID)
+			previous.Sections[i].Content = byReference(previous.Sections[i].Content, member.Number)
 		}
 		out = append(out, previous)
 	}
 	return out, nil
+}
+
+// byReference is a member section's details as a unit's review reuses them:
+// its summary, attention and risks, with a pointer to the member's own
+// review for the rest. Its evidence and blocks stay in that review, so a
+// unit's review is not the sum of its members'.
+func byReference(content json.RawMessage, number int) json.RawMessage {
+	var section map[string]any
+	if json.Unmarshal(content, &section) != nil {
+		return content
+	}
+	var evidence []string
+	if items, ok := section["evidence"].([]any); ok {
+		for _, item := range items {
+			if object, ok := item.(map[string]any); ok {
+				if id, ok := object["id"].(string); ok {
+					evidence = append(evidence, id)
+				}
+			}
+		}
+		section["evidence"] = []any{}
+	}
+	if _, ok := section["blocks"]; ok {
+		section["blocks"] = []any{}
+	}
+	if attention, ok := section["attention"].(map[string]any); ok {
+		if refs, ok := attention["refs"].([]any); ok {
+			kept := []any{}
+			for _, ref := range refs {
+				if id, _ := ref.(string); !slices.Contains(evidence, id) {
+					kept = append(kept, ref)
+				}
+			}
+			attention["refs"] = kept
+		}
+	}
+	if summary, ok := section["summary"].(map[string]any); ok {
+		if text, ok := summary["text"].(string); ok {
+			summary["text"] = strings.TrimSpace(text) + fmt.Sprintf(" Details are in #%d's review.", number)
+		}
+	}
+	encoded, err := json.Marshal(section)
+	if err != nil {
+		return content
+	}
+	return encoded
 }
