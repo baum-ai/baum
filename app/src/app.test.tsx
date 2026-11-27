@@ -1146,8 +1146,8 @@ it("saves each review setting as it changes", async () => {
     body: {
       enabled: true,
       updates: "always",
-      backend: "claude",
-      model: "claude-haiku-5-5",
+      backend: "auto",
+      model: "",
       effort: "",
       pull_requests: "all",
     },
@@ -1171,8 +1171,8 @@ it("saves each review setting as it changes", async () => {
     path: "/s/test-ns/api/automatic",
     body: {
       enabled: false,
-      backend: "claude",
-      model: "claude-haiku-5-5",
+      backend: "auto",
+      model: "",
       effort: "",
       pull_requests: "all",
     },
