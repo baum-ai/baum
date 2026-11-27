@@ -36,6 +36,11 @@ type Options struct {
 	// each row and field the desktop app shows. Without it only reading is
 	// checked, since an ordinary session may lack any of them.
 	Scripted bool
+
+	// ToolMayBeRefused accepts a shell tool call whose result is an error, as
+	// the call a sandbox that cannot start refuses: the transcript still
+	// records the call and its result. Any other result must print Marker.
+	ToolMayBeRefused bool
 }
 
 // Result is the check of one source's sessions. It holds no transcript
@@ -150,7 +155,7 @@ func checkSession(s collector.Session, opts Options, unread map[string]int) (str
 		problems = append(problems, "the mapped session is not valid: "+redact(err.Error(), s))
 	}
 	if opts.Scripted {
-		problems = append(problems, scriptedProblems(inspection.Graph)...)
+		problems = append(problems, scriptedProblems(inspection.Graph, opts)...)
 	}
 	return version, problems
 }

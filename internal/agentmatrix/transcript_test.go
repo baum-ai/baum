@@ -88,11 +88,12 @@ func (m *matrix) checkTranscript() {
 			return
 		}
 		model := cmp.Or(os.Getenv("AGENT_MATRIX_CODEX_MODEL"), liveCodexModel)
-		// The run is a fixed echo in a throwaway home, and Codex's own sandbox
-		// needs user namespaces that CI runners and containers often refuse,
-		// so it runs without one.
+		// The run is a fixed echo in a throwaway home, so it needs no write
+		// access: Codex writes its own session files outside the sandbox. The
+		// sandbox needs user namespaces that CI runners and containers often
+		// refuse, so the echo may be refused, which the check accepts.
 		out, _, err := h.run(work, 5*time.Minute, "", m.bin, "exec", "--skip-git-repo-check",
-			"--sandbox", "danger-full-access", "--model", model, transcriptcheck.Prompt)
+			"--sandbox", "read-only", "--model", model, transcriptcheck.Prompt)
 		if err != nil {
 			failed("the scripted session did not finish", err, out)
 			return
@@ -108,7 +109,7 @@ func (m *matrix) checkTranscript() {
 		m.record("transcript", "fail", "the scripted session left %d transcripts, want 1", len(list))
 		return
 	}
-	result := transcriptcheck.Check(source, list, transcriptcheck.Options{Scripted: true})
+	result := transcriptcheck.Check(source, list, transcriptcheck.Options{Scripted: true, ToolMayBeRefused: m.agent != "claude-code"})
 	var report bytes.Buffer
 	_ = transcriptcheck.Write(&report, []transcriptcheck.Result{result})
 	m.t.Log("\n" + report.String())

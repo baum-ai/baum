@@ -144,6 +144,27 @@ func TestScriptedSessionMissingAFieldFails(t *testing.T) {
 	}
 }
 
+// A shell call the sandbox refused is recorded with an error result: it
+// passes only where the run allows a refusal, and only with the result there.
+func TestScriptedSessionRefusedToolCall(t *testing.T) {
+	refused := append([]string{}, claudeScripted...)
+	refused[2] = strings.NewReplacer(`"is_error":false`, `"is_error":true`,
+		`"content":"baum-transcript-check"`, `"content":"sandbox refused"`).Replace(refused[2])
+	path := writeClaude(t, refused)
+	if got := problems(check(t, vendors.ClaudeCode, path, Options{Scripted: true})); !strings.Contains(got, "shell tool call failed") {
+		t.Errorf("problems = %q", got)
+	}
+	if r := check(t, vendors.ClaudeCode, path, Options{Scripted: true, ToolMayBeRefused: true}); r.Failed() {
+		t.Errorf("a refused call should pass: %s", problems(r))
+	}
+	noResult := append([]string{}, claudeScripted[:2]...)
+	noResult = append(noResult, claudeScripted[3])
+	r := check(t, vendors.ClaudeCode, writeClaude(t, noResult), Options{Scripted: true, ToolMayBeRefused: true})
+	if got := problems(r); !strings.Contains(got, "the shell tool call's result") {
+		t.Errorf("problems = %q", got)
+	}
+}
+
 // A transcript the reader rejects is reported with the version that wrote it,
 // and the report names no path.
 func TestUnreadableTranscriptIsReportedWithoutItsPath(t *testing.T) {

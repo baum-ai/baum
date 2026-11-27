@@ -11,7 +11,7 @@ import (
 // requirement is a field the desktop app shows or counts with; one that comes
 // out empty means the reader no longer finds it where the harness now writes
 // it.
-func scriptedProblems(g *session.Graph) []string {
+func scriptedProblems(g *session.Graph, opts Options) []string {
 	var problems []string
 	missing := func(what string) { problems = append(problems, "missing from the scripted session: "+what) }
 
@@ -82,6 +82,7 @@ func scriptedProblems(g *session.Graph) []string {
 	switch {
 	case result == nil:
 		missing("the shell tool call's result")
+	case result.Status == session.StatusError && opts.ToolMayBeRefused:
 	case result.Status == session.StatusError:
 		problems = append(problems, "the scripted session's shell tool call failed")
 	case !strings.Contains(output(result), Marker):
