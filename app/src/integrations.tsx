@@ -24,7 +24,7 @@ const labels = {
 };
 
 // Linear's monochrome logomark from https://linear.app/brand.
-function LinearIcon({ size }: { size: number }) {
+export function LinearIcon({ size }: { size: number }) {
   return (
     <svg
       width={size}

@@ -1609,6 +1609,19 @@ Treat local Entire checkpoint sessions as candidates"),
 and the Jobs page tags a group job "Review group" above its name. Groups across
 repositories are not supported yet.
 
+A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
+it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
+each: "Part of", the unit's kind as a pill, its title and how many pull
+requests and Linear issues it holds. A pull request in no unit has no such
+line. A line opens (and closes) the unit: its intent and why it was formed,
+then its pull requests, Linear issues and sessions, each with its state and
+why it is in the unit (the reason, then the method and confidence in small
+mono). This pull request is marked and not linked; a sibling the app lists
+opens its review page, keeping the way back, and another opens GitHub. A
+Linear issue opens in Linear; one Linear could not read shows its key and
+"Not read from Linear". A session opens its transcript. Each line starts
+closed.
+
 The sidebar keeps plan usage in view above Jobs and Settings: per provider,
 each window (for example 5-hour and weekly) with the share left, when it
 resets and a thin bar coloured by what remains, and how old the oldest figure

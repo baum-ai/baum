@@ -196,7 +196,8 @@ The first scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper").
 `baum internal units <owner/name>` prints a repository's units as JSON.
-Units have no routes, and nothing reviews them.
+Nothing reviews units yet; a pull request's page shows the units it is in
+(`UnitsAPI`, below).
 
 ## Storage
 
@@ -324,6 +325,28 @@ when no review has a score), how many open members have a saved review, the
 stack summary (or null) and whether that summary read every open member's
 latest saved review. Its `versions` route answers `[]` and its `document`,
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
+
+`GET /api/units?repository=&pr=` (`UnitsAPI`) answers `{"units":[UnitView]}`,
+the units the pull request is in, oldest first (none is `[]`): each unit's
+`id`, `scoper`, `kind`, `title`, `intent` and `reasons`, then its members,
+each with why it is in the unit (`method`, `confidence`, `reason`):
+
+- `pull_requests`, by number: `title`, `state` (`open`, `closed`, `merged`
+  or empty when unknown), `url` and `review_page`, whether the review index
+  lists it, so the app has a page for it. The index's title and state come
+  first; the decision log's pull requests (`decisionlog.Store.UnitFacts`)
+  fill in one the index does not list, such as a merged one.
+- `issues`: the unit's Linear issue members, completed from Linear (`key`,
+  `title`, `state`, `url`); one Linear cannot read (not connected, or not
+  found) keeps its key with the rest empty. An issue key a member pull
+  request's branch or title names is added when Linear reads it, with method
+  `named_by` and a reason naming the pull requests, so text like `UTF-8`
+  adds nothing.
+- `sessions`, by root session ID, with the `agent` and scope `title` the
+  decision log holds, empty when it holds none.
+
+A missing or invalid `repository` or `pr` is `invalid_request` (400). The
+daemon mounts it beside `/api/groups`.
 
 `PATCH` goes through `API.Update`, which a chat's proposal to rename a group
 or add and remove its pull requests also saves with (see "MCP server for

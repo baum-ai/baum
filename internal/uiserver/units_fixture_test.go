@@ -1,0 +1,85 @@
+package uiserver_test
+
+import (
+	"context"
+	"time"
+
+	"github.com/baum-ai/baum/internal/decisionlog"
+	"github.com/baum-ai/baum/internal/github"
+	"github.com/baum-ai/baum/internal/integrations"
+	"github.com/baum-ai/baum/internal/reviewgroups"
+)
+
+// seedUnits gives the browser fixture review units for the pull request
+// page's "Part of" strip: acme/demo#7 is in one unit, #11 in two and #10 in
+// none. The first unit also holds #12 (no longer listed, with a saved
+// review), #3 (merged, known only to the decision log), the live-e2e session
+// and Linear issues: DEMO-42, which Linear reads, DEMO-99, which it cannot,
+// and DEMO-41, which #3's branch names.
+func seedUnits(groups *reviewgroups.Store, decided *decisionlog.Store) error {
+	ctx := context.Background()
+	merged := time.Now().Add(-48 * time.Hour)
+	if err := decided.SavePulls(ctx, "acme/demo", []github.ListedPull{{Number: 3, Title: "Extract the review header", State: "closed",
+		HeadRef: "sam/demo-41-review-header", HeadSHA: "3333333", BaseRef: "main", BaseSHA: "0000000",
+		CreatedAt: merged.Add(-time.Hour), UpdatedAt: merged, MergedAt: &merged, ClosedAt: &merged}}, "", time.Time{}); err != nil {
+		return err
+	}
+	pull := func(number int, method string, confidence float64, reason string) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(number), Method: method, Confidence: confidence, Reason: reason}
+	}
+	session := func(id, reason string) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.SessionRef(id), Method: decisionlog.MethodRootSession, Confidence: 1, Reason: reason}
+	}
+	issue := func(key string) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: key}, Method: "session_prompt", Confidence: 0.9,
+			Reason: "Named in the session's first prompt."}
+	}
+	_, err := groups.ReplaceUnits(ctx, "acme/demo", "session", []reviewgroups.Unit{
+		{Kind: reviewgroups.KindFeature, Title: "Reuse the hosted review viewer",
+			Intent:  "Serve saved reviews with the hosted review viewer, so the local and hosted pages stay in step.",
+			Reasons: []string{"Sessions joined through the pull requests they share: #7 (live-e2e)."},
+			Members: []reviewgroups.Member{
+				pull(3, decisionlog.MethodPullCreated, 1, "Opened by session live-e2e."),
+				pull(7, decisionlog.MethodPullCreated, 1, "Opened by session live-e2e."),
+				pull(11, "commit_ref", 0.95, "Holds commits made by session live-e2e (2)."),
+				pull(12, "entire_checkpoint", 0.9, "Holds commits made by session live-e2e (1)."),
+				session("live-e2e", "The root session that opened #3, #7 and made commits in #11, #12."),
+				issue("DEMO-42"), issue("DEMO-99"),
+			}},
+		{Kind: reviewgroups.KindFix, Title: "Keep the review head readable when narrow",
+			Intent:  "Stop the review page's head from wrapping into the rail on narrow windows.",
+			Reasons: []string{"Session needs-e2e and the pull requests it opened or made commits in."},
+			Members: []reviewgroups.Member{
+				pull(9, decisionlog.MethodPullCreated, 1, "Opened by session needs-e2e."),
+				pull(11, "commit_ref", 0.95, "Holds commits made by session needs-e2e (1)."),
+				session("needs-e2e", "The root session that opened #9 and made commits in #11."),
+			}},
+	})
+	return err
+}
+
+// fixtureUnitFacts reads the decision log's pull requests and names the
+// fixture's sessions, whose scopes were never extracted.
+func fixtureUnitFacts(decided *decisionlog.Store) func(context.Context, string, []int, []string) (reviewgroups.MemberFacts, error) {
+	return func(ctx context.Context, repository string, pulls []int, sessions []string) (reviewgroups.MemberFacts, error) {
+		facts, err := decided.UnitFacts(ctx, repository, pulls, sessions)
+		facts.Sessions["live-e2e"] = reviewgroups.SessionFacts{Agent: "claude-code", Title: "Reuse the hosted PR page"}
+		facts.Sessions["needs-e2e"] = reviewgroups.SessionFacts{Agent: "claude-code", Title: "Narrow review head"}
+		return facts, err
+	}
+}
+
+// fixtureUnitIssues reads DEMO-41 and DEMO-42, as a connected Linear would.
+func fixtureUnitIssues(_ context.Context, keys []string) map[string]integrations.Issue {
+	known := map[string]integrations.Issue{
+		"DEMO-41": {Key: "DEMO-41", Title: "Extract the review header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"},
+		"DEMO-42": {Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL},
+	}
+	out := map[string]integrations.Issue{}
+	for _, key := range keys {
+		if issue, ok := known[key]; ok {
+			out[key] = issue
+		}
+	}
+	return out
+}

@@ -83,6 +83,7 @@ import {
 } from "./decisions";
 import { LoadingStatus } from "./nine-dots";
 import { useIssueLinks } from "./integrations";
+import { PartOf, useUnits } from "./units";
 import { DescriptionDialog } from "./description";
 import { RepositoryFileDialog } from "./repository-file";
 import { type RepositoryFileSources, RepositoryFileSourceContext } from "./repository-file-source";
@@ -353,6 +354,7 @@ export function LocalReview({
 }) {
   const pr = entry.pull_request;
   const linkedIssues = useIssueLinks(pr);
+  const units = useUnits(pr);
   const url = useUrlState();
   // The page reads a baum.review/2 version with its tile document, and a
   // baum.review/1 one as stored.
@@ -1183,6 +1185,17 @@ export function LocalReview({
                           </ViewerLink>
                         ))}
                       </>
+                    ) : undefined,
+                  // The review units it is part of, each folded to a line
+                  // under the head.
+                  statistics:
+                    units.length > 0 ? (
+                      <PartOf
+                        units={units}
+                        repository={pr.repository}
+                        number={pr.number}
+                        linkPrefix={back.prefix}
+                      />
                     ) : undefined,
                   // Generating the review again is about the review, so it sits
                   // with its versions.

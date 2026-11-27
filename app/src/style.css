@@ -5293,6 +5293,48 @@ dialog.local-message-reader[open] {
     transition: none;
   }
 }
+/* A review unit the pull request is part of, folded to one line under the
+   page's head: the title gives way before the counts. */
+.local-unit-toggle {
+  max-width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+.local-unit-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.local-unit-panel {
+  margin-bottom: 0;
+}
+.local-unit-head {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+}
+.local-unit-list {
+  border-top: 1px solid var(--border-subtle);
+}
+.local-unit-member {
+  grid-template-columns: minmax(2rem, auto) minmax(0, 1fr);
+}
+.local-unit-this {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+.local-unit-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .local-group-fold-body > .local-group-panel {
   margin-bottom: 0;
 }

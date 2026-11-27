@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baum-ai/baum/decisions"
+	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
 
@@ -128,5 +131,36 @@ changed_at, created_at, updated_at) VALUES (?,?,?,?,'d','g','[]',1,1,0,0,0)`, id
 	}
 	if last := got.Evidence[maxUnitFeatures-1].Text; !strings.Contains(last, "in 2 more features, not read here") {
 		t.Fatalf("last feature:\n%s", last)
+	}
+}
+
+func TestUnitFactsReadsPullRequestsAndSessions(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)}
+	s := openStore(t, c)
+	merged := c.now.Add(-time.Hour)
+	if err := s.SavePulls(ctx, "o/r", []github.ListedPull{
+		{Number: 3, Title: "Fix UTF-8 names", State: "closed", HeadRef: "sam/wid-41-names", HeadSHA: "a", BaseSHA: "b", CreatedAt: merged, UpdatedAt: merged, MergedAt: &merged, ClosedAt: &merged},
+		{Number: 4, Title: "WID-7: Open work", State: "open", HeadRef: "feature", HeadSHA: "c", BaseSHA: "b", CreatedAt: merged, UpdatedAt: merged},
+		{Number: 5, Title: "Not a member", State: "open", HeadSHA: "d", BaseSHA: "b", CreatedAt: merged, UpdatedAt: merged},
+	}, "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.putScope(ctx, SessionScope{Agent: "codex", SessionID: "s1", Repository: "o/r", Kind: reviewgroups.KindFix, Title: "Names", Intent: "Fix names.", ExtractedAt: c.now}); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := s.UnitFacts(ctx, "O/R", []int{3, 4, 9}, []string{"s1", "s2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := reviewgroups.MemberFacts{
+		Pulls: map[int]reviewgroups.PullFacts{
+			3: {Title: "Fix UTF-8 names", State: "merged", IssueKeys: []string{"WID-41", "UTF-8"}},
+			4: {Title: "WID-7: Open work", State: "open", IssueKeys: []string{"WID-7"}},
+		},
+		Sessions: map[string]reviewgroups.SessionFacts{"s1": {Agent: "codex", Title: "Names"}},
+	}
+	if !reflect.DeepEqual(facts, want) {
+		t.Errorf("facts = %+v, want %+v", facts, want)
 	}
 }
