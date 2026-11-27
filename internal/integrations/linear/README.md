@@ -20,3 +20,21 @@ in a PR description. Only issue identifiers are sent to Linear. Successful
 lookups are cached in daemon memory for five minutes and cleared on account
 changes. Run `just oss-go test -race ./internal/integrations/...` to exercise
 callback handling, refresh and lookup with a simulated Linear API.
+
+## Review unit source
+
+`Source` is the review unit source for Linear issues
+([review units](../../reviewgroups/README.md#review-units)). For a unit it
+reads, by key, each Linear issue member and each issue key (`ABC-123`) the
+unit's title or intent names, through the same lookup and cache, and returns
+each issue's title as the evidence title and its state, project, link and
+description as the evidence text: untrusted data a prompt quotes, never
+instructions.
+
+- A Linear issue member Linear cannot read (not connected, authorization
+  expired, not found or a failed request) keeps its key only: its evidence
+  lists `title`, `description`, `state` and `project` as missing.
+- A key the title or intent names becomes a member (method `unit_title` or
+  `unit_intent`) only once Linear reads it, so text like `UTF-8` never does.
+- Reads share a 12-second limit per unit. A Linear failure never fails the
+  unit.

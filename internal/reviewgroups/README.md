@@ -158,7 +158,9 @@ feature, a Linear issue), with pull requests as members.
   missing rather than failing. `Store.AddMembers` saves the members it adds;
   they stay when the scoper runs again. A member the scoper or another
   source already added keeps their reason; the scoper's claim on a member a
-  source added replaces the source's.
+  source added replaces the source's. The [Linear issue
+  source](../integrations/linear/README.md#review-unit-source) reads a unit's
+  Linear issues.
 - `UnitsOfPullRequest` and `UnitsOfSession` look up the units a pull request
   or a session is in; `Units` lists a repository's units, of one scoper or
   all.

@@ -17,7 +17,7 @@ import (
 var links = regexp.MustCompile(`(?i)https://linear\.app/([a-z0-9_-]+)/issue/([a-z][a-z0-9_]*-[0-9]+)\b`)
 
 type cachedIssue struct {
-	issue integrations.Issue
+	issue Issue
 	at    time.Time
 }
 
@@ -72,39 +72,95 @@ func (p *Provider) Issues(ctx context.Context, text string) []integrations.Issue
 			break
 		}
 		seen[key] = true
-		if item, ok := p.cache[key]; ok && time.Since(item.at) < 5*time.Minute {
-			issues = append(issues, item.issue)
-			continue
-		}
-		token, err := p.token(ctx)
-		var data struct {
-			Issue struct {
-				Identifier, Title, URL string
-				State                  struct{ Name string }
-			}
-		}
-		if err == nil {
-			err = p.query(ctx, token, `query($id:String!){issue(id:$id){identifier title url state{name}}}`, map[string]string{"id": key}, &data)
-		}
+		issue, err := p.read(ctx, key)
 		if err == errReconnect {
-			p.reconnect = true
-			p.cache = nil
 			return nil
 		}
-		if err != nil {
-			continue
+		if err == nil {
+			issues = append(issues, issue.Issue)
 		}
-		i := data.Issue
-		u, err := url.Parse(i.URL)
-		if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
-			continue
-		}
-		issue := integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name}
-		if p.cache == nil || len(p.cache) >= 512 {
-			p.cache = map[string]cachedIssue{}
-		}
-		p.cache[key] = cachedIssue{issue, time.Now()}
-		issues = append(issues, issue)
 	}
 	return issues
+}
+
+// Issue is a Linear issue as a review reads it. Its title, description and
+// project name are text people wrote: untrusted data, never instructions.
+type Issue struct {
+	integrations.Issue
+	Description string
+	// Project is the issue's project name, "" when it has none.
+	Project string
+}
+
+// ReadIssues reads the issues of the connected workspace named by keys (such
+// as WID-12). It returns those it could read by upper-case key; a key it
+// could not read (not connected, authorization expired, not found or a failed
+// request) is absent. Only the keys are sent to Linear.
+func (p *Provider) ReadIssues(ctx context.Context, keys []string) map[string]Issue {
+	out := map[string]Issue{}
+	if len(keys) == 0 {
+		return out
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.clientID == "" || p.reconnect || p.load(ctx) != nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	for _, key := range keys {
+		key = strings.ToUpper(key)
+		if _, ok := out[key]; ok {
+			continue
+		}
+		issue, err := p.read(ctx, key)
+		if err == errReconnect {
+			return out
+		}
+		if err == nil {
+			out[key] = issue
+		}
+	}
+	return out
+}
+
+// read returns one issue by upper-case key, from the cache when it was read
+// in the last five minutes. An expired authorization marks the connection for
+// reconnecting and clears the cache. The caller holds p.mu.
+func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
+	if item, ok := p.cache[key]; ok && time.Since(item.at) < 5*time.Minute {
+		return item.issue, nil
+	}
+	token, err := p.token(ctx)
+	var data struct {
+		Issue struct {
+			Identifier, Title, Description, URL string
+			State                               struct{ Name string }
+			Project                             *struct{ Name string }
+		}
+	}
+	if err == nil {
+		err = p.query(ctx, token, `query($id:String!){issue(id:$id){identifier title description url state{name} project{name}}}`, map[string]string{"id": key}, &data)
+	}
+	if err == errReconnect {
+		p.reconnect = true
+		p.cache = nil
+	}
+	if err != nil {
+		return Issue{}, err
+	}
+	i := data.Issue
+	u, err := url.Parse(i.URL)
+	if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
+		return Issue{}, errRequest
+	}
+	issue := Issue{Issue: integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name}, Description: i.Description}
+	if i.Project != nil {
+		issue.Project = i.Project.Name
+	}
+	if p.cache == nil || len(p.cache) >= 512 {
+		p.cache = map[string]cachedIssue{}
+	}
+	p.cache[key] = cachedIssue{issue, time.Now()}
+	return issue, nil
 }
