@@ -151,13 +151,14 @@ func run(ctx context.Context, casesPath, dbPath, home, out string, backend confi
 	}
 	defer func() { _ = store.Close() }()
 	// Scopes and unit replies the app already made would stand for the
-	// chosen backend and model: every run makes its own.
+	// chosen backend and model, and its ledger would count in the run's
+	// spend: every run makes its own.
 	scratch, err := appdb.Open(copyPath, false)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = scratch.Close() }()
-	for _, table := range []string{"session_scope", "session_unit_call"} {
+	for _, table := range []string{"session_scope", "session_unit_call", "capture_attempt"} {
 		if _, err := scratch.ExecContext(ctx, `DELETE FROM `+table); err != nil {
 			return err
 		}

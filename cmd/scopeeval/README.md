@@ -57,8 +57,10 @@ For each case it reads every session's scope signals
 (`decisionlog.ScopeSignals`, with subagents through `livesessions.LocateTree`)
 and gives them to `scopeSessions` in `main.go`: it extracts each session's
 scope as the app does (`decisionlog.Scopes`), then has the session scoper
-propose the case's units: `decisionlog.SessionScoper.Scope` on the private copy, as the app runs it, limited to the case's sessions (`Filter`). It prints the
-number of model calls and what they cost.
+propose the case's units: `decisionlog.SessionScoper.Scope` on the private
+copy, as the app runs it, limited to the case's sessions (`Filter`). The
+copy starts without the app's scopes, unit replies and ledger, so it prints
+the number of this run's model calls and what they cost.
 
 The output is a prompt evaluation job attempt (`job: session_scope`):
 `output` holds each case with its labels, the signals the scoper read and

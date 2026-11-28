@@ -67,6 +67,10 @@ CREATE TABLE IF NOT EXISTS session_unit_call(
   failures INTEGER NOT NULL DEFAULT 0, failed_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(repository, input));`
 
+// errUnitBackoff is a unit call not made because the same input failed
+// recently or too often.
+var errUnitBackoff = errors.New("the unit call failed for these members; waiting")
+
 // SessionScoper is the session scoper of review units (README.md, "Session
 // scoper"): root sessions and the pull requests they opened or made commits
 // in form a unit, named by the sessions' scopes or one unit call.
@@ -379,7 +383,9 @@ func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		x.Scopes.logger().Warn("session unit call failed", "repository", repository, "error", err)
+		if !errors.Is(err, errUnitBackoff) {
+			x.Scopes.logger().Warn("session unit call failed", "repository", repository, "error", err)
+		}
 		whole.reasons = append(whole.reasons, fmt.Sprintf("The unit call could not be made; title and intent are session %s's scope.", sessions[lead].short()))
 		return []unitDraft{whole}, nil
 	}
@@ -619,7 +625,7 @@ func (x *SessionScoper) call(ctx context.Context, repository string, sessions []
 		// A failed input waits, as a failed scope does, and gives up after
 		// MaxFailures until its members change.
 		if failures >= MaxFailures || now.Sub(time.UnixMilli(failedAt)) < FailureDelay {
-			return nil, fmt.Errorf("%w: the unit call failed %d times for these members", ErrNoCall, failures)
+			return nil, errUnitBackoff
 		}
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
