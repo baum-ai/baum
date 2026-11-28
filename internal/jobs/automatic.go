@@ -310,10 +310,10 @@ func (q *Queue) automaticConflict(repository string, pr int, group, head string)
 }
 
 // unsettled: an automatic job cancelled before any model call for a reason
-// that says nothing about its head (ReasonDraft, ReasonNeedsClone). It does
-// not count as the head's job.
+// that says nothing about its head (ReasonDraft, ReasonNeedsClone,
+// ReasonMembersMoved). It does not count as the head's job.
 func unsettled(j Job) bool {
-	return j.Automatic && j.State == "cancelled" && (j.Reason == ReasonDraft || j.Reason == ReasonNeedsClone)
+	return j.Automatic && j.State == "cancelled" && (j.Reason == ReasonDraft || j.Reason == ReasonNeedsClone || j.Reason == ReasonMembersMoved)
 }
 
 // headKey identifies a pull request head, or a group's member heads,

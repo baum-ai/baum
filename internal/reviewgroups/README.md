@@ -219,8 +219,10 @@ feature, a Linear issue), with pull requests as members.
   open members, and with reviews following the first push only, a unit that
   has a review keeps it. Like a pull request's head, one set of members and
   heads is reviewed once; a queued unit review waits for its members'
-  reviews already queued or running and follows a member that moves, but,
-  unlike a person's group, queues none itself. A run a daemon stop or
+  reviews already queued or running and queues none itself. Unlike a
+  person's group, one whose member moved before it ran ends without running
+  (`members_moved`), and the unit is reviewed at the new heads once that
+  member's review is done. A run a daemon stop or
   restart interrupted, or one refused before it started because a member
   turned draft, is submitted again once. A member without a saved review
   that nothing reviews automatically leaves the unit without a review until

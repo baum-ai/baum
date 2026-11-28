@@ -36,6 +36,11 @@ const ReasonMembersNeedReviews = "members_need_reviews"
 // changed, while it waited, so it could not wait for them again.
 const ReasonMembersChanged = "members_changed"
 
+// ReasonMembersMoved cancels an automatic group job (a review unit's) whose
+// member moved before it ran: the scheduler submits the new heads once the
+// member's review is done, so the unit never reads a member's older review.
+const ReasonMembersMoved = "members_moved"
+
 // ReasonGroupRemoved cancels a group job whose group was deleted or whose
 // stack dissolved before it ran.
 const ReasonGroupRemoved = "group_removed"

@@ -159,15 +159,22 @@ func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, st
 func (e *executor) Execute(ctx context.Context, p jobs.Prepared, _ func(jobs.Progress)) (*float64, error) {
 	// Like jobs.Local's recheck: an automatic job of a PR now a draft is
 	// refused before any model call.
+	// A group's member that is a draft, or has moved, refuses it as
+	// jobs.Local's recheck does.
 	e.mu.Lock()
-	draft := e.drafts[p.PR]
+	draft, moved := e.drafts[p.PR], false
 	for part := range strings.SplitSeq(p.Members, ",") {
-		n, _ := strconv.Atoi(strings.Split(part, "@")[0])
+		number, head, _ := strings.Cut(part, "@")
+		n, _ := strconv.Atoi(number)
 		draft = draft || (p.Group != "" && e.drafts[n])
+		moved = moved || (p.Group != "" && e.heads[n] != head)
 	}
 	e.mu.Unlock()
 	if p.RefuseDraft && draft {
 		return nil, &jobs.NotAutomaticError{Reason: jobs.ReasonDraft}
+	}
+	if moved {
+		return nil, fmt.Errorf("generation inputs changed: %w", jobs.ErrHeadChanged)
 	}
 	if e.started != nil {
 		e.started <- struct{}{}

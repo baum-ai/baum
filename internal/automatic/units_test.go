@@ -347,3 +347,49 @@ func TestUnitWithAMemberNobodyReviewsSettles(t *testing.T) {
 	h.pass()
 	h.want(member, "org/repo#group@1@a2,2@b1:unit_changed")
 }
+
+// A queued unit review whose member moved before it ran ends without running
+// (members_moved) rather than reading the member's older review at the new
+// head; the unit is reviewed at the new heads once that member's review is
+// done.
+func TestUnitReviewWhoseMemberMovedWaitsForItsReview(t *testing.T) {
+	h := newHarness(t)
+	unit, _ := withUnits(t, h)
+	open := h.authored("a1", "b1", "c1")
+	h.observe(open...)
+	h.reviewed[1], h.reviewed[2], h.reviewed[3] = "a1", "b1", "c1"
+	unit([]int{1, 2})
+	// #3's review takes the one slot, so the unit's waits in line.
+	release := h.hold()
+	open[2].head = "c2"
+	h.observe(open...)
+	h.pass()
+	third, stale := "org/repo#3@c2:new_head", "org/repo#group@1@a1,2@b1:unit_changed"
+	h.want(third, stale)
+	// #2 is pushed before discovery sees it.
+	h.exec.setHead(2, "b2", false)
+	release()
+	moved := 0
+	for _, j := range h.queue.List() {
+		if j.Group != "" && j.State == "cancelled" && j.Reason == jobs.ReasonMembersMoved {
+			moved++
+		}
+	}
+	if moved != 1 {
+		t.Fatalf("jobs %+v, want the unit's ended as members moved", h.queue.List())
+	}
+	// Until discovery sees the push, the unit is not reviewed at it.
+	h.pass()
+	h.want(third, stale)
+	release = h.hold()
+	open[1].head = "b2"
+	h.observe(open...)
+	h.now = h.now.Add(time.Hour)
+	h.pass()
+	member := "org/repo#2@b2:new_head"
+	h.want(third, stale, member)
+	h.reviewed[2] = "b2"
+	release()
+	h.pass()
+	h.want(third, stale, member, "org/repo#group@1@a1,2@b2:unit_changed")
+}
