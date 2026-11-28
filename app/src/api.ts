@@ -398,6 +398,8 @@ const jobReasons: Record<string, string> = {
   members_changed:
     "The pull requests in the group kept changing while its review waited. Generate it again.",
   group_removed: "The review group was deleted, or its stack dissolved, before its review ran.",
+  members_moved:
+    "A pull request in the unit got new commits before its review ran. The unit is reviewed again once that pull request's review is done.",
   members_need_reviews:
     "A pull request's own review failed or was cancelled, and the group review builds on it. Generate it again to retry.",
   fork: "The pull request's branch is in a fork, which baum never pushes to.",

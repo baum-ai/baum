@@ -808,6 +808,14 @@ func (s *Scheduler) Pass(ctx context.Context) {
 	// eligible (ready for review), and one whose clone went away once a
 	// clone is back. Jobs from before the repository's baseline are not
 	// caught up.
+	// A unit's refused jobs differ by their members' heads; only its latest
+	// is put back, once (refused is oldest first).
+	latestRefused := map[string]string{}
+	for _, j := range refused {
+		if j.Group != "" {
+			latestRefused[j.Group] = j.ID
+		}
+	}
 	for _, j := range refused {
 		rs := state.Repositories[strings.ToLower(j.Repository)]
 		if rs == nil || j.CreatedAt.Before(rs.Since) {
@@ -815,7 +823,7 @@ func (s *Scheduler) Pass(ctx context.Context) {
 		}
 		// A unit's review is submitted again by reviewUnits once its
 		// members are ready.
-		if st := rs.Units[j.Group]; j.Group != "" && st != nil && st.Refused != j.ID {
+		if st := rs.Units[j.Group]; j.Group != "" && st != nil && latestRefused[j.Group] == j.ID && st.Refused != j.ID {
 			st.Done, st.Refused = "", j.ID
 			changed = true
 		}

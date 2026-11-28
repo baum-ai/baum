@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -392,4 +393,92 @@ func TestUnitReviewWhoseMemberMovedWaitsForItsReview(t *testing.T) {
 	release()
 	h.pass()
 	h.want(third, stale, member, "org/repo#group@1@a1,2@b2:unit_changed")
+}
+
+// until waits for cond on the queue's jobs.
+func (h *harness) until(cond func([]jobs.Job) bool) {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond(h.queue.List()) {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("jobs %+v", h.queue.List())
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// count is how many of jobs are in state with reason ("" for any).
+func count(jobs []jobs.Job, state, reason string) int {
+	n := 0
+	for _, j := range jobs {
+		if j.State == state && (reason == "" || j.Reason == reason) {
+			n++
+		}
+	}
+	return n
+}
+
+// A unit whose review ended twice because a member moved is put back once,
+// for its latest such job: idle passes then read nothing from GitHub.
+func TestUnitReviewMovedTwiceIsPutBackOnce(t *testing.T) {
+	h := newHarness(t)
+	unit, _ := withUnits(t, h)
+	open := h.authored("a1", "b1", "c1")
+	h.observe(open...)
+	h.reviewed[1], h.reviewed[2], h.reviewed[3] = "a1", "b1", "c1"
+	unit([]int{1, 2})
+	h.exec.block = make(chan struct{})
+	step := func() { h.exec.block <- struct{}{} }
+	moved := func(n int) func([]jobs.Job) bool {
+		return func(list []jobs.Job) bool { return count(list, "cancelled", jobs.ReasonMembersMoved) == n }
+	}
+	for i, head := range []string{"b2", "b3"} {
+		// #3's review takes the one slot and the unit's waits behind it;
+		// #2 is pushed before the unit's runs.
+		open[2].head = "c" + strconv.Itoa(i+2)
+		h.observe(open...)
+		h.now = h.now.Add(time.Hour)
+		h.pass()
+		h.until(func(list []jobs.Job) bool { return count(list, "running", "") == 1 && count(list, "queued", "") == 1 })
+		h.exec.setHead(2, head, false)
+		step()
+		h.until(moved(i + 1))
+		// Discovery sees the push and the member's review runs.
+		open[1].head = head
+		h.observe(open...)
+		h.now = h.now.Add(time.Hour)
+		h.pass()
+		h.reviewed[2] = head
+		step()
+		h.until(func(list []jobs.Job) bool { return count(list, "running", "")+count(list, "queued", "") == 0 })
+	}
+	// The unit is reviewed at the last heads.
+	close(h.exec.block)
+	h.pass()
+	h.waitIdle()
+	h.exec.block = nil
+	done := 0
+	for _, j := range h.queue.List() {
+		if j.Group != "" && j.State == "completed" {
+			done++
+			if j.Members != "1@a1,2@b3" {
+				t.Fatalf("unit reviewed at %s", j.Members)
+			}
+		}
+	}
+	if done != 1 {
+		t.Fatalf("jobs %+v, want one unit review", h.queue.List())
+	}
+	h.exec.mu.Lock()
+	before := h.exec.prepares
+	h.exec.mu.Unlock()
+	h.pass()
+	h.pass()
+	h.pass()
+	h.exec.mu.Lock()
+	after := h.exec.prepares
+	h.exec.mu.Unlock()
+	if after != before {
+		t.Fatalf("idle passes prepared %d jobs", after-before)
+	}
 }

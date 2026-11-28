@@ -113,11 +113,14 @@ type executor struct {
 	// saved are the heads of the pull requests' saved reviews, which a
 	// unit's members need.
 	saved map[int]string
+	// prepares counts Prepare calls, each GitHub reads in jobs.Local.
+	prepares int
 }
 
 func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.prepares++
 	backend := e.backend
 	if backend == "" {
 		backend = "claude"
