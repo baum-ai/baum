@@ -279,12 +279,16 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(page.getByRole("heading", { name: "No unit review yet" })).toHaveCount(0);
   await shoot(page, "unit-page");
 
-  // A unit with one pull request to review has its review stand in.
-  answers.groups = [unitGroup({ versions: 0 })];
+  // A unit with one pull request to review has its review stand in: over a
+  // saved unit review it says so, and without one it says so in its place.
   answers.unit = unitView([
     OPEN[0]!,
     { number: 11, title: "A branch behind its base", state: "closed" },
   ]);
+  await page.reload();
+  await expect(page.getByText(/This unit now has one pull request to review/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
+  answers.groups = [unitGroup({ versions: 0 })];
   await page.reload();
   await expect(page.getByRole("heading", { name: "One pull request" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);

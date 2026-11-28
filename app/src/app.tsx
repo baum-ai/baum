@@ -699,6 +699,8 @@ function Workspace({ url }: { url: UrlState }) {
         decisionsTimer ??= setTimeout(() => {
           decisionsTimer = undefined;
           setDecisionsTick((n) => n + 1);
+          // The session scoper saves review units with it: units are groups.
+          markStale(["groups"]);
         }, 250);
       });
     for (const kind of ["decisions", "open", "reset", "automatic"])
@@ -1977,29 +1979,34 @@ function Workspace({ url }: { url: UrlState }) {
             (() => {
               const group = groups.find((g) => g.id === groupId);
               return group ? (
-                <GroupPage
-                  key={group.id}
-                  group={group}
-                  entries={indexedEntries}
-                  jobs={jobs}
-                  clones={clones}
-                  cloneFor={cloneFor}
-                  live={live}
-                  revision={revision}
-                  changed={reload}
-                  refresh={(press) =>
-                    refreshFrom(
-                      [
-                        {
-                          repository: group.repository,
-                          clone: clones.find((c) => sameRepository(c.repository, group.repository))
-                            ?.id,
-                        },
-                      ],
-                      press,
-                    )
-                  }
-                />
+                // A unit's page reads its members again on the decisions
+                // event, as the pull request page's "Part of" does.
+                <DecisionsRevision.Provider value={decisionsTick}>
+                  <GroupPage
+                    key={group.id}
+                    group={group}
+                    entries={indexedEntries}
+                    jobs={jobs}
+                    clones={clones}
+                    cloneFor={cloneFor}
+                    live={live}
+                    revision={revision}
+                    changed={reload}
+                    refresh={(press) =>
+                      refreshFrom(
+                        [
+                          {
+                            repository: group.repository,
+                            clone: clones.find((c) =>
+                              sameRepository(c.repository, group.repository),
+                            )?.id,
+                          },
+                        ],
+                        press,
+                      )
+                    }
+                  />
+                </DecisionsRevision.Provider>
               ) : loading ? (
                 <LoadingStatus block>Loading review group…</LoadingStatus>
               ) : groupsError ? (

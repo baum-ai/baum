@@ -917,6 +917,20 @@ function GroupReviewPage({
                   : "Members changed since this group review was generated."}
               </Notice>
             ) : null}
+            {single && doc ? (
+              <Notice
+                action={
+                  singleEntry ? (
+                    <ViewerLink href={memberHref(singleEntry)}>
+                      Open #{single.number}'s review
+                    </ViewerLink>
+                  ) : undefined
+                }
+              >
+                This unit now has one pull request to review, so #{single.number}'s review stands in
+                for it. This saved unit review remains available.
+              </Notice>
+            ) : null}
             {!clone && doc ? (
               <Notice>
                 Needs a local clone. This saved review remains available.

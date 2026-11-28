@@ -1629,7 +1629,9 @@ Activity are a group's, in the unit's words ("No unit review yet", "Generating
 the unit review"); an outdated unit says pull requests joined or left it or
 got new commits. A unit with fewer than two open or merged pull requests has
 no review of its own: the page says so and links to that pull request's
-review. A pull request's page leaves its units out of the stacks and groups
+review, in a notice over a unit review saved before. The units, in the lists
+and on their page, are read again on the decisions event, which the session
+scoper sends when it saves units. A pull request's page leaves its units out of the stacks and groups
 it links on its subtitle line; they are on its "Part of" line instead, and Go
 to lists them as "Review unit".
 
