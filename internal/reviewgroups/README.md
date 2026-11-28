@@ -216,9 +216,10 @@ the larger work:
   looking up besides the unit's own the keys the unit's pull requests'
   titles and branches name (this pull request's first), each issue as one
   quoted block (title, state, project, link and description, quoted once),
-  or marked as not read with the parts Linear did not give; and its other pull requests (12 at most), each with
-  its number, state and title from the review index and its latest saved
-  review's summary, or marked not reviewed. Never their code.
+  or marked as not read with the parts Linear did not give; and its other
+  pull requests (12 at most), each with its number, state and title from
+  the review index and its latest saved review's summary, or marked not
+  reviewed. Never their code.
 - **Bounds.** It is masked like the bundle and kept within 32 KiB
   (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,
   an issue at 3 KiB (1 KiB for one only a sibling names) and a summary at

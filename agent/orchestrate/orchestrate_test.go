@@ -762,13 +762,16 @@ func TestOverviewReadsTheUnitContext(t *testing.T) {
 
 	f = fullFake()
 	run = testRun(t, f)
+	// A short run leaves the wait at most a quarter of the overview's time.
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
 	waited := make(chan bool, 1)
 	run.Unit = func(ctx context.Context) string {
-		_, bounded := ctx.Deadline()
-		waited <- bounded
+		deadline, bounded := ctx.Deadline()
+		waited <- bounded && time.Until(deadline) <= 5*time.Second
 		return ""
 	}
-	if _, doc, err := Generate(context.Background(), run); err != nil || doc.Summary.Text == "" || !<-waited {
+	if _, doc, err := Generate(short, run); err != nil || doc.Summary.Text == "" || !<-waited {
 		t.Fatalf("%v %q", err, doc.Summary.Text)
 	}
 }
