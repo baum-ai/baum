@@ -18,12 +18,13 @@ import (
 // evidence (reviewgroups.MaxEvidenceText) however many units, issues and
 // sibling pull requests there are.
 const (
-	maxContextUnits      = 3
-	maxContextSiblings   = 12
-	maxContextIssues     = 6
-	maxContextIssue      = 3 << 10
-	maxContextSummary    = 1 << 10
-	maxContextUnitIntent = 1 << 10
+	maxContextUnits        = 3
+	maxContextSiblings     = 12
+	maxContextIssues       = 6
+	maxContextIssue        = 3 << 10
+	maxContextSiblingIssue = 1 << 10
+	maxContextSummary      = 1 << 10
+	maxContextUnitIntent   = 1 << 10
 )
 
 // UnitLookup finds the review units a pull request is in;
@@ -120,22 +121,35 @@ func (u *UnitContext) unitText(ctx context.Context, unit reviewgroups.Unit, numb
 	return text.String()
 }
 
-// issues lists the unit's Linear issues, each as one quoted block holding
+// issues lists the unit's Linear issues as one quoted block each, holding
 // all Linear wrote about it (title, state, project, link and description),
 // or marked as not read with the parts Linear did not give. Besides the
 // unit's own (its members and the keys its title and intent name), the keys
 // the pull requests' titles and branches name are looked up, as named keys
-// the source reads only when Linear knows them.
+// the source reads only when Linear knows them: this pull request's first,
+// and an issue only its siblings name is cut shorter.
 func (u *UnitContext) issues(ctx context.Context, unit reviewgroups.Unit, numbers []int, pulls map[int]reviewindex.Entry) string {
 	if u.Linear == nil {
 		return "(not read)\n"
 	}
+	own := map[string]bool{}
+	for _, m := range unit.Members {
+		own[strings.ToUpper(m.ID)] = true
+	}
+	ownText := unit.Title + "\n" + unit.Intent
 	lookup := unit
 	var named []string
-	for _, n := range numbers {
+	for i, n := range numbers {
 		if e, ok := pulls[n]; ok {
-			named = append(named, e.PullRequest.Title, bundle.BranchKeyText(e.PullRequest.HeadRef))
+			text := e.PullRequest.Title + "\n" + bundle.BranchKeyText(e.PullRequest.HeadRef)
+			named = append(named, text)
+			if i == 0 {
+				ownText += "\n" + text
+			}
 		}
+	}
+	for _, ref := range bundle.ExtractReferences(ownText, "") {
+		own[ref.Value] = true
 	}
 	lookup.Intent += "\n" + strings.Join(named, "\n")
 	got, err := u.Linear.Gather(ctx, lookup)
@@ -156,9 +170,27 @@ func (u *UnitContext) issues(ctx context.Context, unit reviewgroups.Unit, number
 			fmt.Fprintf(&text, "- %s: not read (Linear did not give its %s)\n", e.Member.ID, strings.Join(e.Missing, ", "))
 			continue
 		}
-		fmt.Fprintf(&text, "- %s:\n%s", e.Member.ID, reviewgroups.Quote(reviewgroups.Clip(e.Title+"\n"+e.Text, maxContextIssue)))
+		limit := maxContextIssue
+		if !own[strings.ToUpper(e.Member.ID)] {
+			limit = maxContextSiblingIssue
+		}
+		fmt.Fprintf(&text, "- %s:\n%s", e.Member.ID, quoteIssue(reviewgroups.Clip(e.Title+"\n"+e.Text, limit)))
 	}
 	return text.String()
+}
+
+// quoteIssue quotes an issue's evidence as one block. The source already
+// quotes the description, so its lines are kept as they are rather than
+// quoted twice; any other line is quoted.
+func quoteIssue(text string) string {
+	var out strings.Builder
+	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		if !strings.HasPrefix(line, ">") {
+			line = "> " + line
+		}
+		out.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	return out.String()
 }
 
 // sibling is one other pull request of a unit: its number, state and title,

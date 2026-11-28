@@ -483,8 +483,8 @@ VALUES (?,?,?,?,'assigner',0,'["old"]')`, []any{version, repository, number, fea
 // A linked session is keyed as capture keys it: a Codex session's agent and
 // id are the ones its live transcript is located by.
 func TestLinkedSessionsKeyAsCapture(t *testing.T) {
-	if agents["claude_code"] != livesessions.AgentClaudeCode || agents["codex"] != livesessions.AgentCodex || agents["cursor"] != livesessions.AgentCursor {
-		t.Fatalf("agents = %v", agents)
+	if AgentOfVendor["claude_code"] != livesessions.AgentClaudeCode || AgentOfVendor["codex"] != livesessions.AgentCodex || AgentOfVendor["cursor"] != livesessions.AgentCursor {
+		t.Fatalf("AgentOfVendor = %v", AgentOfVendor)
 	}
 	home, repo := t.TempDir(), t.TempDir()
 	linktest.Git(t, repo, "init", "-q")
@@ -504,7 +504,7 @@ func TestLinkedSessionsKeyAsCapture(t *testing.T) {
 	if err != nil || len(found) != 1 {
 		t.Fatalf("found = %+v, %v", found, err)
 	}
-	agent := agents[found[0].Vendor]
+	agent := AgentOfVendor[found[0].Vendor]
 	if agent != livesessions.AgentCodex || found[0].ID != id {
 		t.Fatalf("session %s %s", found[0].Vendor, found[0].ID)
 	}

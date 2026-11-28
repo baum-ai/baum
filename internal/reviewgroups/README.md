@@ -204,7 +204,8 @@ the larger work:
 
 - **When.** The context is read from the start of the run, beside the map
   and the sections, and only the overview reads it; the overview waits at
-  most 30 seconds more for it and goes on without it. With decision capture
+  most 30 seconds more for it, and never more than a quarter of its own
+  time, then goes on without it. With decision capture
   on, the pull request's linked root sessions whose scope was never
   extracted are scoped first (`decisionlog.SessionScoper.EnsureUnits`), so a
   new session's pull request is in its unit; a session with a stored scope
@@ -213,18 +214,20 @@ the larger work:
 - **What.** For each unit (the three newest when there are more): its
   kind, title and intent; its Linear issues through the Linear source,
   looking up besides the unit's own the keys the unit's pull requests'
-  titles and branches name, each issue as one quoted block (title, state,
-  project, link and description), or marked as not read with the parts
-  Linear did not give; and its other pull requests (12 at most), each with
+  titles and branches name (this pull request's first), each issue as one
+  quoted block (title, state, project, link and description, quoted once),
+  or marked as not read with the parts Linear did not give; and its other pull requests (12 at most), each with
   its number, state and title from the review index and its latest saved
   review's summary, or marked not reviewed. Never their code.
 - **Bounds.** It is masked like the bundle and kept within 32 KiB
   (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,
-  an issue at 3 KiB and a summary at 1 KiB, six issues a unit at most.
+  an issue at 3 KiB (1 KiB for one only a sibling names) and a summary at
+  1 KiB, six issues a unit at most.
   Everything people, Linear or models wrote is quoted.
 - It is not part of the bundle or its digest, so a sibling's new review, a
   unit's change or an issue's edit never makes the pull request's review
-  out of date; the next review reads them as they are then.
+  out of date; the next review reads them as they are then. A stored
+  review does not record the unit context it was written with.
 
 ## Storage
 

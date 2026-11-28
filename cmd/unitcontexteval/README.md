@@ -29,7 +29,8 @@ It runs Claude Code with your sign-in, as the desktop app does, so run it on
 the host. Each pull request gets version 1, written without the unit
 context, and version 2, written with it, with the same prompt
 (`review-v2-public-v4`) and no reuse between them. It stops starting reviews
-once the priced cost reaches `-max-cost-usd`.
+once the priced cost reaches `-max-cost-usd`: the cap is checked before
+each review, so the last one can pass it by its own cost.
 
 The output directory is a dataset for the real-reviews fixture
 (`oss/app/README.md`, "Real reviews"): `reviews/local/<repo>.versions.sqlite`,

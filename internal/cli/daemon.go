@@ -1448,8 +1448,6 @@ func coalesce(every time.Duration, f func()) func() {
 	}
 }
 
-// latestReview reads the latest saved review of a pull request from a
-// registered clone's store, for the stack summaries.
 // reviewUnitContext is what a tile review reads of the review units its pull
 // request is in: the units, sibling reviews through the review index and the
 // Linear issues. With decision capture on, the pull request's linked sessions
@@ -1461,10 +1459,8 @@ func reviewUnitContext(units *reviewgroups.Store, scoper *decisionlog.SessionSco
 		out.Ensure = func(ctx context.Context, repository string, sessions []bundle.Session) {
 			var targets []decisionlog.Target
 			for _, s := range sessions {
-				if !s.Restricted {
-					// The bundle names an agent as capture does, with an
-					// underscore (claude_code).
-					targets = append(targets, decisionlog.Target{Agent: strings.ReplaceAll(s.Vendor, "_", "-"), ID: s.RootSessionID})
+				if agent, known := decisionlog.AgentOfVendor[s.Vendor]; known && !s.Restricted {
+					targets = append(targets, decisionlog.Target{Agent: agent, ID: s.RootSessionID})
 				}
 			}
 			scoper.EnsureUnits(ctx, repository, targets)
@@ -1473,6 +1469,8 @@ func reviewUnitContext(units *reviewgroups.Store, scoper *decisionlog.SessionSco
 	return out
 }
 
+// latestReview reads the latest saved review of a pull request from a
+// registered clone's store, for the stack summaries.
 func latestReview(registry *repos.Registry) func(context.Context, string, int) (store.Version, error) {
 	return func(ctx context.Context, id string, number int) (store.Version, error) {
 		clones, err := registry.List(ctx)

@@ -19,7 +19,6 @@ import (
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/gitlocal"
-	"github.com/baum-ai/baum/internal/livesessions"
 	"github.com/baum-ai/baum/internal/locallink"
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/internal/repos"
@@ -448,14 +447,6 @@ type IndexReport struct {
 	Unchanged bool `json:"unchanged,omitempty"`
 }
 
-// agents names the live session agent of each session vendor, as
-// capture_session keys its sessions.
-var agents = map[string]string{
-	"claude_code": livesessions.AgentClaudeCode,
-	"codex":       livesessions.AgentCodex,
-	"cursor":      livesessions.AgentCursor,
-}
-
 // Index links commits to the sessions on this machine and replaces their
 // links: the fresh commits Sync recorded within FeatureLookback; every
 // FeatureQuiet, the commits within the session window of now, which
@@ -552,7 +543,7 @@ func (w *FeatureWorker) Index(ctx context.Context, repository, dir string, fresh
 	rows := make([]SessionCommit, 0, len(links))
 	linked := map[[2]string]bool{}
 	for _, l := range links {
-		agent, ok := agents[l.Vendor]
+		agent, ok := AgentOfVendor[l.Vendor]
 		if !ok {
 			continue
 		}

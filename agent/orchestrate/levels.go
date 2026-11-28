@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/reviewv2"
@@ -766,13 +767,6 @@ func (o *orchestration) overviewLevel(ctx context.Context) {
 	session := o.mapSession
 	o.mu.Unlock()
 	results := overviewInput(sections, tiles, o.run.Bundle)
-	if o.run.Unit != nil {
-		wait, stop := context.WithTimeout(ctx, UnitWait)
-		if unit := o.run.Unit(wait); unit != "" {
-			results += "\n" + unit
-		}
-		stop()
-	}
 	if !o.run.NoReuse {
 		if prev := previousOverview(o.run.Previous); prev != "" {
 			results += "\n" + prev
@@ -789,6 +783,18 @@ func (o *orchestration) overviewLevel(ctx context.Context) {
 	}
 	levelCtx, cancel := o.levelContext(ctx, LevelOverview)
 	defer cancel()
+	if o.run.Unit != nil {
+		// The wait leaves the overview at least three quarters of its time.
+		wait := UnitWait
+		if deadline, ok := levelCtx.Deadline(); ok {
+			wait = min(wait, time.Until(deadline)/4)
+		}
+		unitCtx, stop := context.WithTimeout(levelCtx, wait)
+		if unit := o.run.Unit(unitCtx); unit != "" {
+			results += "\n" + unit
+		}
+		stop()
+	}
 	var reply []byte
 	var outcome agent.Outcome
 	var err error

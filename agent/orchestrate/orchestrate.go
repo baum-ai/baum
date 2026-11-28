@@ -81,8 +81,9 @@ var Shares = [4]float64{0.20, 0.45, 0.25, 0.10}
 const MinMapTime = 4 * time.Minute
 
 // UnitWait is the longest the overview waits for the unit context
-// (Run.Unit) once it is due; it is read from the run's start, so it is
-// usually ready, and the overview goes on without it when it is not.
+// (Run.Unit) once it is due, and never more than a quarter of the
+// overview's time left; it is read from the run's start, so it is usually
+// ready, and the overview goes on without it when it is not.
 const UnitWait = 30 * time.Second
 
 // DefaultConcurrency is how many calls run at once when Run.Concurrency is
