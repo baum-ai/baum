@@ -176,7 +176,8 @@ the transcript changes; other skips only when it changes.
   with others.
 - `capture_attempt`: the ledger of calls (backend, model, full or extend,
   reservation, cost, tokens, state, failure reason, rejected replies), with the `stage` that made the call
-  (`capture`, a feature log stage, `decision_relevance`, or `stack_summary`)
+  (`capture`, a feature log stage, `decision_relevance`, `session_scope`,
+  `session_unit` or `stack_summary`)
   and the `item` it was about. `Calls` makes one such call for another part
   of the daemon, a stack's summary (`internal/reviewgroups`, item
   `group:<id>`): the backend and model resolved as capture's, the cost
@@ -306,7 +307,7 @@ a save, an attempt beginning or settling; the beginning is what shows
 "Capturing…", and the settling ends it when no save or skip follows); the
 daemon publishes the app's `decisions` event, which carries no data, with it,
 and also after the settings or a repository's are saved. The settings are
-`preferences.decisions` (`enabled`, `backend` and `model`), served only by
+`preferences.decisions` (`enabled`, `scope`, `backend` and `model`), served only by
 `GET` and `PUT /api/settings/decisions` (in `internal/uiserver`), which add
 `EffectiveModel`: the backend and model a capture would use, resolved by the
 same helper a capture uses, `auto` included, and whether the chosen model is
@@ -316,7 +317,8 @@ unknown (empty) and ignores nothing. `baum internal reviews show` reports the
 chosen backend and model as `decisions_chosen_backend` and `decisions_model`,
 and the effective ones as `decisions_backend`, `decisions_effective_model`
 and `decisions_model_ignored`; `baum internal reviews set --decisions-backend`
-and `--decisions-model` change them. A repository's own setting is `settings.decisions`,
+and `--decisions-model` change them; `session_scope` and
+`--session-scope` show and change the session scope switch. A repository's own setting is `settings.decisions`,
 through the repository settings API. Analytics counts capture's calls in
 the ledger (`Store.Ledger`) under baum's work.
 
@@ -934,7 +936,9 @@ the cost of a scan of the first record of every rollout in the store.
 - **Pull requests:** those a successful `gh pr create` command or
   `create_pull_request` tool call anywhere in the tree reported creating, read
   from the GitHub URL in its output, and those holding a commit linked to the
-  session. A pull request counts for every session that created it or
+  session by more than a heuristic: a link on edited files
+  (`files_overlap`) or a session's start commit (`start_commit`), and a
+  co-author trailer, add none (PRODUCT.md, "Attribution"). A pull request counts for every session that created it or
   contributed a linked commit. A failed call, one whose result reports a
   non-zero exit or gh's "already exists", creates none. A Codex command that
   yielded while it ran is read through the `write_stdin` and `wait` polls of
@@ -971,6 +975,108 @@ skipped, with its skip reason.
 `Fingerprint` hashes every other field except the pull requests' states, so
 a caller can tell whether the scope changed; a merge alone does not change
 it.
+
+## Session scope
+
+`Scopes` names what each root session set out to do, for review units: an
+intent of one sentence (two at most), a title of a few words, a kind
+(`reviewgroups.Kind`: `feature`, `fix`, `refactor`, `chore` or
+`investigation`) and `other_work`, the titles of unrelated work the session
+also did, empty when there is none, which tells the session scoper to split
+a unit of that session alone. It is one short call per session with the
+published prompt `prompts/session-scope-public-v1.txt`
+(`session-scope-public-v1`), apart from decision extraction, made from the
+session's scope signals (above), never the transcript itself. The session is
+read with `livesessions.LocateTree`, so a Codex session's subagent rollouts
+count too; a transcript that cannot be read, is gone or is over 64 MiB
+leaves the signals the store holds (pull requests, commits, decisions).
+
+- **When.** The scheduler queues a session's scope once it ended, or once it
+  has not been running for 30 minutes, once per last activity, behind its
+  capture so the scope reads its decisions; a capture that saves decisions
+  after that queues it again. One that failed, or found no backend, is
+  queued again 10 minutes later. A review that needs a session's scope calls
+  `Ensure`: the stored scope, even when the session changed since (the idle
+  run updates it), else one extracted then, within 2 minutes in all. While
+  another extraction runs, `Ensure` does not wait and gives none. A session
+  whose scope cannot be made gives none, and the review goes on without it.
+- **Cached.** The scope is kept with the signals' fingerprint and extracted
+  again only when the fingerprint changes. A session with neither prompts nor
+  pull requests is skipped (`no_signals`) without a call, as is one of a
+  single prompt that produced no pull request, linked commit or decision
+  (`no_work`: a greeting, a quick question) and baum's own generation
+  runs. Failed calls are tried again after 10 minutes, at most 3
+  times per fingerprint; the earlier scope stays meanwhile. One extraction
+  runs at a time.
+- **Gate.** It runs where decision capture runs (Gate, above) unless
+  `preferences.decisions.scope` is false. It is on by default.
+- **The call.** Backend, model, reservation and ledger are capture's (steps
+  6 to 8), as a plain completion without tools, bounded to 2 minutes. The
+  ledger records it with stage `session_scope`, item
+  `session:<agent>:<id>` and no session, so it never throttles the session's
+  capture. The message is JSON: the person's prompts (the first cut at 4,000
+  characters and the others at 1,200, at most 24 kept from both ends), the
+  branches, the pull requests with their titles, the number of linked
+  commits, the issue keys, the latest 30 decisions and the missing signals.
+  Prompts, branches and titles are redacted as a transcript is. The prompt
+  treats all of it as data. A reply with another kind, an empty or overlong
+  title (80 characters) or intent (300), or more than 5 pieces of other work
+  fails.
+- **Stored.** `session_scope` keeps, per session, the latest scope (kind,
+  title, intent, other work, the numbers of the pull requests the session
+  created, fingerprint, prompt version, model and time)
+  and, for the latest fingerprint that gave none, the skip reason or the
+  failures. `Store.SessionScope` reads it.
+
+## Session scoper
+
+`SessionScoper` is the session scoper of review units
+(`reviewgroups.Scoper`, named `session`): root sessions and the pull
+requests they opened or made commits in form a unit.
+
+- **Members.** Every root session of the repository with an extracted scope
+  (above) is in a unit. Sessions join through the pull requests they share:
+  one they created (read from the transcript when the scope was extracted)
+  or one holding a commit linked to them by more than a heuristic (Session
+  scope signals, above). Joins stop at 8 sessions or 12 pull requests; a
+  pull request shared by units kept apart is in each. A pull request no
+  session is linked to is in no unit, and a session of no work (`no_work`)
+  has no scope and so no unit.
+- **Why.** Each session member is `root_session` (confidence 1), or
+  `unit_call` (0.8) when the unit call split its work, with what it opened
+  or made commits in; each pull request is `pr_created` (1) when a member
+  session opened it, else the method and confidence of its strongest commit
+  link, with which sessions did what. The unit's reasons name the shared pull
+  requests and where its title and intent come from.
+- **Text.** A unit of one session without other work takes the session's
+  scope, without a call. Any other unit (several sessions, or one session
+  with `other_work`) makes one unit call with the published prompt
+  `prompts/session-unit-public-v1.txt` (`session-unit-public-v1`): it
+  gets the sessions' scopes and pull requests and the pull requests' redacted
+  titles, and writes each unit's title, intent and kind, splitting unrelated
+  work into up to 8 units. A reply with an unknown session, a pull request
+  put with sessions that have none of it, or a session or pull request left
+  out fails. The call is capture's (backend, model, ledger with stage
+  `session_unit` and item `unit:<agent>:<id>` of the unit's first session),
+  bounded to 2 minutes. Replies are kept by their input in
+  `session_unit_call`, so an unchanged unit makes no new call; those a run
+  did not use are dropped. A failed or impossible call leaves one unit
+  named by the scope of the session that opened the most pull requests. A
+  failed input is tried again on a run 10 minutes later at the earliest, at
+  most 3 times until its members change.
+- **Identity.** A unit keeps the ID of the current unit it shares most
+  members with, each ID going to one unit; a unit no current one claims
+  takes the ID of the removed unit (`reviewgroups.Store.RemovedUnits`) it
+  shares most with, so units merged by a failed call come apart again under
+  their IDs. `reviewgroups.Store.ReplaceUnits` saves the result.
+- **When.** The decision log's scheduler runs it for a session's
+  repository after it extracted that session's scope or found it unchanged,
+  so new sessions and new links join on the next idle session. The
+  scheduler runs one thing at a time, and `Run` holds a lock, so one run
+  per repository (and one overall) goes at a time. A repository whose
+  session scope is off (Session scope, "Gate") is left as it is.
+- `baum internal units <owner/name> [--scoper session]` prints a
+  repository's units as JSON.
 
 ## Review unit sources
 
@@ -1178,6 +1284,23 @@ and a distinct explicit replacement preserving current features. Fresh jobs are
 not replayed after they fail or are interrupted. The browser fixture establishes
 positive semantic relevance through a Run-only fake backend and actual committed
 source, rather than fabricated attribution cache hashes.
+
+### Session scope checks
+
+`scope_local_test.go` runs the session scope prompt on this machine's own
+sessions with the real backend and writes each answer to
+`$BAUM_SCOPE_OUT/scopes.jsonl`, for reading. It is skipped unless
+`BAUM_SCOPE_DB` names a copy of the app database, which it writes to (a
+private 0700 directory); `BAUM_SCOPE_SESSIONS` lists `agent:id` pairs,
+`BAUM_SCOPE_REPO` names the repository of sessions capture never stored,
+`BAUM_SCOPE_BACKEND` and `BAUM_SCOPE_MODEL` replace claude and its default
+model. Like the dataset checks it runs on the host, for the agents' sign-ins
+and session stores:
+
+```sh
+BAUM_SCOPE_DB=<copy> BAUM_SCOPE_OUT=<dir> BAUM_SCOPE_SESSIONS=claude-code:<id>,codex:<id> \
+  go test ./internal/decisionlog -run TestLocalSessionScopes -count=1 -v
+```
 
 ### Dataset checks
 

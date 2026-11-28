@@ -1,6 +1,7 @@
 package decisionlog
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"testing"
@@ -177,11 +178,14 @@ type fakeWorker struct {
 	block    bool
 	started  chan struct{}
 	finished chan struct{}
+	// outcome is every capture's; empty is OutcomeExtracted.
+	outcome string
 }
 
 func (w *fakeWorker) Capture(ctx context.Context, t Target, _ Options) (Report, error) {
 	w.mu.Lock()
 	w.captured = append(w.captured, t)
+	outcome := cmp.Or(w.outcome, OutcomeExtracted)
 	w.mu.Unlock()
 	if w.block {
 		close(w.started)
@@ -189,7 +193,7 @@ func (w *fakeWorker) Capture(ctx context.Context, t Target, _ Options) (Report, 
 		time.Sleep(20 * time.Millisecond)
 		close(w.finished)
 	}
-	return Report{Outcome: OutcomeExtracted}, nil
+	return Report{Outcome: outcome}, nil
 }
 
 func (w *fakeWorker) targets() []Target {

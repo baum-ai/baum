@@ -1,0 +1,273 @@
+package decisionlog
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baum-ai/baum/internal/reviewgroups"
+)
+
+func newScoperFixture(t *testing.T) (*fixture, *SessionScoper) {
+	t.Helper()
+	f := newFixture(t)
+	dir := filepath.Join(t.TempDir(), "units")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	units, err := reviewgroups.Open(filepath.Join(dir, "app.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = units.Close() })
+	scopes := &Scopes{Store: f.store, Registry: f.registry, Config: f.capturer.Config, Backends: f.capturer.Backends, Home: f.home}
+	return f, &SessionScoper{Scopes: scopes, Units: units}
+}
+
+// scoped stores a session's scope as an extraction would.
+func scoped(t *testing.T, f *fixture, id string, created []int, other ...string) {
+	t.Helper()
+	f.later(time.Minute)
+	if err := f.store.putScope(context.Background(), SessionScope{Agent: "claude-code", SessionID: id, Repository: "o/r", Kind: reviewgroups.KindFeature,
+		Title: "Work of " + id, Intent: "Do the work of " + id + ".", OtherWork: other, CreatedPullRequests: created, ExtractedAt: f.clock.now}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// committed links a commit of the session to pull request number.
+func committed(t *testing.T, f *fixture, id string, number int, sha, method string) {
+	t.Helper()
+	if _, err := f.store.db.Exec(`INSERT INTO session_commit(agent, session_id, repository, sha, method, confidence) VALUES ('claude-code',?,'o/r',?,?,0.95)`, id, sha, method); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`INSERT OR IGNORE INTO pull_commit(repository, number, sha, committed_at) VALUES ('o/r',?,?,0)`, number, sha); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func unitMembers(u reviewgroups.Unit) []string {
+	var refs []string
+	for _, m := range u.Members {
+		refs = append(refs, string(m.Type[0])+m.ID)
+	}
+	return refs
+}
+
+func TestSessionScoperJoinsSessionsThroughTheirPullRequests(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	f.backend.document = `{"units":[{"title":"Session cache.","intent":"Cache sessions in SQLite.","kind":"feature","sessions":["s1","s2"],"pull_requests":[10,11]}]}`
+	scoped(t, f, "a", []int{10, 11})
+	// b carries on a's pull request 11 with a commit of its own.
+	scoped(t, f, "b", nil)
+	committed(t, f, "b", 11, "c1", "commit_ref")
+	// c worked without a pull request; d only edited the files of 12, a
+	// heuristic that joins nothing.
+	scoped(t, f, "c", nil)
+	scoped(t, f, "d", nil)
+	committed(t, f, "d", 12, "c2", "files_overlap")
+	// 13 holds a commit of no session: no unit.
+	if _, err := f.store.db.Exec(`INSERT INTO pull_commit(repository, number, sha, committed_at) VALUES ('o/r',13,'c3',0)`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, err := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(units) != 3 || f.backend.calls != 1 {
+		t.Fatalf("%d units, %d calls: %+v", len(units), f.backend.calls, units)
+	}
+	byTitle := map[string]reviewgroups.Unit{}
+	for _, u := range units {
+		byTitle[u.Title] = u
+		for _, m := range u.Members {
+			if m.Method == "" || m.Reason == "" || m.Confidence <= 0 {
+				t.Fatalf("member without why: %+v", m)
+			}
+		}
+	}
+	joined := byTitle["Session cache"]
+	if got := unitMembers(joined); !slices.Equal(got, []string{"p10", "p11", "sa", "sb"}) || joined.Intent != "Cache sessions in SQLite." {
+		t.Fatalf("%v %+v", got, joined)
+	}
+	// A session alone with no other work is its scope, without a call.
+	if got := unitMembers(byTitle["Work of c"]); !slices.Equal(got, []string{"sc"}) {
+		t.Fatalf("%v", got)
+	}
+	if got := unitMembers(byTitle["Work of d"]); !slices.Equal(got, []string{"sd"}) {
+		t.Fatalf("%v", got)
+	}
+	// The call saw the redacted titles and each session's pull requests.
+	var input unitInput
+	if err := json.Unmarshal([]byte(f.backend.users[0]), &input); err != nil || len(input.Sessions) != 2 || !slices.Equal(input.Sessions[1].PullRequests, []int{11}) ||
+		f.backend.systems[0] != unitPrompt {
+		t.Fatalf("%+v %v", input, err)
+	}
+
+	// Run again: the same units keep their IDs, and the reply is reused.
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	if len(again) != 3 || f.backend.calls != 1 || again[0].ID != units[0].ID {
+		t.Fatalf("%d calls %+v", f.backend.calls, again)
+	}
+
+	// A later session on pull request 10 joins its unit, which keeps its ID.
+	f.backend.document = `{"units":[{"title":"Session cache","intent":"Cache sessions in SQLite.","kind":"feature","sessions":["s1","s2","s3"],"pull_requests":[10,11]}]}`
+	scoped(t, f, "e", nil)
+	committed(t, f, "e", 10, "c4", "commit_ref")
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	later, err := scoper.Units.UnitsOfSession(ctx, "e")
+	if err != nil || len(later) != 1 || later[0].ID != joined.ID || f.backend.calls != 2 {
+		t.Fatalf("%+v %v calls=%d", later, err, f.backend.calls)
+	}
+	// The reply to the old member set is no longer kept.
+	var replies int
+	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM session_unit_call`).Scan(&replies); err != nil || replies != 1 {
+		t.Fatalf("%d %v", replies, err)
+	}
+}
+
+func TestSessionScoperSplitsASessionsOtherWork(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	scoped(t, f, "a", []int{20, 21}, "Recheck remote aliases")
+	f.backend.document = `{"units":[{"title":"Faster feature text","intent":"Write feature text four features at once.","kind":"fix","sessions":["s1"],"pull_requests":[20]},` +
+		`{"title":"Recheck aliases","intent":"Recheck remote aliases with GitHub.","kind":"fix","sessions":["s1"],"pull_requests":[21]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	slices.SortFunc(units, func(a, b reviewgroups.Unit) int { return strings.Compare(a.Title, b.Title) })
+	if len(units) != 2 || !slices.Equal(unitMembers(units[0]), []string{"p20", "sa"}) || !slices.Equal(unitMembers(units[1]), []string{"p21", "sa"}) {
+		t.Fatalf("%+v", units)
+	}
+	for _, m := range units[1].Members {
+		if m.Type == reviewgroups.MemberSession && m.Method != MethodUnitCall {
+			t.Fatalf("%+v", m)
+		}
+	}
+
+	// A reply that puts a pull request with a session that has none of it is
+	// refused, and the unit falls back to the session's scope.
+	if err := f.store.putScope(ctx, SessionScope{Agent: "claude-code", SessionID: "a", Repository: "o/r", Kind: reviewgroups.KindFix, Title: "Faster feature text",
+		Intent: "Write feature text faster.", OtherWork: []string{"Recheck remote aliases"}, CreatedPullRequests: []int{20, 21}, ExtractedAt: f.clock.now}); err != nil {
+		t.Fatal(err)
+	}
+	f.backend.document = `{"units":[{"title":"Faster feature text","intent":"Write it faster.","kind":"fix","sessions":["s1"],"pull_requests":[20,21,99]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ = scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	if len(units) != 1 || units[0].Intent != "Write feature text faster." || !slices.Equal(unitMembers(units[0]), []string{"p20", "p21", "sa"}) {
+		t.Fatalf("%+v", units)
+	}
+}
+
+func TestSessionScoperLeavesARepositoryTurnedOff(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	scoped(t, f, "a", []int{10})
+	f.registry.prefs.Decisions.Scope = new(false)
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if units, _ := scoper.Units.Units(ctx, "o/r", ""); len(units) != 0 {
+		t.Fatalf("%+v", units)
+	}
+}
+
+func TestComponentsStopGrowingAtTheCap(t *testing.T) {
+	var sessions []unitSession
+	for i := range maxUnitSessions + 2 {
+		sessions = append(sessions, unitSession{scope: SessionScope{SessionID: strconv.Itoa(i)}, pulls: []unitPull{{Number: 1}}})
+	}
+	got := components(sessions)
+	if len(got) != 3 || len(got[0]) != maxUnitSessions || len(got[1]) != 1 {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestNoScopeForASessionWithoutWork(t *testing.T) {
+	one := []ScopePrompt{{Text: "hello"}}
+	if got := noScope(ScopeSignals{Prompts: one, Decisions: []ScopeDecision{}}); got != ReasonNoWork {
+		t.Fatal(got)
+	}
+	// Decisions never read are unknown, and a second prompt is work.
+	if got := noScope(ScopeSignals{Prompts: one}); got != "" {
+		t.Fatal(got)
+	}
+	if got := noScope(ScopeSignals{Prompts: append(one, one...), Decisions: []ScopeDecision{}}); got != "" {
+		t.Fatal(got)
+	}
+}
+
+// A failed call merges units a session's work was split into; once a call
+// succeeds they come apart under their old IDs. The failed input waits
+// before it is paid for again.
+func TestSessionScoperKeepsIDsThroughAFailedCall(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	scoped(t, f, "a", []int{20, 21}, "Recheck remote aliases")
+	f.backend.document = `{"units":[{"title":"One","intent":"Do one.","kind":"fix","sessions":["s1"],"pull_requests":[20]},` +
+		`{"title":"Two","intent":"Do two.","kind":"fix","sessions":["s1"],"pull_requests":[21]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	ids := func() []string {
+		units, err := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, u := range units {
+			out = append(out, u.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	split := ids()
+	if len(split) != 2 {
+		t.Fatal(split)
+	}
+
+	scoped(t, f, "b", nil)
+	committed(t, f, "b", 21, "c1", "commit_ref")
+	f.backend.fail = errors.New("provider down")
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	merged := ids()
+	if len(merged) != 1 || !slices.Contains(split, merged[0]) {
+		t.Fatalf("%v from %v", merged, split)
+	}
+	calls := f.backend.calls
+	if err := scoper.Run(ctx, "o/r"); err != nil || f.backend.calls != calls {
+		t.Fatalf("%v: the failed call was made again at once (%d calls)", err, f.backend.calls)
+	}
+
+	f.later(FailureDelay)
+	f.backend.fail = nil
+	f.backend.document = `{"units":[{"title":"One","intent":"Do one.","kind":"fix","sessions":["s1"],"pull_requests":[20]},` +
+		`{"title":"Two","intent":"Do two.","kind":"fix","sessions":["s1","s2"],"pull_requests":[21]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); !slices.Equal(got, split) {
+		t.Fatalf("%v, want %v", got, split)
+	}
+}

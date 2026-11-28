@@ -1,0 +1,36 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/baum-ai/baum/internal/appdb"
+	"github.com/baum-ai/baum/internal/reviewgroups"
+)
+
+func TestUnitsCLIListsARepositorysUnits(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path, err := appdb.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := reviewgroups.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReplaceUnits(context.Background(), "o/r", "session", []reviewgroups.Unit{{Title: "Cache", Kind: reviewgroups.KindFeature,
+		Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(7), Method: "pr_created", Confidence: 1, Reason: "Opened by session a."}}}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+	var out, errOut bytes.Buffer
+	if err := Run([]string{"internal", "units", "O/R", "--scoper", "session"}, nil, &out, &errOut); err != nil {
+		t.Fatal(err, errOut.String())
+	}
+	var units []reviewgroups.Unit
+	if err := json.Unmarshal(out.Bytes(), &units); err != nil || len(units) != 1 || units[0].Title != "Cache" || units[0].Members[0].Reason == "" {
+		t.Fatalf("%s %v", out.String(), err)
+	}
+}

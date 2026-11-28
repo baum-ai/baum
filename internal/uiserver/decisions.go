@@ -100,10 +100,12 @@ func (a LocalAPI) linkedSessions(cache *documentCache, maxDocumentBytes int) Lin
 }
 
 // decisionSettings are the app's decision capture preferences as the app
-// edits them: a switch, the data extraction backend (empty follows the
-// reviews') and model (empty is the backend's default).
+// edits them: a switch, the session scope switch, the data extraction
+// backend (empty follows the reviews') and model (empty is the backend's
+// default).
 type decisionSettings struct {
 	Enabled bool   `json:"enabled"`
+	Scope   bool   `json:"scope"`
 	Backend string `json:"backend"`
 	Model   string `json:"model"`
 	Effort  string `json:"effort"`
@@ -152,7 +154,7 @@ func (a LocalAPI) getDecisionSettings(w http.ResponseWriter, r *http.Request) {
 
 func decisionSettingsOf(p repos.Preferences) decisionSettings {
 	d := p.Decisions
-	out := decisionSettings{Enabled: d.Enabled == nil || *d.Enabled}
+	out := decisionSettings{Enabled: d.Enabled == nil || *d.Enabled, Scope: d.Scope == nil || *d.Scope}
 	if d.Backend != nil {
 		out.Backend = string(*d.Backend)
 	}
@@ -172,9 +174,10 @@ func decisionSettingsOf(p repos.Preferences) decisionSettings {
 }
 
 // decisionsInput is the body of PUT /api/settings/decisions. Enabled is
-// required; a nil backend or effort keeps the saved one.
+// required; a nil scope, backend or effort keeps the saved one.
 type decisionsInput struct {
 	Enabled *bool   `json:"enabled"`
+	Scope   *bool   `json:"scope,omitempty"`
 	Backend *string `json:"backend,omitempty"`
 	Model   *string `json:"model,omitempty"`
 	Effort  *string `json:"effort,omitempty"`
@@ -191,10 +194,16 @@ func (input decisionsInput) edit(p repos.Preferences) (repos.Preferences, error)
 		return p, errors.New("enabled is required")
 	}
 	next := p
-	next.Decisions = repos.DecisionPreferences{Backend: p.Decisions.Backend, Effort: p.Decisions.Effort,
+	next.Decisions = repos.DecisionPreferences{Scope: p.Decisions.Scope, Backend: p.Decisions.Backend, Effort: p.Decisions.Effort,
 		ClaudeConfigDir: p.Decisions.ClaudeConfigDir, CodexHome: p.Decisions.CodexHome}
 	if !*input.Enabled {
 		next.Decisions.Enabled = new(false)
+	}
+	if input.Scope != nil {
+		next.Decisions.Scope = nil
+		if !*input.Scope {
+			next.Decisions.Scope = new(false)
+		}
 	}
 	if input.Backend != nil {
 		next.Decisions.Backend = nil
@@ -243,7 +252,7 @@ func (a LocalAPI) decisionsChanged() {
 }
 
 // putDecisionSettings serves PUT /api/settings/decisions, which replaces the
-// whole decision capture preferences, except that a missing backend, effort,
+// whole decision capture preferences, except that a missing scope, backend, effort,
 // Claude Code configuration directory or Codex home keeps the saved one, as
 // an app from before them sends none. Following the reviews' agent again (""
 // backend) drops the directories, which then follow the reviews' too.

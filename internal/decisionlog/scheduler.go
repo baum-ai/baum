@@ -1,6 +1,7 @@
 package decisionlog
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"sync"
@@ -40,6 +41,16 @@ type Worker interface {
 	Capture(context.Context, Target, Options) (Report, error)
 }
 
+// ScopeWorker extracts one session's scope; *Scopes is one.
+type ScopeWorker interface {
+	Extract(context.Context, Target) (Report, error)
+}
+
+// UnitsWorker scopes one repository's review units; *SessionScoper is one.
+type UnitsWorker interface {
+	Run(ctx context.Context, repository string) error
+}
+
 // memo is what the scheduler remembers of a session between ticks.
 type memo struct {
 	// fired is the LastActivityAt a settled session was queued for.
@@ -48,6 +59,9 @@ type memo struct {
 	// settled, zero until then: a brief stop between prompts leaves it as it
 	// is. lastRun is when it was last queued for running long.
 	running, lastRun time.Time
+	// scoped is the LastActivityAt an idle session was queued for scope
+	// extraction for.
+	scoped time.Time
 }
 
 // settled reports whether the session is not running and has been quiet for
@@ -85,13 +99,26 @@ func due(s livesessions.Session, m memo, now time.Time) (string, memo) {
 	return "", m
 }
 
-// Scheduler decides when the tracked sessions are captured and hands them,
-// one at a time, to the worker. Run it once in the daemon.
+// idle reports whether the session's scope is due: it ended, or it is not
+// running and has been quiet for ScopeIdleAfter.
+func idle(s livesessions.Session, now time.Time) bool {
+	return s.State == livesessions.StateEnded || (s.State != livesessions.StateRunning && now.Sub(s.LastActivityAt) >= ScopeIdleAfter)
+}
+
+// Scheduler decides when the tracked sessions are captured, and their scope
+// extracted, and hands them, one at a time, to the workers. Run it once in
+// the daemon.
 type Scheduler struct {
 	Tracker Tracker
 	Source  Source
 	Worker  Worker
-	Now     func() time.Time
+	// Scope, when set, extracts the scope of a session once it is idle, once
+	// per last activity.
+	Scope ScopeWorker
+	// Units, when set, scopes the session's repository's review units after
+	// its scope was extracted or found unchanged.
+	Units UnitsWorker
+	Now   func() time.Time
 	// Tick is how often the triggers are evaluated; zero is TickEvery.
 	Tick time.Duration
 	// Changed is called after a capture that saved decisions, recorded a
@@ -104,9 +131,17 @@ type Scheduler struct {
 	queued map[key]bool
 	order  []key
 	wake   chan struct{}
+	// scopeRetry is how long a scope extraction that failed, or could not
+	// be made for now, waits to be queued again; zero is FailureDelay.
+	scopeRetry time.Duration
 }
 
-type key struct{ agent, id string }
+// key is a queued session; scope marks a queued scope extraction, apart
+// from its capture.
+type key struct {
+	agent, id string
+	scope     bool
+}
 
 func (s *Scheduler) now() time.Time {
 	if s.Now != nil {
@@ -122,10 +157,13 @@ func (s *Scheduler) init() {
 // Enqueue asks for the session to be captured; a session already waiting is
 // not queued twice.
 func (s *Scheduler) Enqueue(agent, id string) {
+	s.enqueue(key{agent: agent, id: id})
+}
+
+func (s *Scheduler) enqueue(k key) {
 	s.init()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := key{agent, id}
 	if s.queued[k] {
 		return
 	}
@@ -155,13 +193,18 @@ func (s *Scheduler) tick(memos map[key]memo, backstop bool) {
 	now := s.now()
 	seen := map[key]bool{}
 	for _, session := range s.Tracker.Sessions() {
-		k := key{session.Agent, session.ID}
+		k := key{agent: session.Agent, id: session.ID}
 		seen[k] = true
 		reason, m := due(session, memos[k], now)
-		memos[k] = m
 		if reason != "" || (backstop && settled(session, now)) {
-			s.Enqueue(k.agent, k.id)
+			s.enqueue(k)
 		}
+		// Queued after its capture, so the scope reads its decisions.
+		if s.Scope != nil && idle(session, now) && !session.LastActivityAt.Equal(m.scoped) {
+			m.scoped = session.LastActivityAt
+			s.enqueue(key{agent: k.agent, id: k.id, scope: true})
+		}
+		memos[k] = m
 	}
 	for k := range memos {
 		if !seen[k] {
@@ -231,8 +274,37 @@ func (s *Scheduler) work(ctx context.Context) {
 		if !tracked {
 			continue
 		}
-		report, err := s.Worker.Capture(ctx, Target{Agent: k.agent, ID: k.id, Path: path, Repository: session.Repository,
-			Branch: session.Branch, HeadSHA: session.HeadSHA, Ended: session.State == livesessions.StateEnded}, Options{})
+		target := Target{Agent: k.agent, ID: k.id, Path: path, Repository: session.Repository,
+			Branch: session.Branch, HeadSHA: session.HeadSHA, Ended: session.State == livesessions.StateEnded}
+		if k.scope {
+			report, err := s.Scope.Extract(ctx, target)
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				s.logger().Warn("session scope not extracted", "agent", k.agent, "outcome", report.Outcome, "reason", report.Reason, "error", err)
+			}
+			// A failure, its backoff or a missing backend is tried again
+			// once the failure delay passed, without new activity.
+			if report.Outcome == OutcomeFailed || report.Outcome == OutcomeThrottled ||
+				(report.Outcome == OutcomeSkipped && report.Reason == ReasonUnavailable) {
+				time.AfterFunc(cmp.Or(s.scopeRetry, FailureDelay), func() { s.enqueue(k) })
+			}
+			// A new or unchanged scope may join units: its pull requests
+			// gain commits after it is extracted.
+			if s.Units != nil && target.Repository != "" && (report.Outcome == OutcomeExtracted || report.Outcome == OutcomeUnchanged) {
+				if err := s.Units.Run(ctx, target.Repository); err != nil && ctx.Err() == nil {
+					s.logger().Warn("review units not scoped", "repository", target.Repository, "error", err)
+				}
+			}
+			continue
+		}
+		report, err := s.Worker.Capture(ctx, target, Options{})
+		// A capture that saved decisions after the session went idle changes
+		// its scope signals: the scope follows, at no cost when unchanged.
+		if s.Scope != nil && report.Outcome == OutcomeExtracted && idle(session, s.now()) {
+			s.enqueue(key{agent: k.agent, id: k.id, scope: true})
+		}
 		// What the Timeline shows changes with saved decisions, a skip or a
 		// settled attempt; a capture that stopped before any is not one.
 		if s.Changed != nil && ctx.Err() == nil && (report.Outcome == OutcomeExtracted || report.Outcome == OutcomeSkipped ||

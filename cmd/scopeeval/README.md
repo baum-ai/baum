@@ -7,11 +7,14 @@ Its `review` subcommand writes the reviews of the set's units beside their
 members' reviews ([Unit reviews](#unit-reviews)).
 
 It is developer tooling, not part of the `baum` binary. It reads this
-computer's agent sessions and the desktop app's database read-only, calls
-nothing else and writes one file (the scoper run; `review` calls the model).
+computer's agent sessions and the desktop app's database read-only, writes
+the scopes and the calls' ledger to a private copy of that database, which it
+removes, and writes one file (`review` writes a directory). It makes the
+model calls through the Claude Code or Codex CLI signed in on this computer,
+so it runs on the host.
 
 ```sh
-go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] [-home <dir>]
+go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] [-home <dir>] [-backend claude|codex] [-model <model>]
 ```
 
 - `-cases`: the labelled set (below). Labelled sets hold session IDs and pull
@@ -19,6 +22,8 @@ go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] 
 - `-db`: the app database (default: this computer's), opened read-only.
 - `-home`: the home directory holding the Claude Code, Codex and Cursor
   session stores (default: yours).
+- `-backend` and `-model`: the agent that makes the calls (default
+  `claude`) and the data extraction model (default: the backend's).
 
 ## The labelled set
 
@@ -50,9 +55,12 @@ there is one.
 
 For each case it reads every session's scope signals
 (`decisionlog.ScopeSignals`, with subagents through `livesessions.LocateTree`)
-and gives them to the scoper, `scopeSessions` in `main.go`, which returns
-the case's units. Until the session scoper's core is called there, it
-proposes none and a run shows the expected units alone.
+and gives them to `scopeSessions` in `main.go`: it extracts each session's
+scope as the app does (`decisionlog.Scopes`), then has the session scoper
+propose the case's units: `decisionlog.SessionScoper.Scope` on the private
+copy, as the app runs it, limited to the case's sessions (`Filter`). The
+copy starts without the app's scopes, unit replies and ledger, so it prints
+the number of this run's model calls and what they cost.
 
 The output is a prompt evaluation job attempt (`job: session_scope`):
 `output` holds each case with its labels, the signals the scoper read and

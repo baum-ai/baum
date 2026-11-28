@@ -386,15 +386,27 @@ func (s *Store) UnitsOfSession(ctx context.Context, id string) ([]Unit, error) {
 	return s.queryUnits(ctx, `id IN (SELECT unit_id FROM unit_members WHERE type=? AND ref=?)`, string(MemberSession), id)
 }
 
-// queryUnits reads units and their members in one transaction, so a unit
-// never pairs one ReplaceUnits' metadata with another's members.
+// RemovedUnits returns the units scoper made for repository that it no
+// longer returns, so it can bring one back by its ID (ReplaceUnits).
+func (s *Store) RemovedUnits(ctx context.Context, repository, scoper string) ([]Unit, error) {
+	return s.queryUnitsIn(ctx, "deleted!=0", `repository=? AND scoper=?`, strings.ToLower(strings.TrimSpace(repository)), scoper)
+}
+
+// queryUnits reads live units and their members in one transaction, so a
+// unit never pairs one ReplaceUnits' metadata with another's members.
 func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Unit, error) {
+	return s.queryUnitsIn(ctx, "deleted=0", where, args...)
+}
+
+// queryUnitsIn reads the units in state (deleted=0 or deleted!=0) matching
+// where.
+func (s *Store) queryUnitsIn(ctx context.Context, state, where string, args ...any) ([]Unit, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created FROM units WHERE deleted=0 AND `+where+` ORDER BY created, id`, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created FROM units WHERE `+state+` AND `+where+` ORDER BY created, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +431,7 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 	if err := rows.Err(); err != nil || len(out) == 0 {
 		return out, err
 	}
-	members, err := tx.QueryContext(ctx, `SELECT unit_id,type,ref,method,confidence,reason,added_by FROM unit_members WHERE unit_id IN (SELECT id FROM units WHERE deleted=0 AND `+where+`) ORDER BY unit_id, type, ref`, args...)
+	members, err := tx.QueryContext(ctx, `SELECT unit_id,type,ref,method,confidence,reason,added_by FROM unit_members WHERE unit_id IN (SELECT id FROM units WHERE `+state+` AND `+where+`) ORDER BY unit_id, type, ref`, args...)
 	if err != nil {
 		return nil, err
 	}

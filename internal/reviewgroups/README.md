@@ -190,7 +190,8 @@ feature, a Linear issue), with pull requests as members.
   sessions and the features its members are in.
 - `UnitsOfPullRequest` and `UnitsOfSession` look up the units a pull request
   or a session is in; `Units` lists a repository's units, of one scoper or
-  all.
+  all; `RemovedUnits` lists a scoper's removed units, which
+  it can bring back.
 - A unit is **reviewed as a group** of its open pull requests (the
   composer, see Generation): `Store.Reviewable` reads a group or, failing
   that, a unit by ID, the unit as a group named after its title (or "Review
@@ -203,6 +204,10 @@ feature, a Linear issue), with pull requests as members.
   (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit,
   of any scoper, is reviewed the same way, with no setting to turn on.
 
+The first scoper is the session scoper (`decisionlog.SessionScoper`, named
+`session`): root sessions and the pull requests they opened or made commits
+in form a unit (see `internal/decisionlog`, "Session scoper").
+`baum internal units <owner/name>` prints a repository's units as JSON.
 Units have no routes of their own yet; their reviews are read with the group
 routes' store.
 

@@ -176,6 +176,13 @@ func (s *Store) ScopeSignals(ctx context.Context, agent, id, repository string, 
 	return out, nil
 }
 
+// pullLinkMethods leaves out the commit links that do not tie a session to
+// the pull request holding the commit: a heuristic match on edited files or
+// the commit a session started at, and a co-author trailer, which names an
+// agent but no session (PRODUCT.md, "Attribution"). A recorded creation, an
+// Entire checkpoint or a person's match does.
+const pullLinkMethods = `method NOT IN ('files_overlap','start_commit','trailer')`
+
 // linkedScope reads the session's linked commits and the pull requests they
 // are in. It reports false, marking both missing, when the feature log never
 // finished linking the repository's commits (activation alone is not enough:
@@ -202,7 +209,7 @@ WHERE repository=? AND agent=? AND session_id=? ORDER BY sha`, out.Repository, o
 		return p, rows.Scan(&p.Number, &p.LinkedCommits)
 	})(s.db.QueryContext(ctx, `SELECT pc.number, COUNT(DISTINCT pc.sha) FROM session_commit sc
 JOIN pull_commit pc ON pc.repository=sc.repository AND pc.sha=sc.sha
-WHERE sc.repository=? AND sc.agent=? AND sc.session_id=? GROUP BY pc.number ORDER BY pc.number`, out.Repository, out.Agent, out.SessionID))
+WHERE sc.repository=? AND sc.agent=? AND sc.session_id=? AND sc.`+pullLinkMethods+` GROUP BY pc.number ORDER BY pc.number`, out.Repository, out.Agent, out.SessionID))
 	if out.Commits == nil {
 		out.Commits = []ScopeCommit{}
 	}
