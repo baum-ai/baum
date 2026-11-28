@@ -3,13 +3,10 @@
 // holds the fix instructions (Fix): fix-public-v1.md, with fix-conflicts.md
 // and fix-checks.md for what a fix is for.
 //
-// Five review files are embedded:
+// Four one-pass review files are embedded:
 //
 //	review-public-v6.md   the review instructions shared by every backend,
 //	                      ending with the "## 10. Submitting" heading
-//	group-public-v1.md    what changes for a review group's combined
-//	                      review, inserted before that heading by
-//	                      GroupPrompts
 //	submit-claude.md      how a StructuredOutput backend submits the document
 //	submit-codex.md       how a final-message backend returns the document
 //	submit-cursor.md      the same for cursor-agent, which has no schema
@@ -21,7 +18,7 @@
 // joined Body. The repair wording stays in agent.RepairText, so it does not
 // belong in these files.
 //
-// A staged review (agent.Generator.StagedReview, StagedPrompts) has four
+// A staged review (agent.Generator.StagedReview, StagedPrompts) has five
 // more, derived from review-public-v6.md:
 //
 //	review-shared-public-v1.md   what every stage shares: the stages and what
@@ -32,19 +29,28 @@
 //	review-outline-public-v1.md  the overview and the sections' outline
 //	review-details-public-v1.md  the sections' details
 //	review-context-public-v1.md  the summary's codebase context
+//	review-outline-units-public-v1.md
+//	                             how the outline uses the review units the
+//	                             pull request is in, added before its
+//	                             Submitting heading only when there are any
 //
-// Each stage file ends with a "## Submitting" heading, under which the
+// Each stage file but the last ends with a "## Submitting" heading, under which the
 // backend's stage submit block goes (submit-stage-claude.md,
 // submit-stage-codex.md, submit-stage-cursor.md, with {part} replaced by what
 // the stage returns), and names its schema file (agent.TaskSchemaFile).
 //
+// A review of several pull requests, a review unit's or a review group's, is
+// staged too (UnitPrompts): review-unit-public-v1.md, what changes when the
+// review covers several pull requests, follows the shared text.
+//
 // # Custom prompts
 //
 // A host may replace the text of any prompt by passing Overrides (a map from
-// ID to text) in the Overrides field of GroupPrompts, StagedPrompts or
-// V2Prompts, or to FixWith. The one-pass review (Prompts) is not replaceable: a review of one
-// pull request is staged, and a group's prompt (review-group) is the whole
-// text, the review instructions included. An override replaces the built-in text of its part only: the
+// ID to text) in the Overrides field of StagedPrompts, UnitPrompts or
+// V2Prompts, or to FixWith. The one-pass review (Prompts) is not
+// replaceable: a review of pull requests is staged. The unit text
+// (review-group) is the part after the shared text of a review of several
+// pull requests. An override replaces the built-in text of its part only: the
 // Submitting heading and the backend's submit block (the output contract)
 // stay baum's and are always appended, so an override never includes them
 // (Validate rejects one that does). A composition whose parts include an
@@ -84,13 +90,6 @@ var reviewPublic string
 //go:embed submit-claude.md
 var submitClaude string
 
-// GroupVersion is the prompt version of a review group's combined review.
-// Change it with the text of group-public-v1.md or review-public-v6.md.
-const GroupVersion = "group-review-public-v7"
-
-//go:embed group-public-v1.md
-var groupPublic string
-
 // submitting is the heading review-public-v6.md ends with, under which the
 // backend's submit block goes.
 const submitting = "## 10. Submitting\n"
@@ -121,37 +120,23 @@ func (p Prompts) Instructions(_ context.Context, backend string) (agent.Prompt, 
 	return composed(Version, reviewBody+submitting+"\n"+submit), nil
 }
 
-// GroupPrompts implements agent.Prompts for a review group's combined review:
-// the public review prompt with the group instructions (group-public-v1.md)
-// inserted before its Submitting heading, then the backend's submit block.
-type GroupPrompts struct {
-	// Overrides replaces built-in texts; GroupPrompts uses the review-group
-	// entry, which replaces the whole text before the Submitting heading.
-	// Callers must Validate the text first; composition does not.
-	Overrides Overrides
-}
-
-var _ agent.Prompts = GroupPrompts{}
-
-// Instructions returns the group prompt for a backend, as Prompts does.
-func (g GroupPrompts) Instructions(_ context.Context, backend string) (agent.Prompt, error) {
-	submit, err := submitBlock(backend)
-	if err != nil {
-		return agent.Prompt{}, err
-	}
-	group, custom := g.Overrides.text(IDReviewGroup, groupBody)
-	return composed(withCustom(GroupVersion, custom), group+submitting+"\n"+submit), nil
-}
-
 // StagedVersion is the prompt version of a staged review. Change it with the
 // text of any review-*-public-v1.md file of the staged review.
-const StagedVersion = "review-staged-public-v6"
+const StagedVersion = "review-staged-public-v7"
 
 //go:embed review-shared-public-v1.md
 var stagedShared string
 
 //go:embed review-outline-public-v1.md
 var stagedOutline string
+
+// stagedOutlineUnits is the outline's section on the review units the pull
+// request is in, added before its Submitting heading only when there are
+// any (agent.StagedPrompt.OutlineUnits). It is built in, like the submit
+// block, so a custom outline keeps it.
+//
+//go:embed review-outline-units-public-v1.md
+var stagedOutlineUnits string
 
 //go:embed review-details-public-v1.md
 var stagedDetails string
@@ -189,8 +174,9 @@ var _ agent.StagedPrompts = StagedPrompts{}
 // StagedInstructions returns the staged review prompts for a backend: the
 // shared text, and each stage's text with the backend's stage submit block
 // appended, naming what the stage returns, as Prompts appends the submit
-// block for a review written in one pass. Digest is the sha256 of the four
-// texts, each followed by a NUL byte. Any other backend is an error.
+// block for a review written in one pass, and the outline again with its
+// section on review units (OutlineUnits). Digest is the sha256 of the texts,
+// each followed by a NUL byte. Any other backend is an error.
 func (p StagedPrompts) StagedInstructions(_ context.Context, backend string) (agent.StagedPrompt, error) {
 	var submit string
 	switch backend {
@@ -210,14 +196,72 @@ func (p StagedPrompts) StagedInstructions(_ context.Context, backend string) (ag
 	contextText, c3 := p.Overrides.text(IDReviewStagedContext, stagedContextBody)
 	staged := agent.StagedPrompt{
 		Version: withCustom(StagedVersion, c0 || c1 || c2 || c3), Shared: shared,
-		Outline: outline + stagedSubmitting + block(outlinePart), Details: details + stagedSubmitting + block(detailsPart), Context: contextText + stagedSubmitting + block(contextPart),
+		Outline: outline + stagedSubmitting + block(outlinePart), OutlineUnits: outline + stagedOutlineUnits + "\n" + stagedSubmitting + block(outlinePart), Details: details + stagedSubmitting + block(detailsPart), Context: contextText + stagedSubmitting + block(contextPart),
 	}
+	staged.Digest = stagedDigest(staged)
+	return staged, nil
+}
+
+// StagedTexts are the texts a staged prompt's digest covers, in order: an
+// empty OutlineUnits (a review of several pull requests) is not one, so such
+// a digest is as before it existed.
+func StagedTexts(staged agent.StagedPrompt) []string {
+	texts := []string{staged.Shared, staged.Outline}
+	if staged.OutlineUnits != "" {
+		texts = append(texts, staged.OutlineUnits)
+	}
+	return append(texts, staged.Details, staged.Context)
+}
+
+// stagedDigest is the sha256 of a staged prompt's texts (StagedTexts), each
+// followed by a NUL byte.
+func stagedDigest(staged agent.StagedPrompt) string {
 	digest := sha256.New()
-	for _, text := range []string{staged.Shared, staged.Outline, staged.Details, staged.Context} {
+	for _, text := range StagedTexts(staged) {
 		digest.Write([]byte(text))
 		digest.Write([]byte{0})
 	}
-	staged.Digest = hex.EncodeToString(digest.Sum(nil))
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// UnitVersion is the prompt version of a staged review of several pull
+// requests: a review unit's or a review group's. Change it with the text of
+// review-unit-public-v1.md or of any file of the staged review.
+const UnitVersion = "unit-review-public-v1"
+
+//go:embed review-unit-public-v1.md
+var unitPublic string
+
+// UnitPrompts implements agent.StagedPrompts for a review of several pull
+// requests: the staged review prompts (StagedPrompts) with the unit text
+// (review-unit-public-v1.md, prompt review-group) appended to the shared
+// text, which every stage starts with.
+type UnitPrompts struct {
+	// Overrides replaces built-in texts: the review-staged-* entries as for
+	// StagedPrompts, and review-group, the unit text. Callers must Validate
+	// the text first; composition does not.
+	Overrides Overrides
+}
+
+var _ agent.StagedPrompts = UnitPrompts{}
+
+// StagedInstructions returns the staged prompts with the unit text after the
+// shared text, versioned UnitVersion. Digest covers the texts as for
+// StagedPrompts.
+func (u UnitPrompts) StagedInstructions(ctx context.Context, backend string) (agent.StagedPrompt, error) {
+	staged, err := StagedPrompts(u).StagedInstructions(ctx, backend)
+	if err != nil {
+		return staged, err
+	}
+	unit, custom := u.Overrides.text(IDReviewGroup, unitPublic)
+	if custom {
+		unit = "\n" + unit
+	}
+	staged.Shared += unit
+	// A review of several pull requests reads no unit context.
+	staged.OutlineUnits = ""
+	staged.Version = withCustom(UnitVersion, custom || strings.HasSuffix(staged.Version, CustomSuffix))
+	staged.Digest = stagedDigest(staged)
 	return staged, nil
 }
 

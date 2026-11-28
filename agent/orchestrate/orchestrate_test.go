@@ -746,3 +746,32 @@ func TestBudgetSpentLevelFailsItsCallsOnly(t *testing.T) {
 	}
 	_ = fmt.Sprint(out.Generation)
 }
+
+// The overview reads the unit context when it is ready, and goes on without
+// it, after waiting at most until its context ends, when it is not.
+func TestOverviewReadsTheUnitContext(t *testing.T) {
+	f := fullFake()
+	run := testRun(t, f)
+	run.Unit = func(context.Context) string { return "The review units this pull request is in: video in reviews." }
+	if _, _, err := Generate(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.requests["overview"].Prompt, "video in reviews") || strings.Contains(f.requests["map"].Prompt, "video in reviews") {
+		t.Error("only the overview reads the unit context")
+	}
+
+	f = fullFake()
+	run = testRun(t, f)
+	// A short run leaves the wait at most a quarter of the overview's time.
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	waited := make(chan bool, 1)
+	run.Unit = func(ctx context.Context) string {
+		deadline, bounded := ctx.Deadline()
+		waited <- bounded && time.Until(deadline) <= 5*time.Second
+		return ""
+	}
+	if _, doc, err := Generate(short, run); err != nil || doc.Summary.Text == "" || !<-waited {
+		t.Fatalf("%v %q", err, doc.Summary.Text)
+	}
+}

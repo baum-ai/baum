@@ -2,14 +2,17 @@ package reviewgroups
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
+	"github.com/baum-ai/baum/internal/store"
 )
 
 // sessionScoper is a test Scoper: each session and the pull requests it
@@ -386,5 +389,107 @@ func TestQuoteMarksEveryLine(t *testing.T) {
 	}
 	if Quote("") != "" {
 		t.Fatal("an empty text is quoted")
+	}
+}
+
+// A unit is reviewed as a group of its pull requests, and its review
+// versions are kept as a group's, keyed by the unit's ID.
+func TestUnitIsReviewableAsAGroup(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	pr := func(n int) Member { return Member{Ref: PullRequestRef(n), Method: "test", Confidence: 1, Reason: "r"} }
+	units, err := s.ReplaceUnits(ctx, "acme/demo", "test", []Unit{{Title: " Ship notes ", Members: []Member{pr(8), pr(7), {Ref: SessionRef("s1"), Method: "test", Confidence: 1, Reason: "r"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, unit, err := s.Reviewable(ctx, units[0].ID)
+	if err != nil || unit == nil || g.Name != "Ship notes" || !slices.Equal(g.Members, []int{7, 8}) || g.Repository != "acme/demo" || g.Stack {
+		t.Fatalf("reviewable %+v %+v %v", g, unit, err)
+	}
+	if _, unit, err := s.Reviewable(ctx, "gone"); !errors.Is(err, ErrNotFound) || unit != nil {
+		t.Fatalf("a missing id: %v", err)
+	}
+	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1}}
+	if err := (Publisher{Store: s, Group: units[0].ID}).Put(ctx, store.Key{}, store.Version{}, groupReview(t, "acme/demo", 1, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	if latest, err := s.Latest(ctx, units[0].ID); err != nil || latest.Metadata.Version != 1 {
+		t.Fatalf("latest %+v %v", latest.Metadata, err)
+	}
+	if list, err := s.List(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("a unit listed as a group: %+v %v", list, err)
+	}
+}
+
+// A unit's evidence keeps every item's title quoted and stays within its
+// budget, each item cut to its share.
+func TestEvidenceTextQuotesTitlesWithinTheBudget(t *testing.T) {
+	long := Quote(strings.Repeat("prompt ", MaxUnitEvidence))
+	text := EvidenceText([]Evidence{
+		{Member: SessionRef("s1"), Title: "# not a heading", Text: long, Missing: []string{"decisions"}},
+		{Member: Ref{Type: MemberLinearIssue, ID: "ABC-1"}, Title: "Notes", Text: Quote("Keep notes.")},
+	})
+	if len(text) > MaxUnitEvidence || !strings.Contains(text, "### session s1\n\n> # not a heading\n") || !strings.Contains(text, "Not read: decisions.") || !strings.Contains(text, "[cut]") {
+		t.Fatalf("evidence %q", text[:200])
+	}
+	if !strings.Contains(text, "### linear_issue ABC-1\n\n> Notes\n\n> Keep notes.\n") {
+		t.Fatal("the second item lost its share")
+	}
+	if EvidenceText(nil) != "" {
+		t.Fatal("no evidence is no text")
+	}
+}
+
+// A tile review's sections read in brief from their gist, and are never
+// offered for reuse, which takes a baum.review/1 review's sections only.
+func TestMemberSectionsOfATileReview(t *testing.T) {
+	tile := []byte(`{"schema":"baum.review/2","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],"gist":"Adds notes.","risks":[]}]}`)
+	members := []MemberReview{{Number: 7, Head: "abc", Version: 2, Document: tile}}
+	file, err := MembersFile(members)
+	if err != nil || !strings.Contains(string(file), `"summary": "Adds notes."`) || !strings.Contains(string(file), `"id": "sec_pr7_notes"`) {
+		t.Fatalf("members.json %s %v", file, err)
+	}
+	if reuse, err := MemberSections(members); err != nil || len(reuse) != 0 {
+		t.Fatalf("a tile review offered for reuse: %+v %v", reuse, err)
+	}
+}
+
+// A member's section is reused by reference: its summary, pointing to the
+// member's review, its attention and its risks, without its evidence and
+// blocks or references to that evidence.
+func TestMemberSectionsByReference(t *testing.T) {
+	doc := []byte(`{"schema":"baum.review/1","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],
+		"summary":{"text":"Adds notes.","anchors":[]},"attention":{"refs":["rsk_a","ev_a","dec_a"],"text":"Look."},"risks":[{"id":"rsk_a","text":"Breaks.","state":"active"}],
+		"evidence":[{"id":"ev_a","kind":"test","claim":"Tested."}],"blocks":[{"kind":"behavior","steps":[]},{"kind":"decisions","items":[{"id":"dec_a"}]}]}],
+		"index":{"hunks":[{"id":"h_0123456789ab","path":"notes.go","start_line":1,"line_count":1}]}}`)
+	reuse, err := MemberSections([]MemberReview{{Number: 7, Head: "abc", Version: 1, Document: doc}})
+	if err != nil || len(reuse) != 1 || len(reuse[0].Sections) != 1 {
+		t.Fatalf("reuse %+v %v", reuse, err)
+	}
+	var section struct {
+		Summary   struct{ Text string }
+		Attention struct{ Refs []string }
+		Risks     []any
+		Evidence  []any
+		Blocks    []any
+	}
+	if err := json.Unmarshal(reuse[0].Sections[0].Content, &section); err != nil {
+		t.Fatal(err)
+	}
+	if section.Summary.Text != "Adds notes. Details are in #7's review." || !slices.Equal(section.Attention.Refs, []string{"rsk_a"}) || len(section.Risks) != 1 || len(section.Evidence) != 0 || len(section.Blocks) != 0 {
+		t.Fatalf("section %+v", section)
+	}
+}
+
+// A reused section whose attention pointed only at what stays in the
+// member's review has no attention.
+func TestMemberSectionByReferenceWithDecisionOnlyAttention(t *testing.T) {
+	content := json.RawMessage(`{"summary":{"text":"Adds notes."},"attention":{"refs":["dec_a"],"text":"Look."},"risks":[],"evidence":[],"blocks":[{"kind":"decisions","items":[{"id":"dec_a"}]}]}`)
+	var section map[string]any
+	if err := json.Unmarshal(byReference(content, 7), &section); err != nil {
+		t.Fatal(err)
+	}
+	if section["attention"] != nil {
+		t.Fatalf("attention %v", section["attention"])
 	}
 }

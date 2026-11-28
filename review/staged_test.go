@@ -397,3 +397,79 @@ func TestReviewMinutes(t *testing.T) {
 	checkEqual(t, 1, ReviewMinutes([]byte(`not json`)))
 	checkEqual(t, 240, ReviewMinutes(encodeJSON(t, map[string]any{"summary": map[string]any{"text": words(100000)}})))
 }
+
+// Details a version wrote under older rules are still reused: its "ci"
+// evidence, which the host no longer lets a model write, is dropped with
+// the references to it, and an evidence item or attention whose wording a
+// rule written since rejects is dropped, while its summary and risks stay.
+func TestReusedDetailsWrittenUnderOlderRules(t *testing.T) {
+	v, err := sharedValidator()
+	checkNoError(t, err)
+	b := stagedBundle()
+	parser := historySection("parser", testHunk, "rsk_live")
+	parser["risks"].([]any)[0].(map[string]any)["state"] = "active"
+	parser["evidence"] = []any{
+		map[string]any{"id": "ev_go_check_pending", "kind": "ci", "claim": "The Go check covers the parser.", "status": "pending", "source": "ci", "anchors": []any{}},
+		map[string]any{"id": "ev_queued", "kind": "test", "claim": "The parser test is still queued.", "status": "asserted", "source": "model", "anchors": []any{map[string]any{"type": "hunk", "id": testHunk}}},
+	}
+	parser["attention"] = map[string]any{"refs": []any{"rsk_live", "ev_go_check_pending"}, "text": "Check the parser's error path; the required check is still queued."}
+	b.Previous = &bundlepkg.PreviousVersion{Version: 1, Sections: []bundlepkg.PreviousSection{{ID: "sec_parser", HunkContentHashes: []string{testHunk}, Content: encodeJSON(t, parser)}}}
+	outline := preparedOutline(t, v, b)
+	details := ReusableSectionDetails(b.Previous, outline, nil)["sec_parser"]
+	if strings.Contains(string(details), "ev_go_check_pending") {
+		t.Fatalf("ci evidence or a reference to it kept: %s", details)
+	}
+	_, findings := v.PrepareReusedSectionDetails(outline, details, b, t.TempDir())
+	if !strings.Contains(findings, "ev_queued") {
+		t.Fatalf("the run-state wording was not found: %q", findings)
+	}
+	pruned, ok := PruneReusedSectionDetails(details, findings)
+	if !ok {
+		t.Fatal("nothing pruned")
+	}
+	if _, findings := v.PrepareReusedSectionDetails(outline, pruned, b, t.TempDir()); findings != "" {
+		t.Fatalf("pruned details rejected: %s", findings)
+	}
+	doc := mustDecode(t, pruned)
+	if len(jsonObjects(doc["evidence"])) != 0 || len(jsonObjects(doc["risks"])) != 1 || doc["summary"] == nil ||
+		doc["attention"].(map[string]any)["text"] != "Check the parser's error path." {
+		t.Fatalf("pruned %s", pruned)
+	}
+	if again, ok := PruneReusedSectionDetails(pruned, "section 1 (sec_parser) summary text: \"still queued\""); ok || string(again) != string(pruned) {
+		t.Fatal("a summary finding pruned something")
+	}
+}
+
+// An attention's flagged clause is cut at sentence ends only, so file names,
+// and versions stay whole.
+func TestWithoutPhrasesKeepsDottedWords(t *testing.T) {
+	for text, want := range map[string]string{
+		"Check how staged.go retries; the check is still queued.":            "Check how staged.go retries.",
+		"Version v1.2 changes the cap. The check is still queued.":           "Version v1.2 changes the cap.",
+		"The check is still queued; look at internal/agent/staged.go first.": "look at internal/agent/staged.go first.",
+	} {
+		if got, cut := withoutPhrases(text, []string{"still queued"}); !cut || got != want {
+			t.Errorf("%q: got %q", text, got)
+		}
+	}
+}
+
+// An attention whose refs no longer resolve, or have all gone, is dropped
+// rather than the section written again.
+func TestPruneDropsAnUnresolvableAttention(t *testing.T) {
+	details := []byte(`{"id":"sec_a","attention":{"refs":["dec_gone"],"text":"Look."},"risks":[],"evidence":[],"blocks":[]}`)
+	pruned, ok := PruneReusedSectionDetails(details, `section 1 (sec_a) attention ref "dec_gone": does not resolve to evidence, risk, or decision in this section`)
+	if !ok || mustDecode(t, pruned)["attention"] != nil {
+		t.Fatalf("pruned %s", pruned)
+	}
+	details = []byte(`{"id":"sec_a","attention":{"refs":["ev_a","dec_gone"],"text":"Look."},"risks":[],"evidence":[{"id":"ev_a"}],"blocks":[]}`)
+	pruned, ok = PruneReusedSectionDetails(details, `section 1 (sec_a) attention ref "dec_gone": does not resolve to evidence, risk, or decision in this section`)
+	if attention, _ := mustDecode(t, pruned)["attention"].(map[string]any); !ok || attention == nil || len(attention["refs"].([]any)) != 1 || attention["refs"].([]any)[0] != "ev_a" {
+		t.Fatalf("one unresolved ref: %s", pruned)
+	}
+	section := map[string]any{"attention": map[string]any{"refs": []any{"ev_a"}, "text": "Look."}}
+	dropReferences(section, []string{"ev_a"})
+	if section["attention"] != nil {
+		t.Fatalf("an attention without refs kept: %v", section)
+	}
+}

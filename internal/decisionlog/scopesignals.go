@@ -260,7 +260,7 @@ func (s *Store) issuePrefixes(ctx context.Context, repository string) ([]string,
 		if err := rows.Scan(&head); err != nil {
 			return nil, err
 		}
-		for _, ref := range bundle.ExtractReferences(branchKeys(head), "") {
+		for _, ref := range bundle.ExtractReferences(bundle.BranchKeyText(head), "") {
 			if prefix := keyPrefix(ref.Value); ref.Kind == bundle.ReferenceIssueKey && !slices.Contains(prefixes, prefix) {
 				prefixes = append(prefixes, prefix)
 			}
@@ -510,21 +510,6 @@ func mergePulls(a, b []ScopePull) []ScopePull {
 	return out
 }
 
-// branchKey is a lower-case issue key opening a segment of a branch name, as
-// Linear writes it (paul/wid-123-fix).
-var branchKey = regexp.MustCompile(`(?:^|/)([a-z][a-z0-9]{1,9}-\d+)(?:[-/_]|$)`)
-
-// branchKeys is the text of a branch to find issue keys in: the branch, and
-// its lower-case keys upper-cased. Upper-casing the whole name would read
-// keys out of setup-go-7.1.0 or fix-utf-8.
-func branchKeys(branch string) string {
-	text := branch
-	for _, m := range branchKey.FindAllStringSubmatch(branch, -1) {
-		text += " " + strings.ToUpper(m[1])
-	}
-	return text
-}
-
 // scopeIssueKeys are the issue keys in the prompts, the branches and the
 // pull requests' titles and branches, in the order first seen. Prompts name
 // many things shaped like keys (UTF-8, SHA-256, GPT-4), so a key read only
@@ -551,11 +536,11 @@ func scopeIssueKeys(sig ScopeSignals, prefixes []string) []ScopeIssueKey {
 		add(p.Text, "prompt")
 	}
 	for _, b := range sig.Branches {
-		add(branchKeys(b), "branch")
+		add(bundle.BranchKeyText(b), "branch")
 	}
 	for _, p := range sig.PullRequests {
 		add(p.Title, "pull_request")
-		add(branchKeys(p.HeadRef), "pull_request")
+		add(bundle.BranchKeyText(p.HeadRef), "pull_request")
 	}
 	known := slices.Clone(prefixes)
 	for _, k := range keys {

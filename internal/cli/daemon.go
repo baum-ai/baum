@@ -27,6 +27,7 @@ import (
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/agent/claude"
 	"github.com/baum-ai/baum/agent/codex"
+	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/decisions"
 	"github.com/baum-ai/baum/internal/addedtiles"
 	"github.com/baum-ai/baum/internal/agentcli"
@@ -36,6 +37,7 @@ import (
 	"github.com/baum-ai/baum/internal/agentrequests"
 	"github.com/baum-ai/baum/internal/analytics"
 	"github.com/baum-ai/baum/internal/appdb"
+	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/automatic"
 	"github.com/baum-ai/baum/internal/background"
 	"github.com/baum-ai/baum/internal/chat"
@@ -514,7 +516,10 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		// token; the server is built after the executor, which reviewMCP
 		// learns once it is (Serve, below).
 		reviewMCP := &agentcontext.ReviewMCP{}
-		executor := &jobs.Local{Registry: registry, Groups: groups, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
+		// The Linear connection, which the integrations routes manage and a
+		// review unit's review reads its Linear issues through.
+		linearProvider := linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
+		executor := &jobs.Local{Registry: registry, Groups: groups, UnitSources: []reviewgroups.Source{linear.NewSource(linearProvider)}, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
 			Attributions: &commitattribution.Store{}}
 		// The tiles a person added that a version has no data for are
 		// filled beside the queue.
@@ -624,6 +629,8 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		// Decision capture follows the tracked sessions; its store keeps the
 		// derived, redacted decisions in the daemon's state.
 		var capture *decisionlog.Scheduler
+		// The session scoper, which a review asks to scope its sessions first.
+		var unitScoper *decisionlog.SessionScoper
 		var decisionStore *decisionlog.Store
 		var decisionRelevance *decisionlog.Relevance
 		var timeline http.Handler
@@ -636,13 +643,18 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				decisionStore.Changed = func() { _ = server.Publish("decisions", struct{}{}) }
 				decisionRelevance = &decisionlog.Relevance{Store: decisionStore, Registry: registry, Config: cfg, Patch: decisionlog.LocalRelevancePatch(registry), Log: log}
 				scopes := &decisionlog.Scopes{Store: decisionStore, Registry: registry, Config: cfg, Log: log}
+				unitScoper = &decisionlog.SessionScoper{Scopes: scopes, Units: groups}
 				capture = &decisionlog.Scheduler{Tracker: live, Source: events.service.Store, Log: log, Changed: timelineChanged,
 					Worker: &decisionlog.Capturer{Store: decisionStore, Registry: registry, Config: cfg, Log: log, Changed: timelineChanged},
-					Scope:  scopes, Units: &decisionlog.SessionScoper{Scopes: scopes, Units: groups}}
+					Scope:  scopes, Units: unitScoper}
 				featureLog = &decisionlog.FeatureWorker{Store: decisionStore, Registry: registry, GitHub: githubReaders(cfg), Config: cfg, Log: log, Changed: func() { timelineChanged(); decisionStore.Changed() }}
 				builds.worker.Store(featureLog)
-				timeline = (&decisionlog.Timeline{Store: decisionStore, Registry: registry, Clone: decisionlog.LocalClones(registry), Transcripts: transcripts,
-					Login: func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }}).Handler()
+				features := &decisionlog.Timeline{Store: decisionStore, Registry: registry, Clone: decisionlog.LocalClones(registry), Transcripts: transcripts,
+					Login: func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }}
+				timeline = features.Handler()
+				// A unit's review reads its sessions and features from the
+				// decision log; the queue is still held, so no job reads them yet.
+				executor.UnitSources = append(executor.UnitSources, &decisionlog.SessionSource{Store: decisionStore}, decisionlog.FeatureSource{Timeline: features})
 				// A stack summary is one short call with the cheap data
 				// extraction model, recorded in the decision log's ledger.
 				calls := &decisionlog.Calls{Store: decisionStore, Registry: registry, Config: cfg, Log: log}
@@ -756,7 +768,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		sessionIndex := &analytics.Index{Path: database, Clones: registry, Log: log}
 		insights := &analytics.Service{Registry: registry, Index: sessionIndex, Jobs: queue.List, Actions: actions, Plans: planHistory, Delivery: delivery}
 		var decisionsAPI func(uiserver.LinkedSessions) http.Handler
-		linearProvider := linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
 		plainIssues := func(read map[string]linear.Issue) map[string]integrations.Issue {
 			out := map[string]integrations.Issue{}
 			for key, issue := range read {
@@ -855,6 +866,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		drafts := &tiledrafts.Store{Changed: func(pr string) {
 			_ = server.Publish("added_tiles", map[string]any{"pr": pr})
 		}}
+		executor.UnitContext = reviewUnitContext(groups, unitScoper, index.Snapshot, latestReview(registry), linear.NewSource(linearProvider))
 		local := uiserver.LocalAPI{Integrations: integrations.Handler(linearProvider), Drafts: drafts, TileChecks: tileChecks.Handler(), TileImportCheck: tileChecks.ImportCheck, Console: consoleRoutes, GitHubAuth: githubConnection.Handler(), Registry: registry, Config: cfg, PRs: uiserver.DiscoveryHandler(registry, askedRefresh{discover, worker.Asked}, changed), Index: inboxQueue.CountHandler(index.Handler()), Inbox: inboxQueue.Handler(), Jobs: queue.Handler(), Chat: uiserver.ChatHandler(registry, queue), Background: worker.Handler(), Automatic: scheduler.Handler(), Live: liveAPI, AgentRequests: requestsAPI, Clones: clones.Handler(), GitHubRepositories: pickList.Handler(), CurrentName: currentName(githubClient), PlanUsage: plans.Handler(), PlanUsageCached: func() []json.RawMessage {
 			var cached []json.RawMessage
 			for _, plan := range plans.Cached() {
@@ -1457,6 +1469,27 @@ func coalesce(every time.Duration, f func()) func() {
 			f()
 		})
 	}
+}
+
+// reviewUnitContext is what a review reads of the review units its pull
+// request is in: the units, sibling reviews through the review index and the
+// Linear issues. With decision capture on, the pull request's linked sessions
+// that were never scoped are scoped first (scoper; nil scopes none).
+func reviewUnitContext(units *reviewgroups.Store, scoper *decisionlog.SessionScoper, index func(context.Context) (reviewindex.Snapshot, error),
+	read func(context.Context, string, int) (store.Version, error), issues reviewgroups.Source) *assemble.UnitContext {
+	out := &assemble.UnitContext{Units: units, Index: index, Read: read, Linear: issues}
+	if scoper != nil {
+		out.Ensure = func(ctx context.Context, repository string, sessions []bundle.Session) {
+			var targets []decisionlog.Target
+			for _, s := range sessions {
+				if agent, known := decisionlog.AgentOfVendor[s.Vendor]; known && !s.Restricted {
+					targets = append(targets, decisionlog.Target{Agent: agent, ID: s.RootSessionID})
+				}
+			}
+			scoper.EnsureUnits(ctx, repository, targets)
+		}
+	}
+	return out
 }
 
 // latestReview reads the latest saved review of a pull request from a

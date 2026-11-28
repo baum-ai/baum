@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -281,6 +282,28 @@ func TestGroupJobRefusalsOverHTTP(t *testing.T) {
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("a deleted group answered %d", response.StatusCode)
 	}
+	f.prepareErr = reviewgroups.ErrOnePullRequest
+	response, err = http.Post(server.URL+"/api/jobs", "application/json", strings.NewReader(`{"items":[{"clone":"clone","pr":0,"group":"unit"}],"mode":"single"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal struct{ Code string }
+	_ = json.NewDecoder(response.Body).Decode(&refusal)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusConflict || refusal.Code != "one_pull_request" {
+		t.Fatalf("a unit of one pull request answered %d %+v", response.StatusCode, refusal)
+	}
+	f.prepareErr = fmt.Errorf("%w: at most 8, not 9", reviewgroups.ErrTooManyPullRequests)
+	response, err = http.Post(server.URL+"/api/jobs", "application/json", strings.NewReader(`{"items":[{"clone":"clone","pr":0,"group":"unit"}],"mode":"single"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal.Code = ""
+	_ = json.NewDecoder(response.Body).Decode(&refusal)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusConflict || refusal.Code != "too_many_pull_requests" {
+		t.Fatalf("a unit of nine pull requests answered %d %+v", response.StatusCode, refusal)
+	}
 }
 
 // saveReview stores a minimal saved review of pull request number in the
@@ -366,5 +389,73 @@ func TestGroupReviewTimeoutGrowsWithMembers(t *testing.T) {
 		if got := groupReviewTimeout(10*time.Minute, c.members); got != c.want {
 			t.Errorf("groupReviewTimeout(10m, %d) = %v, want %v", c.members, got, c.want)
 		}
+	}
+}
+
+// unitSource is a review unit source with fixed evidence.
+type unitSource []reviewgroups.Evidence
+
+func (unitSource) Name() string { return "fixed" }
+
+func (s unitSource) Gather(context.Context, reviewgroups.Unit) (reviewgroups.Gathered, error) {
+	return reviewgroups.Gathered{Evidence: s}, nil
+}
+
+// A review unit is prepared and generated as a group of its pull requests,
+// with its kind, intent and its sources' evidence about its other members;
+// one with a single pull request has no review of its own.
+func TestUnitJobReviewsItsPullRequests(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	pr := func(n int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	session := reviewgroups.Member{Ref: reviewgroups.SessionRef("s1"), Method: "test", Confidence: 1, Reason: "the session"}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{
+		{Kind: reviewgroups.KindFeature, Title: "Ship notes", Intent: "Let people keep notes.", Members: []reviewgroups.Member{pr(2), pr(1), session}},
+		{Title: "One change", Intent: "Fix a typo.", Members: []reviewgroups.Member{pr(1)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Groups = groups
+	local.UnitSources = []reviewgroups.Source{unitSource{
+		{Member: reviewgroups.SessionRef("s1"), Title: "Session s1", Text: reviewgroups.Quote("Add notes")},
+		{Member: reviewgroups.PullRequestRef(1), Title: "#1", Text: "left out: the review assembles it"},
+	}}
+	saveReview(t, clone.CommonDir, 1)
+	saveReview(t, clone.CommonDir, 2)
+	p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Group != units[0].ID || p.GroupName != "Ship notes" || p.Members != "1@first,2@first" {
+		t.Fatalf("prepared %+v", p)
+	}
+	versions, err := store.Open(clone.CommonDir, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := local.groupRequest(ctx, p, versions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.Name != "Ship notes" || !strings.Contains(group.About, "Kind of work: feature.") || !strings.Contains(group.About, "> Let people keep notes.") {
+		t.Errorf("about %q", group.About)
+	}
+	if !strings.Contains(group.Evidence, "> Add notes") || strings.Contains(group.Evidence, "left out") {
+		t.Errorf("evidence %q", group.Evidence)
+	}
+	if len(group.MemberSections) != 2 || len(group.Members) != 2 || group.Members[0].ReviewVersion != 1 {
+		t.Errorf("group %+v", group)
+	}
+	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[1].ID}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {
+		t.Fatalf("a unit of one pull request: %v", err)
 	}
 }

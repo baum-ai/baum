@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -712,11 +714,222 @@ func ReusableSectionDetails(previous *bundlepkg.PreviousVersion, outline []byte,
 			risks = append(risks, risk)
 		}
 		part["risks"] = risks
+		// Evidence of kind "ci" is no longer authored (the page shows the
+		// checks), but versions written when it was still carry it.
+		var dropped []string
+		evidence := []any{}
+		for _, item := range jsonObjects(part["evidence"]) {
+			if item["kind"] == "ci" {
+				id, _ := item["id"].(string)
+				dropped = append(dropped, id)
+				continue
+			}
+			evidence = append(evidence, item)
+		}
+		if part["evidence"] != nil {
+			part["evidence"] = evidence
+		}
+		dropReferences(part, dropped)
 		if encoded, err := json.Marshal(part); err == nil {
 			reusable[section.ID] = encoded
 		}
 	}
 	return reusable
+}
+
+// PruneReusedSectionDetails drops from reused section details the items its
+// findings name, so a section a previous version wrote is kept when only some
+// of its wording breaks a rule written since: the evidence items and
+// behaviour steps whose IDs the findings name, and the sentences or clauses
+// of the attention whose wording they quote. A summary or a risk is not dropped. It reports whether it dropped
+// anything; the caller validates the result again.
+func PruneReusedSectionDetails(details []byte, findings string) ([]byte, bool) {
+	part, err := decodeObject(details, "section details")
+	if err != nil {
+		return nil, false
+	}
+	named := func(id string) bool { return id != "" && mentions(findings, id) }
+	var dropped []string
+	if part["evidence"] != nil {
+		evidence := []any{}
+		for _, item := range jsonObjects(part["evidence"]) {
+			if id, _ := item["id"].(string); named(id) {
+				dropped = append(dropped, id)
+				continue
+			}
+			evidence = append(evidence, item)
+		}
+		part["evidence"] = evidence
+	}
+	for _, block := range jsonObjects(part["blocks"]) {
+		if block["kind"] != "behavior" {
+			continue
+		}
+		steps := []any{}
+		for _, step := range jsonObjects(block["steps"]) {
+			if id, _ := step["id"].(string); named(id) {
+				dropped = append(dropped, id)
+				continue
+			}
+			steps = append(steps, step)
+		}
+		block["steps"] = steps
+	}
+	// A ref that no longer resolves is dropped on its own (dropReferences
+	// drops the attention when none remains); any other finding about the
+	// attention drops it whole.
+	for _, match := range attentionRef.FindAllStringSubmatch(findings, -1) {
+		if id, err := strconv.Unquote(match[1]); err == nil {
+			dropped = append(dropped, id)
+		}
+	}
+	changed := len(dropped) > 0
+	if part["attention"] != nil && attentionWhole.MatchString(findings) {
+		part["attention"], changed = nil, true
+	}
+	if attention, ok := part["attention"].(map[string]any); ok {
+		if text, _ := attention["text"].(string); text != "" {
+			if kept, cut := withoutPhrases(text, attentionPhrases(findings)); cut {
+				changed = true
+				if kept == "" {
+					part["attention"] = nil
+				} else {
+					attention["text"] = kept
+				}
+			}
+		}
+	}
+	if !changed {
+		return details, false
+	}
+	blocks := []any{}
+	for _, block := range jsonObjects(part["blocks"]) {
+		if block["kind"] == "behavior" && len(jsonObjects(block["steps"])) == 0 {
+			continue
+		}
+		blocks = append(blocks, block)
+	}
+	if part["blocks"] != nil {
+		part["blocks"] = blocks
+	}
+	dropReferences(part, dropped)
+	encoded, err := json.Marshal(part)
+	if err != nil {
+		return nil, false
+	}
+	return encoded, true
+}
+
+// mentions reports whether text names id as a whole identifier.
+func mentions(text, id string) bool {
+	for from := 0; ; {
+		at := strings.Index(text[from:], id)
+		if at < 0 {
+			return false
+		}
+		start, end := from+at, from+at+len(id)
+		if (start == 0 || !identifierByte(text[start-1])) && (end == len(text) || !identifierByte(text[end])) {
+			return true
+		}
+		from = end
+	}
+}
+
+func identifierByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+var (
+	attentionFinding = regexp.MustCompile(`^section \d+ \([^)]*\) attention text: ("(?:[^"\\]|\\.)*")`)
+	// attentionRef is a finding about one of a section's attention refs;
+	// attentionWhole one about the attention as a whole.
+	attentionRef   = regexp.MustCompile(`\) attention ref ("(?:[^"\\]|\\.)*")`)
+	attentionWhole = regexp.MustCompile(`\) attention:`)
+)
+
+// attentionPhrases are the phrases the findings quote from a section's
+// attention text.
+func attentionPhrases(findings string) []string {
+	var phrases []string
+	for line := range strings.SplitSeq(findings, "\n") {
+		if match := attentionFinding.FindStringSubmatch(strings.TrimSpace(line)); match != nil {
+			if phrase, err := strconv.Unquote(match[1]); err == nil && phrase != "" {
+				phrases = append(phrases, phrase)
+			}
+		}
+	}
+	return phrases
+}
+
+// withoutPhrases drops the sentences and semicolon clauses of text that
+// hold one of phrases, and reports whether it dropped any.
+func withoutPhrases(text string, phrases []string) (string, bool) {
+	if len(phrases) == 0 {
+		return text, false
+	}
+	var kept strings.Builder
+	cut := false
+	// Clauses end at a sentence end followed by a space (sentenceEnd), so a
+	// file name or a version stays whole; an abbreviation such as "e.g."
+	// followed by a space still ends a clause.
+	start := 0
+	for _, end := range append(sentenceEnd.FindAllStringIndex(text, -1), []int{len(text), len(text)}) {
+		part := text[start:end[1]]
+		start = end[1]
+		if part == "" {
+			continue
+		}
+		if slices.ContainsFunc(phrases, func(phrase string) bool { return strings.Contains(part, phrase) }) {
+			cut = true
+			continue
+		}
+		kept.WriteString(part)
+	}
+	out := strings.TrimSpace(kept.String())
+	if strings.HasSuffix(out, ";") {
+		out = strings.TrimSuffix(out, ";") + "."
+	}
+	return out, cut
+}
+
+// dropReferences removes the given IDs from every list of strings under
+// node, such as an attention's refs or a behaviour step's evidence. A
+// section's attention left with no refs cannot stand, and is dropped.
+func dropReferences(node any, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if section, ok := node.(map[string]any); ok {
+		defer func() {
+			if attention, ok := section["attention"].(map[string]any); ok {
+				if refs, _ := attention["refs"].([]any); len(refs) == 0 {
+					section["attention"] = nil
+				}
+			}
+		}()
+	}
+	switch node := node.(type) {
+	case map[string]any:
+		for key, child := range node {
+			if list, ok := child.([]any); ok && len(list) > 0 {
+				if _, isString := list[0].(string); isString {
+					kept := []any{}
+					for _, item := range list {
+						if text, _ := item.(string); !slices.Contains(ids, text) {
+							kept = append(kept, item)
+						}
+					}
+					node[key] = kept
+					continue
+				}
+			}
+			dropReferences(child, ids)
+		}
+	case []any:
+		for _, child := range node {
+			dropReferences(child, ids)
+		}
+	}
 }
 
 // NewImages reports whether offered holds an image the previous version was

@@ -333,7 +333,7 @@ WHERE repository=? COLLATE NOCASE AND number IN (?`+strings.Repeat(",?", len(pul
 				state = "merged"
 			}
 			var keys []string
-			for _, ref := range bundle.ExtractReferences(branchKeys(head)+"\n"+title, "") {
+			for _, ref := range bundle.ExtractReferences(bundle.BranchKeyText(head)+"\n"+title, "") {
 				if ref.Kind == bundle.ReferenceIssueKey && !slices.Contains(keys, ref.Value) {
 					keys = append(keys, ref.Value)
 				}

@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/agent/prompt"
+	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/assemble/assembletest"
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/generate/generatetest"
@@ -253,5 +255,29 @@ func TestStagedDraftsAreMasked(t *testing.T) {
 	}))
 	if generate.CategoryOf(err) != generate.CategoryValidation || len(drafts) != 0 {
 		t.Fatalf("%v, %d draft(s)", err, len(drafts))
+	}
+}
+
+// A staged review of a pull request in a unit gives its outline, and only
+// its outline, the unit context, masked, with the outline's units text.
+func TestStagedRunGivesTheOutlineTheUnitContext(t *testing.T) {
+	f := newFixture(t)
+	f.backend.RunFunc = generatetest.StagedReplies(nil)
+	o := stagedOptions(t, f)
+	secret := "ghp_" + strings.Repeat("a1B2", 9)
+	o.Unit = func(_ context.Context, b *bundle.Bundle) string {
+		return "UNIT-CONTEXT of #" + strconv.Itoa(b.PullRequest.Number) + " " + secret
+	}
+	if _, err := generate.Run(context.Background(), o); err != nil {
+		t.Fatalf("%v\n%s", err, f.progress.String())
+	}
+	for _, request := range f.backend.Requests {
+		outline := generatetest.Stage(request) == agent.StageOutline
+		if strings.Contains(request.Prompt, "UNIT-CONTEXT of #") != outline || strings.Contains(request.Prompt, "## The larger work") != outline {
+			t.Errorf("%s prompt: unit context %v", generatetest.Stage(request), !outline)
+		}
+		if strings.Contains(request.Prompt, secret) {
+			t.Error("the unit context is not masked")
+		}
 	}
 }

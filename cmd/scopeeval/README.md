@@ -3,12 +3,15 @@
 `scopeeval` runs the session scoper of review units over a labelled set of
 real sessions and writes the units it proposes beside the units a person
 expects, so a scoper or prompt change can be judged by reading both.
+Its `review` subcommand writes the reviews of the set's units beside their
+members' reviews ([Unit reviews](#unit-reviews)).
 
 It is developer tooling, not part of the `baum` binary. It reads this
 computer's agent sessions and the desktop app's database read-only, writes
 the scopes and the calls' ledger to a private copy of that database, which it
-removes, and writes one file. It makes the scoper's model calls through the
-Claude Code or Codex CLI signed in on this computer, so it runs on the host.
+removes, and writes one file (`review` writes a directory). It makes the
+model calls through the Claude Code or Codex CLI signed in on this computer,
+so it runs on the host.
 
 ```sh
 go run ./cmd/scopeeval -cases <set.json> -out <attempt.json> [-db <app.sqlite>] [-home <dir>] [-backend claude|codex] [-model <model>]
@@ -54,8 +57,10 @@ For each case it reads every session's scope signals
 (`decisionlog.ScopeSignals`, with subagents through `livesessions.LocateTree`)
 and gives them to `scopeSessions` in `main.go`: it extracts each session's
 scope as the app does (`decisionlog.Scopes`), then has the session scoper
-propose the case's units: `decisionlog.SessionScoper.Scope` on the private copy, as the app runs it, limited to the case's sessions (`Filter`). It prints the
-number of model calls and what they cost.
+propose the case's units: `decisionlog.SessionScoper.Scope` on the private
+copy, as the app runs it, limited to the case's sessions (`Filter`). The
+copy starts without the app's scopes, unit replies and ledger, so it prints
+the number of this run's model calls and what they cost.
 
 The output is a prompt evaluation job attempt (`job: session_scope`):
 `output` holds each case with its labels, the signals the scoper read and
@@ -67,3 +72,39 @@ description (the feature list counts sessions by their decisions, which
 this view has none of). Searching the
 log for a case's ID lists its expected and proposed units together. The
 file holds the sessions' prompts: keep it out of version control.
+
+## Unit reviews
+
+```sh
+scopeeval review -cases <set.json> -clone <clone> -out <dir> -units <case>,<case> [-prompt <file>] [-model <name>] [-max-cost-usd 15] [-db <app.sqlite>]
+```
+
+`review` writes the review of every unit of the named cases with two or more
+pull requests, as the desktop app's composer writes a unit's review
+(`generate.Run` with a group, the unit prompts, staged), beside each
+member's saved review. Everything it reads is local, so it needs no GitHub
+token:
+
+- each member's latest saved review from the clone's review store, and its
+  code from the clone at the head and base that review read;
+- each member's title, description, author and branches from the app's
+  database, opened read-only; checks, comments and review threads are left
+  out;
+- the unit's kind and intent from the set, and its sessions' prompts and
+  decisions through the session unit source.
+
+A unit with a member whose saved review is of an older head than the pull
+request's current one (stale: its description may describe code the review
+did not read) is not run, and `summary.json` says why; `-allow-stale` runs
+it anyway, with the member marked `stale`.
+
+It runs Claude Code with your sign-in, as the desktop app does, so run it on
+the host. `-prompt` replaces the unit text (`review-group`) with a
+candidate. The output directory holds prompt evaluation pull request review
+attempts (`attempts/`, with `captures/`): the unit's under the root member's
+number and each member's own, and `summary.json` with each review's
+sections and words of prose, each member review's model and prompt
+version, the unit's sections reused from members (and those of them pruned of
+items a later rule rejects) and written, its calls
+and cost. It holds
+repository code and session evidence: keep it out of version control.
