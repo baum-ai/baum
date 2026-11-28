@@ -44,6 +44,7 @@ type settings struct {
 	cases, clone, db, out, linear, model string
 	numbers                              []int
 	maxCost                              float64
+	withOnly                             bool
 }
 
 func main() {
@@ -65,6 +66,7 @@ func run(ctx context.Context, args []string) error {
 	fs.StringVar(&s.linear, "linear", "", "Linear issues by key (JSON), read in place of a Linear connection; empty reads none")
 	fs.StringVar(&s.model, "model", "", "the Claude Code model; empty is its own")
 	fs.Float64Var(&s.maxCost, "max-cost-usd", 10, "stop starting reviews once the priced cost reaches this")
+	fs.BoolVar(&s.withOnly, "with-only", false, "write only the review with the unit context, as version 1 (to try a prompt change that only that review reads)")
 	numbers := fs.String("prs", "", "pull request numbers, comma-separated")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -183,7 +185,11 @@ func evaluate(ctx context.Context, s settings) error {
 			return fmt.Errorf("#%d is in no unit of two or more pull requests in the set", number)
 		}
 		var previous store.Version
-		for i, withUnit := range []bool{false, true} {
+		kinds := []bool{false, true}
+		if s.withOnly {
+			kinds = []bool{true}
+		}
+		for i, withUnit := range kinds {
 			if s.maxCost > 0 && spent >= s.maxCost {
 				fmt.Fprintf(os.Stderr, "#%d: not run, the run spent $%.2f of $%.2f\n", number, spent, s.maxCost)
 				break
@@ -237,14 +243,14 @@ func evaluate(ctx context.Context, s settings) error {
 		}
 	}
 	fmt.Printf("spent $%.2f\n", spent)
-	return writeDataset(ctx, s.out, set.Repository, reviewed, written, db)
+	return writeDataset(ctx, s.out, set.Repository, reviewed, written, db, versionCount(s.withOnly))
 }
 
 // writeDataset lays the reviews out as the real-reviews fixture reads a
 // dataset (oss/app/README.md, "Real reviews"): the store, an index of the
 // pull requests and an app database holding only their rows. The mirror of
 // the repository is the caller's to add.
-func writeDataset(ctx context.Context, out, repository string, numbers []int, written *store.Store, db *sql.DB) error {
+func writeDataset(ctx context.Context, out, repository string, numbers []int, written *store.Store, db *sql.DB, versions int) error {
 	slug := strings.ReplaceAll(repository, "/", "-")
 	for _, dir := range []string{filepath.Join(out, "reviews", machine), filepath.Join(out, "index"), filepath.Join(out, "state", machine)} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -253,7 +259,7 @@ func writeDataset(ctx context.Context, out, repository string, numbers []int, wr
 	}
 	var lines []string
 	for _, n := range numbers {
-		line, _ := json.Marshal(map[string]any{"repository": repository, "number": n, "split": "", "review_versions": map[string]int{machine: 2}})
+		line, _ := json.Marshal(map[string]any{"repository": repository, "number": n, "split": "", "review_versions": map[string]int{machine: versions}})
 		lines = append(lines, string(line))
 	}
 	if err := os.WriteFile(filepath.Join(out, "index", "pulls.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
@@ -413,4 +419,12 @@ func (p *localPulls) index(ctx context.Context) (reviewindex.Snapshot, error) {
 
 func (p *localPulls) read(ctx context.Context, _ string, number int) (store.Version, error) {
 	return p.saved.Latest(ctx, store.Key{Repository: p.repository, Number: number})
+}
+
+// versionCount is how many versions each pull request gets.
+func versionCount(withOnly bool) int {
+	if withOnly {
+		return 1
+	}
+	return 2
 }
