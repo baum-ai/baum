@@ -265,7 +265,9 @@ func TestStagedRunGivesTheOutlineTheUnitContext(t *testing.T) {
 	f.backend.RunFunc = generatetest.StagedReplies(nil)
 	o := stagedOptions(t, f)
 	secret := "ghp_" + strings.Repeat("a1B2", 9)
-	o.Unit = func(_ context.Context, b *bundle.Bundle) string { return "UNIT-CONTEXT of #" + strconv.Itoa(b.PullRequest.Number) + " " + secret }
+	o.Unit = func(_ context.Context, b *bundle.Bundle) string {
+		return "UNIT-CONTEXT of #" + strconv.Itoa(b.PullRequest.Number) + " " + secret
+	}
 	if _, err := generate.Run(context.Background(), o); err != nil {
 		t.Fatalf("%v\n%s", err, f.progress.String())
 	}
