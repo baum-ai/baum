@@ -1,0 +1,361 @@
+import { type ReactNode, useContext, useEffect, useId, useState } from "react";
+import { ChevronRightIcon, MergeIcon, SessionsIcon } from "@baum/viewer/components/icons";
+import { SectionLabel } from "@baum/viewer/components/section-label";
+import { Badge } from "@baum/viewer/components/ui";
+import { ViewerLink } from "@baum/viewer/navigation";
+import { appURL, request, type PR } from "./api";
+import { DecisionsRevision } from "./decisions";
+import { LinearIcon } from "./integrations";
+
+/** Why a member is in its unit, as the scoper or source that added it says. */
+type Why = { method: string; confidence: number; reason: string };
+type UnitPullRequest = Why & {
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  review_page: boolean;
+};
+type LinearIssue = { key: string; title: string; state: string; url: string };
+/** `pending`: not read from Linear lately; the page reads it when the unit
+ *  is opened. */
+type UnitIssue = Why & LinearIssue & { pending?: boolean };
+type UnitSession = Why & { id: string; agent: string; title: string };
+/** A review unit the pull request is in (`GET api/units`). */
+export type Unit = {
+  id: string;
+  kind: string;
+  title: string;
+  intent: string;
+  reasons: string[];
+  pull_requests: UnitPullRequest[];
+  issues: UnitIssue[];
+  sessions: UnitSession[];
+};
+
+/** The review units a pull request is in, none until read or when the daemon
+ *  has none to give. They are read again on the decisions event, which the
+ *  session scoper sends when it saves units. */
+export function useUnits({ repository, number, updated_at }: PR) {
+  const [units, setUnits] = useState<Unit[]>([]);
+  const events = useContext(DecisionsRevision);
+  useEffect(() => {
+    setUnits([]);
+  }, [repository, number]);
+  useEffect(() => {
+    const abort = new AbortController();
+    request<{ units?: Unit[] }>(
+      `api/units?repository=${encodeURIComponent(repository)}&pr=${number}`,
+      undefined,
+      "GET",
+      abort.signal,
+    )
+      .then((answer) => {
+        if (!abort.signal.aborted && Array.isArray(answer.units)) setUnits(answer.units);
+      })
+      .catch(() => {
+        /* Units are optional: the page reads the same without them. */
+      });
+    return () => abort.abort();
+  }, [repository, number, updated_at, events]);
+  return units;
+}
+
+const kindLabel: Record<string, string> = {
+  feature: "Feature",
+  fix: "Fix",
+  refactor: "Refactor",
+  chore: "Chore",
+  investigation: "Investigation",
+};
+
+const stateLabel: Record<string, string> = { open: "Open", closed: "Closed", merged: "Merged" };
+
+/** How a member was found, in words; an unknown method shows as written. */
+const methodLabel: Record<string, string> = {
+  pr_created: "opened in the session",
+  root_session: "root session",
+  unit_call: "split by the unit call",
+  commit_ref: "commit link",
+  entire_checkpoint: "Entire checkpoint",
+  trailer: "co-author trailer",
+  files_overlap: "same files",
+  start_commit: "start commit",
+  manual: "linked by hand",
+  named_by: "named by a pull request",
+};
+
+/** The unit's Linear issues as the page shows them: a pending one waits for
+ *  read (null while reading), then takes what Linear answered. A pending
+ *  member Linear did not answer keeps its key; a pending issue a pull request
+ *  only named is dropped, as it was no issue. `reading` marks one still
+ *  waiting. */
+function shownIssues(issues: UnitIssue[], read: Record<string, LinearIssue> | null) {
+  // `asked` is the key the unit holds, which Linear may answer under another.
+  return issues.flatMap((issue): (UnitIssue & { asked: string; reading?: boolean })[] => {
+    const asked = issue.key;
+    if (!issue.pending) return [{ ...issue, asked }];
+    if (!read) return [{ ...issue, asked, reading: true }];
+    const found = read[issue.key];
+    if (found) return [{ ...issue, ...found, asked }];
+    return issue.method === "named_by" ? [] : [{ ...issue, asked }];
+  });
+}
+
+/** The most keys one read asks Linear for, as the daemon bounds it. */
+const MAX_ISSUE_READS = 24;
+
+function count(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The units a pull request is part of, each folded to one line under the
+ *  page's head: its kind, title and how many pull requests and issues it
+ *  holds. Opened, a unit shows its intent, why it was formed, and each
+ *  member with why it is in the unit. */
+export function PartOf({
+  units,
+  repository,
+  number,
+  linkPrefix,
+}: {
+  units: Unit[];
+  repository: string;
+  number: number;
+  /** Carried into a sibling's address, so its page leads back to the same place. */
+  linkPrefix: string;
+}) {
+  return (
+    <div className="grid gap-2">
+      {units.map((unit) => (
+        <UnitFold
+          key={unit.id}
+          unit={unit}
+          repository={repository}
+          number={number}
+          linkPrefix={linkPrefix}
+        />
+      ))}
+    </div>
+  );
+}
+
+function UnitFold({
+  unit,
+  repository,
+  number,
+  linkPrefix,
+}: {
+  unit: Unit;
+  repository: string;
+  number: number;
+  linkPrefix: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const kind = kindLabel[unit.kind];
+  // Issues not read from Linear lately are read once the unit is opened, so
+  // the page never waits on Linear for the units.
+  const pending = unit.issues.filter((issue) => issue.pending).map((issue) => issue.key);
+  // What Linear answered for these pending keys; a refetch that brings other
+  // keys reads again, and a failed read is tried again when the unit is
+  // opened next.
+  const pendingKeys = pending.join(",");
+  const [answered, setAnswered] = useState<{
+    keys: string;
+    issues: Record<string, LinearIssue>;
+    failed?: boolean;
+  } | null>(null);
+  const read = answered?.keys === pendingKeys ? answered.issues : null;
+  const wantsRead = open && pending.length > 0 && read === null;
+  useEffect(() => {
+    if (!open) setAnswered((a) => (a?.failed ? null : a));
+  }, [open]);
+  useEffect(() => {
+    if (!wantsRead) return;
+    const abort = new AbortController();
+    request<{ issues?: Record<string, LinearIssue> }>(
+      "api/units/issues",
+      { keys: pendingKeys.split(",").slice(0, MAX_ISSUE_READS) },
+      "POST",
+      abort.signal,
+    )
+      .then((answer) => {
+        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: answer.issues ?? {} });
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: {}, failed: true });
+      });
+    return () => abort.abort();
+  }, [wantsRead, pendingKeys]);
+  const issues = shownIssues(unit.issues, read);
+  // A key a pull request only named counts once Linear has read it.
+  const issueCount = issues.filter(
+    (issue) => !(issue.reading && issue.method === "named_by"),
+  ).length;
+  return (
+    <div className="local-group-fold local-unit">
+      <button
+        type="button"
+        className="local-group-toggle local-unit-toggle"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
+        <span className="flex-none text-tertiary">Part of</span>
+        {kind ? (
+          <Badge size="compact" className="flex-none">
+            {kind}
+          </Badge>
+        ) : null}
+        <span className="local-unit-title" title={unit.title}>
+          {unit.title}
+        </span>
+        <span className="flex-none text-tertiary">
+          {count(unit.pull_requests.length, "pull request", "pull requests")}
+          {issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""}
+        </span>
+      </button>
+      {open ? (
+        <section
+          id={id}
+          aria-label={`Unit ${unit.title}`}
+          className="local-group-panel local-unit-panel"
+        >
+          <header className="local-unit-head">
+            {/* The line above may cut a long title short. */}
+            <p className="text-base font-medium text-primary">{unit.title}</p>
+            <p className="text-base text-secondary">{unit.intent}</p>
+            {unit.reasons.map((reason) => (
+              <p key={reason} className="text-xs text-tertiary">
+                {reason}
+              </p>
+            ))}
+          </header>
+          <UnitList label="Pull requests">
+            {unit.pull_requests.map((p) => (
+              <li key={p.number} className="local-group-member local-unit-member">
+                <span className="local-group-number">#{p.number}</span>
+                <div className="local-group-member-title">
+                  {p.number === number ? (
+                    <span className="local-unit-this">
+                      <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+                      <Badge size="compact" tone="info">
+                        This pull request
+                      </Badge>
+                    </span>
+                  ) : p.review_page ? (
+                    <ViewerLink
+                      href={appURL(
+                        `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
+                      )}
+                    >
+                      {p.title || `#${p.number}`}
+                    </ViewerLink>
+                  ) : p.url ? (
+                    <a href={p.url} target="_blank" rel="noreferrer" title="Open on GitHub">
+                      {p.title || `#${p.number}`}
+                    </a>
+                  ) : (
+                    <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+                  )}
+                  <MemberWhy why={p}>
+                    {p.state === "merged" ? (
+                      <span className="local-merged">
+                        <MergeIcon size={13} className="flex-none" />
+                        Merged
+                      </span>
+                    ) : stateLabel[p.state] ? (
+                      <span>{stateLabel[p.state]}</span>
+                    ) : null}
+                  </MemberWhy>
+                </div>
+              </li>
+            ))}
+          </UnitList>
+          {issues.length > 0 ? (
+            <UnitList label="Linear issues">
+              {issues.map((issue) => (
+                <li key={issue.asked} className="local-group-member local-unit-member">
+                  <span className="local-group-number inline-flex items-center gap-1.5">
+                    <LinearIcon size={12} />
+                    {issue.key}
+                  </span>
+                  <div className="local-group-member-title">
+                    {issue.url ? (
+                      <a href={issue.url} target="_blank" rel="noreferrer" title="Open in Linear">
+                        {issue.title || issue.key}
+                      </a>
+                    ) : (
+                      <span className="local-unit-name text-tertiary">
+                        {issue.reading ? "Reading from Linear…" : "Not read from Linear"}
+                      </span>
+                    )}
+                    <MemberWhy why={issue}>
+                      {issue.state ? <span>{issue.state}</span> : null}
+                    </MemberWhy>
+                  </div>
+                </li>
+              ))}
+            </UnitList>
+          ) : null}
+          {unit.sessions.length > 0 ? (
+            <UnitList label="Sessions">
+              {unit.sessions.map((session) => (
+                <li key={session.id} className="local-group-member local-unit-member">
+                  <span className="local-group-number">
+                    <SessionsIcon size={13} />
+                  </span>
+                  <div className="local-group-member-title">
+                    {session.agent ? (
+                      <ViewerLink
+                        href={appURL(
+                          `?page=sessions&session=${encodeURIComponent(`${session.agent}:${session.id}`)}`,
+                        )}
+                      >
+                        {session.title || session.id}
+                      </ViewerLink>
+                    ) : (
+                      <span className="local-unit-name">{session.title || session.id}</span>
+                    )}
+                    <MemberWhy why={session} />
+                  </div>
+                </li>
+              ))}
+            </UnitList>
+          ) : null}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function UnitList({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="local-unit-list">
+      <SectionLabel className="px-4 pt-3">{label}</SectionLabel>
+      <ul className="local-group-members">{children}</ul>
+    </div>
+  );
+}
+
+/** A member's state, then why it is in the unit: the reason, and the method
+ *  that found it with its confidence. */
+function MemberWhy({ why, children }: { why: Why; children?: ReactNode }) {
+  return (
+    <span className="local-group-member-state">
+      {children}
+      {why.reason ? <span className="text-secondary">{why.reason}</span> : null}
+      {why.method ? (
+        <span
+          className="text-tertiary"
+          title={`Found by ${why.method}, with confidence ${Math.round(why.confidence * 100)}%`}
+        >
+          {methodLabel[why.method] ?? why.method.replaceAll("_", " ")} ·{" "}
+          {Math.round(why.confidence * 100)}%
+        </span>
+      ) : null}
+    </span>
+  );
+}

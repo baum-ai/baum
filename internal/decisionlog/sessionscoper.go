@@ -105,12 +105,38 @@ func (x *SessionScoper) Run(ctx context.Context, repository string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := x.Units.ReplaceUnits(ctx, repository, SessionScoperName, units); err != nil {
+	saved, err := x.Units.ReplaceUnits(ctx, repository, SessionScoperName, units)
+	if err != nil {
 		return err
+	}
+	// The app's decisions event has an open pull request page read its
+	// units again.
+	if !sameUnits(current, saved) {
+		_ = x.Scopes.Store.changed(nil)
 	}
 	// Replies no unit asked for again are of member sets that moved on.
 	_, err = x.Scopes.Store.db.ExecContext(ctx, `DELETE FROM session_unit_call WHERE repository=? AND used_at<?`, strings.ToLower(repository), started)
 	return err
+}
+
+// sameUnits reports whether a and b, as the store reads them, hold the same
+// units with the same text and members.
+func sameUnits(a, b []reviewgroups.Unit) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	byID := make(map[string]reviewgroups.Unit, len(a))
+	for _, u := range a {
+		byID[u.ID] = u
+	}
+	for _, u := range b {
+		v, ok := byID[u.ID]
+		if !ok || u.Kind != v.Kind || u.Title != v.Title || u.Intent != v.Intent ||
+			!slices.Equal(u.Reasons, v.Reasons) || !slices.Equal(u.Members, v.Members) {
+			return false
+		}
+	}
+	return true
 }
 
 // Scope returns the repository's units from the root sessions whose scope was

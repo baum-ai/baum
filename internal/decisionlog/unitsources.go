@@ -304,3 +304,68 @@ var (
 	_ reviewgroups.Source = (*SessionSource)(nil)
 	_ reviewgroups.Source = FeatureSource{}
 )
+
+// UnitFacts reads what a review unit's page shows of its members beyond the
+// unit (reviewgroups.UnitsAPI.Facts): each pull request's title, state and the
+// issue keys its branch and title name, and each root session's agent and
+// scope title. A member the store does not hold is left out.
+func (s *Store) UnitFacts(ctx context.Context, repository string, pulls []int, sessions []string) (reviewgroups.MemberFacts, error) {
+	out := reviewgroups.MemberFacts{Pulls: map[int]reviewgroups.PullFacts{}, Sessions: map[string]reviewgroups.SessionFacts{}}
+	if len(pulls) > 0 {
+		args := []any{repository}
+		for _, n := range pulls {
+			args = append(args, n)
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT number, title, state, merged_at IS NOT NULL, head_ref FROM pull_request
+WHERE repository=? COLLATE NOCASE AND number IN (?`+strings.Repeat(",?", len(pulls)-1)+`)`, args...)
+		if err != nil {
+			return out, err
+		}
+		for rows.Next() {
+			var number int
+			var title, state, head string
+			var merged bool
+			if err := rows.Scan(&number, &title, &state, &merged, &head); err != nil {
+				_ = rows.Close()
+				return out, err
+			}
+			if merged {
+				state = "merged"
+			}
+			var keys []string
+			for _, ref := range bundle.ExtractReferences(branchKeys(head)+"\n"+title, "") {
+				if ref.Kind == bundle.ReferenceIssueKey && !slices.Contains(keys, ref.Value) {
+					keys = append(keys, ref.Value)
+				}
+			}
+			out.Pulls[number] = reviewgroups.PullFacts{Title: title, State: strings.ToLower(state), IssueKeys: keys}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return out, err
+		}
+	}
+	if len(sessions) > 0 {
+		args := make([]any, len(sessions))
+		for i, id := range sessions {
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT agent, session_id, title FROM session_scope WHERE session_id IN (?`+strings.Repeat(",?", len(sessions)-1)+`)
+ORDER BY extracted_at`, args...)
+		if err != nil {
+			return out, err
+		}
+		for rows.Next() {
+			var f reviewgroups.SessionFacts
+			var id string
+			if err := rows.Scan(&f.Agent, &id, &f.Title); err != nil {
+				_ = rows.Close()
+				return out, err
+			}
+			out.Sessions[id] = f
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}

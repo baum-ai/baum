@@ -1,0 +1,113 @@
+package reviewgroups
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/baum-ai/baum/internal/discovery"
+	"github.com/baum-ai/baum/internal/integrations"
+	"github.com/baum-ai/baum/internal/reviewindex"
+)
+
+func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	pull := func(n int, method string, confidence float64, reason string) Member {
+		return Member{Ref: PullRequestRef(n), Method: method, Confidence: confidence, Reason: reason}
+	}
+	if _, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{
+		{Kind: KindFeature, Title: "Viewer", Intent: "Reuse the viewer.", Reasons: []string{"one session"}, Members: []Member{
+			pull(7, "pr_created", 1, "Opened by session s1."),
+			pull(3, "pr_created", 1, "Opened by session s1."),
+			{Ref: SessionRef("s1"), Method: "root_session", Confidence: 1, Reason: "The root session."},
+			{Ref: Ref{Type: MemberLinearIssue, ID: "DEMO-42"}, Method: "prompt", Confidence: 0.9, Reason: "Named."},
+			{Ref: Ref{Type: MemberLinearIssue, ID: "DEMO-99"}, Method: "prompt", Confidence: 0.9, Reason: "Named."},
+		}},
+		{Kind: KindFix, Title: "Other", Intent: "Fix it.", Members: []Member{pull(9, "commit_ref", 0.95, "Commits.")}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api := &UnitsAPI{Store: s,
+		Index: func(context.Context) (reviewindex.Snapshot, error) {
+			return reviewindex.Snapshot{Entries: []reviewindex.Entry{
+				{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 7, Title: "Reuse the PR page", State: "OPEN", URL: "https://github.com/acme/demo/pull/7"}},
+			}}, nil
+		},
+		Facts: func(_ context.Context, repository string, pulls []int, sessions []string) (MemberFacts, error) {
+			if repository != "acme/demo" || !reflect.DeepEqual(pulls, []int{3, 7}) || !reflect.DeepEqual(sessions, []string{"s1"}) {
+				t.Errorf("facts asked for %s %v %v", repository, pulls, sessions)
+			}
+			return MemberFacts{Pulls: map[int]PullFacts{3: {Title: "Extract the header", State: "merged", IssueKeys: []string{"DEMO-41", "UTF-8"}}},
+				Sessions: map[string]SessionFacts{"s1": {Agent: "claude-code", Title: "Reuse"}}}, nil
+		},
+		// DEMO-42 was read lately, Linear did not find UTF-8, and DEMO-99 and
+		// DEMO-41 were not read lately.
+		Cached: func(keys []string) (map[string]integrations.Issue, []string) {
+			if !reflect.DeepEqual(keys, []string{"DEMO-42", "DEMO-99", "DEMO-41", "UTF-8"}) {
+				t.Errorf("cached issues asked for %v", keys)
+			}
+			return map[string]integrations.Issue{
+				"DEMO-42": {Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42"},
+			}, []string{"DEMO-99", "DEMO-41"}
+		},
+		Issues: func(_ context.Context, keys []string) map[string]integrations.Issue {
+			if !reflect.DeepEqual(keys, []string{"DEMO-99", "DEMO-41"}) {
+				t.Errorf("issues read for %v", keys)
+			}
+			return map[string]integrations.Issue{"DEMO-41": {Key: "DEMO-41", Title: "Header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"}}
+		}}
+	get := func(query string) (int, map[string][]UnitView) {
+		rec := httptest.NewRecorder()
+		api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units?"+query, nil))
+		var body map[string][]UnitView
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body
+	}
+
+	code, body := get("repository=Acme/Demo&pr=7")
+	if code != http.StatusOK || len(body["units"]) != 1 {
+		t.Fatalf("units of #7: %d %+v", code, body)
+	}
+	u := body["units"][0]
+	if u.Title != "Viewer" || u.Intent != "Reuse the viewer." || u.Kind != KindFeature || !reflect.DeepEqual(u.Reasons, []string{"one session"}) {
+		t.Errorf("unit = %+v", u)
+	}
+	wantPulls := []UnitPullRequest{
+		{Number: 3, Title: "Extract the header", State: "merged", URL: "https://github.com/acme/demo/pull/3", Why: Why{"pr_created", 1, "Opened by session s1."}},
+		{Number: 7, Title: "Reuse the PR page", State: "open", URL: "https://github.com/acme/demo/pull/7", ReviewPage: true, Why: Why{"pr_created", 1, "Opened by session s1."}},
+	}
+	if !reflect.DeepEqual(u.PullRequests, wantPulls) {
+		t.Errorf("pull requests = %+v", u.PullRequests)
+	}
+	wantIssues := []UnitIssue{
+		{Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42", Why: Why{"prompt", 0.9, "Named."}},
+		{Key: "DEMO-99", Pending: true, Why: Why{"prompt", 0.9, "Named."}},
+		{Key: "DEMO-41", Pending: true, Why: Why{"named_by", 1, "Named by the branch or title of #3."}},
+	}
+	if !reflect.DeepEqual(u.Issues, wantIssues) {
+		t.Errorf("issues = %+v", u.Issues)
+	}
+	if want := []UnitSession{{ID: "s1", Agent: "claude-code", Title: "Reuse", Why: Why{"root_session", 1, "The root session."}}}; !reflect.DeepEqual(u.Sessions, want) {
+		t.Errorf("sessions = %+v", u.Sessions)
+	}
+
+	if code, body := get("repository=acme/demo&pr=10"); code != http.StatusOK || body["units"] == nil || len(body["units"]) != 0 {
+		t.Errorf("units of #10: %d %+v", code, body)
+	}
+	if code, _ := get("repository=acme/demo"); code != http.StatusBadRequest {
+		t.Errorf("no pr: %d", code)
+	}
+
+	// The page reads the pending issues from Linear when the unit is opened.
+	rec := httptest.NewRecorder()
+	api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/units/issues", strings.NewReader(`{"keys":["DEMO-99","DEMO-41"]}`)))
+	var read map[string]map[string]integrations.Issue
+	if err := json.Unmarshal(rec.Body.Bytes(), &read); err != nil || rec.Code != http.StatusOK || len(read["issues"]) != 1 || read["issues"]["DEMO-41"].Title != "Header" {
+		t.Errorf("issues read: %d %s", rec.Code, rec.Body)
+	}
+}

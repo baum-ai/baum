@@ -271,3 +271,21 @@ func TestSessionScoperKeepsIDsThroughAFailedCall(t *testing.T) {
 		t.Fatalf("%v, want %v", got, split)
 	}
 }
+
+// Saving units tells the app, so an open pull request page reads them again.
+func TestSessionScoperReportsSavedUnits(t *testing.T) {
+	f, scoper := newScoperFixture(t)
+	scoped(t, f, "a", []int{10})
+	changed := 0
+	f.store.Changed = func() { changed++ }
+	if err := scoper.Run(context.Background(), "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if changed != 1 || f.backend.calls != 0 {
+		t.Errorf("changed %d times with %d calls, want once without a call", changed, f.backend.calls)
+	}
+	// The same units again change nothing.
+	if err := scoper.Run(context.Background(), "o/r"); err != nil || changed != 1 {
+		t.Errorf("an unchanged run sent a change (%d), err %v", changed, err)
+	}
+}

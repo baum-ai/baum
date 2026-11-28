@@ -146,3 +146,22 @@ func TestSourceCountsNamedKeysOnce(t *testing.T) {
 		t.Fatal(err, *asked)
 	}
 }
+
+func TestCachedIssuesNeverAsksLinear(t *testing.T) {
+	p := connected(t)
+	asked := fakeLinear(t, p, 0, map[string]string{
+		"WID-1": `{"data":{"issue":{"identifier":"WID-1","title":"Add units","description":"","url":"https://linear.app/acme/issue/WID-1","state":{"name":"Todo"},"project":null}}}`,
+	})
+	p.ReadIssues(t.Context(), []string{"WID-1", "UTF-8"})
+	found, unread := p.CachedIssues([]string{"wid-1", "UTF-8", "WID-2"})
+	if len(found) != 1 || found["WID-1"].Title != "Add units" || !reflect.DeepEqual(unread, []string{"WID-2"}) || len(*asked) != 2 {
+		t.Fatalf("found %v, unread %v, asked %v", found, unread, *asked)
+	}
+	// While a read holds the provider, nothing waits: every key is unread.
+	p.mu.Lock()
+	found, unread = p.CachedIssues([]string{"WID-1"})
+	p.mu.Unlock()
+	if len(found) != 0 || !reflect.DeepEqual(unread, []string{"WID-1"}) {
+		t.Fatalf("while held: found %v, unread %v", found, unread)
+	}
+}

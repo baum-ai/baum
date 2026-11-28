@@ -763,7 +763,24 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		sessionIndex := &analytics.Index{Path: database, Clones: registry, Log: log}
 		insights := &analytics.Service{Registry: registry, Index: sessionIndex, Jobs: queue.List, Actions: actions, Plans: planHistory, Delivery: delivery}
 		var decisionsAPI func(uiserver.LinkedSessions) http.Handler
+		linearProvider := linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
+		plainIssues := func(read map[string]linear.Issue) map[string]integrations.Issue {
+			out := map[string]integrations.Issue{}
+			for key, issue := range read {
+				out[key] = issue.Issue
+			}
+			return out
+		}
+		unitsAPI := &reviewgroups.UnitsAPI{Store: groups, Index: index.Snapshot,
+			Cached: func(keys []string) (map[string]integrations.Issue, []string) {
+				found, unread := linearProvider.CachedIssues(keys)
+				return plainIssues(found), unread
+			},
+			Issues: func(ctx context.Context, keys []string) map[string]integrations.Issue {
+				return plainIssues(linearProvider.ReadIssues(ctx, keys))
+			}}
 		if decisionStore != nil {
+			unitsAPI.Facts = decisionStore.UnitFacts
 			insights.Captures = decisionStore.Ledger
 			insights.Pulls = decisionStore.PullFlow
 			insights.Login = func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }
@@ -857,6 +874,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			UIState:   uiState.Handler(),
 			Inboxes:   inboxesAPI.Handler(),
 			Groups:    groupsAPI.Handler(),
+			Units:     unitsAPI.Handler(),
 			Decisions: decisionsAPI, Facts: pageFacts, Log: log,
 			DecisionsChanged:   func() { _ = server.Publish("decisions", struct{}{}) },
 			ConcurrencyChanged: func(n int) { _ = queue.SetConcurrency(n) },

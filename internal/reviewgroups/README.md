@@ -241,7 +241,8 @@ The first scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper").
 `baum internal units <owner/name>` prints a repository's units as JSON.
-Units have no routes of their own yet; their reviews are read through the
+A pull request's page shows the units it is in
+(`UnitsAPI`, below). Unit reviews are read through the
 group routes by the unit's ID (`GET /api/groups/{id}`, its `versions`,
 `document`, `patch` and `file`), with `outdated` as `UnitOutdated` has it.
 
@@ -420,6 +421,31 @@ when no review has a score), how many open members have a saved review, the
 stack summary (or null) and whether that summary read every open member's
 latest saved review. Its `versions` route answers `[]` and its `document`,
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
+
+`GET /api/units?repository=&pr=` (`UnitsAPI`) answers `{"units":[UnitView]}`,
+the units the pull request is in, oldest first (none is `[]`): each unit's
+`id`, `scoper`, `kind`, `title`, `intent` and `reasons`, then its members,
+each with why it is in the unit (`method`, `confidence`, `reason`):
+
+- `pull_requests`, by number: `title`, `state` (`open`, `closed`, `merged`
+  or empty when unknown), `url` and `review_page`, whether the review index
+  lists it, so the app has a page for it. The index's title and state come
+  first; the decision log's pull requests (`decisionlog.Store.UnitFacts`)
+  fill in one the index does not list, such as a merged one.
+- `issues`: the unit's Linear issue members, completed from what Linear
+  answered in the last five minutes (`key`, `title`, `state`, `url`), never
+  asking Linear, so the units never wait on it. A member Linear did not find
+  keeps its key with the rest empty. An issue key a member pull request's
+  branch or title names is added when Linear found it, with method
+  `named_by` and a reason naming the pull requests, so text like `UTF-8`
+  adds nothing. A key not read lately is `pending`, with its key only.
+- `sessions`, by root session ID, with the `agent` and scope `title` the
+  decision log holds, empty when it holds none.
+
+A missing or invalid `repository` or `pr` is `invalid_request` (400).
+`POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
+answers `{"issues":{KEY: {key, title, state, url}}}` with those it read. The
+daemon mounts both beside `/api/groups`.
 
 `PATCH` goes through `API.Update`, which a chat's proposal to rename a group
 or add and remove its pull requests also saves with (see "MCP server for

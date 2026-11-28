@@ -74,6 +74,9 @@ type LocalAPI struct {
 	// Groups serves /api/groups: review groups and their combined reviews
 	// (internal/reviewgroups).
 	Groups http.Handler
+	// Units serves /api/units: the review units a pull request is in, and
+	// their Linear issues read on request (reviewgroups.UnitsAPI).
+	Units http.Handler
 	// Inboxes serves /api/inboxes: the saved filters listed under Inbox in
 	// the app. Without it the route reports the capability unavailable.
 	Inboxes http.Handler
@@ -278,6 +281,8 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.Handle("/api/agent-messages/", agentRequests)
 	mux.Handle("/api/groups", provider(a.Groups, "groups_unavailable"))
 	mux.Handle("/api/groups/", provider(a.Groups, "groups_unavailable"))
+	mux.Handle("/api/units", provider(a.Units, "units_unavailable"))
+	mux.Handle("/api/units/", provider(a.Units, "units_unavailable"))
 	mux.Handle("/api/inboxes", provider(a.Inboxes, "inboxes_unavailable"))
 	mux.Handle("/api/console/", provider(a.Console, "console_unavailable"))
 	mux.Handle("/api/inbox", provider(a.Inbox, "inbox_unavailable"))
