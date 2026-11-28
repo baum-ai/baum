@@ -2620,8 +2620,13 @@ changes for the reader, and use nothing the units do not say. A library tile's f
 A staged review takes its instructions through `StagedPrompts`, whose
 `StagedInstructions(ctx, backend)` returns a `StagedPrompt`: `Shared` and
 one text per stage (`Outline`, `Details`, `Context`), with a `Version` and a
-`Digest` covering all four. The module's `prompt.StagedPrompts`
-(`review-staged-public-v6`) embeds `review-shared-public-v1.md` (the stages
+`Digest` covering them all. `OutlineUnits` is the outline with
+`review-outline-units-public-v1.md` before its "Submitting" heading, which
+says how to use the review units the pull request is in, as the tile
+overview does; the outline is sent it, after the source excerpts and the unit
+context (`agent.StagedRun.UnitContext`), only when the pull request is in a
+unit. The module's `prompt.StagedPrompts`
+(`review-staged-public-v7`) embeds `review-shared-public-v1.md` (the stages
 and what each writes, so none repeats another, plus the ground rules,
 inputs, checks, anchors, writing and calibration of `review-public-v6.md`)
 and `review-outline-public-v1.md`, `review-details-public-v1.md` and

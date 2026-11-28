@@ -211,19 +211,22 @@ in form a unit (see `internal/decisionlog`, "Session scoper").
 Units have no routes of their own yet; their reviews are read with the group
 routes' store.
 
-A tile review of a pull request reads the units it is in
+A new review of a pull request, tile or staged, reads the units it is in
 (`assemble.UnitContext`), so its overview can say how the pull request fits
-the larger work:
+the larger work. A pull request in no unit gets the same prompt as without
+units, and only the lookup of its units:
 
-- **When.** The context is read from the start of the run, beside the map
-  and the sections, and only the overview reads it; the overview waits at
-  most 30 seconds more for it, and never more than a quarter of its own
-  time, then goes on without it. With decision capture
+- **When.** A tile review reads the context from the start of the run,
+  beside the map and the sections, and only the overview reads it; the
+  overview waits at most 30 seconds more for it, and never more than a
+  quarter of its own time, then goes on without it. With decision capture
   on, the pull request's linked root sessions whose scope was never
   extracted are scoped first (`decisionlog.SessionScoper.EnsureUnits`), so a
   new session's pull request is in its unit; a session with a stored scope
-  costs nothing. A part that cannot be read is left out or marked as not
-  read, and nothing fails the review.
+  costs nothing. A staged review reads it before its outline, its first
+  stage, for at most 10 seconds (`generate.StagedUnitWait`), and scopes no
+  session first; only the outline reads it. A part that cannot be read is
+  left out or marked as not read, and nothing fails the review.
 - **What.** For each unit (the three newest when there are more): its
   kind, title and intent; its Linear issues through the Linear source,
   looking up besides the unit's own the keys the unit's pull requests'

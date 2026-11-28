@@ -74,8 +74,8 @@ type Local struct {
 	// token once the run ends. A nil server, or a nil ReviewMCP, runs the
 	// review without one.
 	ReviewMCP func(repository string, number int) (*agent.MCPServer, func(), error)
-	// UnitContext gives a tile review of a pull request in a review unit
-	// the unit's intent, Linear issues and sibling pull requests; nil gives
+	// UnitContext gives a review of a pull request in a review unit the
+	// unit's intent, Linear issues and sibling pull requests; nil gives
 	// none.
 	UnitContext *assemble.UnitContext
 }
@@ -493,9 +493,18 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		// It is written as a baum.review/2 document, in levels, in a git
 		// worktree of the clone at the head.
 		options.V2 = &generate.V2{Clone: c.Path, MCP: l.ReviewMCP, Step: backend.step}
-		if l.UnitContext != nil {
-			options.V2.Unit = func(ctx context.Context, b *bundle.Bundle) string { return l.UnitContext.Text(ctx, p.Repository, b) }
+	}
+	// A new review of one pull request reads the review units it is in. A
+	// staged review reads them before its first stage, so it scopes no
+	// session first, which could hold it up for minutes.
+	if group == nil && p.Kind != KindDetails && l.UnitContext != nil {
+		unit := l.UnitContext
+		if options.V2 == nil {
+			staged := *unit
+			staged.Ensure = nil
+			unit = &staged
 		}
+		options.Unit = func(ctx context.Context, b *bundle.Bundle) string { return unit.Text(ctx, p.Repository, b) }
 	}
 	// A details retry of a baum.review/2 version writes its failed
 	// sections again in levels (completeV2Details), whatever the setting is

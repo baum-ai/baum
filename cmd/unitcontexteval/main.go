@@ -44,7 +44,7 @@ type settings struct {
 	cases, clone, db, out, linear, model string
 	numbers                              []int
 	maxCost                              float64
-	withOnly                             bool
+	withOnly, staged                     bool
 }
 
 func main() {
@@ -67,6 +67,7 @@ func run(ctx context.Context, args []string) error {
 	fs.StringVar(&s.model, "model", "", "the Claude Code model; empty is its own")
 	fs.Float64Var(&s.maxCost, "max-cost-usd", 10, "stop starting reviews once the priced cost reaches this")
 	fs.BoolVar(&s.withOnly, "with-only", false, "write only the review with the unit context, as version 1 (to try a prompt change that only that review reads)")
+	fs.BoolVar(&s.staged, "staged", false, "write staged reviews (baum.review/1, the default with tile reviews off) instead of tile reviews")
 	numbers := fs.String("prs", "", "pull request numbers, comma-separated")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -204,15 +205,26 @@ func evaluate(ctx context.Context, s settings) error {
 			}
 			label := "without"
 			var overviewInput string
-			o.V2 = &generate.V2{Clone: s.clone, PreviousVersion: i, Record: func(c orchestrate.Call) {
-				if c.Level == orchestrate.LevelOverview {
-					overviewInput = c.Input
-				}
-			}}
+			if s.staged {
+				o.Staged = true
+			} else {
+				o.V2 = &generate.V2{Clone: s.clone, PreviousVersion: i, Record: func(c orchestrate.Call) {
+					if c.Level == orchestrate.LevelOverview {
+						overviewInput = c.Input
+					}
+				}}
+			}
 			if withUnit {
 				label = "with"
 				unitContext := &assemble.UnitContext{Units: unitsOf{number: unit}, Index: pulls.index, Read: pulls.read, Linear: linear.NewSource(issues), Warn: os.Stderr}
-				o.V2.Unit = func(ctx context.Context, b *bundle.Bundle) string { return unitContext.Text(ctx, set.Repository, b) }
+				o.Unit = func(ctx context.Context, b *bundle.Bundle) string {
+					text := unitContext.Text(ctx, set.Repository, b)
+					if s.staged {
+						// A staged review's outline reads the context as it is.
+						overviewInput = text
+					}
+					return text
+				}
 			}
 			result, err := generate.Run(ctx, o)
 			cost := prices.BackendOutcomeCost(selected.Backend.Name(), result.Outcome.Model, result.Outcome)

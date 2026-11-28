@@ -46,13 +46,17 @@ type StagedPrompts interface {
 // prefix. Across stages a provider probably caches nothing, since each
 // stage's schema (a StructuredOutput tool or --json-schema) comes before the
 // prompt in what it caches; the evaluation measures it. Digest identifies
-// all four texts together.
+// all the texts together.
 type StagedPrompt struct {
 	Version, Digest string
 	Shared          string
 	Outline         string
-	Details         string
-	Context         string
+	// OutlineUnits is Outline with how to use the review units the pull
+	// request is in (StagedRun.UnitContext), sent in place of Outline only
+	// when there are any; empty sends Outline.
+	OutlineUnits string
+	Details      string
+	Context      string
 }
 
 // ReviewV2Prompts supplies the instructions of a baum.review/2 generation

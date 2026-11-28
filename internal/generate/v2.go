@@ -56,11 +56,6 @@ type V2 struct {
 	Step func(string)
 	// Record receives every call's prompt, input and reply (replay).
 	Record func(orchestrate.Call)
-	// Unit, when set, reads the review unit context of the assembled pull
-	// request (assemble.UnitContext.Text). It starts with the run, beside
-	// the map and the sections, and its text is masked before the overview
-	// reads it (orchestrate.Run.Unit).
-	Unit func(ctx context.Context, b *bundle.Bundle) string
 	// Complete replaces reviewv2.Complete, for tests.
 	Complete orchestrate.CompleteFunc
 	// PreviousVersion is Previous's version number; Publish sets it.
@@ -133,8 +128,8 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 			}
 		},
 	}
-	if v.Unit != nil {
-		run.Unit = unitContext(runCtx, v.Unit, &b, redactor)
+	if o.Unit != nil {
+		run.Unit = unitContext(runCtx, o.Unit, &b, redactor)
 	}
 	// A shell that reads, where the backend can sandbox it.
 	shellOff := ""

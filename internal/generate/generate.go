@@ -180,7 +180,20 @@ type Options struct {
 	// types) and their fill texts. Groups, stacks and continued versions
 	// keep baum.review/1.
 	V2 *V2
+	// Unit, when set, reads the review unit context of the assembled pull
+	// request (assemble.UnitContext.Text), masked before a model reads it.
+	// A V2 run reads it beside the map and the sections, for the overview
+	// (V2's orchestrate.Run.Unit); a new staged review of one pull request
+	// reads it before its outline, at most for StagedUnitWait
+	// (agent.StagedRun.UnitContext). Groups and continued versions read
+	// none.
+	Unit func(ctx context.Context, b *bundle.Bundle) string
 }
+
+// StagedUnitWait bounds how long a staged review reads its unit context
+// before the outline, the review's first stage; a context not read by then
+// is left out.
+const StagedUnitWait = 10 * time.Second
 
 // Result is a finished run.
 type Result struct {
@@ -401,6 +414,11 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	closed := 0
 	if staged {
 		continued.Run, continued.Prompts, continued.NoReuse, continued.Unit = run, stagedPrompts, o.NoReuse, o.Group != nil
+		if o.Unit != nil && o.Group == nil && o.Continue == nil {
+			wait, stop := context.WithTimeout(runCtx, StagedUnitWait)
+			continued.UnitContext = unitContext(wait, o.Unit, &b, redactor)(wait)
+			stop()
+		}
 		if o.Group != nil && len(o.Group.MemberSections) > 0 {
 			if continued.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff); err != nil {
 				return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))

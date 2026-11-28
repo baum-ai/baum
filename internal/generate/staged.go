@@ -131,10 +131,10 @@ func (p markedStagedPrompts) StagedInstructions(ctx context.Context, backend str
 		return staged, err
 	}
 	staged.Shared = sessions.GenerationRunMarker + "\n" + staged.Shared
-	// Digest stays that of the four texts sent, as prompt.StagedPrompts
-	// computes it: each followed by a NUL byte.
+	// Digest stays that of the texts sent, as prompt.StagedPrompts computes
+	// it: each followed by a NUL byte.
 	digest := sha256.New()
-	for _, text := range []string{staged.Shared, staged.Outline, staged.Details, staged.Context} {
+	for _, text := range []string{staged.Shared, staged.Outline, staged.OutlineUnits, staged.Details, staged.Context} {
 		digest.Write([]byte(text))
 		digest.Write([]byte{0})
 	}
