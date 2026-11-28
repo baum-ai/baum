@@ -480,3 +480,16 @@ func TestMemberSectionsByReference(t *testing.T) {
 		t.Fatalf("section %+v", section)
 	}
 }
+
+// A reused section whose attention pointed only at what stays in the
+// member's review has no attention.
+func TestMemberSectionByReferenceWithDecisionOnlyAttention(t *testing.T) {
+	content := json.RawMessage(`{"summary":{"text":"Adds notes."},"attention":{"refs":["dec_a"],"text":"Look."},"risks":[],"evidence":[],"blocks":[{"kind":"decisions","items":[{"id":"dec_a"}]}]}`)
+	var section map[string]any
+	if err := json.Unmarshal(byReference(content, 7), &section); err != nil {
+		t.Fatal(err)
+	}
+	if section["attention"] != nil {
+		t.Fatalf("attention %v", section["attention"])
+	}
+}

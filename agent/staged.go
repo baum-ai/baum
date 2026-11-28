@@ -509,12 +509,15 @@ func (s *stagedReview) reuse() []string {
 			merged, findings := s.g.Validator.PrepareReusedSectionDetails(s.parts.Outline, details, s.run.Bundle, s.run.Directory)
 			// Details that break only a wording rule written since keep the
 			// rest, without the items the findings name.
+			// A rule reports only its first match in a field, so a few rounds.
 			pruned := false
-			if findings != "" {
-				if trimmed, ok := review.PruneReusedSectionDetails(details, findings); ok {
-					merged, findings = s.g.Validator.PrepareReusedSectionDetails(s.parts.Outline, trimmed, s.run.Bundle, s.run.Directory)
-					pruned = true
+			for round := 0; findings != "" && round < 3; round++ {
+				trimmed, ok := review.PruneReusedSectionDetails(details, findings)
+				if !ok {
+					break
 				}
+				details, pruned = trimmed, true
+				merged, findings = s.g.Validator.PrepareReusedSectionDetails(s.parts.Outline, details, s.run.Bundle, s.run.Directory)
 			}
 			if findings == "" {
 				if pruned {

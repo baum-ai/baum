@@ -776,6 +776,9 @@ func PruneReusedSectionDetails(details []byte, findings string) ([]byte, bool) {
 		block["steps"] = steps
 	}
 	changed := len(dropped) > 0
+	if part["attention"] != nil && attentionOther.MatchString(findings) {
+		part["attention"], changed = nil, true
+	}
 	if attention, ok := part["attention"].(map[string]any); ok {
 		if text, _ := attention["text"].(string); text != "" {
 			if kept, cut := withoutPhrases(text, attentionPhrases(findings)); cut {
@@ -830,7 +833,9 @@ func identifierByte(c byte) bool {
 
 var (
 	attentionFinding = regexp.MustCompile(`^section \d+ \([^)]*\) attention text: ("(?:[^"\\]|\\.)*")`)
-	clause           = regexp.MustCompile(`[^.!?;]+[.!?;]*\s*`)
+	// attentionOther is any other finding about a section's attention, such
+	// as a ref that no longer resolves.
+	attentionOther = regexp.MustCompile(`(?m)\) attention(?: ref\b|:|\b[^\n]*\brefs\b)`)
 )
 
 // attentionPhrases are the phrases the findings quote from a section's
@@ -855,7 +860,15 @@ func withoutPhrases(text string, phrases []string) (string, bool) {
 	}
 	var kept strings.Builder
 	cut := false
-	for _, part := range clause.FindAllString(text, -1) {
+	// Clauses end at a sentence end followed by a space (sentenceEnd), so a
+	// file name, a version or "e.g." stays whole.
+	start := 0
+	for _, end := range append(sentenceEnd.FindAllStringIndex(text, -1), []int{len(text), len(text)}) {
+		part := text[start:end[1]]
+		start = end[1]
+		if part == "" {
+			continue
+		}
 		if slices.ContainsFunc(phrases, func(phrase string) bool { return strings.Contains(part, phrase) }) {
 			cut = true
 			continue
@@ -870,10 +883,20 @@ func withoutPhrases(text string, phrases []string) (string, bool) {
 }
 
 // dropReferences removes the given IDs from every list of strings under
-// node, such as an attention's refs or a behaviour step's evidence.
+// node, such as an attention's refs or a behaviour step's evidence. A
+// section's attention left with no refs cannot stand, and is dropped.
 func dropReferences(node any, ids []string) {
 	if len(ids) == 0 {
 		return
+	}
+	if section, ok := node.(map[string]any); ok {
+		defer func() {
+			if attention, ok := section["attention"].(map[string]any); ok {
+				if refs, _ := attention["refs"].([]any); len(refs) == 0 {
+					section["attention"] = nil
+				}
+			}
+		}()
 	}
 	switch node := node.(type) {
 	case map[string]any:

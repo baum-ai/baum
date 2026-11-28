@@ -231,6 +231,10 @@ func byReference(content json.RawMessage, number int) json.RawMessage {
 				}
 			}
 			attention["refs"] = kept
+			// An attention with nothing to point at cannot stand.
+			if len(kept) == 0 {
+				section["attention"] = nil
+			}
 		}
 	}
 	if summary, ok := section["summary"].(map[string]any); ok {
