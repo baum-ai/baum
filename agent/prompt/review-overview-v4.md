@@ -88,10 +88,11 @@ units, the reader should come away knowing how this pull request fits that
 work.
 
 - In the summary, say in a few words what larger work this pull request is
-  part of and which part of it this is, when that helps the reader: "Part
-  of adding video to reviews: this one plays the clips the capture pull
-  request stores." The summary's limits stay the same, so say less of
-  something else rather than more.
+  part of and which part of it this is, when that helps the reader, in a
+  plain sentence without a colon: "It is the part of adding video to
+  reviews that plays the clips the capture pull request stores." The
+  summary's limits stay the same, so say less of something else rather
+  than more.
 - When another pull request of the unit changes what the reader should do
   (one must merge first, or this one leaves a part to another), say so in
   the verdict or the summary, naming the other pull request by what it
