@@ -166,6 +166,11 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 // view answers one group. A stack group's combined review versions, which
 // releases before stack overviews wrote, stay stored but are not reported.
 func (h *API) view(ctx context.Context, g Group, snapshot reviewindex.Snapshot) (View, error) {
+	return h.reviewableView(ctx, g, false, snapshot)
+}
+
+// reviewableView answers a group, or a review unit as Reviewable reads it.
+func (h *API) reviewableView(ctx context.Context, g Group, unit bool, snapshot reviewindex.Snapshot) (View, error) {
 	if g.Stack {
 		summary, err := h.Store.StackSummary(ctx, g.ID)
 		if err != nil {
@@ -177,7 +182,11 @@ func (h *API) view(ctx context.Context, g Group, snapshot reviewindex.Snapshot) 
 	if err != nil {
 		return View{}, err
 	}
-	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, heads(snapshot)[g.Repository])}, nil
+	outdated := Outdated
+	if unit {
+		outdated = UnitOutdated
+	}
+	return View{Group: g, Summary: summary, Outdated: outdated(g.Members, summary.Reviewed, heads(snapshot)[g.Repository])}, nil
 }
 
 // stackView is a stack group's view: its overview from the members' saved
@@ -225,12 +234,12 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *API) get(w http.ResponseWriter, r *http.Request) {
-	g, err := h.Store.Get(r.Context(), r.PathValue("id"))
+	g, unit, err := h.Store.Reviewable(r.Context(), r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	v, err := h.view(r.Context(), g, h.snapshot(r.Context()))
+	v, err := h.reviewableView(r.Context(), g, unit != nil, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
@@ -338,7 +347,7 @@ func (h *API) remove(w http.ResponseWriter, r *http.Request) {
 
 func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	g, err := h.Store.Get(r.Context(), id)
+	g, _, err := h.Store.Reviewable(r.Context(), id)
 	if err != nil {
 		fail(w, err)
 		return
@@ -346,7 +355,7 @@ func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 	if g.Stack {
 		// A stack has no combined review; one an earlier release wrote
 		// stays stored, unlisted.
-		respond(w, http.StatusOK, []store.Metadata{})
+		respond(w, http.StatusOK, []VersionInfo{})
 		return
 	}
 	versions, err := h.Store.Versions(r.Context(), id)
@@ -358,10 +367,11 @@ func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 }
 
 // version loads the version the request names (?version=, the latest when
-// absent) of a group that exists. A stack group has none to read.
+// absent) of a group, or a review unit, that exists. A stack group has none
+// to read.
 func (h *API) version(w http.ResponseWriter, r *http.Request) (Group, store.Version, bool) {
 	id := r.PathValue("id")
-	g, err := h.Store.Get(r.Context(), id)
+	g, _, err := h.Store.Reviewable(r.Context(), id)
 	if err == nil && g.Stack {
 		err = ErrStackOverview
 	}

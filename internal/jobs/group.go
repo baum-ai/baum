@@ -59,8 +59,9 @@ type groupInputs struct {
 // review in the clone's store, unless await accepts members without one.
 //
 // id may name a review unit instead (reviewgroups.Store.Reviewable): its
-// open pull requests are its members, and one with fewer than two has no
-// review of its own (reviewgroups.ErrOnePullRequest).
+// open pull requests, and its merged ones with a saved review, are its
+// members, and one with fewer than two has no review of its own
+// (reviewgroups.ErrOnePullRequest).
 func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.RESTReader, repository github.Repository, id string, await bool) (groupInputs, error) {
 	if l.Groups == nil {
 		return groupInputs{}, ErrGroupsUnavailable
@@ -87,13 +88,34 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 		if err != nil {
 			return groupInputs{}, fmt.Errorf("pull request #%d: %w", number, err)
 		}
-		// A group's combined review is of open pull requests only; a unit's
-		// leaves out those that closed or merged.
-		if pr.Closed && unit != nil {
+		// A group's combined review is of open pull requests only. A unit's
+		// keeps those that merged, with their latest saved review, and
+		// leaves out those that closed unmerged.
+		merged := pr.Closed && pr.Merged && unit != nil
+		if pr.Closed && !merged && unit != nil {
 			continue
 		}
-		if pr.Closed {
+		if pr.Closed && !merged {
 			return groupInputs{}, fmt.Errorf("pull request #%d: open pull request evidence required", number)
+		}
+		latest, err := versions.Latest(ctx, store.Key{Repository: c.Repository, Number: number})
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return groupInputs{}, err
+		}
+		if merged {
+			// Nothing reviews it any more: without a saved review it has
+			// nothing to add, and with one it is never waited for.
+			if err != nil {
+				continue
+			}
+		} else {
+			switch {
+			case err != nil:
+				missing = append(missing, number)
+				out.awaiting = append(out.awaiting, number)
+			case latest.Metadata.Head != pr.Head:
+				out.awaiting = append(out.awaiting, number)
+			}
 		}
 		if len(parts) == 0 {
 			out.Head = pr.Head
@@ -101,16 +123,6 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 		out.Untrusted = out.Untrusted || pr.Untrusted
 		out.Draft = out.Draft || pr.Draft
 		parts = append(parts, strconv.Itoa(number)+"@"+pr.Head)
-		latest, err := versions.Latest(ctx, store.Key{Repository: c.Repository, Number: number})
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			missing = append(missing, number)
-			out.awaiting = append(out.awaiting, number)
-		case err != nil:
-			return groupInputs{}, err
-		case latest.Metadata.Head != pr.Head:
-			out.awaiting = append(out.awaiting, number)
-		}
 	}
 	if unit != nil && len(parts) < reviewgroups.MinMembers {
 		return groupInputs{}, reviewgroups.ErrOnePullRequest

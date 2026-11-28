@@ -396,26 +396,33 @@ func (s *Store) load(ctx context.Context, id string, version int) (store.Version
 	return v, json.Unmarshal(metadata, &v.Metadata)
 }
 
-// Versions returns the metadata of every version, newest first.
-func (s *Store) Versions(ctx context.Context, id string) ([]store.Metadata, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT metadata FROM versions WHERE group_id=? ORDER BY version DESC`, id)
+// Versions returns every version's metadata and members, newest first.
+func (s *Store) Versions(ctx context.Context, id string) ([]VersionInfo, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT metadata, summary FROM versions WHERE group_id=? ORDER BY version DESC`, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []store.Metadata{}
+	out := []VersionInfo{}
 	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		var metadata, summary []byte
+		if err := rows.Scan(&metadata, &summary); err != nil {
 			return nil, err
 		}
-		var m store.Metadata
-		if err := json.Unmarshal(raw, &m); err != nil {
+		decoded, err := decodeSummary(0, metadata, summary)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, m)
+		out = append(out, VersionInfo{Metadata: *decoded.Latest, Members: decoded.Reviewed})
 	}
 	return out, rows.Err()
+}
+
+// VersionInfo is a version as Versions lists it: its metadata and the
+// members it covers, each at the head and with the review version it read.
+type VersionInfo struct {
+	store.Metadata
+	Members []ReviewedMember `json:"members"`
 }
 
 // Summary returns what the list shows of the group's versions.
@@ -580,6 +587,34 @@ func (Publisher) FinishRun(context.Context, int64, string) error { return nil }
 // Put implements generate.Versions.
 func (p Publisher) Put(ctx context.Context, _ store.Key, previous, next store.Version) error {
 	return p.Store.Put(ctx, p.Group, previous.Metadata.Version, next)
+}
+
+// UnitOutdated is Outdated for a review unit, whose review leaves out the
+// pull requests that closed unmerged and keeps those that merged: a member
+// left (reviewed but no longer in members), an open member joined (its
+// head known but not reviewed) or a member's current head differs from the
+// head reviewed. A member whose head is unknown (merged or closed) changes
+// nothing until the unit is reviewed again.
+func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string) bool {
+	if len(reviewed) == 0 {
+		return false
+	}
+	covered := map[int]bool{}
+	for _, member := range reviewed {
+		covered[member.Number] = true
+		if !slices.Contains(members, member.Number) {
+			return true
+		}
+		if head := heads[member.Number]; head != "" && !strings.EqualFold(head, member.HeadSHA) {
+			return true
+		}
+	}
+	for _, number := range members {
+		if heads[number] != "" && !covered[number] {
+			return true
+		}
+	}
+	return false
 }
 
 // Outdated reports whether a group review that covered reviewed no longer

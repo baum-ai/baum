@@ -251,8 +251,9 @@ type pull struct {
 	Head, Base string
 	Draft      bool
 	// Closed: GitHub reports the pull request merged or closed. A person
-	// may still have it reviewed; automatic generation never does.
-	Closed bool
+	// may still have it reviewed; automatic generation never does. Merged
+	// tells the two apart.
+	Closed, Merged bool
 	// Untrusted: the pull request comes from a fork or an author without
 	// known write access, so running an agent on it needs confirmation.
 	Untrusted bool
@@ -268,9 +269,10 @@ func readPull(ctx context.Context, reader *github.RESTReader, repository github.
 		return pull{}, errors.New("pull request evidence unavailable")
 	}
 	var pr struct {
-		State string
-		Draft bool
-		Head  struct {
+		State  string
+		Draft  bool
+		Merged bool
+		Head   struct {
 			SHA  string
 			Repo struct {
 				FullName string `json:"full_name"`
@@ -290,7 +292,7 @@ func readPull(ctx context.Context, reader *github.RESTReader, repository github.
 			trusted = permission.Permission == "write" || permission.Permission == "maintain" || permission.Permission == "admin"
 		}
 	}
-	return pull{Head: pr.Head.SHA, Base: pr.Base.SHA, Draft: pr.Draft, Closed: pr.State != "open", Untrusted: !trusted || !strings.EqualFold(pr.Head.Repo.FullName, repository.Owner+"/"+repository.Name)}, nil
+	return pull{Head: pr.Head.SHA, Base: pr.Base.SHA, Draft: pr.Draft, Closed: pr.State != "open", Merged: pr.Merged, Untrusted: !trusted || !strings.EqualFold(pr.Head.Repo.FullName, repository.Owner+"/"+repository.Name)}, nil
 }
 
 // confirmed rechecks a job's confirmed inputs. The price list is not one: a

@@ -2044,7 +2044,10 @@ automatically because new commits were pushed" (or "because your review was
 requested", "because the pull request was marked ready for review", or
 "Started automatically again" for the one retry of a run a daemon stop or
 restart interrupted); it is cancelled like any other. A stack gets no
-automatic group review: its page's summary follows its members' reviews.
+automatic group review: its page's summary follows its members' reviews. A
+review unit's review is generated automatically as its members change
+([`reviewgroups`](../internal/reviewgroups/README.md)); its job, like any
+group job's, carries no such mark.
 Drafts get no automatic
 review, but Generate works on them as usual. `automatic` SSE events (a notice,
 and every repository's status after a settings change in any window) reread

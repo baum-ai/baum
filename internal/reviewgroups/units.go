@@ -464,17 +464,24 @@ func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error)
 	if unitErr != nil {
 		return Group{}, nil, unitErr
 	}
-	g = Group{ID: u.ID, Repository: u.Repository, Name: strings.TrimSpace(u.Title), Members: []int{}, CreatedAt: u.CreatedAt, UpdatedAt: u.CreatedAt}
+	g = Group{ID: u.ID, Repository: u.Repository, Name: strings.TrimSpace(u.Title), CreatedAt: u.CreatedAt, UpdatedAt: u.CreatedAt}
 	if g.Name == "" {
 		g.Name = "Review unit"
 	}
+	g.Members = u.PullRequests()
+	return g, &u, nil
+}
+
+// PullRequests are the numbers of the unit's pull request members, in order.
+func (u Unit) PullRequests() []int {
+	out := []int{}
 	for _, m := range u.Members {
 		if n, err := strconv.Atoi(m.ID); m.Type == MemberPullRequest && err == nil {
-			g.Members = append(g.Members, n)
+			out = append(out, n)
 		}
 	}
-	slices.Sort(g.Members)
-	return g, &u, nil
+	slices.Sort(out)
+	return out
 }
 
 // MaxUnitEvidence bounds the evidence a unit's review reads from its sources

@@ -293,3 +293,77 @@ func TestDocumentIsServedWithoutStoredTiles(t *testing.T) {
 		t.Fatalf("served %s, want %s", raw, document(false))
 	}
 }
+
+// A review unit's review is read through the group routes by the unit's ID:
+// each version lists the members and heads it covers, and the unit reads
+// outdated once a member joins or leaves or an open member's head moves, not
+// when a member merges or closes.
+func TestUnitReviewOverHTTP(t *testing.T) {
+	f := newAPI(t)
+	ctx := context.Background()
+	member := func(n int) Member {
+		return Member{Ref: PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	save := func(id string, members ...int) string {
+		t.Helper()
+		u := Unit{ID: id, Title: "Ship notes"}
+		for _, n := range members {
+			u.Members = append(u.Members, member(n))
+		}
+		saved, err := f.store.ReplaceUnits(ctx, "acme/demo", "session", []Unit{u})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved[0].ID
+	}
+	id := save("", 7, 8)
+	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 2}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1}}
+	if err := f.store.Put(ctx, id, 0, groupReview(t, "acme/demo", 1, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Put(ctx, id, 1, groupReview(t, "acme/demo", 2, reviewed[:1]...)); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := f.do(t, http.MethodGet, "/api/groups/"+id+"/versions", "")
+	var versions []VersionInfo
+	if err := json.Unmarshal(raw, &versions); status != http.StatusOK || err != nil || len(versions) != 2 || versions[0].Version != 2 || !reflect.DeepEqual(versions[1].Members, reviewed) || !reflect.DeepEqual(versions[0].Members, reviewed[:1]) {
+		t.Fatalf("versions %d %s", status, raw)
+	}
+	if status, _ := f.do(t, http.MethodGet, "/api/groups/"+id+"/document?version=1", ""); status != http.StatusOK {
+		t.Fatalf("document %d", status)
+	}
+	if err := f.store.Put(ctx, id, 2, groupReview(t, "acme/demo", 3, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	outdated := func() bool {
+		t.Helper()
+		status, raw := f.do(t, http.MethodGet, "/api/groups/"+id, "")
+		var v View
+		if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.ID != id || v.VersionCount != 3 {
+			t.Fatalf("unit %d %s", status, raw)
+		}
+		return v.Outdated
+	}
+	f.heads = map[int]string{7: "aaaaaaa", 8: "bbbbbbb"}
+	if outdated() {
+		t.Fatal("a current unit reads outdated")
+	}
+	// #8 merged or closed: its head is no longer known.
+	f.heads = map[int]string{7: "aaaaaaa"}
+	if outdated() {
+		t.Fatal("a merged member made the unit outdated")
+	}
+	f.heads[7] = "ccccccc"
+	if !outdated() {
+		t.Fatal("a push left the unit current")
+	}
+	f.heads = map[int]string{7: "aaaaaaa", 9: "ddddddd"}
+	save(id, 7, 8, 9)
+	if !outdated() {
+		t.Fatal("a member joining left the unit current")
+	}
+	save(id, 7)
+	if !outdated() {
+		t.Fatal("a member leaving left the unit current")
+	}
+}

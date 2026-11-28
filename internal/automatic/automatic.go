@@ -104,8 +104,10 @@ type Scheduler struct {
 	// is in an inbox with automatic reviews on
 	// (inboxqueue.Service.AutoReview). Nil covers no pull request then.
 	InAutoReviewInbox func(context.Context) (func(discovery.PullRequest) bool, error)
-	// Groups holds the review groups, for the stacks CatchUp takes whole.
-	// Automatic generation never queues a group's combined review.
+	// Groups holds the review groups, for the stacks CatchUp takes whole,
+	// and the review units, whose reviews follow their members
+	// (reviewUnits). Automatic generation never queues the combined review
+	// of a group.
 	Groups Groups
 	// Hold reports that the daemon is stopping or waiting to restart as a
 	// newer version; nothing is submitted meanwhile, and the new daemon's
@@ -174,6 +176,7 @@ func (s *Scheduler) BeginIdentityChange() func(bool) {
 		for _, repository := range s.load().Repositories {
 			repository.Since = s.resetAt
 			repository.PRs = map[int]*prState{}
+			repository.Units = nil
 			repository.AwaitingBaseline = true
 		}
 		s.observed = map[string]time.Time{}
@@ -221,6 +224,8 @@ type repoState struct {
 	// AwaitingBaseline: enabled at Since, but no discovery snapshot fetched
 	// since then has been seen yet; older snapshots are not a baseline.
 	AwaitingBaseline bool `json:"awaiting_baseline,omitempty"`
+	// Units are the review units seen, by ID (reviewUnits).
+	Units map[string]*unitState `json:"units,omitempty"`
 }
 
 type prState struct {
@@ -863,6 +868,8 @@ func (s *Scheduler) Pass(ctx context.Context) {
 			paused[w.name] = true
 		}
 	}
+	// Units come after pull requests: their reviews read their members'.
+	s.reviewUnits(ctx, v, now, room)
 }
 
 // errReviewedOnce is submit's answer for a pull request that already has a
@@ -1056,19 +1063,28 @@ func (s *Scheduler) Gate(j jobs.Job) jobs.Admission {
 	return jobs.Admission{}
 }
 
-// SavedHead is the head of the PR's latest saved review in the clone's
-// version store, "" when there is none.
+// SavedHead is the head the PR's latest saved review in the clone's version
+// store covers: its own, or the newer head it was kept for (store.Kept). ""
+// when there is none.
 func SavedHead(ctx context.Context, clone repos.Clone, number int) (string, error) {
 	versions, err := store.Open(clone.CommonDir, "", false)
 	if err != nil {
 		return "", err
 	}
-	latest, err := versions.Latest(ctx, store.Key{Repository: clone.Repository, Number: number})
+	key := store.Key{Repository: clone.Repository, Number: number}
+	latest, err := versions.Latest(ctx, key)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
+	}
+	kept, err := versions.KeptHead(ctx, key, latest.Metadata.Version)
+	if err != nil {
+		return "", err
+	}
+	if kept != nil {
+		return kept.Head, nil
 	}
 	return latest.Metadata.Head, nil
 }

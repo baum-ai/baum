@@ -105,8 +105,11 @@ type executor struct {
 	// needsClone is a clone ID whose items Prepare refuses with ErrNeedsClone,
 	// though the registry reports the clone available.
 	needsClone string
-	// groups are the review groups a group item names.
+	// groups are the review groups, and review units, a group item names.
 	groups *reviewgroups.Store
+	// closed are pull requests closed unmerged, which a unit's review
+	// leaves out; a merged one keeps its last head and stays in.
+	closed map[int]bool
 }
 
 func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, string, error) {
@@ -125,13 +128,18 @@ func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, st
 	}
 	p := jobs.Prepared{ConfigDigest: "d", Item: item, Repository: repository, HeadSHA: e.heads[item.PR], Backend: backend, Model: "claude-sonnet-4-5"}
 	if item.Group != "" {
-		g, err := e.groups.Get(context.Background(), item.Group)
+		g, unit, err := e.groups.Reviewable(context.Background(), item.Group)
 		if err != nil {
 			return jobs.Prepared{}, "", err
 		}
 		heads := []string{}
 		for _, n := range g.Members {
-			heads = append(heads, strconv.Itoa(n)+"@"+e.heads[n])
+			if unit == nil || !e.closed[n] {
+				heads = append(heads, strconv.Itoa(n)+"@"+e.heads[n])
+			}
+		}
+		if unit != nil && len(heads) < reviewgroups.MinMembers {
+			return jobs.Prepared{}, "", reviewgroups.ErrOnePullRequest
 		}
 		p.HeadSHA, p.Members = e.heads[g.Members[0]], strings.Join(heads, ",")
 	}

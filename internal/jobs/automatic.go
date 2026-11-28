@@ -25,6 +25,10 @@ const (
 	// TriggerSetup reviews one of the pull requests open when desktop setup
 	// finished (automatic.Scheduler.CatchUp).
 	TriggerSetup = "setup"
+	// TriggerUnitChanged reviews a review unit again: a member joined or
+	// left, or a member pull request has a new head, and every open member's
+	// own review is current.
+	TriggerUnitChanged = "unit_changed"
 )
 
 // Reasons SubmitAutomatic refuses an item for good: a person has to generate
@@ -78,7 +82,8 @@ type AutomaticRequest struct {
 	Repository string
 	// Head is the head that triggered the job; a different current head is
 	// ErrHeadChanged. A group job's head is its members' heads, as
-	// Prepared.Members encodes them.
+	// Prepared.Members encodes them; a group's request may leave it empty
+	// to take the members preparation reads.
 	Head    string
 	Trigger string
 }
@@ -108,7 +113,7 @@ func (q *Queue) SubmitAutomatic(ctx context.Context, r AutomaticRequest) (Job, e
 	if err != nil {
 		return Job{}, err
 	}
-	if p.head() != r.Head {
+	if p.head() != r.Head && (r.Head != "" || r.Group == "") {
 		return Job{}, ErrHeadChanged
 	}
 	if p.Draft {

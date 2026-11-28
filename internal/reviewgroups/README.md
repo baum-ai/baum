@@ -89,8 +89,10 @@ groups in step (`Store.SyncStacks`):
   stack group or changing its members makes it the person's (`stack` false),
   so sync no longer changes or dissolves it, and it becomes a group with a
   combined review, generated on request.
-- Automatic generation never queues a combined review: a stack's members
-  get their own automatic reviews, and its summary follows them (below).
+- Automatic generation never queues a group's combined review: a stack's
+  members get their own automatic reviews, and its summary follows them
+  (below). A review unit's review is generated automatically (see Review
+  units).
 
 ## Stack overview
 
@@ -197,19 +199,38 @@ feature, a Linear issue), with pull requests as members.
   that, a unit by ID, the unit as a group named after its title (or "Review
   unit") with its pull request members. A job item's `group` may name a
   unit, and its versions are kept as a group's, keyed by the unit's ID. A
-  unit's merged or closed pull requests are left out of its review; one with
-  fewer than two open pull requests has none (`ErrOnePullRequest`, a 409
+  unit's merged pull requests stay in its review with their latest saved
+  review, at their last head, and are never waited for (one without a saved
+  review is left out); those closed unmerged are left out. One with fewer
+  than two such pull requests has none (`ErrOnePullRequest`, a 409
   `one_pull_request` from `POST /api/jobs`): its pull request's review stands
-  in for it. One with more than 8 open pull requests is refused too
+  in for it. One with more than 8 is refused too
   (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit,
   of any scoper, is reviewed the same way, with no setting to turn on.
+- A unit's review is **generated automatically** (`internal/automatic`) once
+  every open member's own review is current (of its head, or kept for it
+  with review on change), and again whenever a member joins or leaves,
+  closes, merges or gets a push and its review is current again. It is an
+  automatic group job of the unit, so it follows the automatic settings: on
+  when automatic generation is on for the repository and covers one of its
+  open members, and with reviews following the first push only, a unit that
+  has a review keeps it. Like a pull request's head, one set of members and
+  heads is reviewed once; a queued unit review waits for, and follows, its
+  members' reviews as a group's does. Units made before automatic generation
+  was enabled for the repository are not caught up until they change.
+- Each version records the members it covers, with the head and the saved
+  review version it read. `UnitOutdated` is a unit review's outdated state:
+  a member left, an open member joined, or an open member's head moved; a
+  member that merged or closed changes nothing until the unit is reviewed
+  again.
 
 The first scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper").
 `baum internal units <owner/name>` prints a repository's units as JSON.
-Units have no routes of their own yet; their reviews are read with the group
-routes' store.
+Units have no routes of their own yet; their reviews are read through the
+group routes by the unit's ID (`GET /api/groups/{id}`, its `versions`,
+`document`, `patch` and `file`), with `outdated` as `UnitOutdated` has it.
 
 ## Storage
 
@@ -371,7 +392,7 @@ Behind the daemon's authenticated host. JSON is decoded strictly; errors are
 | `GET /api/groups/{id}` | one group (404 when missing or deleted) |
 | `PATCH /api/groups/{id}` `{"name"?,"members"?:[number]}` | rename or set members |
 | `DELETE /api/groups/{id}` | delete (204) |
-| `GET /api/groups/{id}/versions` | `store.Metadata` newest first |
+| `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape), newest first |
 | `GET /api/groups/{id}/document?version=` | the latest or the named version |
 | `GET /api/groups/{id}/patch?version=&path=&hunk=` | `{"patch": string or null}` |
 

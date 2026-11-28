@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/generate"
+	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/store"
 )
@@ -457,5 +460,67 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	}
 	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[1].ID}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {
 		t.Fatalf("a unit of one pull request: %v", err)
+	}
+}
+
+// A unit's review keeps its merged pull requests, with their latest saved
+// review and never waiting for another, and leaves out those that closed
+// unmerged and merged ones without a saved review.
+func TestUnitReviewKeepsMergedAndLeavesOutClosedPullRequests(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	var members []reviewgroups.Member
+	for n := 1; n <= 5; n++ {
+		members = append(members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"})
+	}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{{Title: "Ship notes", Members: members}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// #3 merged at a head after its saved review; #4 closed unmerged; #5
+	// merged without a saved review.
+	state := map[string]string{"3": `"state":"closed","merged":true,"head":{"sha":"second"`, "4": `"state":"closed","merged":false,"head":{"sha":"first"`, "5": `"state":"closed","merged":true,"head":{"sha":"first"`}
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Client = github.New(func(context.Context, string) (string, error) { return "fixture-token", nil }, github.Options{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		pr := `"state":"open","head":{"sha":"first"`
+		if s, ok := state[path.Base(r.URL.Path)]; ok {
+			pr = s
+		}
+		body := `{` + pr + `,"repo":{"full_name":"owner/repo"}},"base":{"sha":"base"},"user":{"login":"author"}}`
+		if strings.HasSuffix(r.URL.Path, "/permission") {
+			body = `{"permission":"write"}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})})
+	local.Groups = groups
+	for _, n := range []int{1, 2, 3, 4} {
+		saveReview(t, clone.CommonDir, n)
+	}
+	p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[0].ID, AwaitMembers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Members != "1@first,2@first,3@second" || len(p.Awaiting) != 0 || p.Closed {
+		t.Fatalf("prepared members %q awaiting %v closed %v", p.Members, p.Awaiting, p.Closed)
+	}
+	// A unit of one open and one merged pull request is reviewed; one whose
+	// only other member closed unmerged is not.
+	pair := func(other int) string {
+		saved, err := groups.ReplaceUnits(ctx, "owner/repo", "pair", []reviewgroups.Unit{{Members: []reviewgroups.Member{members[0], members[other-1]}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved[0].ID
+	}
+	if p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: pair(3)}); err != nil || p.Members != "1@first,3@second" {
+		t.Fatalf("open and merged: %+v %v", p.Members, err)
+	}
+	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: pair(4)}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {
+		t.Fatalf("open and closed: %v", err)
 	}
 }
