@@ -191,9 +191,13 @@ type Options struct {
 }
 
 // StagedUnitWait bounds how long a staged review waits for its unit context
-// before the outline, the review's first stage. The read itself ends two
-// seconds sooner with what it has; a context still not read is left out.
-const StagedUnitWait = 10 * time.Second
+// before the outline, the review's first stage. The read itself ends at
+// StagedUnitRead with what it has, leaving time to mask it; a context still
+// not read is left out.
+const (
+	StagedUnitWait = 10 * time.Second
+	StagedUnitRead = StagedUnitWait - 2*time.Second
+)
 
 // Result is a finished run.
 type Result struct {
@@ -418,7 +422,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 			// The read ends before the wait does, so what it has read by
 			// then is still masked and given.
 			read := func(ctx context.Context, b *bundle.Bundle) string {
-				ctx, stop := context.WithTimeout(ctx, StagedUnitWait-2*time.Second)
+				ctx, stop := context.WithTimeout(ctx, StagedUnitRead)
 				defer stop()
 				return o.Unit(ctx, b)
 			}

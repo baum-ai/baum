@@ -542,7 +542,8 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 // generate.StagedUnitWait: scoping its pull request's sessions is waited for
 // so long and goes on in the background, and each unit's Linear issues are
 // read for so long, so the intent and the siblings still come.
-const (
+// Variables so tests can shorten them.
+var (
 	stagedEnsureWait = 3 * time.Second
 	stagedLinearWait = 2 * time.Second
 )
