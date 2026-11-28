@@ -216,8 +216,10 @@ feature, a Linear issue), with pull requests as members.
   open members, and with reviews following the first push only, a unit that
   has a review keeps it. Like a pull request's head, one set of members and
   heads is reviewed once; a queued unit review waits for, and follows, its
-  members' reviews as a group's does. Units made before automatic generation
-  was enabled for the repository are not caught up until they change.
+  members' reviews as a group's does; a draft member holds it until it is
+  ready, and a run a daemon stop or restart interrupted is retried once.
+  Units made before automatic generation was enabled for the repository are
+  not caught up until they change.
 - Each version records the members it covers, with the head and the saved
   review version it read. `UnitOutdated` is a unit review's outdated state:
   a member left, an open member joined, or an open member's head moved; a

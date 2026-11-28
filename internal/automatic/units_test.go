@@ -190,3 +190,50 @@ func TestSavedHeadCountsAKeptHead(t *testing.T) {
 		t.Fatalf("kept: %q %v", head, err)
 	}
 }
+
+// A unit waits for a draft member to be marked ready, though its key does
+// not change then.
+func TestUnitReviewWaitsForADraftMember(t *testing.T) {
+	h := newHarness(t)
+	unit, _ := withUnits(t, h)
+	open := []pr{{number: 1, head: "a1", authored: true}, {number: 2, head: "b1", authored: true, draft: true}}
+	h.observe(open...)
+	unit([]int{1, 2})
+	h.reviewed[1], h.reviewed[2] = "a1", "b1"
+	h.pass()
+	h.want()
+	open[1].draft = false
+	h.observe(open...)
+	h.pass()
+	h.want("org/repo#group@1@a1,2@b1:unit_changed")
+}
+
+// A unit review a daemon stop or restart interrupted is submitted again,
+// once.
+func TestInterruptedUnitReviewIsRetriedOnce(t *testing.T) {
+	h := newHarness(t)
+	unit, _ := withUnits(t, h)
+	h.exec.block = make(chan struct{})
+	h.exec.started = make(chan struct{}, 10)
+	open := []pr{{number: 1, head: "a1", authored: true}, {number: 2, head: "b1", authored: true}}
+	h.observe(open...)
+	unit([]int{1, 2})
+	h.reviewed[1], h.reviewed[2] = "a1", "b1"
+	h.pass()
+	<-h.exec.started
+	restart := func() {
+		groups := h.scheduler.Groups
+		h.stop()
+		h.scheduler.Groups = groups
+		h.observe(open...)
+		h.pass()
+		h.pass()
+	}
+	restart()
+	unitJob := "org/repo#group@1@a1,2@b1:unit_changed"
+	h.want(unitJob, unitJob)
+	<-h.exec.started
+	restart()
+	h.want(unitJob, unitJob)
+	close(h.exec.block)
+}

@@ -19,6 +19,9 @@ type unitState struct {
 	Done     string    `json:"done,omitempty"`
 	Attempts int       `json:"attempts,omitempty"`
 	RetryAt  time.Time `json:"retry_at,omitzero"`
+	// Retried is the interrupted automatic job of the unit already put back,
+	// so it is retried at most once.
+	Retried string `json:"retried,omitempty"`
 }
 
 // unitKey is a unit's pull request members, each open one with its current
@@ -38,10 +41,14 @@ func unitKey(members []int, prs map[int]prState) (key string, open []int, covere
 	return strings.Join(parts, ","), open, covered
 }
 
-// membersCurrent reports whether each open member's own review is of its
-// current head.
+// membersCurrent reports whether each open member is ready for review and
+// its own review is of its current head. A draft waits: marking it ready
+// does not change the unit's key.
 func membersCurrent(ctx context.Context, open []int, prs map[int]prState, clone repos.Clone, reviewed func(context.Context, repos.Clone, int) (string, error)) bool {
 	for _, n := range open {
+		if prs[n].Draft {
+			return false
+		}
 		if head, err := reviewed(ctx, clone, n); err != nil || head != prs[n].Head {
 			return false
 		}
@@ -164,7 +171,7 @@ repositories:
 
 // settleUnit records that unit id needs no review until its key changes.
 func (s *Scheduler) settleUnit(name, id, key string) {
-	s.editUnit(name, id, func(st *unitState) { *st = unitState{Done: key} })
+	s.editUnit(name, id, func(st *unitState) { *st = unitState{Done: key, Retried: st.Retried} })
 }
 
 // retryUnit counts a failed submission of the unit's key: it is tried again
@@ -173,7 +180,7 @@ func (s *Scheduler) retryUnit(name, id, key string, now time.Time) {
 	s.editUnit(name, id, func(st *unitState) {
 		st.Attempts++
 		if st.Attempts >= maxAttempts {
-			*st = unitState{Done: key}
+			*st = unitState{Done: key, Retried: st.Retried}
 			return
 		}
 		st.RetryAt = now.Add(time.Duration(1<<st.Attempts) * time.Minute)

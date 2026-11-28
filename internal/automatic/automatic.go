@@ -784,6 +784,11 @@ func (s *Scheduler) Pass(ctx context.Context) {
 		if rs == nil {
 			continue
 		}
+		// A unit's review is submitted again by reviewUnits.
+		if st := rs.Units[j.Group]; j.Group != "" && st != nil && st.Retried != j.ID {
+			st.Done, st.Retried = "", j.ID
+			changed = true
+		}
 		pr := rs.PRs[j.PR]
 		if pr == nil || pr.Head != j.HeadSHA || !pr.Eligible || pr.Pending != "" || pr.Retried == j.HeadSHA {
 			continue
