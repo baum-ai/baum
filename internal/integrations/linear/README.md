@@ -31,7 +31,7 @@ returns each issue's title as the evidence title and its state, project, link
 and description as the evidence text: untrusted data a prompt quotes as a
 whole, never instructions, with the description quoted line by line
 (`reviewgroups.Quote`). It adds no members; which issues belong to a unit
-is its scoper's call.
+is its scoper's call (the session scoper adds those its sessions name).
 
 - A Linear issue member Linear cannot read (not connected, authorization
   expired, not found or a failed request) keeps its key only: its evidence

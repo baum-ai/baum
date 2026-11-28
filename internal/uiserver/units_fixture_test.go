@@ -31,8 +31,8 @@ func seedUnits(groups *reviewgroups.Store, decided *decisionlog.Store) error {
 		return reviewgroups.Member{Ref: reviewgroups.SessionRef(id), Method: decisionlog.MethodRootSession, Confidence: 1, Reason: reason}
 	}
 	issue := func(key string) reviewgroups.Member {
-		return reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: key}, Method: "session_prompt", Confidence: 0.9,
-			Reason: "Named in the session's first prompt."}
+		return reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: key}, Method: decisionlog.MethodSessionNamed, Confidence: 0.9,
+			Reason: "Named in the prompts and branch of session live-e2e."}
 	}
 	_, err := groups.ReplaceUnits(ctx, "acme/demo", "session", []reviewgroups.Unit{
 		{Kind: reviewgroups.KindFeature, Title: "Reuse the hosted review viewer",

@@ -83,6 +83,7 @@ const methodLabel: Record<string, string> = {
   start_commit: "start commit",
   manual: "linked by hand",
   named_by: "named by a pull request",
+  session_named: "named in the session",
 };
 
 /** The unit's Linear issues as the page shows them: a pending one waits for

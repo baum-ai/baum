@@ -1024,7 +1024,8 @@ leaves the signals the store holds (pull requests, commits, decisions).
   fails.
 - **Stored.** `session_scope` keeps, per session, the latest scope (kind,
   title, intent, other work, the numbers of the pull requests the session
-  created, fingerprint, prompt version, model and time)
+  created, the signals' issue keys, fingerprint, prompt version, model and
+  time)
   and, for the latest fingerprint that gave none, the skip reason or the
   failures. `Store.SessionScope` reads it.
 
@@ -1039,15 +1040,25 @@ requests they opened or made commits in form a unit.
   one they created (read from the transcript when the scope was extracted)
   or one holding a commit linked to them by more than a heuristic (Session
   scope signals, above). Joins stop at 8 sessions or 12 pull requests; a
-  pull request shared by units kept apart is in each. A pull request no
-  session is linked to is in no unit, and a session of no work (`no_work`)
-  has no scope and so no unit.
+  pull request shared by units kept apart is in each. A unit of one
+  session's work with more than 12 pull requests is cut into the fewest
+  even parts of consecutive numbers that fit, titled "(1 of 2)" and so on.
+  A pull request no session is linked to is in no unit, and a session of no
+  work (`no_work`) has no scope and so no unit. The issue keys of the unit's
+  sessions' signals (Session scope signals, "Issue keys", so a prompt's
+  UTF-8 is none) are its Linear issue members.
 - **Why.** Each session member is `root_session` (confidence 1), or
   `unit_call` (0.8) when the unit call split its work, with what it opened
   or made commits in; each pull request is `pr_created` (1) when a member
   session opened it, else the method and confidence of its strongest commit
-  link, with which sessions did what. The unit's reasons name the shared pull
-  requests and where its title and intent come from.
+  link, with which sessions did what. Each Linear issue is `session_named`:
+  0.9 when a session's branch or pull request names it, 0.7 when only its
+  prompts do, 0.5 in a part the unit call split off, with where and which
+  sessions named it. A part cut from a unit with too many pull requests
+  leaves out keys only pull requests name; the units API lists those its
+  own pull requests name. The unit's reasons name the shared pull requests (or,
+  for a part of one session's work with none, say so) and where its title
+  and intent come from.
 - **Text.** A unit of one session without other work takes the session's
   scope, without a call. Any other unit (several sessions, or one session
   with `other_work`) makes one unit call with the published prompt
@@ -1071,6 +1082,9 @@ requests they opened or made commits in form a unit.
   their IDs. `reviewgroups.Store.ReplaceUnits` saves the result, and the
   store's `Changed` sends the app's decisions event, so an open pull request
   page reads its units again.
+- **Keys of older scopes.** A scope stored before its issue keys were kept
+  gets them on the next extraction pass that finds its session unchanged,
+  without a call.
 - **When.** The decision log's scheduler runs it for a session's
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
