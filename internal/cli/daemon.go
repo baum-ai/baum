@@ -763,7 +763,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		sessionIndex := &analytics.Index{Path: database, Clones: registry, Log: log}
 		insights := &analytics.Service{Registry: registry, Index: sessionIndex, Jobs: queue.List, Actions: actions, Plans: planHistory, Delivery: delivery}
 		var decisionsAPI func(uiserver.LinkedSessions) http.Handler
-		linearProvider := linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
 		plainIssues := func(read map[string]linear.Issue) map[string]integrations.Issue {
 			out := map[string]integrations.Issue{}
 			for key, issue := range read {
