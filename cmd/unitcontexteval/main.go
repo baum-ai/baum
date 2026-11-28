@@ -236,6 +236,13 @@ func evaluate(ctx context.Context, s settings) error {
 			}
 			v := store.Version{Metadata: result.Metadata, Document: result.Document, Attachments: result.Attachments}
 			v.Metadata.Version = i + 1
+			if s.staged {
+				// A staged review is written as version 1, with no previous
+				// version to revise; it is stored as the next one.
+				if v.Document, err = numbered(v.Document, i+1); err != nil {
+					return fmt.Errorf("#%d %s: %w", number, label, err)
+				}
+			}
 			if err := written.Put(ctx, store.Key{Repository: set.Repository, Number: number}, previous, v); err != nil {
 				return fmt.Errorf("#%d %s: %w", number, label, err)
 			}
@@ -439,4 +446,23 @@ func versionCount(withOnly bool) int {
 		return 1
 	}
 	return 2
+}
+
+// numbered is a baum.review/1 document with its review.version set to n.
+func numbered(document []byte, n int) ([]byte, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(document, &doc); err != nil {
+		return nil, err
+	}
+	var identity map[string]json.RawMessage
+	if err := json.Unmarshal(doc["review"], &identity); err != nil {
+		return nil, err
+	}
+	identity["version"] = json.RawMessage(strconv.Itoa(n))
+	raw, err := json.Marshal(identity)
+	if err != nil {
+		return nil, err
+	}
+	doc["review"] = raw
+	return json.Marshal(doc)
 }
