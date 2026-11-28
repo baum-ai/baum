@@ -202,11 +202,22 @@ func (p StagedPrompts) StagedInstructions(_ context.Context, backend string) (ag
 	return staged, nil
 }
 
-// stagedDigest is the sha256 of a staged prompt's texts, each followed by a
-// NUL byte.
+// StagedTexts are the texts a staged prompt's digest covers, in order: an
+// empty OutlineUnits (a review of several pull requests) is not one, so such
+// a digest is as before it existed.
+func StagedTexts(staged agent.StagedPrompt) []string {
+	texts := []string{staged.Shared, staged.Outline}
+	if staged.OutlineUnits != "" {
+		texts = append(texts, staged.OutlineUnits)
+	}
+	return append(texts, staged.Details, staged.Context)
+}
+
+// stagedDigest is the sha256 of a staged prompt's texts (StagedTexts), each
+// followed by a NUL byte.
 func stagedDigest(staged agent.StagedPrompt) string {
 	digest := sha256.New()
-	for _, text := range []string{staged.Shared, staged.Outline, staged.OutlineUnits, staged.Details, staged.Context} {
+	for _, text := range StagedTexts(staged) {
 		digest.Write([]byte(text))
 		digest.Write([]byte{0})
 	}

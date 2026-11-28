@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/reviewgroups"
@@ -45,13 +46,20 @@ type UnitContext struct {
 	// (decisionlog.SessionScoper.EnsureUnits): a session never scoped is
 	// scoped now. It is bounded by the caller's context.
 	Ensure func(ctx context.Context, repository string, sessions []bundle.Session)
+	// EnsureWait, when set, is the longest Text waits for Ensure, which then
+	// goes on in the background, so a session scoped late serves the next
+	// review; zero waits as long as ctx allows.
+	EnsureWait time.Duration
 	// Index lists the pull requests and their latest saved reviews, and Read
 	// reads one of those reviews from the clone the index found it in. A nil
 	// Index knows no sibling's title, state or review.
 	Index func(context.Context) (reviewindex.Snapshot, error)
 	Read  func(ctx context.Context, clone string, number int) (store.Version, error)
-	// Linear reads a unit's Linear issues; nil reads none.
-	Linear reviewgroups.Source
+	// Linear reads a unit's Linear issues; nil reads none. LinearWait, when
+	// set, bounds each unit's read: an issue not read by then is marked not
+	// read, and the rest of the context still comes.
+	Linear     reviewgroups.Source
+	LinearWait time.Duration
 	// Warn receives one line for each part left out and why.
 	Warn io.Writer
 }
@@ -66,7 +74,18 @@ func (u *UnitContext) Text(ctx context.Context, repository string, b *bundle.Bun
 		return ""
 	}
 	number := b.PullRequest.Number
-	if u.Ensure != nil {
+	if u.Ensure != nil && u.EnsureWait > 0 {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			u.Ensure(context.WithoutCancel(ctx), repository, b.Sessions)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		case <-time.After(u.EnsureWait):
+		}
+	} else if u.Ensure != nil {
 		u.Ensure(ctx, repository, b.Sessions)
 	}
 	units, err := u.Units.UnitsOfPullRequest(ctx, repository, number)
@@ -152,7 +171,13 @@ func (u *UnitContext) issues(ctx context.Context, unit reviewgroups.Unit, number
 		own[ref.Value] = true
 	}
 	lookup.Intent += "\n" + strings.Join(named, "\n")
-	got, err := u.Linear.Gather(ctx, lookup)
+	read := ctx
+	if u.LinearWait > 0 {
+		var cancel context.CancelFunc
+		read, cancel = context.WithTimeout(ctx, u.LinearWait)
+		defer cancel()
+	}
+	got, err := u.Linear.Gather(read, lookup)
 	if err != nil {
 		u.warn("Linear issues of unit %s left out: %v", unit.ID, err)
 		return "(not read)\n"

@@ -1454,7 +1454,7 @@ func coalesce(every time.Duration, f func()) func() {
 	}
 }
 
-// reviewUnitContext is what a tile review reads of the review units its pull
+// reviewUnitContext is what a review reads of the review units its pull
 // request is in: the units, sibling reviews through the review index and the
 // Linear issues. With decision capture on, the pull request's linked sessions
 // that were never scoped are scoped first (scoper; nil scopes none).

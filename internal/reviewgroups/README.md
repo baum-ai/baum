@@ -224,8 +224,12 @@ units, and only the lookup of its units:
   extracted are scoped first (`decisionlog.SessionScoper.EnsureUnits`), so a
   new session's pull request is in its unit; a session with a stored scope
   costs nothing. A staged review reads it before its outline, its first
-  stage, for at most 10 seconds (`generate.StagedUnitWait`), and scopes no
-  session first; only the outline reads it. A part that cannot be read is
+  stage, and only the outline reads it; it waits at most 10 seconds
+  (`generate.StagedUnitWait`), and the read ends two seconds sooner with what
+  it has. Scoping the sessions is waited for at most 3 seconds and goes on
+  in the background, so a pull request whose session was never scoped may be
+  in its unit only from its next review; each unit's Linear issues are read
+  for at most 2 seconds, then marked not read. A part that cannot be read is
   left out or marked as not read, and nothing fails the review.
 - **What.** For each unit (the three newest when there are more): its
   kind, title and intent; its Linear issues through the Linear source,

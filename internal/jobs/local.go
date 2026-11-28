@@ -494,17 +494,8 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		// worktree of the clone at the head.
 		options.V2 = &generate.V2{Clone: c.Path, MCP: l.ReviewMCP, Step: backend.step}
 	}
-	// A new review of one pull request reads the review units it is in. A
-	// staged review reads them before its first stage, so it scopes no
-	// session first, which could hold it up for minutes.
-	if group == nil && p.Kind != KindDetails && l.UnitContext != nil {
-		unit := l.UnitContext
-		if options.V2 == nil {
-			staged := *unit
-			staged.Ensure = nil
-			unit = &staged
-		}
-		options.Unit = func(ctx context.Context, b *bundle.Bundle) string { return unit.Text(ctx, p.Repository, b) }
+	if group == nil && p.Kind != KindDetails {
+		options.Unit = l.reviewUnits(p.Repository, options.V2 == nil)
 	}
 	// A details retry of a baum.review/2 version writes its failed
 	// sections again in levels (completeV2Details), whatever the setting is
@@ -545,6 +536,32 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	}
 	backend.finish(result, e == nil)
 	return list.BackendOutcomeCost(name, result.Outcome.Model, result.Outcome), e
+}
+
+// Bounds of a staged review's unit context read, within
+// generate.StagedUnitWait: scoping its pull request's sessions is waited for
+// so long and goes on in the background, and each unit's Linear issues are
+// read for so long, so the intent and the siblings still come.
+const (
+	stagedEnsureWait = 3 * time.Second
+	stagedLinearWait = 2 * time.Second
+)
+
+// reviewUnits is how a new review of one pull request in repository reads
+// the review units it is in (generate.Options.Unit); nil without a
+// UnitContext. A staged review reads them before its first stage, so its
+// slow parts are bounded.
+func (l *Local) reviewUnits(repository string, staged bool) func(context.Context, *bundle.Bundle) string {
+	if l.UnitContext == nil {
+		return nil
+	}
+	unit := l.UnitContext
+	if staged {
+		bounded := *unit
+		bounded.EnsureWait, bounded.LinearWait = stagedEnsureWait, stagedLinearWait
+		unit = &bounded
+	}
+	return func(ctx context.Context, b *bundle.Bundle) string { return unit.Text(ctx, repository, b) }
 }
 
 // completeDetails writes again the failed section details of the latest

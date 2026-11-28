@@ -190,9 +190,9 @@ type Options struct {
 	Unit func(ctx context.Context, b *bundle.Bundle) string
 }
 
-// StagedUnitWait bounds how long a staged review reads its unit context
-// before the outline, the review's first stage; a context not read by then
-// is left out.
+// StagedUnitWait bounds how long a staged review waits for its unit context
+// before the outline, the review's first stage. The read itself ends two
+// seconds sooner with what it has; a context still not read is left out.
 const StagedUnitWait = 10 * time.Second
 
 // Result is a finished run.
@@ -415,8 +415,15 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	if staged {
 		continued.Run, continued.Prompts, continued.NoReuse, continued.Unit = run, stagedPrompts, o.NoReuse, o.Group != nil
 		if o.Unit != nil && o.Group == nil && o.Continue == nil {
+			// The read ends before the wait does, so what it has read by
+			// then is still masked and given.
+			read := func(ctx context.Context, b *bundle.Bundle) string {
+				ctx, stop := context.WithTimeout(ctx, StagedUnitWait-2*time.Second)
+				defer stop()
+				return o.Unit(ctx, b)
+			}
 			wait, stop := context.WithTimeout(runCtx, StagedUnitWait)
-			continued.UnitContext = unitContext(wait, o.Unit, &b, redactor)(wait)
+			continued.UnitContext = unitContext(runCtx, read, &b, redactor)(wait)
 			stop()
 		}
 		if o.Group != nil && len(o.Group.MemberSections) > 0 {
