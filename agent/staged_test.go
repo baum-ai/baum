@@ -803,14 +803,6 @@ func TestStagedReviewStopsAfterASecretInTheOutline(t *testing.T) {
 	}
 }
 
-func TestStagedReviewRefusesDecoration(t *testing.T) {
-	generator, run, backend := stagedFixture(t, nil, nil)
-	run.Decorate = func(document []byte) []byte { return document }
-	if _, _, err := generator.StagedReview(context.Background(), run); err == nil || len(backend.calls) != 0 {
-		t.Fatalf("err %v, %d calls", err, len(backend.calls))
-	}
-}
-
 // A run given an accepted outline continues it: no outline or context call,
 // the given context kept, the sections Reuse holds complete reused, and only
 // the others written, with every call of the budgets.

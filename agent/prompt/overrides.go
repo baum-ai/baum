@@ -45,10 +45,7 @@ func withCustom(version string, custom bool) string {
 const stagedSubmitting = "## Submitting\n"
 
 var (
-	reviewBody = strings.TrimSuffix(reviewPublic, submitting)
-	// A review group's prompt is one text: the review instructions with what
-	// changes for a group, which is what a custom group prompt replaces.
-	groupBody         = reviewBody + groupPublic
+	reviewBody        = strings.TrimSuffix(reviewPublic, submitting)
 	stagedOutlineBody = strings.TrimSuffix(stagedOutline, stagedSubmitting)
 	stagedDetailsBody = strings.TrimSuffix(stagedDetails, stagedSubmitting)
 	stagedContextBody = strings.TrimSuffix(stagedContext, stagedSubmitting)

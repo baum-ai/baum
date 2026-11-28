@@ -1,6 +1,7 @@
 // Command scopeeval runs the session scoper over a labelled set of real
 // sessions and writes the units it proposes beside the expected ones, as an
-// attempt file the prompt evaluation viewer opens (README.md).
+// attempt file the prompt evaluation viewer opens. Its review subcommand
+// writes the set's units' reviews beside their members' reviews (README.md).
 package main
 
 import (
@@ -83,6 +84,15 @@ type caseResult struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "review" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		if err := runReview(ctx, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "scopeeval review:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	cases := flag.String("cases", "", "the labelled set (JSON)")
 	db := flag.String("db", "", "the app's database, opened read-only (default: this computer's)")
 	home := flag.String("home", "", "the home directory holding the agents' sessions (default: yours)")

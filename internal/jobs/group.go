@@ -57,11 +57,15 @@ type groupInputs struct {
 // prepareGroup reads every member of the group from GitHub, as a pull
 // request job reads its pull request, and checks that each has a saved
 // review in the clone's store, unless await accepts members without one.
+//
+// id may name a review unit instead (reviewgroups.Store.Reviewable): its
+// open pull requests are its members, and one with fewer than two has no
+// review of its own (reviewgroups.ErrOnePullRequest).
 func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.RESTReader, repository github.Repository, id string, await bool) (groupInputs, error) {
 	if l.Groups == nil {
 		return groupInputs{}, ErrGroupsUnavailable
 	}
-	group, err := l.Groups.Get(ctx, id)
+	group, unit, err := l.Groups.Reviewable(ctx, id)
 	if err != nil {
 		return groupInputs{}, err
 	}
@@ -78,16 +82,20 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 	out := groupInputs{name: group.Name}
 	parts := make([]string, 0, len(group.Members))
 	var missing []int
-	for i, number := range group.Members {
+	for _, number := range group.Members {
 		pr, err := readPull(ctx, reader, repository, number)
 		if err != nil {
 			return groupInputs{}, fmt.Errorf("pull request #%d: %w", number, err)
 		}
-		// A group's combined review is of open pull requests only.
+		// A group's combined review is of open pull requests only; a unit's
+		// leaves out those that closed or merged.
+		if pr.Closed && unit != nil {
+			continue
+		}
 		if pr.Closed {
 			return groupInputs{}, fmt.Errorf("pull request #%d: open pull request evidence required", number)
 		}
-		if i == 0 {
+		if len(parts) == 0 {
 			out.Head = pr.Head
 		}
 		out.Untrusted = out.Untrusted || pr.Untrusted
@@ -103,6 +111,12 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 		case latest.Metadata.Head != pr.Head:
 			out.awaiting = append(out.awaiting, number)
 		}
+	}
+	if unit != nil && len(parts) < reviewgroups.MinMembers {
+		return groupInputs{}, reviewgroups.ErrOnePullRequest
+	}
+	if len(parts) > generate.MaxGroupMembers {
+		return groupInputs{}, fmt.Errorf("%w: at most %d, not %d", reviewgroups.ErrTooManyPullRequests, generate.MaxGroupMembers, len(parts))
 	}
 	if len(missing) > 0 && !await {
 		return groupInputs{}, &MembersNeedReviewsError{Numbers: missing}
@@ -129,12 +143,13 @@ func groupMembers(encoded string) ([]generate.GroupMember, error) {
 }
 
 // groupRequest completes a group job's generation options: the members with
-// their saved review versions, and members.json from those reviews.
+// their saved review versions, members.json and the sections to reuse from
+// those reviews, and for a unit its kind, intent and what its sources read.
 func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.Store) (*generate.Group, error) {
 	if l.Groups == nil {
 		return nil, ErrGroupsUnavailable
 	}
-	group, err := l.Groups.Get(ctx, p.Group)
+	group, unit, err := l.Groups.Reviewable(ctx, p.Group)
 	if err != nil {
 		return nil, err
 	}
@@ -163,5 +178,41 @@ func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.St
 	if err != nil {
 		return nil, err
 	}
-	return &generate.Group{Name: group.Name, GeneratedName: group.Stack, Members: members, MemberReviews: file}, nil
+	sections, err := reviewgroups.MemberSections(reviews)
+	if err != nil {
+		return nil, err
+	}
+	out := &generate.Group{Name: group.Name, Members: members, MemberReviews: file, MemberSections: sections}
+	if unit != nil {
+		out.About = unit.About()
+		if out.Evidence, err = l.unitEvidence(ctx, *unit); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// unitEvidence is what the unit sources read about a unit's members, apart
+// from its pull requests, which the review assembles itself. A source that
+// fails is left out; only cancellation fails.
+func (l *Local) unitEvidence(ctx context.Context, unit reviewgroups.Unit) (string, error) {
+	var evidence []reviewgroups.Evidence
+	for _, source := range l.UnitSources {
+		gathered, err := source.Gather(ctx, unit)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if l.Log != nil {
+				l.Log.Warn("a unit source failed; its evidence is left out", "source", source.Name(), "unit", unit.ID, "error", err)
+			}
+			continue
+		}
+		for _, e := range gathered.Evidence {
+			if e.Member.Type != reviewgroups.MemberPullRequest {
+				evidence = append(evidence, e)
+			}
+		}
+	}
+	return reviewgroups.EvidenceText(evidence), nil
 }

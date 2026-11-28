@@ -134,11 +134,11 @@ func (e *promptRefusal) Error() string { return e.reason }
 func promptInUse(id prompt.ID, state repos.PromptState) (inUse, inherited string) {
 	entry, _ := prompt.Lookup(id)
 	inherited = entry.Default
-	if g := state.Global; g != nil && prompt.Validate(id, g.Text) == nil {
+	if g := state.Global; g != nil && repos.Usable(*g) == nil {
 		inherited = g.Text
 	}
 	inUse = inherited
-	if o := state.Own; o != nil && prompt.Validate(id, o.Text) == nil {
+	if o := state.Own; o != nil && repos.Usable(*o) == nil {
 		inUse = o.Text
 	}
 	return inUse, inherited
