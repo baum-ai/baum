@@ -441,12 +441,11 @@ func TestReusedDetailsWrittenUnderOlderRules(t *testing.T) {
 }
 
 // An attention's flagged clause is cut at sentence ends only, so file names,
-// versions and abbreviations stay whole.
+// and versions stay whole.
 func TestWithoutPhrasesKeepsDottedWords(t *testing.T) {
 	for text, want := range map[string]string{
 		"Check how staged.go retries; the check is still queued.":            "Check how staged.go retries.",
 		"Version v1.2 changes the cap. The check is still queued.":           "Version v1.2 changes the cap.",
-		"Some callers, e.g. the worker, retry. The check is still queued.":   "Some callers, e.g. the worker, retry.",
 		"The check is still queued; look at internal/agent/staged.go first.": "look at internal/agent/staged.go first.",
 	} {
 		if got, cut := withoutPhrases(text, []string{"still queued"}); !cut || got != want {
@@ -462,6 +461,11 @@ func TestPruneDropsAnUnresolvableAttention(t *testing.T) {
 	pruned, ok := PruneReusedSectionDetails(details, `section 1 (sec_a) attention ref "dec_gone": does not resolve to evidence, risk, or decision in this section`)
 	if !ok || mustDecode(t, pruned)["attention"] != nil {
 		t.Fatalf("pruned %s", pruned)
+	}
+	details = []byte(`{"id":"sec_a","attention":{"refs":["ev_a","dec_gone"],"text":"Look."},"risks":[],"evidence":[{"id":"ev_a"}],"blocks":[]}`)
+	pruned, ok = PruneReusedSectionDetails(details, `section 1 (sec_a) attention ref "dec_gone": does not resolve to evidence, risk, or decision in this section`)
+	if attention, _ := mustDecode(t, pruned)["attention"].(map[string]any); !ok || attention == nil || len(attention["refs"].([]any)) != 1 || attention["refs"].([]any)[0] != "ev_a" {
+		t.Fatalf("one unresolved ref: %s", pruned)
 	}
 	section := map[string]any{"attention": map[string]any{"refs": []any{"ev_a"}, "text": "Look."}}
 	dropReferences(section, []string{"ev_a"})

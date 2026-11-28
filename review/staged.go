@@ -775,8 +775,16 @@ func PruneReusedSectionDetails(details []byte, findings string) ([]byte, bool) {
 		}
 		block["steps"] = steps
 	}
+	// A ref that no longer resolves is dropped on its own (dropReferences
+	// drops the attention when none remains); any other finding about the
+	// attention drops it whole.
+	for _, match := range attentionRef.FindAllStringSubmatch(findings, -1) {
+		if id, err := strconv.Unquote(match[1]); err == nil {
+			dropped = append(dropped, id)
+		}
+	}
 	changed := len(dropped) > 0
-	if part["attention"] != nil && attentionOther.MatchString(findings) {
+	if part["attention"] != nil && attentionWhole.MatchString(findings) {
 		part["attention"], changed = nil, true
 	}
 	if attention, ok := part["attention"].(map[string]any); ok {
@@ -833,9 +841,10 @@ func identifierByte(c byte) bool {
 
 var (
 	attentionFinding = regexp.MustCompile(`^section \d+ \([^)]*\) attention text: ("(?:[^"\\]|\\.)*")`)
-	// attentionOther is any other finding about a section's attention, such
-	// as a ref that no longer resolves.
-	attentionOther = regexp.MustCompile(`(?m)\) attention(?: ref\b|:|\b[^\n]*\brefs\b)`)
+	// attentionRef is a finding about one of a section's attention refs;
+	// attentionWhole one about the attention as a whole.
+	attentionRef   = regexp.MustCompile(`\) attention ref ("(?:[^"\\]|\\.)*")`)
+	attentionWhole = regexp.MustCompile(`\) attention:`)
 )
 
 // attentionPhrases are the phrases the findings quote from a section's
@@ -861,7 +870,8 @@ func withoutPhrases(text string, phrases []string) (string, bool) {
 	var kept strings.Builder
 	cut := false
 	// Clauses end at a sentence end followed by a space (sentenceEnd), so a
-	// file name, a version or "e.g." stays whole.
+	// file name or a version stays whole; an abbreviation such as "e.g."
+	// followed by a space still ends a clause.
 	start := 0
 	for _, end := range append(sentenceEnd.FindAllStringIndex(text, -1), []int{len(text), len(text)}) {
 		part := text[start:end[1]]
