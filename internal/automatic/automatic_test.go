@@ -161,6 +161,10 @@ func (e *executor) Execute(ctx context.Context, p jobs.Prepared, _ func(jobs.Pro
 	// refused before any model call.
 	e.mu.Lock()
 	draft := e.drafts[p.PR]
+	for part := range strings.SplitSeq(p.Members, ",") {
+		n, _ := strconv.Atoi(strings.Split(part, "@")[0])
+		draft = draft || (p.Group != "" && e.drafts[n])
+	}
 	e.mu.Unlock()
 	if p.RefuseDraft && draft {
 		return nil, &jobs.NotAutomaticError{Reason: jobs.ReasonDraft}

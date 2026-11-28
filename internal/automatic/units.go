@@ -184,6 +184,7 @@ repositories:
 			job, err := s.Queue.SubmitAutomatic(ctx, jobs.AutomaticRequest{Item: jobs.Item{Clone: clone.ID, Group: u.ID}, Repository: clone.Repository, MemberHeads: heads, Trigger: jobs.TriggerUnitChanged})
 			var notAutomatic *jobs.NotAutomaticError
 			var notAllowed *jobs.NotAllowedError
+			var needsReviews *jobs.MembersNeedReviewsError
 			switch {
 			case err == nil:
 				s.log().Info("queued an automatic unit review", "repository", name, "unit", u.ID, "job", job.ID)
@@ -191,10 +192,12 @@ repositories:
 				s.settleUnit(name, u.ID, key)
 			case errors.Is(err, jobs.ErrHeadChanged), errors.As(err, &notAutomatic) && notAutomatic.Reason == jobs.ReasonDraft:
 				// GitHub shows a member at a newer head, or a draft, before
-				// discovery does: its review comes first. Tried again a
-				// minute later, by when discovery has usually seen it.
-				s.editUnit(name, u.ID, func(st *unitState) { st.RetryAt = now.Add(time.Minute) })
-			case errors.Is(err, jobs.ErrDuplicate), errors.Is(err, reviewgroups.ErrOnePullRequest), errors.Is(err, reviewgroups.ErrTooManyPullRequests), errors.As(err, &notAutomatic):
+				// discovery does: its review comes first. Tried again later,
+				// by when discovery has usually seen it, never given up.
+				s.retryUnit(name, u.ID, key, now, false)
+			case errors.Is(err, jobs.ErrDuplicate), errors.Is(err, reviewgroups.ErrOnePullRequest), errors.Is(err, reviewgroups.ErrTooManyPullRequests), errors.As(err, &notAutomatic), errors.As(err, &needsReviews):
+				// A member without a saved review that nothing reviews
+				// automatically (needsReviews) will not get one meanwhile.
 				s.settleUnit(name, u.ID, key)
 			case errors.Is(err, jobs.ErrBusy):
 				// Its queued or running review follows its members; the
@@ -205,7 +208,7 @@ repositories:
 				continue repositories
 			default:
 				s.log().Warn("automatic unit review not queued", "repository", name, "unit", u.ID, "error", err)
-				s.retryUnit(name, u.ID, key, now)
+				s.retryUnit(name, u.ID, key, now, true)
 			}
 		}
 		s.forgetUnits(name, live)
@@ -217,18 +220,22 @@ func (s *Scheduler) settleUnit(name, id, key string) {
 	s.editUnit(name, id, func(st *unitState) { *st = unitState{Done: key, Retried: st.Retried, Refused: st.Refused} })
 }
 
-// retryUnit counts a failed submission of the unit's key: it is tried again
-// later, and given up until the key changes after maxAttempts.
-func (s *Scheduler) retryUnit(name, id, key string, now time.Time) {
+// retryUnit counts a refused submission of the unit's key: it is tried
+// again later, backing off up to maxRetryWait, and with giveUp the key is
+// given up after maxAttempts until it changes.
+func (s *Scheduler) retryUnit(name, id, key string, now time.Time, giveUp bool) {
 	s.editUnit(name, id, func(st *unitState) {
 		st.Attempts++
-		if st.Attempts >= maxAttempts {
+		if giveUp && st.Attempts >= maxAttempts {
 			*st = unitState{Done: key, Retried: st.Retried, Refused: st.Refused}
 			return
 		}
-		st.RetryAt = now.Add(time.Duration(1<<st.Attempts) * time.Minute)
+		st.RetryAt = now.Add(min(time.Duration(1<<min(st.Attempts, maxAttempts))*time.Minute, maxRetryWait))
 	})
 }
+
+// maxRetryWait bounds how long a unit waits to be tried again.
+const maxRetryWait = 30 * time.Minute
 
 func (s *Scheduler) editUnit(name, id string, edit func(*unitState)) {
 	s.lockState()

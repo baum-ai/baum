@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baum-ai/baum/internal/jobs"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/store"
@@ -282,4 +283,67 @@ func TestInterruptedUnitReviewIsRetriedOnce(t *testing.T) {
 	restart()
 	h.want(unitJob, unitJob)
 	close(h.exec.block)
+}
+
+// A unit review refused before it started because a member turned draft is
+// submitted again once the member is ready, once for that job.
+func TestRefusedUnitReviewIsPutBackOnce(t *testing.T) {
+	h := newHarness(t)
+	unit, _ := withUnits(t, h)
+	open := h.authored("a1", "b1", "c1")
+	h.observe(open...)
+	h.reviewed[1], h.reviewed[2], h.reviewed[3] = "a1", "b1", "c1"
+	unit([]int{1, 2})
+	// #3's review takes the one slot, so the unit's waits in line.
+	release := h.hold()
+	open[2].head = "c2"
+	h.observe(open...)
+	h.pass()
+	member, unitJob := "org/repo#3@c2:new_head", "org/repo#group@1@a1,2@b1:unit_changed"
+	h.want(member, unitJob)
+	h.exec.setHead(2, "b1", true)
+	release()
+	refused := 0
+	for _, j := range h.queue.List() {
+		if j.Group != "" && j.State == "cancelled" && j.Reason == jobs.ReasonDraft {
+			refused++
+		}
+	}
+	if refused != 1 {
+		t.Fatalf("jobs %+v, want the unit's refused as a draft", h.queue.List())
+	}
+	h.exec.setHead(2, "b1", false)
+	h.pass()
+	h.want(member, unitJob, unitJob)
+	h.waitIdle()
+	h.pass()
+	h.want(member, unitJob, unitJob)
+}
+
+// A member without a saved review that automatic generation does not review
+// settles the unit until it changes, without retries.
+func TestUnitWithAMemberNobodyReviewsSettles(t *testing.T) {
+	h := newHarness(t)
+	unit, _ := withUnits(t, h)
+	open := h.authored("a1", "b1")
+	open[1].authored = false
+	h.observe(open...)
+	h.reviewed[1] = "a1"
+	unit([]int{1, 2})
+	h.pass()
+	h.want()
+	h.reviewed[2] = "b1"
+	h.now = h.now.Add(time.Hour)
+	h.pass()
+	h.want()
+	release := h.hold()
+	open[0].head = "a2"
+	h.observe(open...)
+	h.pass()
+	member := "org/repo#1@a2:new_head"
+	h.want(member)
+	h.reviewed[1] = "a2"
+	release()
+	h.pass()
+	h.want(member, "org/repo#group@1@a2,2@b1:unit_changed")
 }
