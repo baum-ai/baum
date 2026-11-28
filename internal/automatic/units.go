@@ -20,9 +20,17 @@ type unitState struct {
 	Attempts int       `json:"attempts,omitempty"`
 	RetryAt  time.Time `json:"retry_at,omitzero"`
 	// Retried is the interrupted automatic job of the unit already put back,
-	// so it is retried at most once.
+	// so it is retried at most once; Refused is the job refused before it
+	// started (a member turned draft) already put back.
 	Retried string `json:"retried,omitempty"`
+	Refused string `json:"refused,omitempty"`
 }
+
+// unitCatchUp is how recent a member's activity must be for a unit seen for
+// the first time to be reviewed, as decisionlog.FeatureLookback bounds the
+// work sessions link to: after an upgrade, older units wait for their next
+// change instead of all being reviewed at once.
+const unitCatchUp = 7 * 24 * time.Hour
 
 // unitKey is a unit's pull request members, each open one with its current
 // head: a member joining or leaving, closing, merging or getting a push
@@ -41,38 +49,58 @@ func unitKey(members []int, prs map[int]prState) (key string, open []int, covere
 	return strings.Join(parts, ","), open, covered
 }
 
-// membersCurrent reports whether each open member is ready for review and
-// its own review is of its current head. A draft waits: marking it ready
-// does not change the unit's key.
-func membersCurrent(ctx context.Context, open []int, prs map[int]prState, clone repos.Clone, reviewed func(context.Context, repos.Clone, int) (string, error)) bool {
+// membersReady reports whether a unit's review can read its open members:
+// none is a draft, and none has an automatic review pending (covered and
+// waiting for a pass) or a review queued or running (busy). A member that
+// automatic generation does not review again is read at its latest saved
+// review.
+func membersReady(open []int, prs map[int]prState, busy map[int]bool) bool {
 	for _, n := range open {
-		if prs[n].Draft {
-			return false
-		}
-		if head, err := reviewed(ctx, clone, n); err != nil || head != prs[n].Head {
+		if pr := prs[n]; pr.Draft || (pr.Eligible && pr.Pending != "") || busy[n] {
 			return false
 		}
 	}
 	return true
 }
 
+// recentlyActive reports whether an open member had activity within
+// unitCatchUp of now; known is false while no snapshot has dated them.
+func recentlyActive(open []int, prs map[int]prState, now time.Time) (active, known bool) {
+	for _, n := range open {
+		if updated := prs[n].Updated; !updated.IsZero() {
+			known = true
+			active = active || now.Sub(updated) < unitCatchUp
+		}
+	}
+	return active, known
+}
+
 // reviewUnits queues the automatic reviews of review units that changed, at
 // most room of them. A unit's review is generated once its members' own
-// reviews are current, again after a member joins or leaves, closes, merges
-// or gets a push, and follows the review updates choice: with "first push
-// only" a unit that has a review keeps it. A unit with fewer than two pull
-// requests, or no open one, gets none, and units made before automatic
-// generation was enabled for their repository are not caught up. The job is
-// a group job of the unit (jobs.Local's prepareGroup decides its members),
-// so it runs once for the same members and heads and waits for, and follows,
-// its members as any group job does.
+// automatic reviews are done, again after a member joins or leaves, closes,
+// merges or gets a push, and follows the review updates choice: with "first
+// push only" a unit that has a review keeps it. A member automatic generation
+// does not review again (not covered, first push only, or its review failed)
+// is read at its latest saved review. A unit with fewer than two pull
+// requests, or no open one, gets none. A unit seen for the first time is
+// reviewed only if a member had activity within unitCatchUp, and units made
+// before automatic generation was enabled for their repository are not
+// caught up. The job is a group job of the unit (jobs.Local's prepareGroup
+// decides its members), so it runs once for the same members and heads and
+// waits for, and follows, its members as any group job does.
 func (s *Scheduler) reviewUnits(ctx context.Context, v view, now time.Time, room int) {
 	if s.Groups == nil {
 		return
 	}
-	reviewed := s.Reviewed
-	if reviewed == nil {
-		reviewed = SavedHead
+	busy := map[string]map[int]bool{}
+	for _, j := range s.Queue.Current() {
+		if j.Group == "" && j.Kind == "" && (j.State == "queued" || j.State == "running") {
+			name := strings.ToLower(j.Repository)
+			if busy[name] == nil {
+				busy[name] = map[int]bool{}
+			}
+			busy[name][j.PR] = true
+		}
 	}
 	type repoView struct {
 		since time.Time
@@ -126,11 +154,17 @@ repositories:
 				st, known = *rs.Units[u.ID], true
 			}
 			s.mu.Unlock()
-			switch {
-			case !known && u.CreatedAt.Before(view.since):
-				s.settleUnit(name, u.ID, key)
-				continue
-			case st.Done == key || now.Before(st.RetryAt):
+			if !known {
+				active, dated := recentlyActive(open, view.prs, now)
+				if !dated {
+					continue
+				}
+				if !active || u.CreatedAt.Before(view.since) {
+					s.settleUnit(name, u.ID, key)
+					continue
+				}
+			}
+			if st.Done == key || now.Before(st.RetryAt) {
 				continue
 			}
 			if v.prefs.ReviewUpdates() == repos.UpdatesOnOpen {
@@ -140,10 +174,14 @@ repositories:
 					continue
 				}
 			}
-			if room <= 0 || !membersCurrent(ctx, open, view.prs, clone, reviewed) {
+			if room <= 0 || !membersReady(open, view.prs, busy[name]) {
 				continue
 			}
-			job, err := s.Queue.SubmitAutomatic(ctx, jobs.AutomaticRequest{Item: jobs.Item{Clone: clone.ID, Group: u.ID}, Repository: clone.Repository, Trigger: jobs.TriggerUnitChanged})
+			heads := map[int]string{}
+			for _, n := range open {
+				heads[n] = view.prs[n].Head
+			}
+			job, err := s.Queue.SubmitAutomatic(ctx, jobs.AutomaticRequest{Item: jobs.Item{Clone: clone.ID, Group: u.ID}, Repository: clone.Repository, MemberHeads: heads, Trigger: jobs.TriggerUnitChanged})
 			var notAutomatic *jobs.NotAutomaticError
 			var notAllowed *jobs.NotAllowedError
 			switch {
@@ -151,6 +189,11 @@ repositories:
 				s.log().Info("queued an automatic unit review", "repository", name, "unit", u.ID, "job", job.ID)
 				room--
 				s.settleUnit(name, u.ID, key)
+			case errors.Is(err, jobs.ErrHeadChanged), errors.As(err, &notAutomatic) && notAutomatic.Reason == jobs.ReasonDraft:
+				// GitHub shows a member at a newer head, or a draft, before
+				// discovery does: its review comes first. Tried again a
+				// minute later, by when discovery has usually seen it.
+				s.editUnit(name, u.ID, func(st *unitState) { st.RetryAt = now.Add(time.Minute) })
 			case errors.Is(err, jobs.ErrDuplicate), errors.Is(err, reviewgroups.ErrOnePullRequest), errors.Is(err, reviewgroups.ErrTooManyPullRequests), errors.As(err, &notAutomatic):
 				s.settleUnit(name, u.ID, key)
 			case errors.Is(err, jobs.ErrBusy):
@@ -171,7 +214,7 @@ repositories:
 
 // settleUnit records that unit id needs no review until its key changes.
 func (s *Scheduler) settleUnit(name, id, key string) {
-	s.editUnit(name, id, func(st *unitState) { *st = unitState{Done: key, Retried: st.Retried} })
+	s.editUnit(name, id, func(st *unitState) { *st = unitState{Done: key, Retried: st.Retried, Refused: st.Refused} })
 }
 
 // retryUnit counts a failed submission of the unit's key: it is tried again
@@ -180,7 +223,7 @@ func (s *Scheduler) retryUnit(name, id, key string, now time.Time) {
 	s.editUnit(name, id, func(st *unitState) {
 		st.Attempts++
 		if st.Attempts >= maxAttempts {
-			*st = unitState{Done: key, Retried: st.Retried}
+			*st = unitState{Done: key, Retried: st.Retried, Refused: st.Refused}
 			return
 		}
 		st.RetryAt = now.Add(time.Duration(1<<st.Attempts) * time.Minute)

@@ -84,8 +84,13 @@ type AutomaticRequest struct {
 	// ErrHeadChanged. A group job's head is its members' heads, as
 	// Prepared.Members encodes them; a group's request may leave it empty
 	// to take the members preparation reads.
-	Head    string
-	Trigger string
+	Head string
+	// MemberHeads, for a group's request without a Head, are the heads the
+	// scheduler saw of some members: a member preparation reads at another
+	// head is ErrHeadChanged, so a review never reads a member's review of
+	// an older head than the scheduler waited for.
+	MemberHeads map[int]string
+	Trigger     string
 }
 
 // SubmitAutomatic queues one job nobody confirmed. It prepares the item
@@ -115,6 +120,14 @@ func (q *Queue) SubmitAutomatic(ctx context.Context, r AutomaticRequest) (Job, e
 	}
 	if p.head() != r.Head && (r.Head != "" || r.Group == "") {
 		return Job{}, ErrHeadChanged
+	}
+	if len(r.MemberHeads) > 0 {
+		members, _ := groupMembers(p.Members)
+		for _, m := range members {
+			if want, ok := r.MemberHeads[m.Number]; ok && want != m.Head {
+				return Job{}, ErrHeadChanged
+			}
+		}
 	}
 	if p.Draft {
 		return Job{}, &NotAutomaticError{ReasonDraft}

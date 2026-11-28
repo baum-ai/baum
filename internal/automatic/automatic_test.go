@@ -110,6 +110,9 @@ type executor struct {
 	// closed are pull requests closed unmerged, which a unit's review
 	// leaves out; a merged one keeps its last head and stays in.
 	closed map[int]bool
+	// saved are the heads of the pull requests' saved reviews, which a
+	// unit's members need.
+	saved map[int]string
 }
 
 func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, string, error) {
@@ -133,13 +136,21 @@ func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, st
 			return jobs.Prepared{}, "", err
 		}
 		heads := []string{}
+		var missing []int
 		for _, n := range g.Members {
 			if unit == nil || !e.closed[n] {
 				heads = append(heads, strconv.Itoa(n)+"@"+e.heads[n])
+				p.Draft = p.Draft || e.drafts[n]
+				if unit != nil && e.saved[n] == "" {
+					missing = append(missing, n)
+				}
 			}
 		}
 		if unit != nil && len(heads) < reviewgroups.MinMembers {
 			return jobs.Prepared{}, "", reviewgroups.ErrOnePullRequest
+		}
+		if len(missing) > 0 {
+			return jobs.Prepared{}, "", &jobs.MembersNeedReviewsError{Numbers: missing}
 		}
 		p.HeadSHA, p.Members = e.heads[g.Members[0]], strings.Join(heads, ",")
 	}

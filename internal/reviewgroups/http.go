@@ -165,12 +165,8 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 
 // view answers one group. A stack group's combined review versions, which
 // releases before stack overviews wrote, stay stored but are not reported.
-func (h *API) view(ctx context.Context, g Group, snapshot reviewindex.Snapshot) (View, error) {
-	return h.reviewableView(ctx, g, false, snapshot)
-}
-
-// reviewableView answers a group, or a review unit as Reviewable reads it.
-func (h *API) reviewableView(ctx context.Context, g Group, unit bool, snapshot reviewindex.Snapshot) (View, error) {
+// unit says g is a review unit as Reviewable reads it.
+func (h *API) view(ctx context.Context, g Group, unit bool, snapshot reviewindex.Snapshot) (View, error) {
 	if g.Stack {
 		summary, err := h.Store.StackSummary(ctx, g.ID)
 		if err != nil {
@@ -239,7 +235,7 @@ func (h *API) get(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	v, err := h.reviewableView(r.Context(), g, unit != nil, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, unit != nil, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
@@ -296,7 +292,7 @@ func (h *API) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.changed()
-	v, err := h.view(r.Context(), g, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, false, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
@@ -317,7 +313,7 @@ func (h *API) update(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	v, err := h.view(r.Context(), g, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, false, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return

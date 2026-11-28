@@ -208,18 +208,23 @@ feature, a Linear issue), with pull requests as members.
   (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit,
   of any scoper, is reviewed the same way, with no setting to turn on.
 - A unit's review is **generated automatically** (`internal/automatic`) once
-  every open member's own review is current (of its head, or kept for it
-  with review on change), and again whenever a member joins or leaves,
-  closes, merges or gets a push and its review is current again. It is an
+  its open members' own automatic reviews are done, and again whenever a
+  member joins or leaves, closes, merges or gets a push. A member that
+  automatic generation does not review again (not covered, first push only,
+  or its review failed) is read at its latest saved review instead of waited
+  for; one GitHub shows at a newer head than discovery has seen is reviewed
+  first, and a draft member holds the unit until it is ready. It is an
   automatic group job of the unit, so it follows the automatic settings: on
   when automatic generation is on for the repository and covers one of its
   open members, and with reviews following the first push only, a unit that
   has a review keeps it. Like a pull request's head, one set of members and
   heads is reviewed once; a queued unit review waits for, and follows, its
-  members' reviews as a group's does; a draft member holds it until it is
-  ready, and a run a daemon stop or restart interrupted is retried once.
-  Units made before automatic generation was enabled for the repository are
-  not caught up until they change.
+  members' reviews as a group's does, and a run a daemon stop or restart
+  interrupted is retried once. A unit seen for the first time is reviewed
+  only when a member had activity in the last 7 days (the feature log's
+  lookback), so an upgrade does not review every existing unit at once;
+  older units, and those made before automatic generation was enabled for
+  the repository, wait for their next change.
 - Each version records the members it covers, with the head and the saved
   review version it read. `UnitOutdated` is a unit review's outdated state:
   a member left, an open member joined, or an open member's head moved; a

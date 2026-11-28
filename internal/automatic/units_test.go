@@ -23,6 +23,7 @@ func withUnits(t *testing.T, h *harness) (unit func(members ...[]int) []string, 
 	}
 	t.Cleanup(func() { _ = groups.Close() })
 	h.exec.groups = groups
+	h.exec.saved = h.reviewed
 	h.scheduler.Groups = groups
 	var ids []string
 	return func(members ...[]int) []string {
@@ -49,19 +50,36 @@ func withUnits(t *testing.T, h *harness) (unit func(members ...[]int) []string, 
 	}, groups
 }
 
-// A unit's review is generated once its members' own reviews are current,
-// and again after a member joins, a member gets a push and its review is
-// current again, or a member closes unmerged; a member merging changes
-// nothing it reviewed.
+// hold makes the fake jobs wait until release, so a member's review stays
+// in flight.
+func (h *harness) hold() (release func()) {
+	h.exec.block = make(chan struct{})
+	return func() {
+		close(h.exec.block)
+		h.waitIdle()
+		h.exec.block = nil
+	}
+}
+
+// authored are open pull requests the viewer wrote, active now.
+func (h *harness) authored(heads ...string) []pr {
+	out := make([]pr, len(heads))
+	for i, head := range heads {
+		out[i] = pr{number: i + 1, head: head, authored: true, updated: h.now}
+	}
+	return out
+}
+
+// A unit's review is generated once its members' automatic reviews are done,
+// and again after a member joins, gets a push (its review first) or closes
+// unmerged; a member merging changes nothing it reviewed.
 func TestUnitReviewFollowsItsMembers(t *testing.T) {
 	h := newHarness(t)
 	unit, _ := withUnits(t, h)
-	open := []pr{{number: 1, head: "a1", authored: true}, {number: 2, head: "b1", authored: true}, {number: 3, head: "c1", authored: true}}
+	open := h.authored("a1", "b1", "c1")
 	h.observe(open...)
-	unit([]int{1, 2})
-	h.pass()
-	h.want()
 	h.reviewed[1], h.reviewed[2], h.reviewed[3] = "a1", "b1", "c1"
+	unit([]int{1, 2})
 	h.pass()
 	first := "org/repo#group@1@a1,2@b1:unit_changed"
 	h.want(first)
@@ -77,15 +95,16 @@ func TestUnitReviewFollowsItsMembers(t *testing.T) {
 	h.waitIdle()
 
 	// A push: the member's review first, then the unit's.
+	release := h.hold()
 	open[1].head = "b2"
 	h.observe(open...)
 	h.pass()
 	member := "org/repo#2@b2:new_head"
 	h.want(first, joined, member)
-	h.waitIdle()
 	h.pass()
 	h.want(first, joined, member)
 	h.reviewed[2] = "b2"
+	release()
 	h.pass()
 	pushed := "org/repo#group@1@a1,2@b2,3@c1:unit_changed"
 	h.want(first, joined, member, pushed)
@@ -106,13 +125,61 @@ func TestUnitReviewFollowsItsMembers(t *testing.T) {
 	h.want(first, joined, member, pushed, left)
 }
 
+// A member GitHub shows at a newer head than discovery did is reviewed
+// before the unit, which never reads its older review at the new head.
+func TestUnitReviewWaitsForAPushDiscoveryHasNotSeen(t *testing.T) {
+	h := newHarness(t)
+	unit, _ := withUnits(t, h)
+	open := h.authored("a1", "b1")
+	h.observe(open...)
+	h.reviewed[1], h.reviewed[2] = "a1", "b1"
+	unit([]int{1, 2})
+	h.exec.setHead(2, "b2", false)
+	h.pass()
+	h.want()
+	release := h.hold()
+	open[1].head = "b2"
+	h.observe(open...)
+	h.now = h.now.Add(2 * time.Minute)
+	h.pass()
+	member := "org/repo#2@b2:new_head"
+	h.want(member)
+	h.reviewed[2] = "b2"
+	release()
+	h.pass()
+	h.want(member, "org/repo#group@1@a1,2@b2:unit_changed")
+}
+
+// A member automatic generation does not review (not covered, or first push
+// only) is read at its latest saved review rather than waited for.
+func TestUnitReviewReadsMembersAutomaticGenerationDoesNotReview(t *testing.T) {
+	for _, onOpen := range []bool{false, true} {
+		h := newHarness(t)
+		if onOpen {
+			h.registry.set(func(p *repos.Preferences, _ *repos.Settings) { p.Updates = repos.UpdatesOnOpen })
+		}
+		unit, _ := withUnits(t, h)
+		open := h.authored("a1", "b1")
+		if !onOpen {
+			open[1].authored = false
+		}
+		h.observe(open...)
+		h.reviewed[1], h.reviewed[2] = "a1", "b1"
+		open[1].head = "b2"
+		h.observe(open...)
+		unit([]int{1, 2})
+		h.pass()
+		h.want("org/repo#group@1@a1,2@b2:unit_changed")
+	}
+}
+
 // With reviews following the first push only, a unit that has a review
-// keeps it; one without gets its first.
+// keeps it.
 func TestUnitReviewFollowsFirstPushOnly(t *testing.T) {
 	h := newHarness(t)
 	h.registry.set(func(p *repos.Preferences, _ *repos.Settings) { p.Updates = repos.UpdatesOnOpen })
 	unit, groups := withUnits(t, h)
-	open := []pr{{number: 1, head: "a1", authored: true}, {number: 2, head: "b1", authored: true}}
+	open := h.authored("a1", "b1")
 	h.observe(open...)
 	id := unit([]int{1, 2})[0]
 	h.reviewed[1], h.reviewed[2] = "a1", "b1"
@@ -133,70 +200,44 @@ func TestUnitReviewFollowsFirstPushOnly(t *testing.T) {
 	}
 	open[1].head = "b2"
 	h.observe(open...)
-	h.reviewed[2] = "b2"
 	h.pass()
 	h.pass()
 	h.want(first)
 }
 
-// Units made before automatic generation was enabled are not caught up, but
-// follow their members' pushes; a unit of one pull request, or whose
-// members automatic generation does not cover, gets no review.
+// A unit seen for the first time is reviewed only if a member had activity
+// within the catch-up window, and units made before automatic generation
+// was enabled are not caught up; both follow their members' later pushes. A
+// unit of one pull request, or whose members automatic generation does not
+// cover, gets no review.
 func TestUnitsWithoutAutomaticReviews(t *testing.T) {
 	h := newHarness(t)
 	unit, _ := withUnits(t, h)
-	unit([]int{1, 2}, []int{1}, []int{3, 4})
-	h.now = time.Now().Add(time.Hour)
-	open := []pr{{number: 1, head: "a1", authored: true}, {number: 2, head: "b1", authored: true}, {number: 3, head: "c1"}, {number: 4, head: "d1"}}
+	open := []pr{{number: 1, head: "a1", authored: true, updated: h.now.Add(-8 * 24 * time.Hour)}, {number: 2, head: "b1", authored: true, updated: h.now.Add(-8 * 24 * time.Hour)}, {number: 3, head: "c1", updated: h.now}, {number: 4, head: "d1", updated: h.now}}
 	h.observe(open...)
 	h.reviewed[1], h.reviewed[2], h.reviewed[3], h.reviewed[4] = "a1", "b1", "c1", "d1"
+	unit([]int{1, 2}, []int{1}, []int{3, 4})
 	h.pass()
 	h.want()
-	open[0].head, open[2].head = "a2", "c2"
+	release := h.hold()
+	open[0].head, open[0].updated, open[2].head = "a2", h.now, "c2"
 	h.observe(open...)
 	h.pass()
 	member := "org/repo#1@a2:new_head"
 	h.want(member)
-	h.waitIdle()
 	h.reviewed[1], h.reviewed[3] = "a2", "c2"
+	release()
 	h.pass()
 	h.want(member, "org/repo#group@1@a2,2@b1:unit_changed")
 }
 
-// A member's review kept for a newer head (review on change) is current at
-// that head, so its unit does not wait for a review that will not come.
-func TestSavedHeadCountsAKeptHead(t *testing.T) {
-	ctx := context.Background()
-	clone := repos.Clone{CommonDir: t.TempDir(), Repository: "org/repo"}
-	versions, err := store.Open(clone.CommonDir, "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := store.Key{Repository: "org/repo", Number: 1}
-	if head, err := SavedHead(ctx, clone, 1); err != nil || head != "" {
-		t.Fatalf("no review: %q %v", head, err)
-	}
-	document := []byte(`{"schema":"baum.review/1","review":{"repository":"org/repo","pull_request":1,"version":1,"head":"a1"},"summary":{"title":"t","text":"x"},"sections":[]}`)
-	if err := versions.Put(ctx, key, store.Version{}, store.Version{Metadata: store.Metadata{Version: 1, Head: "a1"}, Document: document}); err != nil {
-		t.Fatal(err)
-	}
-	if head, err := SavedHead(ctx, clone, 1); err != nil || head != "a1" {
-		t.Fatalf("saved: %q %v", head, err)
-	}
-	if err := versions.KeepHead(ctx, key, 1, "a2", "base", "a comment", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if head, err := SavedHead(ctx, clone, 1); err != nil || head != "a2" {
-		t.Fatalf("kept: %q %v", head, err)
-	}
-}
-
 // A unit waits for a draft member to be marked ready, though its key does
-// not change then.
+// not change then, also when GitHub shows the draft before discovery does.
 func TestUnitReviewWaitsForADraftMember(t *testing.T) {
 	h := newHarness(t)
 	unit, _ := withUnits(t, h)
-	open := []pr{{number: 1, head: "a1", authored: true}, {number: 2, head: "b1", authored: true, draft: true}}
+	open := h.authored("a1", "b1")
+	open[1].draft = true
 	h.observe(open...)
 	unit([]int{1, 2})
 	h.reviewed[1], h.reviewed[2] = "a1", "b1"
@@ -204,6 +245,11 @@ func TestUnitReviewWaitsForADraftMember(t *testing.T) {
 	h.want()
 	open[1].draft = false
 	h.observe(open...)
+	h.exec.setHead(2, "b1", true)
+	h.pass()
+	h.want()
+	h.exec.setHead(2, "b1", false)
+	h.now = h.now.Add(2 * time.Minute)
 	h.pass()
 	h.want("org/repo#group@1@a1,2@b1:unit_changed")
 }
@@ -215,7 +261,7 @@ func TestInterruptedUnitReviewIsRetriedOnce(t *testing.T) {
 	unit, _ := withUnits(t, h)
 	h.exec.block = make(chan struct{})
 	h.exec.started = make(chan struct{}, 10)
-	open := []pr{{number: 1, head: "a1", authored: true}, {number: 2, head: "b1", authored: true}}
+	open := h.authored("a1", "b1")
 	h.observe(open...)
 	unit([]int{1, 2})
 	h.reviewed[1], h.reviewed[2] = "a1", "b1"

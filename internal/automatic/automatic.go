@@ -72,6 +72,9 @@ type Queue interface {
 	CancelDisallowedAutomatic() []jobs.Job
 	// QueuedAutomatic lists the automatic jobs waiting to start.
 	QueuedAutomatic() []jobs.Job
+	// Current lists the queued and running jobs, among others: a unit
+	// waits for its members' reviews in flight.
+	Current() []jobs.Job
 }
 
 // queuedPerSlot bounds the automatic jobs a pass leaves waiting in the queue:
@@ -235,6 +238,9 @@ type prState struct {
 	Draft     bool   `json:"draft,omitempty"`
 	// Eligible is whether the latest snapshot allowed an automatic job.
 	Eligible bool `json:"eligible,omitempty"`
+	// Updated is when GitHub last saw activity on the PR, as the latest
+	// snapshot reported it.
+	Updated time.Time `json:"updated,omitzero"`
 	// Pending is a head that needs an automatic job; Trigger says why.
 	Pending string `json:"pending,omitempty"`
 	Trigger string `json:"trigger,omitempty"`
@@ -541,7 +547,7 @@ func (s *Scheduler) Observe(ctx context.Context, snapshot discovery.Snapshot) {
 			// A run interrupted before this baseline (before an off, say) is
 			// not retried for the head it recorded: re-enabling catches up on
 			// nothing.
-			rs.PRs[pr.Number] = &prState{Head: pr.HeadSHA, Retried: pr.HeadSHA, Requested: pr.ReviewRequestedFromMe, TeamKnown: pr.TeamMembershipKnown, Draft: pr.Draft, Eligible: eligible(pr, v)}
+			rs.PRs[pr.Number] = &prState{Head: pr.HeadSHA, Retried: pr.HeadSHA, Requested: pr.ReviewRequestedFromMe, TeamKnown: pr.TeamMembershipKnown, Draft: pr.Draft, Eligible: eligible(pr, v), Updated: pr.UpdatedAt}
 		}
 		rs.AwaitingBaseline = false
 		s.save()
@@ -564,7 +570,7 @@ func (s *Scheduler) Observe(ctx context.Context, snapshot discovery.Snapshot) {
 		// Marking a draft ready for review counts as a trigger.
 		ready := previous.Head != "" && previous.Draft && !pr.Draft
 		previous.Head, previous.Requested, previous.TeamKnown, previous.Draft = pr.HeadSHA, pr.ReviewRequestedFromMe, pr.TeamMembershipKnown, pr.Draft
-		previous.Eligible = eligible(pr, v)
+		previous.Eligible, previous.Updated = eligible(pr, v), pr.UpdatedAt
 		switch {
 		case (newHead || newRequest || ready) && previous.Eligible && pr.HeadSHA != previous.Done:
 			trigger := jobs.TriggerReadyForReview
@@ -806,6 +812,12 @@ func (s *Scheduler) Pass(ctx context.Context) {
 		rs := state.Repositories[strings.ToLower(j.Repository)]
 		if rs == nil || j.CreatedAt.Before(rs.Since) {
 			continue
+		}
+		// A unit's review is submitted again by reviewUnits once its
+		// members are ready.
+		if st := rs.Units[j.Group]; j.Group != "" && st != nil && st.Refused != j.ID {
+			st.Done, st.Refused = "", j.ID
+			changed = true
 		}
 		pr := rs.PRs[j.PR]
 		if pr == nil || pr.Head != j.HeadSHA || !pr.Eligible || pr.Pending != "" || pr.Refused == j.ID {
@@ -1068,28 +1080,19 @@ func (s *Scheduler) Gate(j jobs.Job) jobs.Admission {
 	return jobs.Admission{}
 }
 
-// SavedHead is the head the PR's latest saved review in the clone's version
-// store covers: its own, or the newer head it was kept for (store.Kept). ""
-// when there is none.
+// SavedHead is the head of the PR's latest saved review in the clone's
+// version store, "" when there is none.
 func SavedHead(ctx context.Context, clone repos.Clone, number int) (string, error) {
 	versions, err := store.Open(clone.CommonDir, "", false)
 	if err != nil {
 		return "", err
 	}
-	key := store.Key{Repository: clone.Repository, Number: number}
-	latest, err := versions.Latest(ctx, key)
+	latest, err := versions.Latest(ctx, store.Key{Repository: clone.Repository, Number: number})
 	if errors.Is(err, store.ErrNotFound) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
-	}
-	kept, err := versions.KeptHead(ctx, key, latest.Metadata.Version)
-	if err != nil {
-		return "", err
-	}
-	if kept != nil {
-		return kept.Head, nil
 	}
 	return latest.Metadata.Head, nil
 }
