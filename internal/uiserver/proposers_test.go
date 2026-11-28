@@ -59,6 +59,7 @@ func (q *countingQueue) SubmitAutomatic(context.Context, jobs.AutomaticRequest) 
 func (q *countingQueue) Interrupted() []jobs.Job     { return nil }
 func (q *countingQueue) Refused() []jobs.Job         { return nil }
 func (q *countingQueue) QueuedAutomatic() []jobs.Job { return nil }
+func (q *countingQueue) Current() []jobs.Job         { return nil }
 func (q *countingQueue) CancelDisallowedAutomatic() []jobs.Job {
 	q.cancels.Add(1)
 	return nil
