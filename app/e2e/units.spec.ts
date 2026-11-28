@@ -1,0 +1,311 @@
+import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Job, ReviewGroup } from "../src/api";
+import type { Unit } from "../src/units";
+import { launchURL } from "./inbox-helpers";
+
+// Review units in the lists and on their own page. The lists' rows and the
+// page's review states use a unit added to the fixture's answers (`unit`,
+// over its #7 and #11); the way from a pull request's "Part of" strip uses
+// the fixture's own units (units_fixture_test.go). UNITS_SHOTS=<dir> also
+// writes the list row and the unit page, light and dark, wide and narrow.
+
+const SHOTS = process.env.UNITS_SHOTS ?? "";
+
+test.afterEach(async ({ page }) => {
+  // A background read may still be in flight when the page closes.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+const ID = "unit-e2e";
+const INTENT =
+  "Let reviewers read a session's pull requests together, at the level the work was done at.";
+
+/** The unit as `api/groups` lists it, in one of the page's states. */
+function unitGroup(state: { versions: number; outdated?: boolean }, members = [7, 11]) {
+  return {
+    id: ID,
+    repository: "acme/demo",
+    name: "Review the pull requests of a session together",
+    members,
+    stack: false,
+    created_at: "2026-11-27T10:00:00Z",
+    updated_at: "2026-11-27T10:00:00Z",
+    version_count: state.versions,
+    latest: state.versions
+      ? {
+          version: state.versions,
+          generated_at: "2026-11-27T11:00:00Z",
+          backend: "claude",
+          model: "claude-sonnet-4-5",
+          recorded_cost_usd: null,
+        }
+      : null,
+    risk_score: state.versions ? { score: 3, status: "assessed" } : null,
+    reviewed: [],
+    outdated: state.outdated ?? false,
+    unit: { kind: "feature", intent: INTENT, scoper: "session" },
+  } satisfies ReviewGroup;
+}
+
+/** The unit as `api/units/<id>` describes it. */
+function unitView(members: { number: number; title: string; state: string }[]): Unit {
+  return {
+    id: ID,
+    kind: "feature",
+    title: "Review the pull requests of a session together",
+    intent: INTENT,
+    reasons: ["Session live-e2e and the pull requests it opened or made commits in."],
+    pull_requests: members.map((m) => ({
+      ...m,
+      url: `https://github.com/acme/demo/pull/${m.number}`,
+      review_page: true,
+      method: "pr_created",
+      confidence: 1,
+      reason: `Opened by session live-e2e.`,
+    })),
+    issues: [
+      {
+        key: "DEMO-42",
+        title: "Improve review navigation",
+        state: "In progress",
+        url: "https://linear.app/acme/issue/DEMO-42",
+        method: "session_prompt",
+        confidence: 0.9,
+        reason: "Named in the session's first prompt.",
+      },
+    ],
+    sessions: [
+      {
+        id: "live-e2e",
+        agent: "claude-code",
+        title: "Reuse the hosted PR page",
+        method: "root_session",
+        confidence: 1,
+        reason: "The root session.",
+      },
+    ],
+  };
+}
+
+const OPEN = [
+  { number: 7, title: "Reuse the existing PR page", state: "open" },
+  { number: 11, title: "A branch behind its base", state: "open" },
+];
+
+/** What the mocked routes answer, changed between the states a test walks. */
+type Answers = {
+  groups: ReturnType<typeof unitGroup>[];
+  unit: Unit;
+  jobs?: Job[];
+};
+
+/** Adds `answers` to the fixture's: the unit joins its groups, and its own
+ *  routes answer from it. A version is the fixture's saved review of #7. */
+async function routeUnit(page: Page, answers: Answers) {
+  const base = (route: Route) =>
+    route
+      .request()
+      .url()
+      .replace(/api\/.*$/, "");
+  await page.route(
+    (url) => url.pathname.endsWith("/api/groups"),
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { groups?: ReviewGroup[] };
+      await route.fulfill({
+        response,
+        json: { ...body, groups: [...(body.groups ?? []), ...answers.groups] },
+      });
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/units/${ID}`),
+    (route) => route.fulfill({ json: { unit: answers.unit } }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/api/jobs"),
+    async (route) => {
+      if (!answers.jobs) return route.fallback();
+      await route.fulfill({ json: { jobs: answers.jobs } });
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/versions`),
+    (route) =>
+      route.fulfill({
+        json: [{ version: 1, model: "claude-sonnet-4-5", recorded_cost_usd: null }],
+      }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/document`),
+    async (route) => {
+      const index = (await (await route.fetch({ url: `${base(route)}api/index` })).json()) as {
+        entries: { clone_id?: string; historical: boolean; pull_request: { number: number } }[];
+      };
+      const seven = index.entries.find((e) => e.pull_request.number === 7 && !e.historical);
+      const doc = await route.fetch({
+        url: `${base(route)}api/document?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
+      });
+      await route.fulfill({ json: await doc.json() });
+    },
+  );
+}
+
+async function signIn(page: Page) {
+  await page.goto(await launchURL());
+  await page.waitForURL(/\/s\//);
+}
+
+async function go(page: Page, search: string) {
+  await page.goto(`${new URL(page.url()).pathname}?${search}`);
+}
+
+async function shoot(page: Page, name: string) {
+  if (!SHOTS) return;
+  for (const width of [1280, 420]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.screenshot({
+        path: `${SHOTS}/${name}-${width < 600 ? "narrow" : "wide"}-${scheme}.png`,
+        animations: "disabled",
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
+test("the lists show a unit as one row holding its pull requests", async ({ page }) => {
+  // A second, newer unit shares #11 with the first: the first holds it, and
+  // the second's lone #9 keeps its own row.
+  const other = {
+    ...unitGroup({ versions: 0 }, [9, 11]),
+    id: "unit-e2e-newer",
+    name: "Keep the review head readable",
+  };
+  const answers: Answers = { groups: [unitGroup({ versions: 1 }), other], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, "page=pulls");
+  const row = page.locator(`[data-row-id="group:${ID}"]`);
+  await expect(row.getByRole("link", { name: unitGroup({ versions: 1 }).name })).toBeVisible();
+  await expect(row.getByText("Unit of 2")).toBeVisible();
+  await expect(page.locator('[data-row-id="group:unit-e2e-newer"]')).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "A fork requiring confirmation" })).toBeVisible();
+  // The unit's pull requests wait under its row until it is opened.
+  await expect(page.getByRole("link", { name: "Reuse the existing PR page" })).toBeHidden();
+  await row.getByRole("button", { name: /^Expand/ }).click();
+  await expect(page.getByRole("link", { name: "Reuse the existing PR page" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "A branch behind its base" })).toBeVisible();
+  await shoot(page, "unit-row");
+
+  // The inbox holds it the same way, named as a unit. Earlier tests may have
+  // snoozed or cleared #7, so the unit there holds the pull requests the
+  // inbox keeps for you.
+  answers.groups = [unitGroup({ versions: 1 }, [8, 10, 11])];
+  await go(page, "page=inbox");
+  const line = page.locator(".upnext-row", { hasText: "Unit of 3" });
+  await expect(line).toContainText("Review the pull requests of a session together");
+  await line.click();
+  await expect(page.getByRole("link", { name: "Open the unit" })).toBeVisible();
+  await expect(page.getByText(INTENT)).toBeVisible();
+});
+
+test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
+  test.slow();
+  const answers: Answers = { groups: [unitGroup({ versions: 0 })], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+
+  await expect(page.getByRole("heading", { level: 1, name: answers.unit.title })).toBeVisible();
+  await expect(page.getByText("Feature unit", { exact: true })).toBeVisible();
+  await expect(page.getByText(INTENT)).toBeVisible();
+
+  // No review yet.
+  await expect(page.getByRole("heading", { name: "No unit review yet" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Generate review" })).toBeVisible();
+
+  // Its members fold open to each with why it is in the unit.
+  const fold = page.getByRole("button", { name: "2 pull requests · 1 issue · 1 session" });
+  await fold.click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  await expect(members.getByText(answers.unit.reasons[0]!)).toBeVisible();
+  await expect(members.getByRole("link", { name: "A branch behind its base" })).toHaveAttribute(
+    "href",
+    /repository=acme%2Fdemo&pr=11$/,
+  );
+  await expect(members.getByText("Opened by session live-e2e.").first()).toBeVisible();
+  await expect(members.getByRole("link", { name: "Improve review navigation" })).toBeVisible();
+  await expect(members.getByRole("link", { name: "Reuse the hosted PR page" })).toBeVisible();
+  await shoot(page, "unit-members");
+  await fold.click();
+
+  // Generating.
+  answers.jobs = [
+    {
+      id: "unit-job",
+      clone: "",
+      repository: "acme/demo",
+      pr: 0,
+      state: "running",
+      phase: "review",
+      calls: 0,
+      tokens: 0,
+      repairs: 0,
+      actual_cost_usd: null,
+      group: ID,
+    },
+  ];
+  await page.reload();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Generating the unit review" }),
+  ).toBeVisible();
+
+  // Outdated: the saved review shows with a notice to generate it again.
+  answers.jobs = [];
+  answers.groups = [unitGroup({ versions: 1, outdated: true })];
+  await page.reload();
+  const notice = page.getByText(/Pull requests joined or left the unit, or got new commits/);
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole("button", { name: "Regenerate" }).first()).toBeVisible();
+
+  // Current: the review alone.
+  answers.groups = [unitGroup({ versions: 1 })];
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "No unit review yet" })).toHaveCount(0);
+  await shoot(page, "unit-page");
+
+  // A unit with one pull request to review has its review stand in.
+  answers.groups = [unitGroup({ versions: 0 })];
+  answers.unit = unitView([
+    OPEN[0]!,
+    { number: 11, title: "A branch behind its base", state: "closed" },
+  ]);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "One pull request" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Open #7's review" }).click();
+  await expect(page).toHaveURL(/pr=7$/);
+});
+
+test("a pull request's Part of strip opens the unit's page", async ({ page }) => {
+  await signIn(page);
+  await go(page, "repository=acme%2Fdemo&pr=7");
+  await page.getByRole("link", { name: "Open the unit Reuse the hosted review viewer" }).click();
+  await expect(page).toHaveURL(/group=/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Reuse the hosted review viewer" }),
+  ).toBeVisible();
+  await expect(page.getByText("Feature unit", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Serve saved reviews with the hosted review viewer, so the local"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "3 pull requests · 2 issues · 1 session" }).click();
+  await expect(
+    page.getByRole("region", { name: "Unit members" }).getByText("Opened by session live-e2e."),
+  ).toHaveCount(2);
+});

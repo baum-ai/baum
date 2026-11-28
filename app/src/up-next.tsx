@@ -61,6 +61,8 @@ import {
   request,
   groupJob,
   reviewJob,
+  groupRows,
+  groupKind,
   sameRepository,
   watchableFix,
   type Entry,
@@ -900,21 +902,8 @@ export function withGroups<S extends { rows: Row[] }>(
   sorted = false,
 ): (Omit<S, "rows"> & { lines: Line[] })[] {
   const owner = new Map<Row, GroupRow>();
-  for (const group of groups) {
-    const members = sections
-      .flatMap((section) => section.rows)
-      .filter(
-        (row) =>
-          !owner.has(row) &&
-          sameRepository(row.entry.pull_request.repository, group.repository) &&
-          group.members.includes(row.entry.pull_request.number),
-      )
-      .sort(
-        (a, b) =>
-          group.members.indexOf(a.entry.pull_request.number) -
-          group.members.indexOf(b.entry.pull_request.number),
-      );
-    if (members.length === 0) continue;
+  const rows = sections.flatMap((section) => section.rows);
+  for (const { group, members } of groupRows(groups, rows, (row) => row.entry.pull_request)) {
     const line: GroupRow = { key: groupKey(group), group, members };
     for (const member of members) owner.set(member, line);
   }
@@ -2238,11 +2227,11 @@ function UnreadBadge({ activity }: { activity?: Activity }) {
   );
 }
 
-/** A group's kind in words: "Stack of 3" or "Group of 2". */
+/** A group's kind in words: "Stack of 3", "Unit of 3" or "Group of 2". */
 function groupName(group: ReviewGroup) {
   // A stack's merged and closed members still count: it is the stack it was.
   const size = group.members.length + (group.landed?.length ?? 0);
-  return `${group.stack ? "Stack" : "Group"} of ${formatCount(size)}`;
+  return `${groupKind(group)} of ${formatCount(size)}`;
 }
 
 /** What a group's shown members wait on, in words: "1 to merge and 2 to fix". */
@@ -3233,18 +3222,18 @@ function GroupPanel({
   const base = bases.size === 1 ? [...bases][0] : "";
   // A ready review says so through its risk and What changed; only its
   // absence or age needs a word.
+  const kind = groupKind(group).toLowerCase();
   const review =
     group.version_count === 0
-      ? "There is no group review yet; generate one from its page."
+      ? `There is no ${kind} review yet; generate one from its page.`
       : group.outdated
-        ? "The group review covers earlier commits of its pull requests."
+        ? `The ${kind} review covers earlier commits of its pull requests.`
         : "";
   const score = group.risk_score?.score ?? null;
-  const kind = group.stack ? "stack" : "group";
   return (
     <article className="upnext-panel" aria-labelledby="upnext-title">
       <div className="upnext-panel-meta">
-        <span className="upnext-chip upnext-chip-waiting">{group.stack ? "Stack" : "Group"}</span>
+        <span className="upnext-chip upnext-chip-waiting">{groupKind(group)}</span>
         <span className="upnext-panel-where">
           {group.repository} · {plural(total, "pull request")}
         </span>
@@ -3281,6 +3270,7 @@ function GroupPanel({
           </div>
         ) : null}
       </dl>
+      {group.unit?.intent ? <p className="upnext-why">{group.unit.intent}</p> : null}
       {review ? <p className="upnext-why">{review}</p> : null}
       <div className="upnext-actions">
         <Link href={href} className={cn("upnext-primary", PRIMARY)}>

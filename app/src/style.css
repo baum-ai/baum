@@ -5311,6 +5311,24 @@ dialog.local-message-reader[open] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The fold's line, with the way to the unit's page at its end. */
+.local-unit-line {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.local-unit-open {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-base);
+  text-decoration: none;
+}
+.local-unit-open:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
 .local-unit-panel {
   margin-bottom: 0;
 }

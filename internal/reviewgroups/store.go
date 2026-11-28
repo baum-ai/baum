@@ -440,11 +440,12 @@ func (s *Store) Summary(ctx context.Context, id string) (Summary, error) {
 }
 
 // Summaries reads the latest summary and version count of every live group
-// in one query. Groups without versions have no entry.
+// and review unit in one query. Those without versions have no entry.
 func (s *Store) Summaries(ctx context.Context) (map[string]Summary, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT v.group_id, c.n, v.metadata, v.summary
 FROM (SELECT group_id, COUNT(*) AS n, MAX(version) AS latest FROM versions
-      WHERE group_id IN (SELECT id FROM groups WHERE deleted=0) GROUP BY group_id) c
+      WHERE group_id IN (SELECT id FROM groups WHERE deleted=0 UNION SELECT id FROM units WHERE deleted=0)
+      GROUP BY group_id) c
 JOIN versions v ON v.group_id=c.group_id AND v.version=c.latest`)
 	if err != nil {
 		return nil, err

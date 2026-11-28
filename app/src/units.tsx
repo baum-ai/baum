@@ -6,6 +6,7 @@ import { ViewerLink } from "@baum/viewer/navigation";
 import { appURL, request, type PR } from "./api";
 import { DecisionsRevision } from "./decisions";
 import { LinearIcon } from "./integrations";
+import { LoadingStatus } from "./nine-dots";
 
 /** Why a member is in its unit, as the scoper or source that added it says. */
 type Why = { method: string; confidence: number; reason: string };
@@ -61,7 +62,7 @@ export function useUnits({ repository, number, updated_at }: PR) {
   return units;
 }
 
-const kindLabel: Record<string, string> = {
+export const kindLabel: Record<string, string> = {
   feature: "Feature",
   fix: "Fix",
   refactor: "Refactor",
@@ -140,26 +141,14 @@ export function PartOf({
   );
 }
 
-function UnitFold({
-  unit,
-  repository,
-  number,
-  linkPrefix,
-}: {
-  unit: Unit;
-  repository: string;
-  number: number;
-  linkPrefix: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const kind = kindLabel[unit.kind];
-  // Issues not read from Linear lately are read once the unit is opened, so
-  // the page never waits on Linear for the units.
+/** A unit's Linear issues as its page shows them. Issues not read from
+ *  Linear lately are read once `active` (the unit opened), so the page never
+ *  waits on Linear; a failed read is tried again when it is active next.
+ *  `count` leaves out a key a pull request only named until Linear read it. */
+export function useUnitIssues(unit: Unit, active: boolean) {
   const pending = unit.issues.filter((issue) => issue.pending).map((issue) => issue.key);
   // What Linear answered for these pending keys; a refetch that brings other
-  // keys reads again, and a failed read is tried again when the unit is
-  // opened next.
+  // keys reads again.
   const pendingKeys = pending.join(",");
   const [answered, setAnswered] = useState<{
     keys: string;
@@ -167,10 +156,10 @@ function UnitFold({
     failed?: boolean;
   } | null>(null);
   const read = answered?.keys === pendingKeys ? answered.issues : null;
-  const wantsRead = open && pending.length > 0 && read === null;
+  const wantsRead = active && pending.length > 0 && read === null;
   useEffect(() => {
-    if (!open) setAnswered((a) => (a?.failed ? null : a));
-  }, [open]);
+    if (!active) setAnswered((a) => (a?.failed ? null : a));
+  }, [active]);
   useEffect(() => {
     if (!wantsRead) return;
     const abort = new AbortController();
@@ -189,147 +178,304 @@ function UnitFold({
     return () => abort.abort();
   }, [wantsRead, pendingKeys]);
   const issues = shownIssues(unit.issues, read);
-  // A key a pull request only named counts once Linear has read it.
-  const issueCount = issues.filter(
-    (issue) => !(issue.reading && issue.method === "named_by"),
-  ).length;
+  const count = issues.filter((issue) => !(issue.reading && issue.method === "named_by")).length;
+  return { issues, count };
+}
+
+/** One review unit, as `api/units/<id>` describes it; null until read or
+ *  when it cannot be read. Read again with `revision`. */
+export function useUnit(id: string, revision: unknown) {
+  const [unit, setUnit] = useState<Unit | null>(null);
+  const events = useContext(DecisionsRevision);
+  useEffect(() => {
+    if (!id) return;
+    const abort = new AbortController();
+    request<{ unit?: Unit }>(`api/units/${encodeURIComponent(id)}`, undefined, "GET", abort.signal)
+      .then((answer) => {
+        if (!abort.signal.aborted && answer.unit) setUnit(answer.unit);
+      })
+      .catch(() => {
+        /* The page reads the same without its members' reasons. */
+      });
+    return () => abort.abort();
+  }, [id, revision, events]);
+  return unit;
+}
+
+/** "3 pull requests · 2 issues": what a unit holds. */
+export function unitCounts(unit: Unit, issueCount: number) {
+  return `${count(unit.pull_requests.length, "pull request", "pull requests")}${
+    issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""
+  }`;
+}
+
+/** The address of a unit's page. */
+export function unitHref(id: string, linkPrefix: string) {
+  return appURL(`?${linkPrefix}group=${encodeURIComponent(id)}`);
+}
+
+function UnitFold({
+  unit,
+  repository,
+  number,
+  linkPrefix,
+}: {
+  unit: Unit;
+  repository: string;
+  number: number;
+  linkPrefix: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const kind = kindLabel[unit.kind];
+  const { issues, count: issueCount } = useUnitIssues(unit, open);
   return (
     <div className="local-group-fold local-unit">
-      <button
-        type="button"
-        className="local-group-toggle local-unit-toggle"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
-        <span className="flex-none text-tertiary">Part of</span>
-        {kind ? (
-          <Badge size="compact" className="flex-none">
-            {kind}
-          </Badge>
-        ) : null}
-        <span className="local-unit-title" title={unit.title}>
-          {unit.title}
-        </span>
-        <span className="flex-none text-tertiary">
-          {count(unit.pull_requests.length, "pull request", "pull requests")}
-          {issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""}
-        </span>
-      </button>
+      <div className="local-unit-line">
+        <button
+          type="button"
+          className="local-group-toggle local-unit-toggle"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
+          <span className="flex-none text-tertiary">Part of</span>
+          {kind ? (
+            <Badge size="compact" className="flex-none">
+              {kind}
+            </Badge>
+          ) : null}
+          <span className="local-unit-title" title={unit.title}>
+            {unit.title}
+          </span>
+          <span className="flex-none text-tertiary">{unitCounts(unit, issueCount)}</span>
+        </button>
+        <ViewerLink
+          href={unitHref(unit.id, linkPrefix)}
+          className="local-unit-open"
+          aria-label={`Open the unit ${unit.title}`}
+        >
+          Open unit
+        </ViewerLink>
+      </div>
       {open ? (
         <section
           id={id}
           aria-label={`Unit ${unit.title}`}
           className="local-group-panel local-unit-panel"
         >
-          <header className="local-unit-head">
+          <UnitMembers
+            unit={unit}
+            issues={issues}
+            repository={repository}
+            number={number}
+            linkPrefix={linkPrefix}
+          >
             {/* The line above may cut a long title short. */}
             <p className="text-base font-medium text-primary">{unit.title}</p>
             <p className="text-base text-secondary">{unit.intent}</p>
-            {unit.reasons.map((reason) => (
-              <p key={reason} className="text-xs text-tertiary">
-                {reason}
-              </p>
-            ))}
-          </header>
-          <UnitList label="Pull requests">
-            {unit.pull_requests.map((p) => (
-              <li key={p.number} className="local-group-member local-unit-member">
-                <span className="local-group-number">#{p.number}</span>
-                <div className="local-group-member-title">
-                  {p.number === number ? (
-                    <span className="local-unit-this">
-                      <span className="local-unit-name">{p.title || `#${p.number}`}</span>
-                      <Badge size="compact" tone="info">
-                        This pull request
-                      </Badge>
-                    </span>
-                  ) : p.review_page ? (
-                    <ViewerLink
-                      href={appURL(
-                        `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
-                      )}
-                    >
-                      {p.title || `#${p.number}`}
-                    </ViewerLink>
-                  ) : p.url ? (
-                    <a href={p.url} target="_blank" rel="noreferrer" title="Open on GitHub">
-                      {p.title || `#${p.number}`}
-                    </a>
-                  ) : (
-                    <span className="local-unit-name">{p.title || `#${p.number}`}</span>
-                  )}
-                  <MemberWhy why={p}>
-                    {p.state === "merged" ? (
-                      <span className="local-merged">
-                        <MergeIcon size={13} className="flex-none" />
-                        Merged
-                      </span>
-                    ) : stateLabel[p.state] ? (
-                      <span>{stateLabel[p.state]}</span>
-                    ) : null}
-                  </MemberWhy>
-                </div>
-              </li>
-            ))}
-          </UnitList>
-          {issues.length > 0 ? (
-            <UnitList label="Linear issues">
-              {issues.map((issue) => (
-                <li key={issue.asked} className="local-group-member local-unit-member">
-                  <span className="local-group-number inline-flex items-center gap-1.5">
-                    <LinearIcon size={12} />
-                    {issue.key}
-                  </span>
-                  <div className="local-group-member-title">
-                    {issue.url ? (
-                      <a href={issue.url} target="_blank" rel="noreferrer" title="Open in Linear">
-                        {issue.title || issue.key}
-                      </a>
-                    ) : (
-                      <span className="local-unit-name text-tertiary">
-                        {issue.reading ? "Reading from Linear…" : "Not read from Linear"}
-                      </span>
-                    )}
-                    <MemberWhy why={issue}>
-                      {issue.state ? <span>{issue.state}</span> : null}
-                    </MemberWhy>
-                  </div>
-                </li>
-              ))}
-            </UnitList>
-          ) : null}
-          {unit.sessions.length > 0 ? (
-            <UnitList label="Sessions">
-              {unit.sessions.map((session) => (
-                <li key={session.id} className="local-group-member local-unit-member">
-                  <span className="local-group-number">
-                    <SessionsIcon size={13} />
-                  </span>
-                  <div className="local-group-member-title">
-                    {session.agent ? (
-                      <ViewerLink
-                        href={appURL(
-                          `?page=sessions&session=${encodeURIComponent(`${session.agent}:${session.id}`)}`,
-                        )}
-                      >
-                        {session.title || session.id}
-                      </ViewerLink>
-                    ) : (
-                      <span className="local-unit-name">{session.title || session.id}</span>
-                    )}
-                    <MemberWhy why={session} />
-                  </div>
-                </li>
-              ))}
-            </UnitList>
-          ) : null}
+          </UnitMembers>
         </section>
       ) : null}
     </div>
   );
 }
+
+/** A unit's members, each with why it is in the unit: why the unit was
+ *  formed (under `children`, the head), then its pull requests, Linear issues
+ *  and sessions. `number` is the pull request whose page this is, marked and
+ *  not linked. */
+export function UnitMembers({
+  unit,
+  issues,
+  repository,
+  number,
+  linkPrefix,
+  children,
+}: {
+  unit: Unit;
+  issues: ReturnType<typeof useUnitIssues>["issues"];
+  repository: string;
+  number?: number;
+  linkPrefix: string;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      {children || unit.reasons.length > 0 ? (
+        <header className="local-unit-head">
+          {children}
+          {unit.reasons.map((reason) => (
+            <p key={reason} className="text-xs text-tertiary">
+              {reason}
+            </p>
+          ))}
+        </header>
+      ) : null}
+      <UnitList label="Pull requests">
+        {unit.pull_requests.map((p) => (
+          <li key={p.number} className="local-group-member local-unit-member">
+            <span className="local-group-number">#{p.number}</span>
+            <div className="local-group-member-title">
+              {p.number === number ? (
+                <span className="local-unit-this">
+                  <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+                  <Badge size="compact" tone="info">
+                    This pull request
+                  </Badge>
+                </span>
+              ) : p.review_page ? (
+                <ViewerLink
+                  href={appURL(
+                    `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
+                  )}
+                >
+                  {p.title || `#${p.number}`}
+                </ViewerLink>
+              ) : p.url ? (
+                <a href={p.url} target="_blank" rel="noreferrer" title="Open on GitHub">
+                  {p.title || `#${p.number}`}
+                </a>
+              ) : (
+                <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+              )}
+              <MemberWhy why={p}>
+                {p.state === "merged" ? (
+                  <span className="local-merged">
+                    <MergeIcon size={13} className="flex-none" />
+                    Merged
+                  </span>
+                ) : stateLabel[p.state] ? (
+                  <span>{stateLabel[p.state]}</span>
+                ) : null}
+              </MemberWhy>
+            </div>
+          </li>
+        ))}
+      </UnitList>
+      {issues.length > 0 ? (
+        <UnitList label="Linear issues">
+          {issues.map((issue) => (
+            <li key={issue.asked} className="local-group-member local-unit-member">
+              <span className="local-group-number inline-flex items-center gap-1.5">
+                <LinearIcon size={12} />
+                {issue.key}
+              </span>
+              <div className="local-group-member-title">
+                {issue.url ? (
+                  <a href={issue.url} target="_blank" rel="noreferrer" title="Open in Linear">
+                    {issue.title || issue.key}
+                  </a>
+                ) : (
+                  <span className="local-unit-name text-tertiary">
+                    {issue.reading ? "Reading from Linear…" : "Not read from Linear"}
+                  </span>
+                )}
+                <MemberWhy why={issue}>{issue.state ? <span>{issue.state}</span> : null}</MemberWhy>
+              </div>
+            </li>
+          ))}
+        </UnitList>
+      ) : null}
+      {unit.sessions.length > 0 ? (
+        <UnitList label="Sessions">
+          {unit.sessions.map((session) => (
+            <li key={session.id} className="local-group-member local-unit-member">
+              <span className="local-group-number">
+                <SessionsIcon size={13} />
+              </span>
+              <div className="local-group-member-title">
+                {session.agent ? (
+                  <ViewerLink
+                    href={appURL(
+                      `?page=sessions&session=${encodeURIComponent(`${session.agent}:${session.id}`)}`,
+                    )}
+                  >
+                    {session.title || session.id}
+                  </ViewerLink>
+                ) : (
+                  <span className="local-unit-name">{session.title || session.id}</span>
+                )}
+                <MemberWhy why={session} />
+              </div>
+            </li>
+          ))}
+        </UnitList>
+      ) : null}
+    </>
+  );
+}
+
+/** A unit's page's head line: its intent, then its members folded to a line
+ *  ("3 pull requests · 2 issues") that opens to each with why it is in the
+ *  unit, as the pull request page's "Part of" does. Until the unit is read,
+ *  the line counts `members`. */
+export function UnitAbout({
+  unit,
+  intent,
+  members,
+  repository,
+  linkPrefix,
+}: {
+  unit: Unit | null;
+  intent: string;
+  members: number;
+  repository: string;
+  linkPrefix: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const { issues, count: issueCount } = useUnitIssues(unit ?? NO_UNIT, open);
+  return (
+    <div className="local-group-fold">
+      {intent ? <p className="text-base text-secondary">{intent}</p> : null}
+      <button
+        type="button"
+        className="local-group-toggle"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
+        <span>
+          {unit
+            ? `${unitCounts(unit, issueCount)}${
+                unit.sessions.length > 0
+                  ? ` · ${count(unit.sessions.length, "session", "sessions")}`
+                  : ""
+              }`
+            : count(members, "pull request", "pull requests")}
+        </span>
+      </button>
+      {open ? (
+        <section id={id} aria-label="Unit members" className="local-group-panel local-unit-panel">
+          {unit ? (
+            <UnitMembers
+              unit={unit}
+              issues={issues}
+              repository={repository}
+              linkPrefix={linkPrefix}
+            />
+          ) : (
+            <LoadingStatus block>Loading the unit…</LoadingStatus>
+          )}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+const NO_UNIT: Unit = {
+  id: "",
+  kind: "",
+  title: "",
+  intent: "",
+  reasons: [],
+  pull_requests: [],
+  issues: [],
+  sessions: [],
+};
 
 function UnitList({ label, children }: { label: string; children: ReactNode }) {
   return (

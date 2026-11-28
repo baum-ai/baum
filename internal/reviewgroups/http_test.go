@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -347,6 +348,19 @@ func TestUnitReviewOverHTTP(t *testing.T) {
 	f.heads = map[int]string{7: "aaaaaaa", 8: "bbbbbbb"}
 	if outdated() {
 		t.Fatal("a current unit reads outdated")
+	}
+	// The list holds the unit after the groups, with its kind and intent and
+	// its latest version, as the lists and its page read it.
+	status, raw = f.do(t, http.MethodGet, "/api/groups", "")
+	var list struct {
+		Groups []View `json:"groups"`
+	}
+	if err := json.Unmarshal(raw, &list); status != http.StatusOK || err != nil {
+		t.Fatalf("list %d %s", status, raw)
+	}
+	listed := slices.IndexFunc(list.Groups, func(v View) bool { return v.ID == id })
+	if listed < 0 || list.Groups[listed].Unit == nil || list.Groups[listed].Unit.Scoper != "session" || list.Groups[listed].VersionCount != 3 || list.Groups[listed].Outdated || !reflect.DeepEqual(list.Groups[listed].Members, []int{7, 8}) {
+		t.Fatalf("listed unit %s", raw)
 	}
 	// #8 merged or closed: its head is no longer known.
 	f.heads = map[int]string{7: "aaaaaaa"}

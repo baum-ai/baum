@@ -11,11 +11,13 @@ import (
 )
 
 // seedUnits gives the browser fixture review units for the pull request
-// page's "Part of" strip: acme/demo#7 is in one unit, #11 in two and #10 in
-// none. The first unit also holds #12 (no longer listed, with a saved
-// review), #3 (merged, known only to the decision log), the live-e2e session
-// and Linear issues: DEMO-42, which Linear reads, DEMO-99, which it cannot,
-// and DEMO-41, which #3's branch names.
+// page's "Part of" strip and the unit page: acme/demo#7 is in one unit, #12
+// in two and #10 in none. The first unit also holds #3 (merged, known only to
+// the decision log), the live-e2e session and Linear issues: DEMO-42, which
+// Linear reads, DEMO-99, which it cannot, and DEMO-41, which #3's branch
+// names. No unit holds two pull requests one list shows (#12 is only in
+// saved history), so the lists keep their rows: tests that show a unit's row
+// add one (e2e/units.spec.ts).
 func seedUnits(groups *reviewgroups.Store, decided *decisionlog.Store) error {
 	ctx := context.Background()
 	merged := time.Now().Add(-48 * time.Hour)
@@ -41,18 +43,17 @@ func seedUnits(groups *reviewgroups.Store, decided *decisionlog.Store) error {
 			Members: []reviewgroups.Member{
 				pull(3, decisionlog.MethodPullCreated, 1, "Opened by session live-e2e."),
 				pull(7, decisionlog.MethodPullCreated, 1, "Opened by session live-e2e."),
-				pull(11, "commit_ref", 0.95, "Holds commits made by session live-e2e (2)."),
-				pull(12, "entire_checkpoint", 0.9, "Holds commits made by session live-e2e (1)."),
-				session("live-e2e", "The root session that opened #3, #7 and made commits in #11, #12."),
+				pull(12, "commit_ref", 0.95, "Holds commits made by session live-e2e (2)."),
+				session("live-e2e", "The root session that opened #3 and #7 and made commits in #12."),
 				issue("DEMO-42"), issue("DEMO-99"),
 			}},
 		{Kind: reviewgroups.KindFix, Title: "Keep the review head readable when narrow",
 			Intent:  "Stop the review page's head from wrapping into the rail on narrow windows.",
 			Reasons: []string{"Session needs-e2e and the pull requests it opened or made commits in."},
 			Members: []reviewgroups.Member{
-				pull(9, decisionlog.MethodPullCreated, 1, "Opened by session needs-e2e."),
-				pull(11, "commit_ref", 0.95, "Holds commits made by session needs-e2e (1)."),
-				session("needs-e2e", "The root session that opened #9 and made commits in #11."),
+				pull(3, "commit_ref", 0.95, "Holds commits made by session needs-e2e (1)."),
+				pull(12, decisionlog.MethodPullCreated, 1, "Opened by session needs-e2e."),
+				session("needs-e2e", "The root session that opened #12 and made commits in #3."),
 			}},
 	})
 	return err

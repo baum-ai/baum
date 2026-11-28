@@ -241,10 +241,12 @@ The first scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper").
 `baum internal units <owner/name>` prints a repository's units as JSON.
-A pull request's page shows the units it is in
-(`UnitsAPI`, below). Unit reviews are read through the
+A pull request's page shows the units it is in, and a unit's page its
+members (`UnitsAPI`, below). Unit reviews are read through the
 group routes by the unit's ID (`GET /api/groups/{id}`, its `versions`,
 `document`, `patch` and `file`), with `outdated` as `UnitOutdated` has it.
+`GET /api/groups` lists every live unit with a pull request after the groups,
+read the same way, so the app's lists and pages take units as groups.
 
 ## Storage
 
@@ -421,6 +423,9 @@ when no review has a score), how many open members have a saved review, the
 stack summary (or null) and whether that summary read every open member's
 latest saved review. Its `versions` route answers `[]` and its `document`,
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
+A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
+members) adds `unit`: `{kind, intent, scoper}`; the list holds every live
+unit with a pull request after the groups.
 
 `GET /api/units?repository=&pr=` (`UnitsAPI`) answers `{"units":[UnitView]}`,
 the units the pull request is in, oldest first (none is `[]`): each unit's
@@ -443,6 +448,8 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
   decision log holds, empty when it holds none.
 
 A missing or invalid `repository` or `pr` is `invalid_request` (400).
+`GET /api/units/{id}` answers `{"unit":UnitView}`, one unit as its page shows
+it, or `not_found` (404).
 `POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
 answers `{"issues":{KEY: {key, title, state, url}}}` with those it read. The
 daemon mounts both beside `/api/groups`.

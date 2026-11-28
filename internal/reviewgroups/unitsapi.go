@@ -2,6 +2,7 @@ package reviewgroups
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -115,6 +116,7 @@ type UnitSession struct {
 func (h *UnitsAPI) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/units", h.units)
+	mux.HandleFunc("GET /api/units/{id}", h.unit)
 	mux.HandleFunc("POST /api/units/issues", h.readIssues)
 	return mux
 }
@@ -141,6 +143,25 @@ func (h *UnitsAPI) units(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, map[string]any{"units": views})
+}
+
+// unit answers GET /api/units/{id}: {"unit": UnitView}, as the unit's page
+// shows it.
+func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
+	u, err := h.Store.Unit(r.Context(), r.PathValue("id"))
+	if errors.Is(err, ErrUnitNotFound) {
+		failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
+		return
+	}
+	var views []UnitView
+	if err == nil {
+		views, err = h.views(r.Context(), u.Repository, []Unit{u})
+	}
+	if err != nil {
+		failure(w, http.StatusInternalServerError, "internal", "The review unit could not be read.")
+		return
+	}
+	respond(w, http.StatusOK, map[string]any{"unit": views[0]})
 }
 
 // views describes units of repository with their members' titles, states and

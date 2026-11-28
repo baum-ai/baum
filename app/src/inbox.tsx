@@ -43,7 +43,8 @@ import {
   navigate,
   openExternal,
   rowKey,
-  sameRepository,
+  groupRows,
+  groupKind,
   watchableFix,
   type Entry,
   type Job,
@@ -168,13 +169,7 @@ export function inboxGroups(
           ? own(row)
           : 4;
   const grouped = new Set<Entry>();
-  for (const group of reviewGroups) {
-    const members = rows.filter(
-      (row) =>
-        sameRepository(row.pull_request.repository, group.repository) &&
-        group.members.includes(row.pull_request.number),
-    );
-    if (members.length === 0) continue;
+  for (const { group, members } of groupRows(reviewGroups, rows, (row) => row.pull_request)) {
     for (const member of members) grouped.add(member);
     // Saved history is the lowest bucket, so the highest-priority member
     // puts the group there only when every shown member is historical.
@@ -1018,13 +1013,17 @@ function GroupRow({
             >
               {group.name}
             </Link>
-            {group.stack ? null : <Badge size="compact">Group of {group.members.length}</Badge>}
+            {group.stack ? null : (
+              <Badge size="compact">
+                {groupKind(group)} of {group.members.length}
+              </Badge>
+            )}
           </div>
           <p title={metadata} className="inbox-meta text-xs text-tertiary">
             {metadata}
           </p>
           {!group.stack && !isActiveJob(job) && group.version_count === 0 ? (
-            <span className="inbox-activity">No group review yet</span>
+            <span className="inbox-activity">No {group.unit ? "unit" : "group"} review yet</span>
           ) : null}
         </div>
       </div>

@@ -111,3 +111,35 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 		t.Errorf("issues read: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// GET /api/units/{id} answers one unit as its page shows it; an unknown ID
+// is not found.
+func TestUnitsAPIDescribesOneUnit(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	saved, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Kind: KindFix, Title: "Retry", Intent: "Retry failed uploads.", Members: []Member{
+		{Ref: PullRequestRef(4), Method: "pr_created", Confidence: 1, Reason: "Opened by the session."},
+		{Ref: SessionRef("s2"), Method: "root_session", Confidence: 1, Reason: "The root session."},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := (&UnitsAPI{Store: s}).Handler()
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+saved[0].ID, nil))
+	var body struct {
+		Unit UnitView `json:"unit"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("unit %d %s", rec.Code, rec.Body)
+	}
+	if u := body.Unit; u.ID != saved[0].ID || u.Title != "Retry" || u.Kind != KindFix || len(u.PullRequests) != 1 || u.PullRequests[0].Number != 4 ||
+		u.PullRequests[0].URL != "https://github.com/acme/demo/pull/4" || len(u.Sessions) != 1 || u.Sessions[0].Reason != "The root session." {
+		t.Errorf("unit = %+v", u)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/missing", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("missing unit: %d %s", rec.Code, rec.Body)
+	}
+}

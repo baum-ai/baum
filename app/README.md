@@ -1577,7 +1577,15 @@ its name (as a pull request row's: generating, ready or outdated) and "No
 group review yet" when there is none. A stack group, which baum made for
 stacked pull requests, shows the hosted list's stack icon and member count
 before its name instead of the badge, its riskiest pull request's risk, and
-neither the dot nor that line.
+neither the dot nor that line. A [review unit](../internal/reviewgroups/README.md#review-units)
+is listed the same way, with a "Unit of N" badge and "No unit review yet",
+and so is it in the Inbox ("Unit of N" under its name; its panel adds the
+unit's intent). A pull request is held by one row only (`groupRows`,
+`src/api.ts`): a group the person made first, then a unit, the oldest first,
+then a stack. A unit takes a row only for two or more shown pull requests no
+other row holds, so a pull request in several units shows under the first of
+them, and a unit's lone shown pull request keeps its own row; its other units
+are on its page's "Part of" line.
 A stack's page (`?group=<id>` of a stack group) is its overview, under a bar
 with its name, the way back and Refresh: the Stack chip, repository and count,
 "Stacked on", the size and review time summed, Risk, What changed and the
@@ -1609,12 +1617,28 @@ Treat local Entire checkpoint sessions as candidates"),
 and the Jobs page tags a group job "Review group" above its name. Groups across
 repositories are not supported yet.
 
+A review unit's page (`?group=<unit id>`; `api/groups` lists units after the
+groups, with `unit`: kind, intent and scoper) is a group's page with the
+unit's title as heading and its kind as a badge ("Feature unit"). Under the
+title are its intent and, folded to a line ("3 pull requests · 2 issues · 1
+session"), its members as the "Part of" line shows them (`api/units/<id>`):
+why the unit was formed, then each pull request, Linear issue and session with
+why it is in the unit. It has no Rename, Add, Remove or Delete: its scoper
+keeps its members. Its review, versions, Generate and Regenerate, rail and
+Activity are a group's, in the unit's words ("No unit review yet", "Generating
+the unit review"); an outdated unit says pull requests joined or left it or
+got new commits. A unit with fewer than two open or merged pull requests has
+no review of its own: the page says so and links to that pull request's
+review. A pull request's page leaves its units out of the stacks and groups
+it links on its subtitle line; they are on its "Part of" line instead, and Go
+to lists them as "Review unit".
+
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
 each: "Part of", the unit's kind as a pill, its title and how many pull
 requests and Linear issues it holds. A pull request in no unit has no such
 line. A line opens (and closes) the unit (a long title is cut, whole on
-hover): its full title, intent and why it was formed, then its pull requests,
+hover), with "Open unit" at the line's end, which opens the unit's page (below): its full title, intent and why it was formed, then its pull requests,
 Linear issues and sessions, each with its state and why it is in the unit
 (the reason, then how it was found, such as "commit link", and the
 confidence). This pull request is marked and not linked; a sibling the app lists

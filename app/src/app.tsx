@@ -1500,7 +1500,7 @@ function Workspace({ url }: { url: UrlState }) {
       }),
       ...groups.map((group) => ({
         id: `group:${group.id}`,
-        kind: "Review group" as const,
+        kind: group.unit ? ("Review unit" as const) : ("Review group" as const),
         label: group.name,
         detail: group.repository,
         href: appURL(`?group=${encodeURIComponent(group.id)}`),
@@ -2067,8 +2067,10 @@ function Workspace({ url }: { url: UrlState }) {
                   )
                 }
                 live={live}
+                // Its units show in its "Part of" strip instead.
                 groups={groups.filter(
                   (g) =>
+                    !g.unit &&
                     sameRepository(g.repository, selectedEntry.pull_request.repository) &&
                     g.members.includes(selectedEntry.pull_request.number),
                 )}

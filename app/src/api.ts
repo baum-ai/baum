@@ -189,6 +189,9 @@ export type ReviewGroup = {
   /** A stack's overview, in place of a combined review; absent for a group a
    *  person made (and from an older daemon). */
   overview?: StackOverviewData;
+  /** A review unit read as a group: its kind, intent and the scoper that
+   *  made it. Its members and why they are in it are `api/units/<id>`'s. */
+  unit?: { kind: string; intent: string; scoper: string };
 };
 /** What a stack's page shows beside its pull requests, from their saved
  *  reviews. */
@@ -214,6 +217,43 @@ export function parseGroups(body: unknown): ReviewGroup[] {
   return (body as { available?: unknown } | null)?.available !== false && Array.isArray(list)
     ? (list as ReviewGroup[])
     : [];
+}
+/** "Stack", "Unit" or "Group": what a review group is, in a word. */
+export function groupKind(group: Pick<ReviewGroup, "stack" | "unit">) {
+  return group.stack ? "Stack" : group.unit ? "Unit" : "Group";
+}
+/** The review groups that take a row of their own in a list of pull
+ *  requests, each with the rows it holds in member order. A pull request is
+ *  held by one row only: a group a person made first, then a review unit
+ *  (oldest first), then a stack. A unit takes a row only for two or more
+ *  pull requests no other row holds, so a pull request in several units, or
+ *  a unit's lone shown pull request, stays where it is. */
+export function groupRows<R>(
+  groups: ReviewGroup[],
+  rows: R[],
+  pullOf: (row: R) => { repository: string; number: number },
+): { group: ReviewGroup; members: R[] }[] {
+  const rank = (group: ReviewGroup) => (group.stack ? 2 : group.unit ? 1 : 0);
+  const held = new Set<R>();
+  const out: { group: ReviewGroup; members: R[] }[] = [];
+  for (const group of [...groups].sort((a, b) => rank(a) - rank(b))) {
+    const members = rows
+      .filter((row) => {
+        const pr = pullOf(row);
+        return (
+          !held.has(row) &&
+          sameRepository(pr.repository, group.repository) &&
+          group.members.includes(pr.number)
+        );
+      })
+      .sort(
+        (a, b) => group.members.indexOf(pullOf(a).number) - group.members.indexOf(pullOf(b).number),
+      );
+    if (members.length < (group.unit ? 2 : 1)) continue;
+    for (const member of members) held.add(member);
+    out.push({ group, members });
+  }
+  return out;
 }
 export function sameRepository(a: string, b: string) {
   return a.toLowerCase() === b.toLowerCase();

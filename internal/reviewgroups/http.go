@@ -55,12 +55,28 @@ func (h *API) Close() {
 
 // View is a group as the API answers it. A stack group has no combined
 // review: its Summary reports no versions, with the riskiest member's
-// risk_score, and its Overview says what its page shows.
+// risk_score, and its Overview says what its page shows. A review unit,
+// read as a group (Reviewable), says what it is about in Unit.
 type View struct {
 	Group
 	Summary
-	Outdated bool      `json:"outdated"`
-	Overview *Overview `json:"overview,omitempty"`
+	Outdated bool       `json:"outdated"`
+	Overview *Overview  `json:"overview,omitempty"`
+	Unit     *UnitAbout `json:"unit,omitempty"`
+}
+
+// UnitAbout is what a review unit's view adds to a group's: its kind, intent
+// and scoper. Its members and why they are in it are GET /api/units/{id}'s.
+type UnitAbout struct {
+	Kind   Kind   `json:"kind"`
+	Intent string `json:"intent"`
+	Scoper string `json:"scoper"`
+}
+
+// unitView is a review unit's view as a group with summary.
+func unitView(g Group, u Unit, summary Summary, current map[int]string) View {
+	return View{Group: g, Summary: summary, Outdated: UnitOutdated(g.Members, summary.Reviewed, current),
+		Unit: &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper}}
 }
 
 const maxPatchReads = 4
@@ -165,8 +181,8 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 
 // view answers one group. A stack group's combined review versions, which
 // releases before stack overviews wrote, stay stored but are not reported.
-// unit says g is a review unit as Reviewable reads it.
-func (h *API) view(ctx context.Context, g Group, unit bool, snapshot reviewindex.Snapshot) (View, error) {
+// unit is the review unit g is, as Reviewable reads it; nil for a group.
+func (h *API) view(ctx context.Context, g Group, unit *Unit, snapshot reviewindex.Snapshot) (View, error) {
 	if g.Stack {
 		summary, err := h.Store.StackSummary(ctx, g.ID)
 		if err != nil {
@@ -178,11 +194,10 @@ func (h *API) view(ctx context.Context, g Group, unit bool, snapshot reviewindex
 	if err != nil {
 		return View{}, err
 	}
-	outdated := Outdated
-	if unit {
-		outdated = UnitOutdated
+	if unit != nil {
+		return unitView(g, *unit, summary, heads(snapshot)[g.Repository]), nil
 	}
-	return View{Group: g, Summary: summary, Outdated: outdated(g.Members, summary.Reviewed, heads(snapshot)[g.Repository])}, nil
+	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, heads(snapshot)[g.Repository])}, nil
 }
 
 // stackView is a stack group's view: its overview from the members' saved
@@ -226,6 +241,24 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		}
 		views = append(views, View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current[g.Repository])})
 	}
+	// Review units follow the groups, as Reviewable reads them: those with a
+	// pull request, which the lists can show.
+	units, err := h.Store.AllUnits(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	for _, u := range units {
+		g := u.Group()
+		if len(g.Members) == 0 {
+			continue
+		}
+		summary, ok := summaries[g.ID]
+		if !ok {
+			summary = Summary{Reviewed: []ReviewedMember{}}
+		}
+		views = append(views, unitView(g, u, summary, current[g.Repository]))
+	}
 	respond(w, http.StatusOK, map[string]any{"available": true, "groups": views})
 }
 
@@ -235,7 +268,7 @@ func (h *API) get(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	v, err := h.view(r.Context(), g, unit != nil, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, unit, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
@@ -292,7 +325,7 @@ func (h *API) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.changed()
-	v, err := h.view(r.Context(), g, false, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, nil, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
@@ -313,7 +346,7 @@ func (h *API) update(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	v, err := h.view(r.Context(), g, false, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, nil, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return

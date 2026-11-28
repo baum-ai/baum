@@ -362,6 +362,11 @@ func (s *Store) Units(ctx context.Context, repository, scoper string) ([]Unit, e
 	return s.queryUnits(ctx, `repository=? AND (?='' OR scoper=?)`, strings.ToLower(strings.TrimSpace(repository)), scoper, scoper)
 }
 
+// AllUnits returns every live unit of every repository, oldest first.
+func (s *Store) AllUnits(ctx context.Context) ([]Unit, error) {
+	return s.queryUnits(ctx, `1=1`)
+}
+
 // Unit returns one unit, ErrUnitNotFound when it does not exist.
 func (s *Store) Unit(ctx context.Context, id string) (Unit, error) {
 	units, err := s.queryUnits(ctx, `id=?`, id)
@@ -464,12 +469,17 @@ func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error)
 	if unitErr != nil {
 		return Group{}, nil, unitErr
 	}
-	g = Group{ID: u.ID, Repository: u.Repository, Name: strings.TrimSpace(u.Title), CreatedAt: u.CreatedAt, UpdatedAt: u.CreatedAt}
+	return u.Group(), &u, nil
+}
+
+// Group is the unit read as a group: its title as the name, falling back to
+// "Review unit", and its pull request members.
+func (u Unit) Group() Group {
+	g := Group{ID: u.ID, Repository: u.Repository, Name: strings.TrimSpace(u.Title), Members: u.PullRequests(), CreatedAt: u.CreatedAt, UpdatedAt: u.CreatedAt}
 	if g.Name == "" {
 		g.Name = "Review unit"
 	}
-	g.Members = u.PullRequests()
-	return g, &u, nil
+	return g
 }
 
 // PullRequests are the numbers of the unit's pull request members, in order.

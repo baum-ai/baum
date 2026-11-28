@@ -52,6 +52,8 @@ import {
 import { LoadingStatus, NineDots } from "./nine-dots";
 import { listedForGroup, useGroupRail, type RailMember } from "./group-rail";
 import { useLiveThreadsOf } from "./threads";
+import { kindLabel, UnitAbout, useUnit } from "./units";
+import { PRIMARY } from "./action-classes";
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Local request failed.";
@@ -77,11 +79,12 @@ const landedLabel: Record<string, string> = {
   unknown: "No longer open",
 };
 
-/** What a group review waits for while its members' reviews run. */
-function waitingText(numbers: number[]) {
-  return `A group review builds on each pull request's own review. ${numberList(numbers)} ${
+/** What a group's or unit's review (`word`) waits for while its members'
+ *  reviews run. */
+function waitingText(numbers: number[], word: string) {
+  return `A ${word} review builds on each pull request's own review. ${numberList(numbers)} ${
     numbers.length === 1 ? "is" : "are"
-  } being reviewed first; the group review starts when ${
+  } being reviewed first; the ${word} review starts when ${
     numbers.length === 1 ? "it finishes" : "they finish"
   }.`;
 }
@@ -203,8 +206,10 @@ function StackPage({ group, entries, cloneFor, refresh }: GroupPageProps) {
   );
 }
 
-/** A review group a person made: one combined review of its member pull
- *  requests, with the members and the controls that change them above it. */
+/** A review group a person made, or a review unit: one combined review of
+ *  its member pull requests. A group's members and the controls that change
+ *  them are above it; a unit's intent and members, each with why it is in
+ *  the unit, which its scoper keeps. */
 function GroupReviewPage({
   group,
   entries,
@@ -220,6 +225,15 @@ function GroupReviewPage({
   usePageRefreshAction(refresh);
   const url = useUrlState();
   const back = backTo(url.search);
+  const word = group.unit ? "unit" : "group";
+  const unit = useUnit(group.unit ? group.id : "", `${group.updated_at}:${revision}`);
+  // A unit with fewer than two open or merged pull requests has no review of
+  // its own: its pull request's review stands in for it.
+  const reviewable = unit?.pull_requests.filter((p) => p.state === "open" || p.state === "merged");
+  const single =
+    group.unit && reviewable && reviewable.length < 2
+      ? (reviewable[0] ?? unit?.pull_requests[0])
+      : undefined;
   const job = groupJob(group, jobs);
   const generating = isActiveJob(job);
   const clone = clones.find((c) => sameRepository(c.repository, group.repository) && c.available);
@@ -247,6 +261,7 @@ function GroupReviewPage({
       `?${back.prefix}${cloneId ? `clone=${encodeURIComponent(cloneId)}` : `repository=${encodeURIComponent(entry.pull_request.repository)}`}&pr=${entry.pull_request.number}`,
     );
   };
+  const singleEntry = single && members.find((m) => m.number === single.number)?.entry;
   // Member reviews still running: a group review cannot start before them.
   const reviewing = members.filter((m) => m.entry?.status === "generating").map((m) => m.number);
   const addable = [
@@ -605,7 +620,13 @@ function GroupReviewPage({
         }
         header={{
           heading: group.name,
-          titleAside: group.stack ? (
+          // A unit's kind with it, in one badge: the review's own change kind
+          // may stand beside it.
+          titleAside: group.unit ? (
+            <Badge size="compact" title={`Found by the ${group.unit.scoper} scoper`}>
+              {kindLabel[group.unit.kind] ? `${kindLabel[group.unit.kind]} unit` : "Review unit"}
+            </Badge>
+          ) : group.stack ? (
             <Badge
               size="compact"
               className="gap-1"
@@ -618,8 +639,17 @@ function GroupReviewPage({
             <Badge size="compact">Review group</Badge>
           ),
           // Its pull requests, folded to a line under the title until asked
-          // for, rather than a panel over the review.
-          statistics: (
+          // for, rather than a panel over the review. A unit's scoper keeps
+          // its members: it says why each is there instead.
+          statistics: group.unit ? (
+            <UnitAbout
+              unit={unit}
+              intent={group.unit.intent}
+              members={group.members.length}
+              repository={group.repository}
+              linkPrefix={back.prefix}
+            />
+          ) : (
             <div className="local-group-fold">
               <button
                 type="button"
@@ -760,13 +790,30 @@ function GroupReviewPage({
           ),
           back: { href: back.href, label: back.label },
           generation: { state: generationState, rewriting: generating && Boolean(doc) },
-          beside: doc ? regenerate : null,
+          beside: doc && !single ? regenerate : null,
           actions: refresh ? (
             <RefreshButton refresh={refresh} label="Refresh from GitHub" />
           ) : undefined,
         }}
         placeholder={
-          !clone ? (
+          single ? (
+            <section aria-label="One pull request" className="local-review-empty">
+              <h2>One pull request</h2>
+              <p>
+                This unit has one pull request to review, so it has no review of its own: #
+                {single.number}'s review stands in for it.
+              </p>
+              {singleEntry ? (
+                <ViewerLink href={memberHref(singleEntry)} className={PRIMARY}>
+                  Open #{single.number}'s review
+                </ViewerLink>
+              ) : single.url ? (
+                <a href={single.url} target="_blank" rel="noreferrer" className={PRIMARY}>
+                  Open #{single.number} on GitHub
+                </a>
+              ) : null}
+            </section>
+          ) : !clone ? (
             <div className="local-review-empty">
               <h2>Needs a local clone</h2>
               <CloneActions repository={group.repository} changed={changed} />
@@ -775,14 +822,16 @@ function GroupReviewPage({
             <section aria-label="Review generation" className="local-review-empty">
               <LiveDot />
               <h2 role="status">Reviewing the pull requests first</h2>
-              <p>{waitingText(reviewing)}</p>
+              <p>{waitingText(reviewing, word)}</p>
               {job ? <CancelJob job={job} changed={changed} /> : null}
             </section>
           ) : generating ? (
             <section aria-label="Review generation" className="local-review-empty">
               <LiveDot />
               <h2 role="status">
-                {job?.state === "queued" ? "Group review queued" : "Generating the group review"}
+                {job?.state === "queued"
+                  ? `${group.unit ? "Unit" : "Group"} review queued`
+                  : `Generating the ${word} review`}
               </h2>
               <p>
                 {job && automaticLabel(job) ? `${automaticLabel(job)}. ` : ""}This page updates when
@@ -795,8 +844,8 @@ function GroupReviewPage({
               <LiveDot />
               <h2 role="status">Reviewing the pull requests</h2>
               <p>
-                A group review builds on each pull request's own review. {numberList(reviewing)}{" "}
-                {reviewing.length === 1 ? "is" : "are"} being reviewed. Generate now and the group
+                A {word} review builds on each pull request's own review. {numberList(reviewing)}{" "}
+                {reviewing.length === 1 ? "is" : "are"} being reviewed. Generate now and the {word}{" "}
                 review starts when {reviewing.length === 1 ? "it finishes" : "they finish"}.
               </p>
               <Button size="compact" disabled={busy} onClick={() => void generate()}>
@@ -821,6 +870,18 @@ function GroupReviewPage({
                 {busy ? "Starting…" : job.state === "failed" ? "Try again" : "Generate review"}
               </Button>
             </div>
+          ) : group.unit ? (
+            <div className="local-review-empty">
+              <h2>No unit review yet</h2>
+              <p>
+                A unit's review says what its pull requests achieve against its intent, how they fit
+                together and what needs attention. It is generated once its pull requests' own
+                reviews are done; generate it now to start it.
+              </p>
+              <Button size="compact" disabled={busy} onClick={() => void generate()}>
+                {busy ? "Starting…" : "Generate review"}
+              </Button>
+            </div>
           ) : (
             <div className="local-review-empty">
               <h2>No group review yet</h2>
@@ -839,7 +900,7 @@ function GroupReviewPage({
         }
         notices={
           <>
-            {group.outdated && group.version_count > 0 ? (
+            {group.outdated && group.version_count > 0 && !single ? (
               <Notice
                 action={
                   <button
@@ -851,7 +912,9 @@ function GroupReviewPage({
                   </button>
                 }
               >
-                Members changed since this group review was generated.
+                {group.unit
+                  ? "Pull requests joined or left the unit, or got new commits, since this review was generated."
+                  : "Members changed since this group review was generated."}
               </Notice>
             ) : null}
             {!clone && doc ? (
@@ -860,7 +923,7 @@ function GroupReviewPage({
                 <CloneActions repository={group.repository} changed={changed} />
               </Notice>
             ) : null}
-            {waiting && doc ? <Notice>{waitingText(reviewing)}</Notice> : null}
+            {waiting && doc ? <Notice>{waitingText(reviewing, word)}</Notice> : null}
             {error ? <Alert>{error}</Alert> : null}
             {job && generating && doc ? (
               <ReviewJob key={job.id} job={job} changed={changed} />
