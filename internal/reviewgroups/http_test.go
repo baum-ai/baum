@@ -27,7 +27,7 @@ type apiFixture struct {
 	changed int
 	heads   map[int]string
 	// closed are the pull requests Facts reads as closed unmerged.
-	closed map[int]bool
+	closed  map[int]bool
 	patches []locallink.PatchRequest
 	files   []locallink.FileRequest
 }
