@@ -7085,6 +7085,8 @@ a.upnext-done-text:hover {
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
+  /* A long title is cut, not widening the list past the dialog. */
+  min-width: 0;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -8118,6 +8120,18 @@ dialog.review-dialog {
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
+}
+/* A unit's merge dialog: each pull request picked by its checkbox. */
+.unit-merge-pick {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.unit-merge-pick input {
+  flex: none;
+  margin-top: 0.2rem;
 }
 /* Skipped rows keep the approved rows' icon column. */
 .unit-approval-spacer {

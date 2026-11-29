@@ -20,10 +20,13 @@ type MergeOptions struct {
 	// Methods lists the allowed merge methods in a fixed order.
 	Methods []string `json:"methods"`
 	// Default is the method GitHub preselects for this user, or empty.
-	Default          string `json:"default"`
-	State            string `json:"state"`
-	Draft            bool   `json:"draft"`
-	HeadSHA          string `json:"head_sha"`
+	Default string `json:"default"`
+	State   string `json:"state"`
+	Draft   bool   `json:"draft"`
+	HeadSHA string `json:"head_sha"`
+	// BaseRef is the branch it merges into now: a stacked pull request's
+	// moves to its base's own base once GitHub retargets it.
+	BaseRef          string `json:"base_ref"`
 	Mergeable        string `json:"mergeable"`
 	MergeStateStatus string `json:"merge_state_status"`
 	id               string
@@ -51,7 +54,7 @@ func (e *MergeError) Error() string { return e.Message }
 const mergeOptionsQuery = `query MergeOptions($owner: String!, $name: String!, $number: Int!) {
  repository(owner: $owner, name: $name) {
   mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod
-  pullRequest(number: $number) { id state isDraft headRefOid mergeable mergeStateStatus }
+  pullRequest(number: $number) { id state isDraft headRefOid baseRefName mergeable mergeStateStatus }
  }
 }`
 
@@ -104,8 +107,8 @@ func (c *Client) MergeOptions(ctx context.Context, repository Repository, number
 			MergeCommitAllowed, SquashMergeAllowed, RebaseMergeAllowed bool
 			ViewerDefaultMergeMethod                                   string
 			PullRequest                                                *struct {
-				ID, State, HeadRefOid, Mergeable, MergeStateStatus string
-				IsDraft                                            bool
+				ID, State, HeadRefOid, BaseRefName, Mergeable, MergeStateStatus string
+				IsDraft                                                         bool
 			}
 		}
 	}
@@ -113,7 +116,7 @@ func (c *Client) MergeOptions(ctx context.Context, repository Repository, number
 		return MergeOptions{}, &MergeError{MergeFailed, "GitHub could not find this pull request."}
 	}
 	repo, pr := data.Repository, data.Repository.PullRequest
-	out := MergeOptions{Default: repo.ViewerDefaultMergeMethod, State: pr.State, Draft: pr.IsDraft, HeadSHA: pr.HeadRefOid, Mergeable: pr.Mergeable, MergeStateStatus: pr.MergeStateStatus, id: pr.ID}
+	out := MergeOptions{Default: repo.ViewerDefaultMergeMethod, State: pr.State, Draft: pr.IsDraft, HeadSHA: pr.HeadRefOid, BaseRef: pr.BaseRefName, Mergeable: pr.Mergeable, MergeStateStatus: pr.MergeStateStatus, id: pr.ID}
 	for _, m := range []struct {
 		name    string
 		allowed bool

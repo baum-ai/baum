@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import type { Job, ReviewGroup } from "../src/api";
+import type { Entry, Job, ReviewGroup, Snapshot } from "../src/api";
 import type { Unit } from "../src/units";
 import { launchURL } from "./inbox-helpers";
 
@@ -609,4 +609,173 @@ test("a pull request approved through a unit says so and links to the unit", asy
   await standing.getByRole("link", { name: answers.unit.title }).click();
   await expect(page).toHaveURL(new RegExp(`group=${ID}`));
   await expect(page.getByRole("heading", { level: 1, name: answers.unit.title })).toBeVisible();
+});
+
+test("merging a unit merges the picked pull requests in order and stops at a failure", async ({
+  page,
+}) => {
+  // #11 is stacked on #7 though opened before it; #8 has a conflict and #10
+  // is a draft, so neither can be picked.
+  const members = [
+    { number: 11, title: "A branch behind its base", state: "open" },
+    { number: 7, title: "Reuse the existing PR page", state: "open" },
+    { number: 8, title: "A pull request without a review", state: "open" },
+    { number: 10, title: "An automatically reviewed change", state: "open" },
+  ];
+  await routeUnit(page, { groups: [unitGroup({ versions: 1 })], unit: unitView(members) });
+  // #7 and #11 are pinned to these states whatever earlier specs left in the
+  // fixture (a merge, a push).
+  const pinned: Record<number, Partial<Entry> & { pull_request: Partial<Entry["pull_request"]> }> =
+    {
+      7: {
+        review: "approved",
+        checks: "passing",
+        merge: "ready",
+        pull_request: {
+          head_ref: "reuse-pr-page",
+          base_ref: "main",
+          created_at: "2026-11-20T10:00:00Z",
+          review: "approved",
+          checks: "passing",
+          merge: "ready",
+        },
+      },
+      11: {
+        review: "approved",
+        checks: "passing",
+        merge: "blocked",
+        pull_request: {
+          head_ref: "behind-base",
+          base_ref: "reuse-pr-page",
+          created_at: "2026-11-19T10:00:00Z",
+          review: "approved",
+          checks: "passing",
+          merge: "blocked",
+        },
+      },
+    };
+  await page.route(
+    (url) => url.pathname.endsWith("/api/index"),
+    async (route) => {
+      const response = await route.fetch();
+      const snapshot = (await response.json()) as Snapshot;
+      const entries = snapshot.entries.flatMap((e) => {
+        const pin = pinned[e.pull_request.number];
+        if (!pin) return [e];
+        if (
+          e.historical &&
+          snapshot.entries.some((o) => o !== e && o.pull_request.number === e.pull_request.number)
+        )
+          return [];
+        return [
+          {
+            ...e,
+            ...pin,
+            historical: false,
+            pull_request: {
+              ...e.pull_request,
+              ...pin.pull_request,
+              head_sha: `e2e-head-${e.pull_request.number}`,
+              state: "OPEN",
+              draft: false,
+              viewer_can_push: true,
+            },
+          },
+        ];
+      });
+      await route.fulfill({ response, json: { ...snapshot, entries } });
+    },
+  );
+  // GitHub is mocked: each pull request is open at the head shown, and #11
+  // moves onto main once #7 merged; a merge is answered here and reaches
+  // nothing.
+  let sevenMerged = false;
+  await page.route(
+    (url) => url.pathname.endsWith("/api/prs/merge-options"),
+    (route) =>
+      route.fulfill({
+        json: {
+          methods: ["MERGE", "SQUASH"],
+          default: "SQUASH",
+          state: "OPEN",
+          draft: false,
+          head_sha: `e2e-head-${new URL(route.request().url()).searchParams.get("pr")}`,
+          base_ref:
+            new URL(route.request().url()).searchParams.get("pr") === "11" && !sevenMerged
+              ? "reuse-pr-page"
+              : "main",
+          mergeable: "MERGEABLE",
+          merge_state_status: "CLEAN",
+        },
+      }),
+  );
+  const merged: number[] = [];
+  let refuse = 0;
+  await page.route(
+    (url) => url.pathname.endsWith("/api/prs/merge"),
+    async (route) => {
+      const { pr } = route.request().postDataJSON() as { pr: number };
+      merged.push(pr);
+      if (pr === 7 && refuse !== 7) sevenMerged = true;
+      await route.fulfill(
+        pr === refuse
+          ? { status: 422, json: { code: "blocked", message: "Required checks have not passed." } }
+          : { json: { merged: true } },
+      );
+    },
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  const dialog = page.getByRole("dialog", { name: "Merge unit" });
+  const row = (n: number) => dialog.locator(`[data-unit-merge="${n}"]`);
+  const pick = (n: number) => row(n).getByRole("checkbox");
+  await page.getByRole("button", { name: "Merge…" }).click();
+
+  // Ready #7 starts picked; blocked #11 can be picked; the others say why not.
+  await expect(pick(7)).toBeChecked();
+  await expect(pick(11)).not.toBeChecked();
+  await expect(pick(11)).toBeEnabled();
+  await expect(pick(8)).toBeDisabled();
+  await expect(row(8)).toContainText("It has a merge conflict. Resolve it first.");
+  await expect(row(8)).toContainText("Conflict");
+  await expect(pick(10)).toBeDisabled();
+  await expect(row(10)).toContainText("It is a draft.");
+  await expect(row(7)).toContainText("Approved");
+  await expect(row(7)).toContainText("Squash and merge");
+  // In merge order, stack order before age (#7 above the older #11), and
+  // those that cannot merge last.
+  const order = await dialog
+    .locator("[data-unit-merge]")
+    .evaluateAll((rows) => rows.map((r) => Number(r.getAttribute("data-unit-merge"))));
+  expect(order.slice(0, 2)).toEqual([7, 11]);
+  // #11 can only merge with #7 under it.
+  await pick(7).uncheck();
+  await expect(pick(11)).toBeDisabled();
+  await expect(row(11)).toContainText("Stacked on #7, which must merge first: pick it too.");
+  await pick(7).check();
+  await pick(11).check();
+  await shoot(page, "unit-merge-dialog");
+
+  // The first refusal stops the rest.
+  refuse = 7;
+  await dialog.getByRole("button", { name: "Merge 2 pull requests" }).click();
+  await expect(row(7)).toContainText("Required checks have not passed.");
+  await expect(row(7)).toContainText("Not merged");
+  await expect(row(11)).toContainText("Not tried");
+  await expect(dialog.getByText("Merging stopped at #7")).toBeVisible();
+  expect(merged).toEqual([7]);
+  await shoot(page, "unit-merge-stopped");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+
+  // Both merge, bottom of the stack first.
+  refuse = 0;
+  merged.length = 0;
+  await page.getByRole("button", { name: "Merge…" }).click();
+  await pick(11).check();
+  await dialog.getByRole("button", { name: "Merge 2 pull requests" }).click();
+  await expect(row(11)).toContainText("Merged");
+  await expect(row(7)).toContainText("Merged");
+  expect(merged).toEqual([7, 11]);
+  await shoot(page, "unit-merged");
 });
