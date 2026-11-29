@@ -865,3 +865,90 @@ func TestFeatureIndexRefreshesLinksAfterSessionEvidenceChanges(t *testing.T) {
 	c.now = c.now.Add(FeatureQuiet)
 	run(false, false, 1)
 }
+
+// Commits past the lookback keep their links, until the linking rules
+// change: the next re-link then reads every commit since activation once.
+func TestFeatureIndexRelinksSinceActivationOnNewRules(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		activated time.Time
+		want      int
+	}{
+		{"activated before the commits", time.Date(2026, 6, 30, 12, 0, 0, 0, time.UTC), 1},
+		{"activated after the commits", time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := linktest.New(t)
+			c := &clock{tc.activated}
+			s := openStore(t, c)
+			if _, err := s.Activate(ctx, linktest.Repository); err != nil {
+				t.Fatal(err)
+			}
+			committed := time.Date(2026, 7, 1, 10, 30, 0, 0, time.UTC)
+			pull := github.ListedPull{Number: 1, State: "open", HeadSHA: f.Head, BaseSHA: f.Base, UpdatedAt: committed}
+			if err := s.SavePulls(ctx, linktest.Repository, []github.ListedPull{pull}, "", committed); err != nil {
+				t.Fatal(err)
+			}
+			var recorded []PullCommit
+			for _, sha := range f.Commits {
+				recorded = append(recorded, PullCommit{SHA: sha, CommittedAt: committed})
+			}
+			if err := s.SetPullPaths(ctx, linktest.Repository, 1, f.Head, []string{"b.txt", "c.txt"}, recorded); err != nil {
+				t.Fatal(err)
+			}
+			c.now = committed.Add(20 * 24 * time.Hour)
+			w := &FeatureWorker{Store: s, Now: c.Now, Sessions: f.Store}
+			links := func() int {
+				t.Helper()
+				var n int
+				if err := s.db.QueryRow(`SELECT COUNT(*) FROM session_commit WHERE repository=?`, linktest.Repository).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			// Linked by the current rules, the commits are past the lookback.
+			if err := s.SetLinkVersion(ctx, linktest.Repository, LinkVersion); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Index(ctx, linktest.Repository, f.Repo, nil, true); err != nil || links() != 0 {
+				t.Fatalf("links %d, %v; want none past the lookback", links(), err)
+			}
+			if err := s.SetLinkVersion(ctx, linktest.Repository, LinkVersion-1); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Index(ctx, linktest.Repository, f.Repo, nil, false); err != nil || links() != tc.want {
+				t.Fatalf("links %d, %v; want %d", links(), err, tc.want)
+			}
+			if state, err := s.Activate(ctx, linktest.Repository); err != nil || state.LinkVersion != LinkVersion {
+				t.Fatalf("state %+v, %v", state, err)
+			}
+			// The next daily re-link leaves them as they are.
+			c.now = c.now.Add(FeatureRelinkEvery)
+			if _, err := w.Index(ctx, linktest.Repository, f.Repo, nil, false); err != nil || links() != tc.want {
+				t.Fatalf("links %d, %v after the daily re-link; want %d", links(), err, tc.want)
+			}
+		})
+	}
+}
+
+// A store from before link_version gets the column.
+func TestOpenAddsLinkVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "decisions", "decisions.sqlite")
+	s, err := Open(path, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE pull_sync DROP COLUMN link_version`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	s, err = Open(path, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if state, err := s.Activate(context.Background(), "o/r"); err != nil || state.LinkVersion != 0 {
+		t.Fatalf("state %+v, %v", state, err)
+	}
+}

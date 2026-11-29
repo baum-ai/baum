@@ -45,6 +45,10 @@ const (
 	// FeatureRelinkEvery is how often every commit of the lookback is linked
 	// again.
 	FeatureRelinkEvery = 24 * time.Hour
+	// LinkVersion names the rules locallink links commits to sessions by.
+	// Raise it when they change to find links they missed: the next re-link
+	// then reads every commit since activation, not only the lookback's.
+	LinkVersion = 1
 	// FeatureReassignShare and FeatureReassignPaths are the large-update rule
 	// (features.LargeUpdate) for assigning a pull request again.
 	FeatureReassignShare = 0.5

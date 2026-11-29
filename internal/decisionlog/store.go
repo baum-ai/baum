@@ -130,6 +130,9 @@ func Open(path string, o OpenOptions) (*Store, error) {
 		err = addScopeIssueKeys(db)
 	}
 	if err == nil {
+		err = addLinkVersionColumn(context.Background(), db)
+	}
+	if err == nil {
 		err = s.dropInferredLinks(context.Background())
 	}
 	if err == nil && o.AbandonPending {
