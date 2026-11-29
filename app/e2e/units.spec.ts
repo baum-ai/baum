@@ -344,3 +344,163 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
     page.getByRole("region", { name: "Unit members" }).getByText("Opened by session live-e2e."),
   ).toHaveCount(2);
 });
+
+test("approving a unit approves its pull requests, skipping and naming the rest", async ({
+  page,
+}) => {
+  const members = [...OPEN, { number: 12, title: "Keep the review head readable", state: "open" }];
+  const answers: Answers = { groups: [unitGroup({ versions: 1 })], unit: unitView(members) };
+  await routeUnit(page, answers);
+  // What GitHub would answer, mocked: nothing reaches GitHub.
+  const asked: { version: number; message: string; github: boolean }[] = [];
+  let answer: unknown;
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/approve`),
+    async (route) => {
+      asked.push(route.request().postDataJSON());
+      await route.fulfill({ json: answer });
+    },
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  const dialog = page.getByRole("dialog", { name: "Approve unit" });
+  const result = dialog.getByRole("list", { name: "Approval" });
+  const approve = async () => {
+    await page.getByRole("button", { name: "Approve unit…" }).click();
+    await expect(dialog).toBeVisible();
+  };
+
+  // Every open pull request approved, in baum only.
+  answer = {
+    version: 1,
+    approved: [7, 11, 12].map((number) => ({ number, head_sha: "abc1234" })),
+    skipped: [],
+  };
+  await approve();
+  await expect(
+    dialog.getByRole("checkbox", { name: /Also approve each pull request on GitHub/ }),
+  ).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await expect(result.getByText("Approved #7 Reuse the existing PR page")).toBeVisible();
+  await expect(result.getByText("Approved #11 A branch behind its base")).toBeVisible();
+  await expect(result.getByText("Approved #12 Keep the review head readable")).toBeVisible();
+  await expect(result.getByRole("link", { name: "Open on GitHub" })).toHaveCount(0);
+  expect(asked.at(-1)).toEqual({ version: 1, message: "", github: false });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toBeHidden();
+
+  // A pull request that changed since, and one where the reader requested
+  // changes, are skipped and named.
+  answer = {
+    version: 1,
+    approved: [{ number: 7, head_sha: "abc1234" }],
+    skipped: [
+      { number: 11, reason: "changed" },
+      { number: 12, reason: "changes_requested" },
+    ],
+  };
+  await approve();
+  await dialog.getByLabel("Summary (optional)").fill("The unit reads well.");
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await expect(result.getByText("Approved #7 Reuse the existing PR page")).toBeVisible();
+  await expect(
+    result.getByText("Skipped #11 A branch behind its base: changed since this review"),
+  ).toBeVisible();
+  await expect(
+    result.getByText("Skipped #12 Keep the review head readable: you requested changes"),
+  ).toBeVisible();
+  expect(asked.at(-1)).toEqual({ version: 1, message: "The unit reads well.", github: false });
+  await shoot(page, "unit-approved");
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  // Posted to GitHub when asked: each approval links to its review, and a
+  // refusal is said on its pull request.
+  answer = {
+    version: 1,
+    approved: [
+      {
+        number: 7,
+        head_sha: "abc1234",
+        url: "https://github.com/acme/demo/pull/7#pullrequestreview-1",
+      },
+      { number: 11, head_sha: "abc1234", error: "GitHub refused the review." },
+    ],
+    skipped: [{ number: 12, reason: "changes_requested" }],
+  };
+  await approve();
+  await shoot(page, "unit-approve-dialog");
+  await dialog.getByRole("checkbox", { name: /Also approve each pull request on GitHub/ }).check();
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await expect(result.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/demo/pull/7#pullrequestreview-1",
+  );
+  await expect(result.getByText("Not on GitHub: GitHub refused the review.")).toBeVisible();
+  expect(asked.at(-1)).toEqual({ version: 1, message: "", github: true });
+});
+
+test("a pull request approved through a unit says so and links to the unit", async ({ page }) => {
+  const answers: Answers = { groups: [unitGroup({ versions: 1 })], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  // #7 is in the unit, and its review record holds the unit's approval on
+  // its current head, as approving the unit writes it.
+  await page.route(
+    (url) => url.pathname.endsWith("/api/units") && url.searchParams.get("pr") === "7",
+    (route) => route.fulfill({ json: { units: [answers.unit] } }),
+  );
+  await page.route(
+    (url) =>
+      url.pathname.endsWith("/api/ui-state/review") &&
+      url.searchParams.get("key") === "acme/demo#7",
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const base = route
+        .request()
+        .url()
+        .replace(/api\/.*$/, "");
+      const index = (await (await route.fetch({ url: `${base}api/index` })).json()) as {
+        entries: { historical: boolean; pull_request: { number: number; head_sha: string } }[];
+      };
+      const head = index.entries.find((e) => e.pull_request.number === 7 && !e.historical)!
+        .pull_request.head_sha;
+      await route.fulfill({
+        json: {
+          revision: 1,
+          value: {
+            comments: [],
+            note: "",
+            sent: [
+              {
+                url: "",
+                event: "APPROVE",
+                at: Date.now() - 60_000,
+                head,
+                note: "",
+                comments: [],
+                unit: { id: ID, title: answers.unit.title },
+              },
+            ],
+          },
+        },
+      });
+    },
+  );
+  await signIn(page);
+  await go(page, "repository=acme%2Fdemo&pr=7");
+  const line = page.locator(".local-unit-line", { hasText: answers.unit.title });
+  await expect(line.getByText("Approved via unit")).toBeVisible();
+  const button = page.locator("[data-review-button]").first();
+  await expect(button).toHaveAttribute("data-review-state", "approved");
+  await expect(button).toHaveAttribute("title", new RegExp(`via the unit ${answers.unit.title}`));
+  await shoot(page, "unit-approved-pr");
+  // The review dialog names the unit, linked to its page, and has no
+  // GitHub review to open.
+  await button.click();
+  await page.getByRole("menuitem", { name: "Approve", exact: true }).click();
+  const standing = page.locator(".review-standing");
+  await expect(standing).toContainText("You approved this via unit");
+  await expect(standing.getByRole("link", { name: "Open on GitHub" })).toHaveCount(0);
+  await standing.getByRole("link", { name: answers.unit.title }).click();
+  await expect(page).toHaveURL(new RegExp(`group=${ID}`));
+  await expect(page.getByRole("heading", { level: 1, name: answers.unit.title })).toBeVisible();
+});

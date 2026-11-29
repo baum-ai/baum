@@ -237,6 +237,29 @@ feature, a Linear issue), with pull requests as members.
   member that merged or closed changes nothing until the unit is reviewed
   again.
 
+A unit is **approved** as a whole (`POST /api/groups/{id}/approve`, JSON
+`version`, `message`, `github`), as the hosted platform approves a stack:
+
+- Only the unit's latest review version takes it (409 `not_latest`), and only
+  a unit (a group answers not found).
+- Each pull request the version covered, and each open one that joined since,
+  is approved or skipped and named, in that order: `merged`, `closed`, `left`
+  (no longer a member), `changed` (its current head, from the review index,
+  is not the head the version covered, or the version did not cover it),
+  `own` (GitHub refuses an approval of one's own), `changes_requested` (the
+  reader's standing verdict from the app requests changes, and stays) and
+  `approved` (the standing verdict already approves that head, and is on
+  GitHub when posting). A regenerated member review at the same head
+  changes nothing: the approval is of the code.
+- An approval is a sent review appended to the pull request's review record
+  in [`uistate`](../uistate/store.go), the same record the app's own reviews
+  are kept in, with `unit` (ID and title) and the covered head. It stays in
+  baum (`url` empty) unless `github` asks to post it: then it is posted to
+  GitHub at the covered head with the message, one pull request after
+  another, and its `url` recorded. A refusal is reported on its member, which
+  stays approved in baum; approving again posts it. The record is read again
+  and written over a window's concurrent save.
+
 The first scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper").

@@ -1,5 +1,10 @@
 import { type ReactNode, useContext, useEffect, useId, useState } from "react";
-import { ChevronRightIcon, MergeIcon, SessionsIcon } from "@baum/viewer/components/icons";
+import {
+  ChevronRightIcon,
+  CircleCheckIcon,
+  MergeIcon,
+  SessionsIcon,
+} from "@baum/viewer/components/icons";
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
@@ -112,19 +117,23 @@ function count(n: number, one: string, many: string) {
 
 /** The units a pull request is part of, each folded to one line under the
  *  page's head: its kind, title and how many pull requests and issues it
- *  holds. Opened, a unit shows its intent, why it was formed, and each
- *  member with why it is in the unit. */
+ *  holds, and "Approved via unit" on the unit the reader's standing approval
+ *  came through. Opened, a unit shows its intent, why it was formed, and
+ *  each member with why it is in the unit. */
 export function PartOf({
   units,
   repository,
   number,
   linkPrefix,
+  approvedVia,
 }: {
   units: Unit[];
   repository: string;
   number: number;
   /** Carried into a sibling's address, so its page leads back to the same place. */
   linkPrefix: string;
+  /** The unit the reader's approval on the current head came through. */
+  approvedVia?: string;
 }) {
   return (
     <div className="grid gap-2">
@@ -135,6 +144,7 @@ export function PartOf({
           repository={repository}
           number={number}
           linkPrefix={linkPrefix}
+          approved={unit.id === approvedVia}
         />
       ))}
     </div>
@@ -225,11 +235,13 @@ function UnitFold({
   repository,
   number,
   linkPrefix,
+  approved,
 }: {
   unit: Unit;
   repository: string;
   number: number;
   linkPrefix: string;
+  approved: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -257,6 +269,12 @@ function UnitFold({
           </span>
           <span className="flex-none text-tertiary">{unitCounts(unit, issueCount)}</span>
         </button>
+        {approved ? (
+          <span className="local-unit-approved">
+            <CircleCheckIcon size={13} className="flex-none" />
+            Approved via unit
+          </span>
+        ) : null}
         <ViewerLink
           href={unitHref(unit.id, linkPrefix)}
           className="local-unit-open"

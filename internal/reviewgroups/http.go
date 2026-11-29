@@ -16,6 +16,7 @@ import (
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/store"
+	"github.com/baum-ai/baum/internal/uistate"
 	"github.com/baum-ai/baum/internal/viewserver"
 	"github.com/baum-ai/baum/review"
 )
@@ -40,6 +41,12 @@ type API struct {
 	Patch func(context.Context, locallink.PatchRequest) (locallink.PatchResult, error)
 	// File reads one file at a commit; nil uses locallink.ReadFile.
 	File func(context.Context, locallink.FileRequest) (locallink.FileResult, error)
+	// Reviews keeps each pull request's review record, where approving a
+	// unit records its approvals; nil refuses approving one.
+	Reviews *uistate.Store
+	// Reviewer posts a unit's approvals to GitHub when asked; nil refuses
+	// posting them.
+	Reviewer Reviewer
 
 	patches chan struct{}
 	// patcher is the Patcher Handler made when Patch was nil; Close closes it.
@@ -102,6 +109,7 @@ func (h *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/groups/{id}/document", h.document)
 	mux.HandleFunc("GET /api/groups/{id}/patch", h.patch)
 	mux.HandleFunc("GET /api/groups/{id}/file", h.file)
+	mux.HandleFunc("POST /api/groups/{id}/approve", h.approve)
 	return mux
 }
 

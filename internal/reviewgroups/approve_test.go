@@ -1,0 +1,165 @@
+package reviewgroups
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"testing"
+
+	"github.com/baum-ai/baum/internal/appdb/appdbtest"
+	"github.com/baum-ai/baum/internal/discovery"
+	"github.com/baum-ai/baum/internal/github"
+	"github.com/baum-ai/baum/internal/reviewindex"
+	"github.com/baum-ai/baum/internal/uistate"
+)
+
+type fakeReviewer struct {
+	posted []github.ReviewSubmission
+	fail   map[int]bool
+}
+
+func (f *fakeReviewer) SubmitReview(_ context.Context, repo github.Repository, number int, review github.ReviewSubmission) (github.ReviewResult, error) {
+	if f.fail[number] {
+		return github.ReviewResult{}, &github.ReviewError{Code: github.ReviewForbidden, Message: "GitHub refused it."}
+	}
+	f.posted = append(f.posted, review)
+	return github.ReviewResult{URL: "https://github.com/" + repo.Owner + "/" + repo.Name + "/pull/" + strconv.Itoa(number) + "#pullrequestreview-1"}, nil
+}
+
+// Approving a unit approves each open pull request its latest review covered
+// at the covered head, in the pull request's review record, and posts it to
+// GitHub only when asked. Pull requests that changed since, where the reader
+// requested changes, their own, merged or already approved are skipped and
+// named.
+func TestApproveUnit(t *testing.T) {
+	ctx := context.Background()
+	groups := openStore(t)
+	reviews := &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
+	reviewer := &fakeReviewer{fail: map[int]bool{}}
+	entries := []reviewindex.Entry{}
+	pull := func(number int, head, state string, mine bool) {
+		entries = append(entries, reviewindex.Entry{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: number, HeadSHA: head, State: state, AuthoredByMe: mine}})
+	}
+	pull(7, "aaaaaaa", "OPEN", false)
+	pull(8, "bbbbbb2", "OPEN", false) // pushed since the review
+	pull(9, "ccccccc", "OPEN", false) // changes requested
+	pull(10, "ddddddd", "MERGED", false)
+	pull(11, "eeeeeee", "OPEN", true)
+	pull(12, "fffffff", "OPEN", false) // joined since the review
+	api := &API{Store: groups, Registry: fakeRegistry{}, Reviews: reviews, Reviewer: reviewer,
+		Index: func(context.Context) (reviewindex.Snapshot, error) {
+			return reviewindex.Snapshot{Entries: entries}, nil
+		}}
+	server := httptest.NewServer(api.Handler())
+	t.Cleanup(server.Close)
+	f := &apiFixture{server: server}
+
+	var members []Member
+	for _, n := range []int{7, 8, 9, 10, 11, 12} {
+		members = append(members, Member{Ref: PullRequestRef(n), Method: "test", Confidence: 1, Reason: "r"})
+	}
+	units, err := groups.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Ship notes", Members: members}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := units[0].ID
+	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1},
+		{Number: 9, HeadSHA: "ccccccc", ReviewVersion: 1}, {Number: 10, HeadSHA: "ddddddd", ReviewVersion: 1}, {Number: 11, HeadSHA: "eeeeeee", ReviewVersion: 1}}
+	if err := groups.Put(ctx, id, 0, groupReview(t, "acme/demo", 1, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	// #7 has a draft that stays; #9 has the reader's request for changes.
+	if _, err := reviews.Replace("review", "acme/demo#7", 0, "window-client-1:1", json.RawMessage(`{"comments":[],"note":"Draft summary"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reviews.Replace("review", "acme/demo#9", 0, "window-client-1:1", json.RawMessage(`{"comments":[],"note":"","sent":[{"url":"https://github.com/acme/demo/pull/9#r","event":"REQUEST_CHANGES","at":1,"head":"ccccccc","note":"Fix it","comments":[]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	approve := func(body string) (int, Approval) {
+		t.Helper()
+		status, raw := f.do(t, http.MethodPost, "/api/groups/"+id+"/approve", body)
+		var out Approval
+		if status == http.StatusOK {
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatalf("%s: %v", raw, err)
+			}
+		}
+		return status, out
+	}
+	sent := func(number int) []sentReview {
+		t.Helper()
+		record, err := reviews.Read("review", "acme/demo#"+strconv.Itoa(number))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var value struct {
+			Note string       `json:"note"`
+			Sent []sentReview `json:"sent"`
+		}
+		if err := json.Unmarshal(record.Value, &value); err != nil {
+			t.Fatal(err)
+		}
+		if number == 7 && value.Note != "Draft summary" {
+			t.Fatalf("the draft was lost: %s", record.Value)
+		}
+		return value.Sent
+	}
+	skipped := []Skipped{{8, SkipChanged}, {9, SkipChangesRequested}, {10, SkipMerged}, {11, SkipOwn}, {12, SkipChanged}}
+
+	// Not posted to GitHub: recorded in baum only.
+	status, out := approve(`{"version":1,"message":"Looks right"}`)
+	if status != http.StatusOK || !reflect.DeepEqual(out.Approved, []Approved{{Number: 7, Head: "aaaaaaa"}}) || !reflect.DeepEqual(out.Skipped, skipped) {
+		t.Fatalf("approve %d %+v", status, out)
+	}
+	if got := sent(7); len(got) != 1 || got[0].URL != "" || got[0].Event != "APPROVE" || got[0].Head != "aaaaaaa" || got[0].Note != "Looks right" || got[0].Unit == nil || got[0].Unit.ID != id || got[0].Unit.Title != "Ship notes" {
+		t.Fatalf("recorded %+v", got)
+	}
+	if len(sent(9)) != 1 || len(reviewer.posted) != 0 {
+		t.Fatalf("a skipped pull request was approved, or GitHub was asked: %+v", reviewer.posted)
+	}
+	// Approving again records nothing more.
+	if status, out := approve(`{"version":1,"message":""}`); status != http.StatusOK || len(out.Approved) != 0 || out.Skipped[0] != (Skipped{7, SkipApproved}) || len(sent(7)) != 1 {
+		t.Fatalf("again %d %+v", status, out)
+	}
+
+	// Posted to GitHub: the approval not yet there is posted at the covered
+	// head, and a refusal is reported on its member.
+	entries[1].PullRequest.HeadSHA = "bbbbbbb"
+	reviewer.fail[8] = true
+	status, out = approve(`{"version":1,"message":"Ship it","github":true}`)
+	want := []Approved{{Number: 7, Head: "aaaaaaa", URL: "https://github.com/acme/demo/pull/7#pullrequestreview-1"}, {Number: 8, Head: "bbbbbbb", Error: "GitHub refused it."}}
+	if status != http.StatusOK || !reflect.DeepEqual(out.Approved, want) {
+		t.Fatalf("posted %d %+v", status, out)
+	}
+	if !reflect.DeepEqual(reviewer.posted, []github.ReviewSubmission{{CommitID: "aaaaaaa", Event: "APPROVE", Body: "Ship it"}}) {
+		t.Fatalf("GitHub got %+v", reviewer.posted)
+	}
+	if got := sent(7); len(got) != 2 || got[1].URL != want[0].URL {
+		t.Fatalf("recorded %+v", got)
+	}
+	if got := sent(8); len(got) != 1 || got[0].URL != "" {
+		t.Fatalf("a failed post is still approved in baum: %+v", got)
+	}
+
+	// Only the unit's latest review takes an approval.
+	if status, _ := approve(`{"version":2}`); status != http.StatusConflict {
+		t.Fatalf("a version that is not the latest: %d", status)
+	}
+	// A group the person made is not a unit.
+	g, err := groups.Create(ctx, "acme/demo", "Mine", []int{7, 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := f.do(t, http.MethodPost, "/api/groups/"+g.ID+"/approve", `{"version":1}`); status != http.StatusNotFound {
+		t.Fatalf("a group: %d", status)
+	}
+	// Without a GitHub reviewer, posting is refused.
+	api.Reviewer = nil
+	if status, _ := approve(`{"version":1,"github":true}`); status != http.StatusServiceUnavailable {
+		t.Fatalf("no reviewer: %d", status)
+	}
+}

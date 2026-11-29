@@ -1,0 +1,301 @@
+package reviewgroups
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/baum-ai/baum/internal/github"
+	"github.com/baum-ai/baum/internal/reviewindex"
+	"github.com/baum-ai/baum/internal/uistate"
+)
+
+// Reviewer posts a review to GitHub. *github.Client implements it.
+type Reviewer interface {
+	SubmitReview(ctx context.Context, repository github.Repository, number int, review github.ReviewSubmission) (github.ReviewResult, error)
+}
+
+// Why approving a unit left a pull request alone.
+const (
+	SkipChanged          = "changed"
+	SkipChangesRequested = "changes_requested"
+	SkipOwn              = "own"
+	SkipApproved         = "approved"
+	SkipMerged           = "merged"
+	SkipClosed           = "closed"
+	SkipLeft             = "left"
+)
+
+// unitApprovalClient is the client the daemon's writes to review records
+// are made as, beside the app windows' own.
+const unitApprovalClient = "daemon-unit-approval"
+
+// Approved is a pull request a unit approval approved: URL is its review on
+// GitHub when one was posted, and Error why posting it failed.
+type Approved struct {
+	Number int    `json:"number"`
+	Head   string `json:"head_sha"`
+	URL    string `json:"url,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// Skipped is a pull request a unit approval left alone, and why.
+type Skipped struct {
+	Number int    `json:"number"`
+	Reason string `json:"reason"`
+}
+
+// Approval is what approving a unit did.
+type Approval struct {
+	Version  int        `json:"version"`
+	Approved []Approved `json:"approved"`
+	Skipped  []Skipped  `json:"skipped"`
+}
+
+// sentReview is a review record's sent review as the app keeps it
+// (pending-review-model.ts), with the unit it was approved through.
+type sentReview struct {
+	URL      string    `json:"url"`
+	Event    string    `json:"event"`
+	At       int64     `json:"at"`
+	Head     string    `json:"head,omitempty"`
+	Note     string    `json:"note"`
+	Comments []any     `json:"comments"`
+	Unit     *sentUnit `json:"unit,omitempty"`
+}
+
+type sentUnit struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// approve serves POST /api/groups/{id}/approve: it approves each open pull
+// request of a review unit at the head the unit's latest review covered,
+// recorded as a review sent from the app, and posted to GitHub only when
+// asked.
+func (h *API) approve(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Version int    `json:"version"`
+		Message string `json:"message"`
+		GitHub  bool   `json:"github"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if h.Reviews == nil || (req.GitHub && h.Reviewer == nil) {
+		failure(w, http.StatusServiceUnavailable, "unavailable", "Approving a unit is not available in this daemon.")
+		return
+	}
+	g, unit, err := h.Store.Reviewable(r.Context(), r.PathValue("id"))
+	if err == nil && unit == nil {
+		err = ErrNotFound
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	summary, err := h.Store.Summary(r.Context(), g.ID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if summary.Latest == nil || summary.Latest.Version != req.Version {
+		failure(w, http.StatusConflict, "not_latest", "The unit has a newer review. Read it before approving.")
+		return
+	}
+	var repo github.Repository
+	if req.GitHub {
+		if repo, err = github.ParseRepository(g.Repository); err != nil {
+			failure(w, http.StatusBadRequest, CodeInvalid, "The unit's repository is not one GitHub can take a review on.")
+			return
+		}
+	}
+	at := time.Now().UnixMilli()
+	out := Approval{Version: req.Version, Approved: []Approved{}, Skipped: []Skipped{}}
+	for _, p := range approvalPlan(g, summary.Reviewed, h.snapshot(r.Context())) {
+		if p.skip != "" {
+			out.Skipped = append(out.Skipped, Skipped{p.number, p.skip})
+			continue
+		}
+		key := strings.ToLower(p.repository) + "#" + strconv.Itoa(p.number)
+		record, err := h.Reviews.Read("review", key)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if reason := verdictSkip(record.Value, p.head, req.GitHub); reason != "" {
+			out.Skipped = append(out.Skipped, Skipped{p.number, reason})
+			continue
+		}
+		approved := Approved{Number: p.number, Head: p.head}
+		if req.GitHub {
+			result, err := h.Reviewer.SubmitReview(r.Context(), repo, p.number, github.ReviewSubmission{CommitID: p.head, Event: github.ReviewEventApprove, Body: req.Message})
+			var refusal *github.ReviewError
+			switch {
+			case err == nil:
+				approved.URL = result.URL
+			case errors.As(err, &refusal):
+				approved.Error = refusal.Message
+			default:
+				approved.Error = "baum could not reach GitHub."
+			}
+		}
+		sent := sentReview{URL: approved.URL, Event: github.ReviewEventApprove, At: at, Head: p.head, Note: req.Message, Comments: []any{},
+			Unit: &sentUnit{ID: g.ID, Title: g.Name}}
+		if err := h.appendSent(key, sent); err != nil {
+			fail(w, err)
+			return
+		}
+		out.Approved = append(out.Approved, approved)
+	}
+	h.changed()
+	respond(w, http.StatusOK, out)
+}
+
+// planned is one pull request of a unit approval: the head to approve it
+// at, or why it is skipped.
+type planned struct {
+	number     int
+	repository string
+	head       string
+	skip       string
+}
+
+// approvalPlan is each pull request a unit's review covered, and each open
+// one that joined since, in number order of the review then the joined: an
+// open one whose head is the head the review covered is approved at it.
+func approvalPlan(g Group, reviewed []ReviewedMember, snapshot reviewindex.Snapshot) []planned {
+	entries := map[int]reviewindex.Entry{}
+	for _, e := range snapshot.Entries {
+		if !strings.EqualFold(e.PullRequest.Repository, g.Repository) {
+			continue
+		}
+		// The current entry wins over saved history.
+		if old, ok := entries[e.PullRequest.Number]; !ok || (old.Historical && !e.Historical) {
+			entries[e.PullRequest.Number] = e
+		}
+	}
+	plan := []planned{}
+	covered := map[int]bool{}
+	member := map[int]bool{}
+	for _, n := range g.Members {
+		member[n] = true
+	}
+	add := func(number int, head string) {
+		p := planned{number: number, repository: g.Repository}
+		e, known := entries[number]
+		if known {
+			p.repository = e.PullRequest.Repository
+		}
+		open := known && !e.Historical && strings.EqualFold(e.PullRequest.State, "open")
+		switch {
+		case known && strings.EqualFold(e.PullRequest.State, "merged"):
+			p.skip = SkipMerged
+		case known && strings.EqualFold(e.PullRequest.State, "closed"):
+			p.skip = SkipClosed
+		case !member[number]:
+			p.skip = SkipLeft
+		case !open:
+			// Neither listed open nor known to have closed: the review
+			// cannot be checked against its head.
+			p.skip = SkipChanged
+		case head == "" || !strings.EqualFold(e.PullRequest.HeadSHA, head):
+			p.skip = SkipChanged
+		case e.PullRequest.AuthoredByMe:
+			p.skip = SkipOwn
+		default:
+			p.head = e.PullRequest.HeadSHA
+		}
+		plan = append(plan, p)
+	}
+	for _, m := range reviewed {
+		covered[m.Number] = true
+		add(m.Number, m.HeadSHA)
+	}
+	for _, n := range g.Members {
+		if e, ok := entries[n]; !covered[n] && ok && !e.Historical && strings.EqualFold(e.PullRequest.State, "open") {
+			add(n, "")
+		}
+	}
+	return plan
+}
+
+// verdictSkip is why a pull request whose review record is value takes no
+// approval at head: the reader's standing verdict from the app requests
+// changes, which stays, or already approves head (and, when posting, is on
+// GitHub). Empty when it takes one.
+func verdictSkip(value json.RawMessage, head string, posting bool) string {
+	var record struct {
+		Sent []sentReview `json:"sent"`
+	}
+	if json.Unmarshal(value, &record) != nil {
+		return ""
+	}
+	for i := len(record.Sent) - 1; i >= 0; i-- {
+		sent := record.Sent[i]
+		switch sent.Event {
+		case github.ReviewEventRequestChanges:
+			return SkipChangesRequested
+		case github.ReviewEventApprove:
+			if strings.EqualFold(sent.Head, head) && (sent.URL != "" || !posting) {
+				return SkipApproved
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// appendSent adds sent to a review record's sent reviews, keeping its draft
+// and the latest uistate.KeepSent, written over a window's concurrent save
+// by reading it again.
+func (h *API) appendSent(key string, sent sentReview) error {
+	for range 3 {
+		record, err := h.Reviews.Read("review", key)
+		if err != nil {
+			return err
+		}
+		fields := map[string]json.RawMessage{}
+		if len(record.Value) > 0 && string(record.Value) != "null" {
+			if err := json.Unmarshal(record.Value, &fields); err != nil {
+				return err
+			}
+		}
+		var list []json.RawMessage
+		if raw, ok := fields["sent"]; ok {
+			if err := json.Unmarshal(raw, &list); err != nil {
+				return err
+			}
+		}
+		raw, err := json.Marshal(sent)
+		if err != nil {
+			return err
+		}
+		list = append(list, raw)
+		list = list[max(0, len(list)-uistate.KeepSent):]
+		if fields["sent"], err = json.Marshal(list); err != nil {
+			return err
+		}
+		if _, ok := fields["comments"]; !ok {
+			fields["comments"] = json.RawMessage(`[]`)
+		}
+		if _, ok := fields["note"]; !ok {
+			fields["note"] = json.RawMessage(`""`)
+		}
+		value, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		mutation := unitApprovalClient + ":" + strconv.FormatUint(record.Clients[unitApprovalClient]+1, 10)
+		_, err = h.Reviews.Replace("review", key, record.Revision, mutation, value)
+		var stale *uistate.StaleError
+		if !errors.As(err, &stale) {
+			return err
+		}
+	}
+	return ErrConflict
+}

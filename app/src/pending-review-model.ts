@@ -88,6 +88,8 @@ export type PendingComment = {
 /** A review the reader sent from baum, as it was sent: what is listed under
  *  Sent, never the pull request's other reviews. */
 export type SentReview = {
+  /** The review on GitHub; empty for an approval given through a review
+   *  unit and kept in baum only. */
   url: string;
   event: ReviewEvent;
   /** When GitHub took it, in milliseconds. */
@@ -97,6 +99,8 @@ export type SentReview = {
   head?: string;
   note: string;
   comments: { title: string; where: string; body: string }[];
+  /** The review unit it was approved through, from the unit's page. */
+  unit?: { id: string; title: string };
 };
 
 /** How many sent reviews a pull request's record keeps, the latest. */

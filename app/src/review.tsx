@@ -110,7 +110,7 @@ import {
   usePendingReview,
   type Composer,
 } from "./pending-review";
-import { commentTarget, reviewable, type ReviewEvent } from "./pending-review-model";
+import { commentTarget, reviewable, reviewState, type ReviewEvent } from "./pending-review-model";
 import { useMedia } from "./media";
 import { readSelection, withSelection } from "@baum/viewer/review-selection";
 import { useViewPlaces } from "./review-view/places";
@@ -454,6 +454,10 @@ export function LocalReview({
   const [sentReview, setSentReview] = useState<string | null>(null);
   const pending = usePendingReview(entry);
   const pendingCount = pending.value.comments.length;
+  // The unit the reader's approval on the current head came through, which
+  // its "Part of" line names.
+  const standing = reviewState(pr, pending.value);
+  const approvedVia = standing?.kind === "approved" ? standing.review.unit?.id : undefined;
   const canReview = reviewable(entry);
   const [rerunning, setRerunning] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -1196,6 +1200,7 @@ export function LocalReview({
                         repository={pr.repository}
                         number={pr.number}
                         linkPrefix={back.prefix}
+                        approvedVia={approvedVia}
                       />
                     ) : undefined,
                   // Generating the review again is about the review, so it sits

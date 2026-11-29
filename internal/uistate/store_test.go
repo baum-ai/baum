@@ -392,6 +392,9 @@ func TestReviewRecordsArePerPullRequestAndValidated(t *testing.T) {
 	if got, err := (&Store{Path: s.Path}).Read("review", "acme/demo#7"); err != nil || got.Revision != 2 || string(got.Value) != sent {
 		t.Fatalf("reopen: %+v %v", got, err)
 	}
+	// An approval given through a review unit and kept in baum only has no URL.
+	const viaUnit = `{"comments":[],"note":"","sent":[{"url":"","event":"APPROVE","at":6,"head":"abc1234","note":"","comments":[],"unit":{"id":"u1","title":"Ship notes"}}]}`
+	save(t, s, "review", "acme/demo#7", 2, "mutation-00000001:3", viaUnit)
 	if _, err := s.Read("review", "acme/demo#7@v1"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a version key: %v", err)
 	}
@@ -406,8 +409,10 @@ func TestReviewRecordsArePerPullRequestAndValidated(t *testing.T) {
 		`{"comments":[{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":null,"head":"","created":1},{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
 		`{"comments":[],"note":"","sent":[{"url":"http://example.com","event":"APPROVE","at":1,"note":"","comments":[]}]}`,
 		`{"comments":[],"note":"","sent":[{"url":"https://github.com/a","event":"MERGE","at":1,"note":"","comments":[]}]}`,
+		`{"comments":[],"note":"","sent":[{"url":"","event":"APPROVE","at":1,"note":"","comments":[]}]}`,
+		`{"comments":[],"note":"","sent":[{"url":"","event":"APPROVE","at":1,"note":"","comments":[],"unit":{"id":"","title":"t"}}]}`,
 	} {
-		if _, err := s.Replace("review", "acme/demo#7", 2, "mutation-00000002:1", json.RawMessage(value)); !errors.Is(err, ErrInvalid) {
+		if _, err := s.Replace("review", "acme/demo#7", 3, "mutation-00000002:1", json.RawMessage(value)); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s: %v", value, err)
 		}
 	}

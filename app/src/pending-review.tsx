@@ -20,6 +20,8 @@ import { NineDots } from "./nine-dots";
 import { COMMAND } from "./shortcuts";
 import { githubToast, REVIEW_SENT_TITLES } from "./github-toast";
 import { useToast } from "./toast";
+import { ViewerLink } from "@baum/viewer/navigation";
+import { unitHref } from "./units";
 import { SavedStateNotice, useUIState } from "./ui-state";
 import {
   afterSent,
@@ -137,7 +139,11 @@ export function ReviewButton({
         data-review-button=""
         data-review-state={state?.kind}
         className={cn(SECONDARY, state && `review-button-${state.kind}`, className)}
-        title={shown && state ? `${shown.said} ${sentWhen(state.review.at)}` : undefined}
+        title={
+          shown && state
+            ? `${shown.said}${state.review.unit ? ` via the unit ${state.review.unit.title}` : ""} ${sentWhen(state.review.at)}`
+            : undefined
+        }
         aria-keyshortcuts="v"
         aria-haspopup={own ? undefined : "menu"}
         aria-expanded={own ? undefined : open}
@@ -389,22 +395,38 @@ export function ReviewDialog({
   );
 }
 
+/** "via unit <title>", the title a link to the unit's page: how an
+ *  approval given through a review unit names it. */
+export function ViaUnit({ unit }: { unit: { id: string; title: string } }) {
+  return (
+    <>
+      via unit{" "}
+      <ViewerLink href={unitHref(unit.id, "")} className="review-via-unit">
+        {unit.title}
+      </ViewerLink>
+    </>
+  );
+}
+
 /** The dialog's word on what the reader already said from here, so
- *  reviewing again is a choice made knowing it: the verdict, when, whether
- *  commits came after, and the link to it on GitHub. */
+ *  reviewing again is a choice made knowing it: the verdict, the unit it was
+ *  given through, when, whether commits came after, and the link to it on
+ *  GitHub when it was posted there. */
 function SaidBefore({ review }: { review: SentReview & { current: boolean } }) {
   const { icon: Icon, said, kind } = SENT_STATES[review.event];
   return (
     <p className={`review-standing review-standing-${kind}`}>
       <Icon size={14} className="flex-none" />
       <span className="min-w-0 flex-1">
-        {said} {sentWhen(review.at)}
+        {said} {review.unit ? <ViaUnit unit={review.unit} /> : null} {sentWhen(review.at)}
         {review.current ? "." : ", before its latest commits."}
       </span>
-      <a href={review.url} target="_blank" rel="noreferrer" className="review-standing-link">
-        Open on GitHub
-        <ExternalLinkIcon size={12} />
-      </a>
+      {review.url ? (
+        <a href={review.url} target="_blank" rel="noreferrer" className="review-standing-link">
+          Open on GitHub
+          <ExternalLinkIcon size={12} />
+        </a>
+      ) : null}
     </p>
   );
 }
@@ -544,9 +566,10 @@ const SENT_LABELS: Record<ReviewEvent, string> = {
   REQUEST_CHANGES: "Requested changes",
 };
 
-/** The reviews sent from here, newest first, as they were sent: the verdict,
- *  when, the summary and the comments, each a link to the review on GitHub.
- *  Other reviews of the pull request are GitHub's to show. */
+/** The reviews sent from here, newest first, as they were sent: the verdict
+ *  (with the unit it was given through), when, the summary and the
+ *  comments, each a link to the review on GitHub when it is there. Other
+ *  reviews of the pull request are GitHub's to show. */
 function SentReviews({ sent, fresh }: { sent: SentReview[]; fresh: string | null }) {
   if (sent.length === 0) return null;
   const latest = sent[sent.length - 1]!;
@@ -566,19 +589,26 @@ function SentReviews({ sent, fresh }: { sent: SentReview[]; fresh: string | null
                 <span className={`review-sent-verdict review-sent-${review.event.toLowerCase()}`}>
                   {SENT_LABELS[review.event]}
                 </span>
+                {review.unit ? (
+                  <span className="review-sent-unit">
+                    <ViaUnit unit={review.unit} />
+                  </span>
+                ) : null}
                 <time dateTime={new Date(review.at).toISOString()} className="review-sent-when">
                   {sentWhen(review.at)}
                 </time>
-                <a
-                  href={review.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="review-sent-link"
-                  aria-label="Open the review on GitHub"
-                  title="Open it on GitHub"
-                >
-                  <ExternalLinkIcon size={13} />
-                </a>
+                {review.url ? (
+                  <a
+                    href={review.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="review-sent-link"
+                    aria-label="Open the review on GitHub"
+                    title="Open it on GitHub"
+                  >
+                    <ExternalLinkIcon size={13} />
+                  </a>
+                ) : null}
               </div>
               {review.note ? (
                 <Markdown html={false} className="review-comment-body">

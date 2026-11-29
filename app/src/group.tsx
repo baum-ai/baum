@@ -54,6 +54,7 @@ import { LoadingStatus, NineDots } from "./nine-dots";
 import { listedForGroup, useGroupRail, type RailMember } from "./group-rail";
 import { useLiveThreadsOf } from "./threads";
 import { kindLabel, UnitAbout, useUnit } from "./units";
+import { UnitApproveButton } from "./unit-approval";
 import { PRIMARY } from "./action-classes";
 
 const errorText = (error: unknown) =>
@@ -801,7 +802,16 @@ function GroupReviewPage({
           generation: { state: generationState, rewriting: generating && Boolean(doc) },
           // A unit's Regenerate waits for its read, which says whether it
           // has a review of its own.
-          beside: doc && !single && !(group.unit && !unit) ? regenerate : null,
+          // A unit with open pull requests is approved as a whole beside it.
+          beside:
+            doc && !single && !(group.unit && !unit) ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {regenerate}
+                {unit && group.latest && unit.pull_requests.some((p) => p.state === "open") ? (
+                  <UnitApproveButton id={group.id} version={group.latest.version} unit={unit} />
+                ) : null}
+              </div>
+            ) : null,
           actions: refresh ? (
             <RefreshButton refresh={refresh} label="Refresh from GitHub" />
           ) : undefined,
