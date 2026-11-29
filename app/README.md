@@ -196,9 +196,12 @@ A repository's name in the list opens its page
 left, each with a line under its name, and the chosen one on the warm panel, with
 the same keys (`useSettingsKeys`: Shift+J/K between sections, 1 to 3, j/k
 through the section's controls, Esc back to the list). Esc on the list, `u`, or the back link return to Repositories. The
-sections are **Reviews** (automatic reviews for this repository and decision
-capture, setting rows saved as they change with "Saved" by the heading, as
-Settings' sections are), **Prompts** (below; its line counts the custom ones and
+sections are **Reviews** (automatic reviews for this repository, decision
+capture and **Review units**, setting rows saved as they change with "Saved" by
+the heading, as Settings' sections are; Review units picks the unit scoper,
+`unit_scoper`: agent sessions, Linear issues or Linear projects, and for a
+Linear one while Linear is not connected a notice offers **Connect Linear**,
+which starts the same sign-in as Settings › Integrations), **Prompts** (below; its line counts the custom ones and
 shows an attention dot as Settings › Prompts does) and **Registration** (the local
 clone, and **Remove registration**, which returns to the list). A repository not
 registered, or no longer, shows "This repository is not registered" with a link
@@ -2598,7 +2601,9 @@ Screenshots for a pull request: `just local_app::shot '<route>' ['<selector>']
 The route is the part after the launch URL, such as
 `'?page=settings&section=reviews'`; a selector narrows the picture to that
 element. `SHOT_WAIT` (a selector to wait for), `SHOT_WIDTH` and `SHOT_HEIGHT`
-pass through. `screenshots/` is ignored by git and, unlike `test-results/`,
+pass through, and `SHOT_FULFILL` (`'<glob> <json>'`) answers the daemon
+requests matching the glob with that JSON, to show a state the fixture does
+not hold, such as Linear disconnected. `screenshots/` is ignored by git and, unlike `test-results/`,
 not emptied by the next Playwright run. The spec skips without `SHOT_ROUTE`, so
 the e2e suites never take these pictures. The fixture holds demo data, not the
 person's own.

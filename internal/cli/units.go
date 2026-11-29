@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 
 	"github.com/baum-ai/baum/internal/appdb"
+	"github.com/baum-ai/baum/internal/decisionlog"
+	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
 
@@ -23,6 +28,11 @@ func newUnitsCommand() *cobra.Command {
 			}
 			defer func() { _ = store.Close() }()
 			scoper, _ := cmd.Flags().GetString("scoper")
+			if run, _ := cmd.Flags().GetString("run"); run != "" {
+				if err := runLinearScoper(cmd.Context(), path, store, run, args[0]); err != nil {
+					return err
+				}
+			}
 			units, err := store.Units(cmd.Context(), args[0], scoper)
 			if err != nil {
 				return err
@@ -32,5 +42,22 @@ func newUnitsCommand() *cobra.Command {
 			return encoder.Encode(units)
 		}}
 	cmd.Flags().String("scoper", "", "only the units this scoper made, such as session (default: every scoper's)")
+	cmd.Flags().String("run", "", "first run this Linear scoper (linear_issue or linear_project) through this computer's Linear connection and save its units")
 	return cmd
+}
+
+// runLinearScoper runs the Linear scoper name for repository, as the daemon
+// would with the repository's setting on it.
+func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store, name, repository string) error {
+	if name != decisionlog.LinearIssueScoperName && name != decisionlog.LinearProjectScoperName {
+		return fmt.Errorf("--run takes %s or %s", decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName)
+	}
+	store, err := decisionlog.Open(path, decisionlog.OpenOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	scoper := &decisionlog.LinearScoper{Project: name == decisionlog.LinearProjectScoperName, Store: store, Units: units,
+		Linear: linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))}
+	return scoper.Run(ctx, repository)
 }

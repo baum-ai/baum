@@ -321,7 +321,9 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 	writeAnalyticsSessions(t, home, repo.Dir)
 	commitRecently(t, other.Dir)
 	writePlanHistory(t, filepath.Join(home, "app.sqlite"))
-	if _, err := registry.Pick(context.Background(), "acme/missing", nil); err != nil {
+	// A repository whose review units are its Linear issues, while Linear
+	// is not connected: its settings offer to connect it.
+	if _, err := registry.Pick(context.Background(), "acme/missing", &repos.Settings{UnitScoper: "linear_issue"}); err != nil {
 		t.Fatal(err)
 	}
 	// A clone whose remote still uses the name acme/renamed had before

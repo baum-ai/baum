@@ -178,3 +178,36 @@ it("saves its review settings without the tile types pinned to it, which the dae
   await act(async () => decisions.click());
   expect(puts).toEqual([{ automatic: null, decisions: false }]);
 });
+
+it("picks the review unit scoper and offers to connect Linear for a Linear one", async () => {
+  const puts: unknown[] = [];
+  const connects: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
+      if (String(url).includes("api/integrations/linear/connect")) {
+        connects.push(String(url));
+        return Response.json({ url: "https://linear.app/oauth/authorize" });
+      }
+      if (String(url).includes("api/integrations"))
+        return Response.json([{ id: "linear", name: "Linear", state: "disconnected" }]);
+      return Response.json({});
+    }),
+  );
+  await renderPage([repository("acme/api")]);
+  const select = node.querySelector<HTMLSelectElement>("#repository-unit-scoper")!;
+  expect(select.value).toBe("session");
+  expect(node.textContent).not.toContain("Connect Linear");
+  await act(async () => {
+    select.value = "linear_project";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(puts).toEqual([{ automatic: null, decisions: null, unit_scoper: "linear_project" }]);
+  expect(node.textContent).toContain("Group work by Linear project");
+  const connect = [...node.querySelectorAll("button")].find(
+    (b) => b.textContent === "Connect Linear",
+  );
+  await act(async () => connect!.click());
+  expect(connects).toHaveLength(1);
+});

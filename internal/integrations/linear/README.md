@@ -21,6 +21,16 @@ lookups are cached in daemon memory for five minutes and cleared on account
 changes. Run `just oss-go test -race ./internal/integrations/...` to exercise
 callback handling, refresh and lookup with a simulated Linear API.
 
+`LookupIssues` reads many issues at once for the [Linear
+scopers](../../decisionlog/README.md#linear-scopers): keys read in the last
+five minutes come from the same cache, and the rest are asked for 25 to a
+request, by team key and number. Keys Linear does not answer (no such team
+or issue, an archived issue, a moved issue's old key) are left out and not
+remembered, so a single read still resolves an old key. It fails with
+`ErrUnavailable` when Linear is not connected, needs reconnecting or a
+request fails. An issue read either way carries its project's ID, name and
+description.
+
 ## Review unit source
 
 `Source` is the review unit source for Linear issues

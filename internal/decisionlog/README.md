@@ -1087,7 +1087,8 @@ requests they opened or made commits in form a unit.
 - **Keys of older scopes.** A scope stored before its issue keys were kept
   gets them on the next extraction pass that finds its session unchanged,
   without a call.
-- **When.** The decision log's scheduler runs it for a session's
+- **When.** The decision log's scheduler runs it, when the repository picks
+  it (Picking the scoper, below), for a session's
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
   scheduler runs one thing at a time, and `Run` holds a lock, so one run
@@ -1099,6 +1100,61 @@ requests they opened or made commits in form a unit.
   review. It logs what fails and never fails the review.
 - `baum internal units <owner/name> [--scoper session]` prints a
   repository's units as JSON.
+
+## Linear scopers
+
+`LinearScoper` makes a unit per Linear issue (`linear_issue`) or, with
+`Project`, per Linear project (`linear_project`), as a
+`reviewgroups.Scoper`. It makes no model call.
+
+- **Work read.** The repository's open pull requests and those updated in
+  the last 30 days (`LinearWindow`), from the feature log's listing, and the
+  root sessions whose scope was extracted in that time. A pull request names
+  the issue keys in its branch (as Linear writes them, `paul/eng-12-cache`),
+  title and description (8 keys at most); a session names its scope's issue
+  keys (Session scope signals, "Issue keys").
+- **Linear.** The keys, the most recently named first and 500 at most, are
+  read with `linear.Provider.LookupIssues`: from its five-minute cache, the
+  rest 25 to a request. A key Linear does not answer (`UTF-8`) makes and
+  joins nothing. When Linear cannot be read (not connected, reconnect
+  needed, a failed request) the run fails and every unit stays as it is.
+- **Units.** An issue's unit holds the issue (`linear_issue`, 1) and the pull
+  requests (`pr_named`) and sessions (`session_named`) that name it; a
+  project's holds its named issues (`in_project`, 1) and the work naming any
+  of them; an issue in no project is in no project unit. A member named in a
+  branch, title or pull request has confidence 0.9, one named only in a
+  description or prompts 0.7, and its reason says which keys it names where.
+  Work that names an issue only in passing makes no unit: an issue (or
+  project) gets one once a branch, title or pull request names it.
+- **Text.** The title is the issue's title (else its key) or the project's
+  name. The intent is the issue's or project's description, cut at a line
+  within 600 bytes (" …" marks the cut), else the issue's title or "The work
+  on the Linear project …". Both are text people wrote: a review quotes them.
+  The reasons name the window and the issues.
+- **Identity.** A unit keeps the ID of the current unit, else of the removed
+  one, sharing most of its Linear issues: an issue's unit is its issue's,
+  and a project's unit keeps its ID as issues join or leave.
+- `baum internal units <owner/name> --run linear_issue` (or `linear_project`)
+  runs the scoper once through this computer's Linear connection and saves
+  its units before printing them.
+
+## Picking the scoper
+
+A repository's settings pick its scoper (`repos.Settings.UnitScoper`: the
+session scoper unless `linear_issue` or `linear_project`). `UnitScopers` is
+the scheduler's units worker and readies a review's units:
+
+- **Run.** It runs the picked scoper and then removes the units of the other
+  scopers a repository can pick, so a repository's units are one scoper's.
+  Picking one again brings its units back under their IDs. A failed run,
+  such as a Linear scoper's while Linear is not connected, changes nothing:
+  the repository keeps the units it had.
+- **When.** The scheduler runs it where it ran the session scoper (after a
+  session's scope). A tile review's `EnsureUnits` goes to the session
+  scoper's when it is picked; otherwise it runs the picked scoper, whose
+  Linear reads the cache mostly answers. A settings change has every picked
+  repository whose units are not all the picked scoper's (or that has none
+  of a Linear scoper's) run it.
 
 ## Review unit sources
 

@@ -396,8 +396,9 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 	}
 	// A removed unit's ID comes back only to a unit no current one claims,
 	// so units split apart again keep their IDs after a merge.
-	carryIDs(units, current)
-	carryIDs(units, removed)
+	own := func(m reviewgroups.Member) bool { return m.AddedBy == "" || m.AddedBy == SessionScoperName }
+	carryIDs(units, current, own)
+	carryIDs(units, removed, own)
 	return units, nil
 }
 
@@ -627,9 +628,9 @@ func sessionReason(s unitSession, pulls []int) string {
 }
 
 // carryIDs gives each unit the ID of the current unit it shares most members
-// with, each current unit's ID going to one unit at most. Ties go to the
-// older current unit.
-func carryIDs(units, current []reviewgroups.Unit) {
+// with, counting the current unit's members counts accepts, each current
+// unit's ID going to one unit at most. Ties go to the older current unit.
+func carryIDs(units, current []reviewgroups.Unit, counts func(reviewgroups.Member) bool) {
 	type pair struct{ unit, current, shared int }
 	var pairs []pair
 	for i, u := range units {
@@ -640,7 +641,7 @@ func carryIDs(units, current []reviewgroups.Unit) {
 		for j, c := range current {
 			shared := 0
 			for _, m := range c.Members {
-				if refs[m.Ref] && (m.AddedBy == "" || m.AddedBy == SessionScoperName) {
+				if refs[m.Ref] && counts(m) {
 					shared++
 				}
 			}

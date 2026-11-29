@@ -66,7 +66,7 @@ func (r *Registry) HandlerWith(current CurrentName) http.Handler {
 		return true
 	}
 	// decodeSettings reads the whole settings object of a PUT.
-	decodeSettings := func(w http.ResponseWriter, req *http.Request) (Settings, json.RawMessage, bool) {
+	decodeSettings := func(w http.ResponseWriter, req *http.Request) (Settings, map[string]json.RawMessage, bool) {
 		req.Body = http.MaxBytesReader(w, req.Body, 16<<10)
 		raw, err := io.ReadAll(req.Body)
 		var fields map[string]json.RawMessage
@@ -90,7 +90,17 @@ func (r *Registry) HandlerWith(current CurrentName) http.Handler {
 			fail(w, err)
 			return Settings{}, nil, false
 		}
-		return s, fields["tiles"], true
+		return s, fields, true
+	}
+	// merged applies a PUT's settings to the stored ones: the tiles merge
+	// member by member, and a request without unit_scoper keeps the stored
+	// one, as an older app sends none.
+	merged := func(stored, s Settings, fields map[string]json.RawMessage) Settings {
+		s.Tiles = mergedTiles(stored.Tiles, s.Tiles, fields["tiles"])
+		if _, ok := fields["unit_scoper"]; !ok {
+			s.UnitScoper = stored.UnitScoper
+		}
+		return s
 	}
 	mux.HandleFunc("GET /api/repos", func(w http.ResponseWriter, req *http.Request) {
 		list, e := r.List(req.Context())
@@ -183,14 +193,12 @@ func (r *Registry) HandlerWith(current CurrentName) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("PUT /api/repos/{id}/settings", func(w http.ResponseWriter, req *http.Request) {
-		s, tiles, ok := decodeSettings(w, req)
+		s, fields, ok := decodeSettings(w, req)
 		if !ok {
 			return
 		}
-		// The tiles merge member by member with the stored ones.
 		saved, e := r.UpdateIf(req.Context(), req.PathValue("id"), func(stored Settings) (Settings, error) {
-			s.Tiles = mergedTiles(stored.Tiles, s.Tiles, tiles)
-			return s, nil
+			return merged(stored, s, fields), nil
 		})
 		if e != nil {
 			fail(w, e)
@@ -238,14 +246,12 @@ func (r *Registry) HandlerWith(current CurrentName) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("PUT /api/repositories/{owner}/{name}/settings", func(w http.ResponseWriter, req *http.Request) {
-		s, tiles, ok := decodeSettings(w, req)
+		s, fields, ok := decodeSettings(w, req)
 		if !ok {
 			return
 		}
-		// The tiles merge member by member with the stored ones.
 		saved, e := r.UpdateRepositoryIf(req.Context(), req.PathValue("owner")+"/"+req.PathValue("name"), func(current Settings) (Settings, error) {
-			s.Tiles = mergedTiles(current.Tiles, s.Tiles, tiles)
-			return s, nil
+			return merged(current, s, fields), nil
 		})
 		if e != nil {
 			fail(w, e)

@@ -15,6 +15,10 @@ import { launchURL } from "./inbox-helpers";
 //   SHOT_NAME      the file name before -light.png and -dark.png ("shot")
 //   SHOT_OUT       the directory, relative to oss/app ("screenshots")
 //   SHOT_WIDTH, SHOT_HEIGHT  the viewport (1280×800)
+//   SHOT_FULFILL   optional: "<glob> <json>", which answers the daemon
+//                  requests matching the glob with the JSON, to show a state
+//                  the fixture does not hold (Linear disconnected:
+//                  '**/api/integrations [{"id":"linear","name":"Linear","state":"disconnected"}]')
 const route = process.env.SHOT_ROUTE ?? "";
 test.skip(!route, "screenshots are taken on request");
 
@@ -25,6 +29,13 @@ test("a screenshot of one page", async ({ page }) => {
   const name = process.env.SHOT_NAME || "shot";
   const out = process.env.SHOT_OUT || "screenshots";
   await mkdir(out, { recursive: true });
+  const fulfill = process.env.SHOT_FULFILL || "";
+  if (fulfill) {
+    const [glob, ...body] = fulfill.split(" ");
+    await page.route(glob, (r) =>
+      r.fulfill({ contentType: "application/json", body: body.join(" ") }),
+    );
+  }
   await page.setViewportSize({
     width: Number(process.env.SHOT_WIDTH) || 1280,
     height: Number(process.env.SHOT_HEIGHT) || 800,

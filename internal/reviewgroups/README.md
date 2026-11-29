@@ -204,9 +204,12 @@ feature, a Linear issue), with pull requests as members.
   (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit,
   of any scoper, is reviewed the same way, with no setting to turn on.
 
-The first scoper is the session scoper (`decisionlog.SessionScoper`, named
+The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
-in form a unit (see `internal/decisionlog`, "Session scoper").
+in form a unit (see `internal/decisionlog`, "Session scoper"). A repository's
+settings can pick a Linear scoper instead (`linear_issue`, `linear_project`;
+`internal/decisionlog`, "Linear scopers"); its units are then that scoper's
+alone ("Picking the scoper" there).
 `baum internal units <owner/name>` prints a repository's units as JSON.
 Units have no routes of their own yet; their reviews are read with the group
 routes' store. A pull request's page shows the units it is in (`UnitsAPI`,

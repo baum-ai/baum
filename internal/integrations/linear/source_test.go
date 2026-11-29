@@ -3,6 +3,7 @@ package linear
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"reflect"
@@ -163,5 +164,94 @@ func TestCachedIssuesNeverAsksLinear(t *testing.T) {
 	p.mu.Unlock()
 	if len(found) != 0 || !reflect.DeepEqual(unread, []string{"WID-1"}) {
 		t.Fatalf("while held: found %v, unread %v", found, unread)
+	}
+}
+
+func TestLookupIssuesAsksForManyKeysAtOnce(t *testing.T) {
+	p := connected(t)
+	var requests []string
+	fail := false
+	p.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(r.Body)
+		requests = append(requests, string(body))
+		if fail {
+			return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		}
+		// A filter per team, {"and":[team, number]}, several under "or".
+		type teamFilter struct {
+			And []struct {
+				Team   *struct{ Key struct{ Eq string } }
+				Number *struct{ In []int }
+			}
+		}
+		var req struct {
+			Variables struct {
+				Filter struct {
+					teamFilter
+					Or []teamFilter
+				}
+			}
+		}
+		_ = json.Unmarshal(body, &req)
+		filters := append(req.Variables.Filter.Or, req.Variables.Filter.teamFilter)
+		type team struct {
+			key     string
+			numbers []int
+		}
+		var teams []team
+		for _, f := range filters {
+			if len(f.And) == 2 && f.And[0].Team != nil && f.And[1].Number != nil {
+				teams = append(teams, team{f.And[0].Team.Key.Eq, f.And[1].Number.In})
+			}
+		}
+		var nodes []string
+		for _, f := range teams {
+			for _, n := range f.numbers {
+				// Linear has WID issues up to 30, with WID-2 in a project.
+				if f.key != "WID" || n > 30 {
+					continue
+				}
+				key := "WID-" + strconv.Itoa(n)
+				project := "null"
+				if n == 2 {
+					project = `{"id":"p1","name":"Units","description":"Review at the level of the work."}`
+				}
+				nodes = append(nodes, `{"identifier":"`+key+`","title":"Issue `+key+`","description":"","url":"https://linear.app/acme/issue/`+key+`","state":{"name":"Todo"},"project":`+project+`}`)
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":{"issues":{"nodes":[` + strings.Join(nodes, ",") + `]}}}`))}, nil
+	})
+	keys := []string{"utf-8", "wid-2", "WID-2", "not a key"}
+	for n := 1; n <= 40; n++ {
+		keys = append(keys, "WID-"+strconv.Itoa(n))
+	}
+	found, err := p.LookupIssues(t.Context(), keys)
+	// 41 distinct keys: two requests, lookupBatch keys each at most.
+	if err != nil || len(found) != 30 || len(requests) != 2 || !strings.Contains(requests[0], `"UTF"`) {
+		t.Fatalf("%v %d found, %d requests", err, len(found), len(requests))
+	}
+	if i := found["WID-2"]; i.ProjectID != "p1" || i.Project != "Units" || i.ProjectDescription != "Review at the level of the work." {
+		t.Fatalf("%+v", i)
+	}
+	// Read again within five minutes: only the keys Linear did not answer
+	// are asked for, and its issues are ReadIssues' too.
+	if _, err := p.LookupIssues(t.Context(), []string{"WID-2", "WID-31"}); err != nil || len(requests) != 3 || strings.Contains(requests[2], "2]") {
+		t.Fatalf("%v %v", err, requests[2:])
+	}
+	if got := p.ReadIssues(t.Context(), []string{"WID-3"}); got["WID-3"].Title != "Issue WID-3" || len(requests) != 3 {
+		t.Fatalf("%+v", got)
+	}
+	// A failed request is an error, with what was read.
+	fail = true
+	found, err = p.LookupIssues(t.Context(), []string{"WID-2", "WID-32"})
+	if !errors.Is(err, ErrUnavailable) || found["WID-2"].Key != "WID-2" {
+		t.Fatalf("%v %+v", err, found)
+	}
+	// Not connected: an error, without a request.
+	if err := p.Disconnect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.LookupIssues(t.Context(), []string{"WID-1"}); !errors.Is(err, ErrUnavailable) || len(requests) != 4 {
+		t.Fatalf("%v %d", err, len(requests))
 	}
 }
