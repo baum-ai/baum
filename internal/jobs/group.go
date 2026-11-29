@@ -224,8 +224,8 @@ func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.St
 
 // unitEvidence is what the unit sources read about a unit's members, apart
 // from its pull requests, which the review assembles itself, then what the
-// commits without a pull request read from clone, each within its share of
-// what is left. A source that fails is left out; only cancellation fails.
+// commits without a pull request (only those the job was prepared with) read
+// from clone, each within its share of what is left. A source that fails is left out; only cancellation fails.
 func (l *Local) unitEvidence(ctx context.Context, unit reviewgroups.Unit, commits []string, clone assemble.CommitReader) (string, error) {
 	var evidence []reviewgroups.Evidence
 	gather := func(source reviewgroups.Source, unit reviewgroups.Unit) error {
@@ -251,17 +251,24 @@ func (l *Local) unitEvidence(ctx context.Context, unit reviewgroups.Unit, commit
 			return "", err
 		}
 	}
+	text := reviewgroups.EvidenceText(evidence)
+	share := 0
 	if len(commits) > 0 {
-		// Only the commits the job was prepared with.
+		share = (reviewgroups.MaxUnitEvidence - len(text)) / len(commits)
+	}
+	// Each commit within its share of what the other sources left; none
+	// when they left nothing.
+	if share > 0 {
 		only := unit
 		only.Members = nil
 		for _, sha := range commits {
 			only.Members = append(only.Members, reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: sha}})
 		}
-		share := (reviewgroups.MaxUnitEvidence - len(reviewgroups.EvidenceText(evidence))) / len(commits)
+		others := len(evidence)
 		if err := gather(assemble.CommitSource{Git: clone, Limit: share}, only); err != nil {
 			return "", err
 		}
+		text += reviewgroups.EvidenceText(evidence[others:])
 	}
-	return reviewgroups.EvidenceText(evidence), nil
+	return text, nil
 }

@@ -316,13 +316,18 @@ func unsettled(j Job) bool {
 	return j.Automatic && j.State == "cancelled" && (j.Reason == ReasonDraft || j.Reason == ReasonNeedsClone || j.Reason == ReasonMembersMoved)
 }
 
-// headKey identifies a pull request head, or a group's member heads,
-// case-insensitively by repository.
+// headKey identifies a pull request head, or a group's member heads and a
+// unit's commits (Prepared.head), case-insensitively by repository.
 func headKey(j Job) string {
-	if j.Group != "" {
-		return strings.ToLower(j.Repository) + "#group:" + j.Group + "@" + j.Members
+	return runKey(j.Repository, j.PR, j.Group, j.head())
+}
+
+// runKey is headKey of a job of repository, pull request or group and head.
+func runKey(repository string, pr int, group, head string) string {
+	if group != "" {
+		return strings.ToLower(repository) + "#group:" + group + "@" + head
 	}
-	return strings.ToLower(j.Repository) + "#" + strconv.Itoa(j.PR) + "@" + j.HeadSHA
+	return strings.ToLower(repository) + "#" + strconv.Itoa(pr) + "@" + head
 }
 
 // head is what an automatic job runs once: the pull request's head, or a

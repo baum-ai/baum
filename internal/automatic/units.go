@@ -152,8 +152,9 @@ repositories:
 			}
 			// Only the unit's review covers its commits, so a unit with
 			// commits is reviewed once its pull requests merged too, as a
-			// finished sprint.
-			if (len(open) == 0 || !covered) && len(commits) == 0 {
+			// finished sprint; one with open pull requests automatic
+			// generation does not cover is not.
+			if (len(open) > 0 && !covered) || (len(open) == 0 && len(commits) == 0) {
 				continue
 			}
 			s.mu.Lock()

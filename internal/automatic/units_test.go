@@ -526,3 +526,19 @@ func TestUnitWithCommitsIsReviewedAfterItsPullRequestsMerge(t *testing.T) {
 	h.pass()
 	h.want(first, "org/repo#group@1@a1;c1,c2:unit_changed")
 }
+
+// A unit with commits whose open pull requests automatic generation does not
+// cover is not reviewed automatically.
+func TestUnitWithCommitsFollowsAutomaticCoverage(t *testing.T) {
+	h := newHarness(t)
+	_, groups := withUnits(t, h)
+	h.observe(pr{number: 3, head: "c1", updated: h.now})
+	h.reviewed[3] = "c1"
+	sprint := reviewgroups.Unit{Title: "Sprint", Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(3), Method: "test", Confidence: 1, Reason: "open"},
+		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: "c1"}, Method: "test", Confidence: 1, Reason: "landed"}}}
+	if _, err := groups.ReplaceUnits(context.Background(), "org/repo", "time_window", []reviewgroups.Unit{sprint}); err != nil {
+		t.Fatal(err)
+	}
+	h.pass()
+	h.want()
+}

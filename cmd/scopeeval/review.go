@@ -294,15 +294,16 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	if err != nil {
 		return err
 	}
-	share := 0
+	group.Evidence = reviewgroups.EvidenceText(gathered.Evidence)
 	if len(u.unit.Commits) > 0 {
-		share = (reviewgroups.MaxUnitEvidence - len(reviewgroups.EvidenceText(gathered.Evidence))) / len(u.unit.Commits)
+		if share := (reviewgroups.MaxUnitEvidence - len(group.Evidence)) / len(u.unit.Commits); share > 0 {
+			commits, err := assemble.CommitSource{Git: u.clone, Limit: share}.Gather(ctx, unit)
+			if err != nil {
+				return err
+			}
+			group.Evidence += reviewgroups.EvidenceText(commits.Evidence)
+		}
 	}
-	commits, err := assemble.CommitSource{Git: u.clone, Limit: share}.Gather(ctx, unit)
-	if err != nil {
-		return err
-	}
-	group.Evidence = reviewgroups.EvidenceText(append(gathered.Evidence, commits.Evidence...))
 
 	assembler := &recordingAssembler{Assembler: &assemble.Assembler{GitHub: local, Git: u.clone,
 		Sessions: assemble.LocalSessions{Dir: u.clone.Dir(), Warn: io.Discard, Repo: u.clone}, Warn: io.Discard}, bundles: map[int][]byte{}}
