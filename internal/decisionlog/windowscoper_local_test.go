@@ -37,18 +37,18 @@ func TestLocalWindowUnits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	store.now = func() time.Time { return at }
 	units, err := reviewgroups.Open(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer units.Close()
+	defer func() { _ = units.Close() }()
 	clone, err := gitlocal.Open(ctx, dir, gitlocal.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clone.Close()
+	defer func() { _ = clone.Close() }()
 	mainline := func(ctx context.Context, _, _ string, since, until time.Time) ([]gitlocal.LogCommit, error) {
 		commits, _, err := clone.FirstParentLog(ctx, head, since, until, gitlocal.MaxFirstParentCommits)
 		return commits, err
