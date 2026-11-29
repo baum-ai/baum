@@ -21,13 +21,15 @@ import type { Unit } from "./units";
 type Member = Unit["pull_requests"][number];
 
 /** The open pull request whose head branch is `entry`'s base: the one it is
- *  stacked on, which must merge first. */
+ *  stacked on, which must merge first. A fork's branches are not the
+ *  repository's, so a fork is never part of a stack. */
 function stackedOn(entry: Entry, open: Entry[]) {
   const base = entry.pull_request.base_ref;
-  return base
+  return base && !entry.pull_request.fork
     ? open.find(
         (other) =>
           other !== entry &&
+          !other.pull_request.fork &&
           other.pull_request.head_ref === base &&
           sameRepository(other.pull_request.repository, entry.pull_request.repository),
       )
@@ -274,7 +276,10 @@ function UnitMergeDialog({
         const lower = pr.base_ref
           ? merged.find((m) => m.pull_request.head_ref === pr.base_ref)
           : undefined;
-        if (lower) await retargeted(entry, lower);
+        if (lower) {
+          await retargeted(entry, lower);
+          if (gone.current) break;
+        }
         await request("api/prs/merge", {
           repository: pr.repository,
           pr: pr.number,

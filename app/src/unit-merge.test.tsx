@@ -60,6 +60,11 @@ it("merges in stack order, then the oldest first", () => {
     entry(6),
   ];
   expect(numbers(mergeOrder(entries))).toEqual([2, 5, 6, 9, 4]);
+  // A fork's head branch is not the repository's: nothing is stacked on a
+  // newer fork whose branch is called main.
+  const fork = entry(9, { head: "main" });
+  fork.pull_request.fork = true;
+  expect(numbers(mergeOrder([fork, entry(3)]))).toEqual([3, 9]);
   // A cycle still places every pull request, the oldest first.
   expect(
     numbers(mergeOrder([entry(3, { base: "branch-1" }), entry(1, { base: "branch-3" })])),
