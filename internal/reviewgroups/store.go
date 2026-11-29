@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -148,6 +149,10 @@ CREATE TABLE IF NOT EXISTS versions(group_id TEXT NOT NULL, version INTEGER NOT 
 		_ = db.Close()
 		return nil, err
 	}
+	if err = migrateGroups(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
@@ -225,7 +230,102 @@ func CheckUpdate(name *string, members []int) error {
 	return nil
 }
 
-// Create stores a new group of members of repository.
+// The reasons and member methods of the group scopers' units.
+const (
+	stackReason  = "Stacked pull requests: by one author, each based on another's branch."
+	manualReason = "A person picked these pull requests to review together."
+	// MethodStacked is a stack's pull request; MethodPicked one a person
+	// picked for their group.
+	MethodStacked = "stacked"
+	MethodPicked  = "picked"
+)
+
+// savePicked writes a person's group as their unit, id: its name and its
+// members, each picked. A stack group's unit becomes the person's.
+func savePicked(ctx context.Context, tx *sql.Tx, id, repository, name string, members []int, now time.Time) error {
+	reasons, _ := json.Marshal([]string{manualReason})
+	if _, err := tx.ExecContext(ctx, `INSERT INTO units(id,repository,scoper,kind,title,intent,reasons,created,updated) VALUES(?,?,?,'',?,'',?,?,?)
+ON CONFLICT(id) DO UPDATE SET scoper=excluded.scoper, title=excluded.title, reasons=excluded.reasons, updated=excluded.updated`,
+		id, repository, ScoperManual, name, string(reasons), now.UnixMilli(), now.UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM unit_members WHERE unit_id=? AND type=?`, id, string(MemberPullRequest)); err != nil {
+		return err
+	}
+	for _, n := range members {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO unit_members(unit_id,type,ref,method,confidence,reason,added_by) VALUES(?,?,?,?,1,?,?)`,
+			id, string(MemberPullRequest), strconv.Itoa(n), MethodPicked, "Picked to review together.", ScoperManual); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// migrateGroups moves the groups saved before groups were units onto units,
+// each under its group's ID, so its versions (keyed by group ID) and stack
+// summary still resolve: a stack group's unit is the stack scoper's, any
+// other the person's, deleted ones deleted. A group that has a unit already
+// is left alone, so it runs once per group. The groups table keeps the stack
+// scoper's own state (SyncStacks): a stack group's members and placements.
+func migrateGroups(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	moving := `NOT EXISTS (SELECT 1 FROM units u WHERE u.id=g.id)`
+	scoper := `CASE WHEN g.stack=1 THEN '` + ScoperStack + `' ELSE '` + ScoperManual + `' END`
+	if _, err := tx.Exec(`INSERT INTO unit_members(unit_id,type,ref,method,confidence,reason,added_by)
+SELECT g.id, ?, CAST(j.value AS TEXT), CASE WHEN g.stack=1 THEN ? ELSE ? END, 1, CASE WHEN g.stack=1 THEN 'In the stack.' ELSE 'Picked to review together.' END, `+scoper+`
+FROM groups g, json_each(g.members) j WHERE `+moving+` ON CONFLICT DO NOTHING`, string(MemberPullRequest), MethodStacked, MethodPicked); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO units(id,repository,scoper,kind,title,intent,reasons,created,updated,deleted)
+SELECT g.id, g.repository, `+scoper+`, '', g.name, '', json_array(CASE WHEN g.stack=1 THEN ? ELSE ? END), g.created, g.updated, g.deleted FROM groups g WHERE `+moving, stackReason, manualReason); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// groupWhere reads the live groups' units: the group scopers'.
+const groupWhere = `scoper IN ('` + ScoperStack + `','` + ScoperManual + `')`
+
+// groupsOf reads units of the group scopers as groups: a stack's with its
+// placements and the members no longer open from the stack scoper's state.
+func groupsOf(ctx context.Context, tx *sql.Tx, units []Unit) ([]Group, error) {
+	out := make([]Group, 0, len(units))
+	for _, u := range units {
+		g := u.Group()
+		g.Name = u.Title
+		g.Landed = []LandedMember{}
+		if !u.updated.IsZero() {
+			g.UpdatedAt = u.updated
+		}
+		if u.Scoper == ScoperStack {
+			g.Stack = true
+			var chain string
+			err := tx.QueryRowContext(ctx, `SELECT chain FROM groups WHERE id=?`, u.ID).Scan(&chain)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if chain != "" {
+				if err := json.Unmarshal([]byte(chain), &g.chain); err != nil {
+					return nil, err
+				}
+			}
+			for _, entry := range g.chain {
+				if entry.State != "" {
+					g.Landed = append(g.Landed, LandedMember{Number: entry.Number, State: entry.State})
+				}
+			}
+			slices.SortFunc(g.Landed, func(a, b LandedMember) int { return a.Number - b.Number })
+		}
+		out = append(out, g)
+	}
+	return out, nil
+}
+
+// Create stores a new group of members of repository: a unit of the person's.
 func (s *Store) Create(ctx context.Context, repository, name string, members []int) (Group, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
 	if repository == "" {
@@ -238,64 +338,42 @@ func (s *Store) Create(ctx context.Context, repository, name string, members []i
 	if members, err = cleanMembers(members); err != nil {
 		return Group{}, err
 	}
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	g := Group{ID: newID(), Repository: repository, Name: name, Members: members, Landed: []LandedMember{}, CreatedAt: now, UpdatedAt: now}
-	encoded, _ := json.Marshal(members)
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO groups(id,repository,name,members,created,updated) VALUES(?,?,?,?,?,?)`, g.ID, g.Repository, g.Name, string(encoded), now.UnixMilli(), now.UnixMilli()); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return Group{}, err
 	}
-	return g, nil
-}
-
-const groupColumns = `id,repository,name,members,stack,created,updated,chain`
-
-func scanGroup(row interface{ Scan(...any) error }) (Group, error) {
-	var g Group
-	var members, chain string
-	var created, updated int64
-	if err := row.Scan(&g.ID, &g.Repository, &g.Name, &members, &g.Stack, &created, &updated, &chain); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	id := newID()
+	if err := savePicked(ctx, tx, id, repository, name, members, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
 		return Group{}, err
 	}
-	if err := json.Unmarshal([]byte(members), &g.Members); err != nil {
+	if err := tx.Commit(); err != nil {
 		return Group{}, err
 	}
-	g.Landed = []LandedMember{}
-	if err := json.Unmarshal([]byte(chain), &g.chain); err != nil {
-		return Group{}, err
-	}
-	for _, entry := range g.chain {
-		if g.Stack && entry.State != "" {
-			g.Landed = append(g.Landed, LandedMember{Number: entry.Number, State: entry.State})
-		}
-	}
-	slices.SortFunc(g.Landed, func(a, b LandedMember) int { return a.Number - b.Number })
-	g.CreatedAt, g.UpdatedAt = time.UnixMilli(created).UTC(), time.UnixMilli(updated).UTC()
-	return g, nil
+	return s.Get(ctx, id)
 }
 
 // List returns the groups that are not deleted, newest first.
 func (s *Store) List(ctx context.Context) ([]Group, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+groupColumns+` FROM groups WHERE deleted=0 ORDER BY created DESC, id`)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Group{}
-	for rows.Next() {
-		g, err := scanGroup(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, g)
+	defer func() { _ = tx.Rollback() }()
+	units, err := readUnits(ctx, tx, "deleted=0", groupWhere)
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	slices.Reverse(units)
+	return groupsOf(ctx, tx, units)
 }
 
 // Get returns one group, ErrNotFound when it does not exist or was deleted.
+// A unit of another scoper is not a group.
 func (s *Store) Get(ctx context.Context, id string) (Group, error) {
-	g, err := scanGroup(s.db.QueryRowContext(ctx, `SELECT `+groupColumns+` FROM groups WHERE id=? AND deleted=0`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Group{}, ErrNotFound
+	g, unit, err := s.Reviewable(ctx, id)
+	if err == nil && unit != nil {
+		err = ErrNotFound
 	}
 	return g, err
 }
@@ -310,7 +388,8 @@ func (s *Store) Update(ctx context.Context, id string, name *string, members []i
 // group as the writing transaction reads it. The transaction holds the write
 // lock from its start, so a check edit makes (the revision a proposal was
 // read at) and the write are one step; an error edit returns writes nothing
-// and is returned as it is.
+// and is returned as it is. A stack group the person changes becomes a unit
+// of theirs, which no scoper changes, and leaves the stack scoper's state.
 func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error)) (Group, error) {
 	// One transaction, so a concurrent SyncStacks cannot be written over.
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -318,13 +397,18 @@ func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (nam
 		return Group{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	g, err := scanGroup(tx.QueryRowContext(ctx, `SELECT `+groupColumns+` FROM groups WHERE id=? AND deleted=0`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Group{}, ErrNotFound
-	}
+	units, err := readUnits(ctx, tx, "deleted=0", `id=? AND `+groupWhere, id)
 	if err != nil {
 		return Group{}, err
 	}
+	if len(units) == 0 {
+		return Group{}, ErrNotFound
+	}
+	groups, err := groupsOf(ctx, tx, units)
+	if err != nil {
+		return Group{}, err
+	}
+	g := groups[0]
 	name, members, err := edit(g)
 	if err != nil {
 		return Group{}, err
@@ -348,27 +432,42 @@ func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (nam
 	if name == nil && members == nil {
 		return g, nil
 	}
-	g.Stack, g.Landed = false, []LandedMember{}
-	g.UpdatedAt = time.Now().UTC().Truncate(time.Millisecond)
-	encoded, _ := json.Marshal(g.Members)
-	if _, err := tx.ExecContext(ctx, `UPDATE groups SET name=?, members=?, stack=0, chain='[]', updated=? WHERE id=?`, g.Name, string(encoded), g.UpdatedAt.UnixMilli(), id); err != nil {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if g.Stack {
+		// The stack scoper lets go of it, as when a stack dissolves.
+		if _, err := tx.ExecContext(ctx, `UPDATE groups SET stack=0, deleted=? WHERE id=?`, now.UnixMilli(), id); err != nil {
+			return Group{}, err
+		}
+	}
+	if err := savePicked(ctx, tx, id, g.Repository, g.Name, g.Members, now); err != nil {
 		return Group{}, err
 	}
+	g.Stack, g.Landed, g.chain, g.UpdatedAt = false, []LandedMember{}, nil, now
 	return g, tx.Commit()
 }
 
 // Delete removes the group from every list. Its versions stay in the store,
 // and the members' own reviews are never touched. A deleted stack group
-// keeps its flag, so SyncStacks makes no new group for its pull requests.
+// keeps its flag in the stack scoper's state, so SyncStacks makes no new
+// group for its pull requests.
 func (s *Store) Delete(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE groups SET deleted=? WHERE id=? AND deleted=0`, time.Now().UnixMilli(), id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := time.Now().UnixMilli()
+	result, err := tx.ExecContext(ctx, `UPDATE units SET deleted=? WHERE id=? AND deleted=0 AND `+groupWhere, now, id)
 	if err != nil {
 		return err
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `UPDATE groups SET deleted=? WHERE id=? AND deleted=0`, now, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Latest returns the group's latest version, store.ErrNotFound when it has
@@ -449,11 +548,11 @@ func (s *Store) Summary(ctx context.Context, id string) (Summary, error) {
 }
 
 // Summaries reads the latest summary and version count of every live group
-// and review unit in one query. Those without versions have no entry.
+// and review unit (every group is a unit) in one query. Those without versions have no entry.
 func (s *Store) Summaries(ctx context.Context) (map[string]Summary, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT v.group_id, c.n, v.metadata, v.summary
 FROM (SELECT group_id, COUNT(*) AS n, MAX(version) AS latest FROM versions
-      WHERE group_id IN (SELECT id FROM groups WHERE deleted=0 UNION SELECT id FROM units WHERE deleted=0)
+      WHERE group_id IN (SELECT id FROM units WHERE deleted=0)
       GROUP BY group_id) c
 JOIN versions v ON v.group_id=c.group_id AND v.version=c.latest`)
 	if err != nil {
@@ -505,9 +604,7 @@ type versionSummary struct {
 // Put appends v only while previous is still the latest version of the
 // group, or of the review unit (Reviewable), id names (0 for none). The
 // document must be the group's: a review of its repository with a stack, at
-// version previous+1. A stack group, whose name is baum's, takes the name
-// the review gave it (the document's stack title); a group the person made
-// or took over keeps theirs.
+// version previous+1.
 func (s *Store) Put(ctx context.Context, id string, previous int, v store.Version) error {
 	return s.put(ctx, id, previous, v, nil)
 }
@@ -527,7 +624,6 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 			RiskScore json.RawMessage `json:"risk_score"`
 		} `json:"summary"`
 		Stack *struct {
-			Title   string           `json:"title"`
 			Members []ReviewedMember `json:"members"`
 		} `json:"stack"`
 	}
@@ -548,26 +644,14 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	if err != nil {
 		return err
 	}
-	// One transaction, so a rename or a dissolution by SyncStacks in between
-	// is never written over.
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	result, err := tx.ExecContext(ctx, `INSERT INTO versions(group_id,version,metadata,summary,document) SELECT ?,?,?,?,? WHERE COALESCE((SELECT MAX(version) FROM versions WHERE group_id=?),0)=?`, id, v.Metadata.Version, metadata, summary, []byte(v.Document), id, previous)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO versions(group_id,version,metadata,summary,document) SELECT ?,?,?,?,? WHERE COALESCE((SELECT MAX(version) FROM versions WHERE group_id=?),0)=?`, id, v.Metadata.Version, metadata, summary, []byte(v.Document), id, previous)
 	if err != nil {
 		return err
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return ErrConflict
 	}
-	if name, err := cleanName(doc.Stack.Title); err == nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE groups SET name=?, updated=? WHERE id=? AND stack=1 AND deleted=0 AND name<>?`, name, time.Now().UTC().Truncate(time.Millisecond).UnixMilli(), id, name); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 // documentRepository is how a document names the repository: owner/name,

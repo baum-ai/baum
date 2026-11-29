@@ -12,6 +12,7 @@ import (
 
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/reviewindex"
+	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/uistate"
 )
 
@@ -86,9 +87,10 @@ type sentUnit struct {
 }
 
 // approve serves POST /api/groups/{id}/approve: it approves each open pull
-// request of a review unit at the head the unit's latest review covered,
-// recorded as a review sent from the app, and posted to GitHub only when
-// asked.
+// request of a review unit, of any scoper (a group or a stack too), at the
+// head the unit's latest review covered (a stack's: each member's latest
+// saved review), recorded as a review sent from the app, and posted to
+// GitHub only when asked.
 func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Version int    `json:"version"`
@@ -102,23 +104,15 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusServiceUnavailable, "unavailable", "Approving a unit is not available in this daemon.")
 		return
 	}
-	g, unit, err := h.Store.Reviewable(r.Context(), r.PathValue("id"))
-	if err == nil && unit == nil {
+	unit, err := h.Store.Unit(r.Context(), r.PathValue("id"))
+	if errors.Is(err, ErrUnitNotFound) {
 		err = ErrNotFound
 	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	summary, err := h.Store.Summary(r.Context(), g.ID)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	if summary.Latest == nil || summary.Latest.Version != req.Version {
-		failure(w, http.StatusConflict, "not_latest", "The unit has a newer review. Read it before approving.")
-		return
-	}
+	g := unit.Group()
 	var repo github.Repository
 	if req.GitHub {
 		if repo, err = github.ParseRepository(g.Repository); err != nil {
@@ -134,6 +128,19 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 	snapshot, err := h.Index(r.Context())
 	if err != nil {
 		failure(w, http.StatusServiceUnavailable, "unavailable", "The pull requests' current state could not be read. Try again.")
+		return
+	}
+	// A stack's review is its members' own reviews (version 0); any other
+	// unit's is its latest combined review.
+	summary := Summary{Latest: &store.Metadata{}, Reviewed: memberReviewHeads(g, snapshot)}
+	if unit.Scoper != ScoperStack {
+		if summary, err = h.Store.Summary(r.Context(), g.ID); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	if summary.Latest == nil || summary.Latest.Version != req.Version {
+		failure(w, http.StatusConflict, "not_latest", "The unit has a newer review. Read it before approving.")
 		return
 	}
 	at := time.Now().UnixMilli()
@@ -174,12 +181,33 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Approved = append(out.Approved, approved)
 	}
-	if out.ApprovedCommits, out.SkippedCommits, err = h.Store.approveCommits(r.Context(), *unit, summary.ReviewedCommits, req.Message, at); err != nil {
+	if out.ApprovedCommits, out.SkippedCommits, err = h.Store.approveCommits(r.Context(), unit, summary.ReviewedCommits, req.Message, at); err != nil {
 		fail(w, err)
 		return
 	}
 	h.changed()
 	respond(w, http.StatusOK, out)
+}
+
+// memberReviewHeads are the open members of g with a saved review, each at
+// the head its latest review covers (a newer head it was kept at counts), as
+// the review index lists them: what a stack's approval approves.
+func memberReviewHeads(g Group, snapshot reviewindex.Snapshot) []ReviewedMember {
+	out := []ReviewedMember{}
+	for _, number := range g.Members {
+		for _, e := range snapshot.Entries {
+			if e.Historical || e.Latest == nil || e.PullRequest.Number != number || !strings.EqualFold(e.PullRequest.Repository, g.Repository) {
+				continue
+			}
+			head := e.Latest.Head
+			if e.Kept != nil && e.Kept.Head != "" {
+				head = e.Kept.Head
+			}
+			out = append(out, ReviewedMember{Number: number, HeadSHA: head, ReviewVersion: e.Latest.Version})
+			break
+		}
+	}
+	return out
 }
 
 // planned is one pull request of a unit approval: the head to approve it

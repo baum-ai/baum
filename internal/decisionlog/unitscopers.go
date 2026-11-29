@@ -126,8 +126,9 @@ func (u *UnitScopers) Refresh(ctx context.Context, repository string) {
 	others := slices.ContainsFunc(units, func(x reviewgroups.Unit) bool {
 		return x.Scoper != name && slices.Contains(repos.UnitScopers, x.Scoper)
 	})
-	// A time window moves on with time, so its scoper always runs.
-	if !others && (own || name == repos.UnitScoperSession) && name != WindowScoperName {
+	// A time window moves on with time, and features with the feature log,
+	// so their scopers always run.
+	if !others && (own || name == repos.UnitScoperSession) && name != WindowScoperName && name != FeatureScoperName {
 		return
 	}
 	if err := u.Run(ctx, repository); err != nil && ctx.Err() == nil {

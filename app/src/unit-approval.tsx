@@ -22,16 +22,20 @@ export type UnitApprovalResult = {
   skipped_commits?: { sha: string; reason: string }[];
 };
 
-const SKIPPED: Record<string, string> = {
-  changed: "changed since this review",
-  not_reviewed: "not in this review",
+/** What is approved: a review unit, a person's group or a stack, which are
+ *  all units and are approved alike. */
+export type ApprovalNoun = "unit" | "group" | "stack";
+
+const skippedReason = (noun: ApprovalNoun): Record<string, string> => ({
+  changed: noun === "stack" ? "changed since its review" : "changed since this review",
+  not_reviewed: noun === "stack" ? "not reviewed yet" : "not in this review",
   changes_requested: "you requested changes",
   own: "your own pull request",
   approved: "already approved at this commit",
   merged: "merged",
   closed: "closed",
-  left: "no longer in the unit",
-};
+  left: `no longer in the ${noun}`,
+});
 
 /** Why a commit without a pull request was skipped: it has no head to
  *  change. */
@@ -41,26 +45,30 @@ const SKIPPED_COMMIT: Record<string, string> = {
   left: "no longer in the unit",
 };
 
-/** Approves a unit's pull requests from its page, as a stack is approved:
- *  each open one at the commit the unit's latest review covered. The
- *  approvals stay in baum unless the reader also posts them to GitHub. */
+/** Approves a unit's pull requests from its page: each open one at the
+ *  commit the unit's latest review covered, or a stack's at the commit its
+ *  own latest review covered. The approvals stay in baum unless the reader
+ *  also posts them to GitHub. */
 export function UnitApproveButton({
   id,
   repository,
   version,
   unit,
+  noun = "unit",
 }: {
   id: string;
   repository: string;
-  /** The review version on screen, which must be the unit's latest. */
+  /** The review version on screen, which must be the unit's latest; a
+   *  stack's is 0, its members' own reviews. */
   version: number;
   unit: Unit;
+  noun?: ApprovalNoun;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button type="button" className={SECONDARY} onClick={() => setOpen(true)}>
-        Approve unit…
+        Approve {noun}…
       </button>
       {open ? (
         <UnitApprovalDialog
@@ -68,6 +76,7 @@ export function UnitApproveButton({
           repository={repository}
           version={version}
           unit={unit}
+          noun={noun}
           close={() => setOpen(false)}
         />
       ) : null}
@@ -80,14 +89,17 @@ function UnitApprovalDialog({
   repository,
   version,
   unit,
+  noun,
   close,
 }: {
   id: string;
   repository: string;
   version: number;
   unit: Unit;
+  noun: ApprovalNoun;
   close: () => void;
 }) {
+  const SKIPPED = skippedReason(noun);
   const dialog = useModal();
   const [message, setMessage] = useState("");
   const [github, setGitHub] = useState(false);
@@ -119,7 +131,7 @@ function UnitApprovalDialog({
         void pendingReviewState({ repository, number }).load();
       setResult(answer);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The unit could not be approved.");
+      setError(e instanceof Error ? e.message : `The ${noun} could not be approved.`);
     } finally {
       setBusy(false);
     }
@@ -141,7 +153,7 @@ function UnitApprovalDialog({
       }}
     >
       <h2 id="unit-approve-title" className="text-lg font-semibold">
-        Approve unit
+        Approve {noun}
       </h2>
       <p className="my-3 text-secondary">{unit.title}</p>
       {result ? (
@@ -193,14 +205,16 @@ function UnitApprovalDialog({
             (result.approved_commits?.length ?? 0) +
             (result.skipped_commits?.length ?? 0) ===
           0 ? (
-            <li className="text-secondary">The unit has no pull request to approve.</li>
+            <li className="text-secondary">The {noun} has no pull request to approve.</li>
           ) : null}
         </ul>
       ) : (
         <>
           <p className="text-base text-secondary">
-            Approves each open pull request at the commit this review covered. Pull requests that
-            changed since, or where you requested changes, are skipped and named.
+            {noun === "stack"
+              ? "Approves each open pull request at the commit its latest review covered."
+              : "Approves each open pull request at the commit this review covered."}{" "}
+            Pull requests that changed since, or where you requested changes, are skipped and named.
             {commits > 0
               ? ` Its ${commits === 1 ? "commit" : `${commits} commits`} without a pull request ${
                   commits === 1 ? "is" : "are"

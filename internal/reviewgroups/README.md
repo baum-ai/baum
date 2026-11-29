@@ -11,8 +11,11 @@ sections attributed to the members whose hunks they cover. A stack group has
 no combined review: its page is an overview of its members' own reviews (see
 Stack overview).
 
-This package owns the group definitions, the group review versions, the stack
-summaries, the review units and the `/api/groups` routes. Generation itself
+Every group is a review unit (see Review units, "Group scopers"): a stack
+group is a unit of the stack scoper and a group a person made one of the
+person's, so groups, stacks and units share one store, one approval and one
+merge. This package owns the group definitions, the group review versions,
+the stack summaries, the review units and the `/api/groups` routes. Generation itself
 runs through the job queue (`internal/jobs`) and `generate.Publish`, like a
 pull request review.
 
@@ -86,9 +89,15 @@ groups in step (`Store.SyncStacks`):
   summary.
 - The person's choices win. A pull request in a group the person made, or in
   a stack group the person deleted, takes no part in stacks. Renaming a
-  stack group or changing its members makes it the person's (`stack` false),
-  so sync no longer changes or dissolves it, and it becomes a group with a
-  combined review, generated on request.
+  stack group or changing its members makes it the person's (`stack` false,
+  its unit the `manual` scoper's), so sync no longer changes or dissolves it,
+  and it becomes a group with a combined review, generated on request.
+- `SyncStacks` is the **stack scoper** (`stack`): in the same transaction it
+  saves the repository's live stack groups as its units
+  (`ReplaceUnits`), each under its group's ID, with its open members (method
+  `stacked`, the reason naming the pull request it is based on); a stack
+  that dissolved has its unit removed. Its own state stays in the `groups`
+  table (Storage).
 - Automatic generation never queues a group's combined review: a stack's
   members get their own automatic reviews, and its summary follows them
   (below). A review unit's review is generated automatically (see Review
@@ -194,6 +203,18 @@ feature, a Linear issue), with pull requests as members.
   or a session is in; `Units` lists a repository's units, of one scoper or
   all; `RemovedUnits` lists a scoper's removed units, which
   it can bring back.
+- **Group scopers.** Two scopers run beside the one a repository picks, and
+  no pick removes their units: the stack scoper (`stack`, Stack groups) and
+  the person's (`manual`): a group made with "Review together", or a stack
+  group the person changed, is a unit of the person's (method `picked`), and
+  no scoper's run changes it, as `ReplaceUnits` only touches the scoper's own
+  units. Their units are read as groups (`Get`, `List`, `Reviewable` without
+  the unit) and keep a group's behaviour: a stack's overview, a person's
+  group's combined review generated on request, neither generated
+  automatically. The unit lookups (`Units` with no scoper, `AllUnits`,
+  `UnitsOfPullRequest`, `UnitsOfSession`) leave them out, so a pull request's
+  "Part of" line and a review's unit context do not show a stack or group
+  as a unit; `Unit` reads one by ID, as the merge dialog does.
 - A unit is **reviewed as a group** of its open pull requests (the
   composer, see Generation): `Store.Reviewable` reads a group or, failing
   that, a unit by ID, the unit as a group named after its title (or "Review
@@ -248,10 +269,14 @@ feature, a Linear issue), with pull requests as members.
   nothing until the unit is reviewed again. A commit member that joined or left outdates it too.
 
 A unit is **approved** as a whole (`POST /api/groups/{id}/approve`, JSON
-`version`, `message`, `github`), as the hosted platform approves a stack:
+`version`, `message`, `github`), as the hosted platform approves a stack.
+Every grouping takes this route, a person's group and a stack too:
 
-- Only the unit's latest review version takes it (409 `not_latest`), and only
-  a unit (a group answers not found).
+- Only the unit's latest review version takes it (409 `not_latest`). A stack
+  has no combined review: its review is its members' own, so it takes
+  `version` 0 and covers each open member with a saved review at the head
+  that review covers (`store.Kept`'s newer head when the review was kept), as
+  the review index lists them. An ID no live unit has answers not found.
 - Each pull request the version covered, and each open one that joined since,
   is approved or skipped and named, in that order: `merged`, `closed`, `left`
   (no longer a member), `not_reviewed` (it joined after the review, or the
@@ -283,10 +308,11 @@ The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper"). A repository's
 settings can pick a Linear scoper instead (`linear_issue`, `linear_project`;
-`internal/decisionlog`, "Linear scopers") or the time-window scoper
+`internal/decisionlog`, "Linear scopers"), the time-window scoper
 (`time_window`, "Time-window scoper" there), whose units hold commits without
-a pull request; its units are then that scoper's alone ("Picking the scoper"
-there).
+a pull request, or the feature scoper (`feature`, "Feature scoper" there);
+its units are then that scoper's alone ("Picking the scoper" there), beside
+the group scopers' units.
 `baum internal units <owner/name>` prints a repository's units as JSON.
 A pull request's page shows the units it is in, and a unit's page its
 members (`UnitsAPI`, below). Unit reviews are read through the
@@ -345,12 +371,18 @@ any one clone.
 
 | Table | Holds |
 | --- | --- |
-| `groups(id, repository, name, members, stack, chain, created, updated, deleted)` | definitions; `members` is a JSON array of numbers; `stack` marks a stack group; `chain` is a stack group's saved placements (parent, branches, author, merged flag) for every member, merged ones included; `deleted` is a soft-delete time, 0 while live |
+| `groups(id, repository, name, members, stack, chain, created, updated, deleted)` | the stack scoper's own state: per stack group, its open `members` (a JSON array of numbers), its first name, `chain`, its saved placements (parent, branches, author, merged flag) for every member, merged ones included, and `deleted`, a soft-delete time, 0 while live; a deleted row with `stack` 1 is a stack the person deleted, whose pull requests form no stack. Rows with `stack` 0 (a person's groups before they were units, dissolved stacks) are not read |
 | `versions(group_id, version, metadata, members, document)` | immutable combined reviews keyed by group ID and version; `metadata` is `store.Metadata`; `members` is the reviewed `stack.members` copied out of the document for listing |
 | `stack_summaries(group_id, summary)` | one row per stack group, replaced when written again: `summary` is JSON with the text, the member reviews it read (`members`, each `{number, review_version}`), the model, the prompt and the time |
-| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted)` | review units; `reasons` is a JSON array of strings; `deleted` is the time the scoper removed the unit, 0 while live |
+| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted, updated)` | review units, groups included (a group's name is its `title`); `reasons` is a JSON array of strings; `deleted` is the time the scoper (or, for a group, the person) removed the unit, 0 while live; `updated` is when the person last changed their group, 0 for none |
 | `unit_members(unit_id, type, ref, method, confidence, reason, added_by)` | each unit's members, keyed by unit, type and ref; the `(type, ref)` index answers which units a pull request or session is in |
 | `commit_approvals(repository, sha, unit_id, note, at)` | the approval in baum of a commit without a pull request, through a unit |
+
+Opening the store moves each group saved before groups were units onto a
+unit under its group's ID (`migrateGroups`): a stack group's is the stack
+scoper's, any other the person's, a deleted group's deleted, with its
+members. Its versions and stack summary, keyed by that ID, resolve as before.
+A group that has a unit is left alone, so it moves once.
 
 A stack summary is not a review version: it has no document and no
 history, and keeping the member review versions it read in the row lets
@@ -448,11 +480,8 @@ prepared and run as below, with its kind, intent and evidence.
    version) and each section's `pull_requests`, the members whose hunks the
    section lists. A previous version's sections are carried without their
    `pull_requests`, which are named again from their hunks.
-5. `Store.Put` stores the version of the group or unit. For a group that is
-   still a stack group (written by an earlier release) it also renames the
-   group, in the same transaction, to the document's `stack.title` when the
-   name rules accept it. A person's rename made the group theirs (`stack`
-   false) and is never written over.
+5. `Store.Put` stores the version of the group or unit. A review never
+   renames a group.
 
 The run's calls, tokens and cost are the job's, as a pull request review's:
 they show in the job's progress and in baum's work (the jobs ledger).

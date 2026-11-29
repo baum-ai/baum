@@ -43,7 +43,7 @@ func newUnitsCommand() *cobra.Command {
 			return encoder.Encode(units)
 		}}
 	cmd.Flags().String("scoper", "", "only the units this scoper made, such as session (default: every scoper's)")
-	cmd.Flags().String("run", "", "first run this scoper (linear_issue, linear_project or time_window) through this computer's Linear connection and clones and save its units")
+	cmd.Flags().String("run", "", "first run this scoper (linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones and save its units")
 	return cmd
 }
 
@@ -60,7 +60,7 @@ type linearConnection interface {
 	decisionlog.CycleLookup
 }
 
-// runLinearScoper runs the Linear or time-window scoper name for
+// runLinearScoper runs the Linear, time-window or feature scoper name for
 // repository, as the daemon would with the repository's setting on it.
 func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store, name, repository string) error {
 	var runner decisionlog.UnitRunner
@@ -79,8 +79,10 @@ func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store
 		}
 		defer func() { _ = registry.Close() }()
 		runner = &decisionlog.WindowScoper{Store: store, Units: units, Registry: registry, Cycles: linearLookup(ctx), Mainline: decisionlog.LocalMainline(registry)}
+	case decisionlog.FeatureScoperName:
+		runner = &decisionlog.FeatureScoper{Store: store, Units: units}
 	default:
-		return fmt.Errorf("--run takes %s, %s or %s", decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
+		return fmt.Errorf("--run takes %s, %s, %s or %s", decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName, decisionlog.FeatureScoperName)
 	}
 	return runner.Run(ctx, repository)
 }

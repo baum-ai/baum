@@ -147,9 +147,11 @@ function stackMemberState(entry: Entry): { text: string; tone: string } {
 }
 
 /** A stack's page: its overview, with each pull request opening its own
- *  review page. A stack has no combined review. */
-function StackPage({ group, entries, cloneFor, refresh }: GroupPageProps) {
+ *  review page. A stack has no combined review: it is approved at its
+ *  members' own reviews, and merged, as any unit is. */
+function StackPage({ group, entries, cloneFor, refresh, revision, changed }: GroupPageProps) {
   usePageRefreshAction(refresh);
+  const { unit } = useUnit(group.id, `${group.updated_at}:${revision}`);
   const url = useUrlState();
   const back = backTo(url.search);
   const memberHref = (entry: Entry) => {
@@ -204,7 +206,28 @@ function StackPage({ group, entries, cloneFor, refresh }: GroupPageProps) {
           </ViewerLink>
         }
         actions={
-          refresh ? <RefreshButton refresh={refresh} label="Refresh from GitHub" /> : undefined
+          <div className="flex items-center gap-2">
+            {unit?.pull_requests.some((p) => p.state === "open") ? (
+              <>
+                <UnitApproveButton
+                  id={group.id}
+                  repository={group.repository}
+                  version={0}
+                  unit={unit}
+                  noun="stack"
+                />
+                <UnitMergeButton
+                  unit={unit}
+                  entries={entries.filter((e) =>
+                    sameRepository(e.pull_request.repository, group.repository),
+                  )}
+                  changed={changed}
+                  noun="stack"
+                />
+              </>
+            ) : null}
+            {refresh ? <RefreshButton refresh={refresh} label="Refresh from GitHub" /> : null}
+          </div>
         }
       />
       {/* The Inbox's panel styles, the page scrolling under its bar. */}
@@ -244,7 +267,8 @@ function GroupReviewPage({
   const url = useUrlState();
   const back = backTo(url.search);
   const word = groupKind(group).toLowerCase();
-  const unitRead = useUnit(group.unit ? group.id : "", `${group.updated_at}:${revision}`);
+  // Every group is a unit, approved and merged as one.
+  const unitRead = useUnit(group.id, `${group.updated_at}:${revision}`);
   const unit = unitRead.unit;
   // A unit with fewer than two open or merged pull requests has no review of
   // its own: its pull request's review stands in for it.
@@ -844,6 +868,7 @@ function GroupReviewPage({
                     repository={group.repository}
                     version={doc.review.version}
                     unit={unit}
+                    noun={group.unit ? "unit" : "group"}
                   />
                 ) : null}
                 {unit ? (
@@ -853,6 +878,7 @@ function GroupReviewPage({
                       sameRepository(e.pull_request.repository, group.repository),
                     )}
                     changed={changed}
+                    noun={group.unit ? "unit" : "group"}
                   />
                 ) : null}
               </div>

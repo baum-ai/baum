@@ -28,7 +28,7 @@ export type Clone = {
 };
 /** What a repository's review units are: an agent session's goal, a Linear
  *  issue, a Linear project or a sprint (a time window). */
-export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window";
+export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window" | "feature";
 /** A repository's tile settings: the library types pinned to it. */
 export type TileSettings = { types?: string[] };
 export type Repository = {

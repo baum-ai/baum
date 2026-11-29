@@ -199,7 +199,7 @@ through the section's controls, Esc back to the list). Esc on the list, `u`, or 
 sections are **Reviews** (automatic reviews for this repository, decision
 capture and **Review units**, setting rows saved as they change with "Saved" by
 the heading, as Settings' sections are; Review units picks the unit scoper,
-`unit_scoper`: agent sessions, Linear issues, Linear projects or sprints, with
+`unit_scoper`: agent sessions, Linear issues, Linear projects, sprints or features, with
 **Sprint length** (`unit_window_days`, one to four weeks) for sprints, and for a
 Linear one while Linear is not connected a notice offers **Connect Linear**,
 which starts the same sign-in as Settings › Integrations), **Prompts** (below; its line counts the custom ones and
@@ -1655,7 +1655,12 @@ Jobs tags a unit's job "Review unit".
 
 A unit with an open pull request offers **Merge…** beside Regenerate and
 Approve unit, and on its own while the unit has no review yet: merging does
-not depend on the unit review (`src/unit-merge.tsx`). Its dialog lists the unit's pull
+not depend on the unit review (`src/unit-merge.tsx`). A person's group and a
+stack are units too (read by their ID from `api/units/<id>`) and take the same
+dialogs, named for them: a group's page offers **Approve group…** at its
+latest combined review and **Merge…**; a stack's page bar offers **Approve
+stack…**, sent with version 0 (each open member at the head its own latest
+review covered), and **Merge…**. Its dialog lists the unit's pull
 requests in merge order (`mergeOrder`: after the one it is stacked on, its
 base branch being that one's head, then the oldest first), those that cannot
 merge last, each with its GitHub approval, its checks and its merge state

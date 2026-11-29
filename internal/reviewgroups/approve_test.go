@@ -150,13 +150,17 @@ func TestApproveUnit(t *testing.T) {
 	if status, _ := approve(`{"version":2}`); status != http.StatusConflict {
 		t.Fatalf("a version that is not the latest: %d", status)
 	}
-	// A group the person made is not a unit.
+	// A group the person made is approved by its combined review, which it
+	// has none of yet.
 	g, err := groups.Create(ctx, "acme/demo", "Mine", []int{7, 8})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, _ := f.do(t, http.MethodPost, "/api/groups/"+g.ID+"/approve", `{"version":1}`); status != http.StatusNotFound {
-		t.Fatalf("a group: %d", status)
+	if status, _ := f.do(t, http.MethodPost, "/api/groups/"+g.ID+"/approve", `{"version":0}`); status != http.StatusConflict {
+		t.Fatalf("a group without a review: %d", status)
+	}
+	if status, _ := f.do(t, http.MethodPost, "/api/groups/nope/approve", `{"version":1}`); status != http.StatusNotFound {
+		t.Fatalf("no unit: %d", status)
 	}
 	// An index that cannot be read refuses the approval.
 	index := api.Index
@@ -247,4 +251,69 @@ func mustUnit(t *testing.T, s *Store, id string) Unit {
 		t.Fatal(err)
 	}
 	return u
+}
+
+// A stack's review is its members' own reviews: approving it approves each
+// open member at the head its latest saved review covers (version 0), and a
+// person's group is approved by its latest combined review, as a unit is.
+func TestApproveStackAndGroup(t *testing.T) {
+	ctx := context.Background()
+	groups := openStore(t)
+	reviews := &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
+	reviewed := func(number int, head, latest string) reviewindex.Entry {
+		e := reviewindex.Entry{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: number, HeadSHA: head, State: "OPEN"}}
+		if latest != "" {
+			e.Latest = &store.Metadata{Version: 2, Head: latest}
+		}
+		return e
+	}
+	// #1 is reviewed at its head, #2 was pushed since, #3 has no review.
+	entries := []reviewindex.Entry{reviewed(1, "h1", "h1"), reviewed(2, "h2", "old"), reviewed(3, "h3", "")}
+	api := &API{Store: groups, Registry: fakeRegistry{}, Reviews: reviews,
+		Index: func(context.Context) (reviewindex.Snapshot, error) {
+			return reviewindex.Snapshot{Entries: entries}, nil
+		}}
+	server := httptest.NewServer(api.Handler())
+	t.Cleanup(server.Close)
+	f := &apiFixture{server: server}
+	if _, err := groups.SyncStacks(ctx, "acme/demo", []discovery.PullRequest{open(1, "a", "main"), open(2, "b", "a"), open(3, "c", "b")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	list, err := groups.List(ctx)
+	if err != nil || len(list) != 1 || !list[0].Stack {
+		t.Fatalf("stacks %+v %v", list, err)
+	}
+	stack := list[0]
+	approve := func(id, body string) (int, Approval) {
+		t.Helper()
+		status, raw := f.do(t, http.MethodPost, "/api/groups/"+id+"/approve", body)
+		var out Approval
+		if status == http.StatusOK {
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatalf("%s: %v", raw, err)
+			}
+		}
+		return status, out
+	}
+	if status, _ := approve(stack.ID, `{"version":1}`); status != http.StatusConflict {
+		t.Fatalf("a stack has no combined version: %d", status)
+	}
+	status, out := approve(stack.ID, `{"version":0}`)
+	if status != http.StatusOK || !reflect.DeepEqual(out.Approved, []Approved{{Number: 1, Head: "h1"}}) ||
+		!reflect.DeepEqual(out.Skipped, []Skipped{{2, SkipChanged}, {3, SkipNotReviewed}}) {
+		t.Fatalf("stack %d %+v", status, out)
+	}
+
+	mine, err := groups.Create(ctx, "acme/demo", "Mine", []int{4, 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries = append(entries, reviewed(4, "h4", "h4"), reviewed(5, "h5", "h5"))
+	if err := groups.Put(ctx, mine.ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 4, HeadSHA: "h4", ReviewVersion: 2}, ReviewedMember{Number: 5, HeadSHA: "h5", ReviewVersion: 2})); err != nil {
+		t.Fatal(err)
+	}
+	status, out = approve(mine.ID, `{"version":1}`)
+	if status != http.StatusOK || !reflect.DeepEqual(out.Approved, []Approved{{Number: 4, Head: "h4"}, {Number: 5, Head: "h5"}}) {
+		t.Fatalf("group %d %+v", status, out)
+	}
 }

@@ -16,6 +16,7 @@ import {
 import { useModal } from "./modal";
 import { NineDots } from "./nine-dots";
 import { useToast } from "./toast";
+import type { ApprovalNoun } from "./unit-approval";
 import type { Unit } from "./units";
 
 type Member = Unit["pull_requests"][number];
@@ -89,11 +90,13 @@ export function UnitMergeButton({
   unit,
   entries,
   changed,
+  noun = "unit",
 }: {
   unit: Unit;
   /** The listed pull requests of the unit's repository. */
   entries: Entry[];
   changed: () => Promise<void>;
+  noun?: ApprovalNoun;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -108,6 +111,7 @@ export function UnitMergeButton({
           unit={unit}
           entries={entries}
           changed={changed}
+          noun={noun}
           close={() => setOpen(false)}
         />
       ) : null}
@@ -125,11 +129,13 @@ function UnitMergeDialog({
   unit,
   entries,
   changed,
+  noun,
   close,
 }: {
   unit: Unit;
   entries: Entry[];
   changed: () => Promise<void>;
+  noun: ApprovalNoun;
   close: () => void;
 }) {
   const dialog = useModal();
@@ -358,7 +364,7 @@ function UnitMergeDialog({
     >
       <div className="flex items-start justify-between gap-3">
         <h2 id="unit-merge-title" className="text-lg font-semibold">
-          Merge unit
+          Merge {noun}
         </h2>
         {finished ? <CloseButton ref={closeButton} onClick={close} /> : null}
       </div>

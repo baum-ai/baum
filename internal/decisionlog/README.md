@@ -1199,11 +1199,37 @@ that landed in it. It makes no model call.
 - `baum internal units <owner/name> --run time_window` runs it once through
   this computer's clones and Linear connection.
 
+## Feature scoper
+
+`FeatureScoper` (`feature`) makes a unit per feature of the feature log's
+current version (Feature log, above) that has open pull requests. It makes
+no model call.
+
+- **Members.** The feature's open pull requests, not bots' (`in_feature`,
+  1). Its merged and closed ones are not members: the feature source reads
+  the feature's other pull requests, with their summaries, as the unit
+  review's context (Review unit sources). A feature merged into another
+  makes none. A feature of more than 8 open pull requests is cut, as the
+  Linear scopers cut one, into the fewest even parts of consecutive numbers,
+  titled "(1 of 2)" and so on.
+- **Text.** The kind is `feature`; the title is the feature's (else
+  "Unnamed feature" while its text is not written) and the intent its
+  description, cut as a Linear issue's is (else "The open work of the
+  feature …").
+- **Identity.** A unit keeps the ID of the current unit, else of the
+  removed one, whose pull requests are, by most, in its feature now, so it
+  goes on as its pull requests merge and new ones join.
+- `baum internal units <owner/name> --run feature` runs it once and saves
+  its units.
+
 ## Picking the scoper
 
 A repository's settings pick its scoper (`repos.Settings.UnitScoper`: the
-session scoper unless `linear_issue`, `linear_project` or `time_window`). `UnitScopers` is
-the scheduler's units worker and readies a review's units:
+session scoper unless `linear_issue`, `linear_project`, `time_window` or
+`feature`). Stacks and a person's groups are units of their own scopers,
+which no setting picks: they run beside the picked one and stay whichever
+is picked (`reviewgroups`, "Group scopers"). `UnitScopers` is the
+scheduler's units worker and readies a review's units:
 
 - **Run.** It runs the picked scoper and then removes the units of the other
   scopers a repository can pick, so a repository's units are one scoper's.
@@ -1218,8 +1244,9 @@ the scheduler's units worker and readies a review's units:
   connecting, has every picked repository whose units are not all the
   picked scoper's (or that has none of a Linear scoper's) run it. The
   daemon does the same every 15 minutes, and a repository on the
-  time-window scoper then always runs it: its sprints move on with time and
-  commits land without a session.
+  time-window or feature scoper then always runs it: its sprints move on
+  with time and commits land without a session, and features change as the
+  feature log places pull requests.
 
 ## Review unit sources
 

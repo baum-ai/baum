@@ -3216,6 +3216,7 @@ function RepositoryReviews({
             <option value="linear_issue">Linear issues</option>
             <option value="linear_project">Linear projects</option>
             <option value="time_window">Sprints</option>
+            <option value="feature">Features</option>
           </select>
         </SettingRow>
         {draft.scoper === "time_window" ? (
@@ -3255,6 +3256,8 @@ const unitScoperDetail: Record<UnitScoper, string> = {
     "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
   time_window:
     "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
+  feature:
+    "Group work by feature of the feature log: its open pull requests, with its merged ones as context.",
 };
 
 /** What a repository has going on: its open pull requests, when baum last

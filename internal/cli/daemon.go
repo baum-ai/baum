@@ -657,6 +657,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 						decisionlog.LinearProjectScoperName: &decisionlog.LinearScoper{Project: true, Store: decisionStore, Units: groups, Linear: linearProvider},
 						decisionlog.WindowScoperName: &decisionlog.WindowScoper{Store: decisionStore, Units: groups, Registry: registry, Cycles: linearProvider,
 							Mainline: decisionlog.LocalMainline(registry)},
+						decisionlog.FeatureScoperName: &decisionlog.FeatureScoper{Store: decisionStore, Units: groups},
 					}}
 				// A repository on a Linear scoper gets its Linear units once
 				// Linear connects.

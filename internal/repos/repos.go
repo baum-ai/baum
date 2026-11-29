@@ -67,8 +67,9 @@ type Settings struct {
 const UnitScoperSession = "session"
 
 // UnitScopers are the review unit scopers a repository can pick, one at a
-// time; the repository's units are the picked one's.
-var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window"}
+// time; the repository's units are the picked one's. Stacks and a person's
+// groups are units of their own scopers, which run beside the picked one.
+var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window", "feature"}
 
 // DefaultUnitWindowDays is the time-window scoper's window length without
 // Linear cycles: two weeks, a common sprint. It is one to four weeks, as
