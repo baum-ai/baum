@@ -155,6 +155,5 @@ func (q *Queue) archivedRuns(repository string, pr int, group, head string) int 
 	if group != "" && pr != 0 {
 		return 0
 	}
-	key := headKey(Job{Prepared: Prepared{Item: Item{PR: pr, Group: group}, Repository: repository, HeadSHA: head, Members: head}})
-	return q.heads[key].runs
+	return q.heads[runKey(repository, pr, group, head)].runs
 }

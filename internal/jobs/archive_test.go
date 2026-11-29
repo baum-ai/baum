@@ -338,3 +338,33 @@ func TestShutdownStopsTheArchivePass(t *testing.T) {
 	// The pass stopped with the queue: another process may open it.
 	openAt(t, q.path)
 }
+
+// A unit's runs are keyed by its commits too: an interrupted review of a
+// commit that joined is retried once, and an archived run of the same
+// members and commits is a duplicate.
+func TestUnitRunsAreKeyedByTheirCommits(t *testing.T) {
+	path := filepath.Join(privateDir(t), "app.sqlite")
+	f := &autoExecutor{heads: map[int]string{1: "a1"}, backend: "claude", started: make(chan Prepared, 2), release: make(chan struct{}), members: map[string]string{"u": "1@a1"}}
+	q, err := Open(path, f, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(q.Close)
+	q.SetAutomaticGate(func(Job) Admission { return Admission{} })
+	old := time.Now().UTC().Add(-ArchiveAfter - time.Hour)
+	unit := func(id, commits, state string, at time.Time) Job {
+		return Job{ID: id, Automatic: true, State: state, CreatedAt: at, UpdatedAt: at,
+			Prepared: Prepared{Repository: "org/repo", Item: Item{Clone: "clone", Group: "u"}, Members: "1@a1", Commits: commits}}
+	}
+	addJobs(t, q, unit("first", "c1", "completed", old), unit("joined", "c1,c2", "interrupted", time.Now().UTC()))
+	if got := ids(q.Interrupted()); !slices.Equal(got, []string{"joined"}) {
+		t.Fatalf("interrupted %v", got)
+	}
+	if err := q.archive(); err != nil {
+		t.Fatal(err)
+	}
+	request := AutomaticRequest{Item: Item{Clone: "clone", Group: "u"}, Repository: "org/repo", Head: "1@a1;c1", Trigger: TriggerUnitChanged}
+	if _, err := q.SubmitAutomatic(context.Background(), request); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("an archived run again: %v", err)
+	}
+}

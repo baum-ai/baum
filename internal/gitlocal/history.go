@@ -30,7 +30,8 @@ type LogCommit struct {
 	SHA     string
 	Parents []string
 	Author  string
-	// Date is the author date, RFC 3339.
+	// Date is the author date, RFC 3339; FirstParentLog gives the committer
+	// date instead.
 	Date    string
 	Subject string
 	// Committer is the committer's email, which only FirstParentLog reads.
