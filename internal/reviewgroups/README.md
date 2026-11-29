@@ -208,8 +208,9 @@ feature, a Linear issue), with pull requests as members.
   the person's (`manual`): a group made with "Review together", or a stack
   group the person changed, is a unit of the person's (method `picked`), and
   no scoper's run changes it, as `ReplaceUnits` only touches the scoper's own
-  units. Their units are read as groups (`Get`, `List`, `Reviewable` without
-  the unit) and keep a group's behaviour: a stack's overview, a person's
+  units. So is a unit of any other scoper the person changed (below),
+  which stays a unit and is not a group. Groups are read as groups (`Get`,
+  `List`, `Reviewable` without the unit) and keep a group's behaviour: a stack's overview, a person's
   group's combined review generated on request, neither generated
   automatically. The unit lookups (`Units` with no scoper, `AllUnits`,
   `UnitsOfPullRequest`, `UnitsOfSession`) leave them out, so a pull request's
@@ -267,6 +268,40 @@ feature, a Linear issue), with pull requests as members.
   states `API.Facts` reads, as the unit page shows them), an open member
   joined, or an open member's head moved; a member that merged changes
   nothing until the unit is reviewed again. A commit member that joined or left outdates it too.
+
+A person **changes a unit** of any scoper but the group scopers' through the
+group routes (`edit.go`). Each change takes the unit over: it moves to the
+`manual` scoper with `taken_from` naming the scoper it came from, every member
+becomes the person's (keeping its method and reason) and its reasons gain one
+saying a person changed it. Its kind and intent stay. It is still a unit,
+looked up, reviewed, generated automatically and approved as before, unlike a
+group of the person's.
+
+- `PATCH /api/groups/{id}` (`Store.UpdateWith`) renames it (`name`, as a
+  group's name), sets its pull requests (`members`; one that joins has
+  method `manual`, "Added by a person.") and takes out members of any type
+  (`remove`, `[{type, id}]`). It keeps at least one member and at most 8 pull
+  requests (`MaxUnitPullRequests`).
+- `POST /api/groups/{id}/combine` `{"unit"}` (`Store.Combine`) adds every
+  member of the other unit to this one and removes the other (marked deleted,
+  its members kept for the rule below). This unit keeps its ID, title, kind,
+  intent and versions; its review reads outdated as members joined. Both
+  must be units of one repository, together within 8 pull requests.
+- `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}`
+  (`Store.Split`) moves the members named into a new unit (201) with this
+  one's kind, intent and reasons, a new ID and no review. Each keeps at least
+  one member; this one keeps its ID and versions, outdated by those that
+  left.
+
+The person's choice wins over the scoper: `ReplaceUnits` does not make a unit
+of a scoper that holds any member of a unit the person took over from that
+scoper, removed ones included (`takenMembers`). So its next run neither
+changes the person's unit nor makes a second unit of the same work, and a
+member the person removed does not come back in a unit of its own. A group
+the person made takes no member from a scoper's units (a pull request can be
+in several units); only stacks leave out a group's pull requests. Switching
+the repository's scoper removes the old scoper's units, never the person's.
+A unit taken over keeps its pull requests in stacks.
 
 A unit is **approved** as a whole (`POST /api/groups/{id}/approve`, JSON
 `version`, `message`, `github`), as the hosted platform approves a stack.
@@ -374,7 +409,7 @@ any one clone.
 | `groups(id, repository, name, members, stack, chain, created, updated, deleted)` | the stack scoper's own state: per stack group, its open `members` (a JSON array of numbers), its first name, `chain`, its saved placements (parent, branches, author, merged flag) for every member, merged ones included, and `deleted`, a soft-delete time, 0 while live; a deleted row with `stack` 1 is a stack the person deleted, whose pull requests form no stack. Rows with `stack` 0 (a person's groups before they were units, dissolved stacks) are not read |
 | `versions(group_id, version, metadata, members, document)` | immutable combined reviews keyed by group ID and version; `metadata` is `store.Metadata`; `members` is the reviewed `stack.members` copied out of the document for listing |
 | `stack_summaries(group_id, summary)` | one row per stack group, replaced when written again: `summary` is JSON with the text, the member reviews it read (`members`, each `{number, review_version}`), the model, the prompt and the time |
-| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted, updated)` | review units, groups included (a group's name is its `title`); `reasons` is a JSON array of strings; `deleted` is the time the scoper (or, for a group, the person) removed the unit, 0 while live; `updated` is when the person last changed their group, 0 for none |
+| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted, updated, taken_from)` | review units, groups included (a group's name is its `title`); `reasons` is a JSON array of strings; `deleted` is the time the scoper (or, for a group, the person) removed the unit, 0 while live; `updated` is when the person last changed their group or unit, 0 for none; `taken_from` is the scoper a unit of the person's was taken over from, empty for a group and every other unit |
 | `unit_members(unit_id, type, ref, method, confidence, reason, added_by)` | each unit's members, keyed by unit, type and ref; the `(type, ref)` index answers which units a pull request or session is in |
 | `commit_approvals(repository, sha, unit_id, note, at)` | the approval in baum of a commit without a pull request, through a unit |
 
@@ -528,8 +563,10 @@ Behind the daemon's authenticated host. JSON is decoded strictly; errors are
 | `GET /api/groups` | `{"available":true,"groups":[Group]}` |
 | `POST /api/groups` `{"name","members":[{"repository","number"}]}` | create (201); `cross_repository`, `invalid_group`, `not_picked` (400) |
 | `GET /api/groups/{id}` | one group (404 when missing or deleted) |
-| `PATCH /api/groups/{id}` `{"name"?,"members"?:[number]}` | rename or set members |
-| `DELETE /api/groups/{id}` | delete (204) |
+| `PATCH /api/groups/{id}` `{"name"?,"members"?:[number],"remove"?:[{type,id}]}` | rename or set members; `remove` takes a review unit's members of any type out (Review units) |
+| `DELETE /api/groups/{id}` | delete (204); a group only |
+| `POST /api/groups/{id}/combine` `{"unit"}` | combine another unit into a unit |
+| `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}` | split members off into a new unit (201) |
 | `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape) and, for a unit, `commits` (the commits without a pull request it read), newest first |
 | `GET /api/groups/{id}/document?version=` | the latest or the named version |
 | `GET /api/groups/{id}/patch?version=&path=&hunk=` | `{"patch": string or null}` |

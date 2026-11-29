@@ -252,8 +252,8 @@ func TestSaveRefusesAfterThePersonNavigated(t *testing.T) {
 	}
 }
 
-// A review unit opens the group page, but its scoper keeps its name and pull
-// requests: a proposal to change it is refused and records nothing.
+// A review unit opens the group page, but the person changes it there: a
+// chat's proposal to change it is refused and records nothing.
 func TestProposeGroupRefusesAUnit(t *testing.T) {
 	rec := &takeAll{}
 	s := New(Options{API: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -855,8 +855,8 @@ func TestOperationFlags(t *testing.T) {
 	}
 }
 
-// A review unit opens the group page, but its scoper keeps its name and
-// pull requests: deleting it is refused before the person is asked.
+// A review unit opens the group page, but the person changes it there:
+// the chat's deleting it is refused before the person is asked.
 func TestUnitPageRefusesGroupChanges(t *testing.T) {
 	f := newOpFixture(t)
 	units, err := f.groups.ReplaceUnits(context.Background(), "owner/repo", "session", []reviewgroups.Unit{{Title: "Search", Members: []reviewgroups.Member{

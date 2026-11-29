@@ -159,13 +159,11 @@ func TestStackGroupsAreTheStackScopersUnits(t *testing.T) {
 	if _, err := s.Unit(ctx, stacks[0].ID); !errors.Is(err, ErrUnitNotFound) {
 		t.Fatalf("a dissolved stack's unit: %v", err)
 	}
-	// A unit of another scoper is not a group to change.
+	// A unit of another scoper changes as a unit (edit_test.go), and is not a
+	// group to delete.
 	saved, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Work", Members: []Member{{Ref: PullRequestRef(9)}}}})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, err := s.Update(ctx, saved[0].ID, &name, nil); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a session unit was changed as a group: %v", err)
 	}
 	if err := s.Delete(ctx, saved[0].ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a session unit was deleted as a group: %v", err)

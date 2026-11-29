@@ -57,6 +57,7 @@ import { useLiveThreadsOf } from "./threads";
 import { kindLabel, UnitAbout, useUnit } from "./units";
 import { UnitApproveButton } from "./unit-approval";
 import { UnitMergeButton } from "./unit-merge";
+import { isPersons, useUnitEdit } from "./unit-edit";
 import { PRIMARY } from "./action-classes";
 
 const errorText = (error: unknown) =>
@@ -120,6 +121,8 @@ type GroupPageProps = {
   changed: () => Promise<void>;
   /** Reads the group's repository from GitHub again, from the head's refresh. */
   refresh?: (run: RefreshRun) => Promise<unknown>;
+  /** Every group and unit, for the units a unit can be combined with. */
+  others?: ReviewGroup[];
 };
 
 /** A review group's page: a stack's overview, or the combined review of a
@@ -250,7 +253,7 @@ function StackPage({ group, entries, cloneFor, refresh, revision, changed }: Gro
 /** A review group a person made, or a review unit: one combined review of
  *  its member pull requests. A group's members and the controls that change
  *  them are above it; a unit's intent and members, each with why it is in
- *  the unit, which its scoper keeps. */
+ *  the unit, and the person's controls to change it (`useUnitEdit`). */
 function GroupReviewPage({
   group,
   entries,
@@ -261,6 +264,7 @@ function GroupReviewPage({
   revision,
   changed,
   refresh,
+  others = [],
 }: GroupPageProps) {
   // The refresh key works before the head and its button are drawn.
   usePageRefreshAction(refresh);
@@ -270,6 +274,8 @@ function GroupReviewPage({
   // Every group is a unit, approved and merged as one.
   const unitRead = useUnit(group.id, `${group.updated_at}:${revision}`);
   const unit = unitRead.unit;
+  // A person changes a unit here: it becomes theirs.
+  const editing = useUnitEdit({ group, unit: group.unit ? unit : null, entries, others, changed });
   // A unit with fewer than two open or merged pull requests has no review of
   // its own: its pull request's review stands in for it.
   const reviewable = unit?.pull_requests.filter((p) => p.state === "open" || p.state === "merged");
@@ -679,9 +685,27 @@ function GroupReviewPage({
           // A unit's kind with it, in one badge: the review's own change kind
           // may stand beside it.
           titleAside: group.unit ? (
-            <Badge size="compact" title={`Found by the ${group.unit.scoper} scoper`}>
-              {kindLabel[group.unit.kind] ? `${kindLabel[group.unit.kind]} unit` : "Review unit"}
-            </Badge>
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <Badge
+                size="compact"
+                title={
+                  isPersons(group.unit.scoper)
+                    ? "You changed this unit"
+                    : `Found by the ${group.unit.scoper} scoper`
+                }
+              >
+                {kindLabel[group.unit.kind] ? `${kindLabel[group.unit.kind]} unit` : "Review unit"}
+              </Badge>
+              {isPersons(group.unit.scoper) ? (
+                <Badge
+                  size="compact"
+                  tone="info"
+                  title="You changed this unit, so baum's scopers leave it as it is."
+                >
+                  Edited by you
+                </Badge>
+              ) : null}
+            </span>
           ) : group.stack ? (
             <Badge
               size="compact"
@@ -695,8 +719,8 @@ function GroupReviewPage({
             <Badge size="compact">Review group</Badge>
           ),
           // Its pull requests, folded to a line under the title until asked
-          // for, rather than a panel over the review. A unit's scoper keeps
-          // its members: it says why each is there instead.
+          // for, rather than a panel over the review. A unit says why each
+          // member is there.
           statistics: group.unit ? (
             <UnitAbout
               read={unitRead}
@@ -704,6 +728,7 @@ function GroupReviewPage({
               members={group.members.length}
               repository={group.repository}
               linkPrefix={back.prefix}
+              edit={editing}
             />
           ) : (
             <div className="local-group-fold">
@@ -1045,6 +1070,7 @@ function GroupReviewPage({
             ) : null}
             {waiting && doc ? <Notice>{waitingText(reviewing, word)}</Notice> : null}
             {error ? <Alert>{error}</Alert> : null}
+            {editing.error}
             {job && generating && doc ? (
               <ReviewJob key={job.id} job={job} changed={changed} />
             ) : job && doc && job.state !== "completed" && !generating ? (
@@ -1072,6 +1098,7 @@ function GroupReviewPage({
           close={() => setRepositoryFile(null)}
         />
       ) : null}
+      {editing.dialogs}
       {renaming ? (
         <NameDialog
           title="Rename review group"

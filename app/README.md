@@ -1635,8 +1635,19 @@ commit without a pull request (a sprint unit's) shows its short SHA, subject
 linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
 approval approved it, and its author, and the folded line counts them
 ("2 pull requests · 3 commits"). Approving the unit says those commits are
-approved in baum only, and its result lists each one approved or skipped. It has no Rename, Add, Remove or
-Delete: its scoper keeps its members, and the chat's `propose_group` and
+approved in baum only, and its result lists each one approved or skipped.
+The person changes a unit in that panel (`src/unit-edit.tsx`): **Add pull
+request…** (an open pull request of the repository, up to 8), Remove on each
+member (any member while the unit holds more than one; an issue key a pull
+request only names is no member), **Rename**, **Combine…** (pick another unit
+of the repository from the lists; its members join this one, which keeps its
+name and review history, and it goes away) and **Split…** (name a new unit
+and pick the members that move to it; at least one stays). They go through
+`PATCH api/groups/{id}` (`members`, `name`, `remove`) and
+`POST api/groups/{id}/combine` and `/split`. A changed unit is the person's
+(scoper `manual`): its head adds an "Edited by you" badge and the scoper no
+longer changes it. **Change how units are made** links to the repository's
+Review units setting. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
 "Generating the unit review"); an outdated unit says pull requests joined or

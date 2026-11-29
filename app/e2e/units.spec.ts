@@ -831,3 +831,105 @@ test("a unit's version menu says what each version covered", async ({ page }) =>
   await expect(menu.getByRole("button", { name: "View v1" })).toContainText("#7 at abcdef0");
   await shoot(page, "unit-versions");
 });
+
+test("a person renames a unit, changes its members, combines it and splits it", async ({
+  page,
+}) => {
+  test.slow();
+  const other = {
+    ...unitGroup({ versions: 0 }, [9]),
+    id: "unit-e2e-other",
+    name: "Keep the review head readable",
+  };
+  const answers: Answers = { groups: [unitGroup({ versions: 1 }), other], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  // What each change sent; the answers become the person's unit, as the
+  // daemon answers after any change.
+  const sent: { path: string; body: unknown }[] = [];
+  let edits = 0;
+  await page.route(
+    (url) => /\/api\/groups\/unit-e2e(\/combine|\/split)?$/.test(url.pathname),
+    async (route) => {
+      const request = route.request();
+      if (request.method() === "GET") return route.fallback();
+      sent.push({
+        path: new URL(request.url()).pathname.replace(/^.*\/api\//, ""),
+        body: request.postDataJSON(),
+      });
+      edits += 1;
+      const [unit, ...rest] = answers.groups;
+      answers.groups = [
+        {
+          ...unit!,
+          updated_at: `2026-11-28T10:00:0${edits}Z`,
+          unit: { ...unit!.unit, scoper: "manual" },
+        },
+        ...rest,
+      ];
+      answers.unit = { ...answers.unit, scoper: "manual" };
+      await route.fulfill({ json: answers.groups[0] });
+    },
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await expect(page.getByText("Edited by you")).toHaveCount(0);
+  await page.getByRole("button", { name: "2 pull requests · 1 issue · 1 session" }).click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  await expect(members.getByRole("link", { name: "Change how units are made" })).toHaveAttribute(
+    "href",
+    /page=repositories&repository=acme%2Fdemo&section=reviews$/,
+  );
+
+  // Rename: the unit is marked as the person's.
+  await members.getByRole("button", { name: "Rename" }).click();
+  const rename = page.getByRole("dialog", { name: "Rename unit" });
+  await rename.getByLabel("Unit name").fill("Notes for reviewers");
+  await rename.getByRole("button", { name: "Rename" }).click();
+  await expect(rename).toBeHidden();
+  expect(sent.at(-1)).toEqual({ path: `groups/${ID}`, body: { name: "Notes for reviewers" } });
+  await expect(page.getByText("Edited by you")).toBeVisible();
+
+  // Remove a session, add a pull request, remove one.
+  await members.getByRole("button", { name: "Remove session Reuse the hosted PR page" }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent.at(-1)!.body).toEqual({ remove: [{ type: "session", id: "live-e2e" }] });
+  const add = members.getByLabel("Add pull request");
+  const number = Number(await add.locator("option").nth(1).getAttribute("value"));
+  await add.selectOption(String(number));
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent.at(-1)!.body).toEqual({ members: [7, 11, number] });
+  await members.getByRole("button", { name: "Remove #11" }).click();
+  await expect.poll(() => sent.length).toBe(4);
+  expect(sent.at(-1)!.body).toEqual({ members: [7] });
+  await shoot(page, "unit-edit-members");
+
+  // Combine with another unit of the repository.
+  await members.getByRole("button", { name: "Combine…" }).click();
+  const combine = page.getByRole("dialog", { name: "Combine units" });
+  await combine.getByLabel("Unit to add").selectOption(other.id);
+  await shoot(page, "unit-edit-combine");
+  await combine.getByRole("button", { name: "Combine" }).click();
+  await expect(combine).toBeHidden();
+  expect(sent.at(-1)).toEqual({ path: `groups/${ID}/combine`, body: { unit: other.id } });
+
+  // Split some members off into a new unit.
+  await members.getByRole("button", { name: "Split…" }).click();
+  const split = page.getByRole("dialog", { name: "Split unit" });
+  await split.getByLabel("New unit's name").fill("Navigation");
+  await split.getByRole("checkbox", { name: "#7 Reuse the existing PR page" }).check();
+  await split.getByRole("checkbox", { name: "DEMO-42 Improve review navigation" }).check();
+  await shoot(page, "unit-edit-split");
+  await split.getByRole("button", { name: "Split" }).click();
+  await expect(split).toBeHidden();
+  expect(sent.at(-1)).toEqual({
+    path: `groups/${ID}/split`,
+    body: {
+      name: "Navigation",
+      members: [
+        { type: "pull_request", id: "7" },
+        { type: "linear_issue", id: "DEMO-42" },
+      ],
+    },
+  });
+  await shoot(page, "unit-edited");
+});

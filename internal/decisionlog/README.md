@@ -1228,7 +1228,9 @@ A repository's settings pick its scoper (`repos.Settings.UnitScoper`: the
 session scoper unless `linear_issue`, `linear_project`, `time_window` or
 `feature`). Stacks and a person's groups are units of their own scopers,
 which no setting picks: they run beside the picked one and stay whichever
-is picked (`reviewgroups`, "Group scopers"). `UnitScopers` is the
+is picked (`reviewgroups`, "Group scopers"). So does a unit a person changed
+on its page: it is the person's, and no scoper makes a unit holding any of
+its members again (`reviewgroups`, "Review units"). `UnitScopers` is the
 scheduler's units worker and readies a review's units:
 
 - **Run.** It runs the picked scoper and then removes the units of the other

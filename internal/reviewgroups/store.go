@@ -287,9 +287,6 @@ SELECT g.id, g.repository, `+scoper+`, '', g.name, '', json_array(CASE WHEN g.st
 	return tx.Commit()
 }
 
-// groupWhere reads the live groups' units: the group scopers'.
-const groupWhere = `scoper IN ('` + ScoperStack + `','` + ScoperManual + `')`
-
 // groupsOf reads units of the group scopers as groups: a stack's with its
 // placements and the members no longer open from the stack scoper's state.
 func groupsOf(ctx context.Context, tx *sql.Tx, units []Unit) ([]Group, error) {
@@ -298,9 +295,6 @@ func groupsOf(ctx context.Context, tx *sql.Tx, units []Unit) ([]Group, error) {
 		g := u.Group()
 		g.Name = u.Title
 		g.Landed = []LandedMember{}
-		if !u.updated.IsZero() {
-			g.UpdatedAt = u.updated
-		}
 		if u.Scoper == ScoperStack {
 			g.Stack = true
 			var chain string
@@ -390,19 +384,28 @@ func (s *Store) Update(ctx context.Context, id string, name *string, members []i
 // read at) and the write are one step; an error edit returns writes nothing
 // and is returned as it is. A stack group the person changes becomes a unit
 // of theirs, which no scoper changes, and leaves the stack scoper's state.
-func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error)) (Group, error) {
+// A review unit of any other scoper is changed the same way, read as a
+// group, and becomes the person's (editUnit); remove names members of any
+// type to take out of it.
+func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, error) {
 	// One transaction, so a concurrent SyncStacks cannot be written over.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Group{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	units, err := readUnits(ctx, tx, "deleted=0", `id=? AND `+groupWhere, id)
+	units, err := readUnits(ctx, tx, "deleted=0", `id=?`, id)
 	if err != nil {
 		return Group{}, err
 	}
 	if len(units) == 0 {
 		return Group{}, ErrNotFound
+	}
+	if !units[0].isGroup() {
+		return editUnit(ctx, tx, units[0], edit, remove)
+	}
+	if len(remove) > 0 {
+		return Group{}, invalid("A review group's members are its pull requests.")
 	}
 	groups, err := groupsOf(ctx, tx, units)
 	if err != nil {

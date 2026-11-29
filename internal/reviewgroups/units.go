@@ -82,26 +82,38 @@ type Unit struct {
 	Reasons    []string  `json:"reasons"`
 	Members    []Member  `json:"members"`
 	CreatedAt  time.Time `json:"created_at"`
-	// updated is when a person last changed a group's unit, zero for none.
+	// TakenFrom is the scoper a person took the unit over from by changing
+	// it (it is the manual scoper's since), empty for any other unit.
+	TakenFrom string `json:"taken_from,omitempty"`
+	// updated is when a person last changed the unit, zero for none.
 	updated time.Time
 }
 
 // The scopers of review groups, which run beside the scoper a repository
-// picks: baum's stacks of pull requests (SyncStacks) and a person's groups
-// ("Review together", or a stack group the person changed). A person's
-// unit is theirs: no scoper changes it. Their units are read as groups
-// (Get, List, Reviewable) and are left out of the unit lookups (Units with
-// no scoper, AllUnits, UnitsOfPullRequest, UnitsOfSession).
+// picks: baum's stacks of pull requests (SyncStacks) and the person's
+// (manual). A person's unit is theirs: no scoper changes it. It is a group
+// ("Review together", or a stack group the person changed), or a unit of
+// another scoper the person changed (TakenFrom), which stays a unit. Groups
+// are read as groups (Get, List, Reviewable) and are left out of the unit
+// lookups (Units with no scoper, AllUnits, UnitsOfPullRequest,
+// UnitsOfSession).
 const (
 	ScoperStack  = "stack"
 	ScoperManual = "manual"
 )
 
-// isGroupScoper reports whether scoper's units are review groups.
-func isGroupScoper(scoper string) bool { return scoper == ScoperStack || scoper == ScoperManual }
+// isGroup reports whether the unit is a review group: a stack's or a group
+// of the person's.
+func (u Unit) isGroup() bool {
+	return u.Scoper == ScoperStack || u.Scoper == ScoperManual && u.TakenFrom == ""
+}
 
-// scoperUnits is the condition that leaves out the group scopers' units.
-const scoperUnits = `scoper NOT IN ('` + ScoperStack + `','` + ScoperManual + `')`
+// groupWhere is the condition that reads the groups' units, and scoperUnits
+// the one that leaves them out.
+const (
+	groupWhere  = `(scoper='` + ScoperStack + `' OR scoper='` + ScoperManual + `' AND taken_from='')`
+	scoperUnits = `NOT ` + groupWhere
+)
 
 // ErrUnitNotFound is a review unit that does not exist.
 var ErrUnitNotFound = errors.New("review unit not found")
@@ -184,12 +196,18 @@ CREATE TABLE IF NOT EXISTS commit_approvals(repository TEXT NOT NULL, sha TEXT N
 	if err != nil {
 		return err
 	}
-	var found int
-	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('units') WHERE name='updated'`).Scan(&found); err != nil || found > 0 {
-		return err
+	for column, definition := range map[string]string{"updated": "INTEGER NOT NULL DEFAULT 0", "taken_from": "TEXT NOT NULL DEFAULT ''"} {
+		var found int
+		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('units') WHERE name=?`, column).Scan(&found); err != nil {
+			return err
+		}
+		if found == 0 {
+			if _, err := db.Exec(`ALTER TABLE units ADD COLUMN ` + column + ` ` + definition); err != nil {
+				return err
+			}
+		}
 	}
-	_, err = db.Exec(`ALTER TABLE units ADD COLUMN updated INTEGER NOT NULL DEFAULT 0`)
-	return err
+	return nil
 }
 
 // checkUnitMembers validates members added by addedBy and returns them sorted,
@@ -264,6 +282,8 @@ func checkUnit(u Unit, repository, scoper string) (Unit, error) {
 // removed: marked deleted and left out of every lookup, so the scoper can
 // bring one back, with the members sources added, by returning its ID again.
 // The scoper's members of a unit are replaced; those a source added stay.
+// A unit holding a member of a unit the person took over from the scoper,
+// removed ones included, is not made: the person's choice wins.
 func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, units []Unit) ([]Unit, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
 	if repository == "" || scoper == "" {
@@ -315,6 +335,10 @@ func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, un
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
+	claimed, err := takenMembers(ctx, tx, repository, scoper)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC().Truncate(time.Millisecond).UnixMilli()
 	ids := make([]string, 0, len(units))
 	kept := map[string]bool{}
@@ -322,6 +346,9 @@ func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, un
 		u, err := checkUnit(unit, repository, scoper)
 		if err != nil {
 			return nil, err
+		}
+		if slices.ContainsFunc(u.Members, func(m Member) bool { return claimed[m.Ref] }) {
+			continue
 		}
 		if u.ID == "" {
 			u.ID = newID()
@@ -359,6 +386,26 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 		}
 	}
 	return ids, nil
+}
+
+// takenMembers are the members of the units the person took over from
+// scoper in repository, removed ones included.
+func takenMembers(ctx context.Context, tx *sql.Tx, repository, scoper string) (map[Ref]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT m.type, m.ref FROM unit_members m JOIN units u ON u.id=m.unit_id
+WHERE u.repository=? AND u.scoper=? AND u.taken_from=?`, repository, ScoperManual, scoper)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[Ref]bool{}
+	for rows.Next() {
+		var ref Ref
+		if err := rows.Scan(&ref.Type, &ref.ID); err != nil {
+			return nil, err
+		}
+		out[ref] = true
+	}
+	return out, rows.Err()
 }
 
 // AddMembers adds the members source found for a unit. A member already in
@@ -457,7 +504,7 @@ func (s *Store) queryUnitsIn(ctx context.Context, state, where string, args ...a
 
 // readUnits reads the units in state matching where, in tx.
 func readUnits(ctx context.Context, tx *sql.Tx, state, where string, args ...any) ([]Unit, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created,updated FROM units WHERE `+state+` AND `+where+` ORDER BY created, id`, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created,updated,taken_from FROM units WHERE `+state+` AND `+where+` ORDER BY created, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -468,7 +515,7 @@ func readUnits(ctx context.Context, tx *sql.Tx, state, where string, args ...any
 		var u Unit
 		var reasons string
 		var created, updated int64
-		if err := rows.Scan(&u.ID, &u.Repository, &u.Scoper, &u.Kind, &u.Title, &u.Intent, &reasons, &created, &updated); err != nil {
+		if err := rows.Scan(&u.ID, &u.Repository, &u.Scoper, &u.Kind, &u.Title, &u.Intent, &reasons, &created, &updated, &u.TakenFrom); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(reasons), &u.Reasons); err != nil {
@@ -521,7 +568,7 @@ func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error)
 		return Group{}, nil, ErrNotFound
 	}
 	u := units[0]
-	if isGroupScoper(u.Scoper) {
+	if u.isGroup() {
 		groups, err := groupsOf(ctx, tx, units)
 		if err != nil {
 			return Group{}, nil, err
@@ -535,6 +582,9 @@ func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error)
 // "Review unit", and its pull request members.
 func (u Unit) Group() Group {
 	g := Group{ID: u.ID, Repository: u.Repository, Name: strings.TrimSpace(u.Title), Members: u.PullRequests(), CreatedAt: u.CreatedAt, UpdatedAt: u.CreatedAt}
+	if !u.updated.IsZero() {
+		g.UpdatedAt = u.updated
+	}
 	if g.Name == "" {
 		g.Name = "Review unit"
 	}

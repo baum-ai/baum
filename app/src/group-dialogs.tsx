@@ -16,6 +16,7 @@ const errorText = (error: unknown) =>
 /** Asks for a group's name: when creating one and when renaming it. */
 export function NameDialog({
   title,
+  label = "Group name",
   detail,
   initial,
   action,
@@ -23,6 +24,7 @@ export function NameDialog({
   close,
 }: {
   title: string;
+  label?: string;
   /** What the group is for, under the title. */
   detail?: string;
   initial: string;
@@ -55,7 +57,7 @@ export function NameDialog({
           {detail ? <p className="text-xs text-secondary">{detail}</p> : null}
         </div>
         <label className="local-field-label">
-          Group name
+          {label}
           <input
             type="text"
             className="local-field"

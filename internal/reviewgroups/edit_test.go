@@ -1,0 +1,209 @@
+package reviewgroups
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// scopedUnits scopes two sessions' units with the test session scoper: s1
+// opened #1 and #2, s2 opened #3.
+func scopedUnits(t *testing.T, s *Store) (sessionScoper, Unit, Unit) {
+	t.Helper()
+	scoper := sessionScoper{created: map[string][]int{"s1": {1, 2}, "s2": {3}}}
+	units := scope(t, s, scoper, "acme/demo")
+	if len(units) != 2 {
+		t.Fatalf("units %+v", units)
+	}
+	return scoper, units[0], units[1]
+}
+
+func refs(u Unit) []Ref {
+	out := []Ref{}
+	for _, m := range u.Members {
+		out = append(out, m.Ref)
+	}
+	slices.SortFunc(out, func(a, b Ref) int { return strings.Compare(string(a.Type)+"\x00"+a.ID, string(b.Type)+"\x00"+b.ID) })
+	return out
+}
+
+// A person's change makes a scoper's unit theirs: it stays a unit, its
+// scoper's next run leaves it as it is and makes no second unit of the same
+// work, and its review versions stay with its ID.
+func TestAPersonsChangeSurvivesTheScoper(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	scoper, first, _ := scopedUnits(t, s)
+	if err := s.Put(ctx, first.ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	name := "Ship the notes"
+	g, err := s.UpdateWith(ctx, first.ID, func(g Group) (*string, []int, error) {
+		if !slices.Equal(g.Members, []int{1, 2}) {
+			t.Errorf("the unit read as a group: %+v", g)
+		}
+		return &name, []int{1, 4}, nil
+	})
+	if err != nil || g.Name != name || !slices.Equal(g.Members, []int{1, 4}) || g.Stack {
+		t.Fatalf("changed %+v %v", g, err)
+	}
+	unit, err := s.Unit(ctx, first.ID)
+	if err != nil || unit.Scoper != ScoperManual || unit.TakenFrom != scoper.Name() || unit.Kind != KindFeature || !slices.Contains(unit.Reasons, takenReason) {
+		t.Fatalf("taken unit %+v %v", unit, err)
+	}
+	added := unit.Members[slices.IndexFunc(unit.Members, func(m Member) bool { return m.Ref == PullRequestRef(4) })]
+	kept := unit.Members[slices.IndexFunc(unit.Members, func(m Member) bool { return m.Ref == PullRequestRef(1) })]
+	if added.Method != MethodAdded || kept.Method != "pr_created" || kept.AddedBy != ScoperManual {
+		t.Fatalf("members %+v", unit.Members)
+	}
+
+	again := scope(t, s, scoper, "acme/demo")
+	if len(again) != 1 || slices.ContainsFunc(again[0].Members, func(m Member) bool { return m.Ref == SessionRef("s1") }) {
+		t.Fatalf("the scoper made the person's work again: %+v", again)
+	}
+	if after, err := s.Unit(ctx, first.ID); err != nil || after.Title != name || !slices.Equal(refs(after), refs(unit)) {
+		t.Fatalf("the scoper changed the person's unit: %+v %v", after, err)
+	}
+	// It is still a unit: the lookups find it, Get does not read it as a group.
+	if units, err := s.UnitsOfPullRequest(ctx, "acme/demo", 4); err != nil || len(units) != 1 || units[0].ID != first.ID {
+		t.Fatalf("units of #4 %+v %v", units, err)
+	}
+	if _, unit, err := s.Reviewable(ctx, first.ID); err != nil || unit == nil {
+		t.Fatalf("reviewable %+v %v", unit, err)
+	}
+	if _, err := s.Get(ctx, first.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a unit read as a group: %v", err)
+	}
+	if latest, err := s.Latest(ctx, first.ID); err != nil || latest.Metadata.Version != 1 {
+		t.Fatalf("its versions %+v %v", latest.Metadata, err)
+	}
+	// Switching the scoper removes its units, never the person's.
+	if _, err := s.ReplaceUnits(ctx, "acme/demo", scoper.Name(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Unit(ctx, first.ID); err != nil {
+		t.Fatalf("switching the scoper removed the person's unit: %v", err)
+	}
+}
+
+func TestRemovingAUnitsMembers(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	_, first, _ := scopedUnits(t, s)
+	keep := func(Group) (*string, []int, error) { return nil, nil, nil }
+	if _, err := s.UpdateWith(ctx, first.ID, keep, SessionRef("s1")); err != nil {
+		t.Fatal(err)
+	}
+	if unit, _ := s.Unit(ctx, first.ID); slices.Contains(refs(unit), SessionRef("s1")) || len(unit.Members) != 2 {
+		t.Fatalf("members %+v", unit.Members)
+	}
+	var refused *InvalidError
+	if _, err := s.UpdateWith(ctx, first.ID, keep, SessionRef("s9")); !errors.As(err, &refused) {
+		t.Fatalf("removed a member it does not hold: %v", err)
+	}
+	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{}, nil }); !errors.As(err, &refused) {
+		t.Fatalf("left a unit without members: %v", err)
+	}
+	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{1, 2, 3, 4, 5, 6, 7, 8, 9}, nil }); !errors.As(err, &refused) {
+		t.Fatalf("held more pull requests than a review reads: %v", err)
+	}
+	// A person's group has its own members only.
+	g, err := s.Create(ctx, "acme/demo", "Mine", []int{5, 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateWith(ctx, g.ID, keep, PullRequestRef(5)); !errors.As(err, &refused) {
+		t.Fatalf("a group took remove: %v", err)
+	}
+}
+
+// Combining keeps the unit's ID and versions and removes the other, whose
+// scoper does not make it again; splitting makes a new unit of the members
+// picked, which the scoper leaves too.
+func TestCombiningAndSplittingUnits(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	scoper, first, second := scopedUnits(t, s)
+	if err := s.Put(ctx, first.ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.Combine(ctx, first.ID, second.ID)
+	if err != nil || g.ID != first.ID || !slices.Equal(g.Members, []int{1, 2, 3}) {
+		t.Fatalf("combined %+v %v", g, err)
+	}
+	if _, err := s.Unit(ctx, second.ID); !errors.Is(err, ErrUnitNotFound) {
+		t.Fatalf("the other unit stayed: %v", err)
+	}
+	if latest, err := s.Latest(ctx, first.ID); err != nil || latest.Metadata.Version != 1 {
+		t.Fatalf("its versions %+v %v", latest.Metadata, err)
+	}
+	if again := scope(t, s, scoper, "acme/demo"); len(again) != 0 {
+		t.Fatalf("the scoper made combined work again: %+v", again)
+	}
+
+	split, err := s.Split(ctx, first.ID, "The notes page", []Ref{PullRequestRef(3), SessionRef("s2")})
+	if err != nil || split.ID == first.ID || split.Name != "The notes page" || !slices.Equal(split.Members, []int{3}) {
+		t.Fatalf("split %+v %v", split, err)
+	}
+	unit, err := s.Unit(ctx, split.ID)
+	if err != nil || unit.Scoper != ScoperManual || unit.TakenFrom != scoper.Name() || unit.Kind != KindFeature {
+		t.Fatalf("split unit %+v %v", unit, err)
+	}
+	if left, _ := s.Unit(ctx, first.ID); !slices.Equal(left.PullRequests(), []int{1, 2}) || slices.Contains(refs(left), SessionRef("s2")) {
+		t.Fatalf("left %+v", left.Members)
+	}
+	if versions, err := s.Versions(ctx, split.ID); err != nil || len(versions) != 0 {
+		t.Fatalf("the new unit has versions %+v %v", versions, err)
+	}
+	if again := scope(t, s, scoper, "acme/demo"); len(again) != 0 {
+		t.Fatalf("the scoper made split work again: %+v", again)
+	}
+
+	var refused *InvalidError
+	if _, err := s.Split(ctx, split.ID, "All", []Ref{PullRequestRef(3), SessionRef("s2")}); !errors.As(err, &refused) {
+		t.Fatalf("split off every member: %v", err)
+	}
+	if _, err := s.Combine(ctx, first.ID, first.ID); !errors.As(err, &refused) {
+		t.Fatalf("combined a unit with itself: %v", err)
+	}
+	group, err := s.Create(ctx, "acme/demo", "Mine", []int{5, 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Combine(ctx, first.ID, group.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("combined a group: %v", err)
+	}
+	// A person's group, unlike a unit taken over, keeps no work from a scoper.
+	scoper.created["s3"] = []int{5}
+	if again := scope(t, s, scoper, "acme/demo"); len(again) != 1 {
+		t.Fatalf("a group kept a scoper's unit away: %+v", again)
+	}
+}
+
+func TestEditingUnitsOverHTTP(t *testing.T) {
+	f := newAPI(t)
+	_, first, second := scopedUnits(t, f.store)
+	status, raw := f.do(t, http.MethodPatch, "/api/groups/"+first.ID, `{"name":"Notes","remove":[{"type":"session","id":"s1"}]}`)
+	var v View
+	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.Name != "Notes" || v.Unit == nil || v.Unit.Scoper != ScoperManual {
+		t.Fatalf("patch %d %s", status, raw)
+	}
+	status, raw = f.do(t, http.MethodPost, "/api/groups/"+first.ID+"/combine", `{"unit":"`+second.ID+`"}`)
+	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || !slices.Equal(v.Members, []int{1, 2, 3}) || v.Unit == nil {
+		t.Fatalf("combine %d %s", status, raw)
+	}
+	status, raw = f.do(t, http.MethodPost, "/api/groups/"+first.ID+"/split", `{"name":"Part","members":[{"type":"pull_request","id":"3"}]}`)
+	if err := json.Unmarshal(raw, &v); status != http.StatusCreated || err != nil || v.ID == first.ID || !slices.Equal(v.Members, []int{3}) || v.Unit == nil {
+		t.Fatalf("split %d %s", status, raw)
+	}
+	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+first.ID+"/combine", `{"unit":"missing"}`); status != http.StatusNotFound {
+		t.Fatalf("combine a missing unit %d %s", status, raw)
+	}
+	if f.changed != 3 {
+		t.Fatalf("changed %d times", f.changed)
+	}
+}

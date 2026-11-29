@@ -47,9 +47,9 @@ func groupOf(ctx context.Context, c CallContext, args json.RawMessage) (id strin
 	return groupFor(ctx, c, a.Repository, a.ID)
 }
 
-// errUnitFixed refuses a change to a review unit, which the group routes
-// read but whose name and members its scoper keeps.
-var errUnitFixed = errors.New("this is a review unit: its scoper keeps its name and pull requests, so it cannot be renamed, changed or deleted")
+// errUnitFixed refuses a chat's change to a review unit, which the group
+// routes read: the person changes a unit on its page.
+var errUnitFixed = errors.New("this is a review unit: the chat cannot rename, change or delete it; the person changes it on its page (Rename, Add pull request, Remove, Combine, Split)")
 
 // isUnit says a group route's answer is a review unit's.
 func isUnit(group json.RawMessage) bool {

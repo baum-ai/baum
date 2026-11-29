@@ -1992,6 +1992,7 @@ function Workspace({ url }: { url: UrlState }) {
                     live={live}
                     revision={revision}
                     changed={reload}
+                    others={groups}
                     refresh={(press) =>
                       refreshFrom(
                         [

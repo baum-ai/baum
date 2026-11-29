@@ -39,6 +39,8 @@ type UnitCommit = Why & {
 /** A review unit the pull request is in (`GET api/units`). */
 export type Unit = {
   id: string;
+  /** The scoper that made it; `manual` once a person changed it. */
+  scoper?: string;
   kind: string;
   title: string;
   intent: string;
@@ -76,6 +78,48 @@ export function useUnits({ repository, number, updated_at }: PR) {
     return () => abort.abort();
   }, [repository, number, updated_at, events]);
   return units;
+}
+
+/** One member of a unit, as the group routes name it. */
+export type MemberRef = {
+  type: "pull_request" | "session" | "commit" | "linear_issue";
+  id: string;
+};
+
+/** A person's controls over a unit's members, on its page: `remove` takes
+ *  one out (`removing` is the one going, as `type:id`), `add` heads the
+ *  members and `actions` end them. */
+export type MemberEdit = {
+  remove?: (ref: MemberRef) => void;
+  removing?: string | null;
+  add?: ReactNode;
+  actions?: ReactNode;
+};
+
+/** A member row's Remove button, when the page can change the unit. */
+function RemoveMember({
+  edit,
+  member,
+  label,
+}: {
+  edit?: MemberEdit;
+  member: MemberRef;
+  label: string;
+}) {
+  if (!edit?.remove) return null;
+  const going = edit.removing === `${member.type}:${member.id}`;
+  return (
+    <button
+      type="button"
+      className="local-group-remove"
+      aria-label={`Remove ${label}`}
+      title="Remove from the unit"
+      disabled={Boolean(edit.removing)}
+      onClick={() => edit.remove?.(member)}
+    >
+      {going ? "Removing…" : "Remove"}
+    </button>
+  );
 }
 
 export const kindLabel: Record<string, string> = {
@@ -332,6 +376,7 @@ export function UnitMembers({
   repository,
   number,
   linkPrefix,
+  edit,
   children,
 }: {
   unit: Unit;
@@ -339,8 +384,11 @@ export function UnitMembers({
   repository: string;
   number?: number;
   linkPrefix: string;
+  edit?: MemberEdit;
   children?: ReactNode;
 }) {
+  // A member row has room for its Remove button when the unit can change.
+  const row = edit?.remove ? "local-group-member" : "local-group-member local-unit-member";
   return (
     <>
       {children || unit.reasons.length > 0 ? (
@@ -353,9 +401,10 @@ export function UnitMembers({
           ))}
         </header>
       ) : null}
+      {edit?.add ? <div className="local-group-head">{edit.add}</div> : null}
       <UnitList label="Pull requests">
         {unit.pull_requests.map((p) => (
-          <li key={p.number} className="local-group-member local-unit-member">
+          <li key={p.number} className={row}>
             <span className="local-group-number">#{p.number}</span>
             <div className="local-group-member-title">
               {p.number === number ? (
@@ -391,13 +440,18 @@ export function UnitMembers({
                 ) : null}
               </MemberWhy>
             </div>
+            <RemoveMember
+              edit={edit}
+              member={{ type: "pull_request", id: String(p.number) }}
+              label={`#${p.number}`}
+            />
           </li>
         ))}
       </UnitList>
       {unit.commits?.length ? (
         <UnitList label="Commits without a pull request">
           {unit.commits.map((c) => (
-            <li key={c.sha} className="local-group-member local-unit-member">
+            <li key={c.sha} className={row}>
               <span className="local-group-number font-mono">{c.sha.slice(0, 7)}</span>
               <div className="local-group-member-title">
                 {c.url ? (
@@ -418,6 +472,11 @@ export function UnitMembers({
                   {c.author ? <span>{c.author}</span> : null}
                 </MemberWhy>
               </div>
+              <RemoveMember
+                edit={edit}
+                member={{ type: "commit", id: c.sha }}
+                label={`commit ${c.sha.slice(0, 7)}`}
+              />
             </li>
           ))}
         </UnitList>
@@ -425,7 +484,7 @@ export function UnitMembers({
       {issues.length > 0 ? (
         <UnitList label="Linear issues">
           {issues.map((issue) => (
-            <li key={issue.asked} className="local-group-member local-unit-member">
+            <li key={issue.asked} className={row}>
               <span className="local-group-number inline-flex items-center gap-1.5">
                 <LinearIcon size={12} />
                 {issue.key}
@@ -442,6 +501,13 @@ export function UnitMembers({
                 )}
                 <MemberWhy why={issue}>{issue.state ? <span>{issue.state}</span> : null}</MemberWhy>
               </div>
+              {issue.method === "named_by" ? null : (
+                <RemoveMember
+                  edit={edit}
+                  member={{ type: "linear_issue", id: issue.asked }}
+                  label={issue.asked}
+                />
+              )}
             </li>
           ))}
         </UnitList>
@@ -449,7 +515,7 @@ export function UnitMembers({
       {unit.sessions.length > 0 ? (
         <UnitList label="Sessions">
           {unit.sessions.map((session) => (
-            <li key={session.id} className="local-group-member local-unit-member">
+            <li key={session.id} className={row}>
               <span className="local-group-number">
                 <SessionsIcon size={13} />
               </span>
@@ -467,10 +533,16 @@ export function UnitMembers({
                 )}
                 <MemberWhy why={session} />
               </div>
+              <RemoveMember
+                edit={edit}
+                member={{ type: "session", id: session.id }}
+                label={`session ${session.title || session.id}`}
+              />
             </li>
           ))}
         </UnitList>
       ) : null}
+      {edit?.actions ? <footer className="local-group-foot">{edit.actions}</footer> : null}
     </>
   );
 }
@@ -485,12 +557,14 @@ export function UnitAbout({
   members,
   repository,
   linkPrefix,
+  edit,
 }: {
   read: ReturnType<typeof useUnit>;
   intent: string;
   members: number;
   repository: string;
   linkPrefix: string;
+  edit?: MemberEdit;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -524,6 +598,7 @@ export function UnitAbout({
               issues={issues}
               repository={repository}
               linkPrefix={linkPrefix}
+              edit={edit}
             />
           ) : failed ? (
             <p className="local-unit-head text-base text-secondary">

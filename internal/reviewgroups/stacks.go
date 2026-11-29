@@ -117,7 +117,7 @@ func (s *Store) SyncStacks(ctx context.Context, repository string, prs []discove
 		}
 	}
 	// The person's groups.
-	persons, err := readUnits(ctx, tx, "deleted=0", `repository=? AND scoper=?`, repository, ScoperManual)
+	persons, err := readUnits(ctx, tx, "deleted=0", `repository=? AND scoper=? AND taken_from=''`, repository, ScoperManual)
 	if err != nil {
 		return false, err
 	}

@@ -112,6 +112,8 @@ func (h *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/groups/{id}", h.get)
 	mux.HandleFunc("PATCH /api/groups/{id}", h.update)
 	mux.HandleFunc("DELETE /api/groups/{id}", h.remove)
+	mux.HandleFunc("POST /api/groups/{id}/combine", h.combine)
+	mux.HandleFunc("POST /api/groups/{id}/split", h.split)
 	mux.HandleFunc("GET /api/groups/{id}/versions", h.versions)
 	mux.HandleFunc("GET /api/groups/{id}/document", h.document)
 	mux.HandleFunc("GET /api/groups/{id}/patch", h.patch)
@@ -394,32 +396,77 @@ func (h *API) update(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name    *string `json:"name"`
 		Members []int   `json:"members"`
+		// Remove names a review unit's members of any type to take out.
+		Remove []Ref `json:"remove"`
 	}
 	if !decode(w, r, &request) {
 		return
 	}
-	g, err := h.Update(r.Context(), r.PathValue("id"), func(Group) (*string, []int, error) { return request.Name, request.Members, nil })
+	g, err := h.Update(r.Context(), r.PathValue("id"), func(Group) (*string, []int, error) { return request.Name, request.Members, nil }, request.Remove...)
+	h.answer(w, r, http.StatusOK, g, err)
+}
+
+// answer responds with the view of g, read again as Reviewable reads it so
+// a unit has its unit, or with err.
+func (h *API) answer(w http.ResponseWriter, r *http.Request, status int, g Group, err error) {
+	var unit *Unit
+	if err == nil {
+		g, unit, err = h.Store.Reviewable(r.Context(), g.ID)
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	v, err := h.view(r.Context(), g, nil, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, unit, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	respond(w, http.StatusOK, v)
+	respond(w, status, v)
 }
 
 // Update is what PATCH /api/groups/{id} does: Store.UpdateWith, then
 // Changed after a save. A proposal's save goes through it too.
-func (h *API) Update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error)) (Group, error) {
-	g, err := h.Store.UpdateWith(ctx, id, edit)
+func (h *API) Update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, error) {
+	g, err := h.Store.UpdateWith(ctx, id, edit, remove...)
 	if err != nil {
 		return Group{}, err
 	}
 	h.changed()
 	return g, nil
+}
+
+// combine serves POST /api/groups/{id}/combine {"unit"}: Store.Combine of
+// the unit the request names into id.
+func (h *API) combine(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Unit string `json:"unit"`
+	}
+	if !decode(w, r, &request) {
+		return
+	}
+	g, err := h.Store.Combine(r.Context(), r.PathValue("id"), request.Unit)
+	if err == nil {
+		h.changed()
+	}
+	h.answer(w, r, http.StatusOK, g, err)
+}
+
+// split serves POST /api/groups/{id}/split {"name","members":[Ref]}:
+// Store.Split, answering the new unit (201).
+func (h *API) split(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Name    string `json:"name"`
+		Members []Ref  `json:"members"`
+	}
+	if !decode(w, r, &request) {
+		return
+	}
+	g, err := h.Store.Split(r.Context(), r.PathValue("id"), request.Name, request.Members)
+	if err == nil {
+		h.changed()
+	}
+	h.answer(w, r, http.StatusCreated, g, err)
 }
 
 func (h *API) remove(w http.ResponseWriter, r *http.Request) {
