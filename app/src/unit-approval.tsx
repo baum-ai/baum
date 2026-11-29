@@ -5,6 +5,7 @@ import { SECONDARY } from "./action-classes";
 import { request } from "./api";
 import { useModal } from "./modal";
 import { NineDots } from "./nine-dots";
+import { pendingReviewState } from "./pending-review-model";
 import { COMMAND } from "./shortcuts";
 import type { Unit } from "./units";
 
@@ -32,11 +33,13 @@ const SKIPPED: Record<string, string> = {
  *  approvals stay in baum unless the reader also posts them to GitHub. */
 export function UnitApproveButton({
   id,
+  repository,
   version,
   unit,
 }: {
   id: string;
-  /** The unit's latest review version, which the approval is given on. */
+  repository: string;
+  /** The review version on screen, which must be the unit's latest. */
   version: number;
   unit: Unit;
 }) {
@@ -47,7 +50,13 @@ export function UnitApproveButton({
         Approve unit…
       </button>
       {open ? (
-        <UnitApprovalDialog id={id} version={version} unit={unit} close={() => setOpen(false)} />
+        <UnitApprovalDialog
+          id={id}
+          repository={repository}
+          version={version}
+          unit={unit}
+          close={() => setOpen(false)}
+        />
       ) : null}
     </>
   );
@@ -55,11 +64,13 @@ export function UnitApproveButton({
 
 function UnitApprovalDialog({
   id,
+  repository,
   version,
   unit,
   close,
 }: {
   id: string;
+  repository: string;
   version: number;
   unit: Unit;
   close: () => void;
@@ -77,13 +88,19 @@ function UnitApprovalDialog({
     setBusy(true);
     setError("");
     try {
-      setResult(
-        await request<UnitApprovalResult>(`api/groups/${encodeURIComponent(id)}/approve`, {
+      const answer = await request<UnitApprovalResult>(
+        `api/groups/${encodeURIComponent(id)}/approve`,
+        {
           version,
           message: message.trim(),
           github,
-        }),
+        },
       );
+      // The daemon wrote each approved pull request's review record: a
+      // window that read one reads it again.
+      for (const { number } of answer.approved)
+        void pendingReviewState({ repository, number }).load();
+      setResult(answer);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The unit could not be approved.");
     } finally {

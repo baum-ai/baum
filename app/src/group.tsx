@@ -807,8 +807,17 @@ function GroupReviewPage({
             doc && !single && !(group.unit && !unit) ? (
               <div className="flex flex-wrap items-center gap-2">
                 {regenerate}
-                {unit && group.latest && unit.pull_requests.some((p) => p.state === "open") ? (
-                  <UnitApproveButton id={group.id} version={group.latest.version} unit={unit} />
+                {/* Only the latest review, on screen, is approved. */}
+                {unit &&
+                !history.selection &&
+                doc.review.version === group.latest?.version &&
+                unit.pull_requests.some((p) => p.state === "open") ? (
+                  <UnitApproveButton
+                    id={group.id}
+                    repository={group.repository}
+                    version={doc.review.version}
+                    unit={unit}
+                  />
                 ) : null}
               </div>
             ) : null,

@@ -349,7 +349,8 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
   page,
 }) => {
   const members = [...OPEN, { number: 12, title: "Keep the review head readable", state: "open" }];
-  const answers: Answers = { groups: [unitGroup({ versions: 1 })], unit: unitView(members) };
+  // The mocked document is the fixture's version 2 of #7: the unit's latest.
+  const answers: Answers = { groups: [unitGroup({ versions: 2 })], unit: unitView(members) };
   await routeUnit(page, answers);
   // What GitHub would answer, mocked: nothing reaches GitHub.
   const asked: { version: number; message: string; github: boolean }[] = [];
@@ -372,7 +373,7 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
 
   // Every open pull request approved, in baum only.
   answer = {
-    version: 1,
+    version: 2,
     approved: [7, 11, 12].map((number) => ({ number, head_sha: "abc1234" })),
     skipped: [],
   };
@@ -385,14 +386,14 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
   await expect(result.getByText("Approved #11 A branch behind its base")).toBeVisible();
   await expect(result.getByText("Approved #12 Keep the review head readable")).toBeVisible();
   await expect(result.getByRole("link", { name: "Open on GitHub" })).toHaveCount(0);
-  expect(asked.at(-1)).toEqual({ version: 1, message: "", github: false });
+  expect(asked.at(-1)).toEqual({ version: 2, message: "", github: false });
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toBeHidden();
 
   // A pull request that changed since, and one where the reader requested
   // changes, are skipped and named.
   answer = {
-    version: 1,
+    version: 2,
     approved: [{ number: 7, head_sha: "abc1234" }],
     skipped: [
       { number: 11, reason: "changed" },
@@ -409,14 +410,14 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
   await expect(
     result.getByText("Skipped #12 Keep the review head readable: you requested changes"),
   ).toBeVisible();
-  expect(asked.at(-1)).toEqual({ version: 1, message: "The unit reads well.", github: false });
+  expect(asked.at(-1)).toEqual({ version: 2, message: "The unit reads well.", github: false });
   await shoot(page, "unit-approved");
   await dialog.getByRole("button", { name: "Done" }).click();
 
   // Posted to GitHub when asked: each approval links to its review, and a
   // refusal is said on its pull request.
   answer = {
-    version: 1,
+    version: 2,
     approved: [
       {
         number: 7,
@@ -436,7 +437,14 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
     "https://github.com/acme/demo/pull/7#pullrequestreview-1",
   );
   await expect(result.getByText("Not on GitHub: GitHub refused the review.")).toBeVisible();
-  expect(asked.at(-1)).toEqual({ version: 1, message: "", github: true });
+  expect(asked.at(-1)).toEqual({ version: 2, message: "", github: true });
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  // A review on screen that is not the unit's latest takes no approval.
+  answers.groups = [unitGroup({ versions: 3 })];
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve unit…" })).toHaveCount(0);
 });
 
 test("a pull request approved through a unit says so and links to the unit", async ({ page }) => {
