@@ -812,7 +812,8 @@ function GroupReviewPage({
                 {unit &&
                 !history.selection &&
                 doc.review.version === group.latest?.version &&
-                unit.pull_requests.some((p) => p.state === "open") ? (
+                (unit.pull_requests.some((p) => p.state === "open") ||
+                  unit.commits?.some((c) => !c.approved)) ? (
                   <UnitApproveButton
                     id={group.id}
                     repository={group.repository}

@@ -328,6 +328,9 @@ func headKey(j Job) string {
 // head is what an automatic job runs once: the pull request's head, or a
 // group's member heads.
 func (p Prepared) head() string {
+	if p.Group != "" && p.Commits != "" {
+		return p.Members + ";" + p.Commits
+	}
 	if p.Group != "" {
 		return p.Members
 	}

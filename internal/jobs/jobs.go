@@ -197,6 +197,9 @@ type Prepared struct {
 	// confirmation covers like a pull request's head.
 	GroupName string `json:"group_name,omitempty"`
 	Members   string `json:"members,omitempty"`
+	// Commits are a unit's commits without a pull request, by SHA,
+	// comma-separated: one joining is a new job, as a member's head is.
+	Commits string `json:"commits,omitempty"`
 	// Unit: the group is a review unit, as the app names its job.
 	Unit bool `json:"unit,omitempty"`
 	// Awaiting are the members a group job found without a saved review of

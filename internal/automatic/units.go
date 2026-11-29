@@ -145,7 +145,7 @@ repositories:
 			}
 			key, open, covered := unitKey(members, view.prs)
 			// Commits without a pull request never move, but one that joins
-			// is reviewed with the unit.
+			// is reviewed with the unit (jobs.Prepared.Commits).
 			if commits := u.Commits(); len(commits) > 0 {
 				key += ";" + strings.Join(commits, ",")
 			}

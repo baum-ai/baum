@@ -55,7 +55,7 @@ var ErrGroupsUnavailable = errors.New("review groups are not available")
 // any member needs the isolation confirmation.
 type groupInputs struct {
 	pull
-	name, members string
+	name, members, commits string
 	// unit: the group is a review unit.
 	unit bool
 	// awaiting, with Item.AwaitMembers, are the members without a saved
@@ -146,6 +146,9 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 		out.awaiting = nil
 	}
 	out.members = strings.Join(parts, ",")
+	if unit != nil {
+		out.commits = strings.Join(unit.Commits(), ",")
+	}
 	return out, nil
 }
 

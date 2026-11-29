@@ -467,7 +467,7 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	// Beside a commit without a pull request, one pull request has a unit
 	// review, which reads the commit as evidence and records it.
 	p, _, err = local.Prepare(ctx, Item{Clone: clone.ID, Group: units[2].ID})
-	if err != nil || p.Members != "1@first" {
+	if err != nil || p.Members != "1@first" || p.head() != "1@first;c0ffee" {
 		t.Fatalf("a unit of one pull request and a commit: %v %+v", err, p)
 	}
 	group, commits, err := local.groupRequest(ctx, p, versions, oneCommit{})
