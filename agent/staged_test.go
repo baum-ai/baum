@@ -923,3 +923,27 @@ func TestStagedReviewNoReuseWritesEverySection(t *testing.T) {
 		}
 	}
 }
+
+// Only the outline reads the unit context, with the outline's units text;
+// without one, the outline's prompt is as it always was.
+func TestStagedReviewGivesTheOutlineItsUnitContext(t *testing.T) {
+	prompts := stagedTestPrompts
+	prompts.OutlineUnits = stagedOutline + "-WITH-UNITS"
+	for _, unit := range []string{"", "UNIT-CONTEXT"} {
+		generator, run, backend := stagedFixture(t, nil, nil)
+		run.Prompts, run.UnitContext = prompts, unit
+		if outcome, _, err := generator.StagedReview(context.Background(), run); err != nil || outcome.Reason != "" {
+			t.Fatalf("%+v %v", outcome, err)
+		}
+		for _, call := range backend.calls {
+			stage := stageOf(t, call.Prompt)
+			withUnits := strings.Contains(call.Prompt, "UNIT-CONTEXT") && strings.Contains(call.Prompt, "-WITH-UNITS")
+			if withUnits != (stage == StageOutline && unit != "") || strings.Contains(call.Prompt, "-WITH-UNITS") != withUnits {
+				t.Fatalf("unit %q, %s prompt: %.300s", unit, stage, call.Prompt)
+			}
+			if stage == StageOutline && unit == "" && !strings.HasSuffix(call.Prompt, "\n\n"+stagedOutline) {
+				t.Fatalf("the outline without units changed: %.300s", call.Prompt)
+			}
+		}
+	}
+}

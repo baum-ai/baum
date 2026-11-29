@@ -2604,21 +2604,29 @@ per-member checkout and `members.json` differ, what the review leads with,
 that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
-`prompt.V2Prompts` (`review-v2-public-v3`) embeds the shared text and one
+`prompt.V2Prompts` (`review-v2-public-v4`) embeds the shared text and one
 text per level (`review-map-v2.md`, `review-section-v3.md`,
 `review-context-v3.md`, `review-tile-v1.md` with a part per native type, and
-`review-overview-v3.md`). The shared text asks for a review whose length
+`review-overview-v4.md`). The shared text asks for a review whose length
 follows the size and risk of the change: a brief's (one section of at most
 60 changed lines at level 1 or 2) is about 150 words, with "Where this fits"
-as its area alone, and every limit is a ceiling. A library tile's fill opens with
+as its area alone, and every limit is a ceiling. The overview's text says how
+to use the review units the pull request is in (`assemble.UnitContext`): say
+which part of the larger work this is, name a sibling only for what it
+changes for the reader, and use nothing the units do not say. A library tile's fill opens with
 `review-tiles-fill-public-v1.md` (`prompt.TilesPrompts`, version
 `review-tiles-public-v1`), which is built in and not replaceable.
 
 A staged review takes its instructions through `StagedPrompts`, whose
 `StagedInstructions(ctx, backend)` returns a `StagedPrompt`: `Shared` and
 one text per stage (`Outline`, `Details`, `Context`), with a `Version` and a
-`Digest` covering all four. The module's `prompt.StagedPrompts`
-(`review-staged-public-v6`) embeds `review-shared-public-v1.md` (the stages
+`Digest` covering them all. `OutlineUnits` is the outline with
+`review-outline-units-public-v1.md` before its "Submitting" heading, which
+says how to use the review units the pull request is in, as the tile
+overview does; the outline is sent it, after the source excerpts and the unit
+context (`agent.StagedRun.UnitContext`), only when the pull request is in a
+unit. The module's `prompt.StagedPrompts`
+(`review-staged-public-v7`) embeds `review-shared-public-v1.md` (the stages
 and what each writes, so none repeats another, plus the ground rules,
 inputs, checks, anchors, writing and calibration of `review-public-v6.md`)
 and `review-outline-public-v1.md`, `review-details-public-v1.md` and

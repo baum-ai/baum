@@ -48,8 +48,9 @@ type API struct {
 	Log *slog.Logger
 }
 
-// agentOfVendor names a linked session's vendor as the hooks name its agent.
-var agentOfVendor = map[string]string{"claude_code": livesessions.AgentClaudeCode, "codex": livesessions.AgentCodex, "cursor": livesessions.AgentCursor}
+// AgentOfVendor names a linked session's vendor (bundle.Session.Vendor) as
+// the hooks and capture name its agent.
+var AgentOfVendor = map[string]string{"claude_code": livesessions.AgentClaudeCode, "codex": livesessions.AgentCodex, "cursor": livesessions.AgentCursor}
 
 // PullRequestSession is a session of a pull request with its decisions.
 type PullRequestSession struct {
@@ -194,7 +195,7 @@ func (a *API) pullRequest(ctx context.Context, repository string, number int, he
 			return answer, err
 		}
 		for _, l := range linked {
-			if agent, known := agentOfVendor[l.Vendor]; known {
+			if agent, known := AgentOfVendor[l.Vendor]; known {
 				add(SessionKey{agent, l.ID}, l.Title, false)
 			}
 		}

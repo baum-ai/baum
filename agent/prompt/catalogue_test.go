@@ -21,16 +21,16 @@ var backends = []string{agent.BackendClaude, agent.BackendAnthropic, agent.Backe
 var baseline = map[string]string{
 	"claude review":       "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
 	"claude unit":         "e882efc3e28a1c0334b0eb3f1b7628a3da32b4ce9918a3bf35b605f62a313906",
-	"claude staged":       "20577aacd326cf267c58b66ee5f311fd5269f588bc9aeb994df5777055004269",
+	"claude staged":       "d017c2e41c01472d11014a00de84b90318d5a89286f047a8728c82d17249ba55",
 	"anthropic review":    "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
 	"anthropic unit":      "e882efc3e28a1c0334b0eb3f1b7628a3da32b4ce9918a3bf35b605f62a313906",
-	"anthropic staged":    "20577aacd326cf267c58b66ee5f311fd5269f588bc9aeb994df5777055004269",
+	"anthropic staged":    "d017c2e41c01472d11014a00de84b90318d5a89286f047a8728c82d17249ba55",
 	"codex review":        "98aa0b576212d2d4a09a4f22fa489ccadcdb8e984341a0255d2eebde22310d09",
 	"codex unit":          "520a3f2a559534951ed47903a5570d34f0463ee22afd84f4497997fdbd0a08af",
-	"codex staged":        "9b0107271f1e54414fc05284752ab2c1570accaa66d641133dea18ab97c6721b",
+	"codex staged":        "3722e9ff3a0850358fccb522fc3e6fd6d229e72979ef1cd0b1845355eda671b7",
 	"cursor-agent review": "d5998d7816dd1f46a8649fe185259d8d457fd1969246d8ed56f043258999c269",
 	"cursor-agent unit":   "704b38947df2378b491000f612f4f9d1fa9f94dddd032ee4368a7ee45767c3d4",
-	"cursor-agent staged": "fbe1aded2dfd446ba70d8fdaf95085df1e90ac4d7e4ccfc0ce76bd603baaa3c9",
+	"cursor-agent staged": "da0362a897c67111c52f4fa824b0ac0720a23fdff36cf0e0f5da68f084b91cc7",
 	"fix 0":               "fe66f520877324fce47415babd1b6a499ae14439c3b54228110ac37e642370ee",
 	"fix 1":               "fb8a3cbd108bfcf1a9a3ddc8fa27cb32c5cd9617d20c69cde9af0cd389334871",
 	"fix 2":               "ee1eb9f72e6c822e23501fb2c5dd47fae531f0c736ee5aea598397604af93d2e",
@@ -149,7 +149,7 @@ func TestOverridesAreUsed(t *testing.T) {
 				}
 			}
 			h := sha256.New()
-			for _, x := range []string{s.Shared, s.Outline, s.Details, s.Context} {
+			for _, x := range []string{s.Shared, s.Outline, s.OutlineUnits, s.Details, s.Context} {
 				h.Write([]byte(x + "\x00"))
 			}
 			if s.Digest != hex.EncodeToString(h.Sum(nil)) || s.Digest == def.Digest {

@@ -18,7 +18,7 @@
 // joined Body. The repair wording stays in agent.RepairText, so it does not
 // belong in these files.
 //
-// A staged review (agent.Generator.StagedReview, StagedPrompts) has four
+// A staged review (agent.Generator.StagedReview, StagedPrompts) has five
 // more, derived from review-public-v6.md:
 //
 //	review-shared-public-v1.md   what every stage shares: the stages and what
@@ -29,8 +29,12 @@
 //	review-outline-public-v1.md  the overview and the sections' outline
 //	review-details-public-v1.md  the sections' details
 //	review-context-public-v1.md  the summary's codebase context
+//	review-outline-units-public-v1.md
+//	                             how the outline uses the review units the
+//	                             pull request is in, added before its
+//	                             Submitting heading only when there are any
 //
-// Each stage file ends with a "## Submitting" heading, under which the
+// Each stage file but the last ends with a "## Submitting" heading, under which the
 // backend's stage submit block goes (submit-stage-claude.md,
 // submit-stage-codex.md, submit-stage-cursor.md, with {part} replaced by what
 // the stage returns), and names its schema file (agent.TaskSchemaFile).
@@ -118,13 +122,21 @@ func (p Prompts) Instructions(_ context.Context, backend string) (agent.Prompt, 
 
 // StagedVersion is the prompt version of a staged review. Change it with the
 // text of any review-*-public-v1.md file of the staged review.
-const StagedVersion = "review-staged-public-v6"
+const StagedVersion = "review-staged-public-v7"
 
 //go:embed review-shared-public-v1.md
 var stagedShared string
 
 //go:embed review-outline-public-v1.md
 var stagedOutline string
+
+// stagedOutlineUnits is the outline's section on the review units the pull
+// request is in, added before its Submitting heading only when there are
+// any (agent.StagedPrompt.OutlineUnits). It is built in, like the submit
+// block, so a custom outline keeps it.
+//
+//go:embed review-outline-units-public-v1.md
+var stagedOutlineUnits string
 
 //go:embed review-details-public-v1.md
 var stagedDetails string
@@ -162,8 +174,9 @@ var _ agent.StagedPrompts = StagedPrompts{}
 // StagedInstructions returns the staged review prompts for a backend: the
 // shared text, and each stage's text with the backend's stage submit block
 // appended, naming what the stage returns, as Prompts appends the submit
-// block for a review written in one pass. Digest is the sha256 of the four
-// texts, each followed by a NUL byte. Any other backend is an error.
+// block for a review written in one pass, and the outline again with its
+// section on review units (OutlineUnits). Digest is the sha256 of the texts,
+// each followed by a NUL byte. Any other backend is an error.
 func (p StagedPrompts) StagedInstructions(_ context.Context, backend string) (agent.StagedPrompt, error) {
 	var submit string
 	switch backend {
@@ -183,17 +196,28 @@ func (p StagedPrompts) StagedInstructions(_ context.Context, backend string) (ag
 	contextText, c3 := p.Overrides.text(IDReviewStagedContext, stagedContextBody)
 	staged := agent.StagedPrompt{
 		Version: withCustom(StagedVersion, c0 || c1 || c2 || c3), Shared: shared,
-		Outline: outline + stagedSubmitting + block(outlinePart), Details: details + stagedSubmitting + block(detailsPart), Context: contextText + stagedSubmitting + block(contextPart),
+		Outline: outline + stagedSubmitting + block(outlinePart), OutlineUnits: outline + stagedOutlineUnits + "\n" + stagedSubmitting + block(outlinePart), Details: details + stagedSubmitting + block(detailsPart), Context: contextText + stagedSubmitting + block(contextPart),
 	}
 	staged.Digest = stagedDigest(staged)
 	return staged, nil
 }
 
-// stagedDigest is the sha256 of a staged prompt's four texts, each followed
-// by a NUL byte.
+// StagedTexts are the texts a staged prompt's digest covers, in order: an
+// empty OutlineUnits (a review of several pull requests) is not one, so such
+// a digest is as before it existed.
+func StagedTexts(staged agent.StagedPrompt) []string {
+	texts := []string{staged.Shared, staged.Outline}
+	if staged.OutlineUnits != "" {
+		texts = append(texts, staged.OutlineUnits)
+	}
+	return append(texts, staged.Details, staged.Context)
+}
+
+// stagedDigest is the sha256 of a staged prompt's texts (StagedTexts), each
+// followed by a NUL byte.
 func stagedDigest(staged agent.StagedPrompt) string {
 	digest := sha256.New()
-	for _, text := range []string{staged.Shared, staged.Outline, staged.Details, staged.Context} {
+	for _, text := range StagedTexts(staged) {
 		digest.Write([]byte(text))
 		digest.Write([]byte{0})
 	}
@@ -222,7 +246,7 @@ type UnitPrompts struct {
 var _ agent.StagedPrompts = UnitPrompts{}
 
 // StagedInstructions returns the staged prompts with the unit text after the
-// shared text, versioned UnitVersion. Digest covers the four texts as for
+// shared text, versioned UnitVersion. Digest covers the texts as for
 // StagedPrompts.
 func (u UnitPrompts) StagedInstructions(ctx context.Context, backend string) (agent.StagedPrompt, error) {
 	staged, err := StagedPrompts(u).StagedInstructions(ctx, backend)
@@ -234,6 +258,8 @@ func (u UnitPrompts) StagedInstructions(ctx context.Context, backend string) (ag
 		unit = "\n" + unit
 	}
 	staged.Shared += unit
+	// A review of several pull requests reads no unit context.
+	staged.OutlineUnits = ""
 	staged.Version = withCustom(UnitVersion, custom || strings.HasSuffix(staged.Version, CustomSuffix))
 	staged.Digest = stagedDigest(staged)
 	return staged, nil

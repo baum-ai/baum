@@ -250,6 +250,45 @@ unit with a pull request the review index lists (open or saved), so the
 app's lists and pages take units as groups and the list does not grow with
 all history.
 
+A new review of a pull request, tile or staged, reads the units it is in
+(`assemble.UnitContext`), so its overview can say how the pull request fits
+the larger work. A pull request in no unit gets the same prompt as without
+units, and only the lookup of its units:
+
+- **When.** A tile review reads the context from the start of the run,
+  beside the map and the sections, and only the overview reads it; the
+  overview waits at most 30 seconds more for it, and never more than a
+  quarter of its own time, then goes on without it. With decision capture
+  on, the pull request's linked root sessions whose scope was never
+  extracted are scoped first (`decisionlog.SessionScoper.EnsureUnits`), so a
+  new session's pull request is in its unit; a session with a stored scope
+  costs nothing. A staged review reads it before its outline, its first
+  stage, and only the outline reads it; it waits at most 10 seconds
+  (`generate.StagedUnitWait`), and the read ends two seconds sooner with what
+  it has. Scoping the sessions is waited for at most 3 seconds and goes on
+  in the background, so a pull request whose session was never scoped may be
+  in its unit only from its next review; each unit's Linear issues are read
+  for at most 2 seconds, then marked not read. A part that cannot be read is
+  left out or marked as not read, and nothing fails the review.
+- **What.** For each unit (the three newest when there are more): its
+  kind, title and intent; its Linear issues through the Linear source,
+  looking up besides the unit's own the keys the unit's pull requests'
+  titles and branches name (this pull request's first), each issue as one
+  quoted block (title, state, project, link and description, quoted once),
+  or marked as not read with the parts Linear did not give; and its other
+  pull requests (12 at most), each with its number, state and title from
+  the review index and its latest saved review's summary, or marked not
+  reviewed. Never their code.
+- **Bounds.** It is masked like the bundle and kept within 32 KiB
+  (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,
+  an issue at 3 KiB (1 KiB for one only a sibling names) and a summary at
+  1 KiB, six issues a unit at most.
+  Everything people, Linear or models wrote is quoted.
+- It is not part of the bundle or its digest, so a sibling's new review, a
+  unit's change or an issue's edit never makes the pull request's review
+  out of date; the next review reads them as they are then. A stored
+  review does not record the unit context it was written with.
+
 ## Storage
 
 The group tables share the private [`app.sqlite`](../appdb/README.md)

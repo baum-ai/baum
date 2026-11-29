@@ -167,7 +167,7 @@ func openDataset(t *testing.T) *dataset {
 			t.Fatal(err)
 		}
 		if s.Host == d.host && s.Parent == nil {
-			d.sessions[agents[s.Vendor]+":"+s.ID] = s
+			d.sessions[AgentOfVendor[s.Vendor]+":"+s.ID] = s
 		}
 	}
 	if err := lines.Err(); err != nil {

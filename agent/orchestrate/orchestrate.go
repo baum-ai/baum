@@ -19,7 +19,8 @@
 //     the host.
 //
 // Then the overview, by resuming the map's session (a fresh call with the
-// map in its input on a backend that cannot keep sessions). A section, the
+// map in its input on a backend that cannot keep sessions), which also reads
+// the review units the pull request is in (Run.Unit). A section, the
 // context, a tile or the overview failing never fails the run: the section
 // is published with details "failed", the tile with state "failed", the
 // context left out, and the overview falls back to the sections' gists.
@@ -78,6 +79,12 @@ var Shares = [4]float64{0.20, 0.45, 0.25, 0.10}
 // time. The map still ends by the end of the sections' share, so the later
 // levels keep their deadlines.
 const MinMapTime = 4 * time.Minute
+
+// UnitWait is the longest the overview waits for the unit context
+// (Run.Unit) once it is due, and never more than a quarter of the
+// overview's time left; it is read from the run's start, so it is usually
+// ready, and the overview goes on without it when it is not.
+const UnitWait = 30 * time.Second
 
 // DefaultConcurrency is how many calls run at once when Run.Concurrency is
 // zero.
@@ -169,6 +176,10 @@ type Run struct {
 	Step func(string)
 	// Record receives every call's prompt, input and reply (replay).
 	Record func(Call)
+	// Unit, when set, returns the pull request's review unit context
+	// (assemble.UnitContext), masked, waiting for it at most until ctx ends;
+	// "" when it has none. The overview reads it, waiting at most UnitWait.
+	Unit func(ctx context.Context) string
 }
 
 // Call is one pass of one call, as Run.Record receives it.
