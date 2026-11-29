@@ -294,9 +294,8 @@ func validate(kind string, raw []byte) error {
 			if sent != nil && sent.Unit != nil && (sent.Unit.ID == nil || *sent.Unit.ID == "" || len(*sent.Unit.ID) > 128 || sent.Unit.Title == nil || len(*sent.Unit.Title) > 1024) {
 				return ErrInvalid
 			}
-			posted := sent != nil && sent.URL != nil && strings.HasPrefix(*sent.URL, "https://")
-			recorded := sent != nil && sent.URL != nil && *sent.URL == "" && sent.Unit != nil
-			if sent == nil || !(posted || recorded) || len(*sent.URL) > 2048 || sent.Event == nil || sent.At == nil || *sent.At < 0 || sent.Note == nil || len(*sent.Note) > 64<<10 || sent.Comments == nil || len(*sent.Comments) > MaxReviewComments {
+			// A review not on GitHub has no URL: only an approval through a unit.
+			if sent == nil || sent.URL == nil || (*sent.URL == "" && sent.Unit == nil) || (*sent.URL != "" && !strings.HasPrefix(*sent.URL, "https://")) || len(*sent.URL) > 2048 || sent.Event == nil || sent.At == nil || *sent.At < 0 || sent.Note == nil || len(*sent.Note) > 64<<10 || sent.Comments == nil || len(*sent.Comments) > MaxReviewComments {
 				return ErrInvalid
 			}
 			switch *sent.Event {
