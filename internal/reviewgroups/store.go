@@ -261,11 +261,11 @@ ON CONFLICT(id) DO UPDATE SET scoper=excluded.scoper, title=excluded.title, reas
 	return nil
 }
 
-// migrateGroups moves the groups saved before groups were units onto units,
-// each under its group's ID, so its versions (keyed by group ID) and stack
-// summary still resolve: a stack group's unit is the stack scoper's, any
-// other the person's, deleted ones deleted. A group that has a unit already
-// is left alone, so it runs once per group. The groups table keeps the stack
+// migrateGroups gives each groups row without a unit one under its ID, so
+// its versions (keyed by group ID) and stack summary resolve: a stack
+// group's unit, dissolved ones included, is the stack scoper's, any other
+// the person's, deleted ones deleted. A group that has a unit is left alone,
+// so it runs once per group. The groups table keeps the stack
 // scoper's own state (SyncStacks): a stack group's members and placements.
 func migrateGroups(db *sql.DB) error {
 	tx, err := db.Begin()
@@ -274,14 +274,17 @@ func migrateGroups(db *sql.DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	moving := `NOT EXISTS (SELECT 1 FROM units u WHERE u.id=g.id)`
-	scoper := `CASE WHEN g.stack=1 THEN '` + ScoperStack + `' ELSE '` + ScoperManual + `' END`
+	// A stack group is flagged, or dissolved: deleted with its placements,
+	// which a person's group never has.
+	stack := `(g.stack=1 OR (g.deleted>0 AND g.chain<>'[]'))`
+	scoper := `CASE WHEN ` + stack + ` THEN '` + ScoperStack + `' ELSE '` + ScoperManual + `' END`
 	if _, err := tx.Exec(`INSERT INTO unit_members(unit_id,type,ref,method,confidence,reason,added_by)
-SELECT g.id, ?, CAST(j.value AS TEXT), CASE WHEN g.stack=1 THEN ? ELSE ? END, 1, CASE WHEN g.stack=1 THEN 'In the stack.' ELSE 'Picked to review together.' END, `+scoper+`
+SELECT g.id, ?, CAST(j.value AS TEXT), CASE WHEN `+stack+` THEN ? ELSE ? END, 1, CASE WHEN `+stack+` THEN 'In the stack.' ELSE 'Picked to review together.' END, `+scoper+`
 FROM groups g, json_each(g.members) j WHERE `+moving+` ON CONFLICT DO NOTHING`, string(MemberPullRequest), MethodStacked, MethodPicked); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO units(id,repository,scoper,kind,title,intent,reasons,created,updated,deleted)
-SELECT g.id, g.repository, `+scoper+`, '', g.name, '', json_array(CASE WHEN g.stack=1 THEN ? ELSE ? END), g.created, g.updated, g.deleted FROM groups g WHERE `+moving, stackReason, manualReason); err != nil {
+SELECT g.id, g.repository, `+scoper+`, '', g.name, '', json_array(CASE WHEN `+stack+` THEN ? ELSE ? END), g.created, g.updated, g.deleted FROM groups g WHERE `+moving, stackReason, manualReason); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -290,6 +293,30 @@ SELECT g.id, g.repository, `+scoper+`, '', g.name, '', json_array(CASE WHEN g.st
 // groupsOf reads units of the group scopers as groups: a stack's with its
 // placements and the members no longer open from the stack scoper's state.
 func groupsOf(ctx context.Context, tx *sql.Tx, units []Unit) ([]Group, error) {
+	var stacks []any
+	for _, u := range units {
+		if u.Scoper == ScoperStack {
+			stacks = append(stacks, u.ID)
+		}
+	}
+	chains := map[string]string{}
+	if len(stacks) > 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT id, chain FROM groups WHERE id IN (?`+strings.Repeat(",?", len(stacks)-1)+`)`, stacks...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, chain string
+			if err := rows.Scan(&id, &chain); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			chains[id] = chain
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]Group, 0, len(units))
 	for _, u := range units {
 		g := u.Group()
@@ -297,12 +324,7 @@ func groupsOf(ctx context.Context, tx *sql.Tx, units []Unit) ([]Group, error) {
 		g.Landed = []LandedMember{}
 		if u.Scoper == ScoperStack {
 			g.Stack = true
-			var chain string
-			err := tx.QueryRowContext(ctx, `SELECT chain FROM groups WHERE id=?`, u.ID).Scan(&chain)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return nil, err
-			}
-			if chain != "" {
+			if chain := chains[u.ID]; chain != "" {
 				if err := json.Unmarshal([]byte(chain), &g.chain); err != nil {
 					return nil, err
 				}

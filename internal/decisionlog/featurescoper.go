@@ -61,13 +61,17 @@ func (x *FeatureScoper) Run(ctx context.Context, repository string) error {
 // the removed one, whose pull requests are in its feature now, so it goes on
 // as its pull requests merge and others open.
 func (x *FeatureScoper) Scope(ctx context.Context, repository string, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
+	// The feature log's version in use, as the feature source reads it.
+	version, err := liveVersion(ctx, x.Store.db, repository, false, x.Store.now())
+	if err != nil {
+		return nil, err
+	}
 	rows, err := x.Store.db.QueryContext(ctx, `SELECT f.id, f.title, f.description, fp.number, p.state='open' AND p.bot=0
 FROM feature f
-JOIN feature_version v ON v.id=f.version_id AND v.state=?
 JOIN feature_pull fp ON fp.version_id=f.version_id AND fp.feature_id=f.id
 JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
-WHERE v.repository=? COLLATE NOCASE AND f.repository=v.repository AND f.merged_into IS NULL
-ORDER BY f.id, fp.number`, VersionCurrent, repository)
+WHERE f.version_id=? AND f.repository=? AND f.merged_into IS NULL
+ORDER BY f.id, fp.number`, version, repository)
 	if err != nil {
 		return nil, err
 	}

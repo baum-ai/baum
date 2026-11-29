@@ -85,7 +85,8 @@ type Unit struct {
 	// TakenFrom is the scoper a person took the unit over from by changing
 	// it (it is the manual scoper's since), empty for any other unit.
 	TakenFrom string `json:"taken_from,omitempty"`
-	// updated is when a person last changed the unit, zero for none.
+	// updated is when a unit last changed by a person, or a stack's members
+	// or placements; zero for none.
 	updated time.Time
 }
 

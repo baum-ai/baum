@@ -832,6 +832,20 @@ test("a unit's version menu says what each version covered", async ({ page }) =>
   await shoot(page, "unit-versions");
 });
 
+test("a person's group is approved and merged as a unit is", async ({ page }) => {
+  // A group made with "Review together": no unit field, its latest review on
+  // screen (the fixture's version 2 of #7).
+  const { unit: _, ...group } = unitGroup({ versions: 2 });
+  await routeUnit(page, { groups: [group], unit: unitView(OPEN) });
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "Approve group…" }).click();
+  await expect(page.getByRole("dialog", { name: "Approve group" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Merge…" }).click();
+  await expect(page.getByRole("dialog", { name: "Merge group" })).toBeVisible();
+});
+
 test("a person renames a unit, changes its members, combines it and splits it", async ({
   page,
 }) => {

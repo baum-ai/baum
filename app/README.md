@@ -199,8 +199,9 @@ through the section's controls, Esc back to the list). Esc on the list, `u`, or 
 sections are **Reviews** (automatic reviews for this repository, decision
 capture and **Review units**, setting rows saved as they change with "Saved" by
 the heading, as Settings' sections are; Review units picks the unit scoper,
-`unit_scoper`: agent sessions, Linear issues, Linear projects, sprints or features, with
-**Sprint length** (`unit_window_days`, one to four weeks) for sprints, and for a
+`unit_scoper`: agent sessions, Linear issues, Linear projects, sprints or
+features, with **Sprint length** (`unit_window_days`, one to four weeks) for
+sprints, and for a
 Linear one while Linear is not connected a notice offers **Connect Linear**,
 which starts the same sign-in as Settings › Integrations), **Prompts** (below; its line counts the custom ones and
 shows an attention dot as Settings › Prompts does) and **Registration** (the local
