@@ -211,6 +211,34 @@ func TestSessionScoperAddsTheIssuesItsSessionsName(t *testing.T) {
 	}
 }
 
+// A key only branches name is left out when unrelated units' sessions share
+// that branch, as a long-lived checkout branch; one named otherwise stays.
+func TestSessionScoperLeavesOutABranchKeyOfUnrelatedUnits(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	branch := func(key string) ScopeIssueKey { return ScopeIssueKey{Key: key, Sources: []string{"branch"}} }
+	keyed(t, f, "a", []int{10}, []ScopeIssueKey{branch("WID-5"), branch("WID-6")})
+	keyed(t, f, "b", []int{11}, []ScopeIssueKey{branch("WID-5")})
+	keyed(t, f, "c", []int{12}, []ScopeIssueKey{{Key: "WID-5", Sources: []string{"prompt", "branch"}}})
+	// d and e share #13 and its branch's key: one unit, named by both.
+	keyed(t, f, "d", []int{13}, []ScopeIssueKey{branch("WID-7")})
+	keyed(t, f, "e", nil, []ScopeIssueKey{branch("WID-7")})
+	committed(t, f, "e", 13, "c1", "commit_ref")
+	f.backend.document = `{"units":[{"title":"Work of d","intent":"Do it.","kind":"feature","sessions":["s1","s2"],"pull_requests":[13]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	slices.SortFunc(units, func(a, b reviewgroups.Unit) int { return strings.Compare(a.Title, b.Title) })
+	if len(units) != 4 || !slices.Equal(unitMembers(units[0]), []string{"lWID-6", "p10", "sa"}) || !slices.Equal(unitMembers(units[1]), []string{"p11", "sb"}) ||
+		!slices.Equal(unitMembers(units[2]), []string{"lWID-5", "p12", "sc"}) || !slices.Equal(unitMembers(units[3]), []string{"lWID-7", "p13", "sd", "se"}) {
+		t.Fatalf("%+v", units)
+	}
+	if r := units[3].Members[0].Reason; r != "Named in the branch of sessions d, e." {
+		t.Fatal(r)
+	}
+}
+
 // A part the unit call split off without a pull request says so, and the
 // session's issues go to each part with less confidence.
 func TestSessionScoperSplitPartWithoutAPullRequest(t *testing.T) {

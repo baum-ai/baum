@@ -1054,9 +1054,11 @@ requests they opened or made commits in form a unit.
   link, with which sessions did what. Each Linear issue is `session_named`:
   0.9 when a session's branch or pull request names it, 0.7 when only its
   prompts do, 0.5 in a part the unit call split off, with where and which
-  sessions named it. A part cut from a unit with too many pull requests
-  leaves out keys only pull requests name; the units API lists those its
-  own pull requests name. The unit's reasons name the shared pull requests (or,
+  sessions named it. A part cut from a unit with too many pull requests, or
+  split off by the unit call, leaves out keys only pull requests name; the
+  units API lists those its own pull requests name. A key only branches name
+  is left out when sessions of other units name it by branch too, as a
+  long-lived checkout branch does. The unit's reasons name the shared pull requests (or,
   for a part of one session's work with none, say so) and where its title
   and intent come from.
 - **Text.** A unit of one session without other work takes the session's

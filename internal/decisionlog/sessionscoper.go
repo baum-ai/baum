@@ -368,17 +368,31 @@ type unitDraft struct {
 // units makes the units of sessions and carries the IDs of current, then of
 // removed, over.
 func (x *SessionScoper) units(ctx context.Context, repository string, sessions []unitSession, current, removed []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
-	var units []reviewgroups.Unit
+	var parts []unitDraft
+	// byBranch counts, per issue key, the components whose sessions' branches
+	// name it.
+	byBranch := map[string]int{}
 	for _, component := range components(sessions) {
 		drafts, err := x.drafts(ctx, repository, sessions, component)
 		if err != nil {
 			return nil, err
 		}
 		for _, d := range drafts {
-			for _, part := range cutDraft(d) {
-				units = append(units, part.unit(repository, sessions))
+			parts = append(parts, cutDraft(d)...)
+		}
+		seen := map[string]bool{}
+		for _, i := range component {
+			for _, k := range sessions[i].scope.IssueKeys {
+				if slices.Contains(k.Sources, "branch") && !seen[k.Key] {
+					seen[k.Key] = true
+					byBranch[k.Key]++
+				}
 			}
 		}
+	}
+	units := make([]reviewgroups.Unit, 0, len(parts))
+	for _, d := range parts {
+		units = append(units, d.unit(repository, sessions, byBranch))
 	}
 	// A removed unit's ID comes back only to a unit no current one claims,
 	// so units split apart again keep their IDs after a merge.
@@ -493,7 +507,7 @@ func joinReason(sessions []unitSession, component []int) string {
 }
 
 // unit makes the draft a unit, each member with why it belongs.
-func (d unitDraft) unit(repository string, sessions []unitSession) reviewgroups.Unit {
+func (d unitDraft) unit(repository string, sessions []unitSession, byBranch map[string]int) reviewgroups.Unit {
 	u := reviewgroups.Unit{Repository: repository, Kind: d.kind, Title: d.title, Intent: d.intent, Reasons: d.reasons}
 	for _, i := range d.sessions {
 		s := sessions[i]
@@ -530,7 +544,7 @@ func (d unitDraft) unit(repository string, sessions []unitSession) reviewgroups.
 		}
 		u.Members = append(u.Members, m)
 	}
-	return d.issues(u, sessions)
+	return d.issues(u, sessions, byBranch)
 }
 
 // issueSources name where a session named an issue key, in reason order.
@@ -539,10 +553,12 @@ var issueSources = []struct{ source, words string }{{"prompt", "prompts"}, {"bra
 // issues adds the Linear issues the draft's sessions name: 0.9 when a branch
 // or pull request names it, 0.7 when only prompts do (their keys were kept
 // for a prefix the repository uses), 0.5 in a part the unit call split off,
-// which may not be the part the issue is about. A cut part leaves out keys
-// only pull requests name: the units API lists those its own pull requests
-// name, and the others are another part's.
-func (d unitDraft) issues(u reviewgroups.Unit, sessions []unitSession) reviewgroups.Unit {
+// which may not be the part the issue is about. A cut or split part leaves
+// out keys only pull requests name: the units API lists those its own pull
+// requests name, and the others are another part's. A key only a branch
+// names is left out when the branches of other units' sessions name it too
+// (byBranch): a long-lived checkout branch names work that is not its issue.
+func (d unitDraft) issues(u reviewgroups.Unit, sessions []unitSession, byBranch map[string]int) reviewgroups.Unit {
 	var keys []string
 	named := map[string][]string{}
 	from := map[string]map[string]bool{}
@@ -558,7 +574,8 @@ func (d unitDraft) issues(u reviewgroups.Unit, sessions []unitSession) reviewgro
 		}
 	}
 	for _, key := range keys {
-		if d.cut && len(from[key]) == 1 && from[key]["pull_request"] {
+		only := func(source string) bool { return len(from[key]) == 1 && from[key][source] }
+		if (d.cut || d.split) && only("pull_request") || only("branch") && byBranch[key] > 1 {
 			continue
 		}
 		var words []string
@@ -571,7 +588,11 @@ func (d unitDraft) issues(u reviewgroups.Unit, sessions []unitSession) reviewgro
 		if from[key]["branch"] || from[key]["pull_request"] {
 			confidence = 0.9
 		}
-		reason := "Named in the " + strings.Join(words, " and ") + " of session " + strings.Join(named[key], ", ") + "."
+		of := " of session "
+		if len(named[key]) > 1 {
+			of = " of sessions "
+		}
+		reason := "Named in the " + strings.Join(words, " and ") + of + strings.Join(named[key], ", ") + "."
 		if d.split {
 			confidence = 0.5
 			reason += " The unit call split that work, so the issue may be another part's."
