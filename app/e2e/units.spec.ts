@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import type { Job, ReviewGroup, Snapshot } from "../src/api";
+import type { Entry, Job, ReviewGroup, Snapshot } from "../src/api";
 import type { Unit } from "../src/units";
 import { launchURL } from "./inbox-helpers";
 
@@ -533,36 +533,87 @@ test("merging a unit merges the picked pull requests in order and stops at a fai
     { number: 10, title: "An automatically reviewed change", state: "open" },
   ];
   await routeUnit(page, { groups: [unitGroup({ versions: 1 })], unit: unitView(members) });
-  const refs: Record<number, { head_ref: string; base_ref: string; created_at: string }> = {
-    7: { head_ref: "reuse-pr-page", base_ref: "main", created_at: "2026-11-20T10:00:00Z" },
-    11: { head_ref: "behind-base", base_ref: "reuse-pr-page", created_at: "2026-11-19T10:00:00Z" },
-  };
+  // #7 and #11 are pinned to these states whatever earlier specs left in the
+  // fixture (a merge, a push).
+  const pinned: Record<number, Partial<Entry> & { pull_request: Partial<Entry["pull_request"]> }> =
+    {
+      7: {
+        review: "approved",
+        checks: "passing",
+        merge: "ready",
+        pull_request: {
+          head_ref: "reuse-pr-page",
+          base_ref: "main",
+          created_at: "2026-11-20T10:00:00Z",
+          review: "approved",
+          checks: "passing",
+          merge: "ready",
+        },
+      },
+      11: {
+        review: "approved",
+        checks: "passing",
+        merge: "blocked",
+        pull_request: {
+          head_ref: "behind-base",
+          base_ref: "reuse-pr-page",
+          created_at: "2026-11-19T10:00:00Z",
+          review: "approved",
+          checks: "passing",
+          merge: "blocked",
+        },
+      },
+    };
   await page.route(
     (url) => url.pathname.endsWith("/api/index"),
     async (route) => {
       const response = await route.fetch();
       const snapshot = (await response.json()) as Snapshot;
-      await route.fulfill({
-        response,
-        json: {
-          ...snapshot,
-          entries: snapshot.entries.map((e) =>
-            refs[e.pull_request.number]
-              ? { ...e, pull_request: { ...e.pull_request, ...refs[e.pull_request.number] } }
-              : e,
-          ),
-        },
+      const entries = snapshot.entries.flatMap((e) => {
+        const pin = pinned[e.pull_request.number];
+        if (!pin) return [e];
+        if (
+          e.historical &&
+          snapshot.entries.some((o) => o !== e && o.pull_request.number === e.pull_request.number)
+        )
+          return [];
+        return [
+          {
+            ...e,
+            ...pin,
+            historical: false,
+            pull_request: {
+              ...e.pull_request,
+              ...pin.pull_request,
+              head_sha: `e2e-head-${e.pull_request.number}`,
+              state: "OPEN",
+              draft: false,
+              viewer_can_push: true,
+            },
+          },
+        ];
       });
+      await route.fulfill({ response, json: { ...snapshot, entries } });
     },
   );
-  // GitHub is mocked: the options are the fixture's, and #11 is on main by
-  // the time it merges; a merge is answered here and reaches nothing.
+  // GitHub is mocked: each pull request is open at the head shown, and #11
+  // is on main by the time it merges; a merge is answered here and reaches
+  // nothing.
   await page.route(
     (url) => url.pathname.endsWith("/api/prs/merge-options"),
-    async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), base_ref: "main" } });
-    },
+    (route) =>
+      route.fulfill({
+        json: {
+          methods: ["MERGE", "SQUASH"],
+          default: "SQUASH",
+          state: "OPEN",
+          draft: false,
+          head_sha: `e2e-head-${new URL(route.request().url()).searchParams.get("pr")}`,
+          base_ref: "main",
+          mergeable: "MERGEABLE",
+          merge_state_status: "CLEAN",
+        },
+      }),
   );
   const merged: number[] = [];
   let refuse = 0;
