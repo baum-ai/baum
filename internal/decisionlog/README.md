@@ -1024,7 +1024,8 @@ leaves the signals the store holds (pull requests, commits, decisions).
   fails.
 - **Stored.** `session_scope` keeps, per session, the latest scope (kind,
   title, intent, other work, the numbers of the pull requests the session
-  created, fingerprint, prompt version, model and time)
+  created, the signals' issue keys, fingerprint, prompt version, model and
+  time)
   and, for the latest fingerprint that gave none, the skip reason or the
   failures. `Store.SessionScope` reads it.
 
@@ -1039,15 +1040,27 @@ requests they opened or made commits in form a unit.
   one they created (read from the transcript when the scope was extracted)
   or one holding a commit linked to them by more than a heuristic (Session
   scope signals, above). Joins stop at 8 sessions or 12 pull requests; a
-  pull request shared by units kept apart is in each. A pull request no
-  session is linked to is in no unit, and a session of no work (`no_work`)
-  has no scope and so no unit.
+  pull request shared by units kept apart is in each. A unit of one
+  session's work with more than 12 pull requests is cut into the fewest
+  even parts of consecutive numbers that fit, titled "(1 of 2)" and so on.
+  A pull request no session is linked to is in no unit, and a session of no
+  work (`no_work`) has no scope and so no unit. The issue keys of the unit's
+  sessions' signals (Session scope signals, "Issue keys", so a prompt's
+  UTF-8 is none) are its Linear issue members.
 - **Why.** Each session member is `root_session` (confidence 1), or
   `unit_call` (0.8) when the unit call split its work, with what it opened
   or made commits in; each pull request is `pr_created` (1) when a member
   session opened it, else the method and confidence of its strongest commit
-  link, with which sessions did what. The unit's reasons name the shared pull
-  requests and where its title and intent come from.
+  link, with which sessions did what. Each Linear issue is `session_named`:
+  0.9 when a session's branch or pull request names it, 0.7 when only its
+  prompts do, 0.5 in a part the unit call split off, with where and which
+  sessions named it. A part cut from a unit with too many pull requests, or
+  split off by the unit call, leaves out keys only pull requests name; the
+  units API lists those its own pull requests name. A key only branches name
+  is left out when sessions of other units name it by branch too, as a
+  long-lived checkout branch does. The unit's reasons name the shared pull requests (or,
+  for a part of one session's work with none, say so) and where its title
+  and intent come from.
 - **Text.** A unit of one session without other work takes the session's
   scope, without a call. Any other unit (several sessions, or one session
   with `other_work`) makes one unit call with the published prompt
@@ -1071,7 +1084,11 @@ requests they opened or made commits in form a unit.
   their IDs. `reviewgroups.Store.ReplaceUnits` saves the result, and the
   store's `Changed` sends the app's decisions event, so an open pull request
   page reads its units again.
-- **When.** The decision log's scheduler runs it for a session's
+- **Keys of older scopes.** A scope stored before its issue keys were kept
+  gets them on the next extraction pass that finds its session unchanged,
+  without a call.
+- **When.** The decision log's scheduler runs it, when the repository picks
+  it (Picking the scoper, below), for a session's
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
   scheduler runs one thing at a time, and `Run` holds a lock, so one run
@@ -1083,6 +1100,73 @@ requests they opened or made commits in form a unit.
   review. It logs what fails and never fails the review.
 - `baum internal units <owner/name> [--scoper session]` prints a
   repository's units as JSON.
+
+## Linear scopers
+
+`LinearScoper` makes a unit per Linear issue (`linear_issue`) or, with
+`Project`, per Linear project (`linear_project`), as a
+`reviewgroups.Scoper`. It makes no model call.
+
+- **Work read.** The repository's open pull requests and those updated in
+  the last 30 days (`LinearWindow`), from the feature log's listing, and the
+  root sessions whose scope was extracted in that time. A pull request names
+  the issue keys in its branch (as Linear writes them, `paul/eng-12-cache`),
+  its title and its description's keys after Linear's closing words
+  (close, fix, resolve, complete in any form) or "Part of", each a list
+  separated by commas, "and" or "&" (8 keys at most); its description's other keys (a
+  stack's dependencies, related work) count only when it names none of
+  those. A session names its scope's issue keys (Session scope signals,
+  "Issue keys"), its prompts' only when its branches and pull requests name
+  none.
+- **Linear.** The keys, the most recently named first and 500 at most, are
+  read with `linear.Provider.LookupIssues`: from its five-minute cache, the
+  rest 25 to a request. A key Linear does not answer (`UTF-8`) makes and
+  joins nothing. When Linear cannot be read (not connected, reconnect
+  needed, a failed request) the run fails and every unit stays as it is.
+- **Units.** An issue's unit holds the issue (`linear_issue`, 1) and the pull
+  requests (`pr_named`) and sessions (`session_named`) that name it; a
+  project's holds its named issues (`in_project`, 1) and the work naming any
+  of them; an issue in no project is in no project unit. A member named in a
+  branch, title, closing words or pull request has confidence 0.9, one named
+  only in a description or prompts 0.7, and its reason says which keys it
+  names where. Work that names an issue only in passing makes no unit: an
+  issue (or project) gets one once a branch, title, closing words or pull
+  request names it. A unit of more than 12 pull requests is cut, as the
+  session scoper cuts one, into the fewest even parts of consecutive
+  numbers, titled "(1 of 2)" and so on: each part holds the issues its pull
+  requests name (the first also those only sessions name) and the sessions
+  naming any of them.
+- **Text.** The title is the issue's title (else its key) or the project's
+  name. The intent is the issue's or project's description, cut at a line
+  within 600 bytes (" …" marks the cut), else the issue's title or "The work
+  on the Linear project …". Both are text people wrote: a review quotes them.
+  The reasons name the window and the issues.
+- **Identity.** A unit keeps the ID of the current unit, else of the removed
+  one, sharing most of its Linear issues, then of its pull requests: an
+  issue's unit is its issue's, a project's unit keeps its ID as issues join
+  or leave, and parts keep theirs.
+- `baum internal units <owner/name> --run linear_issue` (or `linear_project`)
+  runs the scoper once through this computer's Linear connection and saves
+  its units before printing them.
+
+## Picking the scoper
+
+A repository's settings pick its scoper (`repos.Settings.UnitScoper`: the
+session scoper unless `linear_issue` or `linear_project`). `UnitScopers` is
+the scheduler's units worker and readies a review's units:
+
+- **Run.** It runs the picked scoper and then removes the units of the other
+  scopers a repository can pick, so a repository's units are one scoper's.
+  Picking one again brings its units back under their IDs. A Linear scoper
+  while Linear is not connected (`linear.ErrNotConnected`) gives way to the
+  session scoper, so the units stay current; any other failed run, such as
+  a failed Linear request, changes nothing.
+- **When.** The scheduler runs it where it ran the session scoper (after a
+  session's scope). A tile review's `EnsureUnits` goes to the session
+  scoper's when it is picked; otherwise it runs the picked scoper, whose
+  Linear reads the cache mostly answers. A settings change, and Linear
+  connecting, has every picked repository whose units are not all the
+  picked scoper's (or that has none of a Linear scoper's) run it.
 
 ## Review unit sources
 

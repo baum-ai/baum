@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/appdb"
+	"github.com/baum-ai/baum/internal/decisionlog"
+	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
 
@@ -33,4 +36,25 @@ func TestUnitsCLIListsARepositorysUnits(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &units); err != nil || len(units) != 1 || units[0].Title != "Cache" || units[0].Members[0].Reason == "" {
 		t.Fatalf("%s %v", out.String(), err)
 	}
+}
+
+func TestUnitsCLIRunsALinearScoperOnlyThroughLinear(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var out, errOut bytes.Buffer
+	if err := Run([]string{"internal", "units", "o/r", "--run", "sprint"}, nil, &out, &errOut); err == nil {
+		t.Fatal("an unknown scoper ran")
+	}
+	// Without a Linear connection nothing is saved.
+	original := linearLookup
+	t.Cleanup(func() { linearLookup = original })
+	linearLookup = func(context.Context) decisionlog.IssueLookup { return disconnected{} }
+	if err := Run([]string{"internal", "units", "o/r", "--run", "linear_issue"}, nil, &out, &errOut); !errors.Is(err, linear.ErrNotConnected) {
+		t.Fatal(err)
+	}
+}
+
+type disconnected struct{}
+
+func (disconnected) LookupIssues(context.Context, []string) (map[string]linear.Issue, error) {
+	return nil, linear.ErrNotConnected
 }

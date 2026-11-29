@@ -57,6 +57,8 @@ type Provider struct {
 	message    string
 	reconnect  bool
 	cache      map[string]cachedIssue
+	// Connected, when set, is called after a sign-in completes.
+	Connected func()
 }
 
 func New(ctx context.Context, clientID string) *Provider {
@@ -175,6 +177,9 @@ func (p *Provider) Connect(context.Context) (string, error) {
 		p.cache = nil
 		p.message = ""
 		p.reconnect = false
+		if p.Connected != nil {
+			go p.Connected()
+		}
 		_, _ = fmt.Fprintln(w, "Linear connected. You can return to baum.")
 	})
 	p.pending = server
@@ -245,7 +250,32 @@ func (p *Provider) exchange(ctx context.Context, form url.Values) (credential, e
 	}
 	return credential{Access: out.Access, Refresh: out.Refresh, Expires: time.Now().Add(time.Duration(out.Expires) * time.Second)}, nil
 }
+
+// token returns an access token, refreshing the credential when it is about
+// to expire. When Linear refuses the refresh token, another process sharing
+// the credential store (baum internal units --run, a second daemon) may have
+// rotated it: the stored credential is read again and, when it differs, used
+// instead. The caller holds p.mu.
 func (p *Provider) token(ctx context.Context) (string, error) {
+	access, err := p.current(ctx)
+	if err != errReconnect || p.rotated != nil {
+		return access, err
+	}
+	held := p.credential
+	p.credential = nil
+	if p.load(ctx) != nil || p.credential.Refresh == held.Refresh {
+		p.credential = held
+		return "", errReconnect
+	}
+	// Another workspace's issues are not this one's.
+	if p.credential.Workspace != held.Workspace {
+		p.cache = nil
+	}
+	return p.current(ctx)
+}
+
+// current is token without reading the store again.
+func (p *Provider) current(ctx context.Context) (string, error) {
 	c := p.credential
 	if p.rotated != nil {
 		c = p.rotated

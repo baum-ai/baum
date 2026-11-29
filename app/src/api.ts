@@ -18,8 +18,14 @@ export type Clone = {
      *  always fill (Settings › Tile library sets them); absent when none
      *  are. */
     tiles?: TileSettings | null;
+    /** The review unit scoper this repository's units come from; absent is
+     *  the session scoper. */
+    unit_scoper?: UnitScoper;
   };
 };
+/** What a repository's review units are: an agent session's goal, a Linear
+ *  issue or a Linear project. */
+export type UnitScoper = "session" | "linear_issue" | "linear_project";
 /** A repository's tile settings: the library types pinned to it. */
 export type TileSettings = { types?: string[] };
 export type Repository = {

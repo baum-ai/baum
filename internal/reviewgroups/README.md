@@ -262,9 +262,12 @@ A unit is **approved** as a whole (`POST /api/groups/{id}/approve`, JSON
   and written over a window's concurrent save. A review index that cannot
   be read refuses the approval (503).
 
-The first scoper is the session scoper (`decisionlog.SessionScoper`, named
+The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
-in form a unit (see `internal/decisionlog`, "Session scoper").
+in form a unit (see `internal/decisionlog`, "Session scoper"). A repository's
+settings can pick a Linear scoper instead (`linear_issue`, `linear_project`;
+`internal/decisionlog`, "Linear scopers"); its units are then that scoper's
+alone ("Picking the scoper" there).
 `baum internal units <owner/name>` prints a repository's units as JSON.
 A pull request's page shows the units it is in, and a unit's page its
 members (`UnitsAPI`, below). Unit reviews are read through the

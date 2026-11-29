@@ -67,6 +67,17 @@ func TestScopeExtractsOnceAndAgainWhenTheSessionChanges(t *testing.T) {
 	if report, err := scopes.Extract(ctx, f.target); err != nil || report.Outcome != OutcomeUnchanged || f.backend.calls != 1 {
 		t.Fatalf("%+v %v", report, err)
 	}
+	// A scope stored before its issue keys were kept gets them on an
+	// unchanged pass, without a call.
+	if _, err := f.store.db.Exec(`UPDATE session_scope SET issue_keys=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := scopes.Extract(ctx, f.target); err != nil || report.Outcome != OutcomeUnchanged || f.backend.calls != 1 {
+		t.Fatalf("%+v %v", report, err)
+	}
+	if scope, _ := f.store.SessionScope(ctx, "claude-code", "s1"); scope.IssueKeys == nil {
+		t.Fatal("the issue keys were not stored")
+	}
 	f.appendTurn(t, 2, "Also keep the TTL at one hour.")
 	if report, err := scopes.Extract(ctx, f.target); err != nil || report.Outcome != OutcomeExtracted || f.backend.calls != 2 {
 		t.Fatalf("%+v %v", report, err)

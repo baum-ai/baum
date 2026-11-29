@@ -21,6 +21,28 @@ lookups are cached in daemon memory for five minutes and cleared on account
 changes. Run `just oss-go test -race ./internal/integrations/...` to exercise
 callback handling, refresh and lookup with a simulated Linear API.
 
+`LookupIssues` reads many issues at once for the [Linear
+scopers](../../decisionlog/README.md#linear-scopers): keys read in the last
+five minutes come from the same cache, and the rest are asked for 25 to a
+request, by team key and number, within 45 seconds in all. Keys Linear does
+not answer (no such team or issue, an archived issue, a moved issue's old
+key) are left out and remembered as not found for five minutes, as a single
+read's are. A lookup holds the provider only to take a token and to read
+or fill the cache, not while its own requests are out, so the connection's
+status and other reads do not wait on it (a token refresh still holds it
+for that request). It fails with `ErrNotConnected` when Linear is not
+connected or needs reconnecting, and with `ErrUnavailable` (which
+`ErrNotConnected` also is) when the credential store cannot be read or a
+request fails. An issue read either way carries its
+project's ID, name and description.
+
+When Linear refuses the refresh token, the provider reads the credential
+store again before asking the person to reconnect: another process sharing
+it (`baum internal units --run`, a second daemon) may have rotated the
+credential and saved the new one there. A credential of another workspace
+clears the cache. `Connected`, when set, is called
+after a sign-in completes; the daemon runs the Linear unit scopers then.
+
 ## Review unit source
 
 `Source` is the review unit source for Linear issues
@@ -31,7 +53,7 @@ returns each issue's title as the evidence title and its state, project, link
 and description as the evidence text: untrusted data a prompt quotes as a
 whole, never instructions, with the description quoted line by line
 (`reviewgroups.Quote`). It adds no members; which issues belong to a unit
-is its scoper's call.
+is its scoper's call (the session scoper adds those its sessions name).
 
 - A Linear issue member Linear cannot read (not connected, authorization
   expired, not found or a failed request) keeps its key only: its evidence

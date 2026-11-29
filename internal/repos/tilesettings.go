@@ -56,6 +56,12 @@ func checkedTiles(t *TileSettings) (*TileSettings, error) {
 // them tidied, or an error wrapping ErrInvalidSettings whose message is the
 // reason.
 func (s Settings) Checked() (Settings, error) {
+	if s.UnitScoper == UnitScoperSession {
+		s.UnitScoper = ""
+	}
+	if s.UnitScoper != "" && !slices.Contains(UnitScopers, s.UnitScoper) {
+		return s, fmt.Errorf("%w: %q is not a review unit scoper: one of %s", ErrInvalidSettings, s.UnitScoper, strings.Join(UnitScopers, ", "))
+	}
 	var err error
 	s.Tiles, err = checkedTiles(s.Tiles)
 	return s, err

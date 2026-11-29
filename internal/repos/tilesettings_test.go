@@ -94,3 +94,38 @@ func TestTileSettingsAreSavedByTheRoutesWithTheHostsReason(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 }
+
+// A repository picks its review unit scoper; a save that leaves it out
+// keeps it, as an older app sends none, and an unknown one is refused.
+func TestUnitScoperIsSavedByTheRoutes(t *testing.T) {
+	ctx := context.Background()
+	r := registry(t)
+	h := r.Handler()
+	do := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("PUT", "/api/repositories/owner/repo/settings", strings.NewReader(body)))
+		return w
+	}
+	if _, e := r.Pick(ctx, "owner/repo", nil); e != nil {
+		t.Fatal(e)
+	}
+	if s, _, _ := r.RepositorySettings(ctx, "owner/repo"); s.Scoper() != UnitScoperSession {
+		t.Fatal(s.Scoper())
+	}
+	if w := do(`{"automatic":null,"unit_scoper":"linear_project"}`); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := do(`{"automatic":false}`); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body)
+	}
+	if s, _, _ := r.RepositorySettings(ctx, "owner/repo"); s.Scoper() != "linear_project" {
+		t.Fatalf("leaving the scoper out changed it: %+v", s)
+	}
+	if w := do(`{"automatic":null,"unit_scoper":"sprint"}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is not a review unit scoper") {
+		t.Fatal(w.Code, w.Body)
+	}
+	// The default is stored as none.
+	if w := do(`{"automatic":null,"unit_scoper":"session"}`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "unit_scoper") {
+		t.Fatal(w.Code, w.Body)
+	}
+}

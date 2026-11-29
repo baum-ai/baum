@@ -53,6 +53,22 @@ type Settings struct {
 	// Tiles are the repository's standing preferences for the tile pages of
 	// its reviews (TileSettings); nil is none.
 	Tiles *TileSettings `json:"tiles,omitempty"`
+	// UnitScoper names the review unit scoper whose units the repository
+	// reviews at (one of UnitScopers); empty is the session scoper.
+	UnitScoper string `json:"unit_scoper,omitempty"`
+}
+
+// UnitScoperSession is the default review unit scoper: an agent session's
+// goal (decisionlog.SessionScoper).
+const UnitScoperSession = "session"
+
+// UnitScopers are the review unit scopers a repository can pick, one at a
+// time; the repository's units are the picked one's.
+var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project"}
+
+// Scoper is the review unit scoper the settings pick.
+func (s Settings) Scoper() string {
+	return cmp.Or(s.UnitScoper, UnitScoperSession)
 }
 
 // ErrTooManyPins reports a repository that already pins MaxTileTypes

@@ -46,6 +46,7 @@ import {
   type Automatic,
   type AutomaticStatus,
   type Clone,
+  type UnitScoper,
   type Entry,
   type Job,
   type GitHubConnection,
@@ -71,7 +72,7 @@ import {
 } from "./repositories";
 import { MenuButton, useContextMenu, type MenuItem } from "./context-menu";
 import { ListSection } from "./list";
-import { IntegrationConnections } from "./integrations";
+import { IntegrationConnections, LinearConnectPrompt } from "./integrations";
 import { GitHubConnectionSection } from "./github-connection";
 import { OrganizationAccessNotice } from "./organization-access";
 import { messages as githubMessages } from "./github-auth";
@@ -3097,6 +3098,7 @@ function RepositoryReviews({
   const stored = () => ({
     mode: automaticMode(clone),
     decisions: clone.settings.decisions !== false,
+    scoper: clone.settings.unit_scoper ?? ("session" as UnitScoper),
   });
   const [draft, setDraft] = useState(stored);
   // What the controls hold now.
@@ -3127,6 +3129,11 @@ function RepositoryReviews({
     saver.save({
       automatic: next.mode === "default" ? null : next.mode === "on",
       decisions: next.decisions ? null : false,
+      // Left out, the daemon keeps the stored scoper; the default is sent
+      // only to replace another.
+      ...(next.scoper === "session" && !clone.settings.unit_scoper
+        ? {}
+        : { unit_scoper: next.scoper }),
     });
   };
   const notice = status ? automaticNotice(status) : null;
@@ -3190,10 +3197,38 @@ function RepositoryReviews({
             onChange={(event) => change({ decisions: event.target.checked })}
           />
         </SettingRow>
+        <SettingRow
+          label="Review units"
+          htmlFor="repository-unit-scoper"
+          detail={unitScoperDetail[draft.scoper]}
+        >
+          <select
+            id="repository-unit-scoper"
+            className={cn(SELECT_FIELD, "settings-select")}
+            value={draft.scoper}
+            onChange={(e) => change({ scoper: e.target.value as UnitScoper })}
+          >
+            <option value="session">Agent sessions</option>
+            <option value="linear_issue">Linear issues</option>
+            <option value="linear_project">Linear projects</option>
+          </select>
+        </SettingRow>
       </div>
+      {draft.scoper !== "session" ? (
+        <LinearConnectPrompt needed="this repository's review units are made from its Linear issues." />
+      ) : null}
     </section>
   );
 }
+
+/** What each review unit scoper groups a repository's work by. */
+const unitScoperDetail: Record<UnitScoper, string> = {
+  session: "Group work by the goal of each agent session and the pull requests it opened.",
+  linear_issue:
+    "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
+  linear_project:
+    "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
+};
 
 /** What a repository has going on: its open pull requests, when baum last
  *  reviewed one of them, and how many reviews are running now. */

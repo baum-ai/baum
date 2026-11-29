@@ -9,7 +9,7 @@ its HTTP handler uses.
 
 - `repositories(identity, settings)`: settings shared by every clone of a
   repository. `identity` is the lowercase `owner/name` on github.com and
-  `host/owner/name` elsewhere. `settings` is JSON (`automatic`, `decisions`, `tiles`); a `daily_cap`, `backend` or
+  `host/owner/name` elsewhere. `settings` is JSON (`automatic`, `decisions`, `tiles`, `unit_scoper`); a `daily_cap`, `backend` or
   `model` an older baum stored is ignored and dropped on the next write, and
   dropped from a request an older app sends: the harnesses and models are
   global preferences.
@@ -195,6 +195,11 @@ the settings of a `POST`, is dropped rather than refused: baum sets no
 spending limits. So are the `text` and `pins` members of `tiles` (the removed
 tile grid's layout instruction and pins), and settings stored with them keep
 only their `types`.
+
+`unit_scoper` names the review unit scoper the repository's units come from:
+one of `UnitScopers` (`session`, `linear_issue`, `linear_project`); absent is
+`session`, which is stored as absent. A settings PUT without it keeps the
+stored one, as an older app sends none; an unknown name is refused with a 400.
 
 ## CLI
 

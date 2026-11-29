@@ -42,7 +42,8 @@ const StageSessionUnit = "session_unit"
 const (
 	// maxUnitSessions and maxUnitPullRequests stop pull requests joining
 	// sessions into a unit past this size; a pull request shared by units
-	// that stay apart is in each.
+	// that stay apart is in each. A unit of one session's work that would
+	// hold more pull requests is cut into parts (cutDraft).
 	maxUnitSessions     = 8
 	maxUnitPullRequests = 12
 	// maxUnitReplyUnits is the most units one call may split work into.
@@ -59,6 +60,9 @@ const (
 	MethodUnitCall = "unit_call"
 	// MethodPullCreated is a pull request a member session opened.
 	MethodPullCreated = "pr_created"
+	// MethodSessionNamed is a Linear issue a member session's prompts,
+	// branches or pull requests name (ScopeSignals.IssueKeys).
+	MethodSessionNamed = "session_named"
 )
 
 const unitCallSchema = `
@@ -357,25 +361,49 @@ type unitDraft struct {
 	reasons       []string
 	// split is a draft the unit call split a session's work into.
 	split bool
+	// cut is a part of a draft with too many pull requests (cutDraft).
+	cut bool
 }
 
 // units makes the units of sessions and carries the IDs of current, then of
 // removed, over.
 func (x *SessionScoper) units(ctx context.Context, repository string, sessions []unitSession, current, removed []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
-	var units []reviewgroups.Unit
+	var parts []unitDraft
+	// byBranch counts, per issue key, the components whose sessions' branches
+	// name it.
+	byBranch := map[string]int{}
 	for _, component := range components(sessions) {
 		drafts, err := x.drafts(ctx, repository, sessions, component)
 		if err != nil {
 			return nil, err
 		}
 		for _, d := range drafts {
-			units = append(units, d.unit(repository, sessions))
+			parts = append(parts, cutDraft(d)...)
 		}
+		seen := map[string]bool{}
+		for _, i := range component {
+			for _, k := range sessions[i].scope.IssueKeys {
+				if slices.Contains(k.Sources, "branch") && !seen[k.Key] {
+					seen[k.Key] = true
+					byBranch[k.Key]++
+				}
+			}
+		}
+	}
+	units := make([]reviewgroups.Unit, 0, len(parts))
+	for _, d := range parts {
+		units = append(units, d.unit(repository, sessions, byBranch))
 	}
 	// A removed unit's ID comes back only to a unit no current one claims,
 	// so units split apart again keep their IDs after a merge.
-	carryIDs(units, current)
-	carryIDs(units, removed)
+	own := func(m reviewgroups.Member) int {
+		if m.AddedBy == "" || m.AddedBy == SessionScoperName {
+			return 1
+		}
+		return 0
+	}
+	carryIDs(units, current, own)
+	carryIDs(units, removed, own)
 	return units, nil
 }
 
@@ -416,9 +444,33 @@ func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions 
 		return []unitDraft{whole}, nil
 	}
 	for i := range drafts {
-		drafts[i].reasons = append([]string{whole.reasons[0]}, drafts[i].reasons...)
+		join := whole.reasons[0]
+		if len(component) == 1 && len(drafts[i].pulls) == 0 && len(pulls) > 0 {
+			join = fmt.Sprintf("Session %s; this part of its work has no pull request.", sessions[lead].short())
+		}
+		drafts[i].reasons = append([]string{join}, drafts[i].reasons...)
 	}
 	return drafts, nil
+}
+
+// cutDraft cuts a draft of more than maxUnitPullRequests pull requests, which
+// only one session's work can make (joins stop below it), into the fewest
+// parts of consecutive pull request numbers that fit, as even as they come.
+func cutDraft(d unitDraft) []unitDraft {
+	n := (len(d.pulls) + maxUnitPullRequests - 1) / maxUnitPullRequests
+	if n <= 1 {
+		return []unitDraft{d}
+	}
+	parts := make([]unitDraft, n)
+	for i := range parts {
+		part := d
+		part.pulls, part.cut = d.pulls[i*len(d.pulls)/n:(i+1)*len(d.pulls)/n], true
+		part.title = fmt.Sprintf("%s (%d of %d)", d.title, i+1, n)
+		part.reasons = append(slices.Clone(d.reasons), fmt.Sprintf("Its %d pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
+			len(d.pulls), maxUnitPullRequests, i+1, n))
+		parts[i] = part
+	}
+	return parts
 }
 
 // leads reports whether a leads b in a unit: it opened more pull requests,
@@ -461,7 +513,7 @@ func joinReason(sessions []unitSession, component []int) string {
 }
 
 // unit makes the draft a unit, each member with why it belongs.
-func (d unitDraft) unit(repository string, sessions []unitSession) reviewgroups.Unit {
+func (d unitDraft) unit(repository string, sessions []unitSession, byBranch map[string]int) reviewgroups.Unit {
 	u := reviewgroups.Unit{Repository: repository, Kind: d.kind, Title: d.title, Intent: d.intent, Reasons: d.reasons}
 	for _, i := range d.sessions {
 		s := sessions[i]
@@ -498,6 +550,62 @@ func (d unitDraft) unit(repository string, sessions []unitSession) reviewgroups.
 		}
 		u.Members = append(u.Members, m)
 	}
+	return d.issues(u, sessions, byBranch)
+}
+
+// issueSources name where a session named an issue key, in reason order.
+var issueSources = []struct{ source, words string }{{"prompt", "prompts"}, {"branch", "branch"}, {"pull_request", "pull requests"}}
+
+// issues adds the Linear issues the draft's sessions name: 0.9 when a branch
+// or pull request names it, 0.7 when only prompts do (their keys were kept
+// for a prefix the repository uses), 0.5 in a part the unit call split off,
+// which may not be the part the issue is about. A cut or split part leaves
+// out keys only pull requests name: the units API lists those its own pull
+// requests name, and the others are another part's. A key only a branch
+// names is left out when the branches of other units' sessions name it too
+// (byBranch): a long-lived checkout branch names work that is not its issue.
+func (d unitDraft) issues(u reviewgroups.Unit, sessions []unitSession, byBranch map[string]int) reviewgroups.Unit {
+	var keys []string
+	named := map[string][]string{}
+	from := map[string]map[string]bool{}
+	for _, i := range d.sessions {
+		for _, k := range sessions[i].scope.IssueKeys {
+			if from[k.Key] == nil {
+				keys, from[k.Key] = append(keys, k.Key), map[string]bool{}
+			}
+			named[k.Key] = append(named[k.Key], sessions[i].short())
+			for _, source := range k.Sources {
+				from[k.Key][source] = true
+			}
+		}
+	}
+	for _, key := range keys {
+		only := func(source string) bool { return len(from[key]) == 1 && from[key][source] }
+		if (d.cut || d.split) && only("pull_request") || only("branch") && byBranch[key] > 1 {
+			continue
+		}
+		var words []string
+		for _, s := range issueSources {
+			if from[key][s.source] {
+				words = append(words, s.words)
+			}
+		}
+		confidence := 0.7
+		if from[key]["branch"] || from[key]["pull_request"] {
+			confidence = 0.9
+		}
+		of := " of session "
+		if len(named[key]) > 1 {
+			of = " of sessions "
+		}
+		reason := "Named in the " + strings.Join(words, " and ") + of + strings.Join(named[key], ", ") + "."
+		if d.split {
+			confidence = 0.5
+			reason += " The unit call split that work, so the issue may be another part's."
+		}
+		u.Members = append(u.Members, reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: key},
+			Method: MethodSessionNamed, Confidence: confidence, Reason: reason})
+	}
 	return u
 }
 
@@ -525,9 +633,10 @@ func sessionReason(s unitSession, pulls []int) string {
 }
 
 // carryIDs gives each unit the ID of the current unit it shares most members
-// with, each current unit's ID going to one unit at most. Ties go to the
-// older current unit.
-func carryIDs(units, current []reviewgroups.Unit) {
+// with, each of the current unit's members counting its weight (0 for none),
+// each current unit's ID going to one unit at most. Ties go to the older
+// current unit.
+func carryIDs(units, current []reviewgroups.Unit, weight func(reviewgroups.Member) int) {
 	type pair struct{ unit, current, shared int }
 	var pairs []pair
 	for i, u := range units {
@@ -538,8 +647,8 @@ func carryIDs(units, current []reviewgroups.Unit) {
 		for j, c := range current {
 			shared := 0
 			for _, m := range c.Members {
-				if refs[m.Ref] && (m.AddedBy == "" || m.AddedBy == SessionScoperName) {
-					shared++
+				if refs[m.Ref] {
+					shared += weight(m)
 				}
 			}
 			if shared > 0 {

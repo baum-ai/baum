@@ -178,6 +178,119 @@ func TestSessionScoperSplitsASessionsOtherWork(t *testing.T) {
 	}
 }
 
+// keyed stores a session's scope naming issue keys.
+func keyed(t *testing.T, f *fixture, id string, created []int, keys []ScopeIssueKey, other ...string) {
+	t.Helper()
+	f.later(time.Minute)
+	if err := f.store.putScope(context.Background(), SessionScope{Agent: "claude-code", SessionID: id, Repository: "o/r", Kind: reviewgroups.KindFeature,
+		Title: "Work of " + id, Intent: "Do the work of " + id + ".", OtherWork: other, CreatedPullRequests: created, IssueKeys: keys, ExtractedAt: f.clock.now}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionScoperAddsTheIssuesItsSessionsName(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	keyed(t, f, "a", []int{10}, []ScopeIssueKey{{Key: "WID-7", Sources: []string{"prompt", "branch"}}, {Key: "WID-8", Sources: []string{"prompt"}}})
+	// b's prompts named only keys the signals dropped (UTF-8 and the like).
+	keyed(t, f, "b", []int{11}, []ScopeIssueKey{})
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	slices.SortFunc(units, func(a, b reviewgroups.Unit) int { return strings.Compare(a.Title, b.Title) })
+	if len(units) != 2 || !slices.Equal(unitMembers(units[0]), []string{"lWID-7", "lWID-8", "p10", "sa"}) || !slices.Equal(unitMembers(units[1]), []string{"p11", "sb"}) {
+		t.Fatalf("%+v", units)
+	}
+	want := []reviewgroups.Member{
+		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-7"}, Method: MethodSessionNamed, Confidence: 0.9, Reason: "Named in the prompts and branch of session a.", AddedBy: SessionScoperName},
+		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-8"}, Method: MethodSessionNamed, Confidence: 0.7, Reason: "Named in the prompts of session a.", AddedBy: SessionScoperName},
+	}
+	if !slices.Equal(units[0].Members[:2], want) {
+		t.Fatalf("%+v", units[0].Members[:2])
+	}
+}
+
+// A key only branches name is left out when unrelated units' sessions share
+// that branch, as a long-lived checkout branch; one named otherwise stays.
+func TestSessionScoperLeavesOutABranchKeyOfUnrelatedUnits(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	branch := func(key string) ScopeIssueKey { return ScopeIssueKey{Key: key, Sources: []string{"branch"}} }
+	keyed(t, f, "a", []int{10}, []ScopeIssueKey{branch("WID-5"), branch("WID-6")})
+	keyed(t, f, "b", []int{11}, []ScopeIssueKey{branch("WID-5")})
+	keyed(t, f, "c", []int{12}, []ScopeIssueKey{{Key: "WID-5", Sources: []string{"prompt", "branch"}}})
+	// d and e share #13 and its branch's key: one unit, named by both.
+	keyed(t, f, "d", []int{13}, []ScopeIssueKey{branch("WID-7")})
+	keyed(t, f, "e", nil, []ScopeIssueKey{branch("WID-7")})
+	committed(t, f, "e", 13, "c1", "commit_ref")
+	f.backend.document = `{"units":[{"title":"Work of d","intent":"Do it.","kind":"feature","sessions":["s1","s2"],"pull_requests":[13]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	slices.SortFunc(units, func(a, b reviewgroups.Unit) int { return strings.Compare(a.Title, b.Title) })
+	if len(units) != 4 || !slices.Equal(unitMembers(units[0]), []string{"lWID-6", "p10", "sa"}) || !slices.Equal(unitMembers(units[1]), []string{"p11", "sb"}) ||
+		!slices.Equal(unitMembers(units[2]), []string{"lWID-5", "p12", "sc"}) || !slices.Equal(unitMembers(units[3]), []string{"lWID-7", "p13", "sd", "se"}) {
+		t.Fatalf("%+v", units)
+	}
+	if r := units[3].Members[0].Reason; r != "Named in the branch of sessions d, e." {
+		t.Fatal(r)
+	}
+}
+
+// A part the unit call split off without a pull request says so, and the
+// session's issues go to each part with less confidence.
+func TestSessionScoperSplitPartWithoutAPullRequest(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	keyed(t, f, "a", []int{20}, []ScopeIssueKey{{Key: "WID-9", Sources: []string{"branch"}}}, "Answer a question")
+	f.backend.document = `{"units":[{"title":"Faster feature text","intent":"Write feature text faster.","kind":"fix","sessions":["s1"],"pull_requests":[20]},` +
+		`{"title":"Answer a question","intent":"Explain the cache.","kind":"investigation","sessions":["s1"],"pull_requests":[]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	slices.SortFunc(units, func(a, b reviewgroups.Unit) int { return strings.Compare(a.Title, b.Title) })
+	if len(units) != 2 || units[0].Reasons[0] != "Session a; this part of its work has no pull request." ||
+		units[1].Reasons[0] != "Session a and the pull requests it opened or made commits in." {
+		t.Fatalf("%+v", units)
+	}
+	for _, u := range units {
+		if m := u.Members[0]; m.ID != "WID-9" || m.Confidence != 0.5 {
+			t.Fatalf("%+v", u.Members)
+		}
+	}
+}
+
+// One session's work of more pull requests than a unit holds is cut into
+// even parts by number.
+func TestSessionScoperCutsALargeSessionUnit(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	var created []int
+	for n := 1; n <= maxUnitPullRequests+2; n++ {
+		created = append(created, n)
+	}
+	// Keys only its pull requests name stay with the units API, which lists
+	// each part's own; the prompts' go to every part.
+	keyed(t, f, "a", created, []ScopeIssueKey{{Key: "WID-1", Sources: []string{"pull_request"}}, {Key: "WID-2", Sources: []string{"prompt"}}})
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	slices.SortFunc(units, func(a, b reviewgroups.Unit) int { return strings.Compare(a.Title, b.Title) })
+	if len(units) != 2 || f.backend.calls != 0 || units[0].Title != "Work of a (1 of 2)" || units[1].Title != "Work of a (2 of 2)" {
+		t.Fatalf("%+v", units)
+	}
+	if got := unitMembers(units[0]); len(got) != 9 || got[0] != "lWID-2" || got[1] != "p1" || got[7] != "p7" || got[8] != "sa" {
+		t.Fatalf("%v", got)
+	}
+	if got := unitMembers(units[1]); len(got) != 9 || got[0] != "lWID-2" || got[1] != "p10" || got[6] != "p8" || got[7] != "p9" {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestSessionScoperLeavesARepositoryTurnedOff(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)

@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/baum-ai/baum/internal/credentialstore"
 	"github.com/baum-ai/baum/internal/integrations"
 )
 
@@ -47,7 +51,7 @@ func (p *Provider) query(ctx context.Context, token, query string, vars any, dat
 		Data   json.RawMessage
 		Errors []struct{ Message string }
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil {
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out) != nil {
 		return errRequest
 	}
 	if len(out.Errors) == 1 && strings.HasPrefix(out.Errors[0].Message, "Entity not found") {
@@ -97,9 +101,13 @@ func (p *Provider) Issues(ctx context.Context, text string) []integrations.Issue
 type Issue struct {
 	integrations.Issue
 	Description string
-	// Project is the issue's project name, "" when it has none.
-	Project string
+	// Project is the issue's project name, "" when it has none;
+	// ProjectID and ProjectDescription are its ID and short description.
+	Project, ProjectID, ProjectDescription string
 }
+
+// issueFields are the fields of an issue a read asks Linear for.
+const issueFields = `identifier title description url state{name} project{id name description}`
 
 // ReadIssues reads the issues of the connected workspace named by keys (such
 // as WID-12). It returns those it could read by upper-case key; a key it
@@ -171,15 +179,9 @@ func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 		return item.issue, nil
 	}
 	token, err := p.token(ctx)
-	var data struct {
-		Issue struct {
-			Identifier, Title, Description, URL string
-			State                               struct{ Name string }
-			Project                             *struct{ Name string }
-		}
-	}
+	var data struct{ Issue linearIssue }
 	if err == nil {
-		err = p.query(ctx, token, `query($id:String!){issue(id:$id){identifier title description url state{name} project{name}}}`, map[string]string{"id": key}, &data)
+		err = p.query(ctx, token, `query($id:String!){issue(id:$id){`+issueFields+`}}`, map[string]string{"id": key}, &data)
 	}
 	if err == errReconnect {
 		p.reconnect = true
@@ -191,23 +193,200 @@ func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 	if err != nil {
 		return Issue{}, err
 	}
-	i := data.Issue
-	u, err := url.Parse(i.URL)
-	if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
+	issue, ok := data.Issue.issue()
+	if !ok {
 		return Issue{}, errRequest
-	}
-	issue := Issue{Issue: integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name}, Description: truncate(i.Description)}
-	if i.Project != nil {
-		issue.Project = i.Project.Name
 	}
 	p.remember(key, cachedIssue{issue: issue, found: true})
 	return issue, nil
 }
 
+// linearIssue is an issue as Linear answers issueFields.
+type linearIssue struct {
+	Identifier, Title, Description, URL string
+	State                               struct{ Name string }
+	Project                             *struct{ ID, Name, Description string }
+}
+
+// issue is the Issue Linear answered, false when its link is not Linear's.
+func (i linearIssue) issue() (Issue, bool) {
+	u, err := url.Parse(i.URL)
+	if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
+		return Issue{}, false
+	}
+	issue := Issue{Issue: integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name}, Description: truncate(i.Description)}
+	if i.Project != nil {
+		issue.Project, issue.ProjectID, issue.ProjectDescription = i.Project.Name, i.Project.ID, truncate(i.Project.Description)
+	}
+	return issue, true
+}
+
+// ErrUnavailable is a lookup that could not ask Linear: it is not connected,
+// its authorization expired or a request failed.
+var ErrUnavailable = errors.New("Linear could not be read")
+
+// ErrNotConnected is a lookup that could not ask Linear because it is not
+// connected or needs reconnecting, not because a request failed. It is an
+// ErrUnavailable.
+var ErrNotConnected = fmt.Errorf("%w: Linear is not connected", ErrUnavailable)
+
+// lookupBatch bounds the keys one LookupIssues request asks for, so a reply
+// stays within the read limit and Linear's query complexity.
+const lookupBatch = 25
+
+// lookupTimeout bounds one LookupIssues call, all its requests together.
+const lookupTimeout = 45 * time.Second
+
+// LookupIssues reads many issues by key (such as WID-12) for a scoper, in few
+// requests: keys read in the last five minutes come from the cache, the rest
+// are asked for together, lookupBatch a request, by team key and number. It
+// returns those Linear has by upper-case key. A key it does not answer (no
+// such team or issue, an archived issue or the old key of a moved one) is
+// absent, and remembered as not found for five minutes, as a single read's
+// is. The provider is held only between requests, so a status or a single
+// read never waits on a whole lookup. ErrNotConnected, or ErrUnavailable when
+// a request failed, with what was read before, when Linear could not be
+// asked.
+func (p *Provider) LookupIssues(ctx context.Context, keys []string) (map[string]Issue, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	out := map[string]Issue{}
+	p.mu.Lock()
+	if p.clientID == "" || p.reconnect {
+		p.mu.Unlock()
+		return out, ErrNotConnected
+	}
+	if err := p.load(ctx); err != nil {
+		p.mu.Unlock()
+		// A locked or failing credential store is not a missing connection.
+		if errors.Is(err, credentialstore.ErrNotConnected) {
+			return out, ErrNotConnected
+		}
+		return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	var unread []string
+	seen := map[string]bool{}
+	for _, key := range keys {
+		key = strings.ToUpper(key)
+		team, number, ok := splitKey(key)
+		if seen[key] || !ok || team == "" || number <= 0 {
+			continue
+		}
+		seen[key] = true
+		if item, ok := p.cache[key]; ok && time.Since(item.at) < 5*time.Minute {
+			if item.found {
+				out[key] = item.issue
+			}
+			continue
+		}
+		unread = append(unread, key)
+	}
+	p.mu.Unlock()
+	for start := 0; start < len(unread); start += lookupBatch {
+		if err := p.lookup(ctx, unread[start:min(start+lookupBatch, len(unread))], out); err != nil {
+			if err == errReconnect || errors.Is(err, ErrNotConnected) {
+				return out, ErrNotConnected
+			}
+			return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+	}
+	return out, nil
+}
+
+// lookup asks Linear for keys in one request and adds the issues it answers
+// to out: a filter per team, each team and number condition under "and" (in
+// an "or" Linear ignores the conditions of one object). It holds p.mu for the
+// token and the cache, not the request.
+func (p *Provider) lookup(ctx context.Context, keys []string, out map[string]Issue) error {
+	numbers := map[string][]int{}
+	var teams []string
+	for _, key := range keys {
+		team, number, _ := splitKey(key)
+		if numbers[team] == nil {
+			teams = append(teams, team)
+		}
+		numbers[team] = append(numbers[team], number)
+	}
+	filters := make([]map[string]any, 0, len(teams))
+	for _, team := range teams {
+		filters = append(filters, map[string]any{"and": []map[string]any{{"team": map[string]any{"key": map[string]string{"eq": team}}}, {"number": map[string]any{"in": numbers[team]}}}})
+	}
+	filter := filters[0]
+	if len(filters) > 1 {
+		filter = map[string]any{"or": filters}
+	}
+	p.mu.Lock()
+	// Disconnected or marked for reconnecting since the lookup began.
+	if p.credential == nil || p.reconnect {
+		p.mu.Unlock()
+		return ErrNotConnected
+	}
+	access, err := p.token(ctx)
+	if err == errReconnect {
+		p.reconnect = true
+		p.cache = nil
+	}
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	var data struct {
+		Issues struct{ Nodes []linearIssue }
+	}
+	err = p.query(ctx, access, `query($filter:IssueFilter!,$first:Int!){issues(filter:$filter,first:$first){nodes{`+issueFields+`}}}`,
+		map[string]any{"filter": filter, "first": len(keys)}, &data)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err == errReconnect {
+		p.reconnect = true
+		p.cache = nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, node := range data.Issues.Nodes {
+		if issue, ok := node.issue(); ok {
+			key := strings.ToUpper(issue.Key)
+			p.remember(key, cachedIssue{issue: issue, found: true})
+			out[key] = issue
+		}
+	}
+	for _, key := range keys {
+		if _, ok := out[key]; !ok {
+			p.remember(key, cachedIssue{})
+		}
+	}
+	return nil
+}
+
+// splitKey reads a key's team key and number.
+func splitKey(key string) (string, int, bool) {
+	i := strings.LastIndexByte(key, '-')
+	if i <= 0 {
+		return "", 0, false
+	}
+	number, err := strconv.Atoi(key[i+1:])
+	return key[:i], number, err == nil
+}
+
+// maxCached bounds the issues remembered, a scoper run's keys and more.
+const maxCached = 4096
+
 // remember caches what a read of key found for five minutes.
 func (p *Provider) remember(key string, item cachedIssue) {
-	if p.cache == nil || len(p.cache) >= 512 {
+	if p.cache == nil {
 		p.cache = map[string]cachedIssue{}
+	}
+	// Expired reads go first; only a cache full of fresh ones starts over.
+	if len(p.cache) >= maxCached {
+		for k, c := range p.cache {
+			if time.Since(c.at) >= 5*time.Minute {
+				delete(p.cache, k)
+			}
+		}
+		if len(p.cache) >= maxCached {
+			p.cache = map[string]cachedIssue{}
+		}
 	}
 	item.at = time.Now()
 	p.cache[key] = item
