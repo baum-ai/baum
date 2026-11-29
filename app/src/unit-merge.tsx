@@ -309,9 +309,10 @@ function UnitMergeDialog({
       const pr = entry.pull_request;
       set(pr.number, { state: "merging" });
       try {
-        const lower = pr.base_ref
-          ? merged.find((m) => m.pull_request.head_ref === pr.base_ref)
-          : undefined;
+        // The base GitHub answered when the dialog read its options, as the
+        // picking rules use, else the listed one.
+        const base = row.options?.base_ref || pr.base_ref;
+        const lower = base ? merged.find((m) => m.pull_request.head_ref === base) : undefined;
         if (lower) {
           await retargeted(entry, lower);
           if (gone.current) break;
