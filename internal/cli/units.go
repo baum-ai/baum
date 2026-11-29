@@ -46,6 +46,13 @@ func newUnitsCommand() *cobra.Command {
 	return cmd
 }
 
+// linearLookup is the CLI's Linear connection: the OS credential store's, as
+// the daemon's. A credential it rotates is saved there, where the daemon
+// reads it again (linear.Provider). Tests replace it.
+var linearLookup = func(ctx context.Context) decisionlog.IssueLookup {
+	return linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
+}
+
 // runLinearScoper runs the Linear scoper name for repository, as the daemon
 // would with the repository's setting on it.
 func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store, name, repository string) error {
@@ -57,7 +64,6 @@ func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store
 		return err
 	}
 	defer func() { _ = store.Close() }()
-	scoper := &decisionlog.LinearScoper{Project: name == decisionlog.LinearProjectScoperName, Store: store, Units: units,
-		Linear: linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))}
+	scoper := &decisionlog.LinearScoper{Project: name == decisionlog.LinearProjectScoperName, Store: store, Units: units, Linear: linearLookup(ctx)}
 	return scoper.Run(ctx, repository)
 }

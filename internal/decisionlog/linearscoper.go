@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -158,8 +159,11 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 	for _, group := range order {
 		// Work that names an issue only in passing (a description or a
 		// prompt) joins its unit but makes none.
-		if drafts[group].firm {
-			units = append(units, drafts[group].unit(repository, x.Project))
+		if !drafts[group].firm {
+			continue
+		}
+		for _, part := range drafts[group].parts() {
+			units = append(units, part.unit(repository, x.Project))
 		}
 	}
 	removed, err := x.Units.RemovedUnits(ctx, repository, x.Name())
@@ -168,12 +172,20 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 	}
 	// A unit goes on under the ID of the unit holding its issues: the issue
 	// itself for the issue scoper, most of the project's issues for the
-	// project scoper.
-	issueOf := func(m reviewgroups.Member) bool {
-		return m.Type == reviewgroups.MemberLinearIssue && m.AddedBy == x.Name()
+	// project scoper; shared pull requests tell the parts of one apart.
+	weight := func(m reviewgroups.Member) int {
+		switch {
+		case m.AddedBy != x.Name():
+			return 0
+		case m.Type == reviewgroups.MemberLinearIssue:
+			return 1000
+		case m.Type == reviewgroups.MemberPullRequest:
+			return 1
+		}
+		return 0
 	}
-	carryIDs(units, current, issueOf)
-	carryIDs(units, removed, issueOf)
+	carryIDs(units, current, weight)
+	carryIDs(units, removed, weight)
 	return units, nil
 }
 
@@ -182,8 +194,63 @@ type linearDraft struct {
 	issues  map[string]linear.Issue
 	members map[reviewgroups.Ref]*linearNamed
 	refs    []reviewgroups.Ref
-	// firm is whether a branch, title or pull request names an issue.
+	// firm is whether a branch, title, closing words or pull request names
+	// an issue.
 	firm bool
+	// part and of number a part cut from a draft with too many pull
+	// requests (parts); of is 0 for a whole draft.
+	part, of, pulls int
+}
+
+// parts cuts a draft whose work holds more than maxUnitPullRequests pull
+// requests into the fewest parts of consecutive pull request numbers that
+// fit, as even as they come, as the session scoper cuts one session's work.
+// Each part holds the issues its pull requests name (the first also those
+// only sessions name) and the sessions naming any of them.
+func (d *linearDraft) parts() []*linearDraft {
+	var pulls []reviewgroups.Ref
+	for _, ref := range d.refs {
+		if ref.Type == reviewgroups.MemberPullRequest {
+			pulls = append(pulls, ref)
+		}
+	}
+	n := (len(pulls) + maxUnitPullRequests - 1) / maxUnitPullRequests
+	if n <= 1 {
+		return []*linearDraft{d}
+	}
+	slices.SortFunc(pulls, func(a, b reviewgroups.Ref) int {
+		x, _ := strconv.Atoi(a.ID)
+		y, _ := strconv.Atoi(b.ID)
+		return x - y
+	})
+	out := make([]*linearDraft, n)
+	placed := map[string]bool{}
+	for i := range out {
+		part := &linearDraft{issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}, firm: true, part: i + 1, of: n, pulls: len(pulls)}
+		for _, ref := range pulls[i*len(pulls)/n : (i+1)*len(pulls)/n] {
+			part.members[ref], part.refs = d.members[ref], append(part.refs, ref)
+			for _, k := range d.members[ref].keys {
+				part.issues[k], placed[k] = d.issues[k], true
+			}
+		}
+		out[i] = part
+	}
+	for k, issue := range d.issues {
+		if !placed[k] {
+			out[0].issues[k] = issue
+		}
+	}
+	for _, ref := range d.refs {
+		if ref.Type == reviewgroups.MemberPullRequest {
+			continue
+		}
+		for _, part := range out {
+			if slices.ContainsFunc(d.members[ref].keys, func(k string) bool { _, ok := part.issues[k]; return ok }) {
+				part.members[ref], part.refs = d.members[ref], append(part.refs, ref)
+			}
+		}
+	}
+	return out
 }
 
 // linearNamed is what one pull request or session named of a draft's
@@ -212,10 +279,10 @@ func (d *linearDraft) add(m linearMention, key string) {
 }
 
 // linearPlaces name where work named an issue, in reason order, and whether
-// that place names it firmly (a branch, title or pull request) rather than
-// in passing (a description or prompt).
+// that place names it firmly (a branch, title, closing words such as "Fixes"
+// or a pull request) rather than in passing (a description or prompt).
 var linearPlaces = []linearPlace{
-	{"branch", "branch", true}, {"title", "title", true}, {"pull_request", "pull requests", true},
+	{"branch", "branch", true}, {"title", "title", true}, {"closes", "description's closing words", true}, {"pull_request", "pull requests", true},
 	{"description", "description", false}, {"prompt", "prompts", false},
 }
 
@@ -253,6 +320,11 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 			fmt.Sprintf("Pull requests and sessions of the last %d days that name the Linear issue %s.", int(LinearWindow.Hours()/24), first.Key),
 			"The title and intent are the Linear issue's.",
 		}
+	}
+	if d.of > 1 {
+		u.Title = fmt.Sprintf("%s (%d of %d)", u.Title, d.part, d.of)
+		u.Reasons = append(u.Reasons, fmt.Sprintf("Its %d pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
+			d.pulls, maxUnitPullRequests, d.part, d.of))
 	}
 	for _, k := range keys {
 		m := reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: k}, Method: MethodLinearIssue, Confidence: 1,
@@ -316,8 +388,10 @@ func brief(text string) string {
 
 // linearMentions reads the issue keys the repository's work since since
 // names: each open pull request's, or one updated since, branch, title and
-// description (maxBodyKeys at most), and each root session's scope keys
-// when its scope was extracted since.
+// description keys after closing words (maxBodyKeys at most), its other
+// description keys when it names none of those, and each root session's
+// scope keys, its prompts' only when its branches and pull requests name
+// none, when its scope was extracted since.
 func (s *Store) linearMentions(ctx context.Context, repository string, since int64) ([]linearMention, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT number, title, body, head_ref, updated_at FROM pull_request
 WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY number`, repository, since)
@@ -357,7 +431,12 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY n
 		}
 		add(bundle.BranchKeyText(head), "branch", -1)
 		add(title, "title", -1)
-		add(body, "description", maxBodyKeys)
+		add(closingKeys(body), "closes", maxBodyKeys)
+		// A description's other keys (a stack's dependencies, related work)
+		// count only for a pull request that names no issue firmly.
+		if len(named) == 0 {
+			add(body, "description", maxBodyKeys)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -371,9 +450,29 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY n
 		if at < since {
 			continue
 		}
+		// Keys only prompts name count only for a session whose branches
+		// and pull requests name none.
+		firm := slices.ContainsFunc(session.scope.IssueKeys, func(k ScopeIssueKey) bool { return !slices.Equal(k.Sources, []string{"prompt"}) })
 		for _, k := range session.scope.IssueKeys {
+			if firm && slices.Equal(k.Sources, []string{"prompt"}) {
+				continue
+			}
 			out = append(out, linearMention{ref: reviewgroups.SessionRef(session.scope.SessionID), key: k.Key, where: k.Sources, at: at})
 		}
 	}
 	return out, nil
+}
+
+// closing matches an issue key, or a Linear issue link, after words that
+// close or carry it: Fixes, Closes, Resolves, Part of.
+var closing = regexp.MustCompile(`(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|part of)\b[\s:]+(?:https://linear\.app/[\w-]+/issue/)?([a-z][a-z0-9]*-[0-9]+)\b`)
+
+// closingKeys is the keys of text that follow closing words, upper-cased and
+// one to a line, for bundle.ExtractReferences to read.
+func closingKeys(text string) string {
+	var keys []string
+	for _, m := range closing.FindAllStringSubmatch(text, -1) {
+		keys = append(keys, strings.ToUpper(m[1]))
+	}
+	return strings.Join(keys, "\n")
 }

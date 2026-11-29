@@ -396,7 +396,12 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 	}
 	// A removed unit's ID comes back only to a unit no current one claims,
 	// so units split apart again keep their IDs after a merge.
-	own := func(m reviewgroups.Member) bool { return m.AddedBy == "" || m.AddedBy == SessionScoperName }
+	own := func(m reviewgroups.Member) int {
+		if m.AddedBy == "" || m.AddedBy == SessionScoperName {
+			return 1
+		}
+		return 0
+	}
 	carryIDs(units, current, own)
 	carryIDs(units, removed, own)
 	return units, nil
@@ -628,9 +633,10 @@ func sessionReason(s unitSession, pulls []int) string {
 }
 
 // carryIDs gives each unit the ID of the current unit it shares most members
-// with, counting the current unit's members counts accepts, each current
-// unit's ID going to one unit at most. Ties go to the older current unit.
-func carryIDs(units, current []reviewgroups.Unit, counts func(reviewgroups.Member) bool) {
+// with, each of the current unit's members counting its weight (0 for none),
+// each current unit's ID going to one unit at most. Ties go to the older
+// current unit.
+func carryIDs(units, current []reviewgroups.Unit, weight func(reviewgroups.Member) int) {
 	type pair struct{ unit, current, shared int }
 	var pairs []pair
 	for i, u := range units {
@@ -641,8 +647,8 @@ func carryIDs(units, current []reviewgroups.Unit, counts func(reviewgroups.Membe
 		for j, c := range current {
 			shared := 0
 			for _, m := range c.Members {
-				if refs[m.Ref] && counts(m) {
-					shared++
+				if refs[m.Ref] {
+					shared += weight(m)
 				}
 			}
 			if shared > 0 {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/baum-ai/baum/internal/appdb"
+	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
@@ -43,8 +44,17 @@ func TestUnitsCLIRunsALinearScoperOnlyThroughLinear(t *testing.T) {
 	if err := Run([]string{"internal", "units", "o/r", "--run", "sprint"}, nil, &out, &errOut); err == nil {
 		t.Fatal("an unknown scoper ran")
 	}
-	// A test binary has no Linear connection: nothing is saved.
-	if err := Run([]string{"internal", "units", "o/r", "--run", "linear_issue"}, nil, &out, &errOut); !errors.Is(err, linear.ErrUnavailable) {
+	// Without a Linear connection nothing is saved.
+	original := linearLookup
+	t.Cleanup(func() { linearLookup = original })
+	linearLookup = func(context.Context) decisionlog.IssueLookup { return disconnected{} }
+	if err := Run([]string{"internal", "units", "o/r", "--run", "linear_issue"}, nil, &out, &errOut); !errors.Is(err, linear.ErrNotConnected) {
 		t.Fatal(err)
 	}
+}
+
+type disconnected struct{}
+
+func (disconnected) LookupIssues(context.Context, []string) (map[string]linear.Issue, error) {
+	return nil, linear.ErrNotConnected
 }

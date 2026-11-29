@@ -54,8 +54,9 @@ func newLinearFixture(t *testing.T) (*fixture, *reviewgroups.Store, *fakeLinear)
 		"WID-3": linearIssue("WID-3", "Fix login", "Login fails on Safari.", "", ""),
 	}}
 	now := f.clock.now
-	pull(t, f, 10, "open", "WID-1: cache sessions", "", "sam/wid-1-cache", now)
-	pull(t, f, 11, "merged", "Index sessions", "Part of WID-2. Uses UTF-8.", "index", now.Add(-24*time.Hour))
+	// 10's description names the issue it is stacked on: in passing.
+	pull(t, f, 10, "open", "WID-1: cache sessions", "Stacked on WID-2.", "sam/wid-1-cache", now)
+	pull(t, f, 11, "merged", "Index sessions", "Follows WID-2. Uses UTF-8.", "index", now.Add(-24*time.Hour))
 	pull(t, f, 12, "open", "Fix login (WID-3)", "Fixes WID-3", "fix", now)
 	// Older than the window and not open: left out.
 	pull(t, f, 13, "merged", "WID-1 first try", "", "old", now.Add(-LinearWindow-time.Hour))
@@ -99,8 +100,10 @@ func TestLinearIssueScoperMakesAUnitPerIssue(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// A key only a prompt names is named in passing too.
+	// The session's prompts name WID-3, but its branch names WID-1: the
+	// prompt's key is in passing and left out.
 	login := byTitle["Fix login"]
-	if m := unitMembers(login); !slices.Equal(m, []string{"lWID-3", "p12", "ss1"}) || login.Members[2].Confidence != 0.7 {
+	if m := unitMembers(login); !slices.Equal(m, []string{"lWID-3", "p12"}) || login.Members[1].Reason != "Names WID-3 in its title and description's closing words." {
 		t.Fatalf("%v %+v", m, login.Members)
 	}
 	// UTF-8 was asked for once with the rest; Linear knows no such issue.
@@ -164,6 +167,9 @@ func TestLinearProjectScoperMakesAUnitPerProject(t *testing.T) {
 		if m.Ref == reviewgroups.PullRequestRef(11) && (m.Confidence != 0.7 || m.Reason != "Names WID-2 in its description.") {
 			t.Fatalf("%+v", m)
 		}
+		if m.Ref == reviewgroups.PullRequestRef(10) && m.Reason != "Names WID-1 in its branch and title." {
+			t.Fatalf("%+v", m)
+		}
 		if m.Type == reviewgroups.MemberLinearIssue && m.Method != MethodInProject {
 			t.Fatalf("%+v", m)
 		}
@@ -179,6 +185,39 @@ func TestLinearProjectScoperMakesAUnitPerProject(t *testing.T) {
 	}
 	again, _ := units.Units(ctx, "o/r", LinearProjectScoperName)
 	if len(again) != 1 || again[0].ID != u.ID || !slices.Contains(unitMembers(again[0]), "lWID-3") {
+		t.Fatalf("%+v", again)
+	}
+}
+
+func TestLinearScoperCutsUnitsWithTooManyPullRequests(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	for n := 20; n < 33; n++ {
+		pull(t, f, n, "open", "More caching", "Part of WID-1", "more", f.clock.now)
+	}
+	scoper := &LinearScoper{Store: f.store, Units: units, Linear: issues}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	parts := func() map[string]reviewgroups.Unit {
+		got, _ := units.Units(ctx, "o/r", LinearIssueScoperName)
+		out := map[string]reviewgroups.Unit{}
+		for _, u := range got {
+			out[u.Title] = u
+		}
+		return out
+	}
+	// 14 pull requests: two parts of 7, by number, each with the issue; the
+	// session naming it is in both.
+	first := parts()
+	one, two := first["Cache sessions (1 of 2)"], first["Cache sessions (2 of 2)"]
+	if m := unitMembers(one); len(m) != 9 || m[0] != "lWID-1" || m[1] != "p10" || m[8] != "ss1" || len(unitMembers(two)) != 9 || len(one.Reasons) != 3 {
+		t.Fatalf("%v %v", m, unitMembers(two))
+	}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if again := parts(); again["Cache sessions (1 of 2)"].ID != one.ID || again["Cache sessions (2 of 2)"].ID != two.ID {
 		t.Fatalf("%+v", again)
 	}
 }
@@ -222,6 +261,20 @@ func TestUnitScopersRunThePickedScoper(t *testing.T) {
 	if len(got) != 2 || slices.ContainsFunc(got, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {
 		t.Fatalf("%+v", got)
 	}
+	// Linear disconnected: the session scoper keeps the units current.
+	sessionID := ""
+	if removed, _ := units.RemovedUnits(ctx, "o/r", SessionScoperName); len(removed) == 1 {
+		sessionID = removed[0].ID
+	}
+	issues.err = linear.ErrNotConnected
+	if err := scopers.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := units.Units(ctx, "o/r", ""); len(got) != 1 || got[0].ID != sessionID {
+		t.Fatalf("%+v", got)
+	}
+	issues.err = nil
+	scopers.Refresh(ctx, "o/r")
 	// Back to the session scoper: its unit returns under its ID.
 	removed, _ := units.RemovedUnits(ctx, "o/r", SessionScoperName)
 	f.registry.settings.UnitScoper = ""

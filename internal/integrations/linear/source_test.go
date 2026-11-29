@@ -233,25 +233,51 @@ func TestLookupIssuesAsksForManyKeysAtOnce(t *testing.T) {
 	if i := found["WID-2"]; i.ProjectID != "p1" || i.Project != "Units" || i.ProjectDescription != "Review at the level of the work." {
 		t.Fatalf("%+v", i)
 	}
-	// Read again within five minutes: only the keys Linear did not answer
-	// are asked for, and its issues are ReadIssues' too.
-	if _, err := p.LookupIssues(t.Context(), []string{"WID-2", "WID-31"}); err != nil || len(requests) != 3 || strings.Contains(requests[2], "2]") {
-		t.Fatalf("%v %v", err, requests[2:])
+	// Read again within five minutes: answered from the cache, the keys
+	// Linear did not answer too, and its issues are ReadIssues' as well.
+	if got, err := p.LookupIssues(t.Context(), []string{"WID-2", "WID-31", "UTF-8"}); err != nil || len(got) != 1 || len(requests) != 2 {
+		t.Fatalf("%v %v", err, got)
 	}
-	if got := p.ReadIssues(t.Context(), []string{"WID-3"}); got["WID-3"].Title != "Issue WID-3" || len(requests) != 3 {
+	if got := p.ReadIssues(t.Context(), []string{"WID-3"}); got["WID-3"].Title != "Issue WID-3" || len(requests) != 2 {
 		t.Fatalf("%+v", got)
 	}
 	// A failed request is an error, with what was read.
 	fail = true
-	found, err = p.LookupIssues(t.Context(), []string{"WID-2", "WID-32"})
-	if !errors.Is(err, ErrUnavailable) || found["WID-2"].Key != "WID-2" {
+	found, err = p.LookupIssues(t.Context(), []string{"WID-2", "WID-41"})
+	if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrNotConnected) || found["WID-2"].Key != "WID-2" || len(requests) != 3 {
 		t.Fatalf("%v %+v", err, found)
 	}
 	// Not connected: an error, without a request.
 	if err := p.Disconnect(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.LookupIssues(t.Context(), []string{"WID-1"}); !errors.Is(err, ErrUnavailable) || len(requests) != 4 {
+	if _, err := p.LookupIssues(t.Context(), []string{"WID-1"}); !errors.Is(err, ErrNotConnected) || len(requests) != 3 {
 		t.Fatalf("%v %d", err, len(requests))
+	}
+}
+
+// A lookup holds the provider between its requests only: the connection's
+// status and the cache answer while a request is out.
+func TestLookupIssuesDoesNotHoldTheProviderDuringARequest(t *testing.T) {
+	p := connected(t)
+	asked, release := make(chan struct{}), make(chan struct{})
+	p.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		close(asked)
+		<-release
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":{"issues":{"nodes":[]}}}`))}, nil
+	})
+	done := make(chan error)
+	go func() { _, err := p.LookupIssues(t.Context(), []string{"WID-1"}); done <- err }()
+	<-asked
+	if p.Status(t.Context()).State != "connected" {
+		t.Fatal("status")
+	}
+	if !p.mu.TryLock() {
+		t.Fatal("the provider is held during the request")
+	}
+	p.mu.Unlock()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

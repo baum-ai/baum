@@ -224,23 +224,36 @@ func (i linearIssue) issue() (Issue, bool) {
 // its authorization expired or a request failed.
 var ErrUnavailable = errors.New("Linear could not be read")
 
+// ErrNotConnected is a lookup that could not ask Linear because it is not
+// connected or needs reconnecting, not because a request failed. It is an
+// ErrUnavailable.
+var ErrNotConnected = fmt.Errorf("%w: Linear is not connected", ErrUnavailable)
+
 // lookupBatch bounds the keys one LookupIssues request asks for, so a reply
 // stays within the read limit and Linear's query complexity.
 const lookupBatch = 25
+
+// lookupTimeout bounds one LookupIssues call, all its requests together.
+const lookupTimeout = 45 * time.Second
 
 // LookupIssues reads many issues by key (such as WID-12) for a scoper, in few
 // requests: keys read in the last five minutes come from the cache, the rest
 // are asked for together, lookupBatch a request, by team key and number. It
 // returns those Linear has by upper-case key. A key it does not answer (no
 // such team or issue, an archived issue or the old key of a moved one) is
-// absent and not remembered, so ReadIssues still resolves an old key.
-// ErrUnavailable, with what was read before, when Linear could not be asked.
+// absent, and remembered as not found for five minutes, as a single read's
+// is. The provider is held only between requests, so a status or a single
+// read never waits on a whole lookup. ErrNotConnected, or ErrUnavailable when
+// a request failed, with what was read before, when Linear could not be
+// asked.
 func (p *Provider) LookupIssues(ctx context.Context, keys []string) (map[string]Issue, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
 	out := map[string]Issue{}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.clientID == "" || p.reconnect || p.load(ctx) != nil {
-		return out, ErrUnavailable
+		p.mu.Unlock()
+		return out, ErrNotConnected
 	}
 	var unread []string
 	seen := map[string]bool{}
@@ -259,8 +272,12 @@ func (p *Provider) LookupIssues(ctx context.Context, keys []string) (map[string]
 		}
 		unread = append(unread, key)
 	}
+	p.mu.Unlock()
 	for start := 0; start < len(unread); start += lookupBatch {
 		if err := p.lookup(ctx, unread[start:min(start+lookupBatch, len(unread))], out); err != nil {
+			if err == errReconnect || errors.Is(err, ErrNotConnected) {
+				return out, ErrNotConnected
+			}
 			return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
 	}
@@ -269,8 +286,8 @@ func (p *Provider) LookupIssues(ctx context.Context, keys []string) (map[string]
 
 // lookup asks Linear for keys in one request and adds the issues it answers
 // to out: a filter per team, each team and number condition under "and" (in
-// an "or" Linear ignores the conditions of one object). The caller holds
-// p.mu.
+// an "or" Linear ignores the conditions of one object). It holds p.mu for the
+// token and the cache, not the request.
 func (p *Provider) lookup(ctx context.Context, keys []string, out map[string]Issue) error {
 	numbers := map[string][]int{}
 	var teams []string
@@ -289,14 +306,28 @@ func (p *Provider) lookup(ctx context.Context, keys []string, out map[string]Iss
 	if len(filters) > 1 {
 		filter = map[string]any{"or": filters}
 	}
-	token, err := p.token(ctx)
+	p.mu.Lock()
+	// Disconnected or marked for reconnecting since the lookup began.
+	if p.credential == nil || p.reconnect {
+		p.mu.Unlock()
+		return ErrNotConnected
+	}
+	access, err := p.token(ctx)
+	if err == errReconnect {
+		p.reconnect = true
+		p.cache = nil
+	}
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	var data struct {
 		Issues struct{ Nodes []linearIssue }
 	}
-	if err == nil {
-		err = p.query(ctx, token, `query($filter:IssueFilter!,$first:Int!){issues(filter:$filter,first:$first){nodes{`+issueFields+`}}}`,
-			map[string]any{"filter": filter, "first": len(keys)}, &data)
-	}
+	err = p.query(ctx, access, `query($filter:IssueFilter!,$first:Int!){issues(filter:$filter,first:$first){nodes{`+issueFields+`}}}`,
+		map[string]any{"filter": filter, "first": len(keys)}, &data)
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if err == errReconnect {
 		p.reconnect = true
 		p.cache = nil
@@ -309,6 +340,11 @@ func (p *Provider) lookup(ctx context.Context, keys []string, out map[string]Iss
 			key := strings.ToUpper(issue.Key)
 			p.remember(key, cachedIssue{issue: issue, found: true})
 			out[key] = issue
+		}
+	}
+	for _, key := range keys {
+		if _, ok := out[key]; !ok {
+			p.remember(key, cachedIssue{})
 		}
 	}
 	return nil

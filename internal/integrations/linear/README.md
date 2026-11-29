@@ -24,12 +24,21 @@ callback handling, refresh and lookup with a simulated Linear API.
 `LookupIssues` reads many issues at once for the [Linear
 scopers](../../decisionlog/README.md#linear-scopers): keys read in the last
 five minutes come from the same cache, and the rest are asked for 25 to a
-request, by team key and number. Keys Linear does not answer (no such team
-or issue, an archived issue, a moved issue's old key) are left out and not
-remembered, so a single read still resolves an old key. It fails with
-`ErrUnavailable` when Linear is not connected, needs reconnecting or a
-request fails. An issue read either way carries its project's ID, name and
-description.
+request, by team key and number, within 45 seconds in all. Keys Linear does
+not answer (no such team or issue, an archived issue, a moved issue's old
+key) are left out and remembered as not found for five minutes, as a single
+read's are. The provider is held for the token and the cache only, never
+across a request, so the connection's status and other reads do not wait
+on a lookup. It fails with `ErrNotConnected` when Linear is not connected
+or needs reconnecting, and with `ErrUnavailable` (which `ErrNotConnected`
+also is) when a request fails. An issue read either way carries its
+project's ID, name and description.
+
+When Linear refuses the refresh token, the provider reads the credential
+store again before asking the person to reconnect: another process sharing
+it (`baum internal units --run`, a second daemon) may have rotated the
+credential and saved the new one there. `Connected`, when set, is called
+after a sign-in completes; the daemon runs the Linear unit scopers then.
 
 ## Review unit source
 

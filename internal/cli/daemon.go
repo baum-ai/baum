@@ -577,6 +577,13 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		// The review unit scopers, set below with decision capture; a review
 		// asks them to ready its units first.
 		var unitScopers *decisionlog.UnitScopers
+		// A repository on a Linear scoper gets its Linear units once
+		// Linear connects.
+		linearProvider.Connected = func() {
+			if unitScopers != nil {
+				refreshUnits(ctx, registry, unitScopers)
+			}
+		}
 		settingsChanged := func() {
 			changed()
 			// A repository may just have picked another unit scoper.

@@ -2,10 +2,12 @@ package decisionlog
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
 
+	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
@@ -48,8 +50,9 @@ func (u *UnitScopers) picked(ctx context.Context, repository string) (string, Un
 }
 
 // Run scopes the repository's units with the picked scoper, then removes the
-// other pickable scopers' units. A scoper that fails, such as a Linear one
-// while Linear is not connected, leaves every unit as it is.
+// other pickable scopers' units. A Linear scoper while Linear is not
+// connected gives way to the session scoper; any other failure, such as a
+// Linear request that failed, leaves every unit as it is.
 func (u *UnitScopers) Run(ctx context.Context, repository string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -57,7 +60,13 @@ func (u *UnitScopers) Run(ctx context.Context, repository string) error {
 	if err != nil || runner == nil {
 		return err
 	}
-	if err := runner.Run(ctx, repository); err != nil {
+	err = runner.Run(ctx, repository)
+	// Until Linear is connected the session scoper keeps the units current;
+	// connecting runs the picked scoper again (the daemon's Refresh).
+	if errors.Is(err, linear.ErrNotConnected) && u.Session != nil {
+		name, err = repos.UnitScoperSession, u.Session.Run(ctx, repository)
+	}
+	if err != nil {
 		return err
 	}
 	removed := false

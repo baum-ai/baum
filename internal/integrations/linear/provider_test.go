@@ -134,3 +134,25 @@ func TestConnectLookupRefreshDisconnect(t *testing.T) {
 		t.Fatal("disconnect", err)
 	}
 }
+
+// A refresh token another process rotated is read again from the store
+// instead of asking the person to reconnect.
+func TestTokenReadsACredentialAnotherProcessRotated(t *testing.T) {
+	p := connected(t)
+	store := p.store.(*memoryStore)
+	p.credential.Expires = time.Now()
+	// Another process refreshed: the store holds its rotated credential.
+	store.value, _ = json.Marshal(credential{Access: "fresh", Refresh: "rotated", Expires: time.Now().Add(time.Hour), Account: "Sam", Workspace: "acme"})
+	p.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
+	})
+	if token, err := p.token(t.Context()); err != nil || token != "fresh" {
+		t.Fatal(token, err)
+	}
+	// With nothing newer stored, the refusal stands.
+	p.credential.Expires = time.Now()
+	store.value, _ = json.Marshal(*p.credential)
+	if _, err := p.token(t.Context()); err != errReconnect || p.credential.Refresh != "rotated" {
+		t.Fatal(err)
+	}
+}

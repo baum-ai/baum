@@ -1111,8 +1111,12 @@ requests they opened or made commits in form a unit.
   the last 30 days (`LinearWindow`), from the feature log's listing, and the
   root sessions whose scope was extracted in that time. A pull request names
   the issue keys in its branch (as Linear writes them, `paul/eng-12-cache`),
-  title and description (8 keys at most); a session names its scope's issue
-  keys (Session scope signals, "Issue keys").
+  its title and its description after closing words (Fixes, Closes,
+  Resolves, Part of; 8 keys at most); its description's other keys (a
+  stack's dependencies, related work) count only when it names none of
+  those. A session names its scope's issue keys (Session scope signals,
+  "Issue keys"), its prompts' only when its branches and pull requests name
+  none.
 - **Linear.** The keys, the most recently named first and 500 at most, are
   read with `linear.Provider.LookupIssues`: from its five-minute cache, the
   rest 25 to a request. A key Linear does not answer (`UTF-8`) makes and
@@ -1122,18 +1126,24 @@ requests they opened or made commits in form a unit.
   requests (`pr_named`) and sessions (`session_named`) that name it; a
   project's holds its named issues (`in_project`, 1) and the work naming any
   of them; an issue in no project is in no project unit. A member named in a
-  branch, title or pull request has confidence 0.9, one named only in a
-  description or prompts 0.7, and its reason says which keys it names where.
-  Work that names an issue only in passing makes no unit: an issue (or
-  project) gets one once a branch, title or pull request names it.
+  branch, title, closing words or pull request has confidence 0.9, one named
+  only in a description or prompts 0.7, and its reason says which keys it
+  names where. Work that names an issue only in passing makes no unit: an
+  issue (or project) gets one once a branch, title, closing words or pull
+  request names it. A unit of more than 12 pull requests is cut, as the
+  session scoper cuts one, into the fewest even parts of consecutive
+  numbers, titled "(1 of 2)" and so on: each part holds the issues its pull
+  requests name (the first also those only sessions name) and the sessions
+  naming any of them.
 - **Text.** The title is the issue's title (else its key) or the project's
   name. The intent is the issue's or project's description, cut at a line
   within 600 bytes (" …" marks the cut), else the issue's title or "The work
   on the Linear project …". Both are text people wrote: a review quotes them.
   The reasons name the window and the issues.
 - **Identity.** A unit keeps the ID of the current unit, else of the removed
-  one, sharing most of its Linear issues: an issue's unit is its issue's,
-  and a project's unit keeps its ID as issues join or leave.
+  one, sharing most of its Linear issues, then of its pull requests: an
+  issue's unit is its issue's, a project's unit keeps its ID as issues join
+  or leave, and parts keep theirs.
 - `baum internal units <owner/name> --run linear_issue` (or `linear_project`)
   runs the scoper once through this computer's Linear connection and saves
   its units before printing them.
@@ -1146,15 +1156,16 @@ the scheduler's units worker and readies a review's units:
 
 - **Run.** It runs the picked scoper and then removes the units of the other
   scopers a repository can pick, so a repository's units are one scoper's.
-  Picking one again brings its units back under their IDs. A failed run,
-  such as a Linear scoper's while Linear is not connected, changes nothing:
-  the repository keeps the units it had.
+  Picking one again brings its units back under their IDs. A Linear scoper
+  while Linear is not connected (`linear.ErrNotConnected`) gives way to the
+  session scoper, so the units stay current; any other failed run, such as
+  a failed Linear request, changes nothing.
 - **When.** The scheduler runs it where it ran the session scoper (after a
   session's scope). A tile review's `EnsureUnits` goes to the session
   scoper's when it is picked; otherwise it runs the picked scoper, whose
-  Linear reads the cache mostly answers. A settings change has every picked
-  repository whose units are not all the picked scoper's (or that has none
-  of a Linear scoper's) run it.
+  Linear reads the cache mostly answers. A settings change, and Linear
+  connecting, has every picked repository whose units are not all the
+  picked scoper's (or that has none of a Linear scoper's) run it.
 
 ## Review unit sources
 
