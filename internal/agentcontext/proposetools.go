@@ -633,6 +633,7 @@ func proposeTools() []Tool {
 			`"remove":{"type":"array","maxItems":8,"items":{"type":"integer","minimum":1}}},` +
 			`"minProperties":1,"additionalProperties":false}`),
 		Proposes: true,
+		Reads:    []string{"/api/groups"},
 		Call: func(ctx context.Context, c CallContext, args json.RawMessage) (string, error) {
 			var a GroupChange
 			if err := strictArgs(args, &a); err != nil {
@@ -640,6 +641,12 @@ func proposeTools() []Tool {
 			}
 			if !c.HasPage || c.Page.Page != PageGroup || c.Page.Group == "" {
 				return "", ErrNotCurrentPage
+			}
+			if !validSegment(c.Page.Group) {
+				return "", ErrNotCurrentPage
+			}
+			if body, _, err := c.get(ctx, "/api/groups/"+c.Page.Group, nil); err == nil && isUnit(body) {
+				return "", errUnitFixed
 			}
 			return propose(ctx, c, PageGroup, TargetGroup+c.Page.Group, a)
 		},

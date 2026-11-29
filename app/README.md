@@ -1585,7 +1585,9 @@ unit's intent). A pull request is held by one row only (`groupRows`,
 then a stack. A unit takes a row only for two or more shown pull requests no
 other row holds, so a pull request in several units shows under the first of
 them, and a unit's lone shown pull request keeps its own row; its other units
-are on its page's "Part of" line.
+are on its page's "Part of" line. A stack keeps its row, for its merge order
+and overview, when all of a unit's shown pull requests are in it; that unit
+is reached from "Part of".
 A stack's page (`?group=<id>` of a stack group) is its overview, under a bar
 with its name, the way back and Refresh: the Stack chip, repository and count,
 "Stacked on", the size and review time summed, Risk, What changed and the
@@ -1619,28 +1621,33 @@ repositories are not supported yet.
 
 A review unit's page (`?group=<unit id>`; `api/groups` lists units after the
 groups, with `unit`: kind, intent and scoper) is a group's page with the
-unit's title as heading and its kind as a badge ("Feature unit"). Under the
+unit's title as heading and its kind as a badge ("Feature unit"); the
+review's change kind is left out when it is the unit's kind. Under the
 title are its intent and, folded to a line ("3 pull requests · 2 issues · 1
 session"), its members as the "Part of" line shows them (`api/units/<id>`):
 why the unit was formed, then each pull request, Linear issue and session with
-why it is in the unit. It has no Rename, Add, Remove or Delete: its scoper
-keeps its members. Its review, versions, Generate and Regenerate, rail and
+why it is in the unit; a failed read says so with Retry. It has no Rename,
+Add, Remove or Delete: its scoper keeps its members, and the chat's
+`propose_group` and `delete_group` refuse a unit. Its review, versions, Generate and Regenerate, rail and
 Activity are a group's, in the unit's words ("No unit review yet", "Generating
 the unit review"); an outdated unit says pull requests joined or left it or
 got new commits. A unit with fewer than two open or merged pull requests has
 no review of its own: the page says so and links to that pull request's
-review, in a notice over a unit review saved before. The units, in the lists
-and on their page, are read again on the decisions event, which the session
-scoper sends when it saves units. A pull request's page leaves its units out of the stacks and groups
-it links on its subtitle line; they are on its "Part of" line instead, and Go
-to lists them as "Review unit".
+review, in a notice over a unit review saved before. Until the unit is read
+the page offers no Generate, so it never offers one for such a unit. The
+units, in the lists and on their page, are read again on the decisions
+event, which the session scoper sends when it saves units. A pull request's
+page leaves its units out of the stacks and groups it links on its subtitle
+line; they are on its "Part of" line instead. Go to lists them as "Review
+unit", and Jobs tags a unit's job "Review unit".
 
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
 each: "Part of", the unit's kind as a pill, its title and how many pull
 requests and Linear issues it holds. A pull request in no unit has no such
-line. A line opens (and closes) the unit (a long title is cut, whole on
-hover), with "Open unit" at the line's end, which opens the unit's page (below): its full title, intent and why it was formed, then its pull requests,
+line. "Open unit", at the line's end, opens the unit's page (above). The
+line itself opens (and closes) the unit, a long title cut and whole on
+hover: its full title, intent and why it was formed, then its pull requests,
 Linear issues and sessions, each with its state and why it is in the unit
 (the reason, then how it was found, such as "commit link", and the
 confidence). This pull request is marked and not linked; a sibling the app lists

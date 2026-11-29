@@ -1147,8 +1147,8 @@ func callRelatedPullRequests(ctx context.Context, c CallContext, args json.RawMe
 	return compactJSON(out)
 }
 
-// groupMembers are the review groups and stacks the pull request is in, with
-// their members.
+// groupMembers are the review groups, stacks and review units the pull
+// request is in, with their members.
 func (c CallContext) groupMembers(ctx context.Context, repository string, number int) ([]map[string]any, error) {
 	body, _, err := c.get(ctx, "/api/groups", nil)
 	if err != nil {
@@ -1156,11 +1156,12 @@ func (c CallContext) groupMembers(ctx context.Context, repository string, number
 	}
 	var list struct {
 		Groups []struct {
-			ID         string `json:"id"`
-			Name       string `json:"name"`
-			Stack      bool   `json:"stack"`
-			Repository string `json:"repository"`
-			Members    []int  `json:"members"`
+			ID         string          `json:"id"`
+			Name       string          `json:"name"`
+			Stack      bool            `json:"stack"`
+			Unit       json.RawMessage `json:"unit"`
+			Repository string          `json:"repository"`
+			Members    []int           `json:"members"`
 		} `json:"groups"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
@@ -1169,7 +1170,7 @@ func (c CallContext) groupMembers(ctx context.Context, repository string, number
 	out := []map[string]any{}
 	for _, g := range list.Groups {
 		if strings.EqualFold(g.Repository, repository) && slices.Contains(g.Members, number) {
-			out = append(out, map[string]any{"id": g.ID, "name": g.Name, "stack": g.Stack, "members": g.Members})
+			out = append(out, map[string]any{"id": g.ID, "name": g.Name, "stack": g.Stack, "unit": len(g.Unit) > 0 && string(g.Unit) != "null", "members": g.Members})
 		}
 	}
 	return out, nil

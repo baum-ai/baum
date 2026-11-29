@@ -1,7 +1,7 @@
 import { type ReactNode, useContext, useEffect, useId, useState } from "react";
 import { ChevronRightIcon, MergeIcon, SessionsIcon } from "@baum/viewer/components/icons";
 import { SectionLabel } from "@baum/viewer/components/section-label";
-import { Badge } from "@baum/viewer/components/ui";
+import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
 import { appURL, request, type PR } from "./api";
 import { DecisionsRevision } from "./decisions";
@@ -145,8 +145,9 @@ export function PartOf({
  *  Linear lately are read once `active` (the unit opened), so the page never
  *  waits on Linear; a failed read is tried again when it is active next.
  *  `count` leaves out a key a pull request only named until Linear read it. */
-export function useUnitIssues(unit: Unit, active: boolean) {
-  const pending = unit.issues.filter((issue) => issue.pending).map((issue) => issue.key);
+export function useUnitIssues(unit: Unit | null, active: boolean) {
+  const all = unit?.issues ?? [];
+  const pending = all.filter((issue) => issue.pending).map((issue) => issue.key);
   // What Linear answered for these pending keys; a refetch that brings other
   // keys reads again.
   const pendingKeys = pending.join(",");
@@ -177,29 +178,34 @@ export function useUnitIssues(unit: Unit, active: boolean) {
       });
     return () => abort.abort();
   }, [wantsRead, pendingKeys]);
-  const issues = shownIssues(unit.issues, read);
+  const issues = shownIssues(all, read);
   const count = issues.filter((issue) => !(issue.reading && issue.method === "named_by")).length;
   return { issues, count };
 }
 
-/** One review unit, as `api/units/<id>` describes it; null until read or
- *  when it cannot be read. Read again with `revision`. */
+/** One review unit, as `api/units/<id>` describes it: `unit` is null until
+ *  read, and `failed` once a read failed, until `retry` reads it again. Read
+ *  again with `revision` and on the decisions event. */
 export function useUnit(id: string, revision: unknown) {
   const [unit, setUnit] = useState<Unit | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const events = useContext(DecisionsRevision);
   useEffect(() => {
     if (!id) return;
     const abort = new AbortController();
     request<{ unit?: Unit }>(`api/units/${encodeURIComponent(id)}`, undefined, "GET", abort.signal)
       .then((answer) => {
-        if (!abort.signal.aborted && answer.unit) setUnit(answer.unit);
+        if (abort.signal.aborted) return;
+        setFailed(!answer.unit);
+        if (answer.unit) setUnit(answer.unit);
       })
       .catch(() => {
-        /* The page reads the same without its members' reasons. */
+        if (!abort.signal.aborted) setFailed(true);
       });
     return () => abort.abort();
-  }, [id, revision, events]);
-  return unit;
+  }, [id, revision, events, attempt]);
+  return { unit, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
 /** "3 pull requests · 2 issues": what a unit holds. */
@@ -412,13 +418,13 @@ export function UnitMembers({
  *  unit, as the pull request page's "Part of" does. Until the unit is read,
  *  the line counts `members`. */
 export function UnitAbout({
-  unit,
+  read: { unit, failed, retry },
   intent,
   members,
   repository,
   linkPrefix,
 }: {
-  unit: Unit | null;
+  read: ReturnType<typeof useUnit>;
   intent: string;
   members: number;
   repository: string;
@@ -426,7 +432,7 @@ export function UnitAbout({
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const { issues, count: issueCount } = useUnitIssues(unit ?? NO_UNIT, open);
+  const { issues, count: issueCount } = useUnitIssues(unit, open);
   return (
     <div className="local-group-fold">
       {intent ? <p className="text-base text-secondary">{intent}</p> : null}
@@ -457,6 +463,13 @@ export function UnitAbout({
               repository={repository}
               linkPrefix={linkPrefix}
             />
+          ) : failed ? (
+            <p className="local-unit-head text-base text-secondary">
+              The unit's members couldn't be read.{" "}
+              <Button variant="secondary" size="tiny" onClick={retry}>
+                Retry
+              </Button>
+            </p>
           ) : (
             <LoadingStatus block>Loading the unit…</LoadingStatus>
           )}
@@ -465,17 +478,6 @@ export function UnitAbout({
     </div>
   );
 }
-
-const NO_UNIT: Unit = {
-  id: "",
-  kind: "",
-  title: "",
-  intent: "",
-  reasons: [],
-  pull_requests: [],
-  issues: [],
-  sessions: [],
-};
 
 function UnitList({ label, children }: { label: string; children: ReactNode }) {
   return (

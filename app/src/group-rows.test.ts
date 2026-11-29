@@ -29,16 +29,22 @@ it("holds each pull request in one row: a person's group, then a unit, then a st
     held(
       [
         group("stack", [1, 2, 3], "stack"),
-        group("unit", [2, 3, 4], "unit"),
+        group("unit", [2, 3, 6], "unit"),
         group("mine", [4, 5], "group"),
       ],
-      rows(1, 2, 3, 4, 5),
+      rows(1, 2, 3, 4, 5, 6),
     ),
   ).toEqual([
     ["mine", [4, 5]],
-    ["unit", [2, 3]],
+    ["unit", [2, 3, 6]],
     ["stack", [1]],
   ]);
+});
+
+it("keeps a stack's row when a unit's pull requests are all in it", () => {
+  expect(
+    held([group("stack", [1, 2, 3], "stack"), group("unit", [2, 3, 9], "unit")], rows(1, 2, 3)),
+  ).toEqual([["stack", [1, 2, 3]]]);
 });
 
 it("gives a unit a row only for two or more pull requests no other row holds", () => {

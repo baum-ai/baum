@@ -1023,7 +1023,7 @@ function GroupRow({
             {metadata}
           </p>
           {!group.stack && !isActiveJob(job) && group.version_count === 0 ? (
-            <span className="inbox-activity">No {group.unit ? "unit" : "group"} review yet</span>
+            <span className="inbox-activity">No {groupKind(group).toLowerCase()} review yet</span>
           ) : null}
         </div>
       </div>

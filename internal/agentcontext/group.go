@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -46,6 +47,18 @@ func groupOf(ctx context.Context, c CallContext, args json.RawMessage) (id strin
 	return groupFor(ctx, c, a.Repository, a.ID)
 }
 
+// errUnitFixed refuses a change to a review unit, which the group routes
+// read but whose name and members its scoper keeps.
+var errUnitFixed = errors.New("this is a review unit: its scoper keeps its name and pull requests, so it cannot be renamed, changed or deleted")
+
+// isUnit says a group route's answer is a review unit's.
+func isUnit(group json.RawMessage) bool {
+	var v struct {
+		Unit json.RawMessage `json:"unit"`
+	}
+	return json.Unmarshal(group, &v) == nil && len(v.Unit) > 0 && string(v.Unit) != "null"
+}
+
 // groupFor resolves a group by id, an empty id meaning the open group page's
 // or, for an action, the one group its pull request is in, and checks that
 // the group belongs to the call's repository.
@@ -59,10 +72,13 @@ func groupFor(ctx context.Context, c CallContext, repository, id string) (string
 	}
 	if id == "" && c.bound() {
 		// An action's group is the one its pull request is in, when it is in
-		// exactly one.
+		// exactly one; a group or stack before the review units it is in.
 		groups, err := c.groupsOf(ctx, repository, c.Consumer.PullRequest)
 		if err != nil {
 			return "", nil, err
+		}
+		if plain := slices.DeleteFunc(slices.Clone(groups), func(g groupRef) bool { return g.Unit }); len(plain) > 0 {
+			groups = plain
 		}
 		switch len(groups) {
 		case 1:

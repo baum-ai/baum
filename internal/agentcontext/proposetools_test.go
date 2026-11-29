@@ -251,3 +251,21 @@ func TestSaveRefusesAfterThePersonNavigated(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A review unit opens the group page, but its scoper keeps its name and pull
+// requests: a proposal to change it is refused and records nothing.
+func TestProposeGroupRefusesAUnit(t *testing.T) {
+	rec := &takeAll{}
+	s := New(Options{API: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"u1","repository":"acme/web","name":"Unit","members":[1,2],"unit":{"kind":"fix","intent":"","scoper":"session"}}`))
+	}), Proposers: map[string]Proposer{PageGroup: rec}})
+	token, id := chat(t, s)
+	setPage(t, s, id, PageContext{Page: PageGroup, Repository: "acme/web", Group: "u1"})
+	if text, failed := data(t, s, token, "propose_group", map[string]any{"name": "Renamed"}); !failed || !strings.Contains(text, "review unit") {
+		t.Errorf("propose_group on a unit: %v %s", failed, text)
+	}
+	if len(s.Proposals.List(id)) != 0 {
+		t.Error("a refused proposal was recorded")
+	}
+}

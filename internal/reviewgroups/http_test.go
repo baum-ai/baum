@@ -358,6 +358,15 @@ func TestUnitReviewOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &list); status != http.StatusOK || err != nil {
 		t.Fatalf("list %d %s", status, raw)
 	}
+	// A unit none of whose pull requests the index lists is left out.
+	quiet, err := f.store.ReplaceUnits(ctx, "acme/demo", "other", []Unit{{Title: "Old work", Members: []Member{member(40), member(41)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, raw = f.do(t, http.MethodGet, "/api/groups", "")
+	if err := json.Unmarshal(raw, &list); status != http.StatusOK || err != nil || slices.ContainsFunc(list.Groups, func(v View) bool { return v.ID == quiet[0].ID }) {
+		t.Fatalf("list with an unlisted unit %d %s", status, raw)
+	}
 	listed := slices.IndexFunc(list.Groups, func(v View) bool { return v.ID == id })
 	if listed < 0 || list.Groups[listed].Unit == nil || list.Groups[listed].Unit.Scoper != "session" || list.Groups[listed].VersionCount != 3 || list.Groups[listed].Outdated || !reflect.DeepEqual(list.Groups[listed].Members, []int{7, 8}) {
 		t.Fatalf("listed unit %s", raw)

@@ -97,6 +97,8 @@ type Answers = {
   groups: ReturnType<typeof unitGroup>[];
   unit: Unit;
   jobs?: Job[];
+  /** The next unit reads fail. */
+  unitFails?: boolean;
 };
 
 /** Adds `answers` to the fixture's: the unit joins its groups, and its own
@@ -120,7 +122,10 @@ async function routeUnit(page: Page, answers: Answers) {
   );
   await page.route(
     (url) => url.pathname.endsWith(`/api/units/${ID}`),
-    (route) => route.fulfill({ json: { unit: answers.unit } }),
+    (route) =>
+      answers.unitFails
+        ? route.fulfill({ status: 500, json: { code: "internal", message: "down" } })
+        : route.fulfill({ json: { unit: answers.unit } }),
   );
   await page.route(
     (url) => url.pathname.endsWith("/api/jobs"),
@@ -271,13 +276,28 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(notice).toBeVisible();
   await expect(page.getByRole("button", { name: "Regenerate" }).first()).toBeVisible();
 
-  // Current: the review alone.
+  // Current: the review alone. Its change kind, the unit's own, is not
+  // repeated beside the unit's badge.
   answers.groups = [unitGroup({ versions: 1 })];
   await page.reload();
   await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
+  await expect(page.getByText("Feature unit", { exact: true })).toBeVisible();
+  await expect(page.getByText("Feature", { exact: true })).toHaveCount(0);
   await expect(notice).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "No unit review yet" })).toHaveCount(0);
   await shoot(page, "unit-page");
+
+  // A unit that cannot be read says so where its members would be, and
+  // reads it again on Retry.
+  answers.unitFails = true;
+  await page.reload();
+  await page.getByRole("button", { name: "2 pull requests" }).click();
+  await expect(page.getByText("The unit's members couldn't be read.")).toBeVisible();
+  answers.unitFails = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Unit members" }).getByText(answers.unit.reasons[0]!),
+  ).toBeVisible();
 
   // A unit with one pull request to review has its review stand in: over a
   // saved unit review it says so, and without one it says so in its place.

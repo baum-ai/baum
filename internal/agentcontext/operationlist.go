@@ -1660,6 +1660,9 @@ func groupOperations() []Operation {
 			if c.Page.Group == "" || !validSegment(c.Page.Group) {
 				return OperationRequest{}, ErrNotCurrentPage
 			}
+			if body, _, err := c.get(ctx, "/api/groups/"+c.Page.Group, nil); err == nil && isUnit(body) {
+				return OperationRequest{}, errUnitFixed
+			}
 			return OperationRequest{Target: TargetGroup + c.Page.Group, Vars: map[string]string{"id": c.Page.Group}, Body: json.RawMessage(`{}`)}, nil
 		},
 		Describe: func(ctx context.Context, c OperationContext, req OperationRequest) (OperationSummary, error) {
@@ -1678,6 +1681,9 @@ func groupOperations() []Operation {
 			}
 			if missing || json.Unmarshal(body, &g) != nil {
 				return OperationSummary{}, errors.New("the group no longer exists")
+			}
+			if isUnit(body) {
+				return OperationSummary{}, errUnitFixed
 			}
 			members := make([]string, 0, len(g.Members))
 			for _, n := range g.Members {

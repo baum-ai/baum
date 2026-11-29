@@ -54,6 +54,8 @@ var ErrGroupsUnavailable = errors.New("review groups are not available")
 type groupInputs struct {
 	pull
 	name, members string
+	// unit: the group is a review unit.
+	unit bool
 	// awaiting, with Item.AwaitMembers, are the members without a saved
 	// review of their current head.
 	awaiting []int
@@ -85,7 +87,7 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 	if err != nil {
 		return groupInputs{}, err
 	}
-	out := groupInputs{name: group.Name}
+	out := groupInputs{name: group.Name, unit: unit != nil}
 	parts := make([]string, 0, len(group.Members))
 	var missing []int
 	for _, number := range group.Members {

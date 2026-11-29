@@ -47,13 +47,19 @@ func TestPullRequestShowsLatestReviewAndGroups(t *testing.T) {
 
 func TestActionGroupDefaultsToItsPullRequestsOnlyGroup(t *testing.T) {
 	s, _ := fakeServer(t)
-	// Pull request 20 is in the stack group alone.
+	// Pull request 20 is in the stack group and a review unit: the stack
+	// comes first. #21 is in the unit alone.
 	one, _, revoke := mint(t, s, Consumer{Kind: Action, Repository: "acme/web", PullRequest: 20})
 	defer revoke()
 	for _, tool := range []string{"group", "group_versions"} {
 		if text, failed := data(t, s, one, tool, nil); failed || !strings.Contains(text, "g-stack") {
 			t.Errorf("%s of the only group: %v %s", tool, failed, text)
 		}
+	}
+	unitOnly, _, revokeUnit := mint(t, s, Consumer{Kind: Action, Repository: "acme/web", PullRequest: 21})
+	defer revokeUnit()
+	if text, failed := data(t, s, unitOnly, "group", nil); failed || !strings.Contains(text, "u-web") {
+		t.Errorf("group of a pull request in a unit alone: %v %s", failed, text)
 	}
 	// Pull request 12 is in two, 99 in none: the agent must name one.
 	for pr, want := range map[int]string{12: "g-web, g-stack", 99: "is in none"} {

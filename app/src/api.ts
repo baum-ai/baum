@@ -227,7 +227,9 @@ export function groupKind(group: Pick<ReviewGroup, "stack" | "unit">) {
  *  held by one row only: a group a person made first, then a review unit
  *  (oldest first), then a stack. A unit takes a row only for two or more
  *  pull requests no other row holds, so a pull request in several units, or
- *  a unit's lone shown pull request, stays where it is. */
+ *  a unit's lone shown pull request, stays where it is; and a stack keeps
+ *  its row when every one of them is in it, for its merge order and
+ *  overview. Such a unit is reached from its pull requests' "Part of". */
 export function groupRows<R>(
   groups: ReviewGroup[],
   rows: R[],
@@ -250,6 +252,16 @@ export function groupRows<R>(
         (a, b) => group.members.indexOf(pullOf(a).number) - group.members.indexOf(pullOf(b).number),
       );
     if (members.length < (group.unit ? 2 : 1)) continue;
+    if (
+      group.unit &&
+      groups.some(
+        (stack) =>
+          stack.stack &&
+          sameRepository(stack.repository, group.repository) &&
+          members.every((m) => stack.members.includes(pullOf(m).number)),
+      )
+    )
+      continue;
     for (const member of members) held.add(member);
     out.push({ group, members });
   }
@@ -333,6 +345,8 @@ export type Job = {
   /** A review group job names its group; its `pr` is 0. */
   group?: string;
   group_name?: string;
+  /** The group job's group is a review unit. */
+  unit?: boolean;
   members?: string;
   /** When the job last changed. */
   updated_at?: string;

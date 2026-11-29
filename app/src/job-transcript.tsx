@@ -388,7 +388,7 @@ function JobFacts({
       <h2>Details</h2>
       <dl>
         {target ? (
-          <Fact label={job.group ? "Review group" : "Pull request"}>
+          <Fact label={job.group ? (job.unit ? "Review unit" : "Review group") : "Pull request"}>
             <Link href={target}>
               {job.group ? job.group_name || job.group : `#${job.pr}${title ? ` ${title}` : ""}`}
             </Link>

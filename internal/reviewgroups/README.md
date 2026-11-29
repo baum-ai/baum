@@ -245,8 +245,10 @@ A pull request's page shows the units it is in, and a unit's page its
 members (`UnitsAPI`, below). Unit reviews are read through the
 group routes by the unit's ID (`GET /api/groups/{id}`, its `versions`,
 `document`, `patch` and `file`), with `outdated` as `UnitOutdated` has it.
-`GET /api/groups` lists every live unit with a pull request after the groups,
-read the same way, so the app's lists and pages take units as groups.
+`GET /api/groups` lists, after the groups and read the same way, every live
+unit with a pull request the review index lists (open or saved), so the
+app's lists and pages take units as groups and the list does not grow with
+all history.
 
 ## Storage
 
@@ -424,8 +426,8 @@ stack summary (or null) and whether that summary read every open member's
 latest saved review. Its `versions` route answers `[]` and its `document`,
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
 A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
-members) adds `unit`: `{kind, intent, scoper}`; the list holds every live
-unit with a pull request after the groups.
+members) adds `unit`: `{kind, intent, scoper}`; the list holds, after the
+groups, every live unit with a pull request the review index lists.
 
 `GET /api/units?repository=&pr=` (`UnitsAPI`) answers `{"units":[UnitView]}`,
 the units the pull request is in, oldest first (none is `[]`): each unit's

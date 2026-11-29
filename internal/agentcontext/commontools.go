@@ -282,9 +282,10 @@ func pullCandidates(body json.RawMessage) []candidate {
 func groupCandidates(body json.RawMessage) []candidate {
 	var list struct {
 		Groups []struct {
-			ID         string `json:"id"`
-			Name       string `json:"name"`
-			Repository string `json:"repository"`
+			ID         string          `json:"id"`
+			Name       string          `json:"name"`
+			Repository string          `json:"repository"`
+			Unit       json.RawMessage `json:"unit"`
 		} `json:"groups"`
 	}
 	if json.Unmarshal(body, &list) != nil {
@@ -293,7 +294,12 @@ func groupCandidates(body json.RawMessage) []candidate {
 	var out []candidate
 	for _, g := range list.Groups {
 		if g.ID != "" {
-			out = append(out, candidateOf("group", g.Name, g.Repository, "", PageContext{Page: PageGroup, Repository: g.Repository, Group: g.ID}))
+			// A review unit opens the group page too; it says what it is.
+			detail := g.Repository
+			if len(g.Unit) > 0 && string(g.Unit) != "null" {
+				detail += " · review unit"
+			}
+			out = append(out, candidateOf("group", g.Name, detail, "", PageContext{Page: PageGroup, Repository: g.Repository, Group: g.ID}))
 		}
 	}
 	return out

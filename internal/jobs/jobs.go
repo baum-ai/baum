@@ -197,6 +197,8 @@ type Prepared struct {
 	// confirmation covers like a pull request's head.
 	GroupName string `json:"group_name,omitempty"`
 	Members   string `json:"members,omitempty"`
+	// Unit: the group is a review unit, as the app names its job.
+	Unit bool `json:"unit,omitempty"`
 	// Awaiting are the members a group job found without a saved review of
 	// their current head (only with Item.AwaitMembers): their reviews were
 	// queued with it.

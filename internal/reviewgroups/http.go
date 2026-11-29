@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -242,15 +243,24 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		views = append(views, View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current[g.Repository])})
 	}
 	// Review units follow the groups, as Reviewable reads them: those with a
-	// pull request, which the lists can show.
+	// pull request the index lists, open or saved, so the list keeps to
+	// what the app can show rather than growing with all history.
 	units, err := h.Store.AllUnits(r.Context())
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	listed := map[string]map[int]bool{}
+	for _, entry := range snapshot.Entries {
+		repository := strings.ToLower(entry.PullRequest.Repository)
+		if listed[repository] == nil {
+			listed[repository] = map[int]bool{}
+		}
+		listed[repository][entry.PullRequest.Number] = true
+	}
 	for _, u := range units {
 		g := u.Group()
-		if len(g.Members) == 0 {
+		if !slices.ContainsFunc(g.Members, func(n int) bool { return listed[g.Repository][n] }) {
 			continue
 		}
 		summary, ok := summaries[g.ID]

@@ -854,3 +854,23 @@ func TestOperationFlags(t *testing.T) {
 		}
 	}
 }
+
+// A review unit opens the group page, but its scoper keeps its name and
+// pull requests: deleting it is refused before
+// the person is asked.
+func TestUnitPageRefusesGroupChanges(t *testing.T) {
+	f := newOpFixture(t)
+	units, err := f.groups.ReplaceUnits(context.Background(), "owner/repo", "session", []reviewgroups.Unit{{Title: "Search", Members: []reviewgroups.Member{
+		{Ref: reviewgroups.PullRequestRef(7), Method: "pr_created", Confidence: 1, Reason: "Opened by the session."},
+		{Ref: reviewgroups.PullRequestRef(8), Method: "pr_created", Confidence: 1, Reason: "Opened by the session."},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.page(agentcontext.PageContext{Page: agentcontext.PageGroup, Repository: "owner/repo", Group: units[0].ID})
+	for tool, args := range map[string]map[string]any{"propose_delete_group": {}} {
+		if _, text := f.propose(tool, args); !strings.Contains(text, "review unit") {
+			t.Errorf("%s on a unit page: %q", tool, text)
+		}
+	}
+}

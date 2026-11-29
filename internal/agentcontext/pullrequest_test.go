@@ -140,6 +140,7 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		 {"id":"g-web","repository":"acme/web","name":"Search","members":[12,13],"stack":false},
 		 {"id":"g-stack","repository":"acme/web","name":"Stack","members":[12,20],"stack":true},
 		 {"id":"g-solo","repository":"acme/web","name":"Solo","members":[13],"stack":false},
+		 {"id":"u-web","repository":"acme/web","name":"Unit","members":[20,21],"stack":false,"unit":{"kind":"feature","intent":"","scoper":"session"}},
 		 {"id":"g-evil","repository":"evil/secrets","name":"Loot","members":[12],"stack":false}]}`)
 	case strings.HasPrefix(p, "/api/groups/"):
 		id, rest, _ := strings.Cut(strings.TrimPrefix(p, "/api/groups/"), "/")
@@ -147,6 +148,7 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"g-web":   `{"id":"g-web","repository":"acme/web","name":"Search","members":[12,13],"stack":false,"landed":[],"outdated":true}`,
 			"g-stack": `{"id":"g-stack","repository":"acme/web","name":"Stack","members":[12,20],"stack":true,"landed":[],"outdated":false}`,
 			"g-evil":  `{"id":"g-evil","repository":"evil/secrets","name":"Loot","members":[1,2],"landed":[],"outdated":false}`,
+			"u-web":   `{"id":"u-web","repository":"acme/web","name":"Unit","members":[20,21],"landed":[],"outdated":false,"unit":{"kind":"feature","intent":"","scoper":"session"}}`,
 		}
 		group, ok := groups[id]
 		switch {
@@ -545,7 +547,8 @@ func TestToolsReadOnlyKnownRoutes(t *testing.T) {
 	}
 	// Only the propose_* tools propose; they read nothing and an action
 	// never sees them, except that propose_tile_type reads the open pull
-	// request's diff, as the diff tool does, to check a sample against it.
+	// request's diff, as the diff tool does, to check a sample against it,
+	// and propose_group reads the open group, to refuse a review unit.
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, tool := range s.tools {
@@ -555,6 +558,12 @@ func TestToolsReadOnlyKnownRoutes(t *testing.T) {
 		if tool.Name == "propose_tile_type" {
 			if !slices.Equal(tool.Reads, []string{"/api/index", "/api/facts", "/api/document", "/api/patch"}) || tool.Scope != ScopeGlobal {
 				t.Errorf("propose_tile_type reads %v in scope %v", tool.Reads, tool.Scope)
+			}
+			continue
+		}
+		if tool.Name == "propose_group" {
+			if !slices.Equal(tool.Reads, []string{"/api/groups"}) || tool.Scope != ScopeGlobal {
+				t.Errorf("propose_group reads %v in scope %v", tool.Reads, tool.Scope)
 			}
 			continue
 		}

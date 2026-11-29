@@ -23,6 +23,7 @@ import {
   backTo,
   automaticLabel,
   generateGroup,
+  groupKind,
   groupDocumentRequest,
   groupJob,
   isActiveJob,
@@ -225,8 +226,9 @@ function GroupReviewPage({
   usePageRefreshAction(refresh);
   const url = useUrlState();
   const back = backTo(url.search);
-  const word = group.unit ? "unit" : "group";
-  const unit = useUnit(group.unit ? group.id : "", `${group.updated_at}:${revision}`);
+  const word = groupKind(group).toLowerCase();
+  const unitRead = useUnit(group.unit ? group.id : "", `${group.updated_at}:${revision}`);
+  const unit = unitRead.unit;
   // A unit with fewer than two open or merged pull requests has no review of
   // its own: its pull request's review stands in for it.
   const reviewable = unit?.pull_requests.filter((p) => p.state === "open" || p.state === "merged");
@@ -279,6 +281,13 @@ function GroupReviewPage({
   ];
 
   const [doc, setDoc] = useState<ReviewDocument | null>(null);
+  // A unit's badge names its kind: the review's change kind beside it says
+  // nothing more when it is the same, so a version read leaves it out then.
+  const unitKind = group.unit?.kind;
+  const readKind = (read: ReviewDocument) =>
+    unitKind && read.summary.change_kind === unitKind
+      ? { ...read, summary: { ...read.summary, change_kind: "" } }
+      : read;
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [provenance, setProvenance] = useState<Provenance[]>([]);
@@ -287,7 +296,7 @@ function GroupReviewPage({
   // reader chose for a pull request.
   const loadVersion = useVersionLoader(
     group.id,
-    (version) => groupDocumentRequest(group.id, version),
+    (version) => groupDocumentRequest(group.id, version).then(readKind),
     doc?.review.version,
   );
   const history = useHistoryView(doc?.review.version, loadVersion);
@@ -366,7 +375,7 @@ function GroupReviewPage({
     const abort = new AbortController();
     setFailed(false);
     groupDocumentRequest(group.id, undefined, abort.signal)
-      .then(setDoc)
+      .then((read) => setDoc(readKind(read)))
       .catch(() => {
         if (!abort.signal.aborted) setFailed(true);
       });
@@ -643,7 +652,7 @@ function GroupReviewPage({
           // its members: it says why each is there instead.
           statistics: group.unit ? (
             <UnitAbout
-              unit={unit}
+              read={unitRead}
               intent={group.unit.intent}
               members={group.members.length}
               repository={group.repository}
@@ -813,6 +822,11 @@ function GroupReviewPage({
                 </a>
               ) : null}
             </section>
+          ) : group.unit && !unit && !unitRead.failed && !generating ? (
+            // Whether the unit has a review of its own waits for its read.
+            <div className="local-review-empty">
+              <LoadingStatus block>Loading the unit…</LoadingStatus>
+            </div>
           ) : !clone ? (
             <div className="local-review-empty">
               <h2>Needs a local clone</h2>
@@ -830,7 +844,7 @@ function GroupReviewPage({
               <LiveDot />
               <h2 role="status">
                 {job?.state === "queued"
-                  ? `${group.unit ? "Unit" : "Group"} review queued`
+                  ? `${groupKind(group)} review queued`
                   : `Generating the ${word} review`}
               </h2>
               <p>
