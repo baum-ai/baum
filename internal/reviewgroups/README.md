@@ -308,8 +308,9 @@ units, and only the lookup of its units:
   quarter of its own time, then goes on without it. With decision capture
   on, the pull request's linked root sessions whose scope was never
   extracted are scoped first (`decisionlog.SessionScoper.EnsureUnits`), so a
-  new session's pull request is in its unit; a session with a stored scope
-  costs nothing. A staged review reads it before its outline, its first
+  new session's pull request is in its unit, and the units are scoped again
+  so a pull request linked to a session later joins it; a session with a
+  stored scope costs no extraction. A staged review reads it before its outline, its first
   stage, and only the outline reads it; it waits at most 10 seconds
   (`generate.StagedUnitWait`), and the read ends two seconds sooner with what
   it has. Scoping the sessions is waited for at most 3 seconds and goes on

@@ -386,7 +386,7 @@ func TestSessionScoperKeepsIDsThroughAFailedCall(t *testing.T) {
 }
 
 // A review readies the units of its sessions: one never extracted gets its
-// scope and a unit at once; one with a stored scope costs nothing.
+// scope and a unit at once; one with a stored scope costs no extraction.
 func TestSessionScoperEnsureUnitsExtractsOnlyWhatIsMissing(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
@@ -397,9 +397,13 @@ func TestSessionScoperEnsureUnitsExtractsOnlyWhatIsMissing(t *testing.T) {
 	if err != nil || len(units) != 1 || units[0].Title != "SQLite session cache" || f.backend.calls != 1 {
 		t.Fatalf("%+v %v calls=%d", units, err, f.backend.calls)
 	}
+	// A pull request linked to the session later, through its commits,
+	// joins its unit at the next review without extracting again.
+	committed(t, f, f.target.ID, 12, "c9", "commit_ref")
 	scoper.EnsureUnits(ctx, "o/r", []Target{{Agent: f.target.Agent, ID: f.target.ID}})
-	if f.backend.calls != 1 {
-		t.Fatalf("calls=%d", f.backend.calls)
+	units, err = scoper.Units.UnitsOfSession(ctx, f.target.ID)
+	if err != nil || len(units) != 1 || !slices.Contains(unitMembers(units[0]), "p12") || f.backend.calls != 1 {
+		t.Fatalf("%+v %v calls=%d", units, err, f.backend.calls)
 	}
 }
 

@@ -1102,9 +1102,10 @@ requests they opened or made commits in form a unit.
   per repository (and one overall) goes at a time. A repository whose
   session scope is off (Session scope, "Gate") is left as it is. A tile
   review calls `EnsureUnits` with its pull request's linked sessions: each
-  one never scoped gets its scope through `Ensure`, and when one did, `Run`
-  scopes the repository again, so the pull request is in its unit for that
-  review. It logs what fails and never fails the review.
+  one never scoped gets its scope through `Ensure`, and when any has a
+  scope, `Run` scopes the repository again, so the pull request is in its
+  unit for that review, even one linked to the session after its scope was
+  extracted (re-linked commits). Unchanged units cost no model call. It logs what fails and never fails the review.
 - `baum internal units <owner/name> [--scoper session]` prints a
   repository's units as JSON.
 
