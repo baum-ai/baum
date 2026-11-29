@@ -597,8 +597,9 @@ test("merging a unit merges the picked pull requests in order and stops at a fai
     },
   );
   // GitHub is mocked: each pull request is open at the head shown, and #11
-  // is on main by the time it merges; a merge is answered here and reaches
+  // moves onto main once #7 merged; a merge is answered here and reaches
   // nothing.
+  let sevenMerged = false;
   await page.route(
     (url) => url.pathname.endsWith("/api/prs/merge-options"),
     (route) =>
@@ -609,7 +610,10 @@ test("merging a unit merges the picked pull requests in order and stops at a fai
           state: "OPEN",
           draft: false,
           head_sha: `e2e-head-${new URL(route.request().url()).searchParams.get("pr")}`,
-          base_ref: "main",
+          base_ref:
+            new URL(route.request().url()).searchParams.get("pr") === "11" && !sevenMerged
+              ? "reuse-pr-page"
+              : "main",
           mergeable: "MERGEABLE",
           merge_state_status: "CLEAN",
         },
@@ -622,6 +626,7 @@ test("merging a unit merges the picked pull requests in order and stops at a fai
     async (route) => {
       const { pr } = route.request().postDataJSON() as { pr: number };
       merged.push(pr);
+      if (pr === 7 && refuse !== 7) sevenMerged = true;
       await route.fulfill(
         pr === refuse
           ? { status: 422, json: { code: "blocked", message: "Required checks have not passed." } }

@@ -23,8 +23,7 @@ type Member = Unit["pull_requests"][number];
 /** The open pull request whose head branch is `entry`'s base: the one it is
  *  stacked on, which must merge first. A fork's branches are not the
  *  repository's, so a fork is never part of a stack. */
-function stackedOn(entry: Entry, open: Entry[]) {
-  const base = entry.pull_request.base_ref;
+function stackedOn(entry: Entry, open: Entry[], base = entry.pull_request.base_ref) {
   return base && !entry.pull_request.fork
     ? open.find(
         (other) =>
@@ -178,6 +177,43 @@ function UnitMergeDialog({
   const set = (number: number, patch: Partial<Row>) =>
     setRows((all) => all.map((row) => (row.member.number === number ? { ...row, ...patch } : row)));
 
+  // The repository's open pull requests as the dialog opened, for the one
+  // each is stacked on, in the unit or not.
+  const [open] = useState(() =>
+    entries.filter(
+      (e) => !e.historical && (e.pull_request.state || "OPEN").toUpperCase() === "OPEN",
+    ),
+  );
+  // The head branches of merged pull requests (the unit's, or any listed),
+  // by branch: a pull request still based on one would merge into it, not
+  // into the base, as when GitHub does not delete merged branches.
+  const [landed] = useState(() => {
+    const merged = new Set(
+      unit.pull_requests.filter((p) => p.state === "merged").map((p) => p.number),
+    );
+    const heads = new Map<string, number>();
+    for (const e of entries) {
+      const pr = e.pull_request;
+      if (
+        pr.head_ref &&
+        !pr.fork &&
+        (merged.has(pr.number) || pr.state.toUpperCase() === "MERGED") &&
+        !open.some((o) => o.pull_request.head_ref === pr.head_ref)
+      )
+        heads.set(pr.head_ref, pr.number);
+    }
+    return heads;
+  });
+  const refusal = (options: MergeOptions, entry: Entry) => {
+    const under = options.base_ref ? landed.get(options.base_ref) : undefined;
+    return (
+      mergeRefusal(options, entry) ||
+      (under != null
+        ? `Its base is #${under}'s branch, which merged. Change its base on GitHub first.`
+        : "")
+    );
+  };
+
   useEffect(() => {
     const abort = new AbortController();
     for (const row of rows) {
@@ -190,8 +226,7 @@ function UnitMergeDialog({
         "GET",
         abort.signal,
       ).then(
-        (options) =>
-          set(pr.number, { options, why: mergeRefusal(options, entry), checking: false }),
+        (options) => set(pr.number, { options, why: refusal(options, entry), checking: false }),
         (e) => {
           if (!abort.signal.aborted)
             set(pr.number, {
@@ -206,20 +241,16 @@ function UnitMergeDialog({
   }, []);
 
   const checking = rows.some((row) => row.checking);
-  // The repository's open pull requests as the dialog opened, for the one
-  // each is stacked on, in the unit or not.
-  const [open] = useState(() =>
-    entries.filter(
-      (e) => !e.historical && (e.pull_request.state || "OPEN").toUpperCase() === "OPEN",
-    ),
-  );
-  // Those GitHub reports ready start picked, once every answer is in.
+  // Where each now merges into, as GitHub answered when the dialog opened.
+  const under = (row: Row) => stackedOn(row.entry!, open, row.options?.base_ref || undefined);
+  // Those GitHub reports ready start picked, once every answer is in; not a
+  // stacked one, whose state GitHub reads again once the one under it merged.
   useEffect(() => {
     if (checking || picked) return;
     setPicked(
       new Set(
         rows
-          .filter((row) => row.entry && !row.why && readyToMerge(row.entry))
+          .filter((row) => row.entry && !row.why && readyToMerge(row.entry) && !under(row))
           .map((row) => row.member.number),
       ),
     );
@@ -230,8 +261,7 @@ function UnitMergeDialog({
   const chosen = new Set<number>();
   for (const row of rows) {
     if (!row.entry || row.why || row.checking) continue;
-    const under = stackedOn(row.entry, open);
-    const n = under?.pull_request.number;
+    const n = under(row)?.pull_request.number;
     if (n != null && !chosen.has(n)) {
       blocked.set(
         row.member.number,
@@ -300,15 +330,18 @@ function UnitMergeDialog({
     }
     setRunning(false);
     setFinished(true);
-    toast({
-      title: merged.length
-        ? `Merged ${formatCount(merged.length)} pull request${merged.length === 1 ? "" : "s"} on GitHub`
-        : "Nothing was merged",
-      detail: failed
-        ? `Merging stopped at #${failed.member.number}; the dialog says why.`
-        : undefined,
-      error: merged.length === 0 && Boolean(failed),
-    });
+    // The dialog lists each; a toast only for a dialog left while merging,
+    // where it would otherwise cover the dialog on a narrow window.
+    if (gone.current)
+      toast({
+        title: merged.length
+          ? `Merged ${formatCount(merged.length)} pull request${merged.length === 1 ? "" : "s"} on GitHub`
+          : "Nothing was merged",
+        detail: failed
+          ? `Merging stopped at #${failed.member.number}; the dialog says why.`
+          : undefined,
+        error: merged.length === 0 && Boolean(failed),
+      });
     await changed();
   };
 
@@ -405,9 +438,6 @@ function UnitMergeDialog({
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" size="compact" disabled={running} onClick={close}>
             Cancel
-            <kbd aria-hidden="true" className="key-hint">
-              Esc
-            </kbd>
           </Button>
           <Button
             size="compact"

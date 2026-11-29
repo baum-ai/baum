@@ -146,6 +146,8 @@ const box = (number: number) =>
   node.querySelector<HTMLInputElement>(`[data-unit-merge="${number}"] input`)!;
 const row = (number: number) => node.querySelector(`[data-unit-merge="${number}"]`)!.textContent;
 const open = async (members: Unit, entries: Entry[]) => {
+  // GitHub answers each with the base the list shows, unless a test says.
+  for (const e of entries) bases[e.pull_request.number] ??= e.pull_request.base_ref!;
   const changed = vi.fn(async () => {});
   await act(async () =>
     root.render(<UnitMergeButton unit={members} entries={entries} changed={changed} />),
@@ -197,12 +199,16 @@ it("stops at the first failure and says what merged and what was not tried", asy
 
 it("picks a stacked pull request only with the one under it, and merges it once GitHub moved it", async () => {
   await open(unit([{ number: 2 }, { number: 1 }]), [entry(2, { base: "branch-1" }), entry(1)]);
-  expect(box(2).checked).toBe(true);
+  // Ready, but GitHub reads it again once #1 merged: it starts unpicked.
+  expect(box(1).checked).toBe(true);
+  expect(box(2).checked).toBe(false);
+  expect(box(2).disabled).toBe(false);
   await act(async () => box(1).click());
   expect(box(2).checked).toBe(false);
   expect(box(2).disabled).toBe(true);
   expect(row(2)).toContain("Stacked on #1, which must merge first: pick it too.");
   await act(async () => box(1).click());
+  await act(async () => box(2).click());
   expect(box(2).checked).toBe(true);
   // GitHub has moved #2 onto main by the time #1 merged.
   bases[2] = "main";
@@ -214,6 +220,7 @@ it("stops before a stacked pull request GitHub leaves on its merged base's branc
   vi.useFakeTimers();
   bases[2] = "branch-1";
   await open(unit([{ number: 1 }, { number: 2 }]), [entry(1), entry(2, { base: "branch-1" })]);
+  await act(async () => box(2).click());
   await act(async () => button("Merge 2 pull requests").click());
   await act(async () => vi.runAllTimersAsync());
   expect(merges.map((m) => m.pr)).toEqual([1]);
@@ -226,4 +233,22 @@ it("leaves a pull request stacked on one outside the unit unpicked", async () =>
   await open(unit([{ number: 2 }]), [entry(2, { base: "branch-1" }), entry(1)]);
   expect(box(2).disabled).toBe(true);
   expect(row(2)).toContain("Stacked on #1, which must merge first.");
+});
+
+it("refuses a pull request still based on the branch of one that merged before", async () => {
+  // #1 merged before the dialog opened and GitHub kept its branch, so #2
+  // would merge into it.
+  const lower = entry(1);
+  lower.historical = true;
+  lower.pull_request.state = "MERGED";
+  bases[2] = "branch-1";
+  await open(unit([{ number: 1, state: "merged" }, { number: 2 }]), [
+    lower,
+    entry(2, { base: "branch-1" }),
+  ]);
+  expect(box(2).disabled).toBe(true);
+  expect(box(2).checked).toBe(false);
+  expect(row(2)).toContain(
+    "Its base is #1's branch, which merged. Change its base on GitHub first.",
+  );
 });
