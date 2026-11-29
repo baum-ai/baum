@@ -12,6 +12,8 @@ export type MergeOptions = {
   state: string;
   draft: boolean;
   head_sha: string;
+  /** The branch it merges into now; absent from an older daemon. */
+  base_ref?: string;
   mergeable: string;
   merge_state_status: string;
 };

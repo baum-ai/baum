@@ -1642,6 +1642,24 @@ leaves its units out of the stacks and groups it links on its subtitle line;
 they are on its "Part of" line instead. Go to lists them as "Review unit", and
 Jobs tags a unit's job "Review unit".
 
+A unit with an open pull request offers **Merge…** beside Regenerate and
+Approve unit (`src/unit-merge.tsx`). Its dialog lists the unit's pull
+requests in merge order (`mergeOrder`: after the one it is stacked on, its
+base branch being that one's head, then the oldest first), those that cannot
+merge last, each with its review and merge state (`PullRequestState`) and the
+method it merges with. It reads `GET /api/prs/merge-options` for each open
+one; a merged, closed or unlisted pull request, a conflict, a draft, one
+`mergeRefusal` rules out, and one stacked on an open pull request that is not
+picked cannot be picked and say why. Those `readyToMerge` starts picked;
+nothing is sent until **Merge N pull requests**. The picked ones go one at a
+time through `POST /api/prs/merge` with `defaultMergeMethod` and the head the
+page showed, as the Inbox's Merge all does, and the first refusal stops the
+rest ("Not tried"). Before a pull request stacked on one that just merged, it
+reads the merge options again, up to five times a second and a half apart,
+until `base_ref` has left that one's branch; otherwise it stops there rather
+than merge into a merged branch. The dialog stays open while it runs, then
+names what merged and where it stopped, with a toast.
+
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
 each: "Part of", the unit's kind as a pill, its title and how many pull

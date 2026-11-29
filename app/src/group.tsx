@@ -55,6 +55,7 @@ import { listedForGroup, useGroupRail, type RailMember } from "./group-rail";
 import { useLiveThreadsOf } from "./threads";
 import { kindLabel, UnitAbout, useUnit } from "./units";
 import { UnitApproveButton } from "./unit-approval";
+import { UnitMergeButton } from "./unit-merge";
 import { PRIMARY } from "./action-classes";
 
 const errorText = (error: unknown) =>
@@ -802,7 +803,8 @@ function GroupReviewPage({
           generation: { state: generationState, rewriting: generating && Boolean(doc) },
           // A unit's Regenerate waits for its read, which says whether it
           // has a review of its own.
-          // A unit with open pull requests is approved as a whole beside it.
+          // A unit with open pull requests is approved as a whole beside it,
+          // and its pull requests merged.
           beside:
             doc && !single && !(group.unit && !unit) ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -817,6 +819,15 @@ function GroupReviewPage({
                     repository={group.repository}
                     version={doc.review.version}
                     unit={unit}
+                  />
+                ) : null}
+                {unit ? (
+                  <UnitMergeButton
+                    unit={unit}
+                    entries={entries.filter((e) =>
+                      sameRepository(e.pull_request.repository, group.repository),
+                    )}
+                    changed={changed}
                   />
                 ) : null}
               </div>
