@@ -420,16 +420,18 @@ func (s *Store) Versions(ctx context.Context, id string) ([]VersionInfo, error) 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, VersionInfo{Metadata: *decoded.Latest, Members: decoded.Reviewed})
+		out = append(out, VersionInfo{Metadata: *decoded.Latest, Members: decoded.Reviewed, Commits: decoded.ReviewedCommits})
 	}
 	return out, rows.Err()
 }
 
 // VersionInfo is a version as Versions lists it: its metadata and the
-// members it covers, each at the head and with the review version it read.
+// members it covers, each at the head and with the review version it read,
+// and a unit's commits without a pull request it read.
 type VersionInfo struct {
 	store.Metadata
 	Members []ReviewedMember `json:"members"`
+	Commits []string         `json:"commits,omitempty"`
 }
 
 // Summary returns what the list shows of the group's versions.
@@ -609,18 +611,19 @@ func (p Publisher) Put(ctx context.Context, _ store.Key, previous, next store.Ve
 
 // UnitOutdated is Outdated for a review unit, whose review leaves out the
 // pull requests that closed unmerged and keeps those that merged: a member
-// left (reviewed but no longer in members), an open member joined (its
-// head known but not reviewed) or a member's current head differs from the
-// head reviewed. A member whose head is unknown (merged or closed) changes
-// nothing until the unit is reviewed again.
-func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string) bool {
+// left (reviewed but no longer in members), a reviewed member closed
+// unmerged (in closed), an open member joined (its head known but not
+// reviewed) or a member's current head differs from the head reviewed. A
+// member that merged, or whose head is unknown, changes nothing until the
+// unit is reviewed again.
+func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string, closed map[int]bool) bool {
 	if len(reviewed) == 0 {
 		return false
 	}
 	covered := map[int]bool{}
 	for _, member := range reviewed {
 		covered[member.Number] = true
-		if !slices.Contains(members, member.Number) {
+		if !slices.Contains(members, member.Number) || closed[member.Number] {
 			return true
 		}
 		if head := heads[member.Number]; head != "" && !strings.EqualFold(head, member.HeadSHA) {

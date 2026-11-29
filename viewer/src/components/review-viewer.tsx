@@ -425,6 +425,9 @@ export type ReviewViewerProps<F extends ReviewFile = ReviewFile> = {
   document: ReviewDocument | null;
   /** The earlier versions that can be read or compared, newest first. */
   versions?: number[];
+  /** What each version covered, by version, as a line under it in the
+   *  version menu. */
+  versionNotes?: Record<number, string>;
   /** Loads one earlier version. Required to read any of `versions`. */
   loadVersion?: LoadReviewVersion;
   /** The host's own history view, from `useHistoryView` with the same
@@ -702,6 +705,7 @@ function PaneIn({ children }: { children: ReactNode }) {
 function ReviewWorkspace<F extends ReviewFile>({
   document,
   versions = NO_VERSIONS,
+  versionNotes,
   loadVersion = noVersion,
   view: historyView,
   versionsFailed,
@@ -2012,6 +2016,7 @@ function ReviewWorkspace<F extends ReviewFile>({
                   currentVersion={document.review.version}
                   currentLabel={`Review v${document.review.version} · ${reviewGeneration(document, header?.generation).state === "current" ? "Current" : "Latest"}`}
                   versions={versions}
+                  notes={versionNotes}
                   view={historyView}
                   actions={header?.versionActions}
                   status={

@@ -242,9 +242,10 @@ feature, a Linear issue), with pull requests as members.
 - Each version records the members it covers, with the head and the saved
   review version it read, and the commit members it read
   (`Summary.ReviewedCommits`). `UnitOutdated` is a unit review's outdated
-  state: a member left, an open member joined, or an open member's head
-  moved; a member that merged or closed changes nothing until the unit is
-  reviewed again. A commit member that joined or left outdates it too.
+  state: a member left, a reviewed member closed unmerged (by the members'
+  states `API.Facts` reads, as the unit page shows them), an open member
+  joined, or an open member's head moved; a member that merged changes
+  nothing until the unit is reviewed again. A commit member that joined or left outdates it too.
 
 A unit is **approved** as a whole (`POST /api/groups/{id}/approve`, JSON
 `version`, `message`, `github`), as the hosted platform approves a stack:
@@ -499,7 +500,7 @@ Behind the daemon's authenticated host. JSON is decoded strictly; errors are
 | `GET /api/groups/{id}` | one group (404 when missing or deleted) |
 | `PATCH /api/groups/{id}` `{"name"?,"members"?:[number]}` | rename or set members |
 | `DELETE /api/groups/{id}` | delete (204) |
-| `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape), newest first |
+| `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape) and, for a unit, `commits` (the commits without a pull request it read), newest first |
 | `GET /api/groups/{id}/document?version=` | the latest or the named version |
 | `GET /api/groups/{id}/patch?version=&path=&hunk=` | `{"patch": string or null}` |
 

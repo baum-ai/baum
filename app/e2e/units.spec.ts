@@ -742,6 +742,11 @@ test("merging a unit merges the picked pull requests in order and stops at a fai
   await expect(row(10)).toContainText("It is a draft.");
   await expect(row(7)).toContainText("Approved");
   await expect(row(7)).toContainText("Squash and merge");
+  // Approval, checks and merge state each show: #11, behind its base, still
+  // says its checks pass.
+  await expect(row(11)).toContainText("Approved");
+  await expect(row(11)).toContainText("Checks passing");
+  await expect(row(11)).toContainText("Behind base");
   // In merge order, stack order before age (#7 above the older #11), and
   // those that cannot merge last.
   const order = await dialog
@@ -778,4 +783,51 @@ test("merging a unit merges the picked pull requests in order and stops at a fai
   await expect(row(7)).toContainText("Merged");
   expect(merged).toEqual([7, 11]);
   await shoot(page, "unit-merged");
+});
+
+test("a unit without a review of its own still offers Merge…", async ({ page }) => {
+  await routeUnit(page, { groups: [unitGroup({ versions: 0 })], unit: unitView(OPEN) });
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await expect(page.getByRole("heading", { name: "No unit review yet" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve unit…" })).toHaveCount(0);
+  await shoot(page, "unit-merge-no-review");
+  await page.getByRole("button", { name: "Merge…" }).click();
+  await expect(page.getByRole("dialog", { name: "Merge unit" })).toBeVisible();
+});
+
+test("a unit's version menu says what each version covered", async ({ page }) => {
+  const answers: Answers = { groups: [unitGroup({ versions: 2 })], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/versions`),
+    (route) =>
+      route.fulfill({
+        json: [
+          {
+            version: 2,
+            model: "claude-sonnet-4-5",
+            recorded_cost_usd: null,
+            members: [
+              { number: 7, head_sha: "c0ffee1234567890", review_version: 3 },
+              { number: 11, head_sha: "beadfeed98765432", review_version: 1 },
+            ],
+            commits: [COMMITS[0]!.sha, COMMITS[1]!.sha],
+          },
+          {
+            version: 1,
+            model: "claude-sonnet-4-5",
+            recorded_cost_usd: null,
+            members: [{ number: 7, head_sha: "abcdef0123456789", review_version: 2 }],
+          },
+        ],
+      }),
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "Review version" }).click();
+  const menu = page.getByRole("group", { name: "Review version options" });
+  await expect(menu).toContainText("#7 at c0ffee1, #11 at beadfee · commits 1aea84f, 73f2411");
+  await expect(menu.getByRole("button", { name: "View v1" })).toContainText("#7 at abcdef0");
+  await shoot(page, "unit-versions");
 });

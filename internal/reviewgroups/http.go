@@ -47,6 +47,9 @@ type API struct {
 	// Reviewer posts a unit's approvals to GitHub when asked; nil refuses
 	// posting them.
 	Reviewer Reviewer
+	// Facts reads a unit's members' states, as UnitsAPI.Facts; a reviewed
+	// member that closed unmerged outdates the unit's review. Nil reads none.
+	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
 
 	patches chan struct{}
 	// patcher is the Patcher Handler made when Patch was nil; Close closes it.
@@ -84,10 +87,10 @@ type UnitAbout struct {
 }
 
 // unitView is a review unit's view as a group with summary.
-func unitView(g Group, u Unit, summary Summary, current map[int]string) View {
+func unitView(g Group, u Unit, summary Summary, current map[int]string, closed map[int]bool) View {
 	// A commit that joined or left since the version outdates it too.
 	commits := len(summary.Reviewed) > 0 && !sameSet(u.Commits(), summary.ReviewedCommits)
-	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current),
+	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current, closed),
 		Unit: &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits())}}
 }
 
@@ -192,6 +195,26 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 	return out
 }
 
+// closedMembers is which of a repository's pull requests have closed
+// unmerged, as Facts reads them; none without Facts or when it fails, since
+// it only marks a unit review outdated.
+func (h *API) closedMembers(ctx context.Context, repository string, pulls []int) map[int]bool {
+	if h.Facts == nil || len(pulls) == 0 {
+		return nil
+	}
+	facts, err := h.Facts(ctx, repository, pulls, nil, nil)
+	if err != nil {
+		return nil
+	}
+	out := map[int]bool{}
+	for number, pull := range facts.Pulls {
+		if pull.State == "closed" {
+			out[number] = true
+		}
+	}
+	return out
+}
+
 // view answers one group. A stack group's combined review versions, which
 // releases before stack overviews wrote, stay stored but are not reported.
 // unit is the review unit g is, as Reviewable reads it; nil for a group.
@@ -208,7 +231,7 @@ func (h *API) view(ctx context.Context, g Group, unit *Unit, snapshot reviewinde
 		return View{}, err
 	}
 	if unit != nil {
-		return unitView(g, *unit, summary, heads(snapshot)[g.Repository]), nil
+		return unitView(g, *unit, summary, heads(snapshot)[g.Repository], h.closedMembers(ctx, g.Repository, g.Members)), nil
 	}
 	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, heads(snapshot)[g.Repository])}, nil
 }
@@ -270,16 +293,28 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		}
 		listed[repository][entry.PullRequest.Number] = true
 	}
+	shown := []Unit{}
+	pulls := map[string][]int{}
 	for _, u := range units {
 		g := u.Group()
-		if !slices.ContainsFunc(g.Members, func(n int) bool { return listed[g.Repository][n] }) {
-			continue
+		if slices.ContainsFunc(g.Members, func(n int) bool { return listed[g.Repository][n] }) {
+			shown = append(shown, u)
+			pulls[g.Repository] = append(pulls[g.Repository], g.Members...)
 		}
+	}
+	// The members' states, read once per repository.
+	closed := map[string]map[int]bool{}
+	for repository, numbers := range pulls {
+		slices.Sort(numbers)
+		closed[repository] = h.closedMembers(r.Context(), repository, slices.Compact(numbers))
+	}
+	for _, u := range shown {
+		g := u.Group()
 		summary, ok := summaries[g.ID]
 		if !ok {
 			summary = Summary{Reviewed: []ReviewedMember{}}
 		}
-		views = append(views, unitView(g, u, summary, current[g.Repository]))
+		views = append(views, unitView(g, u, summary, current[g.Repository], closed[g.Repository]))
 	}
 	respond(w, http.StatusOK, map[string]any{"available": true, "groups": views})
 }

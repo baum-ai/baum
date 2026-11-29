@@ -320,6 +320,10 @@ export type Provenance = {
   accounting?: Accounting;
   recorded_cost_usd: number | null;
   cost_reason?: string;
+  /** A group or unit version's pull requests, each at the head it read. */
+  members?: { number: number; head_sha: string; review_version: number }[];
+  /** A unit version's commits without a pull request. */
+  commits?: string[];
 };
 /** Evidence made available during a feature build, not proof every title was read. */
 export type BuildCoverage = {

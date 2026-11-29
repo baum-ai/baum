@@ -223,6 +223,7 @@ left out rather than shown empty or failed:
 | Prop | What it adds |
 | --- | --- |
 | `versions`, `loadVersion` | the version menu: read an earlier version alone, or compare it with the current one. The loader should cache, as section panes reuse it for their "Since v1" links |
+| `versionNotes` | a line under each version in the version menu, by version, such as what a group's version covered |
 | `header.versionActions` | the host's actions on the review itself, such as generating it again, listed under a rule at the end of the version menu; each may be `disabled` |
 | `header.subtitle` | drawn at the end of the line under the title, after the repository and the time to review, such as links to the stack the pull request is in |
 | `history` | the host's own `useHistoryView` result, for a host whose requests follow the version being read; otherwise the viewer keeps its own |

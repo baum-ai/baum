@@ -12,6 +12,7 @@ import { useHistoryView } from "@baum/viewer/use-review-version";
 import { ViewerLink, useUrlState } from "@baum/viewer/navigation";
 import {
   contextRefUrl,
+  shortSha,
   type ReviewContextRef,
   type ReviewDocument,
 } from "@baum/viewer/review-document";
@@ -73,6 +74,20 @@ function numberList(numbers: number[]) {
   return named.length > 1
     ? `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`
     : (named[0] ?? "");
+}
+
+/** What a group's or unit's review version covered, for its line in the
+ *  version menu: each pull request at the head it read, then the commits
+ *  without a pull request, named while there are few. */
+function versionNote({ members = [], commits = [] }: Provenance): string {
+  const pulls = members.map((m) => `#${m.number} at ${shortSha(m.head_sha)}`).join(", ");
+  const loose =
+    commits.length === 0
+      ? ""
+      : commits.length <= 3
+        ? `${commits.length === 1 ? "commit" : "commits"} ${commits.map(shortSha).join(", ")}`
+        : `${commits.length} commits`;
+  return [pulls, loose].filter(Boolean).join(" · ");
 }
 
 /** What a stack group says of a member that is no longer open. */
@@ -541,6 +556,10 @@ function GroupReviewPage({
     </Button>
   );
   const saved = provenance.find((p) => p.version === doc?.review.version);
+  const versionNotes = useMemo(
+    () => Object.fromEntries(provenance.map((p) => [p.version, versionNote(p)])),
+    [provenance],
+  );
   // As on a pull request's page: j and k step through the review, g
   // generates it again.
   const steps = useRef<ReviewSteps>(null);
@@ -620,6 +639,7 @@ function GroupReviewPage({
         }
         history={history}
         versions={provenance.map((p) => p.version).filter((v) => v !== doc?.review.version)}
+        versionNotes={versionNotes}
         loadVersion={loadVersion}
         versionsFailed={historyFailed ? { retry: () => setRetry((n) => n + 1) } : undefined}
         steps={steps}
@@ -805,13 +825,16 @@ function GroupReviewPage({
           // A unit's Regenerate waits for its read, which says whether it
           // has a review of its own.
           // A unit with open pull requests is approved as a whole beside it,
-          // and its pull requests merged.
+          // and its pull requests merged, with or without a review.
           beside:
-            doc && !single && !(group.unit && !unit) ? (
+            (doc || unit?.pull_requests.some((p) => p.state === "open")) &&
+            !single &&
+            !(group.unit && !unit) ? (
               <div className="flex flex-wrap items-center gap-2">
-                {regenerate}
+                {doc ? regenerate : null}
                 {/* Only the latest review, on screen, is approved. */}
                 {unit &&
+                doc &&
                 !history.selection &&
                 doc.review.version === group.latest?.version &&
                 (unit.pull_requests.some((p) => p.state === "open") ||

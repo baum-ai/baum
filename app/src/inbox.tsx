@@ -693,22 +693,31 @@ const REVIEW: Record<string, StateStyle> = {
   changes_requested: { label: "Changes requested", tone: CRITICAL, icon: CircleCrossIcon },
   commented: { label: "Commented", tone: MUTED, icon: CommentsIcon },
 };
+const CHECKS: Record<string, StateStyle> = {
+  failing: { label: "Checks failing", tone: CRITICAL, icon: CircleCrossIcon },
+  running: { label: "Checks running", tone: CAUTION, icon: CircleDashedIcon },
+  passing: { label: "Checks passing", tone: MUTED, iconTone: POSITIVE, icon: CircleCheckIcon },
+};
+const CONFLICT: StateStyle = { label: "Conflict", tone: CRITICAL, icon: WarningIcon };
+const DRAFT: StateStyle = { label: "Draft", tone: MUTED, icon: CircleDashedIcon };
 /** Checks and merge state answer one question, what stands between the pull
  *  request and merging, so the row shows the state that answers it first. */
 function mergeStatus(entry: Entry): StateStyle | undefined {
-  if (entry.merge === "conflict") return { label: "Conflict", tone: CRITICAL, icon: WarningIcon };
-  if (entry.checks === "failing")
-    return { label: "Checks failing", tone: CRITICAL, icon: CircleCrossIcon };
-  if (entry.merge === "draft") return { label: "Draft", tone: MUTED, icon: CircleDashedIcon };
-  if (entry.checks === "running")
-    return { label: "Checks running", tone: CAUTION, icon: CircleDashedIcon };
+  if (entry.merge === "conflict") return CONFLICT;
+  if (entry.checks === "failing") return CHECKS.failing;
+  if (entry.merge === "draft") return DRAFT;
+  if (entry.checks === "running") return CHECKS.running;
+  return mergeState(entry) ?? CHECKS[entry.checks];
+}
+/** GitHub's merge state alone, without the checks. */
+function mergeState(entry: Entry): StateStyle | undefined {
+  if (entry.merge === "conflict") return CONFLICT;
+  if (entry.merge === "draft") return DRAFT;
   if (entry.merge === "ready") return { label: "Ready", tone: POSITIVE, icon: MergeIcon };
   // GitHub blocks a branch behind its base when protection requires it up to
   // date; the PR page offers Update branch for it.
   if (entry.pull_request.behind) return { label: "Behind base", tone: CAUTION, icon: WarningIcon };
   if (entry.merge === "blocked") return { label: "Blocked", tone: MUTED, icon: CircleCrossIcon };
-  if (entry.checks === "passing")
-    return { label: "Checks passing", tone: MUTED, iconTone: POSITIVE, icon: CircleCheckIcon };
   return undefined;
 }
 /** One of the status columns: an icon and a word, or nothing when there is
@@ -925,16 +934,20 @@ function RiskCell({ risk }: { risk: Entry["risk_score"] }) {
     </span>
   );
 }
-/** What PullRequestState draws; empty when there is nothing to say. */
-export function pullRequestStates(entry: Entry): StateStyle[] {
-  return [REVIEW[entry.review], mergeStatus(entry)].filter((style): style is StateStyle =>
-    Boolean(style),
-  );
+/** What PullRequestState draws; empty when there is nothing to say.
+ *  `separate` gives the checks a part of their own beside the merge state. */
+export function pullRequestStates(entry: Entry, separate = false): StateStyle[] {
+  return (
+    separate
+      ? [REVIEW[entry.review], CHECKS[entry.checks], mergeState(entry)]
+      : [REVIEW[entry.review], mergeStatus(entry)]
+  ).filter((style): style is StateStyle => Boolean(style));
 }
 /** A pull request's GitHub review and merge status on one line, drawn as the
- *  inbox's cells draw them, for places that list pull requests outside it. */
-export function PullRequestState({ entry }: { entry: Entry }) {
-  const parts = pullRequestStates(entry);
+ *  inbox's cells draw them, for places that list pull requests outside it.
+ *  `separate` shows its checks apart from its merge state. */
+export function PullRequestState({ entry, separate }: { entry: Entry; separate?: boolean }) {
+  const parts = pullRequestStates(entry, separate);
   if (parts.length === 0) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">

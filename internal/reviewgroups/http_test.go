@@ -26,6 +26,8 @@ type apiFixture struct {
 	server  *httptest.Server
 	changed int
 	heads   map[int]string
+	// closed are the pull requests Facts reads as closed unmerged.
+	closed map[int]bool
 	patches []locallink.PatchRequest
 	files   []locallink.FileRequest
 }
@@ -44,6 +46,15 @@ func newAPI(t *testing.T) *apiFixture {
 			return reviewindex.Snapshot{Entries: entries}, nil
 		},
 		Changed: func() { f.changed++ },
+		Facts: func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
+			out := MemberFacts{Pulls: map[int]PullFacts{}}
+			for _, n := range pulls {
+				if f.closed[n] {
+					out.Pulls[n] = PullFacts{State: "closed"}
+				}
+			}
+			return out, nil
+		},
 		Patch: func(_ context.Context, request locallink.PatchRequest) (locallink.PatchResult, error) {
 			f.patches = append(f.patches, request)
 			if request.Head == "bbbbbbb" {
@@ -297,8 +308,8 @@ func TestDocumentIsServedWithoutStoredTiles(t *testing.T) {
 
 // A review unit's review is read through the group routes by the unit's ID:
 // each version lists the members and heads it covers, and the unit reads
-// outdated once a member joins or leaves or an open member's head moves, not
-// when a member merges or closes.
+// outdated once a member joins or leaves, a reviewed member closes unmerged
+// or an open member's head moves, not when a member merges.
 func TestUnitReviewOverHTTP(t *testing.T) {
 	f := newAPI(t)
 	ctx := context.Background()
@@ -371,11 +382,17 @@ func TestUnitReviewOverHTTP(t *testing.T) {
 	if listed < 0 || list.Groups[listed].Unit == nil || list.Groups[listed].Unit.Scoper != "session" || list.Groups[listed].VersionCount != 3 || list.Groups[listed].Outdated || !reflect.DeepEqual(list.Groups[listed].Members, []int{7, 8}) {
 		t.Fatalf("listed unit %s", raw)
 	}
-	// #8 merged or closed: its head is no longer known.
+	// #8 merged: its head is no longer known.
 	f.heads = map[int]string{7: "aaaaaaa"}
 	if outdated() {
 		t.Fatal("a merged member made the unit outdated")
 	}
+	// #8 closed unmerged: the review still covers it.
+	f.closed = map[int]bool{8: true}
+	if !outdated() {
+		t.Fatal("a reviewed member closing unmerged left the unit current")
+	}
+	f.closed = nil
 	f.heads[7] = "ccccccc"
 	if !outdated() {
 		t.Fatal("a push left the unit current")

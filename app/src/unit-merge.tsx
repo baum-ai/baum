@@ -394,7 +394,7 @@ function UnitMergeDialog({
                   </span>
                   {entry && member.state === "open" ? (
                     <span className="flex flex-wrap items-center gap-x-3 text-xs text-tertiary">
-                      <PullRequestState entry={entry} />
+                      <PullRequestState entry={entry} separate />
                       {row.options && !row.why ? (
                         <span>{mergeMethodLabel(defaultMergeMethod(row.options))}</span>
                       ) : null}

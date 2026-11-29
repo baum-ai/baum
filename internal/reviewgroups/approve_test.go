@@ -206,6 +206,10 @@ func TestApproveUnitCommits(t *testing.T) {
 		groupReview(t, "acme/demo", 1, ReviewedMember{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
 		t.Fatal(err)
 	}
+	// The version lists the commits it read, as the version menu shows them.
+	if versions, err := groups.Versions(ctx, id); err != nil || len(versions) != 1 || !reflect.DeepEqual(versions[0].Commits, []string{"c1", "c2"}) {
+		t.Fatalf("versions %+v %v", versions, err)
+	}
 	sprint.ID = id
 	sprint.Members = append(sprint.Members, commit("c3"))
 	if _, err := groups.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{sprint}); err != nil {

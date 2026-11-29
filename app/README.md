@@ -1640,7 +1640,9 @@ Delete: its scoper keeps its members, and the chat's `propose_group` and
 `delete_group` refuse a unit. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
 "Generating the unit review"); an outdated unit says pull requests joined or
-left it or got new commits. A unit with fewer than two open or merged pull
+left it or got new commits. Its version menu says under each version which
+pull requests it covered, at which head, and the commits without a pull
+request it read (`versionNote`, from `api/groups/{id}/versions`). A unit with fewer than two open or merged pull
 requests (one, beside commits without a pull request) has no review of its own: the page says so and links to that pull
 request's review, in a notice over a unit review saved before. Until the unit
 is read the page offers neither Generate nor Regenerate, so it never offers
@@ -1652,11 +1654,13 @@ they are on its "Part of" line instead. Go to lists them as "Review unit", and
 Jobs tags a unit's job "Review unit".
 
 A unit with an open pull request offers **Merge…** beside Regenerate and
-Approve unit (`src/unit-merge.tsx`). Its dialog lists the unit's pull
+Approve unit, and on its own while the unit has no review yet: merging does
+not depend on the unit review (`src/unit-merge.tsx`). Its dialog lists the unit's pull
 requests in merge order (`mergeOrder`: after the one it is stacked on, its
 base branch being that one's head, then the oldest first), those that cannot
-merge last, each with its review and merge state (`PullRequestState`) and the
-method it merges with. It reads `GET /api/prs/merge-options` for each open
+merge last, each with its GitHub approval, its checks and its merge state
+(conflict, draft, ready, behind or blocked) as separate parts
+(`PullRequestState` with `separate`) and the method it merges with. It reads `GET /api/prs/merge-options` for each open
 one, and its stack follows the base branch GitHub answers (`base_ref`); a
 merged, closed or unlisted pull request, a conflict, a draft, one
 `mergeRefusal` rules out, one still based on the branch of a pull request that

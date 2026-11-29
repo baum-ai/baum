@@ -848,6 +848,9 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		}
 		uiState := &uistate.Store{Path: database}
 		groupsAPI := &reviewgroups.API{Store: groups, Registry: registry, Index: index.Snapshot, Changed: changed, Reviews: uiState, Reviewer: githubClient}
+		if decisionStore != nil {
+			groupsAPI.Facts = decisionStore.UnitFacts
+		}
 		savedInboxes := inboxes.Open(database)
 		// The app's Inbox, and which saved inboxes hold each pull request;
 		// the desktop app's badge and tray count what it lists.

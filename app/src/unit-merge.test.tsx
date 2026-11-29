@@ -178,6 +178,20 @@ it("picks only what GitHub reports ready, and never merges before the reader con
   ]);
 });
 
+it("shows each pull request's approval, checks and merge state apart", async () => {
+  const blocked = entry(1, { merge: "blocked" });
+  const conflict = entry(2, { merge: "conflict" });
+  conflict.checks = "failing";
+  await open(unit([{ number: 1 }, { number: 2 }]), [blocked, conflict]);
+  // Blocked on GitHub, its checks still say they pass.
+  expect(row(1)).toContain("Approved");
+  expect(row(1)).toContain("Checks passing");
+  expect(row(1)).toContain("Blocked");
+  // A conflict and failing checks are both named.
+  expect(row(2)).toContain("Checks failing");
+  expect(row(2)).toContain("Conflict");
+});
+
 it("stops at the first failure and says what merged and what was not tried", async () => {
   refuse[2] = "Required checks have not passed yet.";
   const changed = await open(unit([{ number: 3 }, { number: 1 }, { number: 2 }]), [
