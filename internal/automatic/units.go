@@ -140,10 +140,15 @@ repositories:
 			}
 			live[u.ID] = true
 			members := u.PullRequests()
-			if len(members) < reviewgroups.MinMembers {
+			if len(members) < u.MinPullRequests() {
 				continue
 			}
 			key, open, covered := unitKey(members, view.prs)
+			// Commits without a pull request never move, but one that joins
+			// is reviewed with the unit.
+			if commits := u.Commits(); len(commits) > 0 {
+				key += ";" + strings.Join(commits, ",")
+			}
 			if len(open) == 0 || !covered {
 				continue
 			}

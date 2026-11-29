@@ -233,8 +233,9 @@ function GroupReviewPage({
   // A unit with fewer than two open or merged pull requests has no review of
   // its own: its pull request's review stands in for it.
   const reviewable = unit?.pull_requests.filter((p) => p.state === "open" || p.state === "merged");
+  // Beside commits without a pull request, one pull request has a unit review.
   const single =
-    group.unit && reviewable && reviewable.length < 2
+    group.unit && reviewable && reviewable.length < ((unit?.commits?.length ?? 0) > 0 ? 1 : 2)
       ? (reviewable[0] ?? unit?.pull_requests[0])
       : undefined;
   const job = groupJob(group, jobs);

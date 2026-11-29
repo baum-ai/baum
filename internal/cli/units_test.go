@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/baum-ai/baum/internal/appdb"
-	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
@@ -47,7 +47,7 @@ func TestUnitsCLIRunsALinearScoperOnlyThroughLinear(t *testing.T) {
 	// Without a Linear connection nothing is saved.
 	original := linearLookup
 	t.Cleanup(func() { linearLookup = original })
-	linearLookup = func(context.Context) decisionlog.IssueLookup { return disconnected{} }
+	linearLookup = func(context.Context) linearConnection { return disconnected{} }
 	if err := Run([]string{"internal", "units", "o/r", "--run", "linear_issue"}, nil, &out, &errOut); !errors.Is(err, linear.ErrNotConnected) {
 		t.Fatal(err)
 	}
@@ -56,5 +56,9 @@ func TestUnitsCLIRunsALinearScoperOnlyThroughLinear(t *testing.T) {
 type disconnected struct{}
 
 func (disconnected) LookupIssues(context.Context, []string) (map[string]linear.Issue, error) {
+	return nil, linear.ErrNotConnected
+}
+
+func (disconnected) Cycles(context.Context, string, time.Time, time.Time) ([]linear.Cycle, error) {
 	return nil, linear.ErrNotConnected
 }

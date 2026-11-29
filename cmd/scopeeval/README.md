@@ -35,13 +35,15 @@ them:
   `several_prs` (one session with several pull requests), `several_sessions`
   (several sessions on one pull request), `side_task` (unrelated work inside
   a session), `no_pr` (a session with no pull request), `shared_branch`
-  (sessions that share a branch but not their work) and `single`.
+  (sessions that share a branch but not their work), `single` and
+  `time_window` (a unit with commits without a pull request).
 - `sessions`: each root session's `agent` (`claude-code`, `codex` or
   `cursor`) and `id`.
 - `expected`: the units, each with a `title`, a `kind` (as review units
-  have), a one-sentence `intent`, its `sessions` (IDs) and `pull_requests`
-  (numbers), and the labeller's `confidence` (`high`, `medium` or `low`)
-  with a short `reason`.
+  have), a one-sentence `intent`, its `sessions` (IDs), `pull_requests`
+  (numbers) and `commits` without a pull request (SHAs; a unit with commits
+  needs no sessions, nor does a case of such units), and the labeller's
+  `confidence` (`high`, `medium` or `low`) with a short `reason`.
 - `no_unit`: sessions that should be in no unit, such as one that did no
   work in the repository, each with a `confidence` and a `reason`.
 
@@ -80,7 +82,7 @@ scopeeval review -cases <set.json> -clone <clone> -out <dir> -units <case>,<case
 ```
 
 `review` writes the review of every unit of the named cases with two or more
-pull requests, as the desktop app's composer writes a unit's review
+pull requests, or one beside commits, as the desktop app's composer writes a unit's review
 (`generate.Run` with a group, the unit prompts, staged), beside each
 member's saved review. Everything it reads is local, so it needs no GitHub
 token:
@@ -90,8 +92,9 @@ token:
 - each member's title, description, author and branches from the app's
   database, opened read-only; checks, comments and review threads are left
   out;
-- the unit's kind and intent from the set, and its sessions' prompts and
-  decisions through the session unit source.
+- the unit's kind and intent from the set, its sessions' prompts and
+  decisions through the session unit source, and its commits' messages and
+  patches from the clone (`assemble.CommitSource`).
 
 A unit with a member whose saved review is of an older head than the pull
 request's current one (stale: its description may describe code the review

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,11 +51,21 @@ type Skipped struct {
 	Reason string `json:"reason"`
 }
 
-// Approval is what approving a unit did.
+// SkippedCommit is a commit without a pull request a unit approval left
+// alone, and why: not_reviewed, left or approved.
+type SkippedCommit struct {
+	SHA    string `json:"sha"`
+	Reason string `json:"reason"`
+}
+
+// Approval is what approving a unit did. Commits without a pull request are
+// approved in baum only (ApprovedCommits), whatever github asks.
 type Approval struct {
-	Version  int        `json:"version"`
-	Approved []Approved `json:"approved"`
-	Skipped  []Skipped  `json:"skipped"`
+	Version         int             `json:"version"`
+	Approved        []Approved      `json:"approved"`
+	Skipped         []Skipped       `json:"skipped"`
+	ApprovedCommits []string        `json:"approved_commits"`
+	SkippedCommits  []SkippedCommit `json:"skipped_commits"`
 }
 
 // sentReview is a review record's sent review as the app keeps it
@@ -126,7 +137,7 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	at := time.Now().UnixMilli()
-	out := Approval{Version: req.Version, Approved: []Approved{}, Skipped: []Skipped{}}
+	out := Approval{Version: req.Version, Approved: []Approved{}, Skipped: []Skipped{}, ApprovedCommits: []string{}, SkippedCommits: []SkippedCommit{}}
 	for _, p := range approvalPlan(g, summary.Reviewed, snapshot) {
 		if p.skip != "" {
 			out.Skipped = append(out.Skipped, Skipped{p.number, p.skip})
@@ -162,6 +173,10 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.Approved = append(out.Approved, approved)
+	}
+	if out.ApprovedCommits, out.SkippedCommits, err = h.Store.approveCommits(r.Context(), *unit, summary.ReviewedCommits, req.Message, at); err != nil {
+		fail(w, err)
+		return
 	}
 	h.changed()
 	respond(w, http.StatusOK, out)
@@ -309,4 +324,62 @@ func (h *API) appendSent(key string, sent sentReview) error {
 		}
 	}
 	return ErrConflict
+}
+
+// approveCommits records the approval of each commit without a pull request
+// the unit's review read and the unit still holds, in baum only; one the
+// unit holds that the review did not read, one it no longer holds and one
+// already approved are skipped.
+func (s *Store) approveCommits(ctx context.Context, u Unit, reviewed []string, message string, at int64) ([]string, []SkippedCommit, error) {
+	approved, skipped := []string{}, []SkippedCommit{}
+	members := u.Commits()
+	for _, sha := range reviewed {
+		if !slices.Contains(members, sha) {
+			skipped = append(skipped, SkippedCommit{sha, SkipLeft})
+			continue
+		}
+		result, err := s.db.ExecContext(ctx, `INSERT INTO commit_approvals(repository, sha, unit_id, note, at) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING`,
+			strings.ToLower(u.Repository), sha, u.ID, message, at)
+		if err != nil {
+			return nil, nil, err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return nil, nil, err
+		} else if n == 0 {
+			skipped = append(skipped, SkippedCommit{sha, SkipApproved})
+			continue
+		}
+		approved = append(approved, sha)
+	}
+	for _, sha := range members {
+		if !slices.Contains(reviewed, sha) {
+			skipped = append(skipped, SkippedCommit{sha, SkipNotReviewed})
+		}
+	}
+	return approved, skipped, nil
+}
+
+// approvedCommits are the commits of repository among shas approved in baum.
+func (s *Store) approvedCommits(ctx context.Context, repository string, shas []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(shas) == 0 {
+		return out, nil
+	}
+	args := []any{strings.ToLower(repository)}
+	for _, sha := range shas {
+		args = append(args, sha)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT sha FROM commit_approvals WHERE repository=? AND sha IN (?`+strings.Repeat(",?", len(shas)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sha string
+		if err := rows.Scan(&sha); err != nil {
+			return nil, err
+		}
+		out[sha] = true
+	}
+	return out, rows.Err()
 }

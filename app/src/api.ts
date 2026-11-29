@@ -21,11 +21,14 @@ export type Clone = {
     /** The review unit scoper this repository's units come from; absent is
      *  the session scoper. */
     unit_scoper?: UnitScoper;
+    /** The time-window scoper's window in days, without Linear cycles;
+     *  absent is two weeks. */
+    unit_window_days?: number;
   };
 };
 /** What a repository's review units are: an agent session's goal, a Linear
- *  issue or a Linear project. */
-export type UnitScoper = "session" | "linear_issue" | "linear_project";
+ *  issue, a Linear project or a sprint (a time window). */
+export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window";
 /** A repository's tile settings: the library types pinned to it. */
 export type TileSettings = { types?: string[] };
 export type Repository = {
@@ -197,7 +200,14 @@ export type ReviewGroup = {
   overview?: StackOverviewData;
   /** A review unit read as a group: its kind, intent and the scoper that
    *  made it. Its members and why they are in it are `api/units/<id>`'s. */
-  unit?: { kind: string; intent: string; scoper: string };
+  unit?: {
+    kind: string;
+    intent: string;
+    scoper: string;
+    /** How many commits without a pull request it holds; absent from an
+     *  older daemon. */
+    commits?: number;
+  };
 };
 /** What a stack's page shows beside its pull requests, from their saved
  *  reviews. */

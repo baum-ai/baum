@@ -16,6 +16,10 @@ export type UnitApprovalResult = {
   version: number;
   approved: { number: number; head_sha: string; url?: string; error?: string }[];
   skipped: { number: number; reason: string }[];
+  /** Commits without a pull request, approved in baum only; absent from an
+   *  older daemon. */
+  approved_commits?: string[];
+  skipped_commits?: { sha: string; reason: string }[];
 };
 
 const SKIPPED: Record<string, string> = {
@@ -85,6 +89,10 @@ function UnitApprovalDialog({
   const titles = new Map(unit.pull_requests.map((p) => [p.number, p.title]));
   const named = (number: number) =>
     `#${number}${titles.get(number) ? ` ${titles.get(number)}` : ""}`;
+  const subjects = new Map((unit.commits ?? []).map((c) => [c.sha, c.title]));
+  const commit = (sha: string) =>
+    `${sha.slice(0, 7)}${subjects.get(sha) ? ` ${subjects.get(sha)}` : ""}`;
+  const commits = unit.commits?.length ?? 0;
   const approve = async () => {
     setBusy(true);
     setError("");
@@ -155,7 +163,28 @@ function UnitApprovalDialog({
               </span>
             </li>
           ))}
-          {result.approved.length + result.skipped.length === 0 ? (
+          {(result.approved_commits ?? []).map((sha) => (
+            <li key={sha} data-approved="">
+              <CircleCheckIcon size={14} className="flex-none text-status-positive" />
+              <span className="min-w-0 flex-1">
+                Approved {commit(sha)}
+                <span className="block text-secondary">No pull request: approved in baum only</span>
+              </span>
+            </li>
+          ))}
+          {(result.skipped_commits ?? []).map((s) => (
+            <li key={s.sha} data-skipped={s.reason}>
+              <span aria-hidden="true" className="unit-approval-spacer" />
+              <span className="min-w-0 flex-1 text-secondary">
+                Skipped {commit(s.sha)}: {SKIPPED[s.reason] ?? s.reason.replaceAll("_", " ")}
+              </span>
+            </li>
+          ))}
+          {result.approved.length +
+            result.skipped.length +
+            (result.approved_commits?.length ?? 0) +
+            (result.skipped_commits?.length ?? 0) ===
+          0 ? (
             <li className="text-secondary">The unit has no pull request to approve.</li>
           ) : null}
         </ul>
@@ -164,6 +193,11 @@ function UnitApprovalDialog({
           <p className="text-base text-secondary">
             Approves each open pull request at the commit this review covered. Pull requests that
             changed since, or where you requested changes, are skipped and named.
+            {commits > 0
+              ? ` Its ${commits === 1 ? "commit" : `${commits} commits`} without a pull request ${
+                  commits === 1 ? "is" : "are"
+                } approved in baum only.`
+              : ""}
           </p>
           <label className="review-field">
             Summary (optional)

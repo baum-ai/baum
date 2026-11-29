@@ -1149,10 +1149,50 @@ requests they opened or made commits in form a unit.
   runs the scoper once through this computer's Linear connection and saves
   its units before printing them.
 
+## Time-window scoper
+
+`WindowScoper` (`time_window`) makes a unit per sprint of the last 30 days
+(`LinearWindow`): the pull requests and the commits without a pull request
+that landed in it. It makes no model call.
+
+- **Sprints.** With Linear connected (`linear.Provider.Cycles`), the cycles
+  of the first team, of the first three issue key prefixes the repository's
+  recent branches name, that has cycles overlapping the 30 days. Otherwise,
+  and when Linear is not connected, windows of the repository's
+  `unit_window_days` (`repos.Settings.WindowDays`, two weeks by default, 1 to
+  90 days), starting on a Monday (UTC) every so many days, so a window keeps
+  its dates from run to run. A failed Linear request fails the run, and the
+  units stay as they are.
+- **Pull requests.** From the feature log's listing: each merged in a sprint
+  (`merged_in_window`, 1), and each open one, not a draft, last updated in
+  it (`open_in_window`, 0.8). Bots' pull requests are left out.
+- **Commits without a pull request.** `Mainline` reads the default branch's
+  first-parent history in the 30 days (`LocalMainline`: fetched from the
+  first available clone's remote into `gitlocal.DefaultRef`, at most
+  `gitlocal.MaxFirstParentCommits`). A commit is left out when a pull
+  request holds it: a pull request's merge commit or one of its commits (the
+  feature log's), one GitHub committed (`noreply@github.com`: its merge
+  button's merges, squashes and rebases), or a subject GitHub gives a
+  squashed or merged pull request (`(#N)`, "Merge pull request #N"). The rest
+  are members (`pushed_in_window`, 0.9), each with the day it landed; their
+  subjects and authors are kept in `window_commit` for the unit's page
+  (`UnitFacts`). A default branch that cannot be read fails the run.
+- **Units.** A sprint with neither makes no unit. The title is the sprint's
+  dates ("Nov 16 – Nov 29, 2026"), led by the cycle's name for a cycle; the
+  intent is the cycle's description, else what landed in it. A sprint of more
+  than 12 pull requests or 24 commits (`maxUnitCommits`: each commit's
+  evidence takes a share of the unit review's 64 KiB) is cut by time into the
+  fewest parts that fit, as even as the kind needing the most parts comes,
+  titled "(1 of 2)" and so on.
+- **Identity.** A unit keeps the ID of the current unit, else of the removed
+  one, sharing most of its members.
+- `baum internal units <owner/name> --run time_window` runs it once through
+  this computer's clones and Linear connection.
+
 ## Picking the scoper
 
 A repository's settings pick its scoper (`repos.Settings.UnitScoper`: the
-session scoper unless `linear_issue` or `linear_project`). `UnitScopers` is
+session scoper unless `linear_issue`, `linear_project` or `time_window`). `UnitScopers` is
 the scheduler's units worker and readies a review's units:
 
 - **Run.** It runs the picked scoper and then removes the units of the other
@@ -1166,7 +1206,10 @@ the scheduler's units worker and readies a review's units:
   scoper's when it is picked; otherwise it runs the picked scoper, whose
   Linear reads the cache mostly answers. A settings change, and Linear
   connecting, has every picked repository whose units are not all the
-  picked scoper's (or that has none of a Linear scoper's) run it.
+  picked scoper's (or that has none of a Linear scoper's) run it. The
+  daemon does the same every 15 minutes, and a repository on the
+  time-window scoper then always runs it: its sprints move on with time and
+  commits land without a session.
 
 ## Review unit sources
 
@@ -1390,6 +1433,21 @@ and session stores:
 ```sh
 BAUM_SCOPE_DB=<copy> BAUM_SCOPE_OUT=<dir> BAUM_SCOPE_SESSIONS=claude-code:<id>,codex:<id> \
   go test ./internal/decisionlog -run TestLocalSessionScopes -count=1 -v
+```
+
+### Time-window scoper checks
+
+`windowscoper_local_test.go` runs the time-window scoper on a real
+repository's history as of a time and writes its units, with their commits'
+subjects, to `$BAUM_WINDOW_OUT/units.json`. It is skipped unless
+`BAUM_WINDOW_DB` names a copy of an app database, which it writes to; it reads
+the default branch of the clone `BAUM_WINDOW_CLONE` at the commit
+`BAUM_WINDOW_HEAD` without fetching, and does not read Linear:
+
+```sh
+BAUM_WINDOW_DB=<copy> BAUM_WINDOW_REPO=<owner/name> BAUM_WINDOW_CLONE=<clone> BAUM_WINDOW_HEAD=<sha> \
+  BAUM_WINDOW_NOW=2026-10-20T12:00:00Z BAUM_WINDOW_OUT=<dir> [BAUM_WINDOW_DAYS=14] \
+  go test ./internal/decisionlog -run TestLocalWindowUnits -count=1 -v
 ```
 
 ### Dataset checks

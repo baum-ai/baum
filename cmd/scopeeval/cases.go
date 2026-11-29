@@ -41,8 +41,11 @@ type expectedUnit struct {
 	Intent       string            `json:"intent"`
 	Sessions     []string          `json:"sessions"`
 	PullRequests []int             `json:"pull_requests"`
-	Confidence   string            `json:"confidence"`
-	Reason       string            `json:"reason"`
+	// Commits are commits without a pull request, by SHA, as a time-window
+	// unit holds them; the review subcommand reads them from the clone.
+	Commits    []string `json:"commits,omitempty"`
+	Confidence string   `json:"confidence"`
+	Reason     string   `json:"reason"`
 }
 
 // noUnit is a session of a case that should be in no unit, such as one that
@@ -54,7 +57,7 @@ type noUnit struct {
 }
 
 var (
-	coverKinds  = []string{"several_prs", "several_sessions", "side_task", "no_pr", "shared_branch", "single"}
+	coverKinds  = []string{"several_prs", "several_sessions", "side_task", "no_pr", "shared_branch", "single", "time_window"}
 	confidences = []string{"high", "medium", "low"}
 	unitKinds   = []reviewgroups.Kind{reviewgroups.KindFeature, reviewgroups.KindFix, reviewgroups.KindRefactor, reviewgroups.KindChore, reviewgroups.KindInvestigation}
 	agents      = []string{livesessions.AgentClaudeCode, livesessions.AgentCodex, livesessions.AgentCursor}
@@ -93,7 +96,9 @@ func (s labelledSet) check() error {
 }
 
 func (c labelledCase) check() error {
-	if len(c.Covers) == 0 || len(c.Sessions) == 0 || len(c.Expected)+len(c.NoUnit) == 0 {
+	// A time window's units need no sessions: their commits carry them.
+	windows := len(c.Expected) > 0 && !slices.ContainsFunc(c.Expected, func(u expectedUnit) bool { return len(u.Commits) == 0 })
+	if len(c.Covers) == 0 || (len(c.Sessions) == 0 && !windows) || len(c.Expected)+len(c.NoUnit) == 0 {
 		return fmt.Errorf("needs covers, sessions and expected units")
 	}
 	for _, cover := range c.Covers {
@@ -123,8 +128,8 @@ func (c labelledCase) check() error {
 		return nil
 	}
 	for _, u := range c.Expected {
-		if u.Title == "" || u.Intent == "" || len(u.Sessions) == 0 || !slices.Contains(unitKinds, u.Kind) {
-			return fmt.Errorf("unit %q needs a title, an intent, a kind and sessions", u.Title)
+		if u.Title == "" || u.Intent == "" || len(u.Sessions)+len(u.Commits) == 0 || !slices.Contains(unitKinds, u.Kind) {
+			return fmt.Errorf("unit %q needs a title, an intent, a kind and sessions or commits", u.Title)
 		}
 		if err := checkConfidence(u.Confidence, u.Reason); err != nil {
 			return fmt.Errorf("unit %q: %w", u.Title, err)

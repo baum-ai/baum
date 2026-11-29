@@ -33,6 +33,8 @@ type LogCommit struct {
 	// Date is the author date, RFC 3339.
 	Date    string
 	Subject string
+	// Committer is the committer's email, which only FirstParentLog reads.
+	Committer string
 }
 
 // BlameLine is one line Blame attributes to the commit that last changed it.
@@ -87,21 +89,67 @@ func (r *Repo) Log(ctx context.Context, rev string, paths []string, limit int, s
 	if err != nil {
 		return nil, false, fmt.Errorf("reading the log: %w", rangeError(err))
 	}
+	return parseLog(out, limit, false)
+}
+
+// MaxFirstParentCommits is the most commits FirstParentLog returns: a busy
+// default branch takes hundreds of merges a month.
+const MaxFirstParentCommits = 5000
+
+// FirstParentLog lists the commits of rev's first-parent history committed
+// from since up to until, newest first, at most limit (1 to MaxLogCommits):
+// on a default branch, the commits pushed or merged onto it. Each commit's
+// Date is its committer date, when it landed, not its author date, and its
+// Committer is set. limit is 1 to MaxFirstParentCommits. It reports whether
+// more commits matched than limit. Nothing is fetched.
+func (r *Repo) FirstParentLog(ctx context.Context, rev string, since, until time.Time, limit int) ([]LogCommit, bool, error) {
+	if limit < 1 || limit > MaxFirstParentCommits {
+		return nil, false, ErrInvalidInput
+	}
+	oid, err := r.ResolveCommit(ctx, rev)
+	if err != nil {
+		return nil, false, err
+	}
+	done, err := r.begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer done()
+	out, err := r.read(ctx, maxHistoryOutputBytes, "log", "-z", "--no-color", "--no-show-signature", "--first-parent",
+		"--format=%H%x1f%P%x1f%an%x1f%cI%x1f%ce%x1f%s", "-n", strconv.Itoa(limit+1),
+		"--since="+since.UTC().Format(time.RFC3339), "--until="+until.UTC().Format(time.RFC3339), "--end-of-options", oid, "--")
+	if err != nil {
+		return nil, false, fmt.Errorf("reading the log: %w", rangeError(err))
+	}
+	return parseLog(out, limit, true)
+}
+
+// parseLog reads the records of a log in Log's format, with the committer's
+// email before the subject when committer is set, keeping limit.
+func parseLog(out []byte, limit int, committer bool) ([]LogCommit, bool, error) {
+	n := 5
+	if committer {
+		n = 6
+	}
 	var commits []LogCommit
 	for _, record := range bytes.Split(out, []byte{0}) {
 		record = bytes.TrimLeft(record, "\n")
 		if len(record) == 0 {
 			continue
 		}
-		fields := strings.SplitN(string(record), "\x1f", 5)
-		if len(fields) != 5 || !validOID(fields[0]) {
+		fields := strings.SplitN(string(record), "\x1f", n)
+		if len(fields) != n || !validOID(fields[0]) {
 			return nil, false, errors.New("reading the log: unexpected output")
 		}
 		parents := []string{}
 		if fields[1] != "" {
 			parents = strings.Fields(fields[1])
 		}
-		commits = append(commits, LogCommit{SHA: fields[0], Parents: parents, Author: fields[2], Date: fields[3], Subject: fields[4]})
+		c := LogCommit{SHA: fields[0], Parents: parents, Author: fields[2], Date: fields[3], Subject: fields[n-1]}
+		if committer {
+			c.Committer = fields[4]
+		}
+		commits = append(commits, c)
 	}
 	truncated := len(commits) > limit
 	if truncated {

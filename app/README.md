@@ -199,7 +199,8 @@ through the section's controls, Esc back to the list). Esc on the list, `u`, or 
 sections are **Reviews** (automatic reviews for this repository, decision
 capture and **Review units**, setting rows saved as they change with "Saved" by
 the heading, as Settings' sections are; Review units picks the unit scoper,
-`unit_scoper`: agent sessions, Linear issues or Linear projects, and for a
+`unit_scoper`: agent sessions, Linear issues, Linear projects or sprints, with
+**Sprint length** (`unit_window_days`, one to four weeks) for sprints, and for a
 Linear one while Linear is not connected a notice offers **Connect Linear**,
 which starts the same sign-in as Settings › Integrations), **Prompts** (below; its line counts the custom ones and
 shows an attention dot as Settings › Prompts does) and **Registration** (the local
@@ -1628,14 +1629,19 @@ unit's title as heading and its kind as a badge ("Feature unit"); the review's
 change kind is left out when it is the unit's kind. Under the title are its
 intent and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
-formed, then each pull request, Linear issue and session with why it is in the
-unit; a failed read says so with Retry. It has no Rename, Add, Remove or
+formed, then each pull request, commit without a pull request, Linear issue
+and session with why it is in the unit; a failed read says so with Retry. A
+commit without a pull request (a sprint unit's) shows its short SHA, subject
+linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
+approval approved it, and its author, and the folded line counts them
+("2 pull requests · 3 commits"). Approving the unit says those commits are
+approved in baum only, and its result lists each one approved or skipped. It has no Rename, Add, Remove or
 Delete: its scoper keeps its members, and the chat's `propose_group` and
 `delete_group` refuse a unit. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
 "Generating the unit review"); an outdated unit says pull requests joined or
 left it or got new commits. A unit with fewer than two open or merged pull
-requests has no review of its own: the page says so and links to that pull
+requests (one, beside commits without a pull request) has no review of its own: the page says so and links to that pull
 request's review, in a notice over a unit review saved before. Until the unit
 is read the page offers neither Generate nor Regenerate, so it never offers
 them for such a unit; a failed read says so with Retry in their place. The

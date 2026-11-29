@@ -27,6 +27,15 @@ type LinearIssue = { key: string; title: string; state: string; url: string };
  *  is opened. */
 type UnitIssue = Why & LinearIssue & { pending?: boolean };
 type UnitSession = Why & { id: string; agent: string; title: string };
+/** A commit without a pull request: `approved` once a unit approval
+ *  approved it, which stays in baum. */
+type UnitCommit = Why & {
+  sha: string;
+  title: string;
+  author: string;
+  url: string;
+  approved: boolean;
+};
 /** A review unit the pull request is in (`GET api/units`). */
 export type Unit = {
   id: string;
@@ -37,6 +46,8 @@ export type Unit = {
   pull_requests: UnitPullRequest[];
   issues: UnitIssue[];
   sessions: UnitSession[];
+  /** Commits without a pull request; absent from an older daemon. */
+  commits?: UnitCommit[];
 };
 
 /** The review units a pull request is in, none until read or when the daemon
@@ -90,6 +101,9 @@ const methodLabel: Record<string, string> = {
   manual: "linked by hand",
   named_by: "named by a pull request",
   session_named: "named in the session",
+  merged_in_window: "merged in the sprint",
+  open_in_window: "open in the sprint",
+  pushed_in_window: "landed in the sprint",
 };
 
 /** The unit's Linear issues as the page shows them: a pending one waits for
@@ -219,11 +233,12 @@ export function useUnit(id: string, revision: unknown) {
   return { unit, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
-/** "3 pull requests · 2 issues": what a unit holds. */
+/** "3 pull requests · 2 commits · 2 issues": what a unit holds. */
 export function unitCounts(unit: Unit, issueCount: number) {
+  const commits = unit.commits?.length ?? 0;
   return `${count(unit.pull_requests.length, "pull request", "pull requests")}${
-    issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""
-  }`;
+    commits > 0 ? ` · ${count(commits, "commit", "commits")}` : ""
+  }${issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""}`;
 }
 
 /** The address of a unit's page. */
@@ -308,8 +323,8 @@ function UnitFold({
 }
 
 /** A unit's members, each with why it is in the unit: why the unit was
- *  formed (under `children`, the head), then its pull requests, Linear issues
- *  and sessions. `number` is the pull request whose page this is, marked and
+ *  formed (under `children`, the head), then its pull requests, commits
+ *  without a pull request, Linear issues and sessions. `number` is the pull request whose page this is, marked and
  *  not linked. */
 export function UnitMembers({
   unit,
@@ -379,6 +394,34 @@ export function UnitMembers({
           </li>
         ))}
       </UnitList>
+      {unit.commits?.length ? (
+        <UnitList label="Commits without a pull request">
+          {unit.commits.map((c) => (
+            <li key={c.sha} className="local-group-member local-unit-member">
+              <span className="local-group-number font-mono">{c.sha.slice(0, 7)}</span>
+              <div className="local-group-member-title">
+                {c.url ? (
+                  <a href={c.url} target="_blank" rel="noreferrer" title="Open on GitHub">
+                    {c.title || c.sha.slice(0, 7)}
+                  </a>
+                ) : (
+                  <span className="local-unit-name">{c.title || c.sha.slice(0, 7)}</span>
+                )}
+                <MemberWhy why={c}>
+                  <Badge size="compact">No pull request</Badge>
+                  {c.approved ? (
+                    <span className="local-unit-approved" title="Approved via unit, in baum">
+                      <CircleCheckIcon size={13} className="flex-none" />
+                      <span className="local-unit-approved-text">Approved in baum</span>
+                    </span>
+                  ) : null}
+                  {c.author ? <span>{c.author}</span> : null}
+                </MemberWhy>
+              </div>
+            </li>
+          ))}
+        </UnitList>
+      ) : null}
       {issues.length > 0 ? (
         <UnitList label="Linear issues">
           {issues.map((issue) => (

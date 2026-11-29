@@ -36,6 +36,9 @@ type GroupText struct {
 	// Evidence, when set, ends the body: what the unit's sources read about
 	// its other members, quoted.
 	Evidence string
+	// Commits counts a unit's commits without a pull request, whose
+	// evidence is in Evidence.
+	Commits int
 }
 
 // maxGroupMemberBody bounds each member's description in the group's body,
@@ -103,7 +106,11 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	if about == "" {
 		fmt.Fprintf(&body, "A review group of %d pull requests of %s, reviewed together:\n", len(members), b.Repository)
 	} else {
-		fmt.Fprintf(&body, "A review unit of %d pull requests of %s, reviewed together.\n\n%s\n\n# Members\n", len(members), b.Repository, about)
+		commits := ""
+		if text.Commits > 0 {
+			commits = fmt.Sprintf(" and %d commits without a pull request (in the evidence below)", text.Commits)
+		}
+		fmt.Fprintf(&body, "A review unit of %d pull requests%s of %s, reviewed together.\n\n%s\n\n# Members\n", len(members), commits, b.Repository, about)
 	}
 	hunkMembers := map[string][]int{}
 	seen := map[string]bool{}

@@ -655,11 +655,28 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 					Others: map[string]decisionlog.UnitRunner{
 						decisionlog.LinearIssueScoperName:   &decisionlog.LinearScoper{Store: decisionStore, Units: groups, Linear: linearProvider},
 						decisionlog.LinearProjectScoperName: &decisionlog.LinearScoper{Project: true, Store: decisionStore, Units: groups, Linear: linearProvider},
+						decisionlog.WindowScoperName: &decisionlog.WindowScoper{Store: decisionStore, Units: groups, Registry: registry, Cycles: linearProvider,
+							Mainline: decisionlog.LocalMainline(registry)},
 					}}
 				// A repository on a Linear scoper gets its Linear units once
 				// Linear connects.
 				scopers := unitScopers
 				linearProvider.Connected = func() { refreshUnits(ctx, registry, scopers) }
+				// A time window moves on with time, and commits land on the
+				// default branch without a session: its units are scoped again
+				// every unitRefresh.
+				go func() {
+					ticker := time.NewTicker(unitRefresh)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-ticker.C:
+							refreshUnits(ctx, registry, scopers)
+						}
+					}
+				}()
 				capture = &decisionlog.Scheduler{Tracker: live, Source: events.service.Store, Log: log, Changed: timelineChanged,
 					Worker: &decisionlog.Capturer{Store: decisionStore, Registry: registry, Config: cfg, Log: log, Changed: timelineChanged},
 					Scope:  scopes, Units: unitScopers}
@@ -1512,6 +1529,10 @@ func reviewUnitContext(units *reviewgroups.Store, scoper unitEnsurer, index func
 	}
 	return out
 }
+
+// unitRefresh is how often the review units of the repositories on the
+// time-window scoper are scoped again.
+const unitRefresh = 15 * time.Minute
 
 // refreshUnits has each picked repository's units follow the scoper its
 // settings pick.

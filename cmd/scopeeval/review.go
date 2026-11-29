@@ -58,7 +58,7 @@ func runReview(ctx context.Context, args []string) error {
 	fs.StringVar(&s.model, "model", "", "the Claude Code model; empty is its own")
 	fs.BoolVar(&s.allowStale, "allow-stale", false, "review a unit whose members' saved reviews are of an older head")
 	fs.Float64Var(&s.maxCost, "max-cost-usd", 15, "stop starting units once the priced cost reaches this")
-	units := fs.String("units", "", "case IDs, comma-separated; each case's units with two or more pull requests are reviewed")
+	units := fs.String("units", "", "case IDs, comma-separated; each case's units with two or more pull requests, or one beside commits, are reviewed")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func review(ctx context.Context, s reviewSettings) error {
 		}
 		c := set.Cases[i]
 		for n, u := range c.Expected {
-			if len(u.PullRequests) < reviewgroups.MinMembers {
+			if len(u.PullRequests) < (reviewgroups.Unit{Members: commitMembers(u.Commits)}).MinPullRequests() {
 				continue
 			}
 			if s.maxCost > 0 && spent >= s.maxCost {
@@ -281,6 +281,8 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	for _, id := range u.unit.Sessions {
 		unit.Members = append(unit.Members, reviewgroups.Member{Ref: reviewgroups.SessionRef(id)})
 	}
+	unit.Members = append(unit.Members, commitMembers(u.unit.Commits)...)
+	group.Commits = len(u.unit.Commits)
 	var err error
 	if group.MemberReviews, err = reviewgroups.MembersFile(reviews); err != nil {
 		return err
@@ -292,7 +294,11 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	if err != nil {
 		return err
 	}
-	group.Evidence = reviewgroups.EvidenceText(gathered.Evidence)
+	commits, err := assemble.CommitSource{Git: u.clone}.Gather(ctx, unit)
+	if err != nil {
+		return err
+	}
+	group.Evidence = reviewgroups.EvidenceText(append(gathered.Evidence, commits.Evidence...))
 
 	assembler := &recordingAssembler{Assembler: &assemble.Assembler{GitHub: local, Git: u.clone,
 		Sessions: assemble.LocalSessions{Dir: u.clone.Dir(), Warn: io.Discard, Repo: u.clone}, Warn: io.Discard}, bundles: map[int][]byte{}}
@@ -420,6 +426,15 @@ func words(v any) int {
 		return n
 	}
 	return 0
+}
+
+// commitMembers are commit members of the SHAs.
+func commitMembers(shas []string) []reviewgroups.Member {
+	var out []reviewgroups.Member
+	for _, sha := range shas {
+		out = append(out, reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: sha}})
+	}
+	return out
 }
 
 // recordingAssembler keeps each member's bundle for its attempt's capture.

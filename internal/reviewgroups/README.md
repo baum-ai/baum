@@ -204,7 +204,9 @@ feature, a Linear issue), with pull requests as members.
   review is left out); those closed unmerged are left out. One with fewer
   than two such pull requests has none (`ErrOnePullRequest`, a 409
   `one_pull_request` from `POST /api/jobs`): its pull request's review stands
-  in for it. One with more than 8 is refused too
+  in for it. A unit with commit members, commits without a pull request,
+  needs one (`Unit.MinPullRequests`): only its review covers those commits.
+  One with more than 8 is refused too
   (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit,
   of any scoper, is reviewed the same way, with no setting to turn on.
 - A unit's review is **generated automatically** (`internal/automatic`) once
@@ -232,10 +234,11 @@ feature, a Linear issue), with pull requests as members.
   older units, and those made before automatic generation was enabled for
   the repository, wait for their next change.
 - Each version records the members it covers, with the head and the saved
-  review version it read. `UnitOutdated` is a unit review's outdated state:
-  a member left, an open member joined, or an open member's head moved; a
-  member that merged or closed changes nothing until the unit is reviewed
-  again.
+  review version it read, and the commit members it read
+  (`Summary.ReviewedCommits`). `UnitOutdated` is a unit review's outdated
+  state: a member left, an open member joined, or an open member's head
+  moved; a member that merged or closed changes nothing until the unit is
+  reviewed again. A commit member that joined or left outdates it too.
 
 A unit is **approved** as a whole (`POST /api/groups/{id}/approve`, JSON
 `version`, `message`, `github`), as the hosted platform approves a stack:
@@ -261,13 +264,22 @@ A unit is **approved** as a whole (`POST /api/groups/{id}/approve`, JSON
   stays approved in baum; approving again posts it. The record is read again
   and written over a window's concurrent save. A review index that cannot
   be read refuses the approval (503).
+- Each commit without a pull request the version read and the unit still
+  holds is approved in baum only, whatever `github` asks, in
+  `commit_approvals` (`approved_commits`); one already approved, one that
+  left (`left`) and one that joined after the review (`not_reviewed`) are
+  skipped and named (`skipped_commits`, each `{sha, reason}`). Merging a
+  unit has nothing to merge for them: they are already on the default
+  branch.
 
 The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper"). A repository's
 settings can pick a Linear scoper instead (`linear_issue`, `linear_project`;
-`internal/decisionlog`, "Linear scopers"); its units are then that scoper's
-alone ("Picking the scoper" there).
+`internal/decisionlog`, "Linear scopers") or the time-window scoper
+(`time_window`, "Time-window scoper" there), whose units hold commits without
+a pull request; its units are then that scoper's alone ("Picking the scoper"
+there).
 `baum internal units <owner/name>` prints a repository's units as JSON.
 A pull request's page shows the units it is in, and a unit's page its
 members (`UnitsAPI`, below). Unit reviews are read through the
@@ -330,6 +342,7 @@ any one clone.
 | `stack_summaries(group_id, summary)` | one row per stack group, replaced when written again: `summary` is JSON with the text, the member reviews it read (`members`, each `{number, review_version}`), the model, the prompt and the time |
 | `units(id, repository, scoper, kind, title, intent, reasons, created, deleted)` | review units; `reasons` is a JSON array of strings; `deleted` is the time the scoper removed the unit, 0 while live |
 | `unit_members(unit_id, type, ref, method, confidence, reason, added_by)` | each unit's members, keyed by unit, type and ref; the `(type, ref)` index answers which units a pull request or session is in |
+| `commit_approvals(repository, sha, unit_id, note, at)` | the approval in baum of a commit without a pull request, through a unit |
 
 A stack summary is not a review version: it has no document and no
 history, and keeping the member review versions it read in the row lets
@@ -380,8 +393,11 @@ prepared and run as below, with its kind, intent and evidence.
    and `FileComparisons` with one comparison per member. A unit's body opens
    with its kind and quoted intent (`Unit.About`) and ends with its evidence:
    what the job's unit sources (`jobs.Local.UnitSources`: sessions, Linear
-   issues and features; the pull requests are the bundle itself) read about
-   its members, each item's title quoted, within 64 KiB
+   issues and features; the pull requests are the bundle itself) and, for its
+   commit members, `assemble.CommitSource` in the job's clone (each commit's
+   message quoted, its files with their line counts and as many of its
+   patches as fit; the body's first line counts them) read about its
+   members, each item's title quoted, within 64 KiB
    (`EvidenceText`, `MaxUnitEvidence`), each item cut to an equal share of
    what is left. A source that fails is left out. The merged bundle, unit
    text included, is fitted to the configured caps again and digested: one
@@ -493,8 +509,10 @@ stack summary (or null) and whether that summary read every open member's
 latest saved review. Its `versions` route answers `[]` and its `document`,
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
 A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
-members) adds `unit`: `{kind, intent, scoper}`; the list holds, after the
-groups, every live unit with a pull request the review index lists.
+members) adds `unit`: `{kind, intent, scoper, commits}`, `commits` counting
+its commits without a pull request, and `reviewed_commits`, those its latest
+version read; the list holds, after the groups, every live unit with a pull
+request the review index lists.
 
 `GET /api/units?repository=&pr=` (`UnitsAPI`) answers `{"units":[UnitView]}`,
 the units the pull request is in, oldest first (none is `[]`): each unit's
@@ -515,6 +533,9 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
   adds nothing. A key not read lately is `pending`, with its key only.
 - `sessions`, by root session ID, with the `agent` and scope `title` the
   decision log holds, empty when it holds none.
+- `commits`, commits without a pull request, by SHA: the `title` (subject)
+  and `author` the time-window scoper read, `url` on the repository's host,
+  and `approved`, whether a unit approval approved it in baum.
 
 A missing or invalid `repository` or `pr` is `invalid_request` (400).
 `GET /api/units/{id}` answers `{"unit":UnitView}`, one unit as its page shows

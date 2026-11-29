@@ -110,8 +110,9 @@ func (u *UnitScopers) EnsureUnits(ctx context.Context, repository string, sessio
 }
 
 // Refresh runs the picked scoper for a repository whose units are not all
-// its own, or that has none of it, as after its setting changed. A
-// repository on the session scoper with only its units costs one read.
+// its own, or that has none of it, as after its setting changed, and the
+// time-window scoper always. A repository on the session scoper with only
+// its units costs one read.
 func (u *UnitScopers) Refresh(ctx context.Context, repository string) {
 	name, runner, err := u.picked(ctx, repository)
 	if err != nil || runner == nil {
@@ -125,7 +126,8 @@ func (u *UnitScopers) Refresh(ctx context.Context, repository string) {
 	others := slices.ContainsFunc(units, func(x reviewgroups.Unit) bool {
 		return x.Scoper != name && slices.Contains(repos.UnitScopers, x.Scoper)
 	})
-	if !others && (own || name == repos.UnitScoperSession) {
+	// A time window moves on with time, so its scoper always runs.
+	if !others && (own || name == repos.UnitScoperSession) && name != WindowScoperName {
 		return
 	}
 	if err := u.Run(ctx, repository); err != nil && ctx.Err() == nil {

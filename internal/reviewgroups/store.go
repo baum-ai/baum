@@ -112,6 +112,9 @@ type Summary struct {
 	// RiskScore is the latest version's summary.risk_score, or null.
 	RiskScore json.RawMessage  `json:"risk_score"`
 	Reviewed  []ReviewedMember `json:"reviewed"`
+	// ReviewedCommits are the commits without a pull request a unit's
+	// latest version read, by SHA.
+	ReviewedCommits []string `json:"reviewed_commits,omitempty"`
 }
 
 // Store keeps group definitions and versions in the application database.
@@ -481,6 +484,7 @@ func decodeSummary(count int, metadata, summary []byte) (Summary, error) {
 	if stored.Members != nil {
 		out.Reviewed = stored.Members
 	}
+	out.ReviewedCommits = stored.Commits
 	return out, nil
 }
 
@@ -489,6 +493,7 @@ func decodeSummary(count int, metadata, summary []byte) (Summary, error) {
 type versionSummary struct {
 	Members   []ReviewedMember `json:"members"`
 	RiskScore json.RawMessage  `json:"risk_score,omitempty"`
+	Commits   []string         `json:"commits,omitempty"`
 }
 
 // Put appends v only while previous is still the latest version of the
@@ -498,6 +503,11 @@ type versionSummary struct {
 // the review gave it (the document's stack title); a group the person made
 // or took over keeps theirs.
 func (s *Store) Put(ctx context.Context, id string, previous int, v store.Version) error {
+	return s.put(ctx, id, previous, v, nil)
+}
+
+// put is Put recording the commits without a pull request the version read.
+func (s *Store) put(ctx context.Context, id string, previous int, v store.Version, commits []string) error {
 	g, _, err := s.Reviewable(ctx, id)
 	if err != nil {
 		return err
@@ -528,7 +538,7 @@ func (s *Store) Put(ctx context.Context, id string, previous int, v store.Versio
 	if err != nil {
 		return err
 	}
-	summary, err := json.Marshal(versionSummary{Members: doc.Stack.Members, RiskScore: doc.Summary.RiskScore})
+	summary, err := json.Marshal(versionSummary{Members: doc.Stack.Members, RiskScore: doc.Summary.RiskScore, Commits: commits})
 	if err != nil {
 		return err
 	}
@@ -569,6 +579,9 @@ func documentRepository(identity string) string {
 type Publisher struct {
 	Store *Store
 	Group string
+	// Commits are the unit's commits without a pull request the review
+	// read, recorded with the version.
+	Commits []string
 }
 
 // Latest implements generate.Versions.
@@ -587,7 +600,7 @@ func (Publisher) FinishRun(context.Context, int64, string) error { return nil }
 
 // Put implements generate.Versions.
 func (p Publisher) Put(ctx context.Context, _ store.Key, previous, next store.Version) error {
-	return p.Store.Put(ctx, p.Group, previous.Metadata.Version, next)
+	return p.Store.put(ctx, p.Group, previous.Metadata.Version, next, p.Commits)
 }
 
 // UnitOutdated is Outdated for a review unit, whose review leaves out the

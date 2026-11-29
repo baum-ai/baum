@@ -18,6 +18,14 @@ requests together".
   holds every member's hunks; a change two members both make is listed once.
   Checks, conversation, threads, sessions and references are those of all
   members.
+- **Commits without a pull request.** A unit of a time span, such as a
+  sprint, may also hold commits that landed on the default branch directly.
+  The body says how many, and the evidence holds each one (`### commit
+  <sha>`): its message, its files and as much of its patch as fits. Their
+  code is not in `diff` or the checkout, so no section lists them as hunks.
+  Weigh them as part of the unit: the overview says what they change when it
+  matters to the intent, and the recommendation names, by short SHA, any a
+  reviewer should read.
 - **The checkout is per member.** There is no top-level `head/` or
   `merge-base/`, and no source excerpts. Each member's trees are
   `members/<number>/head/` and `members/<number>/merge-base/`: read those

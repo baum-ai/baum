@@ -31,6 +31,9 @@ type Group struct {
 	// its kind and intent, and what its sources read about its other
 	// members. Empty for a group.
 	About, Evidence string
+	// Commits counts a unit's commits without a pull request, read as
+	// evidence.
+	Commits int
 	// Members are the group's pull requests in group order.
 	Members []GroupMember
 	// MemberReviews is written to the run directory as members.json, the
@@ -107,7 +110,7 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 		members = append(members, assemble.GroupMember{Number: member.Number, Result: assembled})
 		paths = append(paths, path)
 	}
-	merged, err := assemble.MergeGroup(ctx, assemble.GroupText{Name: group.Name, About: group.About, Evidence: group.Evidence}, members, request.Previous, limits.Caps, o.Redactor)
+	merged, err := assemble.MergeGroup(ctx, assemble.GroupText{Name: group.Name, About: group.About, Evidence: group.Evidence, Commits: group.Commits}, members, request.Previous, limits.Caps, o.Redactor)
 	if err != nil {
 		if err = interrupted(err); CategoryOf(err) != "" {
 			return assemble.Result{}, nil, err

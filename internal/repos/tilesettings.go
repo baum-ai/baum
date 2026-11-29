@@ -62,6 +62,9 @@ func (s Settings) Checked() (Settings, error) {
 	if s.UnitScoper != "" && !slices.Contains(UnitScopers, s.UnitScoper) {
 		return s, fmt.Errorf("%w: %q is not a review unit scoper: one of %s", ErrInvalidSettings, s.UnitScoper, strings.Join(UnitScopers, ", "))
 	}
+	if s.UnitWindowDays < 0 || s.UnitWindowDays > MaxUnitWindowDays {
+		return s, fmt.Errorf("%w: a review unit window is 1 to %d days, not %d", ErrInvalidSettings, MaxUnitWindowDays, s.UnitWindowDays)
+	}
 	var err error
 	s.Tiles, err = checkedTiles(s.Tiles)
 	return s, err

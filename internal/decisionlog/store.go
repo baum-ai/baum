@@ -119,7 +119,7 @@ func Open(path string, o OpenOptions) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: db, now: time.Now}
-	_, err = db.Exec(schema + sourceSchema + featureSchema + adaptiveSchema + judgmentSchema + attributionSchema + indexSchema + timelineRevisionTable + relevanceSchema + scopeSchema + unitCallSchema)
+	_, err = db.Exec(schema + sourceSchema + featureSchema + adaptiveSchema + judgmentSchema + attributionSchema + indexSchema + timelineRevisionTable + relevanceSchema + scopeSchema + unitCallSchema + windowCommitSchema)
 	if err == nil {
 		err = installTimelineRevision(context.Background(), db)
 	}
@@ -162,7 +162,7 @@ func openReadOnly(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(schema + sourceSchema + featureSchema + adaptiveSchema + judgmentSchema + attributionSchema + indexSchema + timelineRevisionTable + relevanceSchema + scopeSchema + unitCallSchema)
+	_, err = db.Exec(schema + sourceSchema + featureSchema + adaptiveSchema + judgmentSchema + attributionSchema + indexSchema + timelineRevisionTable + relevanceSchema + scopeSchema + unitCallSchema + windowCommitSchema)
 	if err == nil {
 		err = installTimelineRevision(context.Background(), db)
 	}

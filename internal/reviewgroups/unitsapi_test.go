@@ -38,7 +38,7 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 				{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 7, Title: "Reuse the PR page", State: "OPEN", URL: "https://github.com/acme/demo/pull/7"}},
 			}}, nil
 		},
-		Facts: func(_ context.Context, repository string, pulls []int, sessions []string) (MemberFacts, error) {
+		Facts: func(_ context.Context, repository string, pulls []int, sessions, _ []string) (MemberFacts, error) {
 			if repository != "acme/demo" || !reflect.DeepEqual(pulls, []int{3, 7}) || !reflect.DeepEqual(sessions, []string{"s1"}) {
 				t.Errorf("facts asked for %s %v %v", repository, pulls, sessions)
 			}

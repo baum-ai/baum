@@ -160,7 +160,8 @@ func createUnitTables(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS units(id TEXT PRIMARY KEY, repository TEXT NOT NULL, scoper TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, intent TEXT NOT NULL, reasons TEXT NOT NULL, created INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS units_repository ON units(repository,scoper);
 CREATE TABLE IF NOT EXISTS unit_members(unit_id TEXT NOT NULL, type TEXT NOT NULL, ref TEXT NOT NULL, method TEXT NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, added_by TEXT NOT NULL, PRIMARY KEY(unit_id,type,ref));
-CREATE INDEX IF NOT EXISTS unit_members_ref ON unit_members(type,ref);`)
+CREATE INDEX IF NOT EXISTS unit_members_ref ON unit_members(type,ref);
+CREATE TABLE IF NOT EXISTS commit_approvals(repository TEXT NOT NULL, sha TEXT NOT NULL, unit_id TEXT NOT NULL, note TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(repository, sha));`)
 	return err
 }
 
@@ -494,6 +495,36 @@ func (u Unit) PullRequests() []int {
 	return out
 }
 
+// Commits are the SHAs of the unit's commit members, commits without a pull
+// request, in order.
+func (u Unit) Commits() []string {
+	out := []string{}
+	for _, m := range u.Members {
+		if m.Type == MemberCommit {
+			out = append(out, m.ID)
+		}
+	}
+	return out
+}
+
+// MinPullRequests is the fewest pull requests the unit's review reads: two,
+// as one pull request's own review stands in for its unit, or one beside
+// commits without a pull request, which only the unit's review covers.
+func (u Unit) MinPullRequests() int {
+	if len(u.Commits()) > 0 {
+		return 1
+	}
+	return MinMembers
+}
+
+// sameSet reports whether a and b hold the same strings.
+func sameSet(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
 // MaxUnitEvidence bounds the evidence a unit's review reads from its sources
 // (EvidenceText), so it takes its share of the review's one bundle budget
 // beside the members' code.
@@ -525,8 +556,9 @@ func EvidenceText(evidence []Evidence) string {
 // review reads (generate.MaxGroupMembers).
 var ErrTooManyPullRequests = errors.New("more open pull requests than one review reads")
 
-// ErrOnePullRequest refuses the review of a unit with fewer than two open
-// pull requests: its pull request's own review stands in for it.
+// ErrOnePullRequest refuses the review of a unit with fewer open pull
+// requests than Unit.MinPullRequests: its pull request's own review stands in
+// for it.
 var ErrOnePullRequest = errors.New("a review unit with one open pull request has no review of its own: its pull request's review stands in for it")
 
 // About is the unit's kind and intent as its review's bundle opens with

@@ -197,9 +197,12 @@ tile grid's layout instruction and pins), and settings stored with them keep
 only their `types`.
 
 `unit_scoper` names the review unit scoper the repository's units come from:
-one of `UnitScopers` (`session`, `linear_issue`, `linear_project`); absent is
-`session`, which is stored as absent. A settings PUT without it keeps the
-stored one, as an older app sends none; an unknown name is refused with a 400.
+one of `UnitScopers` (`session`, `linear_issue`, `linear_project`,
+`time_window`); absent is `session`, which is stored as absent. A settings PUT
+without it keeps the stored one, as an older app sends none; an unknown name
+is refused with a 400. `unit_window_days` is the time-window scoper's window
+in days without Linear cycles (`WindowDays`: 14 when absent, at most 90); a
+PUT without it keeps the stored one.
 
 ## CLI
 

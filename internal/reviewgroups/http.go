@@ -79,12 +79,16 @@ type UnitAbout struct {
 	Kind   Kind   `json:"kind"`
 	Intent string `json:"intent"`
 	Scoper string `json:"scoper"`
+	// Commits counts its commits without a pull request.
+	Commits int `json:"commits"`
 }
 
 // unitView is a review unit's view as a group with summary.
 func unitView(g Group, u Unit, summary Summary, current map[int]string) View {
-	return View{Group: g, Summary: summary, Outdated: UnitOutdated(g.Members, summary.Reviewed, current),
-		Unit: &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper}}
+	// A commit that joined or left since the version outdates it too.
+	commits := len(summary.Reviewed) > 0 && !sameSet(u.Commits(), summary.ReviewedCommits)
+	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current),
+		Unit: &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits())}}
 }
 
 const maxPatchReads = 4

@@ -11,6 +11,7 @@ import (
 	"github.com/baum-ai/baum/internal/appdb"
 	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/integrations/linear"
+	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
 
@@ -42,28 +43,44 @@ func newUnitsCommand() *cobra.Command {
 			return encoder.Encode(units)
 		}}
 	cmd.Flags().String("scoper", "", "only the units this scoper made, such as session (default: every scoper's)")
-	cmd.Flags().String("run", "", "first run this Linear scoper (linear_issue or linear_project) through this computer's Linear connection and save its units")
+	cmd.Flags().String("run", "", "first run this scoper (linear_issue, linear_project or time_window) through this computer's Linear connection and clones and save its units")
 	return cmd
 }
 
 // linearLookup is the CLI's Linear connection: the OS credential store's, as
 // the daemon's. A credential it rotates is saved there, where the daemon
 // reads it again (linear.Provider). Tests replace it.
-var linearLookup = func(ctx context.Context) decisionlog.IssueLookup {
+var linearLookup = func(ctx context.Context) linearConnection {
 	return linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
 }
 
-// runLinearScoper runs the Linear scoper name for repository, as the daemon
-// would with the repository's setting on it.
+// linearConnection reads Linear issues and cycles; *linear.Provider is one.
+type linearConnection interface {
+	decisionlog.IssueLookup
+	decisionlog.CycleLookup
+}
+
+// runLinearScoper runs the Linear or time-window scoper name for
+// repository, as the daemon would with the repository's setting on it.
 func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store, name, repository string) error {
-	if name != decisionlog.LinearIssueScoperName && name != decisionlog.LinearProjectScoperName {
-		return fmt.Errorf("--run takes %s or %s", decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName)
-	}
+	var runner decisionlog.UnitRunner
 	store, err := decisionlog.Open(path, decisionlog.OpenOptions{})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = store.Close() }()
-	scoper := &decisionlog.LinearScoper{Project: name == decisionlog.LinearProjectScoperName, Store: store, Units: units, Linear: linearLookup(ctx)}
-	return scoper.Run(ctx, repository)
+	switch name {
+	case decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName:
+		runner = &decisionlog.LinearScoper{Project: name == decisionlog.LinearProjectScoperName, Store: store, Units: units, Linear: linearLookup(ctx)}
+	case decisionlog.WindowScoperName:
+		registry, err := repos.Open(path)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = registry.Close() }()
+		runner = &decisionlog.WindowScoper{Store: store, Units: units, Registry: registry, Cycles: linearLookup(ctx), Mainline: decisionlog.LocalMainline(registry)}
+	default:
+		return fmt.Errorf("--run takes %s, %s or %s", decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
+	}
+	return runner.Run(ctx, repository)
 }

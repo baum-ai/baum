@@ -84,8 +84,33 @@ function unitView(members: { number: number; title: string; state: string }[]): 
         reason: "The root session.",
       },
     ],
+    commits: [],
   };
 }
+
+/** Commits without a pull request, as a sprint unit holds them. */
+const COMMITS: NonNullable<Unit["commits"]> = [
+  {
+    sha: "1aea84f3b51b247ce29a82c1559b12f69cc4e46d",
+    title: "Tell agents to resolve fixed PR review threads",
+    author: "Sam",
+    url: "https://github.com/acme/demo/commit/1aea84f3b51b247ce29a82c1559b12f69cc4e46d",
+    approved: true,
+    method: "pushed_in_window",
+    confidence: 0.9,
+    reason: "Landed on main on Oct 14, in no pull request.",
+  },
+  {
+    sha: "73f2411b793eb10edeb4fc97276eae848b6273e6",
+    title: "Update justfile",
+    author: "Sam",
+    url: "https://github.com/acme/demo/commit/73f2411b793eb10edeb4fc97276eae848b6273e6",
+    approved: false,
+    method: "pushed_in_window",
+    confidence: 0.9,
+    reason: "Landed on main on Oct 8, in no pull request.",
+  },
+];
 
 const OPEN = [
   { number: 7, title: "Reuse the existing PR page", state: "open" },
@@ -325,6 +350,60 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);
   await page.getByRole("link", { name: "Open #7's review" }).click();
   await expect(page).toHaveURL(/pr=7$/);
+});
+
+test("a sprint unit marks its commits without a pull request", async ({ page }) => {
+  const unit = { ...unitView(OPEN), commits: COMMITS };
+  const answers: Answers = { groups: [unitGroup({ versions: 2 })], unit };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page
+    .getByRole("button", { name: "2 pull requests · 2 commits · 1 issue · 1 session" })
+    .click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  const rows = members.getByRole("listitem").filter({ hasText: "No pull request" });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().getByText("1aea84f")).toBeVisible();
+  await expect(
+    rows.first().getByRole("link", { name: "Tell agents to resolve fixed PR review threads" }),
+  ).toHaveAttribute("href", COMMITS[0]!.url);
+  await expect(rows.first().getByText("Approved in baum")).toBeVisible();
+  await expect(rows.last().getByText("Approved in baum")).toHaveCount(0);
+  await expect(rows.last().getByText("landed in the sprint · 90%")).toBeVisible();
+  await shoot(page, "unit-commits");
+
+  // Approving says the commits are approved in baum only.
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/approve`),
+    (route) =>
+      route.fulfill({
+        json: {
+          version: 2,
+          approved: [{ number: 7, head_sha: "abc1234" }],
+          skipped: [{ number: 11, reason: "changed" }],
+          approved_commits: [COMMITS[1]!.sha],
+          skipped_commits: [{ sha: COMMITS[0]!.sha, reason: "approved" }],
+        },
+      }),
+  );
+  await page.getByRole("button", { name: "Approve unit…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve unit" });
+  await expect(
+    dialog.getByText("Its 2 commits without a pull request are approved in baum only.", {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  const result = dialog.getByRole("list", { name: "Approval" });
+  await expect(result.getByText("Approved 73f2411 Update justfile")).toBeVisible();
+  await expect(result.getByText("No pull request: approved in baum only")).toBeVisible();
+  await expect(
+    result.getByText(
+      "Skipped 1aea84f Tell agents to resolve fixed PR review threads: already approved at this commit",
+    ),
+  ).toBeVisible();
+  await shoot(page, "unit-commits-approved");
 });
 
 test("a pull request's Part of strip opens the unit's page", async ({ page }) => {

@@ -468,12 +468,13 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	if p.Group != "" {
 		// A group's members carry their confirmed heads, which the group
 		// assembly checks; its description images are left out.
-		if group, e = l.groupRequest(ctx, p, versions); e != nil {
+		var commits []string
+		if group, commits, e = l.groupRequest(ctx, p, versions, clone); e != nil {
 			return nil, e
 		}
 		assembler.Images = nil
 		guarded = assembler
-		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group}, manager}
+		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group, Commits: commits}, manager}
 		key.Number = group.Members[0].Number
 	}
 	name := selected.Backend.Name()

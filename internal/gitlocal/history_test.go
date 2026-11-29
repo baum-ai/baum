@@ -202,3 +202,29 @@ func TestChangedSinceUsesTheMergeBase(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFirstParentLogListsWhatLandedOnTheBranch(t *testing.T) {
+	f := newHistoryFixture(t)
+	t.Setenv("GIT_AUTHOR_DATE", "2024-03-05T10:00:00Z")
+	t.Setenv("GIT_COMMITTER_DATE", "2024-03-05T10:00:00Z")
+	git(t, f.dir, "merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+	merge := strings.TrimSpace(git(t, f.dir, "rev-parse", "HEAD"))
+	r := open(t, f.dir, Options{})
+	ctx := context.Background()
+	got, truncated, err := r.FirstParentLog(ctx, merge, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), 10)
+	if err != nil || truncated {
+		t.Fatal(got, truncated, err)
+	}
+	var shas []string
+	for _, c := range got {
+		shas = append(shas, c.SHA)
+	}
+	// The feature's own commit is the merge's second parent's: left out, as
+	// is c1, committed before since.
+	if !slices.Equal(shas, []string{merge, f.c4, f.c3, f.c2}) || got[0].Date != "2024-03-05T10:00:00Z" || got[0].Subject != "merge feature" || got[0].Committer == "" {
+		t.Fatalf("%v %+v", shas, got)
+	}
+	if _, _, err := r.FirstParentLog(ctx, merge, time.Time{}, time.Now(), 0); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal(err)
+	}
+}

@@ -307,10 +307,11 @@ var (
 
 // UnitFacts reads what a review unit's page shows of its members beyond the
 // unit (reviewgroups.UnitsAPI.Facts): each pull request's title, state and the
-// issue keys its branch and title name, and each root session's agent and
-// scope title. A member the store does not hold is left out.
-func (s *Store) UnitFacts(ctx context.Context, repository string, pulls []int, sessions []string) (reviewgroups.MemberFacts, error) {
-	out := reviewgroups.MemberFacts{Pulls: map[int]reviewgroups.PullFacts{}, Sessions: map[string]reviewgroups.SessionFacts{}}
+// issue keys its branch and title name, each root session's agent and scope
+// title, and each commit's subject and author as the time-window scoper read
+// them. A member the store does not hold is left out.
+func (s *Store) UnitFacts(ctx context.Context, repository string, pulls []int, sessions, commits []string) (reviewgroups.MemberFacts, error) {
+	out := reviewgroups.MemberFacts{Pulls: map[int]reviewgroups.PullFacts{}, Sessions: map[string]reviewgroups.SessionFacts{}, Commits: map[string]reviewgroups.CommitFacts{}}
 	if len(pulls) > 0 {
 		args := []any{repository}
 		for _, n := range pulls {
@@ -362,6 +363,28 @@ ORDER BY extracted_at`, args...)
 				return out, err
 			}
 			out.Sessions[id] = f
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return out, err
+		}
+	}
+	if len(commits) > 0 {
+		args := []any{repository}
+		for _, sha := range commits {
+			args = append(args, sha)
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT sha, subject, author FROM window_commit WHERE repository=? COLLATE NOCASE AND sha IN (?`+strings.Repeat(",?", len(commits)-1)+`)`, args...)
+		if err != nil {
+			return out, err
+		}
+		for rows.Next() {
+			var f reviewgroups.CommitFacts
+			var sha string
+			if err := rows.Scan(&sha, &f.Subject, &f.Author); err != nil {
+				_ = rows.Close()
+				return out, err
+			}
+			out.Commits[sha] = f
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return out, err

@@ -3099,6 +3099,7 @@ function RepositoryReviews({
     mode: automaticMode(clone),
     decisions: clone.settings.decisions !== false,
     scoper: clone.settings.unit_scoper ?? ("session" as UnitScoper),
+    windowDays: clone.settings.unit_window_days ?? 14,
   });
   const [draft, setDraft] = useState(stored);
   // What the controls hold now.
@@ -3134,6 +3135,9 @@ function RepositoryReviews({
       ...(next.scoper === "session" && !clone.settings.unit_scoper
         ? {}
         : { unit_scoper: next.scoper }),
+      ...(next.windowDays === (clone.settings.unit_window_days ?? 14)
+        ? {}
+        : { unit_window_days: next.windowDays }),
     });
   };
   const notice = status ? automaticNotice(status) : null;
@@ -3211,10 +3215,31 @@ function RepositoryReviews({
             <option value="session">Agent sessions</option>
             <option value="linear_issue">Linear issues</option>
             <option value="linear_project">Linear projects</option>
+            <option value="time_window">Sprints</option>
           </select>
         </SettingRow>
+        {draft.scoper === "time_window" ? (
+          <SettingRow
+            label="Sprint length"
+            htmlFor="repository-unit-window"
+            detail="Used when Linear has no cycles for this repository."
+          >
+            <select
+              id="repository-unit-window"
+              className={cn(SELECT_FIELD, "settings-select")}
+              value={draft.windowDays}
+              onChange={(e) => change({ windowDays: Number(e.target.value) })}
+            >
+              {[7, 14, 21, 28].map((days) => (
+                <option key={days} value={days}>
+                  {days / 7} {days === 7 ? "week" : "weeks"}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
+        ) : null}
       </div>
-      {draft.scoper !== "session" ? (
+      {draft.scoper === "linear_issue" || draft.scoper === "linear_project" ? (
         <LinearConnectPrompt needed="this repository's review units are made from its Linear issues." />
       ) : null}
     </section>
@@ -3228,6 +3253,8 @@ const unitScoperDetail: Record<UnitScoper, string> = {
     "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
   linear_project:
     "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
+  time_window:
+    "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
 };
 
 /** What a repository has going on: its open pull requests, when baum last

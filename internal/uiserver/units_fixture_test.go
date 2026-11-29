@@ -61,9 +61,9 @@ func seedUnits(groups *reviewgroups.Store, decided *decisionlog.Store) error {
 
 // fixtureUnitFacts reads the decision log's pull requests and names the
 // fixture's sessions, whose scopes were never extracted.
-func fixtureUnitFacts(decided *decisionlog.Store) func(context.Context, string, []int, []string) (reviewgroups.MemberFacts, error) {
-	return func(ctx context.Context, repository string, pulls []int, sessions []string) (reviewgroups.MemberFacts, error) {
-		facts, err := decided.UnitFacts(ctx, repository, pulls, sessions)
+func fixtureUnitFacts(decided *decisionlog.Store) func(context.Context, string, []int, []string, []string) (reviewgroups.MemberFacts, error) {
+	return func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (reviewgroups.MemberFacts, error) {
+		facts, err := decided.UnitFacts(ctx, repository, pulls, sessions, commits)
 		facts.Sessions["live-e2e"] = reviewgroups.SessionFacts{Agent: "claude-code", Title: "Reuse the hosted PR page"}
 		facts.Sessions["needs-e2e"] = reviewgroups.SessionFacts{Agent: "claude-code", Title: "Narrow review head"}
 		return facts, err

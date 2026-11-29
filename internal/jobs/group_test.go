@@ -18,6 +18,7 @@ import (
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/github"
+	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/store"
 )
@@ -422,6 +423,8 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{
 		{Kind: reviewgroups.KindFeature, Title: "Ship notes", Intent: "Let people keep notes.", Members: []reviewgroups.Member{pr(2), pr(1), session}},
 		{Title: "One change", Intent: "Fix a typo.", Members: []reviewgroups.Member{pr(1)}},
+		{Title: "Sprint", Intent: "The sprint's work.", Members: []reviewgroups.Member{pr(1),
+			{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: "c0ffee"}, Method: "test", Confidence: 0.9, Reason: "landed on main"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +448,7 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group, err := local.groupRequest(ctx, p, versions)
+	group, _, err := local.groupRequest(ctx, p, versions, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,6 +464,28 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[1].ID}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {
 		t.Fatalf("a unit of one pull request: %v", err)
 	}
+	// Beside a commit without a pull request, one pull request has a unit
+	// review, which reads the commit as evidence and records it.
+	p, _, err = local.Prepare(ctx, Item{Clone: clone.ID, Group: units[2].ID})
+	if err != nil || p.Members != "1@first" {
+		t.Fatalf("a unit of one pull request and a commit: %v %+v", err, p)
+	}
+	group, commits, err := local.groupRequest(ctx, p, versions, oneCommit{})
+	if err != nil || !slices.Equal(commits, []string{"c0ffee"}) || group.Commits != 1 ||
+		!strings.Contains(group.Evidence, "### commit c0ffee") || !strings.Contains(group.Evidence, "> Tune the cache") {
+		t.Fatalf("%v %v %+v", err, commits, group)
+	}
+}
+
+// oneCommit is a clone holding one commit, c0ffee, which changes no file.
+type oneCommit struct{}
+
+func (oneCommit) CommitChanges(_ context.Context, oid string) (gitlocal.CommitChanges, error) {
+	return gitlocal.CommitChanges{OID: oid, Parent: "p", Message: "Tune the cache"}, nil
+}
+
+func (oneCommit) CommitFilePatch(context.Context, string, string, int64, ...string) ([]byte, error) {
+	return nil, nil
 }
 
 // A unit's review keeps its merged pull requests, with their latest saved

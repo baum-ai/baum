@@ -1,0 +1,219 @@
+package decisionlog
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baum-ai/baum/internal/gitlocal"
+	"github.com/baum-ai/baum/internal/integrations/linear"
+	"github.com/baum-ai/baum/internal/repos"
+	"github.com/baum-ai/baum/internal/reviewgroups"
+)
+
+// windowPull stores a pull request as the feature log lists it: merged at
+// merged (zero for not merged), else updated at updated.
+func windowPullRow(t *testing.T, f *fixture, number int, state string, draft, bot bool, merged, updated time.Time, mergeCommit string) {
+	t.Helper()
+	var mergedAt any
+	if !merged.IsZero() {
+		mergedAt, updated = merged.UnixMilli(), merged
+	}
+	if _, err := f.store.db.Exec(`INSERT INTO pull_request(repository, number, title, state, draft, bot, head_ref, head_sha, base_sha, merge_commit_sha, created_at, updated_at, merged_at, default_branch)
+VALUES ('o/r',?,?,?,?,?,?,'h','b',?,?,?,?,'main')`, number, fmt.Sprintf("PR %d", number), state, draft, bot, fmt.Sprintf("sam/wid-%d-work", number), mergeCommit,
+		updated.UnixMilli(), updated.UnixMilli(), mergedAt); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeMainline answers the default branch's commits, newest first.
+type fakeMainline struct {
+	commits []gitlocal.LogCommit
+	asked   []string
+}
+
+func (m *fakeMainline) read(_ context.Context, repository, branch string, since, until time.Time) ([]gitlocal.LogCommit, error) {
+	m.asked = append(m.asked, branch)
+	var out []gitlocal.LogCommit
+	for _, c := range m.commits {
+		at, _ := time.Parse(time.RFC3339, c.Date)
+		if !at.Before(since) && at.Before(until) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func mainCommit(sha, subject string, at time.Time) gitlocal.LogCommit {
+	return gitlocal.LogCommit{SHA: sha, Author: "Sam", Date: at.UTC().Format(time.RFC3339), Subject: subject}
+}
+
+type fakeCycles struct {
+	cycles map[string][]linear.Cycle
+	err    error
+	asked  []string
+}
+
+func (c *fakeCycles) Cycles(_ context.Context, team string, _, _ time.Time) ([]linear.Cycle, error) {
+	c.asked = append(c.asked, team)
+	return c.cycles[team], c.err
+}
+
+func newWindowFixture(t *testing.T) (*fixture, *WindowScoper, *fakeMainline) {
+	t.Helper()
+	f, session := newScoperFixture(t)
+	f.registry.settings = repos.Settings{UnitScoper: WindowScoperName}
+	now := f.clock.now // Tuesday 2026-10-20: the current two-week window began on Monday Oct 19.
+	day := 24 * time.Hour
+	windowPullRow(t, f, 20, "closed", false, false, now.Add(-20*time.Hour), time.Time{}, "m20")
+	windowPullRow(t, f, 21, "closed", false, false, now.Add(-10*day), time.Time{}, "m21")
+	windowPullRow(t, f, 22, "open", false, false, time.Time{}, now, "")
+	// A draft, a bot's, one closed unmerged and one merged before the
+	// lookback: none is in a window.
+	windowPullRow(t, f, 23, "open", true, false, time.Time{}, now, "")
+	windowPullRow(t, f, 24, "closed", false, true, now.Add(-day), time.Time{}, "m24")
+	windowPullRow(t, f, 25, "closed", false, false, time.Time{}, now.Add(-day), "")
+	windowPullRow(t, f, 26, "closed", false, false, now.Add(-40*day), time.Time{}, "m26")
+	if _, err := f.store.db.Exec(`INSERT INTO pull_commit(repository, number, sha, committed_at) VALUES ('o/r', 21, 'p21', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	mainline := &fakeMainline{commits: []gitlocal.LogCommit{
+		mainCommit("c1", "Fix the typo in the docs", now.Add(-2*time.Hour)),
+		mainCommit("m20", "Merge pull request #20 from sam/wid-20-work", now.Add(-20*time.Hour)),
+		mainCommit("m24", "Bump a dependency", now.Add(-day)),
+		mainCommit("s30", "Squashed work (#30)", now.Add(-day)),
+		{SHA: "r31", Author: "Sam", Committer: "noreply@github.com", Date: now.Add(-day).UTC().Format(time.RFC3339), Subject: "A rebased pull request's commit"},
+		mainCommit("p21", "A commit of #21, rebased", now.Add(-10*day)),
+		mainCommit("c2", "Tune the cache", now.Add(-11*day)),
+	}}
+	scoper := &WindowScoper{Store: f.store, Units: session.Units, Registry: f.registry, Mainline: mainline.read}
+	return f, scoper, mainline
+}
+
+func TestWindowScoperMakesAUnitPerWindow(t *testing.T) {
+	ctx := context.Background()
+	f, scoper, mainline := newWindowFixture(t)
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scoper.Units.Units(ctx, "o/r", WindowScoperName)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	byTitle := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		byTitle[u.Title] = u
+	}
+	current, earlier := byTitle["Oct 19 – Nov 1, 2026"], byTitle["Oct 5 – Oct 18, 2026"]
+	// Merge commits, a bot's pull request's merge, squashed subjects, what
+	// GitHub committed and a pull request's commits are not commits without a
+	// pull request.
+	if m := unitMembers(current); !slices.Equal(m, []string{"cc1", "p20", "p22"}) {
+		t.Fatalf("%v", m)
+	}
+	if m := unitMembers(earlier); !slices.Equal(m, []string{"cc2", "p21"}) {
+		t.Fatalf("%v", m)
+	}
+	if !slices.Equal(mainline.asked, []string{"main"}) {
+		t.Fatalf("%v", mainline.asked)
+	}
+	if current.Intent != "The work that landed on main in Oct 19 – Nov 1, 2026: 2 pull requests and 1 commit without a pull request." ||
+		!strings.Contains(current.Reasons[0], "14-day window") {
+		t.Fatalf("%+v", current)
+	}
+	for _, m := range current.Members {
+		want := map[string]string{"c1": MethodPushedInWindow + " Landed on main on Oct 20, in no pull request.",
+			"20": MethodMergedInWindow + " Merged on Oct 19.", "22": MethodOpenInWindow + " Open, last updated on Oct 20."}[m.ID]
+		if m.Method+" "+m.Reason != want {
+			t.Fatalf("%+v", m)
+		}
+	}
+	// The unit page reads the commits' subjects.
+	facts, err := f.store.UnitFacts(ctx, "o/r", nil, nil, []string{"c1", "c2"})
+	if err != nil || facts.Commits["c1"].Subject != "Fix the typo in the docs" || facts.Commits["c2"].Author != "Sam" {
+		t.Fatalf("%v %+v", err, facts)
+	}
+
+	// A window keeps its unit's ID as work joins.
+	windowPullRow(t, f, 27, "closed", false, false, f.clock.now.Add(-time.Hour), time.Time{}, "m27")
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := scoper.Units.Units(ctx, "o/r", WindowScoperName)
+	if err != nil || len(again) != 2 {
+		t.Fatalf("%v %+v", err, again)
+	}
+	for _, u := range again {
+		if u.Title == current.Title && (u.ID != current.ID || !slices.Contains(unitMembers(u), "p27")) {
+			t.Fatalf("%+v", u)
+		}
+	}
+}
+
+func TestWindowScoperFollowsTheSettingsWindowAndCutsBigWindows(t *testing.T) {
+	ctx := context.Background()
+	f, scoper, mainline := newWindowFixture(t)
+	f.registry.settings.UnitWindowDays = 7
+	for n := range maxUnitCommits + 1 {
+		mainline.commits = append(mainline.commits, mainCommit(fmt.Sprintf("x%02d", n), "Direct work", f.clock.now.Add(-time.Duration(n+1)*time.Minute)))
+	}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scoper.Units.Units(ctx, "o/r", WindowScoperName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, u := range got {
+		titles = append(titles, u.Title)
+	}
+	slices.Sort(titles)
+	// The week of Oct 19 holds 26 commits: more than a unit holds, so two
+	// parts; Oct 5 – Oct 11 holds c2, Oct 12 – Oct 18 nothing.
+	if !slices.Equal(titles, []string{"Oct 19 – Oct 25, 2026 (1 of 2)", "Oct 19 – Oct 25, 2026 (2 of 2)", "Oct 5 – Oct 11, 2026"}) {
+		t.Fatalf("%v", titles)
+	}
+	for _, u := range got {
+		if strings.HasSuffix(u.Title, "of 2)") && (len(u.Commits()) != 13 || len(u.PullRequests()) != 1 || !strings.Contains(u.Reasons[len(u.Reasons)-1], "part")) {
+			t.Fatalf("%+v", u)
+		}
+	}
+}
+
+func TestWindowScoperTakesLinearCycles(t *testing.T) {
+	ctx := context.Background()
+	f, scoper, _ := newWindowFixture(t)
+	start := f.clock.now.Add(-3 * 24 * time.Hour)
+	cycles := &fakeCycles{cycles: map[string][]linear.Cycle{"WID": {{ID: "cy", Team: "WID", Number: 7, Name: "Sprint 7", Description: "Ship the cache.",
+		StartsAt: start, EndsAt: start.Add(14 * 24 * time.Hour)}}}}
+	scoper.Cycles = cycles
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scoper.Units.Units(ctx, "o/r", WindowScoperName)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	u := got[0]
+	if u.Title != "Sprint 7 · Oct 17 – Oct 31, 2026" || u.Intent != "Ship the cache." || !strings.Contains(u.Reasons[0], "Linear cycle Sprint 7 of team WID") ||
+		!slices.Equal(unitMembers(u), []string{"cc1", "p20", "p22"}) {
+		t.Fatalf("%+v %v", u, unitMembers(u))
+	}
+	// Linear not connected: date windows.
+	cycles.err = linear.ErrNotConnected
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := scoper.Units.Units(ctx, "o/r", WindowScoperName); err != nil || len(got) != 2 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	// A failed Linear request leaves the units as they are.
+	cycles.err = linear.ErrUnavailable
+	if err := scoper.Run(ctx, "o/r"); err == nil {
+		t.Fatal("a failed request scoped")
+	}
+}

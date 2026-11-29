@@ -128,4 +128,21 @@ func TestUnitScoperIsSavedByTheRoutes(t *testing.T) {
 	if w := do(`{"automatic":null,"unit_scoper":"session"}`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "unit_scoper") {
 		t.Fatal(w.Code, w.Body)
 	}
+	// The time window's length is kept when a save leaves it out, and
+	// bounded.
+	if w := do(`{"automatic":null,"unit_scoper":"time_window","unit_window_days":7}`); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := do(`{"automatic":null}`); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body)
+	}
+	if s, _, _ := r.RepositorySettings(ctx, "owner/repo"); s.Scoper() != "time_window" || s.WindowDays() != 7 {
+		t.Fatalf("%+v", s)
+	}
+	if w := do(`{"automatic":null,"unit_window_days":91}`); w.Code != http.StatusBadRequest {
+		t.Fatal(w.Code, w.Body)
+	}
+	if (Settings{}).WindowDays() != DefaultUnitWindowDays {
+		t.Fatal("no default window")
+	}
 }

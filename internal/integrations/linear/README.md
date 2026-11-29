@@ -36,6 +36,11 @@ connected or needs reconnecting, and with `ErrUnavailable` (which
 request fails. An issue read either way carries its
 project's ID, name and description.
 
+`Cycles` reads a team's cycles (sprints) overlapping a time span, by team
+key, for the [time-window scoper](../../decisionlog/README.md#time-window-scoper):
+each cycle's number, name, description and dates. It is not cached, and fails
+as `LookupIssues` does.
+
 When Linear refuses the refresh token, the provider reads the credential
 store again before asking the person to reconnect: another process sharing
 it (`baum internal units --run`, a second daemon) may have rotated the

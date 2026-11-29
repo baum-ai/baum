@@ -28,11 +28,19 @@ type SessionFacts struct {
 	Title string
 }
 
-// MemberFacts are the facts about a repository's pull requests and sessions,
-// by number and by session ID; one the reader does not know is absent.
+// CommitFacts is what is known of a commit: its subject and author.
+type CommitFacts struct {
+	Subject string
+	Author  string
+}
+
+// MemberFacts are the facts about a repository's pull requests, sessions and
+// commits, by number, session ID and SHA; one the reader does not know is
+// absent.
 type MemberFacts struct {
 	Pulls    map[int]PullFacts
 	Sessions map[string]SessionFacts
+	Commits  map[string]CommitFacts
 }
 
 // UnitsAPI serves GET /api/units: the review units a pull request is in, as
@@ -45,7 +53,7 @@ type UnitsAPI struct {
 	Index func(context.Context) (reviewindex.Snapshot, error)
 	// Facts reads the members' titles, states and issue keys beyond the
 	// index; nil reads none.
-	Facts func(ctx context.Context, repository string, pulls []int, sessions []string) (MemberFacts, error)
+	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
 	// Cached answers Linear issues by key from what was read lately, without
 	// asking Linear: those found, by upper-case key, and the keys not read
 	// lately. A key Linear did not find is in neither. Nil reads none.
@@ -69,6 +77,9 @@ type UnitView struct {
 	PullRequests []UnitPullRequest `json:"pull_requests"`
 	Issues       []UnitIssue       `json:"issues"`
 	Sessions     []UnitSession     `json:"sessions"`
+	// Commits are the unit's commits without a pull request, which approving
+	// the unit approves in baum only and merging leaves alone.
+	Commits []UnitCommit `json:"commits"`
 }
 
 // Why is why a member is in its unit, as the member records it. A Linear
@@ -109,6 +120,18 @@ type UnitSession struct {
 	ID    string `json:"id"`
 	Agent string `json:"agent"`
 	Title string `json:"title"`
+	Why
+}
+
+// UnitCommit is a member commit, one without a pull request: its subject
+// and author when known, and its address on the repository's host.
+type UnitCommit struct {
+	SHA    string `json:"sha"`
+	Title  string `json:"title"`
+	Author string `json:"author"`
+	URL    string `json:"url"`
+	// Approved is whether a unit approval approved it, in baum.
+	Approved bool `json:"approved"`
 	Why
 }
 
@@ -172,7 +195,7 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 		return out, nil
 	}
 	var pulls []int
-	var sessions []string
+	var sessions, commits []string
 	for _, u := range units {
 		for _, m := range u.Members {
 			switch m.Type {
@@ -181,13 +204,15 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 				pulls = append(pulls, n)
 			case MemberSession:
 				sessions = append(sessions, m.ID)
+			case MemberCommit:
+				commits = append(commits, m.ID)
 			}
 		}
 	}
 	facts := MemberFacts{}
 	if h.Facts != nil {
 		var err error
-		if facts, err = h.Facts(ctx, repository, pulls, sessions); err != nil {
+		if facts, err = h.Facts(ctx, repository, pulls, sessions, commits); err != nil {
 			return nil, err
 		}
 	}
@@ -201,9 +226,13 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 			}
 		}
 	}
+	approved, err := h.Store.approvedCommits(ctx, repository, commits)
+	if err != nil {
+		return nil, err
+	}
 	for _, u := range units {
 		v := UnitView{ID: u.ID, Scoper: u.Scoper, Kind: u.Kind, Title: u.Title, Intent: u.Intent, Reasons: u.Reasons,
-			PullRequests: []UnitPullRequest{}, Issues: []UnitIssue{}, Sessions: []UnitSession{}}
+			PullRequests: []UnitPullRequest{}, Issues: []UnitIssue{}, Sessions: []UnitSession{}, Commits: []UnitCommit{}}
 		if v.Reasons == nil {
 			v.Reasons = []string{}
 		}
@@ -225,6 +254,9 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 				v.Sessions = append(v.Sessions, UnitSession{ID: m.ID, Agent: f.Agent, Title: f.Title, Why: why})
 			case MemberLinearIssue:
 				v.Issues = append(v.Issues, UnitIssue{Key: strings.ToUpper(m.ID), Why: why})
+			case MemberCommit:
+				f := facts.Commits[m.ID]
+				v.Commits = append(v.Commits, UnitCommit{SHA: m.ID, Title: f.Subject, Author: f.Author, URL: commitURL(repository, m.ID), Approved: approved[m.ID], Why: why})
 			}
 		}
 		slices.SortStableFunc(v.PullRequests, func(a, b UnitPullRequest) int { return a.Number - b.Number })
@@ -313,12 +345,20 @@ func pullState(e reviewindex.Entry, fallback string) string {
 // pullURL is a pull request's address on its host: owner/name is GitHub's,
 // host/owner/name that host's.
 func pullURL(repository string, number int) string {
-	parts := strings.Split(repository, "/")
-	switch len(parts) {
+	return repositoryURL(repository, "/pull/"+strconv.Itoa(number))
+}
+
+// commitURL is a commit's address on its host.
+func commitURL(repository, sha string) string {
+	return repositoryURL(repository, "/commit/"+sha)
+}
+
+func repositoryURL(repository, path string) string {
+	switch len(strings.Split(repository, "/")) {
 	case 2:
-		return "https://github.com/" + repository + "/pull/" + strconv.Itoa(number)
+		return "https://github.com/" + repository + path
 	case 3:
-		return "https://" + repository + "/pull/" + strconv.Itoa(number)
+		return "https://" + repository + path
 	}
 	return ""
 }

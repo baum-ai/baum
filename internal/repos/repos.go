@@ -56,6 +56,10 @@ type Settings struct {
 	// UnitScoper names the review unit scoper whose units the repository
 	// reviews at (one of UnitScopers); empty is the session scoper.
 	UnitScoper string `json:"unit_scoper,omitempty"`
+	// UnitWindowDays is the length in days of the time-window scoper's
+	// windows when Linear has no cycles for the repository; zero is
+	// DefaultUnitWindowDays.
+	UnitWindowDays int `json:"unit_window_days,omitempty"`
 }
 
 // UnitScoperSession is the default review unit scoper: an agent session's
@@ -64,11 +68,23 @@ const UnitScoperSession = "session"
 
 // UnitScopers are the review unit scopers a repository can pick, one at a
 // time; the repository's units are the picked one's.
-var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project"}
+var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window"}
+
+// DefaultUnitWindowDays is the time-window scoper's window length without
+// Linear cycles: two weeks, a common sprint. MaxUnitWindowDays bounds it.
+const (
+	DefaultUnitWindowDays = 14
+	MaxUnitWindowDays     = 90
+)
 
 // Scoper is the review unit scoper the settings pick.
 func (s Settings) Scoper() string {
 	return cmp.Or(s.UnitScoper, UnitScoperSession)
+}
+
+// WindowDays is the time-window scoper's window length in days.
+func (s Settings) WindowDays() int {
+	return cmp.Or(s.UnitWindowDays, DefaultUnitWindowDays)
 }
 
 // ErrTooManyPins reports a repository that already pins MaxTileTypes

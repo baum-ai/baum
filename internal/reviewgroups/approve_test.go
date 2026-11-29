@@ -14,6 +14,7 @@ import (
 	"github.com/baum-ai/baum/internal/discovery"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/reviewindex"
+	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/uistate"
 )
 
@@ -171,4 +172,75 @@ func TestApproveUnit(t *testing.T) {
 	if status, _ := approve(`{"version":1,"github":true}`); status != http.StatusServiceUnavailable {
 		t.Fatalf("no reviewer: %d", status)
 	}
+}
+
+// Approving a unit approves the commits without a pull request its review
+// read, in baum only, even when posting to GitHub; one that joined since is
+// skipped, and the unit page marks those approved. A commit that joins
+// outdates the review.
+func TestApproveUnitCommits(t *testing.T) {
+	ctx := context.Background()
+	groups := openStore(t)
+	reviewer := &fakeReviewer{}
+	api := &API{Store: groups, Registry: fakeRegistry{}, Reviews: &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}, Reviewer: reviewer,
+		Index: func(context.Context) (reviewindex.Snapshot, error) {
+			return reviewindex.Snapshot{Entries: []reviewindex.Entry{{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 7, HeadSHA: "aaaaaaa", State: "OPEN"}}}}, nil
+		}}
+	server := httptest.NewServer(api.Handler())
+	t.Cleanup(server.Close)
+	f := &apiFixture{server: server}
+	commit := func(sha string) Member {
+		return Member{Ref: Ref{Type: MemberCommit, ID: sha}, Method: "pushed_in_window", Confidence: 0.9, Reason: "Landed on main."}
+	}
+	sprint := Unit{Title: "Sprint", Members: []Member{{Ref: PullRequestRef(7), Method: "merged_in_window", Confidence: 1, Reason: "r"}, commit("c1"), commit("c2")}}
+	units, err := groups.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{sprint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := units[0].ID
+	// One pull request beside commits has a review of its own.
+	if units[0].MinPullRequests() != 1 {
+		t.Fatal("a unit with commits needs two pull requests")
+	}
+	if err := (Publisher{Store: groups, Group: id, Commits: []string{"c1", "c2"}}).Put(ctx, store.Key{}, store.Version{},
+		groupReview(t, "acme/demo", 1, ReviewedMember{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	sprint.ID = id
+	sprint.Members = append(sprint.Members, commit("c3"))
+	if _, err := groups.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{sprint}); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := f.do(t, http.MethodPost, "/api/groups/"+id+"/approve", `{"version":1,"message":"Fine","github":true}`)
+	var out Approval
+	if status != http.StatusOK || json.Unmarshal(raw, &out) != nil || !reflect.DeepEqual(out.ApprovedCommits, []string{"c1", "c2"}) ||
+		!reflect.DeepEqual(out.SkippedCommits, []SkippedCommit{{"c3", SkipNotReviewed}}) || len(out.Approved) != 1 || len(reviewer.posted) != 1 {
+		t.Fatalf("%d %s", status, raw)
+	}
+	// Again: already approved.
+	if _, raw := f.do(t, http.MethodPost, "/api/groups/"+id+"/approve", `{"version":1}`); !json.Valid(raw) ||
+		json.Unmarshal(raw, &out) != nil || len(out.ApprovedCommits) != 0 || out.SkippedCommits[0] != (SkippedCommit{"c1", SkipApproved}) {
+		t.Fatalf("%s", raw)
+	}
+	// The unit page lists the commits, marking those approved.
+	views, err := (&UnitsAPI{Store: groups}).views(ctx, "acme/demo", []Unit{mustUnit(t, groups, id)})
+	if err != nil || len(views[0].Commits) != 3 || !views[0].Commits[0].Approved || views[0].Commits[2].Approved ||
+		views[0].Commits[0].URL != "https://github.com/acme/demo/commit/c1" || views[0].Commits[0].Reason != "Landed on main." {
+		t.Fatalf("%v %+v", err, views)
+	}
+	// c3 joined after the review: it is outdated.
+	status, raw = f.do(t, http.MethodGet, "/api/groups/"+id, "")
+	var view View
+	if status != http.StatusOK || json.Unmarshal(raw, &view) != nil || !view.Outdated || view.Unit.Commits != 3 {
+		t.Fatalf("%d %s", status, raw)
+	}
+}
+
+func mustUnit(t *testing.T, s *Store, id string) Unit {
+	t.Helper()
+	u, err := s.Unit(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

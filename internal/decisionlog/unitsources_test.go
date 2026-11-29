@@ -149,7 +149,7 @@ func TestUnitFactsReadsPullRequestsAndSessions(t *testing.T) {
 	if err := s.putScope(ctx, SessionScope{Agent: "codex", SessionID: "s1", Repository: "o/r", Kind: reviewgroups.KindFix, Title: "Names", Intent: "Fix names.", ExtractedAt: c.now}); err != nil {
 		t.Fatal(err)
 	}
-	facts, err := s.UnitFacts(ctx, "O/R", []int{3, 4, 9}, []string{"s1", "s2"})
+	facts, err := s.UnitFacts(ctx, "O/R", []int{3, 4, 9}, []string{"s1", "s2"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +159,7 @@ func TestUnitFactsReadsPullRequestsAndSessions(t *testing.T) {
 			4: {Title: "WID-7: Open work", State: "open", IssueKeys: []string{"WID-7"}},
 		},
 		Sessions: map[string]reviewgroups.SessionFacts{"s1": {Agent: "codex", Title: "Names"}},
+		Commits:  map[string]reviewgroups.CommitFacts{},
 	}
 	if !reflect.DeepEqual(facts, want) {
 		t.Errorf("facts = %+v, want %+v", facts, want)

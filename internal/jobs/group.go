@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/repos"
@@ -67,8 +69,8 @@ type groupInputs struct {
 //
 // id may name a review unit instead (reviewgroups.Store.Reviewable): its
 // open pull requests, and its merged ones with a saved review, are its
-// members, and one with fewer than two has no review of its own
-// (reviewgroups.ErrOnePullRequest).
+// members, and one with fewer than two (one beside commits without a pull
+// request) has no review of its own (reviewgroups.ErrOnePullRequest).
 func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.RESTReader, repository github.Repository, id string, await bool) (groupInputs, error) {
 	if l.Groups == nil {
 		return groupInputs{}, ErrGroupsUnavailable
@@ -131,7 +133,7 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 		out.Draft = out.Draft || pr.Draft
 		parts = append(parts, strconv.Itoa(number)+"@"+pr.Head)
 	}
-	if unit != nil && len(parts) < reviewgroups.MinMembers {
+	if unit != nil && len(parts) < unit.MinPullRequests() {
 		return groupInputs{}, reviewgroups.ErrOnePullRequest
 	}
 	if len(parts) > generate.MaxGroupMembers {
@@ -163,18 +165,20 @@ func groupMembers(encoded string) ([]generate.GroupMember, error) {
 
 // groupRequest completes a group job's generation options: the members with
 // their saved review versions, members.json and the sections to reuse from
-// those reviews, and for a unit its kind, intent and what its sources read.
-func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.Store) (*generate.Group, error) {
+// those reviews, and for a unit its kind, intent and what its sources read,
+// its commits without a pull request read from clone. It returns those
+// commits, which the version records.
+func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.Store, clone assemble.CommitReader) (*generate.Group, []string, error) {
 	if l.Groups == nil {
-		return nil, ErrGroupsUnavailable
+		return nil, nil, ErrGroupsUnavailable
 	}
 	group, unit, err := l.Groups.Reviewable(ctx, p.Group)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	members, err := groupMembers(p.Members)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	reviews := make([]reviewgroups.MemberReview, 0, len(members))
 	var missing []int
@@ -185,38 +189,46 @@ func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.St
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		members[i].ReviewVersion = latest.Metadata.Version
 		reviews = append(reviews, reviewgroups.MemberReview{Number: member.Number, Head: member.Head, Version: latest.Metadata.Version, Document: latest.Document})
 	}
 	if len(missing) > 0 {
-		return nil, &MembersNeedReviewsError{Numbers: missing}
+		return nil, nil, &MembersNeedReviewsError{Numbers: missing}
 	}
 	file, err := reviewgroups.MembersFile(reviews)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sections, err := reviewgroups.MemberSections(reviews)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := &generate.Group{Name: group.Name, Members: members, MemberReviews: file, MemberSections: sections}
+	var commits []string
 	if unit != nil {
 		out.About = unit.About()
-		if out.Evidence, err = l.unitEvidence(ctx, *unit); err != nil {
-			return nil, err
+		if out.Evidence, err = l.unitEvidence(ctx, *unit, clone); err != nil {
+			return nil, nil, err
 		}
+		commits = unit.Commits()
+		out.Commits = len(commits)
 	}
-	return out, nil
+	return out, commits, nil
 }
 
 // unitEvidence is what the unit sources read about a unit's members, apart
-// from its pull requests, which the review assembles itself. A source that
-// fails is left out; only cancellation fails.
-func (l *Local) unitEvidence(ctx context.Context, unit reviewgroups.Unit) (string, error) {
+// from its pull requests, which the review assembles itself, with its
+// commits without a pull request read from clone. A source that fails is
+// left out; only cancellation fails.
+func (l *Local) unitEvidence(ctx context.Context, unit reviewgroups.Unit, clone assemble.CommitReader) (string, error) {
 	var evidence []reviewgroups.Evidence
-	for _, source := range l.UnitSources {
+	sources := l.UnitSources
+	if len(unit.Commits()) > 0 {
+		sources = append(slices.Clip(sources), assemble.CommitSource{Git: clone})
+	}
+	for _, source := range sources {
 		gathered, err := source.Gather(ctx, unit)
 		if err != nil {
 			if ctx.Err() != nil {
