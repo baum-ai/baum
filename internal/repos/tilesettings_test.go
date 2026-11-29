@@ -139,8 +139,10 @@ func TestUnitScoperIsSavedByTheRoutes(t *testing.T) {
 	if s, _, _ := r.RepositorySettings(ctx, "owner/repo"); s.Scoper() != "time_window" || s.WindowDays() != 7 {
 		t.Fatalf("%+v", s)
 	}
-	if w := do(`{"automatic":null,"unit_window_days":91}`); w.Code != http.StatusBadRequest {
-		t.Fatal(w.Code, w.Body)
+	for _, days := range []string{"6", "29"} {
+		if w := do(`{"automatic":null,"unit_window_days":` + days + `}`); w.Code != http.StatusBadRequest {
+			t.Fatal(days, w.Code, w.Body)
+		}
 	}
 	if (Settings{}).WindowDays() != DefaultUnitWindowDays {
 		t.Fatal("no default window")

@@ -400,10 +400,21 @@ test("a sprint unit marks its commits without a pull request", async ({ page }) 
   await expect(result.getByText("No pull request: approved in baum only")).toBeVisible();
   await expect(
     result.getByText(
-      "Skipped 1aea84f Tell agents to resolve fixed PR review threads: already approved at this commit",
+      "Skipped 1aea84f Tell agents to resolve fixed PR review threads: already approved",
+      { exact: true },
     ),
   ).toBeVisible();
   await shoot(page, "unit-commits-approved");
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  // A finished sprint, its pull requests merged, is still approved for its
+  // commits.
+  answers.unit = {
+    ...unitView(OPEN.map((p) => ({ ...p, state: "merged" }))),
+    commits: [COMMITS[1]!],
+  };
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Approve unit…" })).toBeVisible();
 });
 
 test("a pull request's Part of strip opens the unit's page", async ({ page }) => {

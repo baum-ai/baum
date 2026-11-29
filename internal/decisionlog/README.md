@@ -1039,9 +1039,10 @@ requests they opened or made commits in form a unit.
   (above) is in a unit. Sessions join through the pull requests they share:
   one they created (read from the transcript when the scope was extracted)
   or one holding a commit linked to them by more than a heuristic (Session
-  scope signals, above). Joins stop at 8 sessions or 12 pull requests; a
+  scope signals, above). Joins stop at 8 sessions or 8 pull requests
+  (`reviewgroups.MaxUnitPullRequests`, the most one review reads); a
   pull request shared by units kept apart is in each. A unit of one
-  session's work with more than 12 pull requests is cut into the fewest
+  session's work with more than 8 pull requests is cut into the fewest
   even parts of consecutive numbers that fit, titled "(1 of 2)" and so on.
   A pull request no session is linked to is in no unit, and a session of no
   work (`no_work`) has no scope and so no unit. The issue keys of the unit's
@@ -1131,7 +1132,7 @@ requests they opened or made commits in form a unit.
   only in a description or prompts 0.7, and its reason says which keys it
   names where. Work that names an issue only in passing makes no unit: an
   issue (or project) gets one once a branch, title, closing words or pull
-  request names it. A unit of more than 12 pull requests is cut, as the
+  request names it. A unit of more than 8 pull requests is cut, as the
   session scoper cuts one, into the fewest even parts of consecutive
   numbers, titled "(1 of 2)" and so on: each part holds the issues its pull
   requests name (the first also those only sessions name) and the sessions
@@ -1159,8 +1160,8 @@ that landed in it. It makes no model call.
   of the first team, of the first three issue key prefixes the repository's
   recent branches name, that has cycles overlapping the 30 days. Otherwise,
   and when Linear is not connected, windows of the repository's
-  `unit_window_days` (`repos.Settings.WindowDays`, two weeks by default, 1 to
-  90 days), starting on a Monday (UTC) every so many days, so a window keeps
+  `unit_window_days` (`repos.Settings.WindowDays`, two weeks by default, 7 to
+  28 days), starting on a Monday (UTC) every so many days, so a window keeps
   its dates from run to run. A failed Linear request fails the run, and the
   units stay as they are.
 - **Pull requests.** From the feature log's listing: each merged in a sprint
@@ -1171,16 +1172,18 @@ that landed in it. It makes no model call.
   first available clone's remote into `gitlocal.DefaultRef`, at most
   `gitlocal.MaxFirstParentCommits`). A commit is left out when a pull
   request holds it: a pull request's merge commit or one of its commits (the
-  feature log's), one GitHub committed (`noreply@github.com`: its merge
-  button's merges, squashes and rebases), or a subject GitHub gives a
-  squashed or merged pull request (`(#N)`, "Merge pull request #N"). The rest
+  feature log's), the rest of a rebase merge's run (the commits before its
+  merge commit with the same committer and commit second, at most the pull
+  request's commit count less one), a bot's (`[bot]` author or committer),
+  or a subject GitHub gives a squashed or merged pull request (`(#N)`,
+  "Merge pull request #N"). Edits made in GitHub's web editor stay. The rest
   are members (`pushed_in_window`, 0.9), each with the day it landed; their
   subjects and authors are kept in `window_commit` for the unit's page
   (`UnitFacts`). A default branch that cannot be read fails the run.
 - **Units.** A sprint with neither makes no unit. The title is the sprint's
   dates ("Nov 16 – Nov 29, 2026"), led by the cycle's name for a cycle; the
   intent is the cycle's description, else what landed in it. A sprint of more
-  than 12 pull requests or 24 commits (`maxUnitCommits`: each commit's
+  than 8 pull requests or 24 commits (`maxUnitCommits`: each commit's
   evidence takes a share of the unit review's 64 KiB) is cut by time into the
   fewest parts that fit, as even as the kind needing the most parts comes,
   titled "(1 of 2)" and so on.

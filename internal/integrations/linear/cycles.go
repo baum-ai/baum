@@ -2,12 +2,8 @@ package linear
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"time"
-
-	"github.com/baum-ai/baum/internal/credentialstore"
 )
 
 // Cycle is a Linear cycle, a team's sprint: it runs from StartsAt up to
@@ -33,9 +29,15 @@ const maxCycles = 50
 func (p *Provider) Cycles(ctx context.Context, team string, since, until time.Time) ([]Cycle, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	access, err := p.accessToken(ctx)
+	p.mu.Lock()
+	err := p.ready(ctx)
+	p.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	access, err := p.accessToken(ctx)
+	if err != nil {
+		return nil, readFailure(err)
 	}
 	var data struct {
 		Cycles struct {
@@ -58,10 +60,9 @@ func (p *Provider) Cycles(ctx context.Context, team string, since, until time.Ti
 		p.mu.Lock()
 		p.reconnect, p.cache = true, nil
 		p.mu.Unlock()
-		return nil, ErrNotConnected
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return nil, readFailure(err)
 	}
 	out := make([]Cycle, 0, len(data.Cycles.Nodes))
 	for _, n := range data.Cycles.Nodes {
@@ -72,33 +73,4 @@ func (p *Provider) Cycles(ctx context.Context, team string, since, until time.Ti
 	}
 	slices.SortFunc(out, func(a, b Cycle) int { return a.StartsAt.Compare(b.StartsAt) })
 	return out, nil
-}
-
-// accessToken is a token for a read, as LookupIssues takes one: it fails with
-// ErrNotConnected when Linear is not connected or needs reconnecting, and with
-// ErrUnavailable when the credential store cannot be read.
-func (p *Provider) accessToken(ctx context.Context) (string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.clientID == "" || p.reconnect {
-		return "", ErrNotConnected
-	}
-	if err := p.load(ctx); err != nil {
-		if errors.Is(err, credentialstore.ErrNotConnected) {
-			return "", ErrNotConnected
-		}
-		return "", fmt.Errorf("%w: %w", ErrUnavailable, err)
-	}
-	if p.credential == nil {
-		return "", ErrNotConnected
-	}
-	access, err := p.token(ctx)
-	if err == errReconnect {
-		p.reconnect, p.cache = true, nil
-		return "", ErrNotConnected
-	}
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrUnavailable, err)
-	}
-	return access, nil
 }

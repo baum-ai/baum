@@ -16,6 +16,7 @@ import (
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/github"
+	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/review"
 )
 
@@ -58,8 +59,8 @@ type GroupMember struct {
 }
 
 // MaxGroupMembers bounds a group; internal/reviewgroups enforces it on
-// definitions.
-const MaxGroupMembers = 8
+// definitions, and its scopers cut units to it.
+const MaxGroupMembers = reviewgroups.MaxUnitPullRequests
 
 // assembleGroup assembles every member on its own, each into its own
 // checkout archive, merges their bundles, unpacks each member's checkout at

@@ -34,7 +34,7 @@ const (
 )
 
 // maxUnitCommits bounds the commits of one time-window unit, as
-// maxUnitPullRequests bounds its pull requests: a unit's review reads its
+// reviewgroups.MaxUnitPullRequests bounds its pull requests: a unit's review reads its
 // commits as evidence within reviewgroups.MaxUnitEvidence, so each keeps a
 // few KiB of message, file list and patch.
 const maxUnitCommits = 24
@@ -227,15 +227,13 @@ func (x *WindowScoper) windows(ctx context.Context, repository string, since, no
 // squashed matches the subject GitHub gives a squashed or merged pull request.
 var squashed = regexp.MustCompile(`\(#\d+\)\s*$|^Merge pull request #\d+ `)
 
-// gitHubCommitter commits what GitHub's merge button lands: a merge, a squash
-// or a rebased pull request's commits.
-const gitHubCommitter = "noreply@github.com"
-
 // unpulledCommits lists the default branch's commits from since to now that
 // no pull request holds: neither a pull request's merge commit nor one of its
-// commits, not committed by GitHub's merge button, and not a subject GitHub
-// gives a squashed or merged pull request.
-// It keeps their subjects for the units' pages, and returns the branch read.
+// commits, nor the rest of a rebase merge's run (the commits before its merge
+// commit that GitHub committed with it, at the same second, at most the pull
+// request's commits less one), nor a subject GitHub gives a squashed or
+// merged pull request, nor a bot's. It keeps their subjects for the units'
+// pages, and returns the branch read.
 func (x *WindowScoper) unpulledCommits(ctx context.Context, repository string, since, now time.Time) ([]gitlocal.LogCommit, string, error) {
 	if x.Mainline == nil {
 		return nil, "", nil
@@ -263,27 +261,54 @@ func (x *WindowScoper) unpulledCommits(ctx context.Context, repository string, s
 	for _, c := range commits {
 		shas = append(shas, c.SHA)
 	}
-	held := map[string]bool{}
+	// held maps each commit a pull request holds to its pull request's
+	// commit count when it is the pull request's merge commit, else to 0.
+	held := map[string]int{}
 	marks := strings.Repeat(",?", len(commits)-1)
-	rows, err := x.Store.db.QueryContext(ctx, `SELECT merge_commit_sha FROM pull_request WHERE repository=? COLLATE NOCASE AND merge_commit_sha IN (?`+marks+`)
-UNION SELECT sha FROM pull_commit WHERE repository=? COLLATE NOCASE AND sha IN (?`+marks+`)`, append(shas, shas...)...)
+	rows, err := x.Store.db.QueryContext(ctx, `SELECT p.merge_commit_sha, (SELECT COUNT(*) FROM pull_commit c WHERE c.repository=p.repository AND c.number=p.number)
+FROM pull_request p WHERE p.repository=? COLLATE NOCASE AND p.merge_commit_sha IN (?`+marks+`)
+UNION ALL SELECT sha, 0 FROM pull_commit WHERE repository=? COLLATE NOCASE AND sha IN (?`+marks+`)`, append(shas, shas...)...)
 	if err != nil {
 		return nil, "", err
 	}
 	for rows.Next() {
 		var sha string
-		if err := rows.Scan(&sha); err != nil {
+		var n int
+		if err := rows.Scan(&sha, &n); err != nil {
 			_ = rows.Close()
 			return nil, "", err
 		}
-		held[strings.ToLower(sha)] = true
+		held[strings.ToLower(sha)] = max(held[strings.ToLower(sha)], n)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, "", err
 	}
-	commits = slices.DeleteFunc(commits, func(c gitlocal.LogCommit) bool {
-		return held[strings.ToLower(c.SHA)] || strings.EqualFold(c.Committer, gitHubCommitter) || squashed.MatchString(c.Subject)
-	})
+	drop := make([]bool, len(commits))
+	for i, c := range commits {
+		n, ok := held[strings.ToLower(c.SHA)]
+		if !ok {
+			continue
+		}
+		drop[i] = true
+		if len(c.Parents) > 1 {
+			continue
+		}
+		// commits are newest first: a rebase merge's run follows its merge
+		// commit, committed with it.
+		for j := i + 1; j < len(commits) && (n == 0 || j-i < n); j++ {
+			if commits[j].Committer != c.Committer || commits[j].Date != c.Date {
+				break
+			}
+			drop[j] = true
+		}
+	}
+	var kept []gitlocal.LogCommit
+	for i, c := range commits {
+		if !drop[i] && !squashed.MatchString(c.Subject) && !strings.Contains(c.Author, "[bot]") && !strings.Contains(c.Committer, "[bot]") {
+			kept = append(kept, c)
+		}
+	}
+	commits = kept
 	tx, err := x.Store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, "", err
@@ -324,7 +349,7 @@ WHERE repository=? COLLATE NOCASE AND bot=0 AND (merged_at>=? OR (state='open' A
 }
 
 // units makes the window's units: one, or when it holds more than
-// maxUnitPullRequests pull requests or maxUnitCommits commits, the fewest
+// reviewgroups.MaxUnitPullRequests pull requests or maxUnitCommits commits, the fewest
 // parts that fit, cut by time (pull requests at when they merged or were
 // last updated), as even as the members that need the most parts come, each
 // titled "(1 of 2)" and so on.
@@ -349,8 +374,8 @@ func (w window) units(repository, branch string) []reviewgroups.Unit {
 	slices.SortStableFunc(items, func(a, b item) int { return a.at.Compare(b.at) })
 	// The kind of member that needs more parts sets their sizes, evenly; the
 	// other only keeps within its bound.
-	byPulls, byCommits := (len(w.prs)+maxUnitPullRequests-1)/maxUnitPullRequests, (len(w.commits)+maxUnitCommits-1)/maxUnitCommits
-	perPull, perCommit := maxUnitPullRequests, maxUnitCommits
+	byPulls, byCommits := (len(w.prs)+reviewgroups.MaxUnitPullRequests-1)/reviewgroups.MaxUnitPullRequests, (len(w.commits)+maxUnitCommits-1)/maxUnitCommits
+	perPull, perCommit := reviewgroups.MaxUnitPullRequests, maxUnitCommits
 	if byPulls >= byCommits {
 		perPull = (len(w.prs) + byPulls - 1) / max(byPulls, 1)
 	} else {
@@ -400,7 +425,7 @@ func (w window) units(repository, branch string) []reviewgroups.Unit {
 		if len(parts) > 1 {
 			u.Title = fmt.Sprintf("%s (%d of %d)", title, i+1, len(parts))
 			u.Reasons = append(u.Reasons, fmt.Sprintf("Its %s and %s are more than a unit holds (%d and %d); this is part %d of %d, by time.",
-				plural(len(w.prs), "pull request", "pull requests"), plural(len(w.commits), "commit", "commits"), maxUnitPullRequests, maxUnitCommits, i+1, len(parts)))
+				plural(len(w.prs), "pull request", "pull requests"), plural(len(w.commits), "commit", "commits"), reviewgroups.MaxUnitPullRequests, maxUnitCommits, i+1, len(parts)))
 		}
 		out = append(out, u)
 	}

@@ -149,13 +149,16 @@ func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, st
 				}
 			}
 		}
-		if unit != nil && len(heads) < reviewgroups.MinMembers {
+		if unit != nil && len(heads) < unit.MinPullRequests() {
 			return jobs.Prepared{}, "", reviewgroups.ErrOnePullRequest
 		}
 		if len(missing) > 0 {
 			return jobs.Prepared{}, "", &jobs.MembersNeedReviewsError{Numbers: missing}
 		}
 		p.HeadSHA, p.Members = e.heads[g.Members[0]], strings.Join(heads, ",")
+		if unit != nil {
+			p.Commits = strings.Join(unit.Commits(), ",")
+		}
 	}
 	return p, "2026-10-01", nil
 }
@@ -292,7 +295,11 @@ func (h *harness) queued() []string {
 	var out []string
 	for _, j := range h.queue.List() {
 		if j.Automatic && j.Group != "" {
-			out = append(out, j.Repository+"#group@"+j.Members+":"+j.Trigger)
+			commits := ""
+			if j.Commits != "" {
+				commits = ";" + j.Commits
+			}
+			out = append(out, j.Repository+"#group@"+j.Members+commits+":"+j.Trigger)
 		} else if j.Automatic {
 			out = append(out, j.Repository+"#"+strconv.Itoa(j.PR)+"@"+j.HeadSHA+":"+j.Trigger)
 		}

@@ -26,6 +26,10 @@ type CommitReader interface {
 // reviewgroups.MaxEvidenceText. It adds no members.
 type CommitSource struct {
 	Git CommitReader
+	// Limit bounds each commit's evidence as reviewgroups.EvidenceText
+	// writes it, heading included, so its share of a unit's evidence holds
+	// it whole; zero is reviewgroups.MaxEvidenceText.
+	Limit int
 }
 
 // Name is the source's name.
@@ -48,21 +52,27 @@ func (s CommitSource) Gather(ctx context.Context, unit reviewgroups.Unit) (revie
 		}
 		subject, _, _ := strings.Cut(c.Message, "\n")
 		e.Title = subject
+		// What EvidenceText writes around the text: its heading, quoted
+		// title and blank lines.
+		limit := reviewgroups.MaxEvidenceText
+		if s.Limit > 0 {
+			limit = min(limit, s.Limit-len(reviewgroups.EvidenceText([]reviewgroups.Evidence{{Member: e.Member, Title: e.Title}})))
+		}
 		var text strings.Builder
-		fmt.Fprintf(&text, "Commit %s on the default branch, in no pull request.\n\n## Message\n\n%s", shortSHA(sha), reviewgroups.Quote(c.Message))
-		if !commitDiff(ctx, &text, s.Git, c) {
+		fmt.Fprintf(&text, "Commit %s on the default branch, in no pull request.\n\n## Message\n\n%s", shortSHA(sha), reviewgroups.Quote(reviewgroups.Clip(c.Message, max(limit/4, 0))))
+		if !commitDiff(ctx, &text, s.Git, c, limit) {
 			e.Missing = append(e.Missing, PartDiff)
 		}
-		e.Text = reviewgroups.Clip(text.String(), reviewgroups.MaxEvidenceText)
+		e.Text = reviewgroups.Clip(text.String(), max(limit, 0))
 		got.Evidence = append(got.Evidence, e)
 	}
 	return got, nil
 }
 
 // commitDiff writes the commit's totals, its file list and as many file
-// patches as fit MaxEvidenceText. It reports false when the file list itself
-// does not fit.
-func commitDiff(ctx context.Context, text *strings.Builder, git CommitReader, c gitlocal.CommitChanges) bool {
+// patches as fit limit. It reports false when the file list itself does not
+// fit.
+func commitDiff(ctx context.Context, text *strings.Builder, git CommitReader, c gitlocal.CommitChanges, limit int) bool {
 	const room = 64
 	var additions, deletions int64
 	var files []string
@@ -76,7 +86,7 @@ func commitDiff(ctx context.Context, text *strings.Builder, git CommitReader, c 
 	}
 	fmt.Fprintf(text, "\n## Diff (+%d -%d, %d files)\n\n", additions, deletions, len(files))
 	for i, file := range files {
-		if text.Len()+len(file) > reviewgroups.MaxEvidenceText-room {
+		if text.Len()+len(file) > limit-room {
 			fmt.Fprintf(text, "- and %d more files\n", len(files)-i)
 			return false
 		}
@@ -87,7 +97,7 @@ func commitDiff(ctx context.Context, text *strings.Builder, git CommitReader, c 
 		if f.OldPath != "" && f.NewPath != "" && f.OldPath != f.NewPath {
 			paths = append(paths, f.OldPath)
 		}
-		left := int64(reviewgroups.MaxEvidenceText - room - text.Len())
+		left := int64(limit - room - text.Len())
 		patch, err := git.CommitFilePatch(ctx, c.OID, c.Parent, max(left, 1), paths...)
 		if err != nil || int64(len(patch))+1 > left {
 			fmt.Fprintf(text, "\nPatches of %d of %d files left out.\n", len(c.Files)-i, len(c.Files))

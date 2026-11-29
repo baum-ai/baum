@@ -71,10 +71,12 @@ const UnitScoperSession = "session"
 var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window"}
 
 // DefaultUnitWindowDays is the time-window scoper's window length without
-// Linear cycles: two weeks, a common sprint. MaxUnitWindowDays bounds it.
+// Linear cycles: two weeks, a common sprint. It is one to four weeks, as
+// the app offers them.
 const (
 	DefaultUnitWindowDays = 14
-	MaxUnitWindowDays     = 90
+	MinUnitWindowDays     = 7
+	MaxUnitWindowDays     = 28
 )
 
 // Scoper is the review unit scoper the settings pick.

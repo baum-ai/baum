@@ -29,6 +29,10 @@ import (
 const (
 	MinMembers = 2
 	MaxMembers = 8
+	// MaxUnitPullRequests is the most pull requests one review reads, and
+	// so the most a review unit of any scoper holds: a scoper cuts bigger
+	// work into parts.
+	MaxUnitPullRequests = 8
 	// MaxNameLength is the schema's bound on a stack title, which the
 	// group's name becomes.
 	MaxNameLength = 80

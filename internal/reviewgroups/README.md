@@ -207,11 +207,17 @@ feature, a Linear issue), with pull requests as members.
   in for it. A unit with commit members, commits without a pull request,
   needs one (`Unit.MinPullRequests`): only its review covers those commits.
   One with more than 8 is refused too
-  (`ErrTooManyPullRequests`, `too_many_pull_requests`). Every kind of unit,
+  (`ErrTooManyPullRequests`, `too_many_pull_requests`); every scoper cuts its
+  units to that many (`MaxUnitPullRequests`, which `generate.MaxGroupMembers`
+  is). A unit of commits alone has no review: a review document is of at
+  least one pull request. Every kind of unit,
   of any scoper, is reviewed the same way, with no setting to turn on.
 - A unit's review is **generated automatically** (`internal/automatic`) once
   its open members' own automatic reviews are done, and again whenever a
-  member joins or leaves, closes, merges or gets a push. A member that
+  member joins or leaves, closes, merges or gets a push. A unit with commit
+  members is reviewed with no open pull request too, when a commit joins
+  (the job's identity, `jobs.Prepared.Commits`, holds them); one first seen
+  with nothing open waits for its next change. A member that
   automatic generation does not review again (not covered, first push only,
   or its review failed) is read at its latest saved review instead of waited
   for; one GitHub shows at a newer head than discovery has seen is reviewed

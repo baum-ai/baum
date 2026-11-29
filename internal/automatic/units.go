@@ -146,10 +146,14 @@ repositories:
 			key, open, covered := unitKey(members, view.prs)
 			// Commits without a pull request never move, but one that joins
 			// is reviewed with the unit (jobs.Prepared.Commits).
-			if commits := u.Commits(); len(commits) > 0 {
+			commits := u.Commits()
+			if len(commits) > 0 {
 				key += ";" + strings.Join(commits, ",")
 			}
-			if len(open) == 0 || !covered {
+			// Only the unit's review covers its commits, so a unit with
+			// commits is reviewed once its pull requests merged too, as a
+			// finished sprint.
+			if (len(open) == 0 || !covered) && len(commits) == 0 {
 				continue
 			}
 			s.mu.Lock()
@@ -159,6 +163,11 @@ repositories:
 				st, known = *rs.Units[u.ID], true
 			}
 			s.mu.Unlock()
+			if !known && len(open) == 0 {
+				// First seen with nothing open: it waits for its next change.
+				s.settleUnit(name, u.ID, key)
+				continue
+			}
 			if !known {
 				active, dated := recentlyActive(open, view.prs, now)
 				if !dated {

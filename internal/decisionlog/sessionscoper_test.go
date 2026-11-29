@@ -269,7 +269,7 @@ func TestSessionScoperCutsALargeSessionUnit(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
 	var created []int
-	for n := 1; n <= maxUnitPullRequests+2; n++ {
+	for n := 1; n <= reviewgroups.MaxUnitPullRequests+2; n++ {
 		created = append(created, n)
 	}
 	// Keys only its pull requests name stay with the units API, which lists
@@ -283,10 +283,10 @@ func TestSessionScoperCutsALargeSessionUnit(t *testing.T) {
 	if len(units) != 2 || f.backend.calls != 0 || units[0].Title != "Work of a (1 of 2)" || units[1].Title != "Work of a (2 of 2)" {
 		t.Fatalf("%+v", units)
 	}
-	if got := unitMembers(units[0]); len(got) != 9 || got[0] != "lWID-2" || got[1] != "p1" || got[7] != "p7" || got[8] != "sa" {
+	if got := unitMembers(units[0]); !slices.Equal(got, []string{"lWID-2", "p1", "p2", "p3", "p4", "p5", "sa"}) {
 		t.Fatalf("%v", got)
 	}
-	if got := unitMembers(units[1]); len(got) != 9 || got[0] != "lWID-2" || got[1] != "p10" || got[6] != "p8" || got[7] != "p9" {
+	if got := unitMembers(units[1]); !slices.Equal(got, []string{"lWID-2", "p10", "p6", "p7", "p8", "p9", "sa"}) {
 		t.Fatalf("%v", got)
 	}
 }

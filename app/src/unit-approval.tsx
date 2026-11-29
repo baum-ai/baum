@@ -33,6 +33,14 @@ const SKIPPED: Record<string, string> = {
   left: "no longer in the unit",
 };
 
+/** Why a commit without a pull request was skipped: it has no head to
+ *  change. */
+const SKIPPED_COMMIT: Record<string, string> = {
+  not_reviewed: "not in this review",
+  approved: "already approved",
+  left: "no longer in the unit",
+};
+
 /** Approves a unit's pull requests from its page, as a stack is approved:
  *  each open one at the commit the unit's latest review covered. The
  *  approvals stay in baum unless the reader also posts them to GitHub. */
@@ -176,7 +184,7 @@ function UnitApprovalDialog({
             <li key={s.sha} data-skipped={s.reason}>
               <span aria-hidden="true" className="unit-approval-spacer" />
               <span className="min-w-0 flex-1 text-secondary">
-                Skipped {commit(s.sha)}: {SKIPPED[s.reason] ?? s.reason.replaceAll("_", " ")}
+                Skipped {commit(s.sha)}: {SKIPPED_COMMIT[s.reason] ?? s.reason.replaceAll("_", " ")}
               </span>
             </li>
           ))}

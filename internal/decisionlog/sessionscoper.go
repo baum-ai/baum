@@ -40,12 +40,11 @@ const StageSessionUnit = "session_unit"
 
 // Bounds of the session scoper.
 const (
-	// maxUnitSessions and maxUnitPullRequests stop pull requests joining
+	// maxUnitSessions and reviewgroups.MaxUnitPullRequests stop pull requests joining
 	// sessions into a unit past this size; a pull request shared by units
 	// that stay apart is in each. A unit of one session's work that would
 	// hold more pull requests is cut into parts (cutDraft).
-	maxUnitSessions     = 8
-	maxUnitPullRequests = 12
+	maxUnitSessions = 8
 	// maxUnitReplyUnits is the most units one call may split work into.
 	maxUnitReplyUnits   = 8
 	maxUnitOutputTokens = 4096
@@ -293,7 +292,7 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 
 // components groups sessions joined through the pull requests they share,
 // in the order of their first session. A join that would pass
-// maxUnitSessions or maxUnitPullRequests is not made.
+// maxUnitSessions or reviewgroups.MaxUnitPullRequests is not made.
 func components(sessions []unitSession) [][]int {
 	root := make([]int, len(sessions))
 	members := make([][]int, len(sessions))
@@ -330,7 +329,7 @@ func components(sessions []unitSession) [][]int {
 					joined++
 				}
 			}
-			if len(members[a])+len(members[b]) > maxUnitSessions || joined > maxUnitPullRequests {
+			if len(members[a])+len(members[b]) > maxUnitSessions || joined > reviewgroups.MaxUnitPullRequests {
 				continue
 			}
 			a, b = min(a, b), max(a, b)
@@ -453,11 +452,11 @@ func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions 
 	return drafts, nil
 }
 
-// cutDraft cuts a draft of more than maxUnitPullRequests pull requests, which
+// cutDraft cuts a draft of more than reviewgroups.MaxUnitPullRequests pull requests, which
 // only one session's work can make (joins stop below it), into the fewest
 // parts of consecutive pull request numbers that fit, as even as they come.
 func cutDraft(d unitDraft) []unitDraft {
-	n := (len(d.pulls) + maxUnitPullRequests - 1) / maxUnitPullRequests
+	n := (len(d.pulls) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
 	if n <= 1 {
 		return []unitDraft{d}
 	}
@@ -467,7 +466,7 @@ func cutDraft(d unitDraft) []unitDraft {
 		part.pulls, part.cut = d.pulls[i*len(d.pulls)/n:(i+1)*len(d.pulls)/n], true
 		part.title = fmt.Sprintf("%s (%d of %d)", d.title, i+1, n)
 		part.reasons = append(slices.Clone(d.reasons), fmt.Sprintf("Its %d pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
-			len(d.pulls), maxUnitPullRequests, i+1, n))
+			len(d.pulls), reviewgroups.MaxUnitPullRequests, i+1, n))
 		parts[i] = part
 	}
 	return parts

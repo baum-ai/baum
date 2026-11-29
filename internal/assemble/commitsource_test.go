@@ -65,4 +65,14 @@ func TestCommitSourceReadsCommitsWithoutAPullRequest(t *testing.T) {
 	if err != nil || !strings.Contains(got.Evidence[0].Text, "Patches of 1 of 2 files left out.") || len(got.Evidence[0].Text) > reviewgroups.MaxEvidenceText {
 		t.Fatalf("%v %s", err, got.Evidence[0].Text)
 	}
+	// Within a share of a unit's evidence, the item EvidenceText writes fits
+	// it whole, the file list kept and the patches left out.
+	got, err = assemble.CommitSource{Git: fakeCommits{}, Limit: 300}.Gather(context.Background(), unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := reviewgroups.EvidenceText(got.Evidence[:1])
+	if len(item) > 300 || strings.Contains(item, "[cut]") || !strings.Contains(item, "- old.go") || !strings.Contains(item, "Patches of") {
+		t.Fatalf("%d bytes:\n%s", len(item), item)
+	}
 }

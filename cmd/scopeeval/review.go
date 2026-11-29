@@ -294,7 +294,11 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	if err != nil {
 		return err
 	}
-	commits, err := assemble.CommitSource{Git: u.clone}.Gather(ctx, unit)
+	share := 0
+	if len(u.unit.Commits) > 0 {
+		share = (reviewgroups.MaxUnitEvidence - len(reviewgroups.EvidenceText(gathered.Evidence))) / len(u.unit.Commits)
+	}
+	commits, err := assemble.CommitSource{Git: u.clone, Limit: share}.Gather(ctx, unit)
 	if err != nil {
 		return err
 	}

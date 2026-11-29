@@ -77,15 +77,24 @@ func newWindowFixture(t *testing.T) (*fixture, *WindowScoper, *fakeMainline) {
 	windowPullRow(t, f, 24, "closed", false, true, now.Add(-day), time.Time{}, "m24")
 	windowPullRow(t, f, 25, "closed", false, false, time.Time{}, now.Add(-day), "")
 	windowPullRow(t, f, 26, "closed", false, false, now.Add(-40*day), time.Time{}, "m26")
-	if _, err := f.store.db.Exec(`INSERT INTO pull_commit(repository, number, sha, committed_at) VALUES ('o/r', 21, 'p21', 0)`); err != nil {
+	windowPullRow(t, f, 28, "closed", false, false, now.Add(-day), time.Time{}, "rb3")
+	if _, err := f.store.db.Exec(`INSERT INTO pull_commit(repository, number, sha, committed_at) VALUES ('o/r', 21, 'p21', 0),
+('o/r', 28, 'o1', 0), ('o/r', 28, 'o2', 0), ('o/r', 28, 'o3', 0)`); err != nil {
 		t.Fatal(err)
+	}
+	landed := func(sha, subject string, at time.Time) gitlocal.LogCommit {
+		return gitlocal.LogCommit{SHA: sha, Parents: []string{"x"}, Author: "Sam", Committer: "noreply@github.com", Date: at.UTC().Format(time.RFC3339), Subject: subject}
 	}
 	mainline := &fakeMainline{commits: []gitlocal.LogCommit{
 		mainCommit("c1", "Fix the typo in the docs", now.Add(-2*time.Hour)),
 		mainCommit("m20", "Merge pull request #20 from sam/wid-20-work", now.Add(-20*time.Hour)),
 		mainCommit("m24", "Bump a dependency", now.Add(-day)),
 		mainCommit("s30", "Squashed work (#30)", now.Add(-day)),
-		{SHA: "r31", Author: "Sam", Committer: "noreply@github.com", Date: now.Add(-day).UTC().Format(time.RFC3339), Subject: "A rebased pull request's commit"},
+		// #28 was rebased onto main as three commits GitHub committed at
+		// once; the commit GitHub committed the second before is a web edit.
+		landed("rb3", "Rebased 3", now.Add(-day)), landed("rb2", "Rebased 2", now.Add(-day)), landed("rb1", "Rebased 1", now.Add(-day)),
+		landed("w1", "Edit README.md in the browser", now.Add(-day-time.Second)),
+		{SHA: "bot1", Author: "dependabot[bot]", Committer: "noreply@github.com", Date: now.Add(-day).UTC().Format(time.RFC3339), Subject: "Bump x"},
 		mainCommit("p21", "A commit of #21, rebased", now.Add(-10*day)),
 		mainCommit("c2", "Tune the cache", now.Add(-11*day)),
 	}}
@@ -108,10 +117,10 @@ func TestWindowScoperMakesAUnitPerWindow(t *testing.T) {
 		byTitle[u.Title] = u
 	}
 	current, earlier := byTitle["Oct 19 – Nov 1, 2026"], byTitle["Oct 5 – Oct 18, 2026"]
-	// Merge commits, a bot's pull request's merge, squashed subjects, what
-	// GitHub committed and a pull request's commits are not commits without a
-	// pull request.
-	if m := unitMembers(current); !slices.Equal(m, []string{"cc1", "p20", "p22"}) {
+	// Merge commits, a bot's pull request's merge, a rebase merge's run,
+	// squashed subjects, bots' commits and a pull request's commits are not
+	// commits without a pull request; a web edit GitHub committed is.
+	if m := unitMembers(current); !slices.Equal(m, []string{"cc1", "cw1", "p20", "p22", "p28"}) {
 		t.Fatalf("%v", m)
 	}
 	if m := unitMembers(earlier); !slices.Equal(m, []string{"cc2", "p21"}) {
@@ -120,12 +129,13 @@ func TestWindowScoperMakesAUnitPerWindow(t *testing.T) {
 	if !slices.Equal(mainline.asked, []string{"main"}) {
 		t.Fatalf("%v", mainline.asked)
 	}
-	if current.Intent != "The work that landed on main in Oct 19 – Nov 1, 2026: 2 pull requests and 1 commit without a pull request." ||
+	if current.Intent != "The work that landed on main in Oct 19 – Nov 1, 2026: 3 pull requests and 2 commits without a pull request." ||
 		!strings.Contains(current.Reasons[0], "14-day window") {
 		t.Fatalf("%+v", current)
 	}
 	for _, m := range current.Members {
 		want := map[string]string{"c1": MethodPushedInWindow + " Landed on main on Oct 20, in no pull request.",
+			"w1": MethodPushedInWindow + " Landed on main on Oct 19, in no pull request.", "28": MethodMergedInWindow + " Merged on Oct 19.",
 			"20": MethodMergedInWindow + " Merged on Oct 19.", "22": MethodOpenInWindow + " Open, last updated on Oct 20."}[m.ID]
 		if m.Method+" "+m.Reason != want {
 			t.Fatalf("%+v", m)
@@ -172,13 +182,13 @@ func TestWindowScoperFollowsTheSettingsWindowAndCutsBigWindows(t *testing.T) {
 		titles = append(titles, u.Title)
 	}
 	slices.Sort(titles)
-	// The week of Oct 19 holds 26 commits: more than a unit holds, so two
-	// parts; Oct 5 – Oct 11 holds c2, Oct 12 – Oct 18 nothing.
+	// The week of Oct 19 holds 27 commits: more than a unit holds, so two
+	// parts cut by time; Oct 5 – Oct 11 holds c2, Oct 12 – Oct 18 nothing.
 	if !slices.Equal(titles, []string{"Oct 19 – Oct 25, 2026 (1 of 2)", "Oct 19 – Oct 25, 2026 (2 of 2)", "Oct 5 – Oct 11, 2026"}) {
 		t.Fatalf("%v", titles)
 	}
 	for _, u := range got {
-		if strings.HasSuffix(u.Title, "of 2)") && (len(u.Commits()) != 13 || len(u.PullRequests()) != 1 || !strings.Contains(u.Reasons[len(u.Reasons)-1], "part")) {
+		if strings.HasSuffix(u.Title, "of 2)") && (len(u.Commits()) < 13 || len(u.Commits()) > maxUnitCommits || len(u.PullRequests()) == 0 || !strings.Contains(u.Reasons[len(u.Reasons)-1], "part")) {
 			t.Fatalf("%+v", u)
 		}
 	}
@@ -200,7 +210,7 @@ func TestWindowScoperTakesLinearCycles(t *testing.T) {
 	}
 	u := got[0]
 	if u.Title != "Sprint 7 · Oct 17 – Oct 31, 2026" || u.Intent != "Ship the cache." || !strings.Contains(u.Reasons[0], "Linear cycle Sprint 7 of team WID") ||
-		!slices.Equal(unitMembers(u), []string{"cc1", "p20", "p22"}) {
+		!slices.Equal(unitMembers(u), []string{"cc1", "cw1", "p20", "p22", "p28"}) {
 		t.Fatalf("%+v %v", u, unitMembers(u))
 	}
 	// Linear not connected: date windows.

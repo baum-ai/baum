@@ -252,17 +252,9 @@ func (p *Provider) LookupIssues(ctx context.Context, keys []string) (map[string]
 	defer cancel()
 	out := map[string]Issue{}
 	p.mu.Lock()
-	if p.clientID == "" || p.reconnect {
+	if err := p.ready(ctx); err != nil {
 		p.mu.Unlock()
-		return out, ErrNotConnected
-	}
-	if err := p.load(ctx); err != nil {
-		p.mu.Unlock()
-		// A locked or failing credential store is not a missing connection.
-		if errors.Is(err, credentialstore.ErrNotConnected) {
-			return out, ErrNotConnected
-		}
-		return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return out, err
 	}
 	var unread []string
 	seen := map[string]bool{}
@@ -284,10 +276,7 @@ func (p *Provider) LookupIssues(ctx context.Context, keys []string) (map[string]
 	p.mu.Unlock()
 	for start := 0; start < len(unread); start += lookupBatch {
 		if err := p.lookup(ctx, unread[start:min(start+lookupBatch, len(unread))], out); err != nil {
-			if err == errReconnect || errors.Is(err, ErrNotConnected) {
-				return out, ErrNotConnected
-			}
-			return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
+			return out, readFailure(err)
 		}
 	}
 	return out, nil
@@ -315,18 +304,7 @@ func (p *Provider) lookup(ctx context.Context, keys []string, out map[string]Iss
 	if len(filters) > 1 {
 		filter = map[string]any{"or": filters}
 	}
-	p.mu.Lock()
-	// Disconnected or marked for reconnecting since the lookup began.
-	if p.credential == nil || p.reconnect {
-		p.mu.Unlock()
-		return ErrNotConnected
-	}
-	access, err := p.token(ctx)
-	if err == errReconnect {
-		p.reconnect = true
-		p.cache = nil
-	}
-	p.mu.Unlock()
+	access, err := p.accessToken(ctx)
 	if err != nil {
 		return err
 	}
@@ -357,6 +335,48 @@ func (p *Provider) lookup(ctx context.Context, keys []string, out map[string]Iss
 		}
 	}
 	return nil
+}
+
+// ready checks that Linear is connected and loads its credential; the caller
+// holds p.mu. A locked or failing credential store is not a missing
+// connection.
+func (p *Provider) ready(ctx context.Context) error {
+	if p.clientID == "" || p.reconnect {
+		return ErrNotConnected
+	}
+	if err := p.load(ctx); err != nil {
+		if errors.Is(err, credentialstore.ErrNotConnected) {
+			return ErrNotConnected
+		}
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return nil
+}
+
+// accessToken takes a token for one request, holding p.mu only meanwhile:
+// ErrNotConnected when disconnected or marked for reconnecting since the
+// read began, and errReconnect, marking it so, when Linear refuses the
+// refresh.
+func (p *Provider) accessToken(ctx context.Context) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.credential == nil || p.reconnect {
+		return "", ErrNotConnected
+	}
+	access, err := p.token(ctx)
+	if err == errReconnect {
+		p.reconnect, p.cache = true, nil
+	}
+	return access, err
+}
+
+// readFailure is a failed read's error for the caller: ErrNotConnected when
+// Linear needs connecting again, else ErrUnavailable.
+func readFailure(err error) error {
+	if err == errReconnect || errors.Is(err, ErrNotConnected) {
+		return ErrNotConnected
+	}
+	return fmt.Errorf("%w: %w", ErrUnavailable, err)
 }
 
 // splitKey reads a key's team key and number.

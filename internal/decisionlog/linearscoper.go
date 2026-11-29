@@ -202,7 +202,7 @@ type linearDraft struct {
 	part, of, pulls int
 }
 
-// parts cuts a draft whose work holds more than maxUnitPullRequests pull
+// parts cuts a draft whose work holds more than reviewgroups.MaxUnitPullRequests pull
 // requests into the fewest parts of consecutive pull request numbers that
 // fit, as even as they come, as the session scoper cuts one session's work.
 // Each part holds the issues its pull requests name (the first also those
@@ -214,7 +214,7 @@ func (d *linearDraft) parts() []*linearDraft {
 			pulls = append(pulls, ref)
 		}
 	}
-	n := (len(pulls) + maxUnitPullRequests - 1) / maxUnitPullRequests
+	n := (len(pulls) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
 	if n <= 1 {
 		return []*linearDraft{d}
 	}
@@ -324,7 +324,7 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 	if d.of > 1 {
 		u.Title = fmt.Sprintf("%s (%d of %d)", u.Title, d.part, d.of)
 		u.Reasons = append(u.Reasons, fmt.Sprintf("Its %d pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
-			d.pulls, maxUnitPullRequests, d.part, d.of))
+			d.pulls, reviewgroups.MaxUnitPullRequests, d.part, d.of))
 	}
 	for _, k := range keys {
 		m := reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: k}, Method: MethodLinearIssue, Confidence: 1,
