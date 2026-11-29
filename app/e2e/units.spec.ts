@@ -287,22 +287,28 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(page.getByRole("heading", { name: "No unit review yet" })).toHaveCount(0);
   await shoot(page, "unit-page");
 
-  // A unit that cannot be read says so where its members would be, and
-  // reads it again on Retry.
+  // A unit that cannot be read says so, offers Retry in place of
+  // Regenerate, and Retry reads it again.
   answers.unitFails = true;
   await page.reload();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
   await page.getByRole("button", { name: "2 pull requests" }).click();
-  await expect(page.getByText("The unit's members couldn't be read.")).toBeVisible();
+  await expect(members.getByText("The unit's members couldn't be read.")).toBeVisible();
+  const reread = page.waitForRequest((request) =>
+    new URL(request.url()).pathname.endsWith(`/api/units/${ID}`),
+  );
+  await members.getByRole("button", { name: "Retry", exact: true }).click();
+  await reread;
+  await expect(members.getByText("The unit's members couldn't be read.")).toBeVisible();
   answers.unitFails = false;
   // A read the page makes on its own (an index event) may answer before the
   // click, and the members replace Retry.
-  await page
+  await members
     .getByRole("button", { name: "Retry", exact: true })
     .click({ timeout: 5000 })
     .catch(() => undefined);
-  await expect(
-    page.getByRole("region", { name: "Unit members" }).getByText(answers.unit.reasons[0]!),
-  ).toBeVisible();
+  await expect(members.getByText(answers.unit.reasons[0]!)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
 
   // A unit with one pull request to review has its review stand in: over a
   // saved unit review it says so, and without one it says so in its place.

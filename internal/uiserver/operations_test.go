@@ -856,8 +856,7 @@ func TestOperationFlags(t *testing.T) {
 }
 
 // A review unit opens the group page, but its scoper keeps its name and
-// pull requests: deleting it is refused before
-// the person is asked.
+// pull requests: deleting it is refused before the person is asked.
 func TestUnitPageRefusesGroupChanges(t *testing.T) {
 	f := newOpFixture(t)
 	units, err := f.groups.ReplaceUnits(context.Background(), "owner/repo", "session", []reviewgroups.Unit{{Title: "Search", Members: []reviewgroups.Member{
@@ -868,9 +867,7 @@ func TestUnitPageRefusesGroupChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.page(agentcontext.PageContext{Page: agentcontext.PageGroup, Repository: "owner/repo", Group: units[0].ID})
-	for tool, args := range map[string]map[string]any{"propose_delete_group": {}} {
-		if _, text := f.propose(tool, args); !strings.Contains(text, "review unit") {
-			t.Errorf("%s on a unit page: %q", tool, text)
-		}
+	if _, text := f.propose("propose_delete_group", map[string]any{}); !strings.Contains(text, "review unit") {
+		t.Errorf("delete_group on a unit page: %q", text)
 	}
 }

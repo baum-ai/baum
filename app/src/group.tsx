@@ -799,7 +799,9 @@ function GroupReviewPage({
           ),
           back: { href: back.href, label: back.label },
           generation: { state: generationState, rewriting: generating && Boolean(doc) },
-          beside: doc && !single ? regenerate : null,
+          // A unit's Regenerate waits for its read, which says whether it
+          // has a review of its own.
+          beside: doc && !single && !(group.unit && !unit) ? regenerate : null,
           actions: refresh ? (
             <RefreshButton refresh={refresh} label="Refresh from GitHub" />
           ) : undefined,
@@ -822,10 +824,19 @@ function GroupReviewPage({
                 </a>
               ) : null}
             </section>
-          ) : group.unit && !unit && !unitRead.failed && !generating ? (
+          ) : group.unit && !unit && !generating ? (
             // Whether the unit has a review of its own waits for its read.
             <div className="local-review-empty">
-              <LoadingStatus block>Loading the unit…</LoadingStatus>
+              {unitRead.failed ? (
+                <>
+                  <h2>The unit couldn't be read</h2>
+                  <Button size="compact" onClick={unitRead.retry}>
+                    Retry
+                  </Button>
+                </>
+              ) : (
+                <LoadingStatus block>Loading the unit…</LoadingStatus>
+              )}
             </div>
           ) : !clone ? (
             <div className="local-review-empty">
@@ -914,7 +925,7 @@ function GroupReviewPage({
         }
         notices={
           <>
-            {group.outdated && group.version_count > 0 && !single ? (
+            {group.outdated && group.version_count > 0 && !single && !(group.unit && !unit) ? (
               <Notice
                 action={
                   <button
