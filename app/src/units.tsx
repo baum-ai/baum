@@ -270,9 +270,9 @@ function UnitFold({
           <span className="flex-none text-tertiary">{unitCounts(unit, issueCount)}</span>
         </button>
         {approved ? (
-          <span className="local-unit-approved">
+          <span className="local-unit-approved" title="Approved via unit">
             <CircleCheckIcon size={13} className="flex-none" />
-            Approved via unit
+            <span className="local-unit-approved-text">Approved via unit</span>
           </span>
         ) : null}
         <ViewerLink

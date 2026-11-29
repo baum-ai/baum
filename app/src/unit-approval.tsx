@@ -20,6 +20,7 @@ export type UnitApprovalResult = {
 
 const SKIPPED: Record<string, string> = {
   changed: "changed since this review",
+  not_reviewed: "not in this review",
   changes_requested: "you requested changes",
   own: "your own pull request",
   approved: "already approved at this commit",
@@ -148,6 +149,7 @@ function UnitApprovalDialog({
           ))}
           {result.skipped.map((s) => (
             <li key={s.number} data-skipped={s.reason}>
+              <span aria-hidden="true" className="unit-approval-spacer" />
               <span className="min-w-0 flex-1 text-secondary">
                 Skipped {named(s.number)}: {SKIPPED[s.reason] ?? s.reason.replaceAll("_", " ")}
               </span>

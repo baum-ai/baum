@@ -140,7 +140,7 @@ export function ReviewButton({
         className={cn(SECONDARY, state && `review-button-${state.kind}`, className)}
         title={
           shown && state
-            ? `${shown.said}${state.review.unit ? ` via the unit ${state.review.unit.title}` : ""} ${sentWhen(state.review.at)}`
+            ? `${shown.said}${state.review.unit ? ` via unit ${state.review.unit.title}` : ""} ${sentWhen(state.review.at)}${state.review.url ? "" : ", in baum only (not on GitHub)"}`
             : undefined
         }
         aria-keyshortcuts="v"
@@ -421,7 +421,8 @@ function SaidBefore({ review }: { review: SentReview & { current: boolean } }) {
       <Icon size={14} className="flex-none" />
       <span className="min-w-0 flex-1">
         {said} {review.unit ? <ViaUnit unit={review.unit} /> : null} {sentWhen(review.at)}
-        {review.current ? "." : ", before its latest commits."}
+        {review.current ? "" : ", before its latest commits"}
+        {review.url ? "." : ", in baum only (not on GitHub)."}
       </span>
       {review.url ? (
         <a href={review.url} target="_blank" rel="noreferrer" className="review-standing-link">

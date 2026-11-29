@@ -5339,6 +5339,17 @@ dialog.local-message-reader[open] {
   font-size: var(--text-xs);
   font-weight: 500;
 }
+/* A narrow window keeps the unit's title readable: the icon alone says it. */
+@media (max-width: 760px) {
+  .local-unit-approved-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
 .local-unit-panel {
   margin-bottom: 0;
 }
@@ -8107,6 +8118,11 @@ dialog.review-dialog {
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
+}
+/* Skipped rows keep the approved rows' icon column. */
+.unit-approval-spacer {
+  width: 14px;
+  flex: none;
 }
 /* The review dialog's word on the verdict already given from here. */
 .review-standing {

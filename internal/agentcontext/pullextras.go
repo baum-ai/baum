@@ -367,6 +367,7 @@ func callPendingReview(ctx context.Context, c CallContext, args json.RawMessage)
 			Head     string          `json:"head,omitempty"`
 			Note     string          `json:"note"`
 			Comments json.RawMessage `json:"comments"`
+			Unit     json.RawMessage `json:"unit"`
 		} `json:"sent"`
 	}
 	if len(value) > 0 && string(value) != "null" {
@@ -388,6 +389,9 @@ func callPendingReview(ctx context.Context, c CallContext, args json.RawMessage)
 		Head     string          `json:"head,omitempty"`
 		Note     string          `json:"note,omitempty"`
 		Comments json.RawMessage `json:"comments,omitempty"`
+		// Unit is the review unit an approval was given through; its URL is
+		// empty when it stayed in baum.
+		Unit json.RawMessage `json:"unit,omitempty"`
 	}
 	out := struct {
 		Repository string    `json:"repository"`
@@ -404,7 +408,7 @@ func callPendingReview(ctx context.Context, c CallContext, args json.RawMessage)
 		out.Comments = append(out.Comments, comment{k.Target, k.Body, place, k.Head, k.Created})
 	}
 	for _, r := range saved.Sent {
-		out.Sent = append(out.Sent, sent{r.URL, r.Event, r.At, r.Head, r.Note, r.Comments})
+		out.Sent = append(out.Sent, sent{r.URL, r.Event, r.At, r.Head, r.Note, r.Comments, r.Unit})
 	}
 	return compactJSON(out)
 }

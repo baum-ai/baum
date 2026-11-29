@@ -108,7 +108,7 @@ func TestApproveUnit(t *testing.T) {
 		}
 		return value.Sent
 	}
-	skipped := []Skipped{{8, SkipChanged}, {9, SkipChangesRequested}, {10, SkipMerged}, {11, SkipOwn}, {12, SkipChanged}}
+	skipped := []Skipped{{8, SkipChanged}, {9, SkipChangesRequested}, {10, SkipMerged}, {11, SkipOwn}, {12, SkipNotReviewed}}
 
 	// Not posted to GitHub: recorded in baum only.
 	status, out := approve(`{"version":1,"message":"Looks right"}`)
@@ -157,6 +157,15 @@ func TestApproveUnit(t *testing.T) {
 	if status, _ := f.do(t, http.MethodPost, "/api/groups/"+g.ID+"/approve", `{"version":1}`); status != http.StatusNotFound {
 		t.Fatalf("a group: %d", status)
 	}
+	// An index that cannot be read refuses the approval.
+	index := api.Index
+	api.Index = func(context.Context) (reviewindex.Snapshot, error) {
+		return reviewindex.Snapshot{}, context.DeadlineExceeded
+	}
+	if status, _ := approve(`{"version":1}`); status != http.StatusServiceUnavailable {
+		t.Fatalf("an unreadable index: %d", status)
+	}
+	api.Index = index
 	// Without a GitHub reviewer, posting is refused.
 	api.Reviewer = nil
 	if status, _ := approve(`{"version":1,"github":true}`); status != http.StatusServiceUnavailable {

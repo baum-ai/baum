@@ -426,7 +426,7 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
       },
       { number: 11, head_sha: "abc1234", error: "GitHub refused the review." },
     ],
-    skipped: [{ number: 12, reason: "changes_requested" }],
+    skipped: [{ number: 12, reason: "not_reviewed" }],
   };
   await approve();
   await shoot(page, "unit-approve-dialog");
@@ -437,6 +437,10 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
     "https://github.com/acme/demo/pull/7#pullrequestreview-1",
   );
   await expect(result.getByText("Not on GitHub: GitHub refused the review.")).toBeVisible();
+  // One that joined the unit after its review is not in it.
+  await expect(
+    result.getByText("Skipped #12 Keep the review head readable: not in this review"),
+  ).toBeVisible();
   expect(asked.at(-1)).toEqual({ version: 2, message: "", github: true });
   await dialog.getByRole("button", { name: "Done" }).click();
 
@@ -499,7 +503,10 @@ test("a pull request approved through a unit says so and links to the unit", asy
   await expect(line.getByText("Approved via unit")).toBeVisible();
   const button = page.locator("[data-review-button]").first();
   await expect(button).toHaveAttribute("data-review-state", "approved");
-  await expect(button).toHaveAttribute("title", new RegExp(`via the unit ${answers.unit.title}`));
+  await expect(button).toHaveAttribute(
+    "title",
+    new RegExp(`via unit ${answers.unit.title}.*in baum only`),
+  );
   await shoot(page, "unit-approved-pr");
   // The review dialog names the unit, linked to its page, and has no
   // GitHub review to open.
@@ -507,6 +514,7 @@ test("a pull request approved through a unit says so and links to the unit", asy
   await page.getByRole("menuitem", { name: "Approve", exact: true }).click();
   const standing = page.locator(".review-standing");
   await expect(standing).toContainText("You approved this via unit");
+  await expect(standing).toContainText("in baum only (not on GitHub).");
   await expect(standing.getByRole("link", { name: "Open on GitHub" })).toHaveCount(0);
   await standing.getByRole("link", { name: answers.unit.title }).click();
   await expect(page).toHaveURL(new RegExp(`group=${ID}`));

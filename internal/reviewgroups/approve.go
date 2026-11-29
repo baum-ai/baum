@@ -22,6 +22,7 @@ type Reviewer interface {
 // Why approving a unit left a pull request alone.
 const (
 	SkipChanged          = "changed"
+	SkipNotReviewed      = "not_reviewed"
 	SkipChangesRequested = "changes_requested"
 	SkipOwn              = "own"
 	SkipApproved         = "approved"
@@ -114,9 +115,19 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Without the index no head can be checked: refuse rather than skip all.
+	if h.Index == nil {
+		failure(w, http.StatusServiceUnavailable, "unavailable", "The pull requests' current state is not available.")
+		return
+	}
+	snapshot, err := h.Index(r.Context())
+	if err != nil {
+		failure(w, http.StatusServiceUnavailable, "unavailable", "The pull requests' current state could not be read. Try again.")
+		return
+	}
 	at := time.Now().UnixMilli()
 	out := Approval{Version: req.Version, Approved: []Approved{}, Skipped: []Skipped{}}
-	for _, p := range approvalPlan(g, summary.Reviewed, h.snapshot(r.Context())) {
+	for _, p := range approvalPlan(g, summary.Reviewed, snapshot) {
 		if p.skip != "" {
 			out.Skipped = append(out.Skipped, Skipped{p.number, p.skip})
 			continue
@@ -199,11 +210,11 @@ func approvalPlan(g Group, reviewed []ReviewedMember, snapshot reviewindex.Snaps
 			p.skip = SkipClosed
 		case !member[number]:
 			p.skip = SkipLeft
-		case !open:
-			// Neither listed open nor known to have closed: the review
-			// cannot be checked against its head.
-			p.skip = SkipChanged
-		case head == "" || !strings.EqualFold(e.PullRequest.HeadSHA, head):
+		case !open || head == "":
+			// Not in the review (it joined since), or neither listed open
+			// nor known to have closed, so its head cannot be checked.
+			p.skip = SkipNotReviewed
+		case !strings.EqualFold(e.PullRequest.HeadSHA, head):
 			p.skip = SkipChanged
 		case e.PullRequest.AuthoredByMe:
 			p.skip = SkipOwn
