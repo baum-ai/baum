@@ -13,7 +13,7 @@ import { Markdown } from "@baum/viewer/components/markdown";
 import { formatRelative } from "@baum/viewer/components/format";
 import { cn } from "@baum/viewer/components/classnames";
 import { SECONDARY } from "./action-classes";
-import { LocalRequestError, request, type Entry } from "./api";
+import { LocalRequestError, appURL, request, type Entry } from "./api";
 import { MenuButton, useContextMenu, type MenuItem } from "./context-menu";
 import { useModal } from "./modal";
 import { NineDots } from "./nine-dots";
@@ -21,7 +21,6 @@ import { COMMAND } from "./shortcuts";
 import { githubToast, REVIEW_SENT_TITLES } from "./github-toast";
 import { useToast } from "./toast";
 import { ViewerLink } from "@baum/viewer/navigation";
-import { unitHref } from "./units";
 import { SavedStateNotice, useUIState } from "./ui-state";
 import {
   afterSent,
@@ -401,7 +400,10 @@ export function ViaUnit({ unit }: { unit: { id: string; title: string } }) {
   return (
     <>
       via unit{" "}
-      <ViewerLink href={unitHref(unit.id, "")} className="review-via-unit">
+      <ViewerLink
+        href={appURL(`?group=${encodeURIComponent(unit.id)}`)}
+        className="review-via-unit"
+      >
         {unit.title}
       </ViewerLink>
     </>
