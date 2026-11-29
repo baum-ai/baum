@@ -15,9 +15,9 @@ Every group is a review unit (see Review units, "Group scopers"): a stack
 group is a unit of the stack scoper and a group a person made one of the
 person's, so groups, stacks and units share one store, one approval and one
 merge. This package owns the group definitions, the group review versions,
-the stack summaries, the review units and the `/api/groups` routes. Generation itself
-runs through the job queue (`internal/jobs`) and `generate.Publish`, like a
-pull request review.
+the stack summaries, the review units and the `/api/groups` routes.
+Generation itself runs through the job queue (`internal/jobs`) and
+`generate.Publish`, like a pull request review.
 
 ## Rules
 
@@ -371,18 +371,18 @@ any one clone.
 
 | Table | Holds |
 | --- | --- |
-| `groups(id, repository, name, members, stack, chain, created, updated, deleted)` | the stack scoper's own state: per stack group, its open `members` (a JSON array of numbers), its first name, `chain`, its saved placements (parent, branches, author, merged flag) for every member, merged ones included, and `deleted`, a soft-delete time, 0 while live; a deleted row with `stack` 1 is a stack the person deleted, whose pull requests form no stack. Rows with `stack` 0 (a person's groups before they were units, dissolved stacks) are not read |
+| `groups(id, repository, name, members, stack, chain, created, updated, deleted)` | the stack scoper's state per stack group: open `members` (JSON numbers), first name, `chain` (each member's parent, branches, author and state, merged ones included), `deleted` (0 while live); deleted with `stack` 1 is a stack the person deleted, whose pull requests form no stack; rows with `stack` 0 are not read |
 | `versions(group_id, version, metadata, members, document)` | immutable combined reviews keyed by group ID and version; `metadata` is `store.Metadata`; `members` is the reviewed `stack.members` copied out of the document for listing |
 | `stack_summaries(group_id, summary)` | one row per stack group, replaced when written again: `summary` is JSON with the text, the member reviews it read (`members`, each `{number, review_version}`), the model, the prompt and the time |
-| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted, updated)` | review units, groups included (a group's name is its `title`); `reasons` is a JSON array of strings; `deleted` is the time the scoper (or, for a group, the person) removed the unit, 0 while live; `updated` is when the person last changed their group, 0 for none |
+| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted, updated)` | review units, groups included (a group's name is its `title`); `reasons` is JSON strings; `deleted` is when the scoper or the person removed it, 0 while live; `updated` is when a group last changed, 0 for none |
 | `unit_members(unit_id, type, ref, method, confidence, reason, added_by)` | each unit's members, keyed by unit, type and ref; the `(type, ref)` index answers which units a pull request or session is in |
 | `commit_approvals(repository, sha, unit_id, note, at)` | the approval in baum of a commit without a pull request, through a unit |
 
-Opening the store moves each group saved before groups were units onto a
-unit under its group's ID (`migrateGroups`): a stack group's is the stack
-scoper's, any other the person's, a deleted group's deleted, with its
-members. Its versions and stack summary, keyed by that ID, resolve as before.
-A group that has a unit is left alone, so it moves once.
+Opening the store gives each `groups` row without a unit one under its ID,
+with its members (`migrateGroups`): a stack group's, dissolved ones
+included, is the stack scoper's, any other the person's, and a deleted
+group's is deleted. Its versions and stack summary, keyed by that ID,
+resolve through it. A group that has a unit is left alone.
 
 A stack summary is not a review version: it has no document and no
 history, and keeping the member review versions it read in the row lets

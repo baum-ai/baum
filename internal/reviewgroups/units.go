@@ -82,7 +82,8 @@ type Unit struct {
 	Reasons    []string  `json:"reasons"`
 	Members    []Member  `json:"members"`
 	CreatedAt  time.Time `json:"created_at"`
-	// updated is when a person last changed a group's unit, zero for none.
+	// updated is when a group's unit last changed: a person's edit, or a
+	// stack's members or placements; zero for none.
 	updated time.Time
 }
 
@@ -100,8 +101,13 @@ const (
 // isGroupScoper reports whether scoper's units are review groups.
 func isGroupScoper(scoper string) bool { return scoper == ScoperStack || scoper == ScoperManual }
 
-// scoperUnits is the condition that leaves out the group scopers' units.
-const scoperUnits = `scoper NOT IN ('` + ScoperStack + `','` + ScoperManual + `')`
+// The group scopers as SQL: groupWhere picks their units, scoperUnits leaves
+// them out.
+const (
+	groupScopers = `('` + ScoperStack + `','` + ScoperManual + `')`
+	groupWhere   = `scoper IN ` + groupScopers
+	scoperUnits  = `scoper NOT IN ` + groupScopers
+)
 
 // ErrUnitNotFound is a review unit that does not exist.
 var ErrUnitNotFound = errors.New("review unit not found")

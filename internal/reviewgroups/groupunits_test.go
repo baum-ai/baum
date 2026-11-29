@@ -30,7 +30,8 @@ func TestOpenMovesOlderGroupsOntoUnits(t *testing.T) {
 ('mine','acme/demo','Mine','[7,8]',0,'[]',1,2,0),
 ('stack','acme/demo','PR a','[2]',1,'[{"n":1,"h":"a","b":"main","a":"dev","s":"merged"},{"n":2,"p":1,"h":"b","b":"a","a":"dev"}]',3,4,0),
 ('dropped','acme/demo','PR e','[5,6]',1,'[]',5,6,9),
-('dissolved','acme/demo','PR x','[11,12]',0,'[]',7,8,9)`,
+('dissolved','acme/demo','PR x','[11,12]',0,'[{"n":11,"h":"x","b":"main","a":"dev"},{"n":12,"p":11,"h":"y","b":"x","a":"dev"}]',7,8,9),
+('gone','acme/demo','Old','[13,14]',0,'[]',7,8,9)`,
 	} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -45,7 +46,7 @@ func TestOpenMovesOlderGroupsOntoUnits(t *testing.T) {
 			t.Fatal(err)
 		}
 		var units, members int
-		if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM units), (SELECT count(*) FROM unit_members)`).Scan(&units, &members); err != nil || units != 4 || members != 7 {
+		if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM units), (SELECT count(*) FROM unit_members)`).Scan(&units, &members); err != nil || units != 5 || members != 9 {
 			t.Fatalf("units %d members %d %v", units, members, err)
 		}
 		_ = s.Close()
@@ -80,6 +81,13 @@ func TestOpenMovesOlderGroupsOntoUnits(t *testing.T) {
 	}
 	if _, err := s.Unit(ctx, "dropped"); !errors.Is(err, ErrUnitNotFound) {
 		t.Fatalf("a deleted group's unit: %v", err)
+	}
+	// A dissolved stack stays the stack scoper's, a deleted group the person's.
+	for id, scoper := range map[string]string{"dropped": ScoperStack, "dissolved": ScoperStack, "gone": ScoperManual} {
+		var got string
+		if err := s.db.QueryRow(`SELECT scoper FROM units WHERE id=? AND deleted>0`, id).Scan(&got); err != nil || got != scoper {
+			t.Fatalf("deleted %s: %q %v", id, got, err)
+		}
 	}
 	// Groups are not among the scopers' units.
 	if units, err := s.Units(ctx, "acme/demo", ""); err != nil || len(units) != 0 {
@@ -126,7 +134,7 @@ func TestStackGroupsAreTheStackScopersUnits(t *testing.T) {
 	if _, err := s.SyncStacks(ctx, "acme/demo", prs[1:], []discovery.Observation{{Number: 1, State: "MERGED"}}); err != nil {
 		t.Fatal(err)
 	}
-	if u, err = s.Unit(ctx, u.ID); err != nil || !slices.Equal(u.PullRequests(), []int{2, 3}) {
+	if u, err = s.Unit(ctx, u.ID); err != nil || !slices.Equal(u.PullRequests(), []int{2, 3}) || u.updated.IsZero() {
 		t.Fatalf("after a merge %+v %v", u, err)
 	}
 

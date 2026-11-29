@@ -299,7 +299,12 @@ SELECT id, repository, ?, '', name, '', '[]', created FROM groups g WHERE reposi
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	_, err = replaceUnits(ctx, tx, repository, ScoperStack, units)
+	if _, err = replaceUnits(ctx, tx, repository, ScoperStack, units); err != nil {
+		return err
+	}
+	// A stack's unit changed when its members or placements last did.
+	_, err = tx.ExecContext(ctx, `UPDATE units SET updated=(SELECT g.updated FROM groups g WHERE g.id=units.id)
+WHERE repository=? AND scoper=? AND deleted=0 AND updated<>(SELECT g.updated FROM groups g WHERE g.id=units.id)`, repository, ScoperStack)
 	return err
 }
 

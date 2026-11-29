@@ -268,6 +268,7 @@ function GroupReviewPage({
   const back = backTo(url.search);
   const word = groupKind(group).toLowerCase();
   // Every group is a unit, approved and merged as one.
+  const noun = group.unit ? "unit" : "group";
   const unitRead = useUnit(group.id, `${group.updated_at}:${revision}`);
   const unit = unitRead.unit;
   // A unit with fewer than two open or merged pull requests has no review of
@@ -868,7 +869,7 @@ function GroupReviewPage({
                     repository={group.repository}
                     version={doc.review.version}
                     unit={unit}
-                    noun={group.unit ? "unit" : "group"}
+                    noun={noun}
                   />
                 ) : null}
                 {unit ? (
@@ -878,7 +879,7 @@ function GroupReviewPage({
                       sameRepository(e.pull_request.repository, group.repository),
                     )}
                     changed={changed}
-                    noun={group.unit ? "unit" : "group"}
+                    noun={noun}
                   />
                 ) : null}
               </div>

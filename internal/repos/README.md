@@ -199,9 +199,9 @@ only their `types`.
 `unit_scoper` names the review unit scoper the repository's units come from:
 one of `UnitScopers` (`session`, `linear_issue`, `linear_project`,
 `time_window`, `feature`); stacks and a person's groups are units of their
-own scopers, which no setting picks; absent is `session`, which is stored as absent. A settings PUT
-without it keeps the stored one, as an older app sends none; an unknown name
-is refused with a 400. `unit_window_days` is the time-window scoper's window
+own scopers, which no setting picks; absent is `session`, which is stored as
+absent. A settings PUT without it keeps the stored one, as an older app sends
+none; an unknown name is refused with a 400. `unit_window_days` is the time-window scoper's window
 in days without Linear cycles (`WindowDays`: 14 when absent, else 7 to 28); a
 PUT without it keeps the stored one.
 
