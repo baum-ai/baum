@@ -267,6 +267,10 @@ func (p *Provider) token(ctx context.Context) (string, error) {
 		p.credential = held
 		return "", errReconnect
 	}
+	// Another workspace's issues are not this one's.
+	if p.credential.Workspace != held.Workspace {
+		p.cache = nil
+	}
 	return p.current(ctx)
 }
 

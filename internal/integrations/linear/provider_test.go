@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -146,13 +148,53 @@ func TestTokenReadsACredentialAnotherProcessRotated(t *testing.T) {
 	p.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
 	})
-	if token, err := p.token(t.Context()); err != nil || token != "fresh" {
+	p.remember("WID-1", cachedIssue{found: true})
+	if token, err := p.token(t.Context()); err != nil || token != "fresh" || len(p.cache) != 1 {
 		t.Fatal(token, err)
+	}
+	// A credential of another workspace forgets the issues read.
+	p.credential.Expires = time.Now()
+	store.value, _ = json.Marshal(credential{Access: "other", Refresh: "elsewhere", Expires: time.Now().Add(time.Hour), Account: "Sam", Workspace: "other"})
+	if token, err := p.token(t.Context()); err != nil || token != "other" || len(p.cache) != 0 {
+		t.Fatal(token, err, len(p.cache))
 	}
 	// With nothing newer stored, the refusal stands.
 	p.credential.Expires = time.Now()
 	store.value, _ = json.Marshal(*p.credential)
-	if _, err := p.token(t.Context()); err != errReconnect || p.credential.Refresh != "rotated" {
+	if _, err := p.token(t.Context()); err != errReconnect || p.credential.Refresh != "elsewhere" {
 		t.Fatal(err)
 	}
+}
+
+// A full cache drops its expired reads before it starts over.
+func TestRememberDropsExpiredReadsFirst(t *testing.T) {
+	p := New(t.Context(), "public")
+	p.cache = map[string]cachedIssue{}
+	for i := range maxCached {
+		p.cache["OLD-"+strconv.Itoa(i)] = cachedIssue{at: time.Now().Add(-time.Hour)}
+	}
+	p.cache["NEW-1"] = cachedIssue{found: true, at: time.Now()}
+	p.remember("NEW-2", cachedIssue{found: true})
+	if len(p.cache) != 2 {
+		t.Fatal(len(p.cache))
+	}
+}
+
+// A credential store that cannot be read is not a missing connection.
+func TestLookupIssuesWithALockedStoreIsUnavailable(t *testing.T) {
+	p := New(t.Context(), "public")
+	p.store = &lockedStore{}
+	if _, err := p.LookupIssues(t.Context(), []string{"WID-1"}); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrNotConnected) {
+		t.Fatal(err)
+	}
+	p.store = &memoryStore{}
+	if _, err := p.LookupIssues(t.Context(), []string{"WID-1"}); !errors.Is(err, ErrNotConnected) {
+		t.Fatal(err)
+	}
+}
+
+type lockedStore struct{ memoryStore }
+
+func (*lockedStore) Load(context.Context) (json.RawMessage, error) {
+	return nil, credentialstore.ErrStore
 }

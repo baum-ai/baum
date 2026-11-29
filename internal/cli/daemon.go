@@ -577,13 +577,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		// The review unit scopers, set below with decision capture; a review
 		// asks them to ready its units first.
 		var unitScopers *decisionlog.UnitScopers
-		// A repository on a Linear scoper gets its Linear units once
-		// Linear connects.
-		linearProvider.Connected = func() {
-			if unitScopers != nil {
-				refreshUnits(ctx, registry, unitScopers)
-			}
-		}
 		settingsChanged := func() {
 			changed()
 			// A repository may just have picked another unit scoper.
@@ -663,6 +656,10 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 						decisionlog.LinearIssueScoperName:   &decisionlog.LinearScoper{Store: decisionStore, Units: groups, Linear: linearProvider},
 						decisionlog.LinearProjectScoperName: &decisionlog.LinearScoper{Project: true, Store: decisionStore, Units: groups, Linear: linearProvider},
 					}}
+				// A repository on a Linear scoper gets its Linear units once
+				// Linear connects.
+				scopers := unitScopers
+				linearProvider.Connected = func() { refreshUnits(ctx, registry, scopers) }
 				capture = &decisionlog.Scheduler{Tracker: live, Source: events.service.Store, Log: log, Changed: timelineChanged,
 					Worker: &decisionlog.Capturer{Store: decisionStore, Registry: registry, Config: cfg, Log: log, Changed: timelineChanged},
 					Scope:  scopes, Units: unitScopers}

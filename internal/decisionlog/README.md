@@ -1111,8 +1111,9 @@ requests they opened or made commits in form a unit.
   the last 30 days (`LinearWindow`), from the feature log's listing, and the
   root sessions whose scope was extracted in that time. A pull request names
   the issue keys in its branch (as Linear writes them, `paul/eng-12-cache`),
-  its title and its description after closing words (Fixes, Closes,
-  Resolves, Part of; 8 keys at most); its description's other keys (a
+  its title and its description's keys after Linear's closing words
+  (close, fix, resolve, complete in any form) or "Part of", each a list
+  separated by commas, "and" or "&" (8 keys at most); its description's other keys (a
   stack's dependencies, related work) count only when it names none of
   those. A session names its scope's issue keys (Session scope signals,
   "Issue keys"), its prompts' only when its branches and pull requests name

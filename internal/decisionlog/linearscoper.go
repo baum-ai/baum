@@ -463,16 +463,25 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY n
 	return out, nil
 }
 
-// closing matches an issue key, or a Linear issue link, after words that
-// close or carry it: Fixes, Closes, Resolves, Part of.
-var closing = regexp.MustCompile(`(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|part of)\b[\s:]+(?:https://linear\.app/[\w-]+/issue/)?([a-z][a-z0-9]*-[0-9]+)\b`)
+// closing matches Linear's closing words (close, fix, resolve, complete in
+// any form) or "Part of", and the list of issue keys or Linear issue links
+// after them, separated by commas, "and" or "&".
+var closing = regexp.MustCompile(`(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|resolv(?:e[sd]?|ing)|complet(?:e[sd]?|ing)|part of)\b[\s:]+(` +
+	closingItem + `(?:\s*(?:,|&|\band\b)\s*` + closingItem + `)*)`)
+
+// closingItem is one issue key or Linear issue link, with the link's title.
+const closingItem = `(?:https://linear\.app/[\w-]+/issue/)?[a-z][a-z0-9]*-[0-9]+\b(?:/[\w-]*)?`
+
+var closingKey = regexp.MustCompile(`(?i)(?:https://linear\.app/[\w-]+/issue/)?([a-z][a-z0-9]*-[0-9]+)\b(?:/[\w-]*)?`)
 
 // closingKeys is the keys of text that follow closing words, upper-cased and
 // one to a line, for bundle.ExtractReferences to read.
 func closingKeys(text string) string {
 	var keys []string
 	for _, m := range closing.FindAllStringSubmatch(text, -1) {
-		keys = append(keys, strings.ToUpper(m[1]))
+		for _, k := range closingKey.FindAllStringSubmatch(m[1], -1) {
+			keys = append(keys, strings.ToUpper(k[1]))
+		}
 	}
 	return strings.Join(keys, "\n")
 }

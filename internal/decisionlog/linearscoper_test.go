@@ -222,6 +222,21 @@ func TestLinearScoperCutsUnitsWithTooManyPullRequests(t *testing.T) {
 	}
 }
 
+func TestClosingKeysReadListsAfterLinearsClosingWords(t *testing.T) {
+	for text, want := range map[string]string{
+		"Fixes WID-1, WID-2 and WID-3.":                         "WID-1\nWID-2\nWID-3",
+		"Completes https://linear.app/acme/issue/WID-4/a-title": "WID-4",
+		"Closing: wid-5 & WID-6":                                "WID-5\nWID-6",
+		"Part of WID-7. Depends on WID-8, see WID-9.":           "WID-7",
+		"Resolving WID-10\nRelated: WID-11":                     "WID-10",
+		"prefixes WID-12; fixing nothing":                       "",
+	} {
+		if got := closingKeys(text); got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestBriefCutsLongDescriptionsAtALine(t *testing.T) {
 	long := strings.Repeat("First part of the goal. ", 10) + "\n" + strings.Repeat("x", 800)
 	got := brief(long)
@@ -273,8 +288,13 @@ func TestUnitScopersRunThePickedScoper(t *testing.T) {
 	if got, _ := units.Units(ctx, "o/r", ""); len(got) != 1 || got[0].ID != sessionID {
 		t.Fatalf("%+v", got)
 	}
+	// Linear connects again: its units come back under their IDs.
 	issues.err = nil
 	scopers.Refresh(ctx, "o/r")
+	if back, _ := units.Units(ctx, "o/r", ""); len(back) != 2 || !slices.ContainsFunc(back, func(u reviewgroups.Unit) bool { return u.ID == got[0].ID }) ||
+		slices.ContainsFunc(back, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {
+		t.Fatalf("%+v %+v", back, got)
+	}
 	// Back to the session scoper: its unit returns under its ID.
 	removed, _ := units.RemovedUnits(ctx, "o/r", SessionScoperName)
 	f.registry.settings.UnitScoper = ""

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/baum-ai/baum/internal/credentialstore"
 	"github.com/baum-ai/baum/internal/integrations"
 )
 
@@ -251,9 +252,17 @@ func (p *Provider) LookupIssues(ctx context.Context, keys []string) (map[string]
 	defer cancel()
 	out := map[string]Issue{}
 	p.mu.Lock()
-	if p.clientID == "" || p.reconnect || p.load(ctx) != nil {
+	if p.clientID == "" || p.reconnect {
 		p.mu.Unlock()
 		return out, ErrNotConnected
+	}
+	if err := p.load(ctx); err != nil {
+		p.mu.Unlock()
+		// A locked or failing credential store is not a missing connection.
+		if errors.Is(err, credentialstore.ErrNotConnected) {
+			return out, ErrNotConnected
+		}
+		return out, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	var unread []string
 	seen := map[string]bool{}
@@ -360,10 +369,24 @@ func splitKey(key string) (string, int, bool) {
 	return key[:i], number, err == nil
 }
 
+// maxCached bounds the issues remembered, a scoper run's keys and more.
+const maxCached = 4096
+
 // remember caches what a read of key found for five minutes.
 func (p *Provider) remember(key string, item cachedIssue) {
-	if p.cache == nil || len(p.cache) >= 512 {
+	if p.cache == nil {
 		p.cache = map[string]cachedIssue{}
+	}
+	// Expired reads go first; only a cache full of fresh ones starts over.
+	if len(p.cache) >= maxCached {
+		for k, c := range p.cache {
+			if time.Since(c.at) >= 5*time.Minute {
+				delete(p.cache, k)
+			}
+		}
+		if len(p.cache) >= maxCached {
+			p.cache = map[string]cachedIssue{}
+		}
 	}
 	item.at = time.Now()
 	p.cache[key] = item
