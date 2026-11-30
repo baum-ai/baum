@@ -855,7 +855,18 @@ test("a person renames a unit, changes its members, combines it and splits it", 
     id: "unit-e2e-other",
     name: "Keep the review head readable",
   };
-  const answers: Answers = { groups: [unitGroup({ versions: 1 }), other], unit: unitView(OPEN) };
+  // DEMO-41 is only named by a pull request: no member to move or remove.
+  const unit = unitView(OPEN);
+  unit.issues.push({
+    key: "DEMO-41",
+    title: "Extract the review header",
+    state: "Done",
+    url: "https://linear.app/acme/issue/DEMO-41",
+    method: "named_by",
+    confidence: 0.8,
+    reason: "Named by #7.",
+  });
+  const answers: Answers = { groups: [unitGroup({ versions: 1 }), other], unit };
   await routeUnit(page, answers);
   // What each change sent; the answers become the person's unit, as the
   // daemon answers after any change.
@@ -887,8 +898,9 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await signIn(page);
   await go(page, `page=pulls&group=${ID}`);
   await expect(page.getByText("Edited by you")).toHaveCount(0);
-  await page.getByRole("button", { name: "2 pull requests · 1 issue · 1 session" }).click();
+  await page.getByRole("button", { name: "2 pull requests · 2 issues · 1 session" }).click();
   const members = page.getByRole("region", { name: "Unit members" });
+  await expect(members.getByRole("button", { name: "Remove DEMO-41" })).toHaveCount(0);
   await expect(members.getByRole("link", { name: "Change how units are made" })).toHaveAttribute(
     "href",
     /page=repositories&repository=acme%2Fdemo&section=reviews$/,
@@ -930,6 +942,7 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await members.getByRole("button", { name: "Split…" }).click();
   const split = page.getByRole("dialog", { name: "Split unit" });
   await split.getByLabel("New unit's name").fill("Navigation");
+  await expect(split.getByRole("checkbox", { name: /DEMO-41/ })).toHaveCount(0);
   await split.getByRole("checkbox", { name: "#7 Reuse the existing PR page" }).check();
   await split.getByRole("checkbox", { name: "DEMO-42 Improve review navigation" }).check();
   await shoot(page, "unit-edit-split");

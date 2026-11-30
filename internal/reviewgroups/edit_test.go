@@ -93,13 +93,22 @@ func TestAPersonsChangeSurvivesTheScoper(t *testing.T) {
 func TestRemovingAUnitsMembers(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	_, first, _ := scopedUnits(t, s)
+	scoper, first, _ := scopedUnits(t, s)
 	keep := func(Group) (*string, []int, error) { return nil, nil, nil }
 	if _, err := s.UpdateWith(ctx, first.ID, keep, SessionRef("s1")); err != nil {
 		t.Fatal(err)
 	}
-	if unit, _ := s.Unit(ctx, first.ID); slices.Contains(refs(unit), SessionRef("s1")) || len(unit.Members) != 2 {
+	unit, _ := s.Unit(ctx, first.ID)
+	if slices.Contains(refs(unit), SessionRef("s1")) || len(unit.Members) != 2 {
 		t.Fatalf("members %+v", unit.Members)
+	}
+	// The removed session comes back neither in the unit nor in a new one.
+	again := scope(t, s, scoper, "acme/demo")
+	if len(again) != 1 || slices.ContainsFunc(again[0].Members, func(m Member) bool { return m.Ref == SessionRef("s1") }) {
+		t.Fatalf("the scoper made the removed session's unit again: %+v", again)
+	}
+	if after, _ := s.Unit(ctx, first.ID); !slices.Equal(refs(after), refs(unit)) {
+		t.Fatalf("the scoper changed the person's unit: %+v", after.Members)
 	}
 	var refused *InvalidError
 	if _, err := s.UpdateWith(ctx, first.ID, keep, SessionRef("s9")); !errors.As(err, &refused) {
@@ -161,6 +170,12 @@ func TestCombiningAndSplittingUnits(t *testing.T) {
 	}
 	if again := scope(t, s, scoper, "acme/demo"); len(again) != 0 {
 		t.Fatalf("the scoper made split work again: %+v", again)
+	}
+	if left, _ := s.Unit(ctx, first.ID); !slices.Equal(left.PullRequests(), []int{1, 2}) {
+		t.Fatalf("the scoper changed the unit split from: %+v", left.Members)
+	}
+	if after, _ := s.Unit(ctx, split.ID); !slices.Equal(after.PullRequests(), []int{3}) || after.Title != "The notes page" {
+		t.Fatalf("the scoper changed the split unit: %+v", after)
 	}
 
 	var refused *InvalidError

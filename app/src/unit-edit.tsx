@@ -19,7 +19,8 @@ const errorText = (error: unknown) =>
 /** Whether a person changed the unit: it is theirs, and no scoper changes it. */
 export const isPersons = (scoper: string | undefined) => scoper === "manual";
 
-/** A unit's members as the split dialog lists them, each with its label. */
+/** A unit's members as the split dialog lists them, each with its label;
+ *  their count also decides whether one can be removed or split off. */
 function memberChoices(unit: Unit): { ref: MemberRef; label: string }[] {
   return [
     ...unit.pull_requests.map((p) => ({
@@ -30,10 +31,13 @@ function memberChoices(unit: Unit): { ref: MemberRef; label: string }[] {
       ref: { type: "commit" as const, id: c.sha },
       label: `${c.sha.slice(0, 7)} ${c.title}`,
     })),
-    ...unit.issues.map((i) => ({
-      ref: { type: "linear_issue" as const, id: i.key },
-      label: `${i.key} ${i.title}`,
-    })),
+    // An issue key a pull request only names is no member of the unit.
+    ...unit.issues
+      .filter((i) => i.method !== "named_by")
+      .map((i) => ({
+        ref: { type: "linear_issue" as const, id: i.key },
+        label: `${i.key} ${i.title}`,
+      })),
     ...unit.sessions.map((s) => ({
       ref: { type: "session" as const, id: s.id },
       label: `Session ${s.title || s.id}`,
@@ -77,12 +81,7 @@ export function useUnitEdit({
       setBusy(null);
     }
   };
-  const members = unit
-    ? unit.pull_requests.length +
-      unit.sessions.length +
-      unit.issues.length +
-      (unit.commits?.length ?? 0)
-    : 0;
+  const members = unit ? memberChoices(unit).length : 0;
   const remove =
     unit && members > 1
       ? (ref: MemberRef) =>
