@@ -6,7 +6,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,8 +39,12 @@ type Source struct {
 	TurnID         string
 	ToolUseID      string
 	ToolName       string
-	Position       int
-	Timestamp      *time.Time
+	// File is an opaque key of the one file the tool read (the hex SHA-256
+	// of its path), so a later read of the same file can be told apart from
+	// another file; empty when the tool read no single file.
+	File      string
+	Position  int
+	Timestamp *time.Time
 }
 
 type Image struct {
@@ -180,6 +186,18 @@ func (r *reader) index(g *session.Graph) {
 			}
 		}
 	}
+	// The file a tool use read, when it read exactly one.
+	read := map[string]string{}
+	for _, touch := range g.FileTouches {
+		if touch.Kind != session.TouchRead || touch.ToolUseID == nil || !reachable[touch.SessionID] {
+			continue
+		}
+		if path, seen := read[*touch.ToolUseID]; seen && path != touch.Path {
+			read[*touch.ToolUseID] = ""
+		} else if !seen {
+			read[*touch.ToolUseID] = touch.Path
+		}
+	}
 	inputs := map[string]session.UserInput{}
 	for _, input := range g.UserInputs {
 		if reachable[input.SessionID] {
@@ -224,6 +242,10 @@ func (r *reader) index(g *session.Graph) {
 			}
 			source := r.source(use.SessionID, use.UserInputID, use.Timestamp)
 			source.Kind, source.ToolUseID, source.ToolName = ToolResult, use.ID, use.Name
+			if path := read[use.ID]; path != "" {
+				sum := sha256.Sum256([]byte(path))
+				source.File = hex.EncodeToString(sum[:])
+			}
 			if v.VendorIDKind == "tool_use.id" || v.VendorIDKind == "call_id" || v.VendorIDKind == "item.id" {
 				f.tools[v.VendorID] = entity{source: source}
 			}

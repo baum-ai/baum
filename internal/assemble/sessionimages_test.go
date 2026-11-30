@@ -3,15 +3,20 @@ package assemble
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/assemble/assembletest"
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/sessions"
+	"github.com/baum-ai/baum/sessions/sessionimages"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
 
@@ -127,5 +132,53 @@ func TestUniqueImageLimitKeepsOriginsFromLaterSessions(t *testing.T) {
 	merged, _, _ := mergeImages(nil, nil, images, DefaultLimits())
 	if len(merged) != 1 || len(merged[0].Origins) != 26 || merged[0].Origins[25].Session != secondID {
 		t.Fatalf("repeated captures lost later provenance: %+v %v", merged, notes)
+	}
+}
+
+func TestLatestReadsKeepsTheNewestReadOfEachFile(t *testing.T) {
+	at := func(minute int) *time.Time {
+		v := time.Date(2026, 11, 30, 14, minute, 0, 0, time.UTC)
+		return &v
+	}
+	sources := []sessionimages.Source{
+		{SessionID: "s", ToolUseID: "read-1", File: "light", Timestamp: at(10)},
+		{SessionID: "s", ToolUseID: "read-2", File: "dark", Timestamp: at(10)},
+		{SessionID: "s", ToolUseID: "shot", Timestamp: at(11)},
+		// A PDF read returns several images; all of the newest read stay.
+		{SessionID: "s", ToolUseID: "read-3", File: "light", Timestamp: at(29), Position: 1},
+		{SessionID: "s", ToolUseID: "read-3", File: "light", Timestamp: at(29), Position: 2},
+		// Another linked session read the dark one later.
+		{SessionID: "t", ToolUseID: "read-1", File: "dark", Timestamp: at(33)},
+		// Without a time, the later one in order is the newer.
+		{SessionID: "s", ToolUseID: "read-4", File: "plan"},
+		{SessionID: "s", ToolUseID: "read-5", File: "plan"},
+		// An earlier time listed later does not win.
+		{SessionID: "s", ToolUseID: "read-6", File: "light", Timestamp: at(20)},
+	}
+	want := []bool{false, false, true, true, true, true, false, true, false}
+	if got := latestReads(sources); !slices.Equal(got, want) {
+		t.Fatalf("latestReads = %v, want %v", got, want)
+	}
+}
+
+// A screenshot the session took again replaces its earlier capture, and the
+// description image with the earlier bytes, which the PR's author has not
+// updated yet.
+func TestMergeReplacesOutdatedCaptures(t *testing.T) {
+	before, after := screenshot(t, "png", 40, 30), screenshot(t, "png", 41, 30)
+	sum := sha256.Sum256(before)
+	description := bundle.DescriptionImage{ID: "att_0123456789abcdef0123456789abcdef", State: bundle.AttachmentStored, SourceURL: "https://github.com/user-attachments/assets/1",
+		ContentType: "image/png", Width: 40, Height: 30, SHA256: hex.EncodeToString(sum[:])}
+	outdated := SessionImage{Bytes: before, Superseded: true}
+	newest := sessionImage(after)
+	merged, data, notes := mergeImages([]bundle.DescriptionImage{description}, map[string][]byte{description.ID: before}, []SessionImage{outdated, newest}, DefaultLimits())
+	if len(merged) != 1 || !bytes.Equal(data[merged[0].ID], after) || len(merged[0].Origins) != 1 || len(notes) != 1 {
+		t.Fatalf("outdated capture kept: %+v, notes %v", merged, notes)
+	}
+	// Bytes the session also read again unchanged are not outdated.
+	again := sessionImage(before)
+	merged, _, notes = mergeImages([]bundle.DescriptionImage{description}, map[string][]byte{description.ID: before}, []SessionImage{outdated, again, newest}, DefaultLimits())
+	if len(merged) != 2 || merged[0].ID != description.ID || len(notes) != 0 {
+		t.Fatalf("current capture dropped: %+v, notes %v", merged, notes)
 	}
 }

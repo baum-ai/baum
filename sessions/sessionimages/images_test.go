@@ -3,7 +3,9 @@ package sessionimages
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -74,6 +76,39 @@ func TestClaudeInputsAndNestedToolResultsKeepTheirOrigins(t *testing.T) {
 	}
 	if source := got.Images[2].Source; source.Kind != ToolResult || source.ToolUseID != "tool" || source.ToolName != "browser_screenshot" || source.Position != 2 {
 		t.Fatalf("tool origin %+v", source)
+	}
+}
+
+// A tool result's images carry a key of the one file the tool read, never its
+// path, so a later read of the same file is recognised.
+func TestToolResultImagesKeyTheFileTheyRead(t *testing.T) {
+	const path = "/work/shots/verdict-light.png"
+	sum := sha256.Sum256([]byte(path))
+	tool := `{"type":"user","uuid":"result","timestamp":"2026-11-30T14:29:45Z","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":[` + claudeImage(png) + `]}]}}`
+	read := func(kind session.TouchKind, path string) session.FileTouch {
+		return session.FileTouch{ID: "touch-" + path, ToolUseID: ptr("tool"), UserInputID: "prompt", SessionID: "graph-root", Path: path, Kind: kind}
+	}
+	for name, tc := range map[string]struct {
+		touches []session.FileTouch
+		want    string
+	}{
+		"one file":     {[]session.FileTouch{read(session.TouchRead, path)}, hex.EncodeToString(sum[:])},
+		"same file":    {[]session.FileTouch{read(session.TouchRead, path), read(session.TouchRead, path)}, hex.EncodeToString(sum[:])},
+		"two files":    {[]session.FileTouch{read(session.TouchRead, path), read(session.TouchRead, "/work/shots/other.png")}, ""},
+		"an edit":      {[]session.FileTouch{read(session.TouchEdit, path)}, ""},
+		"no file read": {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := fixture(t, vendors.ClaudeCode, `{"type":"user","uuid":"human","message":{"content":"look"}}`, tool)
+			s.Graph.FileTouches = tc.touches
+			got := Read(context.Background(), s, Limits{})
+			if len(got.Images) != 1 {
+				t.Fatalf("got %d images, diagnostics %v", len(got.Images), got.Diagnostics)
+			}
+			if file := got.Images[0].Source.File; file != tc.want {
+				t.Fatalf("file key %q, want %q", file, tc.want)
+			}
+		})
 	}
 }
 

@@ -448,7 +448,21 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 			if overrides, _, err := l.Registry.ResolvePrompts(ctx, p.Repository); err == nil {
 				system, _ := prompt.Triage(overrides)
 				progress(Progress{Phase: "checking", Backend: selected.Backend.Name(), Model: selected.Model})
-				if e := triage(ctx, triageInput{prefs: prefs, versions: versions, key: key, clone: clone, p: p, backend: selected.Backend, system: system}); e != nil {
+				// Only a review about to be kept is assembled here, to
+				// compare its images; the review written after assembles
+				// again.
+				attachments := func(ctx context.Context) ([]string, error) {
+					r, e := guarded.Assemble(ctx, assemble.Request{Repository: repository, Number: key.Number, Limits: assemble.LimitsFrom(caps)})
+					if e != nil {
+						return nil, e
+					}
+					ids := make([]string, 0, len(r.Bundle.Attachments))
+					for _, a := range r.Bundle.Attachments {
+						ids = append(ids, a.ID)
+					}
+					return ids, nil
+				}
+				if e := triage(ctx, triageInput{prefs: prefs, versions: versions, key: key, clone: clone, p: p, backend: selected.Backend, system: system, attachments: attachments}); e != nil {
 					return nil, e
 				}
 			}

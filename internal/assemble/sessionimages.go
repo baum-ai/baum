@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/locallink"
@@ -19,6 +20,11 @@ import (
 type SessionImage struct {
 	Bytes  []byte
 	Origin bundle.ImageOrigin
+	// Superseded marks a capture from an earlier read of a file a session
+	// read again later. It is never attached: it only tells mergeImages that
+	// a description image with these bytes, and no current capture with
+	// them, is out of date. Its Origin is empty.
+	Superseded bool
 }
 
 type SessionImages interface {
@@ -61,10 +67,12 @@ func (l LocalSessions) ImageEvidence(ctx context.Context, linked []bundle.Sessio
 			byID[s.ID] = s
 		}
 	}
-	var images []SessionImage
+	type read struct {
+		image    sessionimages.Image
+		promptOf func(string) (bundle.ImageOrigin, bool)
+	}
+	var reads []read
 	var notes []string
-	unique := map[[32]byte]int{}
-	originCounts := map[[32]byte]int{}
 	budget := int64(64 << 20)
 	for _, linked := range linked {
 		if err := ctx.Err(); err != nil {
@@ -92,43 +100,97 @@ func (l LocalSessions) ImageEvidence(ctx context.Context, linked []bundle.Sessio
 		promptOf := locallink.ImagePromptResolver(s)
 		for _, image := range result.Images {
 			budget -= int64(len(image.Bytes))
-			mime, width, height, valid := bundle.SniffImage(image.Bytes)
-			if !valid || width < 1 || height < 1 || height > 40_000_000/width || mime != image.MediaType {
-				notes = append(notes, "session image omitted: unsupported image bytes or dimensions")
-				continue
-			}
-			hash := sha256.Sum256(image.Bytes)
-			if at, seen := unique[hash]; seen {
-				if originCounts[hash] >= 40 {
-					if !slices.Contains(notes, "additional session image origins omitted beyond the 40-origin limit") {
-						notes = append(notes, "additional session image origins omitted beyond the 40-origin limit")
-					}
-					continue
-				}
-				image.Bytes = images[at].Bytes
-			} else {
-				if len(unique) >= maxImages {
-					if !slices.Contains(notes, "session image omitted beyond the unique-image limit") {
-						notes = append(notes, "session image omitted beyond the unique-image limit")
-					}
-					continue
-				}
-			}
-			origin, ok := promptOf(image.Source.TurnID)
-			if !ok {
-				notes = append(notes, "session image omitted because its owning prompt is unavailable")
-				continue
-			}
-			origin.Kind, origin.Tool, origin.ToolName = image.Source.Kind, image.Source.ToolUseID, image.Source.ToolName
-			origin.Position, origin.Timestamp = image.Source.Position, image.Source.Timestamp
-			if originCounts[hash] == 0 {
-				unique[hash] = len(images)
-			}
-			originCounts[hash]++
-			images = append(images, SessionImage{Bytes: image.Bytes, Origin: origin})
+			reads = append(reads, read{image, promptOf})
 		}
 	}
+	sources := make([]sessionimages.Source, len(reads))
+	for i, r := range reads {
+		sources[i] = r.image.Source
+	}
+	latest := latestReads(sources)
+	var images []SessionImage
+	unique := map[[32]byte]int{}
+	originCounts := map[[32]byte]int{}
+	for i, r := range reads {
+		image := r.image
+		mime, width, height, valid := bundle.SniffImage(image.Bytes)
+		if !valid || width < 1 || height < 1 || height > 40_000_000/width || mime != image.MediaType {
+			notes = append(notes, "session image omitted: unsupported image bytes or dimensions")
+			continue
+		}
+		if !latest[i] {
+			// The session read this file again later: only the newest
+			// capture is evidence of what the change looks like now.
+			images = append(images, SessionImage{Bytes: image.Bytes, Superseded: true})
+			continue
+		}
+		hash := sha256.Sum256(image.Bytes)
+		if at, seen := unique[hash]; seen {
+			if originCounts[hash] >= 40 {
+				if !slices.Contains(notes, "additional session image origins omitted beyond the 40-origin limit") {
+					notes = append(notes, "additional session image origins omitted beyond the 40-origin limit")
+				}
+				continue
+			}
+			image.Bytes = images[at].Bytes
+		} else {
+			if len(unique) >= maxImages {
+				if !slices.Contains(notes, "session image omitted beyond the unique-image limit") {
+					notes = append(notes, "session image omitted beyond the unique-image limit")
+				}
+				continue
+			}
+		}
+		origin, ok := r.promptOf(image.Source.TurnID)
+		if !ok {
+			notes = append(notes, "session image omitted because its owning prompt is unavailable")
+			continue
+		}
+		origin.Kind, origin.Tool, origin.ToolName = image.Source.Kind, image.Source.ToolUseID, image.Source.ToolName
+		origin.Position, origin.Timestamp = image.Source.Position, image.Source.Timestamp
+		if originCounts[hash] == 0 {
+			unique[hash] = len(images)
+		}
+		originCounts[hash]++
+		images = append(images, SessionImage{Bytes: image.Bytes, Origin: origin})
+	}
 	return images, notes, nil
+}
+
+// latestReads marks, for each image, whether it is from the newest read of
+// its file: the last tool use that read the file (by its timestamp, then by
+// order). All of that read's images are kept, as a read of a PDF returns
+// several. Images not read from one file are always kept.
+func latestReads(sources []sessionimages.Source) []bool {
+	type use struct {
+		session, tool string
+		at            *time.Time
+	}
+	newest := map[string]use{}
+	for _, s := range sources {
+		if s.File == "" {
+			continue
+		}
+		u := use{s.SessionID + "\x00" + s.ChildSessionID, s.ToolUseID, s.Timestamp}
+		previous, seen := newest[s.File]
+		switch {
+		case !seen:
+			newest[s.File] = u
+		case previous.session == u.session && previous.tool == u.tool:
+		case u.at != nil && previous.at != nil && !u.at.Equal(*previous.at):
+			if u.at.After(*previous.at) {
+				newest[s.File] = u
+			}
+		default:
+			newest[s.File] = u
+		}
+	}
+	kept := make([]bool, len(sources))
+	for i, s := range sources {
+		u := newest[s.File]
+		kept[i] = s.File == "" || (u.session == s.SessionID+"\x00"+s.ChildSessionID && u.tool == s.ToolUseID)
+	}
+	return kept
 }
 
 func mergeImages(descriptions []bundle.DescriptionImage, contents map[string][]byte, candidates []SessionImage, limits Limits) ([]bundle.DescriptionImage, map[string][]byte, []string) {
@@ -161,12 +223,36 @@ func mergeImages(descriptions []bundle.DescriptionImage, contents map[string][]b
 		images = append(images, image)
 		contents[image.ID] = data
 	}
-	for _, image := range descriptions {
-		if image.State == bundle.AttachmentStored {
-			add(image, contents[image.ID])
+	// A description image with the bytes of a capture the session has since
+	// taken again shows the change as it was, not as it is: the newer capture
+	// takes its place.
+	outdated := map[string]bool{}
+	for _, candidate := range candidates {
+		if candidate.Superseded {
+			sum := sha256.Sum256(candidate.Bytes)
+			outdated[hex.EncodeToString(sum[:])] = true
 		}
 	}
 	for _, candidate := range candidates {
+		if !candidate.Superseded {
+			sum := sha256.Sum256(candidate.Bytes)
+			delete(outdated, hex.EncodeToString(sum[:]))
+		}
+	}
+	for _, image := range descriptions {
+		if image.State != bundle.AttachmentStored {
+			continue
+		}
+		if outdated[image.SHA256] {
+			notes = append(notes, "description image omitted: a session has since taken it again")
+			continue
+		}
+		add(image, contents[image.ID])
+	}
+	for _, candidate := range candidates {
+		if candidate.Superseded {
+			continue
+		}
 		if int64(len(candidate.Bytes)) > limits.MaxImageBytes {
 			notes = append(notes, "session image omitted beyond the per-image byte limit")
 			continue
