@@ -202,7 +202,6 @@ func TestOlderSnapshotDoesNotInventReviewRequirement(t *testing.T) {
 
 func TestGraphQLRequestCapAndRateErrorPreserveCache(t *testing.T) {
 	for _, response := range []string{
-		`{"data":{"viewer":{"login":"viewer"},"repository":{"pullRequests":{"nodes":[{"number":1,"headRefOid":"head","reviewRequests":{"pageInfo":{"hasNextPage":true}}}]}}}}`,
 		`{"errors":[{"type":"RATE_LIMITED"}]}`,
 	} {
 		t.Run(response, func(t *testing.T) {
@@ -321,6 +320,61 @@ func TestInboxPageGatewayErrors(t *testing.T) {
 			// one that keeps failing.
 			if wait := got.NextPoll.Sub(s.now()); tc.failed != "" && wait != failedRetry {
 				t.Fatalf("failed poll next in %v, want within %v", wait, failedRetry)
+			}
+			if !reflect.DeepEqual(*calls, tc.attempt) {
+				t.Fatalf("calls=%v want=%v", *calls, tc.attempt)
+			}
+		})
+	}
+}
+
+func TestOnePullRequestWithManyReviewRequestsDoesNotFailTheRepository(t *testing.T) {
+	s, _ := inboxService(t, func(*http.Request, int) (int, string) {
+		return http.StatusOK, `{"data":{"viewer":{"login":"viewer"},"repository":{"pullRequests":{"nodes":[` +
+			`{"number":1,"headRefOid":"head","author":{"login":"viewer"},"baseRepository":{"databaseId":1,"nameWithOwner":"acme/app"},"reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"other"}}],"pageInfo":{"hasNextPage":true}}},` +
+			`{"number":2,"headRefOid":"head","author":{"login":"viewer"},"baseRepository":{"databaseId":1,"nameWithOwner":"acme/app"}}` +
+			`],"pageInfo":{"hasNextPage":false}}}}}`
+	})
+	got, err := s.Poll(context.Background(), testRepo)
+	if err != nil || got.Stale || len(got.PullRequests) != 2 {
+		t.Fatalf("snapshot=%+v err=%v", got, err)
+	}
+	if first, second := got.PullRequests[0], got.PullRequests[1]; !first.ReviewRequestsUnknown || !first.ReviewRequested || second.ReviewRequestsUnknown {
+		t.Fatalf("first=%+v second=%+v", first, second)
+	}
+}
+
+func TestGraphQLErrorsAskAgainSmallerAndKeepGoodPages(t *testing.T) {
+	partial := `{"data":{"viewer":{"login":"viewer"},"repository":{"pullRequests":{"nodes":[{"number":9}],"pageInfo":{"hasNextPage":false}}}},"errors":[{"type":"INTERNAL","path":["repository","pullRequests","nodes",0,"mergeable"]}]}`
+	for _, tc := range []struct {
+		name    string
+		answer  func(call int) string
+		pulls   int
+		failed  bool
+		attempt [][2]any
+	}{{
+		name: "a partial answer is asked again smaller",
+		answer: func(call int) string {
+			return map[int]string{1: inboxPage(1, 3), 2: inboxPage(2, 3), 3: partial, 4: inboxPage(3, 3)}[call]
+		},
+		pulls:   3,
+		attempt: [][2]any{{25, ""}, {25, "page2"}, {25, "page3"}, {12, "page3"}},
+	}, {
+		name: "a page that keeps failing keeps the pages before it",
+		answer: func(call int) string {
+			if call == 1 {
+				return inboxPage(1, 2)
+			}
+			return partial
+		},
+		pulls: 1, failed: true,
+		attempt: [][2]any{{25, ""}, {25, "page2"}, {12, "page2"}, {6, "page2"}, {5, "page2"}},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, calls := inboxService(t, func(_ *http.Request, call int) (int, string) { return http.StatusOK, tc.answer(call) })
+			got, err := s.Poll(context.Background(), testRepo)
+			if (err != nil) != tc.failed || len(got.PullRequests) != tc.pulls {
+				t.Fatalf("snapshot=%+v err=%v", got, err)
 			}
 			if !reflect.DeepEqual(*calls, tc.attempt) {
 				t.Fatalf("calls=%v want=%v", *calls, tc.attempt)

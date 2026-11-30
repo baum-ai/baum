@@ -95,7 +95,8 @@ type commitsQuery struct {
 		PullRequest *struct {
 			HeadRefOID string `graphql:"headRefOid"`
 			Commits    struct {
-				Nodes []struct {
+				TotalCount int
+				Nodes      []struct {
 					Commit commitNode
 				}
 				PageInfo pageInfo

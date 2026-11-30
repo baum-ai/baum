@@ -106,6 +106,11 @@ format's snapshot, are asked about by number, a page to a query. One is dropped
 only when GitHub says it closed, merged or no longer exists, however the pages
 shifted meanwhile.
 
+**Odd pull requests.** A pull request with more than 100 review requests is
+listed with `review_requests_unknown` set, since the ones past the first 100 are
+not read; it does not fail the repository. A page answered with GraphQL errors
+is asked again for half as many pull requests, like a gateway error.
+
 **Partial results.** Pages read before a failed request are merged into the
 cache and shown, stale, with the error. Nothing is dropped because a failed
 poll did not see it. A failed poll may run again after `failedRetry` (5 s), or
