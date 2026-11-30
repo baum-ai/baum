@@ -30,8 +30,8 @@
 // and its upstream configuration of a pull request a person opened a
 // session on, which leave every other worktree as it was. An export is the hosted mirror's own git archive command run in
 // the private repository, so it is byte for byte the archive the hosted
-// service produces, including whatever attributes that archive applies: it
-// still applies working-tree-encoding from the tree.
+// service produces: the committed bytes of every file, with no attributes
+// applied.
 //
 // Every git process runs without a shell, under a timeout, with its output
 // capped, and with prompts, pagers and editors disabled. Errors carry a short

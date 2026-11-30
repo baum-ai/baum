@@ -263,9 +263,12 @@ requests a read made (`CountRequests`).
   tree's pass takes it, while the budget lasts. Only the
   patch-byte limit (`max_diff_patch_bytes`) still fails assembly.
 - The checkout has `head/` and `merge-base/` trees, read-only, without Git
-  metadata. Files over the size limit, binary files (a NUL byte in the first
-  8000 bytes, as git decides; a compared file the diff holds as text is kept,
-  since the export applies working-tree-encoding) and submodule contents are
+  metadata. Files hold their committed bytes: the tree's `.gitattributes`
+  is not applied (no `export-ignore`, `export-subst`, line-ending, `ident`
+  or `working-tree-encoding` conversion), so a pull request cannot change
+  what the agent reads. Files over the size limit, binary files (a NUL byte
+  in the first 8000 bytes, as git decides; a compared file the diff holds as
+  text is always kept) and submodule contents are
   omitted with a reason; their hunks stay in the index and must still be placed. The
   compared paths are exported first, at the head and then at the merge base,
   and the rest of the head tree fills what the total byte and file budgets
@@ -4387,7 +4390,8 @@ attributes and replace refs cannot change the output, and its refs,
 configuration and worktree registrations are left as they were. An export is
 the hosted service's own command, `git archive --format=tar
 --worktree-attributes`, so it is the same archive: the clone's attributes and
-filters are not applied.
+filters are not applied, nor are the exported commit's own `.gitattributes`,
+so every file holds its committed bytes.
 
 The clone is written to only when it lacks a pull request commit: generation
 jobs fetch the head from

@@ -362,7 +362,9 @@ func TestPartialCloneIsReportedNotFetched(t *testing.T) {
 // conversions (CRLF line endings, ident expansion, a working-tree encoding)
 // and for export-ignore and export-subst, the export is byte for
 // byte what the hosted mirror's git archive --worktree-attributes produces
-// in its bare mirror, for the whole tree and for single paths.
+// in its bare mirror, for the whole tree and for single paths, and both hold
+// the committed bytes: a pull request's attributes cannot change what the
+// review agent reads.
 func TestExportMatchesHostedArchive(t *testing.T) {
 	f := newFixture(t)
 	git(t, f.dir, "checkout", "-q", "feature")
@@ -372,10 +374,17 @@ func TestExportMatchesHostedArchive(t *testing.T) {
 	write(t, f.dir, "subst.md", "$Format:%H$\n", 0o644)
 	write(t, f.dir, ".gitmodules", "[submodule \"sub\"]\n\tpath = sub\n\turl = https://example.com/sub.git\n", 0o644)
 	commit(t, f.dir, "files")
-	// The attributes come last, so adding the files converts nothing.
+	// A later commit adds the attributes alone, as a pull request marking
+	// files it does not otherwise change would. Staging the files again
+	// would convert them: utf16.txt would be read as UTF-16LE and committed
+	// re-encoded.
 	write(t, f.dir, ".gitattributes", "*.txt text eol=crlf ident\nutf16.txt working-tree-encoding=UTF-16LE\nignored.md export-ignore\nsubst.md export-subst\n", 0o644)
-	head := commit(t, f.dir, "attributes")
-	git(t, f.dir, "checkout", "-q", "main")
+	git(t, f.dir, "add", ".gitattributes")
+	git(t, f.dir, "commit", "-q", "-m", "attributes")
+	head := git(t, f.dir, "rev-parse", "HEAD")
+	// The work tree's utf16.txt no longer matches its blob under the new
+	// attribute, so git sees a change to discard.
+	git(t, f.dir, "checkout", "-q", "-f", "main")
 	mirror := hostedMirror(t, f.dir)
 	// The clone's own attributes and configuration do not reach the export.
 	write(t, filepath.Join(f.dir, ".git", "info"), "attributes", "* export-ignore text eol=crlf working-tree-encoding=UTF-32\n", 0o644)
@@ -400,16 +409,32 @@ func TestExportMatchesHostedArchive(t *testing.T) {
 	whole := hostedGit(t, mirror, "archive", "--format=tar", "--worktree-attributes", head)
 	rc, err := r.ExportCommit(ctx, head)
 	check("whole tree", rc, err, whole)
-	// Whatever the hosted archive does with these attributes, the export
-	// does too. Record what that is, so a change in git shows up here.
-	files := tarFiles(t, bytes.NewReader(whole))
-	if files["ident.txt"] != "$Id$\nline\n" || files["ignored.md"] == "" || files["subst.md"] != "$Format:%H$\n" {
-		t.Errorf("hosted archive no longer leaves eol, ident, export-ignore and export-subst alone: %q", files)
+	// The archive holds every file as committed: no attribute converts,
+	// hides or rewrites one. This fails if a git release changes that.
+	committed := func(path string) string {
+		return string(hostedGit(t, mirror, "cat-file", "blob", head+":"+path))
 	}
-	t.Logf("hosted utf16.txt (committed as %q) exports as %q", "plain\n", files["utf16.txt"])
+	asCommitted := func(name string, archive []byte, paths ...string) {
+		t.Helper()
+		files := tarFiles(t, bytes.NewReader(archive))
+		for _, path := range paths {
+			if got, ok := files[path]; !ok || got != committed(path) {
+				t.Errorf("%s: hosted archive has %s as %q (present %v), committed as %q", name, path, got, ok, committed(path))
+			}
+		}
+	}
+	for path, content := range map[string]string{"utf16.txt": "plain\n", "ident.txt": "$Id$\nline\n", "ignored.md": "ignored\n", "subst.md": "$Format:%H$\n"} {
+		if committed(path) != content {
+			t.Fatalf("fixture committed %s as %q, want %q", path, committed(path), content)
+		}
+	}
+	asCommitted("whole tree", whole, "ident.txt", "utf16.txt", "ignored.md", "subst.md", ".gitmodules", ".gitattributes")
 	for _, path := range []string{"ident.txt", "utf16.txt", "ignored.md", "subst.md", ".gitmodules", ".gitattributes", "dir"} {
 		want := hostedGit(t, mirror, "archive", "--format=tar", "--worktree-attributes", head, "--", ":(literal)"+path)
 		rc, err := r.ExportCommitPath(ctx, head, path)
 		check(path, rc, err, want)
+		if path != "dir" {
+			asCommitted(path, want, path)
+		}
 	}
 }
