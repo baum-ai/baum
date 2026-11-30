@@ -188,7 +188,7 @@ func trusted(ctx context.Context, comment github.ThreadComment, canPush PushAcce
 // out. Bots are trusted as bots allows. Its error is canPush's.
 func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushAccess, bots BotPolicy) (Selection, error) {
 	out := Selection{Capped: list.Capped}
-	reviews, err := SelectReviews(ctx, list.ChangesRequested, canPush)
+	reviews, err := SelectReviews(ctx, list.ChangesRequested, canPush, bots)
 	if err != nil {
 		return Selection{}, err
 	}
@@ -228,12 +228,12 @@ func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushA
 }
 
 // SelectReviews picks the changes-requested reviews a fix addresses: those
-// whose author is trusted, as for threads, at most MaxReviews. Its error is
-// canPush's.
-func SelectReviews(ctx context.Context, reviews []github.Review, canPush PushAccess) ([]Review, error) {
+// whose author is trusted, as for threads (bots as bots allows), at most
+// MaxReviews. Its error is canPush's.
+func SelectReviews(ctx context.Context, reviews []github.Review, canPush PushAccess, bots BotPolicy) ([]Review, error) {
 	var out []Review
 	for _, review := range reviews {
-		ok, err := trusted(ctx, github.ThreadComment{Author: review.Author, Bot: review.Bot}, canPush)
+		ok, err := trusted(ctx, github.ThreadComment{Author: review.Author, Bot: review.Bot}, canPush, bots)
 		if err != nil {
 			return nil, err
 		}
