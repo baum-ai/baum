@@ -1944,6 +1944,14 @@ it("joins the queue's items and the others as what the inboxes match", () => {
   expect(all.at(-1)!.key).toBe("acme/demo#6");
 });
 
+it("counts a pull request an agent is fixing as a fix the inboxes match", () => {
+  const { items, others } = upNext(fixture());
+  const fixing = [{ entry: entry(9) }];
+  const all = queueItems({ queue: items, fixing, others });
+  expect(all.map((item) => [item.kind, item.entry.pull_request.number])).toContainEqual(["fix", 9]);
+  expect(all).toHaveLength(items.length + 1 + others.length);
+});
+
 it("lists someone else's pull request under Not waiting on you, with where it stands", async () => {
   entries = [
     ...fixture(),
