@@ -49,6 +49,13 @@ func hasComposition(ctx context.Context, q columnQuerier) (bool, error) {
 	return n > 0, err
 }
 
+// hasColumn reports whether table has the column.
+func hasColumn(ctx context.Context, q columnQuerier, table, column string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, table, column).Scan(&n)
+	return n > 0, err
+}
+
 // setupComposition adds the column to a store that lacks it.
 func setupComposition(ctx context.Context, db *sql.DB) error {
 	if has, err := hasComposition(ctx, db); err != nil || has {

@@ -32,6 +32,8 @@ const (
 	MaxVerdictSentences = 2
 	MaxVerdictPoints    = 3
 	MaxPointText        = 200
+	MaxVerdictDetail    = 300
+	MaxLinkLabel        = 40
 	MaxRiskWhy          = 260
 	MaxRiskWhySentences = 2
 	MaxIntent           = 3
@@ -556,6 +558,16 @@ func CheckOverview(summary Summary, overview Overview, sections []Section, tiles
 			f.text(at, p.Text, textRule{limit: MaxPointText, sentences: 2, required: true, line: true})
 			if p.Section != "" && !slices.ContainsFunc(sections, func(s Section) bool { return s.ID == p.Section }) {
 				f.add(at+".section", "%q is not a section of the review", p.Section)
+			}
+			if p.When != "" && !slices.Contains(PointWhens, p.When) {
+				f.add(at+".when", "%q is not one of %s", p.When, strings.Join(PointWhens, ", "))
+			}
+			f.text(at+".detail", p.Detail, textRule{limit: MaxVerdictDetail, sentences: 3, line: true})
+			if l := p.Link; l != nil {
+				f.text(at+".link.label", l.Label, textRule{limit: MaxLinkLabel, required: true, line: true})
+				if !strings.HasPrefix(l.URL, "https://github.com/") {
+					f.add(at+".link.url", "%q is not a link on github.com", l.URL)
+				}
 			}
 		}
 	}

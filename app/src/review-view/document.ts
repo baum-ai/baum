@@ -52,7 +52,18 @@ export type ReviewV2 = {
 type V2Verdict = {
   decision: RecommendationDecision;
   text: string;
-  points: { text: string; section?: string }[];
+  points: V2VerdictPoint[];
+};
+
+/** A verdict point: what blocks the merge, or (`after`) a step the person
+ *  takes once it is merged, with exactly what to do and where. */
+export type V2VerdictPoint = {
+  text: string;
+  section?: string;
+  /** `after`: done once merged; a point without it blocks the merge. */
+  when?: "before" | "after";
+  detail?: string;
+  link?: { label: string; url: string };
 };
 
 type V2Intent = { session: string; prompt: number; asked: string; got: string };
@@ -249,12 +260,20 @@ export function parseReviewV2(value: unknown, drafts?: unknown): ReviewV2 | null
 
 function parseVerdict(value: unknown): V2Verdict | null {
   if (!isRecord(value)) return null;
-  const points = records(value.points).flatMap((point) =>
+  const points = records(value.points).flatMap((point): V2VerdictPoint[] =>
     isString(point.text) && point.text.trim()
       ? [
           {
             text: point.text,
             ...(isString(point.section) && point.section ? { section: point.section } : {}),
+            ...(point.when === "after" ? { when: "after" as const } : {}),
+            ...(isString(point.detail) && point.detail.trim() ? { detail: point.detail } : {}),
+            ...(isRecord(point.link) &&
+            isString(point.link.label) &&
+            point.link.label.trim() &&
+            isString(point.link.url)
+              ? { link: { label: point.link.label, url: point.link.url } }
+              : {}),
           },
         ]
       : [],

@@ -250,8 +250,11 @@ func validate(kind string, raw []byte) error {
 			Held    *map[string]*string `json:"held"`
 			// Archived is absent from records saved before archiving existed.
 			Archived map[string]*int64 `json:"archived"`
+			// Steps are the after-merge steps ticked done, by pull request,
+			// each by its text; absent from records saved before them.
+			Steps map[string][]*string `json:"steps"`
 		}
-		if json.Unmarshal(raw, &value) != nil || value.Day == nil || !dayKey.MatchString(*value.Day) || value.Seen == nil || value.Snoozed == nil || value.Held == nil || len(*value.Seen) > 2000 || len(*value.Snoozed) > 2000 || len(*value.Held) > 2000 || len(value.Archived) > 2000 {
+		if json.Unmarshal(raw, &value) != nil || value.Day == nil || !dayKey.MatchString(*value.Day) || value.Seen == nil || value.Snoozed == nil || value.Held == nil || len(*value.Seen) > 2000 || len(*value.Snoozed) > 2000 || len(*value.Held) > 2000 || len(value.Archived) > 2000 || len(value.Steps) > 2000 {
 			return ErrInvalid
 		}
 		if _, err := time.Parse("2006-1-2", *value.Day); err != nil {
@@ -262,7 +265,7 @@ func validate(kind string, raw []byte) error {
 				return ErrInvalid
 			}
 			switch *item.Kind {
-			case "review", "merge", "fix", "update", "clone":
+			case "review", "merge", "fix", "update", "clone", "setup":
 			default:
 				return ErrInvalid
 			}
@@ -280,6 +283,16 @@ func validate(kind string, raw []byte) error {
 		for key, at := range value.Archived {
 			if len(key) > 300 || at == nil || *at < 0 {
 				return ErrInvalid
+			}
+		}
+		for key, done := range value.Steps {
+			if len(key) > 300 || len(done) > 20 {
+				return ErrInvalid
+			}
+			for _, text := range done {
+				if text == nil || *text == "" || len(*text) > 2000 {
+					return ErrInvalid
+				}
 			}
 		}
 	case "review":

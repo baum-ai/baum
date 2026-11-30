@@ -64,7 +64,22 @@
                     "required": ["text"],
                     "properties": {
                       "text": { "type": "string", "minLength": 1 },
-                      "section": { "$ref": "#/$defs/sectionId" }
+                      "section": { "$ref": "#/$defs/sectionId" },
+                      "when": {
+                        "description": "before (the default when absent): blocks the merge. after: the person must do it once merged for the change to work.",
+                        "enum": ["before", "after"]
+                      },
+                      "detail": { "type": "string", "description": "Exactly what to do (the secret, setting or command) and what happens if it is skipped." },
+                      "link": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["label", "url"],
+                        "description": "Where the step is done: a page of the pull request's own GitHub repository.",
+                        "properties": {
+                          "label": { "type": "string", "minLength": 1 },
+                          "url": { "type": "string", "pattern": "^https://github\\.com/" }
+                        }
+                      }
                     }
                   }
                 }

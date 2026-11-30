@@ -6,6 +6,7 @@ import example from "../../schema/review-example.json" with { type: "json" };
 import { App } from "./app";
 import type { Entry, Job, LiveSession, ReviewGroup } from "./api";
 import { FOR_ME } from "./inboxes";
+import { uiState } from "./ui-state";
 import {
   metadataStale,
   othersState,
@@ -753,6 +754,85 @@ it("forgets an archive once the read says it merged, though its repository has n
   entries = [ready(3)];
   await render();
   expect(list()).toEqual(["Change 3"]);
+});
+
+const afterSteps = ["Add the repository secrets", "Run the workflow once"];
+const merged = (number: number, overrides: Overrides = {}) =>
+  mine(number, {
+    after_steps: afterSteps,
+    historical: true,
+    ...overrides,
+    pull_request: { state: "MERGED", ...overrides.pull_request },
+  });
+
+it("queues a merged pull request the person follows until its steps after merging are ticked", () => {
+  const kinds = (steps: Record<string, string[]>, ...all: Entry[]) =>
+    upNext(all, [], [], [], Date.now(), steps).items.map((item) => [
+      item.kind,
+      item.entry.pull_request.number,
+      item.why,
+    ]);
+  expect(kinds({ "acme/demo#1": [afterSteps[0]!] }, merged(1))).toEqual([
+    ["setup", 1, "1 of 2 steps after merging left."],
+  ]);
+  // Not followed, all ticked, closed unmerged, or no steps: not queued.
+  expect(kinds({}, merged(1))).toEqual([]);
+  expect(kinds({ "acme/demo#1": afterSteps }, merged(1))).toEqual([]);
+  expect(kinds({ "acme/demo#1": [] }, merged(1, { pull_request: { state: "CLOSED" } }))).toEqual(
+    [],
+  );
+  expect(kinds({ "acme/demo#1": [] }, merged(1, { after_steps: [] }))).toEqual([]);
+  // A merged one is not in the open lists either, and sorts after the rest.
+  const all = upNext([merged(1), ready(2)], [], [], [], Date.now(), { "acme/demo#1": [] });
+  expect(all.items.map((item) => item.kind)).toEqual(["merge", "setup"]);
+  expect(all.waiting).toEqual([]);
+  expect(all.others).toEqual([]);
+});
+
+it("follows its own open pull requests with steps after merging, and drops a closed one", async () => {
+  entries = [mine(1, { after_steps: afterSteps }), mine(2), mine(3, { after_steps: afterSteps })];
+  await render();
+  const saved = async () =>
+    (await (await fetch("api/ui-state/inbox")).json()).value.steps as Record<string, string[]>;
+  expect(await saved()).toEqual({ "acme/demo#1": [], "acme/demo#3": [] });
+  entries = [
+    mine(1, { after_steps: afterSteps, pull_request: { state: "CLOSED" } }),
+    mine(3, { after_steps: afterSteps }),
+  ];
+  await render();
+  expect(await saved()).toEqual({ "acme/demo#3": [] });
+});
+
+it("brings a followed merged pull request back to the inbox under After merging", async () => {
+  entries = [mine(1, { after_steps: afterSteps })];
+  await render();
+  entries = [merged(1)];
+  await render();
+  expect(groups()).toContain("After merging · 1");
+  expect(list()).toEqual(["Change 1"]);
+  // Archiving it keeps it archived while steps are left.
+  await press("e");
+  expect(list()).toEqual([]);
+  await render();
+  expect(list()).toEqual([]);
+});
+
+it("counts a followed merged pull request as set up once its last step is ticked, with nothing else open", async () => {
+  entries = [mine(1, { after_steps: afterSteps })];
+  await render();
+  entries = [merged(1)];
+  await render();
+  expect(list()).toEqual(["Change 1"]);
+  // Ticked on its review page: the inbox's record is the one it shares.
+  await act(async () =>
+    uiState<{ steps?: Record<string, string[]> }>("api/ui-state/inbox", () => ({})).update((s) => ({
+      ...s,
+      steps: { ...s.steps, "acme/demo#1": afterSteps },
+    })),
+  );
+  await render();
+  expect(list()).toEqual([]);
+  expect(await cleared()).toBe("Set up #1 Change 1");
 });
 
 it("keeps arrows, j/k and Control+n/p on Snooze's choices", async () => {

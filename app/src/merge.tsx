@@ -4,6 +4,7 @@ import { request, type Entry } from "./api";
 import { githubToast } from "./github-toast";
 import { useModal } from "./modal";
 import { useToast } from "./toast";
+import { followAfterMerge } from "./up-next";
 import { LoadingStatus, NineDots } from "./nine-dots";
 
 export type MergeOptions = {
@@ -148,6 +149,7 @@ export function MergeDialog({
         head_sha: pr.head_sha,
       });
       toast(githubToast(pr, "Merged on GitHub"));
+      followAfterMerge(entry);
       void merged();
       close();
     } catch (e) {

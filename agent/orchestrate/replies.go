@@ -116,6 +116,12 @@ type overviewReply struct {
 		Points   []struct {
 			Text    string  `json:"text"`
 			Section *string `json:"section"`
+			When    string  `json:"when"`
+			Detail  *string `json:"detail"`
+			Link    *struct {
+				Label string `json:"label"`
+				URL   string `json:"url"`
+			} `json:"link"`
 		} `json:"points"`
 	} `json:"verdict"`
 	RiskWhy     string   `json:"risk_why"`
@@ -748,6 +754,23 @@ func checkOverview(reply []byte, f *facts, docSections []reviewv2.Section, tiles
 			// A point kept from the previous version may name a section
 			// the map no longer has; the last pass drops the name instead.
 			c.add(fmt.Sprintf("/verdict/points/%d/section", i), "%q is not a section; name the section that covers it now, or drop the point", *p.Section)
+		}
+		at := fmt.Sprintf("/verdict/points/%d", i)
+		switch p.When {
+		case reviewv2.PointAfter:
+			point.When = reviewv2.PointAfter
+		case "", reviewv2.PointBefore:
+		default:
+			c.add(at+"/when", "must be one of %s", strings.Join(reviewv2.PointWhens, ", "))
+		}
+		if p.Detail != nil {
+			point.Detail = c.text(at+"/detail", *p.Detail, reviewv2.MaxVerdictDetail, false)
+		}
+		// A link leaves the review for the browser, so only one into the
+		// pull request's own repository is kept; any other is dropped, not
+		// sent back, since the step reads as well without it.
+		if l := p.Link; l != nil && f.b != nil && reviewv2.RepositoryLink(l.URL, f.b.Repository) {
+			point.Link = &reviewv2.PointLink{Label: c.text(at+"/link/label", l.Label, reviewv2.MaxLinkLabel, true), URL: l.URL}
 		}
 		verdict.Points = append(verdict.Points, point)
 	}

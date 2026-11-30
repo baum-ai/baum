@@ -408,6 +408,54 @@ describe("the Overview", () => {
     expect(card.querySelector('li[data-check="point"]')).toBeNull();
   });
 
+  it("lists the steps after merging first, counted beside the verdict, each with what to do and where", async () => {
+    const withSteps: ReviewV2 = {
+      ...REVIEW_1303,
+      summary: {
+        ...REVIEW_1303.summary,
+        verdict: {
+          decision: "approve",
+          text: "Safe to merge, then two setup steps.",
+          points: [
+            { text: "Merge the relay first." },
+            {
+              text: "Add the repository secret",
+              when: "after",
+              detail: "`RELAY_TOKEN`; until then pairing fails.",
+              link: {
+                label: "Actions secrets",
+                url: "https://github.com/acme/demo/settings/secrets/actions",
+              },
+            },
+            {
+              text: "Start one run by hand",
+              when: "after",
+              link: { label: "Elsewhere", url: "https://evil.example/acme/demo" },
+            },
+          ],
+        },
+      },
+    };
+    const container = await page("", review1303(withSteps));
+    const card = panel(container).querySelector<HTMLElement>('[aria-label="Risk"]')!;
+    expect(card.textContent).toContain("2 steps after merging");
+    const rows = [...card.querySelectorAll<HTMLElement>("li[data-check]")];
+    expect(rows.slice(0, 2).map((row) => row.dataset.check)).toEqual(["after", "point"]);
+    // The steps are one group under one label.
+    expect(rows[0]!.textContent?.match(/After merging/g)).toHaveLength(1);
+    const steps = [...rows[0]!.querySelectorAll<HTMLElement>("li[data-step]")];
+    expect(steps).toHaveLength(2);
+    expect(steps[0]!.textContent).toContain("Add the repository secret");
+    expect(steps[0]!.querySelector("code")?.textContent).toBe("RELAY_TOKEN");
+    expect(steps[0]!.querySelector("input[type=checkbox]")).not.toBeNull();
+    expect(steps[0]!.querySelector("a")?.getAttribute("href")).toBe(
+      "https://github.com/acme/demo/settings/secrets/actions",
+    );
+    // A link outside the pull request's repository is not shown.
+    expect(steps[1]!.querySelector("a")).toBeNull();
+    expect(rows[1]!.textContent).toContain("Before merging");
+  });
+
   it("says what was asked against what the pull request does, linking the prompt", async () => {
     const container = await page();
     const asked = panel(container).querySelector<HTMLElement>('[aria-label="What was asked"]')!;

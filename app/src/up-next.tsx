@@ -127,7 +127,7 @@ import { minutesText, RiskCard, StackOverview } from "./stack-overview";
 /** What the person does next about a pull request: read a review they were
  *  asked for, unblock their own, merge it, bring it up to date with its base,
  *  or give baum a clone so a requested review can be written. */
-export type UpNextKind = "review" | "fix" | "merge" | "update" | "clone";
+export type UpNextKind = "review" | "fix" | "merge" | "update" | "clone" | "setup";
 /** What an inbox matches a pull request as: its kind in the queue, or
  *  `other` for someone else's that waits on nothing from the person. */
 export type QueueKind = UpNextKind | "other";
@@ -166,19 +166,27 @@ const KINDS: Record<UpNextKind, { label: string; done: string; order: number }> 
   merge: { label: "Merge", done: "Merged", order: 2 },
   fix: { label: "Fix", done: "Fixed", order: 3 },
   update: { label: "Update", done: "Updated", order: 4 },
+  // A merged pull request with steps left to do after merging.
+  setup: { label: "Set up", done: "Set up", order: 5 },
 };
 
 /** The list's groups, by what the person does about their pull requests. */
-export const GROUPS: { id: "eyes" | "merge" | "agent"; title: string; kinds: UpNextKind[] }[] = [
+export const GROUPS: {
+  id: "eyes" | "merge" | "agent" | "setup";
+  title: string;
+  kinds: UpNextKind[];
+}[] = [
   { id: "eyes", title: "Needs your eyes", kinds: ["review", "clone"] },
   { id: "merge", title: "Ready to merge", kinds: ["merge"] },
   { id: "agent", title: "Hand to an agent", kinds: ["fix", "update"] },
+  { id: "setup", title: "After merging", kinds: ["setup"] },
 ];
 /** Each group's dot, as Pull requests colours the same states. */
 const GROUP_TONES: Record<(typeof GROUPS)[number]["id"] | "waiting" | "others", ListTone> = {
   eyes: "caution",
   merge: "positive",
   agent: "critical",
+  setup: "info",
   waiting: "info",
   others: "quiet",
 };
@@ -194,9 +202,16 @@ const isOpen = (entry: Entry) =>
   !entry.historical &&
   (!entry.pull_request.state || entry.pull_request.state.toUpperCase() === "OPEN");
 
-function kindOf(entry: Entry, jobs: Job[]): UpNextKind | null {
+const isMerged = (entry: Entry) => entry.pull_request.state?.toUpperCase() === "MERGED";
+
+function kindOf(entry: Entry, jobs: Job[], steps?: Stored["steps"]): UpNextKind | null {
   const pr = entry.pull_request;
-  if (!isOpen(entry)) return null;
+  // A merged pull request the person follows comes back until its steps
+  // after merging are all ticked.
+  if (!isOpen(entry))
+    return isMerged(entry) && steps && upNextKey(pr) in steps && stepsLeft(entry, steps) > 0
+      ? "setup"
+      : null;
   // Assigned someone else's pull request, the person is asked to look at it.
   if (pr.review_requested_from_me || (pr.assigned_to_me && !pr.authored_by_me))
     return entry.needs_clone ? "clone" : "review";
@@ -263,7 +278,13 @@ function staleAt(entry: Entry): number | null {
   return Number.isNaN(observed) ? null : observed + METADATA_MAX_AGE_MS + 1;
 }
 
-function why(kind: UpNextKind, entry: Entry, working: number, now: number): string {
+function why(
+  kind: UpNextKind,
+  entry: Entry,
+  working: number,
+  now: number,
+  steps?: Stored["steps"],
+): string {
   const pr = entry.pull_request;
   switch (kind) {
     case "review": {
@@ -295,6 +316,10 @@ function why(kind: UpNextKind, entry: Entry, working: number, now: number): stri
       return entry.review === "approved" && entry.checks === "passing"
         ? "Approved, but behind its base. Update the branch and it can merge."
         : "Behind its base. Update the branch to bring it up to date.";
+    case "setup": {
+      const total = entry.after_steps?.length ?? 0;
+      return `${formatCount(stepsLeft(entry, steps))} of ${plural(total, "step")} after merging left.`;
+    }
     case "clone":
       return `baum has no local clone of ${pr.repository}, so there is no review to read yet. Once it has one, the review generates on its own.`;
   }
@@ -342,13 +367,16 @@ export function stackBases(entries: Entry[], groups: ReviewGroup[]): Map<string,
  *  (`others`), oldest first. Each pull request is listed once, whichever
  *  clones hold it. A stacked pull request GitHub would merge is not ready
  *  while an open one of its stack lies under it: it waits on that one
- *  (`stackedOn`), which must merge first. */
+ *  (`stackedOn`), which must merge first. A merged pull request whose
+ *  after-merge steps the person follows (`steps`) is in the queue as `setup`
+ *  until every step is ticked. */
 export function upNext(
   entries: Entry[],
   live: LiveSession[] = [],
   jobs: Job[] = [],
   groups: ReviewGroup[] = [],
   now = Date.now(),
+  steps?: Stored["steps"],
 ): {
   items: UpNextItem[];
   waiting: Entry[];
@@ -372,7 +400,7 @@ export function upNext(
   const fixing: { entry: Entry; job: Job }[] = [];
   const stackedOn = stackBases([...best.values()], groups);
   for (const [key, entry] of best) {
-    const own = kindOf(entry, jobs);
+    const own = kindOf(entry, jobs, steps);
     const kind = own === "merge" && stackedOn.has(key) ? null : own;
     if (!kind) {
       if (!isOpen(entry)) continue;
@@ -390,7 +418,7 @@ export function upNext(
       key,
       kind,
       entry,
-      why: why(kind, entry, working.length, now),
+      why: why(kind, entry, working.length, now, steps),
       minutes: kind === "review" ? (entry.review_minutes ?? null) : null,
       working,
       waitingSessions: sessions.filter((s) => s.state === "idle" && !inPanel(s)),
@@ -484,7 +512,58 @@ type Stored = {
   /** Archived pull requests, which never show in an inbox again, and when
    *  each was archived. Absent from a record saved before archiving. */
   archived?: Record<string, number>;
+  /** The pull requests whose after-merge steps the person follows, each
+   *  with the steps ticked done, by their text. A pull request is followed
+   *  once it is the person's own with such steps while open, once they
+   *  tick one, or once they merge it here; a merged one with steps left
+   *  comes back to the inbox. Absent from a record saved before them. */
+  steps?: Record<string, string[]>;
 };
+
+/** At most this many steps ticked per pull request, as the daemon keeps. */
+const MAX_TICKED = 20;
+
+/** The after-merge steps of a pull request ticked done, and ticking: by
+ *  each step's text, so a new review version that keeps a step word for
+ *  word keeps its tick. Ticking follows the pull request. */
+export function useAfterSteps(pr: Pick<Entry["pull_request"], "repository" | "number">) {
+  const persistence = useUIState(inboxRecord());
+  const key = upNextKey(pr);
+  const done = persistence.value.steps?.[key] ?? [];
+  return {
+    ready: persistence.ready,
+    done: new Set(done),
+    tick: (text: string, on: boolean) =>
+      persistence.update((s) => {
+        const was = s.steps?.[key] ?? [];
+        const next = on
+          ? [...was.filter((each) => each !== text), text].slice(-MAX_TICKED)
+          : was.filter((each) => each !== text);
+        return { ...s, steps: { ...s.steps, [key]: next } };
+      }),
+    /** Follows the pull request without ticking anything. */
+    follow: () =>
+      persistence.update((s) =>
+        s.steps && key in s.steps ? s : { ...s, steps: { ...s.steps, [key]: [] } },
+      ),
+  };
+}
+
+/** Follows a pull request's after-merge steps once the person merged it
+ *  here, when its latest review lists any. */
+export function followAfterMerge(entry: Entry) {
+  if (!entry.after_steps?.length) return;
+  const key = upNextKey(entry.pull_request);
+  inboxRecord().update((s) =>
+    s.steps && key in s.steps ? s : { ...s, steps: { ...s.steps, [key]: [] } },
+  );
+}
+
+/** The after-merge steps of an entry's latest review not ticked yet. */
+export function stepsLeft(entry: Entry, steps: Stored["steps"]): number {
+  const done = new Set(steps?.[upNextKey(entry.pull_request)] ?? []);
+  return (entry.after_steps ?? []).filter((text) => !done.has(text)).length;
+}
 
 /** A snooze's end: a time, or the pull request's next push. */
 export type SnoozeEnd = number | "change";
@@ -503,6 +582,7 @@ function fresh(day: string, previous?: Stored, now = Date.now()): Stored {
     snoozed: previous ? stillSnoozed(previous.snoozed, now) : {},
     held: previous?.held ?? {},
     archived: previous?.archived ?? {},
+    steps: previous?.steps ?? {},
   };
 }
 
@@ -593,7 +673,14 @@ export function useUpNext(
   const day = dayOf(now);
   const state = stored.day === day ? stored : fresh(day, stored, now);
   const archived = state.archived ?? {};
-  const { items, waiting, others, fixing, stackedOn } = upNext(entries, live, jobs, groups, now);
+  const { items, waiting, others, fixing, stackedOn } = upNext(
+    entries,
+    live,
+    jobs,
+    groups,
+    now,
+    state.steps,
+  );
   const isArchived = (entry: Entry) => upNextKey(entry.pull_request) in archived;
   // An archived pull request is not snoozed as well: it never comes back.
   const snoozedNow = (entry: Entry) => {
@@ -630,7 +717,36 @@ export function useUpNext(
   const listed = new Set(
     entries.filter(isOpen).map((entry) => entry.pull_request.repository.toLowerCase()),
   );
+  // Their own open pull requests with steps after merging are followed, and a
+  // closed one's follow ends; neither is in `items`, so the signature names
+  // them.
+  const followSteps = [
+    ...new Set(
+      entries
+        .filter(
+          (entry) =>
+            isOpen(entry) &&
+            entry.pull_request.authored_by_me &&
+            (entry.after_steps?.length ?? 0) > 0 &&
+            !(upNextKey(entry.pull_request) in (stored.steps ?? {})),
+        )
+        .map((entry) => upNextKey(entry.pull_request)),
+    ),
+  ];
+  const closedSteps = [
+    ...new Set(
+      entries
+        .filter(
+          (entry) =>
+            entry.pull_request.state?.toUpperCase() === "CLOSED" &&
+            upNextKey(entry.pull_request) in (stored.steps ?? {}),
+        )
+        .map((entry) => upNextKey(entry.pull_request)),
+    ),
+  ];
   const signature = [
+    ...followSteps.map((key) => `follow:${key}`),
+    ...closedSteps.map((key) => `unfollow:${key}`),
     ...items.map(
       (item) => `${item.key}:${item.kind}:${item.minutes}:${JSON.stringify(item.entry)}`,
     ),
@@ -663,11 +779,24 @@ export function useUpNext(
       const job = entry && fixJob(entry, jobs);
       return !job || (job.state === "completed" && !!job.commit);
     };
+    // Steps after merging are done once its merged entry has none left
+    // unticked: its repository may list nothing open to vouch for the read.
+    const setUp = (key: string) =>
+      entries.some(
+        (entry) =>
+          upNextKey(entry.pull_request) === key &&
+          isMerged(entry) &&
+          stepsLeft(entry, state.steps) === 0,
+      );
     const clears = (key: string, record: Seen) =>
       !keys.has(key) &&
       record.cleared == null &&
-      listed.has(record.repository.toLowerCase()) &&
-      (!waitingKeys.has(key) || (record.kind === "fix" && fixed(key)) || record.kind === "update");
+      (record.kind === "setup"
+        ? setUp(key)
+        : listed.has(record.repository.toLowerCase()) &&
+          (!waitingKeys.has(key) ||
+            (record.kind === "fix" && fixed(key)) ||
+            record.kind === "update"));
     // A snooze until the next push ends once the pull request is in the
     // inbox on another head, or gone from it.
     const pushed = (key: string, head: string) => heads.get(key) !== head;
@@ -680,8 +809,11 @@ export function useUpNext(
         .filter((entry) => !["", "OPEN"].includes(entry.pull_request.state?.toUpperCase() ?? ""))
         .map((entry) => upNextKey(entry.pull_request)),
     );
+    // A merged pull request with steps left stays archived until they are done.
     const closed = (key: string) =>
-      !open.has(key) && (ended.has(key) || listed.has(key.slice(0, key.lastIndexOf("#"))));
+      !keys.has(key) &&
+      !open.has(key) &&
+      (ended.has(key) || listed.has(key.slice(0, key.lastIndexOf("#"))));
     // An archived pull request keeps no record of today, so it is never done.
     const recorded = (previous: Stored) =>
       items.filter((item) => !(item.key in (previous.archived ?? {})));
@@ -700,7 +832,9 @@ export function useUpNext(
       }) ||
       Object.entries(stored.seen).some(([key, record]) => clears(key, record)) ||
       Object.entries(stored.held).some(([key, head]) => pushed(key, head)) ||
-      Object.keys(stored.archived ?? {}).some(closed);
+      Object.keys(stored.archived ?? {}).some(closed) ||
+      followSteps.length > 0 ||
+      closedSteps.length > 0;
     if (!changed) return;
     update((previous) => {
       const seen: Record<string, Seen> = {};
@@ -724,7 +858,10 @@ export function useUpNext(
       const archived = Object.fromEntries(
         Object.entries(previous.archived ?? {}).filter(([key]) => !closed(key)),
       );
-      return { ...previous, seen, held, archived };
+      const steps = { ...previous.steps };
+      for (const key of followSteps) if (!(key in steps)) steps[key] = [];
+      for (const key of closedSteps) delete steps[key];
+      return { ...previous, seen, held, archived, steps };
     });
     // `signature` stands for `items`.
   }, [ready, signature, day, persistence.ready]);
@@ -3538,6 +3675,7 @@ export function MergeReadyDialog({
           head_sha: merge.entry.pull_request.head_sha,
         });
         set(index, { state: "merged" });
+        followAfterMerge(merge.entry);
         done++;
       } catch (e) {
         refused++;

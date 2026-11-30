@@ -116,6 +116,7 @@ var (
 		{"review", func(k string) bool { return k == "review" || k == "clone" }},
 		{"merge", func(k string) bool { return k == "merge" }},
 		{"agent", func(k string) bool { return k == "fix" || k == "update" }},
+		{"setup", func(k string) bool { return k == "setup" }},
 		{"other", func(k string) bool { return k == "other" }},
 	}
 )
@@ -243,7 +244,7 @@ var fields = []*field{
 	fromTable("review", reviewTable),
 	fromTable("checks", checksTable),
 	fromTable("is", isTable),
-	listed("waiting", []string{"review", "merge", "agent", "other"},
+	listed("waiting", []string{"review", "merge", "agent", "setup", "other"},
 		func(value string, _ reviewindex.Entry, _, kind string) bool {
 			if kind == "" {
 				return false
