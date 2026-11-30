@@ -1992,7 +1992,8 @@ in parallel, 1–4 and 4 by default, saved with `PUT
 api/settings/job-concurrency` and reported as `job_concurrency` by `GET
 api/settings`; the daemon applies it at once, and lowering it lets running jobs
 finish), **Review time limit** (10 minutes by default; a review group gets half
-as much again per member after the first, up to three times it) and **Fix time limit**
+as much again per member after the first, and a single pull request half as
+much again per 5,000 changed lines over 5,000, each up to three times it) and **Fix time limit**
 (how long a fix or a question to a review's agent may run, 30
 minutes by default), each chosen from 5 to 240 minutes, saved together with
 `PUT api/settings/time-limits` as `review_time_limit_minutes` and
@@ -2018,7 +2019,14 @@ then on each push has the agent read what changed since the saved review and
 write a new one only if the change would make a difference; Always writes a new
 review on every push. The row's detail says what the selected choice does, and
 "Which pull requests" shows whenever the choice is not Never. A daemon that
-sends no `updates` reads as Always. The desktop setup step offers the same four
+sends no `updates` reads as Always. "Largest pull request to review
+automatically", shown with it, chooses the automatic size limit in changed
+lines (1,000 to 100,000, 10,000 by default, or No limit), saved as `max_lines`
+through `PUT api/automatic` (0 for no limit) only when it changes; a daemon
+that sends no `max_lines` reads as 10,000. A larger pull request gets no
+automatic review: the repository's notice is `too_large`, and its page's "No
+review yet" says how many lines it changes over the limit, beside Generate
+review. The desktop setup step offers the same four
 as a segmented choice. Each
 repository chooses "Global setting", "On" or "Off" (`automatic`: `null`,
 `true`, `false`); only "Off" differs while the global choice is not Never, and

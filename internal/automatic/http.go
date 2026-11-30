@@ -33,6 +33,9 @@ type PreferencesInput struct {
 	// Updates is how automatic reviews follow later pushes: always, on_open
 	// or on_change (repos.Preferences.Updates).
 	Updates *string `json:"updates,omitempty"`
+	// MaxLines is the largest pull request, in changed lines, reviewed
+	// automatically; 0 is no limit (repos.Preferences.AutomaticMaxLines).
+	MaxLines *int `json:"max_lines,omitempty"`
 	// The Claude Code configuration directories of reviews and fixes; empty
 	// goes back to the environment's. The route checks each with
 	// agentdirs.Agent.Choose before the save.
@@ -134,6 +137,11 @@ func EditPreferences(p repos.Preferences, input PreferencesInput) (repos.Prefere
 		next.Updates = *input.Updates
 		if next.Updates == repos.UpdatesAlways {
 			next.Updates = ""
+		}
+	}
+	if input.MaxLines != nil {
+		if err := next.SetAutomaticLineLimit(*input.MaxLines); err != nil {
+			return p, err
 		}
 	}
 	if err := next.ValidateChange(p); err != nil {

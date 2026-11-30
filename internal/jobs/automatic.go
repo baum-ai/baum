@@ -35,6 +35,10 @@ const (
 	// ReasonClosed: the pull request was merged or closed. A person can
 	// still generate its review.
 	ReasonClosed = "closed"
+	// ReasonTooLarge: the pull request changes more lines than the
+	// automatic size limit allows (repos.Preferences.AutomaticLineLimit). A
+	// person can still generate its review.
+	ReasonTooLarge = "too_large"
 )
 
 // ReasonSettingsUnreadable is the gate's answer when it could not read the
@@ -64,8 +68,8 @@ var (
 )
 
 // NotAutomaticError refuses an item automatic generation may never run:
-// Reason is ReasonIsolation, ReasonDraft, ReasonClosed or the preparation's
-// blocked reason.
+// Reason is ReasonIsolation, ReasonDraft, ReasonClosed, ReasonTooLarge or
+// the preparation's blocked reason.
 type NotAutomaticError struct{ Reason string }
 
 func (e *NotAutomaticError) Error() string { return "not generated automatically: " + e.Reason }

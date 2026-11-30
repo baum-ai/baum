@@ -643,6 +643,13 @@ function SignedOutCaution({ backend, work }: { backend: string; work: string }) 
 
 const CUSTOM = "\u0000custom";
 
+/** The sizes offered for the largest pull request reviewed automatically, in
+ *  changed lines; 0 is no limit. A limit set elsewhere is listed as well. */
+const LINE_LIMITS = [1000, 5000, 10000, 25000, 50000, 100000, 0];
+const DEFAULT_MAX_LINES = 10000;
+const lineLimitLabel = (lines: number) =>
+  lines === 0 ? "No limit" : `${lines.toLocaleString("en-US")} lines`;
+
 const scopes: { value: PullRequests; label: string }[] = [
   { value: "all", label: "All" },
   { value: "both", label: "Mine and requested" },
@@ -960,6 +967,7 @@ export function ReviewsSection({
     auto: boolean;
     claude_config_dir: string;
     codex_home: string;
+    max_lines: number;
   } = {
     // "auto" shows with the model it would start with, but stays auto.
     ...withModel({
@@ -969,6 +977,7 @@ export function ReviewsSection({
       updates: automatic.updates ?? "always",
       pull_requests: (automatic.pull_requests ?? "both") as PullRequests,
     }),
+    max_lines: automatic.max_lines ?? DEFAULT_MAX_LINES,
     effort: defaults.effort ?? "",
     auto: defaults.backend === "auto" || !defaults.backend,
     claude_config_dir: defaults.claude_config_dir ?? "",
@@ -996,6 +1005,8 @@ export function ReviewsSection({
       model: next.auto ? "" : next.model,
       effort: next.effort,
       pull_requests: next.pull_requests,
+      // Sent only when it changes, so a daemon without the limit never sees it.
+      ...(next.max_lines !== saved.max_lines ? { max_lines: next.max_lines } : {}),
       // Sent only when they change, so other saves never touch them.
       ...(next.claude_config_dir !== saved.claude_config_dir
         ? { claude_config_dir: next.claude_config_dir }
@@ -1072,6 +1083,34 @@ export function ReviewsSection({
               {scopes.map((scope) => (
                 <option key={scope.value} value={scope.value}>
                   {scope.label}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
+        ) : null}
+        {draft.automatic ? (
+          <SettingRow
+            pick
+            label="Largest pull request to review automatically"
+            htmlFor="review-max-lines"
+            detail="Counts added and deleted lines. A larger pull request is reviewed only when you start it."
+          >
+            <select
+              id="review-max-lines"
+              className={cn(SELECT_FIELD, "settings-select settings-model-pick")}
+              value={draft.max_lines}
+              onChange={(event) => change({ max_lines: Number(event.target.value) })}
+            >
+              {(LINE_LIMITS.includes(draft.max_lines)
+                ? LINE_LIMITS
+                : [
+                    ...LINE_LIMITS.filter((n) => n > 0 && n < draft.max_lines),
+                    draft.max_lines,
+                    ...LINE_LIMITS.filter((n) => n === 0 || n > draft.max_lines),
+                  ]
+              ).map((lines) => (
+                <option key={lines} value={lines}>
+                  {lineLimitLabel(lines)}
                 </option>
               ))}
             </select>

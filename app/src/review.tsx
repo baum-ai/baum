@@ -54,6 +54,7 @@ import {
   type TilesAnswer,
   type ChatFocus,
   type Entry,
+  type Automatic,
   type PR,
   type Job,
   isActiveJob,
@@ -316,6 +317,7 @@ export function LocalReview({
   clone,
   revision,
   generate,
+  automatic,
   starting = false,
   job,
   detailsJob,
@@ -332,6 +334,9 @@ export function LocalReview({
   clone: string;
   revision: number;
   generate: () => void;
+  /** The automatic reviews state, for saying why a large pull request was
+   *  not reviewed on its own. */
+  automatic?: Automatic | null;
   /** The review was asked for and the daemon has not answered yet. */
   starting?: boolean;
   job?: Job;
@@ -354,6 +359,16 @@ export function LocalReview({
   fixRuns?: Job[];
 }) {
   const pr = entry.pull_request;
+  const changedLines = (pr.additions ?? 0) + (pr.deletions ?? 0);
+  const limit = automatic?.max_lines ?? 0;
+  const covered =
+    !!automatic?.enabled &&
+    automatic.repositories?.find((r) => r.repository.toLowerCase() === pr.repository.toLowerCase())
+      ?.enabled !== false;
+  const tooLargeNote =
+    covered && limit > 0 && changedLines > limit
+      ? `Not reviewed automatically: it changes ${changedLines.toLocaleString("en-US")} lines, over the ${limit.toLocaleString("en-US")}-line limit.`
+      : "";
   const linkedIssues = useIssueLinks(pr);
   const url = useUrlState();
   // The page reads a baum.review/2 version with its tile document, and a
@@ -1336,6 +1351,7 @@ export function LocalReview({
                     <div className="local-review-empty">
                       <h2>No review yet</h2>
                       <p>Generate one to see this pull request's summary, risks and changes.</p>
+                      {tooLargeNote ? <p role="note">{tooLargeNote}</p> : null}
                       <Button size="compact" onClick={generate}>
                         Generate review
                       </Button>
