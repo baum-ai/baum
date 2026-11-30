@@ -258,21 +258,29 @@ func TestLinearIssueScoperBuildsUnitsAroundOpenWork(t *testing.T) {
 	}
 }
 
-func TestLinearProjectScoperSplitsABigProjectBySubIssueTree(t *testing.T) {
+func TestLinearProjectScoperPacksABigProjectBySubIssueTree(t *testing.T) {
 	ctx := context.Background()
 	f, units, issues := newLinearFixture(t)
-	issues.issues["LAU-1"] = linearIssue("LAU-1", "Launch site", "", "p2", "Launch")
+	// LAU-0 is the root of LAU-1's tree; no work names either.
+	issues.issues["LAU-0"] = linearIssue("LAU-0", "Launch everything", "", "p2", "Launch")
+	site := linearIssue("LAU-1", "Launch site", "", "p2", "Launch")
+	site.Parent = "LAU-0"
+	issues.issues["LAU-1"] = site
 	for key, title := range map[string]string{"LAU-2": "Landing page", "LAU-3": "Pricing"} {
 		issue := linearIssue(key, title, "", "p2", "Launch")
 		issue.Parent = "LAU-1"
 		issues.issues[key] = issue
 	}
 	issues.issues["LAU-4"] = linearIssue("LAU-4", "Release notes", "", "p2", "Launch")
-	// 13 open pull requests, more than a unit holds: seven under LAU-1's
-	// tree, six on LAU-4.
-	for n := 50; n < 63; n++ {
+	issues.issues["LAU-5"] = linearIssue("LAU-5", "Press kit", "", "p2", "Launch")
+	// 14 open pull requests, more than a unit holds: seven under LAU-0's
+	// tree, six on LAU-4 and one on LAU-5.
+	for n := 50; n < 64; n++ {
 		key := []string{"LAU-2", "LAU-3"}[n%2]
-		if n >= 57 {
+		switch {
+		case n == 63:
+			key = "LAU-5"
+		case n >= 57:
 			key = "LAU-4"
 		}
 		pull(t, f, n, "open", key+": launch", "", "launch", f.clock.now)
@@ -290,10 +298,11 @@ func TestLinearProjectScoperSplitsABigProjectBySubIssueTree(t *testing.T) {
 	for _, u := range got {
 		byTitle[u.Title] = u
 	}
-	tree, notes := byTitle["Launch: Landing page"], byTitle["Launch: Release notes"]
-	// Each lists only the issues its pull requests name.
+	// Whole trees are packed, titled after their root; each unit lists only
+	// the issues its pull requests name.
+	tree, notes := byTitle["Launch: Launch everything"], byTitle["Launch: Release notes and 1 more"]
 	if len(got) != 3 || len(tree.Members) != 9 || !slices.Equal(unitMembers(tree)[:2], []string{"lLAU-2", "lLAU-3"}) ||
-		!slices.Equal(unitMembers(notes), []string{"lLAU-4", "p57", "p58", "p59", "p60", "p61", "p62", "ss3"}) || len(tree.Reasons) != 3 {
+		!slices.Equal(unitMembers(notes), []string{"lLAU-4", "lLAU-5", "p57", "p58", "p59", "p60", "p61", "p62", "p63", "ss3"}) || len(tree.Reasons) != 3 {
 		t.Fatalf("%+v", got)
 	}
 	if notes.Kind != reviewgroups.KindChore || notes.Members[0].Reason != "An issue of the Linear project Launch that the unit's work names." {

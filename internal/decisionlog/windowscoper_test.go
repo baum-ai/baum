@@ -233,13 +233,26 @@ func TestWindowScoperGroupsLinkedWorkBeforeCuttingByTime(t *testing.T) {
 	ctx := context.Background()
 	f, scoper, _ := newWindowFixture(t)
 	now := f.clock.now
-	// 40 and 41 name WID-9; 42 is stacked on 41; a session opened 43 and 44.
-	for n := 40; n <= 44; n++ {
+	cache := linearIssue("WID-9", "Cache sessions", "", "p1", "Speed")
+	more := linearIssue("WID-10", "More cache", "", "p1", "Speed")
+	more.Parent = "WID-9"
+	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": cache, "WID-10": more,
+		"WID-11": linearIssue("WID-11", "Index", "", "p1", "Speed"), "WID-12": linearIssue("WID-12", "Search", "", "p1", "Speed")}}
+	for n := 40; n <= 52; n++ {
 		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Duration(n)*time.Minute), time.Time{}, fmt.Sprintf("m%d", n))
 	}
+	// 40 names WID-9 and 41 its sub-issue WID-10; 42 is stacked on 41; a
+	// session opened 43 and 44; 45 and 46 target an integration branch;
+	// 47 and 48 name a key Linear does not know; 49 and 50 are forks' main
+	// branches; 51 and 52 name issues of the project Speed.
 	if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref='sam/wid-9-cache', base_ref='main' WHERE number=40;
-UPDATE pull_request SET head_ref='sam/cache-2', title='WID-9: more cache', base_ref='main' WHERE number=41;
-UPDATE pull_request SET head_ref='sam/cache-3', base_ref='sam/cache-2' WHERE number=42`); err != nil {
+UPDATE pull_request SET head_ref='sam/cache-2', title='WID-10: more cache', base_ref='main' WHERE number=41;
+UPDATE pull_request SET head_ref='sam/cache-3', base_ref='sam/cache-2' WHERE number=42;
+UPDATE pull_request SET head_ref='sam/units-'||number, base_ref='units' WHERE number IN (45, 46);
+UPDATE pull_request SET head_ref='gpt-'||number, title='GPT-6 support' WHERE number IN (47, 48);
+UPDATE pull_request SET head_ref='main', base_ref='main', cross_repository=1 WHERE number IN (49, 50);
+UPDATE pull_request SET head_ref='sam/wid-11-index' WHERE number=51;
+UPDATE pull_request SET head_ref='sam/wid-12-search' WHERE number=52`); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.store.putScope(ctx, SessionScope{Agent: "claude-code", SessionID: "s9", Repository: "o/r", Kind: reviewgroups.KindFix,
@@ -257,11 +270,14 @@ UPDATE pull_request SET head_ref='sam/cache-3', base_ref='sam/cache-2' WHERE num
 	for _, u := range got {
 		byMembers[strings.Join(unitMembers(u), " ")] = u
 	}
-	issue, session, rest := byMembers["p40 p41 p42"], byMembers["p43 p44"], byMembers["cc1 cw1 p20 p22 p28"]
-	if len(got) != 4 || issue.Title != "Oct 19 – Nov 1, 2026 · PR 40" || session.Kind != reviewgroups.KindFix || rest.Kind != reviewgroups.KindFeature ||
-		issue.Reasons[len(issue.Reasons)-1] != "Its pull requests belong together: they name the Linear issue WID-9 and are stacked on each other's branches." ||
-		session.Reasons[len(session.Reasons)-1] != "Its pull requests belong together: they came from the same agent session." ||
-		issue.Intent != "The work of Oct 19 – Nov 1, 2026: 3 pull requests merged." {
+	last := func(u reviewgroups.Unit) string { return u.Reasons[len(u.Reasons)-1] }
+	issue, session, target, project := byMembers["p40 p41 p42"], byMembers["p43 p44"], byMembers["p45 p46"], byMembers["p51 p52"]
+	rest := byMembers["cc1 cw1 p20 p22 p28 p47 p48 p49 p50"]
+	if len(got) != 6 || issue.Title != "Oct 19 – Nov 1, 2026 · WID-9 Cache sessions" || session.Kind != reviewgroups.KindFix || rest.Kind != reviewgroups.KindFeature ||
+		last(issue) != "Its pull requests belong together: they name the Linear issue WID-9 or its sub-issues and are stacked on each other's branches." ||
+		last(session) != "Its pull requests belong together: they came from the same agent session." ||
+		target.Title != "Oct 19 – Nov 1, 2026 · branch units" || last(target) != "Its pull requests belong together: they target the branch units." ||
+		project.Title != "Oct 19 – Nov 1, 2026 · Speed" || issue.Intent != "The work of Oct 19 – Nov 1, 2026: 3 pull requests merged." {
 		t.Fatalf("%+v", got)
 	}
 }

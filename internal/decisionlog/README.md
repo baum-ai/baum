@@ -1137,16 +1137,21 @@ requests they opened or made commits in form a unit.
   or project whose pull requests are all merged or closed has none. Its
   open pull requests are all in it; merged and closed ones of the window
   join, the latest first, as far as the unit has room (8 pull requests).
-- **Sub-issues.** Work that names an issue and one of its sub-issues (at any
-  depth, by `linear.Issue.Parent`) names only the sub-issue, so a parent
-  issue gets a unit only from work naming it alone.
-- **Cutting.** A project with more than 8 open pull requests is split by
-  sub-issue tree: each pull request goes to the tree of its first issue,
-  titled "Project: issue title" after the tree's root, else its first
-  issue. An issue, or tree, with more than 8 open pull requests is cut into
-  the fewest even parts of consecutive numbers of its open pull requests
-  alone, titled "(1 of 2)" and so on. Each part holds the issues its pull
-  requests name and the sessions naming any of them.
+- **Sub-issues.** The issues' parents are read too, a level a round (4 at
+  most), so trees can be walked to their roots past a parent no work names.
+  Work that names an issue and one of its sub-issues (at any depth, by
+  `linear.Issue.Parent`) names only the sub-issue, so a parent issue gets a
+  unit only from work naming it alone.
+- **Packing.** A project's pull requests go to the sub-issue tree of their
+  first issue. Whole trees with open work, in root key order, are packed
+  into units of up to 8 open pull requests; a project that fits makes one
+  unit, with the merged pull requests of its other trees as room allows.
+  A project of several units titles each "Project: root issue title" (and
+  "and 2 more" for more trees). Only an issue, or tree, with more than 8
+  open pull requests is cut, into the fewest even parts of consecutive
+  numbers of its open pull requests alone, titled "(1 of 2)" and so on.
+  Each part holds the issues its pull requests name and the sessions naming
+  any of them.
 - **Kind.** The kind most of the unit's sessions' scopes give (the first to
   reach it on a tie), else `feature`.
 - **Text.** The title is the issue's title (else its key) or the project's
@@ -1195,12 +1200,18 @@ that landed in it. It makes no model call.
 - **Recent sprints.** Only the sprint under way and the one before it make
   units; older sprints of the 30 days make none.
 - **Linked work.** Inside a sprint, pull requests that share a link make a
-  unit of their own: a Linear issue key their branch, title or closing words
-  name, a root session that opened them or made commits in them (the
-  session scoper's `unitSessions`), or a branch (one based on another's
-  branch, other than the default branch: a stack). The unit is titled with
-  the sprint and the title of its first pull request, and a reason says what
-  links them.
+  unit of their own: the sub-issue tree root of a Linear issue key their
+  branch, title or closing words name, a root session that opened them or
+  made commits in them (the session scoper's `unitSessions`), a stack (one
+  based on another's branch) or a target branch other than the default. A
+  fork's head branch links nothing. Only keys Linear knows link, read with
+  their ancestors through `Issues` (`linear.Provider.LookupIssues`); without
+  Linear, keys of the teams the repository's branches name
+  (`issuePrefixes`). The unit is titled with the sprint and the issue most
+  of it names, with the issue's title, else the target branch, else its
+  first pull request's title, and a reason says what links its pull
+  requests. Pull requests no link joins that name issues of one Linear
+  project make a unit titled with the project.
 - **Units.** A sprint with no work makes no unit. The title is the sprint's
   dates ("Nov 16 – Nov 29, 2026"), led by the cycle's name for a cycle; the
   intent is the cycle's description, else what the unit holds ("2 pull
