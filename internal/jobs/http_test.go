@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/baum-ai/baum/agent"
 )
@@ -61,26 +60,16 @@ func TestHTTPGeneratesDirectly(t *testing.T) {
 // when the window closes after the click, is still queued.
 func TestHTTPGenerateOutlivesItsRequest(t *testing.T) {
 	base := &fakeExecutor{head: "first", started: make(chan Prepared, 1), release: make(chan struct{})}
-	f := &blockedPrepare{fakeExecutor: base, block: make(chan struct{}), entered: make(chan struct{}, 1), blocking: true}
-	q, e := Open(filepath.Join(privateDir(t), "jobs.json"), f, 1, nil)
+	q, e := Open(filepath.Join(privateDir(t), "jobs.json"), cancelAware{base}, 1, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer q.Close()
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan *httptest.ResponseRecorder)
-	go func() {
-		w := httptest.NewRecorder()
-		q.Handler().ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/jobs", strings.NewReader(`{"items":[{"clone":"clone","pr":1}],"mode":"single"}`)))
-		done <- w
-	}()
-	<-f.entered
 	cancel()
-	// Prepare sees a cancelled context before it is released, unless the
-	// handler detached it.
-	time.Sleep(100 * time.Millisecond)
-	close(f.block)
-	if w := <-done; w.Code != 200 {
+	w := httptest.NewRecorder()
+	q.Handler().ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/jobs", strings.NewReader(`{"items":[{"clone":"clone","pr":1}],"mode":"single"}`)))
+	if w.Code != 200 {
 		t.Fatalf("answer %d %s", w.Code, w.Body)
 	}
 	<-base.started
@@ -88,6 +77,17 @@ func TestHTTPGenerateOutlivesItsRequest(t *testing.T) {
 	if len(q.List()) != 1 {
 		t.Fatalf("jobs %+v", q.List())
 	}
+}
+
+// cancelAware fails a preparation whose context is done, as reading GitHub
+// does.
+type cancelAware struct{ *fakeExecutor }
+
+func (c cancelAware) Prepare(ctx context.Context, item Item) (Prepared, string, error) {
+	if err := ctx.Err(); err != nil {
+		return Prepared{}, "", err
+	}
+	return c.fakeExecutor.Prepare(ctx, item)
 }
 
 // A request naming a clone that is gone answers with the needs_clone code,
