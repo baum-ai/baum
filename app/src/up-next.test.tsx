@@ -6,6 +6,7 @@ import example from "../../schema/review-example.json" with { type: "json" };
 import { App } from "./app";
 import type { Entry, Job, LiveSession, ReviewGroup } from "./api";
 import { FOR_ME } from "./inboxes";
+import { uiState } from "./ui-state";
 import {
   metadataStale,
   othersState,
@@ -814,6 +815,24 @@ it("brings a followed merged pull request back to the inbox under After merging"
   expect(list()).toEqual([]);
   await render();
   expect(list()).toEqual([]);
+});
+
+it("counts a followed merged pull request as set up once its last step is ticked, with nothing else open", async () => {
+  entries = [mine(1, { after_steps: afterSteps })];
+  await render();
+  entries = [merged(1)];
+  await render();
+  expect(list()).toEqual(["Change 1"]);
+  // Ticked on its review page: the inbox's record is the one it shares.
+  await act(async () =>
+    uiState<{ steps?: Record<string, string[]> }>("api/ui-state/inbox", () => ({})).update((s) => ({
+      ...s,
+      steps: { ...s.steps, "acme/demo#1": afterSteps },
+    })),
+  );
+  await render();
+  expect(list()).toEqual([]);
+  expect(await cleared()).toBe("Set up #1 Change 1");
 });
 
 it("keeps arrows, j/k and Control+n/p on Snooze's choices", async () => {

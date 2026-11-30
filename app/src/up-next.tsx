@@ -779,11 +779,24 @@ export function useUpNext(
       const job = entry && fixJob(entry, jobs);
       return !job || (job.state === "completed" && !!job.commit);
     };
+    // Steps after merging are done once its merged entry has none left
+    // unticked: its repository may list nothing open to vouch for the read.
+    const setUp = (key: string) =>
+      entries.some(
+        (entry) =>
+          upNextKey(entry.pull_request) === key &&
+          isMerged(entry) &&
+          stepsLeft(entry, state.steps) === 0,
+      );
     const clears = (key: string, record: Seen) =>
       !keys.has(key) &&
       record.cleared == null &&
-      listed.has(record.repository.toLowerCase()) &&
-      (!waitingKeys.has(key) || (record.kind === "fix" && fixed(key)) || record.kind === "update");
+      (record.kind === "setup"
+        ? setUp(key)
+        : listed.has(record.repository.toLowerCase()) &&
+          (!waitingKeys.has(key) ||
+            (record.kind === "fix" && fixed(key)) ||
+            record.kind === "update"));
     // A snooze until the next push ends once the pull request is in the
     // inbox on another head, or gone from it.
     const pushed = (key: string, head: string) => heads.get(key) !== head;
