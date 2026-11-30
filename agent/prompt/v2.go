@@ -16,9 +16,9 @@ import (
 // V2Version is the prompt version of a baum.review/2 generation (the
 // levels of agent/orchestrate). Change it with the text of any of its files:
 // review-v2-shared.md, review-map-v2.md, review-section-v3.md,
-// review-context-v3.md, review-tile-v1.md and its review-tile-<type>-v1.md
+// review-context-v3.md, review-tile-v2.md and its review-tile-<type>-v*.md
 // parts, and review-overview-v3.md.
-const V2Version = "review-v2-public-v3"
+const V2Version = "review-v2-public-v4"
 
 //go:embed review-v2-shared.md
 var v2Shared string
@@ -32,7 +32,7 @@ var v2Section string
 //go:embed review-context-v3.md
 var v2Context string
 
-//go:embed review-tile-v1.md
+//go:embed review-tile-v2.md
 var v2Tile string
 
 //go:embed review-tile-flow-v1.md
@@ -44,7 +44,7 @@ var v2TileColumns string
 //go:embed review-tile-sequence-v1.md
 var v2TileSequence string
 
-//go:embed review-tile-table-v1.md
+//go:embed review-tile-table-v2.md
 var v2TileTable string
 
 //go:embed review-overview-v3.md

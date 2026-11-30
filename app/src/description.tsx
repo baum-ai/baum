@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "@baum/viewer/components/markdown";
 import { ExternalLinkIcon } from "@baum/viewer/components/icons";
-import { ActionLink, Alert, Button, CloseButton } from "@baum/viewer/components/ui";
+import { RetryButton } from "./page-state";
+import { ActionLink, Alert, CloseButton } from "@baum/viewer/components/ui";
 import { request } from "./api";
 import { LoadingStatus } from "./nine-dots";
 
@@ -88,9 +89,7 @@ export function DescriptionDialog({
       {error ? (
         <div className="flex flex-col items-start gap-2">
           <Alert>{error}</Alert>
-          <Button size="compact" onClick={() => setAttempt((n) => n + 1)}>
-            Retry
-          </Button>
+          <RetryButton onClick={() => setAttempt((n) => n + 1)} />
         </div>
       ) : null}
       {description ? (

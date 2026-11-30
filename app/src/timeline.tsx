@@ -4,7 +4,7 @@ import type { DetailState, OpenSessionSource } from "@baum/viewer/components/dec
 import type { FeatureState } from "@baum/viewer/components/feature-log";
 import { formatCount } from "@baum/viewer/components/format";
 import { Empty } from "@baum/viewer/components/states";
-import { PageRead, readState } from "./page-state";
+import { PageRead, RetryButton, readState } from "./page-state";
 import {
   type TimelineList,
   TimelinePage as SharedTimelinePage,
@@ -213,9 +213,7 @@ export function TimelinePage({
       <div className="local-list-note">
         <Alert className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span>Couldn't read the Timeline again. It may be out of date.</span>
-          <Button variant="secondary" size="compact" onClick={() => void reread.again()}>
-            Retry
-          </Button>
+          <RetryButton onClick={reread.again} />
         </Alert>
       </div>
     ) : null;

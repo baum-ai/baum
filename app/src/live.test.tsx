@@ -103,10 +103,19 @@ beforeEach(() => {
   );
   vi.stubGlobal(
     "fetch",
-    mockStateFetch(async (path: string) => {
+    mockStateFetch(async (path: string, init?: RequestInit) => {
       if (path === "/s/test-ns/api/live-sessions") {
         liveReads++;
-        await liveHold;
+        // A held read ends when its request is aborted, as fetch does.
+        const signal = init?.signal;
+        await Promise.race([
+          liveHold,
+          new Promise<void>((_, reject) =>
+            signal?.addEventListener("abort", () =>
+              reject(new DOMException("Aborted", "AbortError")),
+            ),
+          ),
+        ]);
       }
       return path === "/s/test-ns/api/live-sessions"
         ? liveFails
@@ -567,4 +576,44 @@ it("says the event stream was lost until it is back", async () => {
   expect(node.textContent).toContain("Lost the connection to baum");
   await act(async () => streams[0]!.dispatchEvent(new Event("open")));
   expect(node.textContent).not.toContain("Lost the connection");
+});
+
+it("gives up a read that never answers, so later events still publish", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => root.render(<App />));
+    expect(liveReads).toBe(1);
+    liveHold = new Promise<void>(() => {});
+    await act(async () => streams[0]!.dispatchEvent(new Event("live")));
+    expect(liveReads).toBe(2);
+    // Events while it stalls join it.
+    await act(async () => streams[0]!.dispatchEvent(new Event("live")));
+    expect(liveReads).toBe(2);
+    liveBody = { sessions: [session({ state: "idle" })] };
+    liveHold = null;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_001);
+    });
+    // The stalled read ended, and the event queued meanwhile read again.
+    expect(liveReads).toBe(3);
+    expect(node.textContent).toContain("Agent idle");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("replaces a stalled read when the person refreshes, and drops its answer", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=sessions");
+  await act(async () => root.render(<App />));
+  expect(liveReads).toBe(1);
+  liveHold = new Promise<void>(() => {});
+  await act(async () => streams[0]!.dispatchEvent(new Event("live")));
+  expect(liveReads).toBe(2);
+  liveBody = { sessions: [session({ state: "idle" })] };
+  liveHold = null;
+  await act(async () =>
+    node.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click(),
+  );
+  expect(liveReads).toBeGreaterThanOrEqual(3);
+  expect(node.textContent).toContain("Quiet for");
 });

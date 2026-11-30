@@ -6946,13 +6946,6 @@ a.upnext-done-text:hover {
   transform: translateX(-50%);
   animation: upnext-rise 0.2s ease-out;
 }
-/* The undo toasts look like the app's other toasts (toast.tsx); deleting an
-   inbox from the sidebar toasts on any page, so it floats over
-   the window rather than over the Up next page. */
-.inbox-toast {
-  position: fixed;
-  left: 50%;
-}
 /* A narrower queue leaves room to read its selection at the smallest
    desktop window. */
 @container (560px <= width < 760px) {

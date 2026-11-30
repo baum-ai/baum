@@ -499,8 +499,9 @@ registered in `LocalAPI` next to the other `api/prs/` reads, and
 
 A pull request with a merge conflict (`merge` is `conflict`), failing checks
 (`checks` is `failing`) or, on the person's own pull request
-(`authored_by_me`), unresolved review threads (`unresolved` above 0) offers a
-fix, labelled by what it fixes: **Fix conflicts**, **Fix CI**, **Fix review
+(`authored_by_me`), unresolved review threads (`unresolved` above 0) or a
+review that requests changes (`review` is `changes_requested`, even with no
+unresolved thread: its summary is the agent's task) offers a fix, labelled by what it fixes: **Fix conflicts**, **Fix CI**, **Fix review
 comments** or a combination such as **Fix conflicts, CI and review comments**
 (`fixLabel` and `fixName` in `src/api.ts`). It is offered only when the pull
 request is open, is not a fork,
@@ -1456,8 +1457,10 @@ dot before the title (see above), with agent sessions in progress under it. Inco
 “at least” description and caution styling rather than a reassuring low-risk
 colour. Collapsible groups say who acts next, with each row in one group:
 Review requested; the person's own pull requests as Needs changes (changes
-requested, failing checks or a conflict), Ready to merge (GitHub's merge state
-is ready and the person can act on it) and Your pull requests (the rest); Other pull requests; and Saved
+requested, unresolved threads, failing checks or a conflict), Ready to merge
+(the same definition as Up next's: GitHub's merge state is ready, the person can
+act on it, nothing waits on the author, no checks are running and no open pull
+request of its stack lies under it) and Your pull requests (the rest); Other pull requests; and Saved
 history. Its tabs are **Open**, every open pull request, then the saved tabs,
 then **Closed** (`filter=history`), the saved reviews of pull requests closed,
 merged or no longer listed, always last; a tab with nothing in it is dimmed,
@@ -1493,7 +1496,8 @@ refresh's alert; the app gives up on an answer after 10 minutes and names
 the repository as one baum did not answer for in time, so a
 connection that drops mid-refresh cannot leave the loader running. While anything is selected a dark bar over
 the list counts it and offers **Merge N** for the selected pull requests that
-can merge (one opens its Merge confirmation; more open the Inbox's Merge all
+can merge, each once however many clones hold it and not one stacked on an open
+pull request (one opens its Merge confirmation; more open the Inbox's Merge all
 confirmation), **Generate reviews (N)**, **Review together (N)** for two or
 more, and **Clear**. Generate, for one pull request or a checkbox
 selection, starts at once (`POST api/jobs` with the items): no dialog, no
@@ -1939,7 +1943,12 @@ api/settings`. A chosen fix agent applies in every repository. A
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
-sandbox allows no connection, so it can't install dependencies. **Data
+sandbox allows no connection, so it can't install dependencies. **Review
+bots** chooses whose bot comments fixes act on: a mode ("Act on every bot
+except…" or "Only act on these bots…") and a list of logins, saved together as
+`fix_bots` (`{"mode": "except" | "only", "logins": [...]}`, kept on blur or
+Enter) and reported by `GET api/settings`; no logins means every bot, as before.
+It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default.
 
@@ -1983,7 +1992,8 @@ in parallel, 1–4 and 4 by default, saved with `PUT
 api/settings/job-concurrency` and reported as `job_concurrency` by `GET
 api/settings`; the daemon applies it at once, and lowering it lets running jobs
 finish), **Review time limit** (10 minutes by default; a review group gets half
-as much again per member after the first, up to three times it) and **Fix time limit**
+as much again per member after the first, and a single pull request half as
+much again per 5,000 changed lines over 5,000, each up to three times it) and **Fix time limit**
 (how long a fix or a question to a review's agent may run, 30
 minutes by default), each chosen from 5 to 240 minutes, saved together with
 `PUT api/settings/time-limits` as `review_time_limit_minutes` and
@@ -2009,7 +2019,14 @@ then on each push has the agent read what changed since the saved review and
 write a new one only if the change would make a difference; Always writes a new
 review on every push. The row's detail says what the selected choice does, and
 "Which pull requests" shows whenever the choice is not Never. A daemon that
-sends no `updates` reads as Always. The desktop setup step offers the same four
+sends no `updates` reads as Always. "Largest pull request to review
+automatically", shown with it, chooses the automatic size limit in changed
+lines (1,000 to 100,000, 10,000 by default, or No limit), saved as `max_lines`
+through `PUT api/automatic` (0 for no limit) only when it changes; a daemon
+that sends no `max_lines` reads as 10,000. A larger pull request gets no
+automatic review: the repository's notice is `too_large`, and its page's "No
+review yet" says how many lines it changes over the limit, beside Generate
+review. The desktop setup step offers the same four
 as a segmented choice. Each
 repository chooses "Global setting", "On" or "Off" (`automatic`: `null`,
 `true`, `false`); only "Off" differs while the global choice is not Never, and

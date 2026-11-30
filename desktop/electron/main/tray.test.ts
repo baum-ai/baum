@@ -205,6 +205,7 @@ describe("menu", () => {
       let expected: Action;
       switch (id) {
         case "open":
+        case "more-sessions":
           expected = { kind: "open" };
           break;
         case "summary":
@@ -453,6 +454,22 @@ describe("menu", () => {
     expect(label(entry)).toBe("Claude needs your permission to use Bash · Tidy the app's buttons");
     expect(enabled(entry)).toBe(true);
     expect(actionOf(entry?.id ?? "")).toEqual({ kind: "session", key: "claude-code:a" });
+  });
+
+  it("lists five waiting sessions and says how many more", () => {
+    const observed = up(0, true);
+    observed.needs = Array.from({ length: 8 }, (_, i) => ({
+      key: `claude-code:${i}`,
+      title: "Claude needs your permission to use Bash",
+      detail: `Session ${i}`,
+    }));
+    const spec = menuSpec(view(observed), false, NOW);
+    expect(spec.filter((e) => e.id.startsWith(SESSION_PREFIX))).toHaveLength(5);
+    const more = spec.find((e) => e.id === "more-sessions");
+    expect(label(more)).toBe("3 more waiting…");
+    expect(actionOf("more-sessions")).toEqual({ kind: "open" });
+    const few = menuSpec(view(up(0, true)), false, NOW);
+    expect(few.some((e) => e.id === "more-sessions")).toBe(false);
   });
 
   it("shows an unchanged view again only when forced", () => {

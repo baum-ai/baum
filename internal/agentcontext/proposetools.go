@@ -361,11 +361,12 @@ func proposeTools() []Tool {
 		},
 	}, {
 		Name:        "propose_reviews",
-		Description: "Proposes a change to the Settings page's Reviews section: whether automatic reviews are on, how they follow later pushes (updates: always reviews every push; on_open reviews once; on_change reviews once, then again only when the agent finds a push would change the review), for which pull requests (both: the person's own and those they were asked to review; authored; requested; all), and the harness reviews use (backend: auto, claude or codex), its model (empty for the harness's default) and effort. Only the fields given change. The person must have Settings open at Reviews. Nothing changes until the person saves the proposal.",
+		Description: "Proposes a change to the Settings page's Reviews section: whether automatic reviews are on, how they follow later pushes (updates: always reviews every push; on_open reviews once; on_change reviews once, then again only when the agent finds a push would change the review), the largest pull request reviewed automatically (max_lines: changed lines, 0 for no limit; a larger one is reviewed when the person starts it), for which pull requests (both: the person's own and those they were asked to review; authored; requested; all), and the harness reviews use (backend: auto, claude or codex), its model (empty for the harness's default) and effort. Only the fields given change. The person must have Settings open at Reviews. Nothing changes until the person saves the proposal.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"enabled":{"type":"boolean","description":"Automatic reviews on or off."},` +
 			`"pull_requests":{"type":"string","maxLength":32,"description":"both, authored, requested, all, or inboxes (the pull requests in a saved inbox whose auto_review is on)."},` +
 			`"updates":{"type":"string","maxLength":32,"description":"always, on_open or on_change."},` +
+			`"max_lines":{"type":"integer","minimum":0,"maximum":10000000,"description":"Largest pull request reviewed automatically, in changed lines (additions plus deletions); 0 for no limit. The default is 10000."},` +
 			`"backend":{"type":"string","maxLength":32,"description":"auto, claude or codex."},` +
 			`"model":{"type":"string","maxLength":256},` +
 			`"effort":` + effort + `},` +
@@ -376,6 +377,7 @@ func proposeTools() []Tool {
 				Enabled      *bool   `json:"enabled,omitempty"`
 				PullRequests *string `json:"pull_requests,omitempty"`
 				Updates      *string `json:"updates,omitempty"`
+				MaxLines     *int    `json:"max_lines,omitempty"`
 				Backend      *string `json:"backend,omitempty"`
 				Model        *string `json:"model,omitempty"`
 				Effort       *string `json:"effort,omitempty"`

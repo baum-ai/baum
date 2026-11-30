@@ -219,7 +219,10 @@ type Draft struct {
 // Run executes the pipeline. The run directory is removed on every path
 // unless Options.KeepRunDir is set.
 func Run(ctx context.Context, o Options) (result Result, err error) {
-	started := time.Now()
+	// Elapsed is wall-clock time, without the monotonic reading: that clock
+	// stops while the computer sleeps, and a run across a sleep would record
+	// less than it took (background reads the start back from it).
+	started := time.Now().Round(0)
 	defer func() { result.Elapsed = time.Since(started) }()
 	// Written for every outcome, early failures included.
 	defer func() {
@@ -364,6 +367,21 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		label += ", model " + o.Model
 	}
 	progress("running %s", label)
+	if o.Group == nil && o.Budgets.WallClock > 0 {
+		// A large pull request takes longer to read and write about: its
+		// limit grows with its size, as a group's does with its members.
+		sized := SizedWallClock(o.Budgets.WallClock, b.ChangedLines())
+		if sized != o.Budgets.WallClock {
+			progress("%d changed line(s): time limit %s", b.ChangedLines(), sized.Round(time.Second))
+		}
+		// A call may take the whole run when the pass timeout allowed it
+		// before (the app sets it to at least the limit); a shorter one
+		// stays as it was set.
+		if o.PassTimeout >= o.Budgets.WallClock {
+			o.PassTimeout = max(o.PassTimeout, sized)
+		}
+		o.Budgets.WallClock = sized
+	}
 	runCtx, cancel := ctx, context.CancelFunc(func() {})
 	if o.Budgets.WallClock > 0 {
 		runCtx, cancel = context.WithTimeout(ctx, o.Budgets.WallClock)

@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -581,24 +582,29 @@ func TestLevelTimeShares(t *testing.T) {
 func TestMapTimeFloor(t *testing.T) {
 	start := time.Date(2026, 11, 18, 14, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
-		name  string
-		limit time.Duration
-		level string
-		want  time.Duration
+		name    string
+		limit   time.Duration
+		level   string
+		mapTime time.Duration
+		want    time.Duration
 	}{
 		// 20% of ten minutes is two; the map gets MinMapTime.
-		{"map floor", 10 * time.Minute, LevelMap, MinMapTime},
+		{"map floor", 10 * time.Minute, LevelMap, 0, MinMapTime},
 		// The later levels keep their shares' ends.
-		{"sections unchanged", 10 * time.Minute, LevelSections, 6*time.Minute + 30*time.Second},
-		{"overview unchanged", 10 * time.Minute, LevelOverview, 10 * time.Minute},
+		{"sections unchanged", 10 * time.Minute, LevelSections, 0, 6*time.Minute + 30*time.Second},
+		{"overview unchanged", 10 * time.Minute, LevelOverview, 0, 10 * time.Minute},
 		// The context, written after the sections, ends with the tiles.
-		{"context with the tiles", 10 * time.Minute, LevelContext, 9 * time.Minute},
+		{"context with the tiles", 10 * time.Minute, LevelContext, 0, 9 * time.Minute},
 		// A long limit's share is above the floor.
-		{"map share", 30 * time.Minute, LevelMap, 6 * time.Minute},
+		{"map share", 30 * time.Minute, LevelMap, 0, 6 * time.Minute},
 		// A short limit caps the map at the end of the sections' share.
-		{"map capped", 5 * time.Minute, LevelMap, 3*time.Minute + 15*time.Second},
+		{"map capped", 5 * time.Minute, LevelMap, 0, 3*time.Minute + 15*time.Second},
+		// A large pull request's map gets longer than the floor, up to the
+		// end of the sections' share.
+		{"large map", 30 * time.Minute, LevelMap, MapTime(24_000), 10 * time.Minute},
+		{"large map capped", 10 * time.Minute, LevelMap, MapTime(24_000), 6*time.Minute + 30*time.Second},
 	} {
-		got := levelEnd(start, start.Add(c.limit), c.level).Sub(start)
+		got := levelEnd(start, start.Add(c.limit), c.level, cmp.Or(c.mapTime, MinMapTime)).Sub(start)
 		if got.Round(time.Millisecond) != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
