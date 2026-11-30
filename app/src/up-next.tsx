@@ -842,11 +842,21 @@ export function othersState(entry: Entry) {
   return pr.review_requested ? "Review requested" : "Assigned";
 }
 
-/** The pull requests the inboxes match and count: the queue's items and
+/** The pull requests the inboxes match and count: the queue's items, those an
+ *  agent is fixing (a `fix` the page lists under Hand to an agent) and
  *  everyone else's open ones (`other`). */
-export function queueItems(inbox: { queue: UpNextItem[]; others: Entry[] }): QueueItem[] {
+export function queueItems(inbox: {
+  queue: UpNextItem[];
+  fixing?: { entry: Entry }[];
+  others: Entry[];
+}): QueueItem[] {
   return [
     ...inbox.queue,
+    ...(inbox.fixing ?? []).map(({ entry }) => ({
+      key: upNextKey(entry.pull_request),
+      kind: "fix" as const,
+      entry,
+    })),
     ...inbox.others.map((entry) => ({
       key: upNextKey(entry.pull_request),
       kind: "other" as const,

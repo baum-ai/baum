@@ -127,7 +127,7 @@ import {
   useSessionPanel,
 } from "./session-panel";
 import { SampleGuard } from "./sample";
-import { ToastProvider } from "./toast";
+import { ToastProvider, useToast } from "./toast";
 import { publishAddedTilesEvent, publishAddedTilesResync } from "./tiles/added-events";
 import { MenuButton, useActionsKey, useContextMenu, type MenuItem } from "./context-menu";
 import {
@@ -182,7 +182,7 @@ import {
   type LiveSession,
 } from "./api";
 import { useModal } from "./modal";
-import { PageRead, ReadFailed, readState } from "./page-state";
+import { PageRead, ReadFailed, RetryButton, readState } from "./page-state";
 import { LoadingStatus } from "./nine-dots";
 import { FixDetails } from "./fix";
 import { useLocation } from "./location";
@@ -195,7 +195,6 @@ import {
   SessionTranscriptPage,
   TimelinePage,
 } from "./lazy-pages";
-import { SMALL } from "./action-classes";
 
 /** A saved tab's name as the daemon keeps it: trimmed as it trims, control
  *  characters too, at most 40 characters; "" when nothing is left. */
@@ -492,11 +491,7 @@ function Workspace({ url }: { url: UrlState }) {
   // An inbox started from a template, not saved until its edit page's Save.
   const [draftInbox, setDraftInbox] = useState<SavedInbox | null>(null);
   // Deleting an inbox says so on any page, with a way back.
-  const [inboxToast, setInboxToast] = useState<{
-    id: number;
-    text: string;
-    undo: () => void;
-  } | null>(null);
+  const toast = useToast();
   // The pull requests being grouped, while the group name is asked.
   const [grouping, setGrouping] = useState<Entry[] | null>(null);
   const lastLive = useRef(0);
@@ -968,7 +963,7 @@ function Workspace({ url }: { url: UrlState }) {
         <div className="local-page-body">
           {inboxes.status === "failed" ? (
             <Alert>
-              {inboxes.error} <Button onClick={() => void reload()}>Retry</Button>
+              {inboxes.error} <RetryButton onClick={reload} />
             </Alert>
           ) : (
             <LoadingStatus block>Loading inboxes…</LoadingStatus>
@@ -1111,25 +1106,19 @@ function Workspace({ url }: { url: UrlState }) {
         },
         { replace: true },
       );
-    setInboxToast({
-      id: Date.now(),
-      text: `Deleted ${target.name}.`,
-      undo: () => {
-        const now = currentInboxes.current;
-        if (now.some((candidate) => candidate.id === target.id)) return;
-        const index = Math.min(Math.max(at, 0), now.length);
-        inboxes.save([...now.slice(0, index), target, ...now.slice(index)]);
+    toast({
+      title: `Deleted ${target.name}.`,
+      action: {
+        label: "Undo",
+        run: () => {
+          const now = currentInboxes.current;
+          if (now.some((candidate) => candidate.id === target.id)) return;
+          const index = Math.min(Math.max(at, 0), now.length);
+          inboxes.save([...now.slice(0, index), target, ...now.slice(index)]);
+        },
       },
     });
   };
-  useEffect(() => {
-    if (!inboxToast) return;
-    const timer = setTimeout(
-      () => setInboxToast((t) => (t?.id === inboxToast.id ? null : t)),
-      5000,
-    );
-    return () => clearTimeout(timer);
-  }, [inboxToast?.id]);
   useEffect(() => {
     if (draftInbox && page !== "inbox-edit") {
       setDraftInbox(null);
@@ -1697,9 +1686,9 @@ function Workspace({ url }: { url: UrlState }) {
           runningSessions={live.filter((s) => s.state === "running").length}
           needsYou={asksYou(live).length}
           problems={diagnostics.problems}
-          settingsWarning={
-            [codexTrust.warning, commandLine.warning].filter(Boolean).join(" ") || null
-          }
+          settingsWarnings={[codexTrust.warning, commandLine.warning].filter(
+            (warning): warning is string => !!warning,
+          )}
           update={pendingUpdate(appUpdates.view)}
           help={{
             shortcuts: () => setShortcuts(true),
@@ -1753,16 +1742,13 @@ function Workspace({ url }: { url: UrlState }) {
             <div className="local-list-note">
               <Alert className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <span>{error}</span>
-                <Button variant="secondary" size="compact" onClick={() => void reload()}>
-                  Retry
-                </Button>
+                <RetryButton onClick={reload} />
               </Alert>
             </div>
           ) : null}
           {groupsError && groupId && groups.some((g) => g.id === groupId) ? (
             <Alert>
-              Couldn't read the review groups again: {groupsError}{" "}
-              <Button onClick={() => void reload()}>Retry</Button>
+              Couldn't read the review groups again: {groupsError} <RetryButton onClick={reload} />
             </Alert>
           ) : null}
           {inboxes.error && !(inboxWaiting && inboxes.status === "failed") ? (
@@ -1914,13 +1900,7 @@ function Workspace({ url }: { url: UrlState }) {
                     <div className="local-list-note">
                       <Alert className="flex flex-wrap items-center gap-x-3 gap-y-2">
                         <span>Couldn't read the sessions again. They may be out of date.</span>
-                        <Button
-                          variant="secondary"
-                          size="compact"
-                          onClick={() => void reloadLive()}
-                        >
-                          Retry
-                        </Button>
+                        <RetryButton onClick={reloadLive} />
                       </Alert>
                     </div>
                   ) : null}
@@ -2301,28 +2281,37 @@ function Workspace({ url }: { url: UrlState }) {
                     {clones.find((c) => c.id === p.clone_id)?.repository ?? "Clone"}: {p.reason}
                   </Notice>
                 ))}
-                {loading ? (
-                  <LoadingStatus block>Loading local inbox…</LoadingStatus>
-                ) : rows.length === 0 && !(error && revision === 0) ? (
-                  <div className="local-empty">
-                    <h2>No pull requests here</h2>
-                    <p>
-                      {!hasRepositories ? (
-                        <>
-                          Pick GitHub repositories in{" "}
-                          <LocalLink href={appURL("?page=repositories")}>Repositories</LocalLink> to
-                          get started.
-                        </>
-                      ) : pullsQuery ? (
-                        "Nothing in this view matches the filter."
-                      ) : view === "history" ? (
-                        "Reviews saved for pull requests that are closed, merged or no longer listed show here."
-                      ) : (
-                        "Nothing matches this view. Refresh from GitHub or choose another tab."
-                      )}
-                    </p>
-                  </div>
-                ) : null}
+                <PageRead
+                  state={
+                    loading
+                      ? "loading"
+                      : rows.length === 0 && !(error && revision === 0)
+                        ? "empty"
+                        : "ready"
+                  }
+                  what="local inbox"
+                  retry={reload}
+                  empty={
+                    <div className="local-empty">
+                      <h2>No pull requests here</h2>
+                      <p>
+                        {!hasRepositories ? (
+                          <>
+                            Pick GitHub repositories in{" "}
+                            <LocalLink href={appURL("?page=repositories")}>Repositories</LocalLink>{" "}
+                            to get started.
+                          </>
+                        ) : pullsQuery ? (
+                          "Nothing in this view matches the filter."
+                        ) : view === "history" ? (
+                          "Reviews saved for pull requests that are closed, merged or no longer listed show here."
+                        ) : (
+                          "Nothing matches this view. Refresh from GitHub or choose another tab."
+                        )}
+                      </p>
+                    </div>
+                  }
+                />
               </div>
               {!loading && rows.length > 0 ? (
                 <Inbox
@@ -2444,21 +2433,6 @@ function Workspace({ url }: { url: UrlState }) {
             >
               Only this view goes. Its pull requests, reviews and snoozes stay.
             </ConfirmDialog>
-          ) : null}
-          {inboxToast ? (
-            <div role="status" className="upnext-toast inbox-toast">
-              <span>{inboxToast.text}</span>
-              <button
-                type="button"
-                className={SMALL}
-                onClick={() => {
-                  inboxToast.undo();
-                  setInboxToast(null);
-                }}
-              >
-                Undo
-              </button>
-            </div>
           ) : null}
           {shortcuts ? (
             <ShortcutsSheet current={shortcutsPlace} close={() => setShortcuts(false)} />
@@ -2638,6 +2612,11 @@ function Jobs({
       items.push({ label: "Cancel job", danger: true, onSelect: () => cancel(job) });
     return items;
   };
+  const jobsRead = readState({
+    loaded: jobs.length > 0 || (!loading && history.read),
+    failed: !!history.error,
+    empty: jobs.length === 0 && !history.more,
+  });
   const jobMenu = (event: MouseEvent) => {
     const id = (event.target as HTMLElement).closest("[data-row-id]")?.getAttribute("data-row-id");
     const job = jobs.find((each) => each.id === id);
@@ -2677,25 +2656,26 @@ function Jobs({
           <Alert>{error}</Alert>
         </div>
       ) : null}
-      {history.error ? (
+      {history.error && jobsRead !== "failed" ? (
         <div className="local-list-note">
           <Alert>
-            {history.error}{" "}
-            <Button variant="secondary" size="compact" onClick={() => void changed()}>
-              Retry
-            </Button>
+            {history.error} <RetryButton onClick={changed} />
           </Alert>
         </div>
       ) : null}
-      {jobs.length === 0 && (loading || (!history.read && !history.error)) ? (
-        <LoadingStatus block>Loading jobs…</LoadingStatus>
-      ) : jobs.length === 0 && !history.more ? (
-        <div className="local-empty">
-          <h2>No jobs yet</h2>
-          <p>Reviews and fixes you start, or that run automatically, show here.</p>
-        </div>
-      ) : (
-        sections.map((section) => (
+      <PageRead
+        state={jobsRead}
+        what="jobs"
+        message={history.error}
+        retry={changed}
+        empty={
+          <div className="local-empty">
+            <h2>No jobs yet</h2>
+            <p>Reviews and fixes you start, or that run automatically, show here.</p>
+          </div>
+        }
+      >
+        {sections.map((section) => (
           <ListSection
             key={section.id}
             title={section.title}
@@ -2724,8 +2704,8 @@ function Jobs({
               />
             ))}
           </ListSection>
-        ))
-      )}
+        ))}
+      </PageRead>
       {history.more ? (
         <div className="flex justify-center py-4">
           {history.loadingMore ? (

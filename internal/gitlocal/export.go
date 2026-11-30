@@ -15,8 +15,13 @@ import (
 //
 // run in the private bare repository, so the clone's configuration,
 // attributes and .gitmodules do not reach it, and the archive is byte for
-// byte the hosted one, including the attributes it applies: it still applies
-// working-tree-encoding from the tree. The archive streams from git's stdout;
+// byte the hosted one. Neither applies the archived tree's .gitattributes:
+// with --worktree-attributes, git reads attributes from the work tree, which
+// a bare repository lacks, and not from the tree it archives (git 2.43 reads
+// them from HEAD in a bare repository, and both repositories' HEAD names no
+// commit). So every file holds its committed bytes, with no export-ignore,
+// export-subst, eol, ident or working-tree-encoding, and a pull request
+// cannot change what the review agent reads. The archive streams from git's stdout;
 // it is never buffered whole. Reading more than Options.MaxArchiveBytes kills git and
 // fails with bundle.ErrOutputTooLarge, and Options.ArchiveTimeout bounds the
 // whole export. A git that fails part way is an error from Read, never a

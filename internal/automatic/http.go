@@ -18,15 +18,18 @@ import (
 // PreferencesInput is the body of PUT /api/automatic: each field set is a
 // change, each nil one keeps the saved choice.
 type PreferencesInput struct {
-	Enabled      *bool   `json:"enabled,omitempty"`
-	Backend      *string `json:"backend,omitempty"`
-	Model        *string `json:"model,omitempty"`
-	FixBackend   *string `json:"fix_backend,omitempty"`
-	FixModel     *string `json:"fix_model,omitempty"`
-	Effort       *string `json:"effort,omitempty"`
-	FixEffort    *string `json:"fix_effort,omitempty"`
-	FixNetwork   *bool   `json:"fix_network,omitempty"`
-	PullRequests *string `json:"pull_requests,omitempty"`
+	Enabled    *bool   `json:"enabled,omitempty"`
+	Backend    *string `json:"backend,omitempty"`
+	Model      *string `json:"model,omitempty"`
+	FixBackend *string `json:"fix_backend,omitempty"`
+	FixModel   *string `json:"fix_model,omitempty"`
+	Effort     *string `json:"effort,omitempty"`
+	FixEffort  *string `json:"fix_effort,omitempty"`
+	FixNetwork *bool   `json:"fix_network,omitempty"`
+	// FixBots replaces the bots fixes act on (repos.FixBots); no logins go
+	// back to every bot.
+	FixBots      *repos.FixBots `json:"fix_bots,omitempty"`
+	PullRequests *string        `json:"pull_requests,omitempty"`
 	// Updates is how automatic reviews follow later pushes: always, on_open
 	// or on_change (repos.Preferences.Updates).
 	Updates *string `json:"updates,omitempty"`
@@ -82,6 +85,21 @@ func EditPreferences(p repos.Preferences, input PreferencesInput) (repos.Prefere
 	if input.FixNetwork != nil {
 		network := *input.FixNetwork
 		next.FixNetwork = &network
+	}
+	if input.FixBots != nil {
+		bots := repos.FixBots{Mode: input.FixBots.Mode}
+		seen := map[string]bool{}
+		for _, login := range input.FixBots.Logins {
+			login = strings.TrimSpace(login)
+			if login != "" && !seen[strings.ToLower(login)] {
+				seen[strings.ToLower(login)] = true
+				bots.Logins = append(bots.Logins, login)
+			}
+		}
+		if len(bots.Logins) == 0 {
+			bots = repos.FixBots{}
+		}
+		next.FixBots = bots
 	}
 	for _, e := range []struct{ input, target **string }{{&input.Effort, &next.Effort}, {&input.FixEffort, &next.FixEffort}} {
 		if *e.input == nil {

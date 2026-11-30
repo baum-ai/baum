@@ -7,6 +7,7 @@ import {
   WarningIcon,
 } from "@baum/viewer/components/icons";
 import { SectionLabel } from "@baum/viewer/components/section-label";
+import { RetryButton } from "./page-state";
 import { Alert, Badge, type BadgeTone, Button } from "@baum/viewer/components/ui";
 import {
   request,
@@ -236,10 +237,7 @@ export function DiagnosticsSection({
       </h2>
       {error ? (
         <Alert>
-          {error}{" "}
-          <Button disabled={running} onClick={() => void run()}>
-            Retry
-          </Button>
+          {error} <RetryButton disabled={running} onClick={run} />
         </Alert>
       ) : null}
       <div
