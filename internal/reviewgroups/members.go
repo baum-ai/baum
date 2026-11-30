@@ -205,17 +205,19 @@ func MemberSections(members []MemberReview) ([]*bundle.PreviousVersion, error) {
 // tileSections is a tile review's sections in the shape of baum.review/1
 // section details, with its hunk index: each section's gist as its summary,
 // anchored on its hunks, and its risks, anchored where they cite hunks or
-// on the section's first hunk. A section without its gist (pending or
-// failed details) carries a details state and is not reused.
+// on the section's first hunk, and a risk without a category as "general".
+// A section whose details are pending or failed (the gist is written before
+// them) carries a details state and is not reused.
 func tileSections(document []byte) ([]byte, error) {
 	var doc struct {
 		Sections []struct {
-			ID    string   `json:"id"`
-			Title string   `json:"title"`
-			Kind  string   `json:"kind"`
-			Hunks []string `json:"hunks"`
-			Gist  string   `json:"gist"`
-			Risks []struct {
+			ID      string   `json:"id"`
+			Title   string   `json:"title"`
+			Kind    string   `json:"kind"`
+			Hunks   []string `json:"hunks"`
+			Gist    string   `json:"gist"`
+			Details string   `json:"details"`
+			Risks   []struct {
 				ID                string `json:"id"`
 				Tier              string `json:"tier"`
 				Category          string `json:"category"`
@@ -245,7 +247,7 @@ func tileSections(document []byte) ([]byte, error) {
 	sections := []map[string]any{}
 	for _, s := range doc.Sections {
 		section := map[string]any{"id": s.ID, "title": s.Title, "kind": s.Kind, "hunks": s.Hunks, "attention": nil, "evidence": []any{}, "blocks": []any{}}
-		if s.Gist == "" || len(s.Hunks) == 0 {
+		if s.Details != "" || s.Gist == "" || len(s.Hunks) == 0 {
 			section["details"] = "pending"
 			sections = append(sections, section)
 			continue
@@ -266,7 +268,11 @@ func tileSections(document []byte) ([]byte, error) {
 			if len(cited) == 0 {
 				cited = anchors[:1]
 			}
-			risks = append(risks, map[string]any{"id": r.ID, "tier": r.Tier, "category": r.Category, "source": "model", "text": r.Text, "anchors": cited,
+			category := r.Category
+			if category == "" {
+				category = "general"
+			}
+			risks = append(risks, map[string]any{"id": r.ID, "tier": r.Tier, "category": category, "source": "model", "text": r.Text, "anchors": cited,
 				"finding": nil, "state": r.State, "introduced_version": max(r.IntroducedVersion, 1), "mitigated_version": r.MitigatedVersion})
 		}
 		section["risks"] = risks

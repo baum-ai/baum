@@ -443,12 +443,12 @@ func TestEvidenceTextQuotesTitlesWithinTheBudget(t *testing.T) {
 // A tile review's sections read in brief from their gist, and are offered
 // for reuse by reference: the gist as the summary, anchored on the section's
 // hunks, and the risks, anchored on the hunks they cite. A section whose
-// details are missing is not offered.
+// details failed is not offered, though its gist was written.
 func TestMemberSectionsOfATileReview(t *testing.T) {
 	tile := []byte(`{"schema":"baum.review/2","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[
 		{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],"gist":"Adds notes.","level":2,"body":[],
 		 "risks":[{"id":"rsk_a","tier":"low","category":"correctness","text":"Breaks.","cites":[{"type":"hunk","id":"h_0123456789ab","lines":[1,1]},{"type":"tile","id":"tl_a"}],"state":"active","introduced_version":1}]},
-		{"id":"sec_rest","title":"Rest","kind":"logical","hunks":["h_ba9876543210"],"details":"failed"}],
+		{"id":"sec_rest","title":"Rest","kind":"logical","hunks":["h_ba9876543210"],"gist":"Adds the rest.","details":"failed"}],
 		"index":{"hunks":[{"id":"h_0123456789ab","path":"notes.go","new_range":[1,1]}]}}`)
 	members := []MemberReview{{Number: 7, Head: "abc", Version: 2, Document: tile}}
 	file, err := MembersFile(members)
