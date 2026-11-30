@@ -152,8 +152,9 @@ func (m *matrix) checkTranscript() {
 		model := cmp.Or(os.Getenv("AGENT_MATRIX_CODEX_MODEL"), liveCodexModel)
 		// The run is a fixed echo in a throwaway home, so it needs no write
 		// access: Codex writes its own session files outside the sandbox. The
-		// sandbox needs user namespaces that CI runners and containers often
-		// refuse, so the echo may be refused, which the check accepts.
+		// sandbox needs user namespaces that containers and Ubuntu 24.04 often
+		// refuse (the scheduled workflow allows them), so the echo may fail,
+		// which the check accepts.
 		out, _, err := h.run(work, 5*time.Minute, "", m.bin, "exec", "--skip-git-repo-check",
 			"--sandbox", "read-only", "--model", model, transcriptcheck.Prompt)
 		if err != nil {

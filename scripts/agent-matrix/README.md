@@ -107,9 +107,15 @@ audience is `https://api.anthropic.com` for Anthropic and
 `AGENT_MATRIX_OPENAI_AUDIENCE` change them to match the provider's setting.
 Elsewhere, set the token file variable yourself; `just agent-matrix` passes
 the federation settings into its container and mounts the token file
-read-only. Codex runs without its sandbox,
-since CI runners and containers often refuse the user namespaces it needs, and
-the prompt only echoes in a throwaway home. A scheduled workflow
+read-only.
+
+Codex runs the echo in its read-only sandbox, which needs unprivileged user
+namespaces. Containers and Ubuntu 24.04 machines often refuse them, so the
+echo can fail there. The check accepts a failed echo from Codex as long as the
+transcript records the call and its failed result. The scheduled workflow
+allows the namespaces, so there the echo runs and its output is checked.
+
+A scheduled workflow
 (`agent-transcripts.yml`, in the repository this one is published from) runs
 this every day and fails when a check fails; its header lists the variables
 and secrets it needs. Cursor
