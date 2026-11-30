@@ -33,7 +33,7 @@ var mergeableRetry = 1500 * time.Millisecond
 // itself (a fork is never pushed to), whether the signed-in account may push
 // to the repository, and what is broken: merge conflicts (GitHub's
 // mergeability), failing checks of the head and, on the account's own pull
-// request, unresolved review threads (fixThreads). The harness and model are
+// request, unresolved review threads and changes-requested review summaries (fixThreads). The harness and model are
 // the fix agent's when the preferences choose one (resolveFix), otherwise the
 // review's. What stops a fix is its BlockedReason.
 func (l *Local) prepareFix(ctx context.Context, item Item) (Prepared, string, error) {
@@ -126,7 +126,7 @@ func (l *Local) prepareFix(ctx context.Context, item Item) (Prepared, string, er
 		} else if threads, err = l.fixThreads(ctx, reader, repository, item.PR); err != nil {
 			return Prepared{}, "", err
 		}
-		p.Fix.Threads = fix.Digest(threads.Threads)
+		p.Fix.Threads = fix.Digest(threads.Threads, threads.Reviews...)
 		p.FixThreadsCapped, p.FixThreadsUntrusted = threads.Capped, threads.Untrusted
 		if len(threads.Threads) > 0 {
 			// The excerpts are stored with the job: secrets in them are
@@ -254,14 +254,16 @@ func (l *Local) executeFix(ctx context.Context, p Prepared, progress func(Progre
 		evidence = fix.Logs(ctx, reader, repository, checks)
 	}
 	var threads []fix.Thread
+	var reviews []fix.Review
 	if p.Fix.Threads != "" {
 		progress(Progress{Phase: "reading review comments"})
 		selection, err := l.fixThreads(ctx, reader, repository, p.PR)
 		if err != nil {
 			return nil, err
 		}
-		// The agent gets exactly the threads the fix was started for.
-		if threads = selection.Threads; fix.Digest(threads) != p.Fix.Threads {
+		// The agent gets exactly the threads and reviews the fix was started for.
+		threads, reviews = selection.Threads, selection.Reviews
+		if fix.Digest(threads, reviews...) != p.Fix.Threads {
 			return nil, &fix.Error{Reason: fix.ReasonThreadsChanged, Err: errors.New("the review comments changed since the fix was started; start it again")}
 		}
 	}
@@ -307,7 +309,7 @@ func (l *Local) executeFix(ctx context.Context, p Prepared, progress func(Progre
 	fixID := id()
 	out, err := fix.Run(ctx, fix.Options{ID: fixID, Clone: c.Path, Repository: repository, Number: p.PR, Title: pr.Title,
 		HeadRef: p.Fix.HeadRef, HeadSHA: p.HeadSHA, BaseRef: p.Fix.BaseRef, Conflicts: p.Fix.Conflicts, Checks: p.Fix.Checks, Evidence: evidence,
-		Threads: threads, Chat: conversation, Replies: l.Client, Agent: fixer, Backend: selected.Backend.Name(), Model: selected.Model, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens,
+		Threads: threads, Reviews: reviews, Chat: conversation, Replies: l.Client, Agent: fixer, Backend: selected.Backend.Name(), Model: selected.Model, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens,
 		WallClock: time.Duration(cfg.Budgets.RunTimeout), Directory: l.FixDirectory, Env: cfg.AgentEnviron(), Network: network, AllowWorkflows: workflows, Transcript: transcript, Prompts: overrides, Logger: jobLogger(ctx, l.Log, p),
 		Progress: func(phase string) { progress(Progress{Phase: phase, HasTranscript: hasTranscript}) }})
 	report := Progress{Phase: "finishing", HasTranscript: hasTranscript}

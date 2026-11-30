@@ -49,9 +49,23 @@ type Thread struct {
 	LeftOut int
 }
 
-// Selection is the threads a fix addresses, and what it left out.
+// MaxReviews bounds the changes-requested reviews a fix addresses.
+const MaxReviews = 5
+
+// Review is a changes-requested review's summary a fix addresses, under the
+// id R1, R2… in the prompt. baum does not reply to it or resolve it: its
+// inline comments are threads, and the reviewer dismisses or renews the
+// review themselves.
+type Review struct {
+	Ref, Author, Body string
+}
+
+// Selection is the threads and reviews a fix addresses, and what it left out.
 type Selection struct {
 	Threads []Thread
+	// Reviews are the summaries of the reviews that request changes, from
+	// trusted authors.
+	Reviews []Review
 	// Capped: more unresolved threads than MaxThreads, or than baum read.
 	Capped bool
 	// Untrusted counts the unresolved threads left out because an account
@@ -174,6 +188,11 @@ func trusted(ctx context.Context, comment github.ThreadComment, canPush PushAcce
 // out. Bots are trusted as bots allows. Its error is canPush's.
 func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushAccess, bots BotPolicy) (Selection, error) {
 	out := Selection{Capped: list.Capped}
+	reviews, err := SelectReviews(ctx, list.ChangesRequested, canPush)
+	if err != nil {
+		return Selection{}, err
+	}
+	out.Reviews = reviews
 	for _, thread := range list.Unresolved {
 		if !thread.CanReply || !thread.CanResolve || len(thread.Comments) == 0 {
 			continue
@@ -208,14 +227,50 @@ func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushA
 	return out, nil
 }
 
-// Digest identifies the threads a fix was started for, with their comments:
-// a reply or an edit after the start changes it, and the fix must be started
-// again.
-func Digest(threads []Thread) string {
-	if len(threads) == 0 {
+// SelectReviews picks the changes-requested reviews a fix addresses: those
+// whose author is trusted, as for threads, at most MaxReviews. Its error is
+// canPush's.
+func SelectReviews(ctx context.Context, reviews []github.Review, canPush PushAccess) ([]Review, error) {
+	var out []Review
+	for _, review := range reviews {
+		ok, err := trusted(ctx, github.ThreadComment{Author: review.Author, Bot: review.Bot}, canPush)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || len(out) == MaxReviews {
+			continue
+		}
+		out = append(out, Review{Ref: fmt.Sprintf("R%d", len(out)+1), Author: bounded(review.Author, 64), Body: bounded(review.Body, maxCommentBytes)})
+	}
+	return out, nil
+}
+
+// reviewText is a review's summary as the prompt quotes it, between
+// untrusted-data markers.
+func reviewText(r Review) string {
+	author := r.Author
+	if author == "" {
+		author = "(a deleted account)"
+	}
+	return fmt.Sprintf("Review requesting changes, by %s:\n%s\n", author, strings.TrimRight(r.Body, "\n"))
+}
+
+// Digest identifies the threads and reviews a fix was started for, with their
+// comments: a reply or an edit after the start changes it, and the fix must
+// be started again. Without reviews it is the threads' digest alone.
+func Digest(threads []Thread, reviews ...Review) string {
+	if len(threads) == 0 && len(reviews) == 0 {
 		return ""
 	}
-	raw, _ := json.Marshal(threads)
+	var raw []byte
+	if len(reviews) == 0 {
+		raw, _ = json.Marshal(threads)
+	} else {
+		raw, _ = json.Marshal(struct {
+			Threads []Thread
+			Reviews []Review
+		}{threads, reviews})
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:16])
 }
