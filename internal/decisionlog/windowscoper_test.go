@@ -129,7 +129,7 @@ func TestWindowScoperMakesAUnitPerWindow(t *testing.T) {
 	if !slices.Equal(mainline.asked, []string{"main"}) {
 		t.Fatalf("%v", mainline.asked)
 	}
-	if current.Intent != "The work that landed on main in Oct 19 – Nov 1, 2026: 3 pull requests and 2 commits without a pull request." ||
+	if current.Intent != "The work of Oct 19 – Nov 1, 2026: 2 pull requests merged, 1 open pull request and 2 commits that landed on main without a pull request." ||
 		!strings.Contains(current.Reasons[0], "14-day window") {
 		t.Fatalf("%+v", current)
 	}
@@ -183,8 +183,9 @@ func TestWindowScoperFollowsTheSettingsWindowAndCutsBigWindows(t *testing.T) {
 	}
 	slices.Sort(titles)
 	// The week of Oct 19 holds 27 commits: more than a unit holds, so two
-	// parts cut by time; Oct 5 – Oct 11 holds c2, Oct 12 – Oct 18 nothing.
-	if !slices.Equal(titles, []string{"Oct 19 – Oct 25, 2026 (1 of 2)", "Oct 19 – Oct 25, 2026 (2 of 2)", "Oct 5 – Oct 11, 2026"}) {
+	// parts cut by time. Oct 12 – Oct 18 holds nothing, and Oct 5 – Oct 11
+	// (c2) is older than the week before the current one.
+	if !slices.Equal(titles, []string{"Oct 19 – Oct 25, 2026 (1 of 2)", "Oct 19 – Oct 25, 2026 (2 of 2)"}) {
 		t.Fatalf("%v", titles)
 	}
 	for _, u := range got {
@@ -225,5 +226,58 @@ func TestWindowScoperTakesLinearCycles(t *testing.T) {
 	cycles.err = linear.ErrUnavailable
 	if err := scoper.Run(ctx, "o/r"); err == nil {
 		t.Fatal("a failed request scoped")
+	}
+}
+
+func TestWindowScoperGroupsLinkedWorkBeforeCuttingByTime(t *testing.T) {
+	ctx := context.Background()
+	f, scoper, _ := newWindowFixture(t)
+	now := f.clock.now
+	cache := linearIssue("WID-9", "Cache sessions", "", "p1", "Speed")
+	more := linearIssue("WID-10", "More cache", "", "p1", "Speed")
+	more.Parent = "WID-9"
+	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": cache, "WID-10": more,
+		"WID-11": linearIssue("WID-11", "Index", "", "p1", "Speed"), "WID-12": linearIssue("WID-12", "Search", "", "p1", "Speed")}}
+	for n := 40; n <= 52; n++ {
+		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Duration(n)*time.Minute), time.Time{}, fmt.Sprintf("m%d", n))
+	}
+	// 40 names WID-9 and 41 its sub-issue WID-10; 42 is stacked on 41; a
+	// session opened 43 and 44; 45 and 46 target an integration branch;
+	// 47 and 48 name a key Linear does not know; 49 and 50 are forks' main
+	// branches; 51 and 52 name issues of the project Speed.
+	if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref='sam/wid-9-cache', base_ref='main' WHERE number=40;
+UPDATE pull_request SET head_ref='sam/cache-2', title='WID-10: more cache', base_ref='main' WHERE number=41;
+UPDATE pull_request SET head_ref='sam/cache-3', base_ref='sam/cache-2' WHERE number=42;
+UPDATE pull_request SET head_ref='sam/units-'||number, base_ref='units' WHERE number IN (45, 46);
+UPDATE pull_request SET head_ref='gpt-'||number, title='GPT-6 support' WHERE number IN (47, 48);
+UPDATE pull_request SET head_ref='main', base_ref='main', cross_repository=1 WHERE number IN (49, 50);
+UPDATE pull_request SET head_ref='sam/wid-11-index' WHERE number=51;
+UPDATE pull_request SET head_ref='sam/wid-12-search' WHERE number=52`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.putScope(ctx, SessionScope{Agent: "claude-code", SessionID: "s9", Repository: "o/r", Kind: reviewgroups.KindFix,
+		Title: "t", Intent: "i", CreatedPullRequests: []int{43, 44}, ExtractedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scoper.Units.Units(ctx, "o/r", WindowScoperName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byMembers := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		byMembers[strings.Join(unitMembers(u), " ")] = u
+	}
+	last := func(u reviewgroups.Unit) string { return u.Reasons[len(u.Reasons)-1] }
+	issue, session, target, project := byMembers["p40 p41 p42"], byMembers["p43 p44"], byMembers["p45 p46"], byMembers["p51 p52"]
+	rest := byMembers["cc1 cw1 p20 p22 p28 p47 p48 p49 p50"]
+	if len(got) != 6 || issue.Title != "Oct 19 – Nov 1, 2026 · WID-9 Cache sessions" || session.Kind != reviewgroups.KindFix || rest.Kind != reviewgroups.KindFeature ||
+		last(issue) != "Its pull requests belong together: they name the Linear issue WID-9 or its sub-issues and are stacked on each other's branches." ||
+		last(session) != "Its pull requests belong together: they came from the same agent session." ||
+		target.Title != "Oct 19 – Nov 1, 2026 · branch units" || last(target) != "Its pull requests belong together: they target the branch units." ||
+		project.Title != "Oct 19 – Nov 1, 2026 · Speed" || issue.Intent != "The work of Oct 19 – Nov 1, 2026: 3 pull requests merged." {
+		t.Fatalf("%+v", got)
 	}
 }

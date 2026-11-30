@@ -458,12 +458,24 @@ prepared and run as below, with its kind, intent and evidence.
    requests fit together; the sections, which may cover hunks of several
    members, carry what needs attention. It is about as long as one pull
    request's review: one to six logical sections for the whole unit, and
-   details sized as for one pull request. A section of the outline with a
-   member section's `MemberSectionID` and the same hunks takes that
-   section's saved details by reference (`MemberSections`, as
+   details sized as for one pull request. A section of the outline takes a
+   member section's saved details by reference (`MemberSections`, as
    `StagedRun.Reuse`, with the group's own previous version, whose sections
-   win an ID both hold): its summary, ending "Details are in #N's review.",
-   its attention and its risks, without its evidence and blocks. Hunk IDs
+   win an ID both hold) when it has that section's `MemberSectionID` and
+   hunks, or, under any ID, when it holds that section's hunks and
+   otherwise only a later stack member's changes to the same files: hunks
+   of another member whose diff also holds one of the section's hunks
+   (`review.ReusableSectionDetails`). A hunk of a member beside it, or of
+   the section's own member, needs details written, so a risk across
+   members or across the member's own sections is not lost. Of several
+   member sections that fit, the one with the most hunks is taken, the
+   earliest member's on a tie. What is reused is the summary, ending
+   "Details are in #N's review.", the attention and the risks, without the
+   evidence and blocks. Inside a stack an earlier member's risk may already
+   be fixed by a later member; the reused section keeps it as that
+   member's review says. A tile review (`baum.review/2`) offers each
+   section's gist as its summary, anchored on the section's hunks, and its
+   risks, anchored on the hunks they cite. Hunk IDs
    hash their content, so the same hunks are the same code. Details a
    member's review wrote under older rules are still reused: evidence of
    kind `ci` is dropped, and so are evidence items, behaviour steps and the
@@ -471,8 +483,9 @@ prepared and run as below, with its kind, intent and evidence.
    (`review.PruneReusedSectionDetails`, reported as the run's pruned
    sections); a summary or risk that fails sends the section to the details
    stage. The run is marked `StagedRun.Unit`: an
-   overview text over `agent.UnitOverviewWords` words is sent back for
-   repair while repairs remain, and the context keeps only its `area`. Their line
+   overview text over `agent.UnitOverviewWords` words, or an outline of more
+   than `agent.UnitMaxSections` sections, is sent back for repair while
+   repairs remain, and the context keeps only its `area`. Their line
    anchors are first moved to where each hunk is in the merged diff, by the
    member's own hunk ranges (`review.FitPreviousHunkAnchors`). To every
    draft and to the document the host adds `stack` (title: the name on one
