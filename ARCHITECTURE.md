@@ -213,7 +213,11 @@ requests a read made (`CountRequests`).
   bundle says so. Its content is capped and passed through unparsed and
   unredacted.
 - Hunk IDs hash the path and the changed lines only, so a hunk keeps its ID
-  across pushes and rebases that do not change it.
+  across pushes and rebases that do not change it. A textless file (binary,
+  mode-only, rename-only, or its patch omitted) is one entry whose ID hashes
+  the path, the rename source and the file's blob IDs and modes (the
+  compared commits when the comparison has no blob IDs), so it changes
+  whenever the file's change does.
 - Redaction runs after reference extraction and before trimming, on every
   free-text and URL field, with the `redact` engine: secrets and e-mail
   addresses are masked in place over the whole text of each field, so a key
@@ -254,8 +258,8 @@ requests a read made (`CountRequests`).
   `generator.truncated` note with its count. Past `max_diff_files` changed
   files, assembly does not read a file's patch: generated and vendored files
   are the first left unread, each is one textless entry (`file_limit`) with
-  the comparison's line counts and an ID hashed from the path and the
-  file's blob IDs and modes (the compared commits when the comparison has
+  the comparison's line counts and an ID hashed from the path, the rename
+  source and the file's blob IDs and modes (the compared commits when the comparison has
   no blob IDs), and one note gives their count. Like a hunk ID, either ID
   changes whenever the file's change does, so a later version reuses a
   section's details only for unchanged code. The

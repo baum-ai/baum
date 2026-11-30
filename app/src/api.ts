@@ -1489,14 +1489,18 @@ export function fixEligible(entry: Entry): boolean {
 /** The fix a pull request offers, or null: only an open pull request whose
  *  branch is in the repository itself (not a fork), in a repository the
  *  signed-in account may push to, with a merge conflict, failing checks or,
- *  on the person's own pull request, unresolved review threads. The daemon
+ *  on the person's own pull request, unresolved review threads or a review
+ *  requesting changes. The daemon
  *  checks all of it again against GitHub before anything runs. */
 export function fixLabel(entry: Entry): string | null {
   if (!fixEligible(entry)) return null;
   const pr = entry.pull_request;
   const conflicts = entry.merge === "conflict";
   const checks = entry.checks === "failing";
-  const threads = pr.authored_by_me && (entry.unresolved ?? 0) > 0;
+  // A review that requests changes counts as review comments even with no
+  // unresolved thread: its summary is the agent's task.
+  const threads =
+    pr.authored_by_me && ((entry.unresolved ?? 0) > 0 || entry.review === "changes_requested");
   return conflicts || checks || threads ? fixName({ conflicts, checks, threads }) : null;
 }
 const threadOutcomes: Record<ThreadOutcome["outcome"], string> = {

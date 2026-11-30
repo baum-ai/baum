@@ -499,8 +499,9 @@ registered in `LocalAPI` next to the other `api/prs/` reads, and
 
 A pull request with a merge conflict (`merge` is `conflict`), failing checks
 (`checks` is `failing`) or, on the person's own pull request
-(`authored_by_me`), unresolved review threads (`unresolved` above 0) offers a
-fix, labelled by what it fixes: **Fix conflicts**, **Fix CI**, **Fix review
+(`authored_by_me`), unresolved review threads (`unresolved` above 0) or a
+review that requests changes (`review` is `changes_requested`, even with no
+unresolved thread: its summary is the agent's task) offers a fix, labelled by what it fixes: **Fix conflicts**, **Fix CI**, **Fix review
 comments** or a combination such as **Fix conflicts, CI and review comments**
 (`fixLabel` and `fixName` in `src/api.ts`). It is offered only when the pull
 request is open, is not a fork,
