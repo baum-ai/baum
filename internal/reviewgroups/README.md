@@ -280,24 +280,28 @@ group of the person's.
 - `PATCH /api/groups/{id}` (`Store.UpdateWith`) renames it (`name`, as a
   group's name), sets its pull requests (`members`; one that joins has
   method `manual`, "Added by a person.") and takes out members of any type
-  (`remove`, `[{type, id}]`). It keeps at least one member and at most 8 pull
-  requests (`MaxUnitPullRequests`).
+  (`remove`, `[{type, id}]`). A pull request that joins must be open in the
+  repository by the review index (none is refused without one). It keeps at
+  least one pull request or commit and at most 8 pull requests
+  (`MaxUnitPullRequests`).
 - `POST /api/groups/{id}/combine` `{"unit"}` (`Store.Combine`) adds every
-  member of the other unit to this one and removes the other (marked deleted,
-  its members kept for the rule below). This unit keeps its ID, title, kind,
+  member of the other unit to this one and removes the other (marked
+  deleted). This unit keeps its ID, title, kind,
   intent and versions; its review reads outdated as members joined. Both
   must be units of one repository, together within 8 pull requests.
 - `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}`
   (`Store.Split`) moves the members named into a new unit (201) with this
   one's kind, intent and reasons, a new ID and no review. Each keeps at least
-  one member; this one keeps its ID and versions, outdated by those that
-  left.
+  one pull request or commit; this one keeps its ID and versions, outdated by
+  those that left.
 
-The person's choice wins over the scoper: `ReplaceUnits` does not make a unit
-of a scoper that holds any member of a unit the person took over from that
-scoper, removed ones included (`takenMembers`). So its next run neither
-changes the person's unit nor makes a second unit of the same work, and a
-member the person removed does not come back in a unit of its own. A group
+The person's choice wins over every scoper: `ReplaceUnits` leaves the members
+of the live units the person took over, from any scoper, out of a scoper's
+units (`heldMembers`), and does not make a unit that so loses members and
+keeps no pull request or commit. So a run neither changes the person's unit
+nor puts its members in a second unit, while the rest of the scoper's work
+keeps its unit: a pull request a session opens later, or a member the person
+removed, which never joins the person's other members again. A group
 the person made takes no member from a scoper's units (a pull request can be
 in several units); only stacks leave out a group's pull requests. Switching
 the repository's scoper removes the old scoper's units, never the person's.

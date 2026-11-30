@@ -16,8 +16,8 @@ import (
 // takenReason is the reason a unit the person changed adds to its scoper's.
 const takenReason = "A person changed this unit, so baum's scopers leave it as it is."
 
-// MethodAdded is a member a person added to a unit.
-const MethodAdded = "manual"
+// methodAdded is a member a person added to a unit.
+const methodAdded = "manual"
 
 // takeOver makes u the person's in tx: the manual scoper's, recording the
 // scoper it came from, with every member the person's. Its kind and intent
@@ -51,8 +51,18 @@ func writeMembers(ctx context.Context, tx *sql.Tx, id string, members []Member) 
 	return nil
 }
 
-// checkPulls refuses a unit holding more pull requests than one review reads.
+// holdsWork reports whether members hold work to review: a pull request or
+// a commit.
+func holdsWork(members []Member) bool {
+	return slices.ContainsFunc(members, func(m Member) bool { return m.Type == MemberPullRequest || m.Type == MemberCommit })
+}
+
+// checkPulls refuses a unit with no work to review, or holding more pull
+// requests than one review reads.
 func checkPulls(u Unit) error {
+	if !holdsWork(u.Members) {
+		return invalid("A review unit keeps at least one pull request or commit.")
+	}
 	if len(u.PullRequests()) > MaxUnitPullRequests {
 		return invalid("A review unit holds at most %d pull requests.", MaxUnitPullRequests)
 	}
@@ -62,8 +72,9 @@ func checkPulls(u Unit) error {
 // editUnit is UpdateWith for a unit that is not a group, read in tx: edit
 // chooses its title and pull requests from it read as a group, and remove
 // takes out members of any type. A pull request that joins is the person's
-// (MethodAdded); the members that stay keep why they are in it. The unit
-// keeps at least one member and at most MaxUnitPullRequests pull requests.
+// (methodAdded); the members that stay keep why they are in it. The unit
+// keeps at least one pull request or commit and at most MaxUnitPullRequests
+// pull requests.
 func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string, []int, error), remove []Ref) (Group, error) {
 	name, pulls, err := edit(u.Group())
 	if err != nil {
@@ -87,7 +98,7 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 			}
 			keep[ref.ID] = true
 			if !slices.ContainsFunc(members, func(m Member) bool { return m.Ref == ref }) {
-				members = append(members, Member{Ref: ref, Method: MethodAdded, Confidence: 1, Reason: "Added by a person."})
+				members = append(members, Member{Ref: ref, Method: methodAdded, Confidence: 1, Reason: "Added by a person."})
 			}
 		}
 		members = slices.DeleteFunc(members, func(m Member) bool { return m.Type == MemberPullRequest && !keep[m.ID] })
@@ -97,9 +108,6 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 			return Group{}, invalid("%s %s is not in the unit.", ref.Type, ref.ID)
 		}
 		members = slices.DeleteFunc(members, func(m Member) bool { return m.Ref == ref })
-	}
-	if len(members) == 0 {
-		return Group{}, invalid("A review unit keeps at least one member.")
 	}
 	u.Members = members
 	if err := checkPulls(u); err != nil {
@@ -171,9 +179,6 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, error) {
 	if err := writeMembers(ctx, tx, into.ID, into.Members); err != nil {
 		return Group{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE unit_members SET added_by=? WHERE unit_id=?`, ScoperManual, from.ID); err != nil {
-		return Group{}, err
-	}
 	if _, err := tx.ExecContext(ctx, `UPDATE units SET deleted=? WHERE id=?`, now.UnixMilli(), from.ID); err != nil {
 		return Group{}, err
 	}
@@ -184,7 +189,7 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, error) {
 // with id's kind, intent and reasons, and returns the new unit read as a
 // group. id keeps its ID and versions, which the members that left outdate;
 // the new unit has a new ID and no review yet. Both are the person's. Each
-// keeps at least one member.
+// keeps at least one pull request or commit.
 func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Group, error) {
 	name, err := cleanName(name)
 	if err != nil {
@@ -209,8 +214,8 @@ func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Grou
 		moved = append(moved, u.Members[i])
 		u.Members = slices.Delete(u.Members, i, i+1)
 	}
-	if len(moved) == 0 || len(u.Members) == 0 {
-		return Group{}, invalid("Each unit keeps at least one member: pick some of its members, not all.")
+	if !holdsWork(moved) || !holdsWork(u.Members) {
+		return Group{}, invalid("Each unit keeps at least one pull request or commit: pick some of them, not all.")
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	if err := takeOver(ctx, tx, &u, now); err != nil {

@@ -1,16 +1,16 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState } from "react";
 import { Alert, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
 import {
   MAX_GROUP_MEMBERS,
   appURL,
+  navigate,
   request,
   sameRepository,
   type Entry,
   type ReviewGroup,
 } from "./api";
-import { NameDialog } from "./group-dialogs";
-import { useModal } from "./modal";
+import { FormDialog, NameDialog } from "./group-dialogs";
 import type { MemberRef, Unit } from "./units";
 
 const errorText = (error: unknown) =>
@@ -36,7 +36,7 @@ function memberChoices(unit: Unit): { ref: MemberRef; label: string }[] {
       .filter((i) => i.method !== "named_by")
       .map((i) => ({
         ref: { type: "linear_issue" as const, id: i.key },
-        label: `${i.key} ${i.title}`,
+        label: i.title ? `${i.key} ${i.title}` : i.key,
       })),
     ...unit.sessions.map((s) => ({
       ref: { type: "session" as const, id: s.id },
@@ -121,7 +121,7 @@ export function useUnitEdit({
             void run("add", () => request(path, { members: [...group.members, number] }, "PATCH"));
         }}
       >
-        <option value="">{busy === "add" ? "Adding…" : "Add pull request…"}</option>
+        <option value="">{busy === "add" ? "Adding…" : "Add…"}</option>
         {addable.map((e) => (
           <option key={e.pull_request.number} value={e.pull_request.number}>
             #{e.pull_request.number} {e.pull_request.title}
@@ -173,6 +173,12 @@ export function useUnitEdit({
     </>
   ) : null;
   const close = () => setDialog(null);
+  // A dialog's change went through: no earlier error stands.
+  const done = async () => {
+    setError("");
+    await changed();
+    close();
+  };
   const dialogs =
     dialog === "rename" ? (
       <NameDialog
@@ -184,8 +190,7 @@ export function useUnitEdit({
         close={close}
         submit={async (name) => {
           await request(path, { name }, "PATCH");
-          await changed();
-          close();
+          await done();
         }}
       />
     ) : dialog === "combine" ? (
@@ -194,8 +199,7 @@ export function useUnitEdit({
         close={close}
         submit={async (other) => {
           await request(`${path}/combine`, { unit: other }, "POST");
-          await changed();
-          close();
+          await done();
         }}
       />
     ) : dialog === "split" && unit ? (
@@ -203,9 +207,14 @@ export function useUnitEdit({
         unit={unit}
         close={close}
         submit={async (name, picked) => {
-          await request(`${path}/split`, { name, members: picked }, "POST");
-          await changed();
-          close();
+          const made = await request<ReviewGroup>(
+            `${path}/split`,
+            { name, members: picked },
+            "POST",
+          );
+          await done();
+          // The new unit is where the person goes on.
+          navigate(appURL(`?page=pulls&group=${encodeURIComponent(made.id)}`));
         }}
       />
     ) : null;
@@ -217,65 +226,6 @@ export function useUnitEdit({
     error: error ? <Alert>{error}</Alert> : null,
     dialogs,
   };
-}
-
-/** A dialog's form: its title and detail, its fields, an error and its
- *  Cancel and submit buttons. */
-function EditDialog({
-  id,
-  title,
-  detail,
-  action,
-  ready,
-  send,
-  close,
-  children,
-}: {
-  id: string;
-  title: string;
-  detail: string;
-  action: string;
-  ready: boolean;
-  send: () => Promise<void>;
-  close: () => void;
-  children: ReactNode;
-}) {
-  const dialog = useModal();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setPending(true);
-    setError("");
-    try {
-      await send();
-    } catch (e) {
-      setError(errorText(e));
-      setPending(false);
-    }
-  };
-  return (
-    <dialog ref={dialog} onCancel={close} aria-labelledby={id}>
-      <form onSubmit={(event) => void submit(event)}>
-        <div className="grid gap-1">
-          <h2 id={id} className="text-lg font-semibold">
-            {title}
-          </h2>
-          <p className="text-xs text-secondary">{detail}</p>
-        </div>
-        {children}
-        {error ? <Alert>{error}</Alert> : null}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="compact" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" size="compact" disabled={pending || !ready}>
-            {pending ? "Saving…" : action}
-          </Button>
-        </div>
-      </form>
-    </dialog>
-  );
 }
 
 /** Picks another unit of the repository to add to this one. */
@@ -290,7 +240,7 @@ function CombineDialog({
 }) {
   const [picked, setPicked] = useState("");
   return (
-    <EditDialog
+    <FormDialog
       id="unit-combine-title"
       title="Combine units"
       detail="The other unit's members join this one, which keeps its name and review history. The other unit goes away. Both become yours: the scoper no longer changes them."
@@ -315,7 +265,7 @@ function CombineDialog({
           ))}
         </select>
       </label>
-    </EditDialog>
+    </FormDialog>
   );
 }
 
@@ -334,7 +284,7 @@ function SplitDialog({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const key = (ref: MemberRef) => `${ref.type}:${ref.id}`;
   return (
-    <EditDialog
+    <FormDialog
       id="unit-split-title"
       title="Split unit"
       detail="The members you pick move to a new unit with this one's intent. This unit keeps the rest and its review history. Both become yours: the scoper no longer changes them."
@@ -380,6 +330,6 @@ function SplitDialog({
           </li>
         ))}
       </ul>
-    </EditDialog>
+    </FormDialog>
   );
 }

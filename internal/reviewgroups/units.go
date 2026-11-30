@@ -283,8 +283,9 @@ func checkUnit(u Unit, repository, scoper string) (Unit, error) {
 // removed: marked deleted and left out of every lookup, so the scoper can
 // bring one back, with the members sources added, by returning its ID again.
 // The scoper's members of a unit are replaced; those a source added stay.
-// A unit holding a member of a unit the person took over from the scoper,
-// removed ones included, is not made: the person's choice wins.
+// A member of a unit a person took over, from any scoper, is left out of
+// the scoper's units: the person's choice wins. A unit that loses members so
+// and keeps no pull request or commit is not made.
 func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, units []Unit) ([]Unit, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
 	if repository == "" || scoper == "" {
@@ -336,7 +337,7 @@ func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, un
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	claimed, err := takenMembers(ctx, tx, repository, scoper)
+	held, err := heldMembers(ctx, tx, repository)
 	if err != nil {
 		return nil, err
 	}
@@ -348,8 +349,13 @@ func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, un
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(u.Members, func(m Member) bool { return claimed[m.Ref] }) {
-			continue
+		// A person's unit keeps its members: the scoper's unit keeps the
+		// rest, unless they were all its work.
+		if n := len(u.Members); slices.ContainsFunc(u.Members, func(m Member) bool { return held[m.Ref] }) {
+			u.Members = slices.DeleteFunc(u.Members, func(m Member) bool { return held[m.Ref] })
+			if len(u.Members) < n && !holdsWork(u.Members) {
+				continue
+			}
 		}
 		if u.ID == "" {
 			u.ID = newID()
@@ -389,11 +395,11 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 	return ids, nil
 }
 
-// takenMembers are the members of the units the person took over from
-// scoper in repository, removed ones included.
-func takenMembers(ctx context.Context, tx *sql.Tx, repository, scoper string) (map[Ref]bool, error) {
+// heldMembers are the members of the units in repository a person took
+// over from any scoper, which no scoper's unit holds.
+func heldMembers(ctx context.Context, tx *sql.Tx, repository string) (map[Ref]bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT m.type, m.ref FROM unit_members m JOIN units u ON u.id=m.unit_id
-WHERE u.repository=? AND u.scoper=? AND u.taken_from=?`, repository, ScoperManual, scoper)
+WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0`, repository, ScoperManual)
 	if err != nil {
 		return nil, err
 	}

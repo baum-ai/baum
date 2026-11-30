@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ViewerLink, useUrlState } from "@baum/viewer/navigation";
 import { Alert, Button } from "@baum/viewer/components/ui";
 import { Empty } from "@baum/viewer/components/states";
@@ -12,6 +12,65 @@ import { PageBar } from "./shell";
 // without pulling in the lazily loaded group page and the review viewer.
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Local request failed.";
+
+/** A dialog's form: its title and detail, its fields, an error and its
+ *  Cancel and submit buttons. `send` runs on submit; its error shows here. */
+export function FormDialog({
+  id,
+  title,
+  detail,
+  action,
+  ready,
+  send,
+  close,
+  children,
+}: {
+  id: string;
+  title: string;
+  detail?: string;
+  action: string;
+  ready: boolean;
+  send: () => Promise<void>;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useModal();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    try {
+      await send();
+    } catch (e) {
+      setError(errorText(e));
+      setPending(false);
+    }
+  };
+  return (
+    <dialog ref={dialog} onCancel={close} aria-labelledby={id}>
+      <form onSubmit={(event) => void submit(event)}>
+        <div className="grid gap-1">
+          <h2 id={id} className="text-lg font-semibold">
+            {title}
+          </h2>
+          {detail ? <p className="text-xs text-secondary">{detail}</p> : null}
+        </div>
+        {children}
+        {error ? <Alert>{error}</Alert> : null}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" size="compact" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" size="compact" disabled={pending || !ready}>
+            {pending ? "Saving…" : action}
+          </Button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
 
 /** Asks for a group's name: when creating one and when renaming it. */
 export function NameDialog({
@@ -32,52 +91,29 @@ export function NameDialog({
   submit: (name: string) => Promise<void>;
   close: () => void;
 }) {
-  const dialog = useModal();
   const [name, setName] = useState(initial);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    setPending(true);
-    setError("");
-    try {
-      await submit(name.trim());
-    } catch (e) {
-      setError(errorText(e));
-      setPending(false);
-    }
-  };
   return (
-    <dialog ref={dialog} onCancel={close} aria-labelledby="group-name-title">
-      <form onSubmit={(event) => void send(event)}>
-        <div className="grid gap-1">
-          <h2 id="group-name-title" className="text-lg font-semibold">
-            {title}
-          </h2>
-          {detail ? <p className="text-xs text-secondary">{detail}</p> : null}
-        </div>
-        <label className="local-field-label">
-          {label}
-          <input
-            type="text"
-            className="local-field"
-            autoFocus
-            value={name}
-            maxLength={80}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        {error ? <Alert>{error}</Alert> : null}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="compact" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" size="compact" disabled={pending || !name.trim()}>
-            {pending ? "Saving…" : action}
-          </Button>
-        </div>
-      </form>
-    </dialog>
+    <FormDialog
+      id="group-name-title"
+      title={title}
+      detail={detail}
+      action={action}
+      ready={name.trim() !== ""}
+      send={() => submit(name.trim())}
+      close={close}
+    >
+      <label className="local-field-label">
+        {label}
+        <input
+          type="text"
+          className="local-field"
+          autoFocus
+          value={name}
+          maxLength={80}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </label>
+    </FormDialog>
   );
 }
 /** Asks before an action that cannot simply be taken back. */

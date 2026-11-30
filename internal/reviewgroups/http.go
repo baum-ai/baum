@@ -402,8 +402,36 @@ func (h *API) update(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &request) {
 		return
 	}
-	g, err := h.Update(r.Context(), r.PathValue("id"), func(Group) (*string, []int, error) { return request.Name, request.Members, nil }, request.Remove...)
+	var snapshot reviewindex.Snapshot
+	if request.Members != nil {
+		snapshot = h.snapshot(r.Context())
+	}
+	g, err := h.Update(r.Context(), r.PathValue("id"), func(g Group) (*string, []int, error) {
+		return request.Name, request.Members, openJoining(snapshot, g, request.Members)
+	}, request.Remove...)
 	h.answer(w, r, http.StatusOK, g, err)
+}
+
+// openJoining refuses a pull request joining g that the index has not as an
+// open pull request of g's repository. Without an index it refuses none.
+func openJoining(snapshot reviewindex.Snapshot, g Group, members []int) error {
+	if len(snapshot.Entries) == 0 {
+		return nil
+	}
+	joinable := map[int]bool{}
+	for _, e := range snapshot.Entries {
+		// A discovery of open pull requests may leave their state out.
+		open := e.PullRequest.State == "" || strings.EqualFold(e.PullRequest.State, "open")
+		if open && !e.Historical && strings.EqualFold(e.PullRequest.Repository, g.Repository) {
+			joinable[e.PullRequest.Number] = true
+		}
+	}
+	for _, n := range members {
+		if !joinable[n] && !slices.Contains(g.Members, n) {
+			return invalid("#%d is not an open pull request of %s.", n, g.Repository)
+		}
+	}
+	return nil
 }
 
 // answer responds with the view of g, read again as Reviewable reads it so

@@ -1637,13 +1637,15 @@ linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
 approval approved it, and its author, and the folded line counts them
 ("2 pull requests · 3 commits"). Approving the unit says those commits are
 approved in baum only, and its result lists each one approved or skipped.
-The person changes a unit in that panel (`src/unit-edit.tsx`): **Add pull
-request…** (an open pull request of the repository, up to 8), Remove on each
-member (any member while the unit holds more than one; an issue key a pull
-request only names is no member), **Rename**, **Combine…** (pick another unit
-of the repository from the lists; its members join this one, which keeps its
-name and review history, and it goes away) and **Split…** (name a new unit
-and pick the members that move to it; at least one stays). They go through
+The person changes a unit in that panel (`src/unit-edit.tsx`): **Add…** (an
+open pull request of the repository, up to 8), Remove on each member (while
+the unit holds more than one; an issue key a pull request only names is no
+member), **Rename**, **Combine…** (pick another unit of the repository from
+the lists; its members join this one, which keeps its name and review
+history, and it goes away) and **Split…** (name a new unit and pick the
+members that move to it, then go on to its page). Each unit keeps at least
+one pull request or commit; a refused change says why under the panel's
+buttons until a change goes through. They go through
 `PATCH api/groups/{id}` (`members`, `name`, `remove`) and
 `POST api/groups/{id}/combine` and `/split`. A changed unit is the person's
 (scoper `manual`): its head adds an "Edited by you" badge and the scoper no

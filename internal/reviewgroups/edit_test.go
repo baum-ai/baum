@@ -57,16 +57,27 @@ func TestAPersonsChangeSurvivesTheScoper(t *testing.T) {
 	}
 	added := unit.Members[slices.IndexFunc(unit.Members, func(m Member) bool { return m.Ref == PullRequestRef(4) })]
 	kept := unit.Members[slices.IndexFunc(unit.Members, func(m Member) bool { return m.Ref == PullRequestRef(1) })]
-	if added.Method != MethodAdded || kept.Method != "pr_created" || kept.AddedBy != ScoperManual {
+	if added.Method != methodAdded || kept.Method != "pr_created" || kept.AddedBy != ScoperManual {
 		t.Fatalf("members %+v", unit.Members)
 	}
 
+	// The scoper's unit of s1 keeps only #2, which the person removed: it
+	// is reviewed apart from the person's unit, never in it again.
 	again := scope(t, s, scoper, "acme/demo")
-	if len(again) != 1 || slices.ContainsFunc(again[0].Members, func(m Member) bool { return m.Ref == SessionRef("s1") }) {
+	if len(again) != 2 || !slices.Equal(refs(again[0]), []Ref{PullRequestRef(2)}) {
 		t.Fatalf("the scoper made the person's work again: %+v", again)
 	}
 	if after, err := s.Unit(ctx, first.ID); err != nil || after.Title != name || !slices.Equal(refs(after), refs(unit)) {
 		t.Fatalf("the scoper changed the person's unit: %+v %v", after, err)
+	}
+	// A pull request s1 opens later gets a unit, without the person's members.
+	scoper.created["s1"] = []int{1, 2, 5}
+	again = scope(t, s, scoper, "acme/demo")
+	if len(again) != 2 || !slices.Equal(refs(again[0]), []Ref{PullRequestRef(2), PullRequestRef(5)}) {
+		t.Fatalf("s1's later pull request %+v", again)
+	}
+	if after, _ := s.Unit(ctx, first.ID); !slices.Equal(refs(after), refs(unit)) {
+		t.Fatalf("the scoper changed the person's unit: %+v", after.Members)
 	}
 	// It is still a unit: the lookups find it, Get does not read it as a group.
 	if units, err := s.UnitsOfPullRequest(ctx, "acme/demo", 4); err != nil || len(units) != 1 || units[0].ID != first.ID {
@@ -81,19 +92,34 @@ func TestAPersonsChangeSurvivesTheScoper(t *testing.T) {
 	if latest, err := s.Latest(ctx, first.ID); err != nil || latest.Metadata.Version != 1 {
 		t.Fatalf("its versions %+v %v", latest.Metadata, err)
 	}
-	// Switching the scoper removes its units, never the person's.
+	// Switching the scoper removes its units, never the person's, which
+	// holds its members against the new scoper too.
 	if _, err := s.ReplaceUnits(ctx, "acme/demo", scoper.Name(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Unit(ctx, first.ID); err != nil {
 		t.Fatalf("switching the scoper removed the person's unit: %v", err)
 	}
+	other := scope(t, s, namedScoper{scoper, "test_other"}, "acme/demo")
+	if len(other) != 2 || slices.ContainsFunc(other, func(u Unit) bool {
+		return slices.ContainsFunc(u.Members, func(m Member) bool { return slices.Contains(refs(unit), m.Ref) })
+	}) {
+		t.Fatalf("another scoper made the person's work again: %+v", other)
+	}
 }
+
+// namedScoper is a scoper under another name.
+type namedScoper struct {
+	sessionScoper
+	name string
+}
+
+func (s namedScoper) Name() string { return s.name }
 
 func TestRemovingAUnitsMembers(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	scoper, first, _ := scopedUnits(t, s)
+	scoper, first, second := scopedUnits(t, s)
 	keep := func(Group) (*string, []int, error) { return nil, nil, nil }
 	if _, err := s.UpdateWith(ctx, first.ID, keep, SessionRef("s1")); err != nil {
 		t.Fatal(err)
@@ -116,6 +142,9 @@ func TestRemovingAUnitsMembers(t *testing.T) {
 	}
 	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{}, nil }); !errors.As(err, &refused) {
 		t.Fatalf("left a unit without members: %v", err)
+	}
+	if _, err := s.UpdateWith(ctx, second.ID, keep, PullRequestRef(3)); !errors.As(err, &refused) {
+		t.Fatalf("left a unit with a session and no pull request: %v", err)
 	}
 	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{1, 2, 3, 4, 5, 6, 7, 8, 9}, nil }); !errors.As(err, &refused) {
 		t.Fatalf("held more pull requests than a review reads: %v", err)
@@ -182,6 +211,9 @@ func TestCombiningAndSplittingUnits(t *testing.T) {
 	if _, err := s.Split(ctx, split.ID, "All", []Ref{PullRequestRef(3), SessionRef("s2")}); !errors.As(err, &refused) {
 		t.Fatalf("split off every member: %v", err)
 	}
+	if _, err := s.Split(ctx, first.ID, "Session", []Ref{SessionRef("s1")}); !errors.As(err, &refused) {
+		t.Fatalf("split off a unit without a pull request: %v", err)
+	}
 	if _, err := s.Combine(ctx, first.ID, first.ID); !errors.As(err, &refused) {
 		t.Fatalf("combined a unit with itself: %v", err)
 	}
@@ -218,7 +250,16 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+first.ID+"/combine", `{"unit":"missing"}`); status != http.StatusNotFound {
 		t.Fatalf("combine a missing unit %d %s", status, raw)
 	}
-	if f.changed != 3 {
+	// A pull request joins only when the index has it open in the repository.
+	f.heads[7] = "ccccccc"
+	if status, raw := f.do(t, http.MethodPatch, "/api/groups/"+first.ID, `{"members":[1,2,9]}`); status != http.StatusBadRequest {
+		t.Fatalf("added a pull request the index lacks %d %s", status, raw)
+	}
+	status, raw = f.do(t, http.MethodPatch, "/api/groups/"+first.ID, `{"members":[1,2,7]}`)
+	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || !slices.Equal(v.Members, []int{1, 2, 7}) {
+		t.Fatalf("add an open pull request %d %s", status, raw)
+	}
+	if f.changed != 4 {
 		t.Fatalf("changed %d times", f.changed)
 	}
 }

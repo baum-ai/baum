@@ -88,12 +88,13 @@ export type MemberRef = {
 
 /** A person's controls over a unit's members, on its page: `remove` takes
  *  one out (`removing` is the one going, as `type:id`), `add` heads the
- *  members and `actions` end them. */
+ *  members, `actions` end them and `error` says why a change failed. */
 export type MemberEdit = {
   remove?: (ref: MemberRef) => void;
   removing?: string | null;
   add?: ReactNode;
   actions?: ReactNode;
+  error?: ReactNode;
 };
 
 /** A member row's Remove button, when the page can change the unit. */
@@ -543,6 +544,7 @@ export function UnitMembers({
         </UnitList>
       ) : null}
       {edit?.actions ? <footer className="local-group-foot">{edit.actions}</footer> : null}
+      {edit?.error}
     </>
   );
 }
