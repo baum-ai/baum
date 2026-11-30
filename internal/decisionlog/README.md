@@ -1126,17 +1126,29 @@ requests they opened or made commits in form a unit.
   needed, a failed request) the run fails and every unit stays as it is.
 - **Units.** An issue's unit holds the issue (`linear_issue`, 1) and the pull
   requests (`pr_named`) and sessions (`session_named`) that name it; a
-  project's holds its named issues (`in_project`, 1) and the work naming any
-  of them; an issue in no project is in no project unit. A member named in a
-  branch, title, closing words or pull request has confidence 0.9, one named
-  only in a description or prompts 0.7, and its reason says which keys it
-  names where. Work that names an issue only in passing makes no unit: an
-  issue (or project) gets one once a branch, title, closing words or pull
-  request names it. A unit of more than 8 pull requests is cut, as the
-  session scoper cuts one, into the fewest even parts of consecutive
-  numbers, titled "(1 of 2)" and so on: each part holds the issues its pull
-  requests name (the first also those only sessions name) and the sessions
-  naming any of them.
+  project's holds the issues its pull requests name (`in_project`, 1) and the
+  work naming any of them; an issue in no project is in no project unit. A
+  member named in a branch, title, closing words or pull request has
+  confidence 0.9, one named only in a description or prompts 0.7, and its
+  reason says which keys it names where. Work that names an issue only in
+  passing makes no unit: an issue (or project) gets one once a branch,
+  title, closing words or pull request names it.
+- **Open work.** A unit is made only around an open pull request: an issue
+  or project whose pull requests are all merged or closed has none. Its
+  open pull requests are all in it; merged and closed ones of the window
+  join, the latest first, as far as the unit has room (8 pull requests).
+- **Sub-issues.** Work that names an issue and one of its sub-issues (at any
+  depth, by `linear.Issue.Parent`) names only the sub-issue, so a parent
+  issue gets a unit only from work naming it alone.
+- **Cutting.** A project with more than 8 open pull requests is split by
+  sub-issue tree: each pull request goes to the tree of its first issue,
+  titled "Project: issue title" after the tree's root, else its first
+  issue. An issue, or tree, with more than 8 open pull requests is cut into
+  the fewest even parts of consecutive numbers of its open pull requests
+  alone, titled "(1 of 2)" and so on. Each part holds the issues its pull
+  requests name and the sessions naming any of them.
+- **Kind.** The kind most of the unit's sessions' scopes give (the first to
+  reach it on a tie), else `feature`.
 - **Text.** The title is the issue's title (else its key) or the project's
   name. The intent is the issue's or project's description, cut at a line
   within 600 bytes (" …" marks the cut), else the issue's title or "The work

@@ -108,11 +108,14 @@ type linearMention struct {
 	where []string
 	// at is the mention's latest activity, in Unix milliseconds.
 	at int64
+	// open is a pull request that is open; kind is a session scope's kind.
+	open bool
+	kind reviewgroups.Kind
 }
 
-// Scope returns a unit per Linear issue (or project) the window's pull
-// requests and sessions name, keeping the IDs of current units of the same
-// issues, else of removed ones.
+// Scope returns a unit per Linear issue (or project) an open pull request
+// names, with the window's other pull requests and sessions naming it,
+// keeping the IDs of current units of the same issues, else of removed ones.
 func (x *LinearScoper) Scope(ctx context.Context, repository string, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
 	mentions, err := x.Store.linearMentions(ctx, repository, x.Store.now().Add(-LinearWindow).UnixMilli())
 	if err != nil {
@@ -132,12 +135,34 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 	if err != nil {
 		return nil, err
 	}
+	// Work that names an issue and one of its sub-issues is the sub-issue's.
+	named := map[reviewgroups.Ref][]string{}
+	for _, m := range mentions {
+		if issue, ok := issues[m.key]; ok {
+			named[m.ref] = append(named[m.ref], issue.Key)
+		}
+	}
+	under := func(ref reviewgroups.Ref, key string) bool {
+		return slices.ContainsFunc(named[ref], func(k string) bool {
+			// Linear keeps sub-issue trees acyclic; the bound only guards a
+			// loop.
+			for p, depth := issues[k].Parent, 0; p != "" && depth < 32; p, depth = issues[p].Parent, depth+1 {
+				if p == key {
+					return true
+				}
+			}
+			return false
+		})
+	}
 	// Each unit is keyed by its issue's current identifier, or its project's
 	// ID; text keys Linear does not know (UTF-8) make none.
 	drafts := map[string]*linearDraft{}
 	var order []string
 	for _, m := range mentions {
 		issue, ok := issues[m.key]
+		if ok && under(m.ref, issue.Key) {
+			continue
+		}
 		group := issue.Key
 		if x.Project {
 			group = issue.ProjectID
@@ -162,7 +187,7 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 		if !drafts[group].firm {
 			continue
 		}
-		for _, part := range drafts[group].parts() {
+		for _, part := range drafts[group].parts(x.Project) {
 			units = append(units, part.unit(repository, x.Project))
 		}
 	}
@@ -197,47 +222,53 @@ type linearDraft struct {
 	// firm is whether a branch, title, closing words or pull request names
 	// an issue.
 	firm bool
-	// part and of number a part cut from a draft with too many pull
-	// requests (parts); of is 0 for a whole draft.
-	part, of, pulls int
+	// tree is the root issue key of a project's part split by sub-issue
+	// tree; "" for a whole project or an issue.
+	tree string
+	// part and of number a part cut from a draft with too many open pull
+	// requests (cut); of is 0 for a whole draft. open counts them.
+	part, of, open int
 }
 
-// parts cuts a draft whose work holds more than reviewgroups.MaxUnitPullRequests pull
-// requests into the fewest parts of consecutive pull request numbers that
-// fit, as even as they come, as the session scoper cuts one session's work.
-// Each part holds the issues its pull requests name (the first also those
-// only sessions name) and the sessions naming any of them.
-func (d *linearDraft) parts() []*linearDraft {
+// parts are the units a draft makes: none without an open pull request.
+// A project with more open pull requests than a unit holds is split by
+// sub-issue tree, each pull request going to the tree of its first issue.
+// A draft, or tree, with too many is cut (cut). Each part holds the issues
+// its pull requests name and the sessions naming any of them.
+func (d *linearDraft) parts(project bool) []*linearDraft {
 	var pulls []reviewgroups.Ref
+	open := 0
 	for _, ref := range d.refs {
 		if ref.Type == reviewgroups.MemberPullRequest {
 			pulls = append(pulls, ref)
-		}
-	}
-	n := (len(pulls) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
-	if n <= 1 {
-		return []*linearDraft{d}
-	}
-	slices.SortFunc(pulls, func(a, b reviewgroups.Ref) int {
-		x, _ := strconv.Atoi(a.ID)
-		y, _ := strconv.Atoi(b.ID)
-		return x - y
-	})
-	out := make([]*linearDraft, n)
-	placed := map[string]bool{}
-	for i := range out {
-		part := &linearDraft{issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}, firm: true, part: i + 1, of: n, pulls: len(pulls)}
-		for _, ref := range pulls[i*len(pulls)/n : (i+1)*len(pulls)/n] {
-			part.members[ref], part.refs = d.members[ref], append(part.refs, ref)
-			for _, k := range d.members[ref].keys {
-				part.issues[k], placed[k] = d.issues[k], true
+			if d.members[ref].open {
+				open++
 			}
 		}
-		out[i] = part
 	}
-	for k, issue := range d.issues {
-		if !placed[k] {
-			out[0].issues[k] = issue
+	if open == 0 {
+		return nil
+	}
+	trees := []string{""}
+	pieces := map[string][]reviewgroups.Ref{"": pulls}
+	if project && open > reviewgroups.MaxUnitPullRequests {
+		trees, pieces = nil, map[string][]reviewgroups.Ref{}
+		for _, ref := range pulls {
+			root := slices.MinFunc(d.members[ref].keys, compareKeys)
+			for depth := 0; d.issues[root].Parent != "" && depth < 32; depth++ {
+				root = d.issues[root].Parent
+			}
+			if pieces[root] == nil {
+				trees = append(trees, root)
+			}
+			pieces[root] = append(pieces[root], ref)
+		}
+	}
+	var out []*linearDraft
+	for _, tree := range trees {
+		for _, part := range d.cut(pieces[tree]) {
+			part.tree = tree
+			out = append(out, part)
 		}
 	}
 	for _, ref := range d.refs {
@@ -253,11 +284,59 @@ func (d *linearDraft) parts() []*linearDraft {
 	return out
 }
 
+// cut makes parts of pulls: none without an open one; one part of the open
+// pull requests and as many of the merged and closed ones, the latest
+// first, as fit beside them; or, with more open pull requests than a unit
+// holds (reviewgroups.MaxUnitPullRequests), the fewest even parts of consecutive numbers
+// of the open ones alone, as the session scoper cuts one session's work.
+func (d *linearDraft) cut(pulls []reviewgroups.Ref) []*linearDraft {
+	var open, done []reviewgroups.Ref
+	for _, ref := range pulls {
+		if d.members[ref].open {
+			open = append(open, ref)
+		} else {
+			done = append(done, ref)
+		}
+	}
+	number := func(ref reviewgroups.Ref) int { n, _ := strconv.Atoi(ref.ID); return n }
+	slices.SortFunc(open, func(a, b reviewgroups.Ref) int { return number(a) - number(b) })
+	slices.SortFunc(done, func(a, b reviewgroups.Ref) int {
+		return cmp.Or(cmp.Compare(d.members[b].at, d.members[a].at), number(b)-number(a))
+	})
+	n := (len(open) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
+	out := make([]*linearDraft, n)
+	for i := range out {
+		in := open[i*len(open)/n : (i+1)*len(open)/n]
+		if n == 1 {
+			in = append(in, done[:min(len(done), reviewgroups.MaxUnitPullRequests-len(open))]...)
+		}
+		part := &linearDraft{issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}, firm: true, open: len(open)}
+		if n > 1 {
+			part.part, part.of = i+1, n
+		}
+		// In the draft's order: by number, as the pull requests were read.
+		for _, ref := range d.refs {
+			if slices.Contains(in, ref) {
+				part.members[ref], part.refs = d.members[ref], append(part.refs, ref)
+				for _, k := range d.members[ref].keys {
+					part.issues[k] = d.issues[k]
+				}
+			}
+		}
+		out[i] = part
+	}
+	return out
+}
+
 // linearNamed is what one pull request or session named of a draft's
-// issues: where it named each key.
+// issues: where it named each key, and its latest activity, whether it is
+// an open pull request and a session's kind.
 type linearNamed struct {
 	keys  []string
 	where map[string][]string
+	at    int64
+	open  bool
+	kind  reviewgroups.Kind
 }
 
 func (d *linearDraft) add(m linearMention, key string) {
@@ -267,6 +346,7 @@ func (d *linearDraft) add(m linearMention, key string) {
 		d.members[m.ref] = n
 		d.refs = append(d.refs, m.ref)
 	}
+	n.at, n.open, n.kind = max(n.at, m.at), n.open || m.open, cmp.Or(n.kind, m.kind)
 	if !slices.Contains(n.keys, key) {
 		n.keys = append(n.keys, key)
 	}
@@ -302,35 +382,45 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 	}
 	slices.SortFunc(keys, compareKeys)
 	first := d.issues[keys[0]]
-	u := reviewgroups.Unit{Repository: repository}
+	if root, ok := d.issues[d.tree]; ok {
+		first = root
+	}
+	days := int(LinearWindow.Hours() / 24)
+	u := reviewgroups.Unit{Repository: repository, Kind: d.kind()}
+	name := cmp.Or(strings.TrimSpace(first.Project), "Linear project")
 	if project {
-		u.Title = cmp.Or(strings.TrimSpace(first.Project), "Linear project")
+		u.Title = name
 		u.Intent = brief(first.ProjectDescription)
 		if u.Intent == "" {
 			u.Intent = "The work on the Linear project " + u.Title + "."
 		}
 		u.Reasons = []string{
-			fmt.Sprintf("Pull requests and sessions of the last %d days that name issues of the Linear project: %s.", int(LinearWindow.Hours()/24), strings.Join(keys, ", ")),
+			fmt.Sprintf("Open pull requests, with pull requests and sessions of the last %d days, that name issues of the Linear project: %s.", days, strings.Join(keys, ", ")),
 			"The title and intent are the Linear project's.",
+		}
+		if d.tree != "" {
+			u.Title = name + ": " + cmp.Or(strings.TrimSpace(first.Title), first.Key)
+			u.Reasons = append(u.Reasons, fmt.Sprintf("The project has more open pull requests than a unit holds (%d); this is the work on the issue %s and its sub-issues.",
+				reviewgroups.MaxUnitPullRequests, d.tree))
 		}
 	} else {
 		u.Title = cmp.Or(strings.TrimSpace(first.Title), first.Key)
 		u.Intent = cmp.Or(brief(first.Description), u.Title)
 		u.Reasons = []string{
-			fmt.Sprintf("Pull requests and sessions of the last %d days that name the Linear issue %s.", int(LinearWindow.Hours()/24), first.Key),
+			fmt.Sprintf("Open pull requests, with pull requests and sessions of the last %d days, that name the Linear issue %s.", days, first.Key),
 			"The title and intent are the Linear issue's.",
 		}
 	}
 	if d.of > 1 {
 		u.Title = fmt.Sprintf("%s (%d of %d)", u.Title, d.part, d.of)
-		u.Reasons = append(u.Reasons, fmt.Sprintf("Its %d pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
-			d.pulls, reviewgroups.MaxUnitPullRequests, d.part, d.of))
+		u.Reasons = append(u.Reasons, fmt.Sprintf("Its %d open pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
+			d.open, reviewgroups.MaxUnitPullRequests, d.part, d.of))
 	}
 	for _, k := range keys {
 		m := reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: k}, Method: MethodLinearIssue, Confidence: 1,
 			Reason: "The Linear issue this unit is."}
 		if project {
-			m.Method, m.Reason = MethodInProject, "An issue of the Linear project "+u.Title+" that the unit's work names."
+			m.Method, m.Reason = MethodInProject, "An issue of the Linear project "+name+" that the unit's work names."
 		}
 		u.Members = append(u.Members, m)
 	}
@@ -358,6 +448,32 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 		u.Members = append(u.Members, m)
 	}
 	return u
+}
+
+// kind is the kind most of the draft's sessions' scopes give (mostKind).
+func (d *linearDraft) kind() reviewgroups.Kind {
+	var kinds []reviewgroups.Kind
+	for _, ref := range d.refs {
+		if k := d.members[ref].kind; k != "" {
+			kinds = append(kinds, k)
+		}
+	}
+	return mostKind(kinds)
+}
+
+// mostKind is the kind most often in kinds, the one that got there first
+// on a tie, else a feature: a scoper without a model call takes its unit's
+// kind from the scopes of the sessions in it.
+func mostKind(kinds []reviewgroups.Kind) reviewgroups.Kind {
+	var best reviewgroups.Kind
+	count := map[reviewgroups.Kind]int{}
+	for _, k := range kinds {
+		count[k]++
+		if count[k] > count[best] {
+			best = k
+		}
+	}
+	return cmp.Or(best, reviewgroups.KindFeature)
 }
 
 // compareKeys orders issue keys by team, then number.
@@ -393,7 +509,7 @@ func brief(text string) string {
 // scope keys, its prompts' only when its branches and pull requests name
 // none, when its scope was extracted since.
 func (s *Store) linearMentions(ctx context.Context, repository string, since int64) ([]linearMention, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT number, title, body, head_ref, updated_at FROM pull_request
+	rows, err := s.db.QueryContext(ctx, `SELECT number, title, body, head_ref, updated_at, state='open' FROM pull_request
 WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY number`, repository, since)
 	if err != nil {
 		return nil, err
@@ -404,7 +520,8 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY n
 		var number int
 		var title, body, head string
 		var updated int64
-		if err := rows.Scan(&number, &title, &body, &head, &updated); err != nil {
+		var open bool
+		if err := rows.Scan(&number, &title, &body, &head, &updated, &open); err != nil {
 			return nil, err
 		}
 		ref := reviewgroups.PullRequestRef(number)
@@ -422,7 +539,7 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY n
 					limit--
 					i = len(out)
 					named[r.Value] = i
-					out = append(out, linearMention{ref: ref, key: r.Value, at: updated})
+					out = append(out, linearMention{ref: ref, key: r.Value, at: updated, open: open})
 				}
 				if !slices.Contains(out[i].where, where) {
 					out[i].where = append(out[i].where, where)
@@ -457,7 +574,7 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY n
 			if firm && slices.Equal(k.Sources, []string{"prompt"}) {
 				continue
 			}
-			out = append(out, linearMention{ref: reviewgroups.SessionRef(session.scope.SessionID), key: k.Key, where: k.Sources, at: at})
+			out = append(out, linearMention{ref: reviewgroups.SessionRef(session.scope.SessionID), key: k.Key, where: k.Sources, at: at, kind: session.scope.Kind})
 		}
 	}
 	return out, nil
