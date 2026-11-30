@@ -5506,7 +5506,9 @@ otherwise), for the transcript page of a job the current jobs no longer hold;
 `POST /api/jobs` with `items` and `mode` starts reviews, a group's review or a
 fix at once (`Queue.Generate`): it prepares the items and queues them in one
 request, with no estimate to confirm and nothing about the price that stops a
-run. Jobs carry no cost estimate (an `estimate_usd` an older baum journaled is
+run. The request's cancellation does not stop it: a click that reached the
+daemon queues its job even when the window closes or reloads while the items
+are prepared (a unit's reads each member from GitHub first). Jobs carry no cost estimate (an `estimate_usd` an older baum journaled is
 ignored), and a resubmission joins a queued job with the same inputs whatever
 price list either was prepared under. The one confirmation is isolation for a fork or an author without known
 write access (`confirm_isolation`; without it the answer is
