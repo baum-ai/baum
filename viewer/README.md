@@ -781,6 +781,19 @@ up to it renders plain.
   only the grammars a page shows are fetched. The engine is shiki's JavaScript
   regex engine (no WebAssembly). The synchronous exports of `highlight.ts` do
   not load it.
+- **Off the main thread.** Shiki runs in a module Web Worker
+  (`src/highlight.worker.ts`), one text at a time, so a large file never holds
+  the page; the host's bundler emits it as its own chunk, and it loads under a
+  `default-src 'self'` policy. An aborted text the worker has not started is
+  dropped. Where no worker can run (tests, a server render) or it fails to
+  load, the page tokenises itself, yielding between texts.
+- **Grammar fixes** (`src/highlight-engine.ts`). Go's rule for a struct's
+  fields on one line backtracks exponentially in the JavaScript engine on a
+  line where a `{` is followed by words and no closing `}` before a quote,
+  as in a doc comment naming `Type{Field}`: one such line took over 6 s. It is
+  swapped for a rewrite that matches the same text and gives the tokens
+  Oniguruma gives for the original (checked on 300 Go files). A test fails if
+  a shiki upgrade changes the rule, so the rewrite is redone, not dropped.
 - **Colours** are CSS variables, `--syntax-*` in `src/palette.css`, derived from
   the shared hue families for each theme. A host restyles the code by overriding
   them. Changes to the bases or mixing recipes require contrast review on the
@@ -789,8 +802,8 @@ up to it renders plain.
   (`MAX_HIGHLIGHT_LINES`, `MAX_HIGHLIGHT_CHARS`), unknown languages and any
   failure to load or run the highlighter render plain.
 - **API.** `useHighlightedHunks(path, hunks)` returns the tokens per hunk and
-  line, or null; `highlightCode(code, lang)` returns the tokens per line of one
-  block, or null.
+  line, or null; `highlightCode(code, lang, signal?)` returns the tokens per
+  line of one block, or null (also when `signal` aborts).
 
 `Markdown` highlights fenced code blocks the same way. A fence whose info
 string `languageForFence` knows (the `language-*` class that survives
