@@ -43,9 +43,14 @@ type Source struct {
 	// it asked for (the hex SHA-256 of its path and range), so a later read
 	// of the same file and part can be told apart from another; empty when
 	// the tool read no single file.
-	File      string
-	Position  int
-	Timestamp *time.Time
+	File string
+	// EditsBefore counts the tool uses in the session that edited a file
+	// before this read, set with File. Two reads of one file with an edit
+	// between them show the work at different points; with none, they show
+	// different things written to the same path.
+	EditsBefore int
+	Position    int
+	Timestamp   *time.Time
 }
 
 type Image struct {
@@ -187,10 +192,19 @@ func (r *reader) index(g *session.Graph) {
 			}
 		}
 	}
-	// The file a tool use read, when it read exactly one.
+	// The file a tool use read, when it read exactly one, and the tool uses
+	// that edited a file.
 	read := map[string]string{}
+	edited := map[string]bool{}
 	for _, touch := range g.FileTouches {
-		if touch.Kind != session.TouchRead || touch.ToolUseID == nil || !reachable[touch.SessionID] {
+		if touch.ToolUseID == nil || !reachable[touch.SessionID] {
+			continue
+		}
+		if touch.Kind == session.TouchEdit {
+			edited[*touch.ToolUseID] = true
+			continue
+		}
+		if touch.Kind != session.TouchRead {
 			continue
 		}
 		if path, seen := read[*touch.ToolUseID]; seen && path != touch.Path {
@@ -246,12 +260,36 @@ func (r *reader) index(g *session.Graph) {
 			if path := read[use.ID]; path != "" {
 				sum := sha256.Sum256([]byte(path + "\x00" + readRange(use.Input)))
 				source.File = hex.EncodeToString(sum[:])
+				source.EditsBefore = editsBefore(g.ToolUses, edited, use)
 			}
 			if v.VendorIDKind == "tool_use.id" || v.VendorIDKind == "call_id" || v.VendorIDKind == "item.id" {
 				f.tools[v.VendorID] = entity{source: source}
 			}
 		}
 	}
+}
+
+// editsBefore counts the reachable tool uses that edited a file before use:
+// by their times when both have one, else by their order in the graph.
+func editsBefore(uses []session.ToolUse, edited map[string]bool, use session.ToolUse) int {
+	n, earlier := 0, true
+	for _, u := range uses {
+		if u.ID == use.ID {
+			earlier = false
+			continue
+		}
+		if !edited[u.ID] {
+			continue
+		}
+		if u.Timestamp != nil && use.Timestamp != nil {
+			if u.Timestamp.Before(*use.Timestamp) {
+				n++
+			}
+		} else if earlier {
+			n++
+		}
+	}
+	return n
 }
 
 // readRange is the part of a file a read asked for (a PDF's pages, a text

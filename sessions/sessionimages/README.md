@@ -9,7 +9,10 @@ to the owning input or tool call. A tool result's images also carry `File`,
 the hex SHA-256 of the one path the tool read (from the graph's read file
 touches) and of the part it asked for (`pages`, `offset`, `limit`), so the
 caller can keep only the newest read of a file's part; it is empty when the
-tool read no single file, and the path itself is never returned. The caller must sniff the bytes before using
+tool read no single file, and the path itself is never returned. With it,
+`EditsBefore` counts the session's tool uses that edited a file before the
+read (by time, else graph order), so the caller can tell a screenshot taken
+again after more work from different screenshots saved to one path. The caller must sniff the bytes before using
 them as review attachments. Human inputs are eligible only when the mapped
 input identifies a human origin. Tool results keep their tool-call origin;
 an injected user-role image is never assumed to be a human attachment. Claude

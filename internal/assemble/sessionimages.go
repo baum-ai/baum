@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/baum-ai/baum/bundle"
@@ -21,9 +22,10 @@ type SessionImage struct {
 	Bytes  []byte
 	Origin bundle.ImageOrigin
 	// Superseded marks a capture from an earlier read of a file a session
-	// read again later. It is never attached: it only tells mergeImages that
-	// a description image with these bytes, and no current capture with
-	// them, is out of date. Its Origin is empty.
+	// read again after more edits (latestReads), reported only when a
+	// current capture of that file was kept. It is never attached: it only
+	// tells mergeImages that a description image with these bytes, and no
+	// current capture with them, is out of date. Its Origin is empty.
 	Superseded bool
 }
 
@@ -111,6 +113,11 @@ func (l LocalSessions) ImageEvidence(ctx context.Context, linked []bundle.Sessio
 	var images []SessionImage
 	unique := map[[32]byte]int{}
 	originCounts := map[[32]byte]int{}
+	// Files with a current capture kept: only their earlier captures are
+	// reported as superseded, so a description copy of one is never dropped
+	// with nothing to take its place.
+	current := map[string]bool{}
+	var outdated []int
 	for i, r := range reads {
 		image := r.image
 		mime, width, height, valid := bundle.SniffImage(image.Bytes)
@@ -119,9 +126,9 @@ func (l LocalSessions) ImageEvidence(ctx context.Context, linked []bundle.Sessio
 			continue
 		}
 		if !latest[i] {
-			// The session read this file again later: only the newest
-			// capture is evidence of what the change looks like now.
-			images = append(images, SessionImage{Bytes: image.Bytes, Superseded: true})
+			// The session took this screenshot again after more work: only
+			// the newest capture shows what the change looks like now.
+			outdated = append(outdated, i)
 			continue
 		}
 		hash := sha256.Sum256(image.Bytes)
@@ -153,25 +160,38 @@ func (l LocalSessions) ImageEvidence(ctx context.Context, linked []bundle.Sessio
 		}
 		originCounts[hash]++
 		images = append(images, SessionImage{Bytes: image.Bytes, Origin: origin})
+		if image.Source.File != "" {
+			current[image.Source.File] = true
+		}
+	}
+	for _, i := range outdated {
+		if current[sources[i].File] {
+			images = append(images, SessionImage{Bytes: reads[i].image.Bytes, Superseded: true})
+		}
 	}
 	return images, notes, nil
 }
 
-// latestReads marks, for each image, whether it is from the newest read of
-// its file: the last tool use that read the file (by its timestamp, then by
-// order). All of that read's images are kept, as a read of a PDF returns
-// several. Images not read from one file are always kept.
+// latestReads marks, for each image, whether it is still current. An image
+// read from a file is replaced by the newest read of the same file (the last
+// tool use that read it, by its timestamp, then by order) when files were
+// edited between the two reads, or when the newest read is in another linked
+// session: the screenshot was taken again after the work moved on. Reads of
+// one path with no edit between them show different things saved to the
+// same path (one page after another) and are all kept, as are all images of
+// one read (a PDF's pages) and images not read from one file.
 func latestReads(sources []sessionimages.Source) []bool {
 	type use struct {
 		session, tool string
 		at            *time.Time
+		edits         int
 	}
 	newest := map[string]use{}
 	for _, s := range sources {
 		if s.File == "" {
 			continue
 		}
-		u := use{s.SessionID + "\x00" + s.ChildSessionID, s.ToolUseID, s.Timestamp}
+		u := use{s.SessionID + "\x00" + s.ChildSessionID, s.ToolUseID, s.Timestamp, s.EditsBefore}
 		previous, seen := newest[s.File]
 		switch {
 		case !seen:
@@ -187,8 +207,14 @@ func latestReads(sources []sessionimages.Source) []bool {
 	}
 	kept := make([]bool, len(sources))
 	for i, s := range sources {
+		if s.File == "" {
+			kept[i] = true
+			continue
+		}
 		u := newest[s.File]
-		kept[i] = s.File == "" || (u.session == s.SessionID+"\x00"+s.ChildSessionID && u.tool == s.ToolUseID)
+		sameSession := strings.HasPrefix(u.session, s.SessionID+"\x00")
+		kept[i] = (u.session == s.SessionID+"\x00"+s.ChildSessionID && u.tool == s.ToolUseID) ||
+			(sameSession && u.edits <= s.EditsBefore)
 	}
 	return kept
 }

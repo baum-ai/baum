@@ -145,17 +145,25 @@ func TestLatestReadsKeepsTheNewestReadOfEachFile(t *testing.T) {
 		{SessionID: "s", ToolUseID: "read-2", File: "dark", Timestamp: at(10)},
 		{SessionID: "s", ToolUseID: "shot", Timestamp: at(11)},
 		// A PDF read returns several images; all of the newest read stay.
-		{SessionID: "s", ToolUseID: "read-3", File: "light", Timestamp: at(29), Position: 1},
-		{SessionID: "s", ToolUseID: "read-3", File: "light", Timestamp: at(29), Position: 2},
+		{SessionID: "s", ToolUseID: "read-3", File: "light", Timestamp: at(29), Position: 1, EditsBefore: 2},
+		{SessionID: "s", ToolUseID: "read-3", File: "light", Timestamp: at(29), Position: 2, EditsBefore: 2},
 		// Another linked session read the dark one later.
 		{SessionID: "t", ToolUseID: "read-1", File: "dark", Timestamp: at(33)},
 		// Without a time, the later one in order is the newer.
 		{SessionID: "s", ToolUseID: "read-4", File: "plan"},
-		{SessionID: "s", ToolUseID: "read-5", File: "plan"},
+		{SessionID: "s", ToolUseID: "read-5", File: "plan", EditsBefore: 1},
 		// An earlier time listed later does not win.
-		{SessionID: "s", ToolUseID: "read-6", File: "light", Timestamp: at(20)},
+		{SessionID: "s", ToolUseID: "read-6", File: "light", Timestamp: at(20), EditsBefore: 1},
+		// Pages saved one after another to one path, with no edit between
+		// them, are different screenshots: all stay. One from before the
+		// last edit does not.
+		{SessionID: "s", ToolUseID: "read-7", File: "shot.png", Timestamp: at(35), EditsBefore: 2},
+		{SessionID: "s", ToolUseID: "read-8", File: "shot.png", Timestamp: at(40), EditsBefore: 3},
+		{SessionID: "s", ToolUseID: "read-9", File: "shot.png", Timestamp: at(41), EditsBefore: 3},
+		// A subagent's read is the same session's: no edit, no replacement.
+		{SessionID: "s", ChildSessionID: "child", ToolUseID: "read-10", File: "shot.png", Timestamp: at(42), EditsBefore: 3},
 	}
-	want := []bool{false, false, true, true, true, true, false, true, false}
+	want := []bool{false, false, true, true, true, true, false, true, false, false, true, true, true}
 	if got := latestReads(sources); !slices.Equal(got, want) {
 		t.Fatalf("latestReads = %v, want %v", got, want)
 	}

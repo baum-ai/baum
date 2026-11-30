@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -121,6 +122,46 @@ func TestToolResultImagesKeyTheFileTheyRead(t *testing.T) {
 		if got := key(t, `{}`, touches...); got != "" {
 			t.Fatalf("%s: file key %q, want none", name, got)
 		}
+	}
+}
+
+// A read of a file counts the edits made before it, by time when the tool
+// uses have one, else by their order.
+func TestToolResultImagesCountEditsBeforeTheRead(t *testing.T) {
+	tool := `{"type":"user","uuid":"result","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":[` + claudeImage(png) + `]}]}}`
+	at := func(hour int) *time.Time {
+		v := time.Date(2026, 11, 30, hour, 0, 0, 0, time.UTC)
+		return &v
+	}
+	edit := func(id string, ts *time.Time) (session.ToolUse, session.FileTouch) {
+		return session.ToolUse{ID: id, SessionID: "graph-root", UserInputID: "prompt", Name: "Edit", Timestamp: ts},
+			session.FileTouch{ID: "touch-" + id, ToolUseID: ptr(id), UserInputID: "prompt", SessionID: "graph-root", Path: "/work/app.tsx", Kind: session.TouchEdit}
+	}
+	for name, tc := range map[string]struct {
+		readAt  *time.Time
+		editsAt [2]*time.Time
+		want    int
+	}{
+		// edit-a is listed before the read and edit-b after it.
+		"by order": {nil, [2]*time.Time{nil, nil}, 1},
+		"by time":  {at(10), [2]*time.Time{at(11), at(9)}, 1},
+		"both":     {at(10), [2]*time.Time{at(8), at(9)}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := fixture(t, vendors.ClaudeCode, `{"type":"user","uuid":"human","message":{"content":"look"}}`, tool)
+			s.Graph.ToolUses[0].Timestamp = tc.readAt
+			a, aTouch := edit("edit-a", tc.editsAt[0])
+			b, bTouch := edit("edit-b", tc.editsAt[1])
+			s.Graph.ToolUses = []session.ToolUse{a, s.Graph.ToolUses[0], b}
+			s.Graph.FileTouches = []session.FileTouch{aTouch, bTouch, {ID: "touch-read", ToolUseID: ptr("tool"), UserInputID: "prompt", SessionID: "graph-root", Path: "/work/shot.png", Kind: session.TouchRead}}
+			got := Read(context.Background(), s, Limits{})
+			if len(got.Images) != 1 || got.Images[0].Source.File == "" {
+				t.Fatalf("got %+v, diagnostics %v", got.Images, got.Diagnostics)
+			}
+			if edits := got.Images[0].Source.EditsBefore; edits != tc.want {
+				t.Fatalf("EditsBefore = %d, want %d", edits, tc.want)
+			}
+		})
 	}
 }
 
