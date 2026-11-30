@@ -124,6 +124,21 @@ func (m *matrix) checkTranscript() {
 			}
 			secret, h.env = jwt, append(h.env, env...)
 			m.t.Log("authenticating with workload identity federation")
+		case os.Getenv("OPENAI_IDENTITY_PROVIDER_ID") != "":
+			// The API's own federation: the check exchanges the identity
+			// token for a short-lived access token and Codex uses it in
+			// place of an API key.
+			token, err := openaiAccessToken(cmp.Or(os.Getenv("AGENT_MATRIX_OPENAI_AUDIENCE"), openaiAudience))
+			if err != nil {
+				m.record("transcript", "fail", "workload identity federation: %v", err)
+				return
+			}
+			secret = token
+			m.t.Log("authenticating with an access token from workload identity federation")
+			if out, _, err := h.run(work, time.Minute, secret, m.bin, "login", "--with-api-key"); err != nil {
+				failed("codex login --with-api-key", err, out)
+				return
+			}
 		case key != "":
 			secret = key
 			if out, _, err := h.run(work, time.Minute, secret, m.bin, "login", "--with-api-key"); err != nil {
@@ -131,7 +146,7 @@ func (m *matrix) checkTranscript() {
 				return
 			}
 		default:
-			m.record("transcript", "skip", "set OPENAI_FEDERATION_RULE_ID or OPENAI_API_KEY to run a session")
+			m.record("transcript", "skip", "set OPENAI_FEDERATION_RULE_ID, OPENAI_IDENTITY_PROVIDER_ID or OPENAI_API_KEY to run a session")
 			return
 		}
 		model := cmp.Or(os.Getenv("AGENT_MATRIX_CODEX_MODEL"), liveCodexModel)
@@ -207,6 +222,77 @@ func federation(dir string, vars []string, tokenFileVar, audience string) (env [
 		return nil, "", err
 	}
 	return append(env, tokenFileVar+"="+file), token, nil
+}
+
+// openaiTokenURL is where OpenAI exchanges an identity token for an API
+// access token; tests replace it.
+var openaiTokenURL = "https://auth.openai.com/oauth/token"
+
+// openaiAccessToken exchanges an identity token for a short-lived OpenAI API
+// access token with the API's workload identity federation: the provider in
+// OPENAI_IDENTITY_PROVIDER_ID and the service account in
+// OPENAI_SERVICE_ACCOUNT_ID, whose mapping decides which tokens it accepts.
+// The identity token comes from GitHub Actions, as in federation, or from
+// the file OPENAI_IDENTITY_TOKEN_FILE names. The access token lives no longer
+// than the identity token, so it is fetched just before the session.
+func openaiAccessToken(audience string) (string, error) {
+	if os.Getenv("OPENAI_SERVICE_ACCOUNT_ID") == "" {
+		return "", errors.New("OPENAI_IDENTITY_PROVIDER_ID is set without OPENAI_SERVICE_ACCOUNT_ID")
+	}
+	subject, err := githubIdentityToken(audience)
+	if err != nil {
+		return "", err
+	}
+	if subject == "" {
+		file := os.Getenv("OPENAI_IDENTITY_TOKEN_FILE")
+		if file == "" {
+			return "", errors.New("no identity token: run in a GitHub Actions job with the id-token: write permission, or set OPENAI_IDENTITY_TOKEN_FILE")
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", err
+		}
+		subject = strings.TrimSpace(string(data))
+	}
+	request, err := json.Marshal(map[string]string{
+		"grant_type":           "urn:ietf:params:oauth:grant-type:token-exchange",
+		"subject_token_type":   "urn:ietf:params:oauth:token-type:jwt",
+		"subject_token":        subject,
+		"identity_provider_id": os.Getenv("OPENAI_IDENTITY_PROVIDER_ID"),
+		"service_account_id":   os.Getenv("OPENAI_SERVICE_ACCOUNT_ID"),
+	})
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openaiTokenURL, bytes.NewReader(request))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("exchanging the identity token with OpenAI: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// Only the OAuth error fields are reported: they never hold a token.
+	var body struct {
+		AccessToken      string `json:"access_token"`
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	decodeErr := json.NewDecoder(resp.Body).Decode(&body)
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("OpenAI refused the identity token: %s %s %s", resp.Status, body.Error, body.ErrorDescription)
+	}
+	if decodeErr != nil {
+		return "", fmt.Errorf("reading OpenAI's access token: %w", decodeErr)
+	}
+	if body.AccessToken == "" {
+		return "", errors.New("OpenAI returned an empty access token")
+	}
+	return body.AccessToken, nil
 }
 
 // githubIdentityToken asks the GitHub Actions job this runs in for an OIDC

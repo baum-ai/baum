@@ -1,6 +1,8 @@
 package agentmatrix
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,6 +63,59 @@ func TestFederationOutsideGitHubActions(t *testing.T) {
 	env, token, err := federation(t.TempDir(), nil, "EXAMPLE_TOKEN_FILE", "aud")
 	if err != nil || token != "" || !slices.Equal(env, []string{"EXAMPLE_TOKEN_FILE=/run/identity/token"}) {
 		t.Fatalf("env = %q, token = %q, err = %v", env, token, err)
+	}
+}
+
+func TestOpenAIAccessTokenExchangesTheIdentityToken(t *testing.T) {
+	var got map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/github" {
+			_, _ = w.Write([]byte(`{"value":"github.jwt.sig"}`))
+			return
+		}
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if got["service_account_id"] == "refused" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"no mapping matched"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"access_token":"access-token","token_type":"Bearer","expires_in":300}`))
+	}))
+	defer srv.Close()
+	old := openaiTokenURL
+	openaiTokenURL = srv.URL + "/oauth/token"
+	t.Cleanup(func() { openaiTokenURL = old })
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", srv.URL+"/github?api-version=2.0")
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+	t.Setenv("OPENAI_IDENTITY_PROVIDER_ID", "idp_example")
+	t.Setenv("OPENAI_SERVICE_ACCOUNT_ID", "svc_example")
+
+	token, err := openaiAccessToken("https://api.openai.com/v1")
+	if err != nil || token != "access-token" {
+		t.Fatalf("token = %q, err = %v", token, err)
+	}
+	want := map[string]string{
+		"grant_type":           "urn:ietf:params:oauth:grant-type:token-exchange",
+		"subject_token_type":   "urn:ietf:params:oauth:token-type:jwt",
+		"subject_token":        "github.jwt.sig",
+		"identity_provider_id": "idp_example",
+		"service_account_id":   "svc_example",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("exchange request = %v, want %v", got, want)
+	}
+
+	t.Setenv("OPENAI_SERVICE_ACCOUNT_ID", "refused")
+	if _, err := openaiAccessToken("aud"); err == nil || !strings.Contains(err.Error(), "no mapping matched") {
+		t.Fatalf("err = %v, want OpenAI's reason", err)
+	}
+	t.Setenv("OPENAI_SERVICE_ACCOUNT_ID", "")
+	if _, err := openaiAccessToken("aud"); err == nil || !strings.Contains(err.Error(), "OPENAI_SERVICE_ACCOUNT_ID") {
+		t.Fatalf("err = %v, want one naming OPENAI_SERVICE_ACCOUNT_ID", err)
 	}
 }
 

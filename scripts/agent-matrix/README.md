@@ -83,7 +83,7 @@ just agent-matrix --live --agent codex --version 0.180.0
 | Agent | Credential | Model (override) |
 | --- | --- | --- |
 | Claude Code | Workload identity federation (`ANTHROPIC_FEDERATION_RULE_ID`, below), `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` | `haiku` (`AGENT_MATRIX_CLAUDE_MODEL`) |
-| Codex | Workload identity federation (`OPENAI_FEDERATION_RULE_ID`, below), or `OPENAI_API_KEY`, logged in with `codex login --with-api-key` | `gpt-6-luna` (`AGENT_MATRIX_CODEX_MODEL`) |
+| Codex | Workload identity federation (`OPENAI_FEDERATION_RULE_ID` or `OPENAI_IDENTITY_PROVIDER_ID`, below), or `OPENAI_API_KEY`, logged in with `codex login --with-api-key` | `gpt-6-luna` (`AGENT_MATRIX_CODEX_MODEL`) |
 
 An agent without its credential is skipped. When an agent's federation rule
 is set, federation is used even if a key is set too.
@@ -92,7 +92,13 @@ With workload identity federation there is no stored key: the run exchanges an
 identity token for a short-lived access token. For Claude Code, set
 `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`, and
 `ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` when the rule needs
-them. For Codex, set `OPENAI_FEDERATION_RULE_ID`. In a GitHub Actions job with
+them. For Codex, OpenAI has two kinds: Codex's own federation (in beta,
+enabled per ChatGPT workspace), with `OPENAI_FEDERATION_RULE_ID`; or the API's,
+with `OPENAI_IDENTITY_PROVIDER_ID` and `OPENAI_SERVICE_ACCOUNT_ID` (a
+workload identity provider and a project service account whose mapping
+accepts the token). With the API's, the check exchanges the identity token
+for a short-lived access token itself and logs Codex in with it as an API
+key. In a GitHub Actions job with
 the `id-token: write` permission, the check asks GitHub for a new identity
 token just before each session and passes it to the agent in a file
 (`ANTHROPIC_IDENTITY_TOKEN_FILE`, `OPENAI_IDENTITY_TOKEN_FILE`). The token's
