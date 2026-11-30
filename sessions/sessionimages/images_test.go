@@ -3,9 +3,7 @@ package sessionimages
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -79,36 +77,50 @@ func TestClaudeInputsAndNestedToolResultsKeepTheirOrigins(t *testing.T) {
 	}
 }
 
-// A tool result's images carry a key of the one file the tool read, never its
-// path, so a later read of the same file is recognised.
+// A tool result's images carry a key of the one file the tool read and the
+// part of it asked for, never its path, so a later read of the same file and
+// part is recognised.
 func TestToolResultImagesKeyTheFileTheyRead(t *testing.T) {
 	const path = "/work/shots/verdict-light.png"
-	sum := sha256.Sum256([]byte(path))
 	tool := `{"type":"user","uuid":"result","timestamp":"2026-11-30T14:29:45Z","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":[` + claudeImage(png) + `]}]}}`
 	read := func(kind session.TouchKind, path string) session.FileTouch {
 		return session.FileTouch{ID: "touch-" + path, ToolUseID: ptr("tool"), UserInputID: "prompt", SessionID: "graph-root", Path: path, Kind: kind}
 	}
-	for name, tc := range map[string]struct {
-		touches []session.FileTouch
-		want    string
-	}{
-		"one file":     {[]session.FileTouch{read(session.TouchRead, path)}, hex.EncodeToString(sum[:])},
-		"same file":    {[]session.FileTouch{read(session.TouchRead, path), read(session.TouchRead, path)}, hex.EncodeToString(sum[:])},
-		"two files":    {[]session.FileTouch{read(session.TouchRead, path), read(session.TouchRead, "/work/shots/other.png")}, ""},
-		"an edit":      {[]session.FileTouch{read(session.TouchEdit, path)}, ""},
-		"no file read": {nil, ""},
+	key := func(t *testing.T, input string, touches ...session.FileTouch) string {
+		t.Helper()
+		s := fixture(t, vendors.ClaudeCode, `{"type":"user","uuid":"human","message":{"content":"look"}}`, tool)
+		s.Graph.FileTouches = touches
+		s.Graph.ToolUses[0].Input = json.RawMessage(input)
+		got := Read(context.Background(), s, Limits{})
+		if len(got.Images) != 1 {
+			t.Fatalf("got %d images, diagnostics %v", len(got.Images), got.Diagnostics)
+		}
+		return got.Images[0].Source.File
+	}
+	whole := key(t, `{"file_path":"`+path+`"}`, read(session.TouchRead, path))
+	if len(whole) != 64 || strings.Contains(whole, "shots") {
+		t.Fatalf("file key %q", whole)
+	}
+	if again := key(t, `{"file_path":"`+path+`"}`, read(session.TouchRead, path), read(session.TouchRead, path)); again != whole {
+		t.Fatalf("a read of the same file got another key: %q, want %q", again, whole)
+	}
+	// Reads of different pages of one PDF are different parts; the same
+	// pages read again are the same part.
+	first, second := key(t, `{"file_path":"/work/spec.pdf","pages":"1-5"}`, read(session.TouchRead, "/work/spec.pdf")), key(t, `{"file_path":"/work/spec.pdf","pages":"6-10"}`, read(session.TouchRead, "/work/spec.pdf"))
+	if first == second || first == "" {
+		t.Fatalf("page ranges share key %q", first)
+	}
+	if again := key(t, `{"pages":"1-5","file_path":"/work/spec.pdf"}`, read(session.TouchRead, "/work/spec.pdf")); again != first {
+		t.Fatalf("the same pages got another key: %q, want %q", again, first)
+	}
+	for name, touches := range map[string][]session.FileTouch{
+		"two files":    {read(session.TouchRead, path), read(session.TouchRead, "/work/shots/other.png")},
+		"an edit":      {read(session.TouchEdit, path)},
+		"no file read": nil,
 	} {
-		t.Run(name, func(t *testing.T) {
-			s := fixture(t, vendors.ClaudeCode, `{"type":"user","uuid":"human","message":{"content":"look"}}`, tool)
-			s.Graph.FileTouches = tc.touches
-			got := Read(context.Background(), s, Limits{})
-			if len(got.Images) != 1 {
-				t.Fatalf("got %d images, diagnostics %v", len(got.Images), got.Diagnostics)
-			}
-			if file := got.Images[0].Source.File; file != tc.want {
-				t.Fatalf("file key %q, want %q", file, tc.want)
-			}
-		})
+		if got := key(t, `{}`, touches...); got != "" {
+			t.Fatalf("%s: file key %q, want none", name, got)
+		}
 	}
 }
 

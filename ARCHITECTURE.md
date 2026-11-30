@@ -4438,12 +4438,14 @@ lost) and images above 24 million pixels are kept as captured, and an image
 past the count limit is dropped before it is decoded.
 Content is matched against description images before resizing, so a session
 copy of a description image still merges with it. When linked sessions read
-the same file more than once (a screenshot taken again), only the images of
-the newest read are kept (by the tool use's time, then order). The earlier
-captures are dropped, and so is a description image with the bytes of one of
-them and of no current capture: the description has not caught up yet. The
-reader keys a tool result's images by the SHA-256 of the one path the tool
-read (`sessionimages.Source.File`), never the path itself. Origins
+the same part of a file more than once (a screenshot taken again), only the
+images of the newest read are kept (by the tool use's time, then order). The
+earlier captures are dropped, and so is a description image with the bytes of
+one of them and of no current capture: the description has not caught up yet.
+The reader keys a tool result's images by the SHA-256 of the one path the
+tool read and the part it asked for (`pages`, `offset`, `limit`), so reads of
+different pages of a PDF never replace each other
+(`sessionimages.Source.File`); the path itself is never kept. Origins
 of sessions removed during fitting are pruned; an image with no remaining
 source is omitted before the archive is written. Session-only images use
 attachment-ID source anchors, never a fabricated PR-body source. Saved versions

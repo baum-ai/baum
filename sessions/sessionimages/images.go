@@ -39,9 +39,10 @@ type Source struct {
 	TurnID         string
 	ToolUseID      string
 	ToolName       string
-	// File is an opaque key of the one file the tool read (the hex SHA-256
-	// of its path), so a later read of the same file can be told apart from
-	// another file; empty when the tool read no single file.
+	// File is an opaque key of the one file the tool read and the part of it
+	// it asked for (the hex SHA-256 of its path and range), so a later read
+	// of the same file and part can be told apart from another; empty when
+	// the tool read no single file.
 	File      string
 	Position  int
 	Timestamp *time.Time
@@ -243,7 +244,7 @@ func (r *reader) index(g *session.Graph) {
 			source := r.source(use.SessionID, use.UserInputID, use.Timestamp)
 			source.Kind, source.ToolUseID, source.ToolName = ToolResult, use.ID, use.Name
 			if path := read[use.ID]; path != "" {
-				sum := sha256.Sum256([]byte(path))
+				sum := sha256.Sum256([]byte(path + "\x00" + readRange(use.Input)))
 				source.File = hex.EncodeToString(sum[:])
 			}
 			if v.VendorIDKind == "tool_use.id" || v.VendorIDKind == "call_id" || v.VendorIDKind == "item.id" {
@@ -251,6 +252,24 @@ func (r *reader) index(g *session.Graph) {
 			}
 		}
 	}
+}
+
+// readRange is the part of a file a read asked for (a PDF's pages, a text
+// file's offset and limit), so that reads of different parts of one file get
+// different keys: only a read of the same part replaces an earlier one.
+func readRange(input json.RawMessage) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(input, &fields) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, name := range []string{"pages", "offset", "limit"} {
+		b.WriteString(name)
+		b.WriteByte('=')
+		b.Write(bytes.TrimSpace(fields[name]))
+		b.WriteByte(';')
+	}
+	return b.String()
 }
 
 func (r *reader) source(owner, input string, at *time.Time) Source {

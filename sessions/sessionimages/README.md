@@ -7,8 +7,9 @@ this package does not decide which sessions belong to a pull request.
 Candidates carry decoded bytes, their recorded media type and graph references
 to the owning input or tool call. A tool result's images also carry `File`,
 the hex SHA-256 of the one path the tool read (from the graph's read file
-touches), so the caller can keep only the newest read of a file; it is empty
-when the tool read no single file, and the path itself is never returned. The caller must sniff the bytes before using
+touches) and of the part it asked for (`pages`, `offset`, `limit`), so the
+caller can keep only the newest read of a file's part; it is empty when the
+tool read no single file, and the path itself is never returned. The caller must sniff the bytes before using
 them as review attachments. Human inputs are eligible only when the mapped
 input identifies a human origin. Tool results keep their tool-call origin;
 an injected user-role image is never assumed to be a human attachment. Claude
