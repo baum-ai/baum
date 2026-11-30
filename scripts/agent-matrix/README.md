@@ -1,7 +1,8 @@
 # Agent version matrix
 
 Checks baum against several releases of Claude Code and Codex, not only the
-latest, with no agent login and no model call. It installs each exact npm
+latest, with no agent login and no model call (except the
+[live transcript check](#live-transcript-check)). It installs each exact npm
 release (`@anthropic-ai/claude-code`, `@openai/codex`) into a cache and runs
 `TestAgentMatrix` ([`internal/agentmatrix`](../../internal/agentmatrix)) against
 it.
@@ -23,7 +24,7 @@ checks by release and the detail of each check, and fails when a release marked
 `supported` fails a check, a release below the floor is not refused, or nothing was tested. `AGENT_MATRIX_FILE` names another matrix file.
 
 It is not part of CI: the network installs and run time make it a manual or
-scheduled check. `go test ./...` skips the test without its environment.
+scheduled check (only the live transcript check runs on a schedule). `go test ./...` skips the test without its environment.
 Run it before a release, when a new Claude Code or Codex release lands and
 when the matrix or a floor changes.
 
@@ -54,7 +55,48 @@ the parser accepts baum's arguments, not that a model run behaves the same;
 `events` finds names in the package, not that the agent fires them with the
 shape replayed; `replay` uses one fixture transcript and payload shape for
 every release, so it does not catch a transcript schema
-change; and the doctor and sandbox checks of Codex need a host
-that allows user namespaces. What needs a logged-in agent (session capture,
+change (the live transcript check below does); and the doctor and sandbox
+checks of Codex need a host that allows user namespaces. What else needs a
+logged-in agent (session capture,
 real reviews, fixes and chat, approvals, plan usage and Focus) needs a manual
 test by someone logged in.
+
+## Live transcript check
+
+Agents change their transcript format without notice, and the desktop app
+reads those transcripts directly. `--live` runs one real session per agent
+instead of the matrix: it installs npm's latest release (or `--version`),
+runs the scripted prompt of
+[`sessions/transcriptcheck`](../../sessions/transcriptcheck) (a shell
+`echo` and a one-word reply) in a fresh home on the cheapest model, and reads
+the transcript with baum's own readers. The `transcript` check fails when the
+transcript does not map, has a record of a type the reader does not know, or
+lacks a field the desktop app shows (the prompt, the model and its tokens, the
+reply, the shell call with its command and output); its detail names the
+release that wrote it.
+
+```sh
+ANTHROPIC_API_KEY=... OPENAI_API_KEY=... just agent-matrix --live
+just agent-matrix --live --agent codex --version 0.180.0
+```
+
+| Agent | Credential | Model (override) |
+| --- | --- | --- |
+| Claude Code | `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` | `haiku` (`AGENT_MATRIX_CLAUDE_MODEL`) |
+| Codex | `OPENAI_API_KEY`, logged in with `codex login --with-api-key` | `gpt-6-luna` (`AGENT_MATRIX_CODEX_MODEL`) |
+
+An agent without its credential is skipped. Codex runs without its sandbox,
+since CI runners and containers often refuse the user namespaces it needs, and
+the prompt only echoes in a throwaway home. A scheduled workflow
+(`agent-transcripts.yml`, in the repository this one is published from) runs
+this every day and fails when a check fails; its header lists the secrets it
+needs. Cursor
+is not covered: baum reads the Cursor editor's own database, which no
+command-line run writes. Check it, and your own Claude Code and Codex history,
+with `just transcript-check` ([`sessions`](../../sessions/README.md#transcript-schema-check)).
+
+When it fails on a new record type that baum has no use for, name the type
+where the reader decodes the types it knows (`controlTypes` in
+`sessions/claudetranscript`; the record, item and event switches of
+`sessions/codextranscript/decode.go`), so the check reports only types nobody
+has looked at.
