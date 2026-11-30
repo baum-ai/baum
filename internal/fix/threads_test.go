@@ -203,6 +203,10 @@ func TestSelectReviewsTrustsOnlyAuthorsWhoMayPush(t *testing.T) {
 	if !slices.Equal(selection.Reviews, want) || len(selection.Threads) != 0 {
 		t.Fatalf("reviews %+v", selection.Reviews)
 	}
+	excluded, err := SelectReviews(context.Background(), list.ChangesRequested, pushers("alice"), BotPolicy{Logins: []string{"review-bot"}})
+	if err != nil || !slices.Equal(excluded, want[:1]) {
+		t.Fatalf("a bot the policy excludes kept its review: %+v %v", excluded, err)
+	}
 	if Digest(nil, want...) == "" || Digest(nil, want...) == Digest(nil, want[:1]...) || Digest(nil) != "" {
 		t.Fatal("the digest does not identify the reviews")
 	}
