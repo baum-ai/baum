@@ -17,7 +17,7 @@ func TestMemberSectionAnchorsFollowTheirHunks(t *testing.T) {
 	}
 	own := &bundle.PreviousVersion{Version: 2, Sections: []bundle.PreviousSection{{ID: "sec_own"}}}
 	diff := []bundle.Hunk{{ID: "h_0123456789ab", StartLine: 30, LineCount: 5}}
-	reuse, err := withMemberSections(own, []*bundle.PreviousVersion{member}, diff)
+	reuse, err := withMemberSections(own, []*bundle.PreviousVersion{member}, diff, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestMembersSharingAHunkMoveByTheirOwnRanges(t *testing.T) {
 		}
 	}
 	diff := []bundle.Hunk{{ID: "h_0123456789ab", StartLine: 30, LineCount: 5}}
-	reuse, err := withMemberSections(nil, []*bundle.PreviousVersion{member("sec_pr7_a", 10, 12), member("sec_pr8_b", 40, 42)}, diff)
+	reuse, err := withMemberSections(nil, []*bundle.PreviousVersion{member("sec_pr7_a", 10, 12), member("sec_pr8_b", 40, 42)}, diff, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

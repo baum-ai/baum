@@ -54,8 +54,8 @@ type StagedRun struct {
 	NoReuse bool
 	// Unit marks a review of several pull requests (a review unit's or a
 	// group's), which is about as long as one pull request's: its overview
-	// text has at most UnitOverviewWords words, and its context keeps only
-	// its area.
+	// text has at most UnitOverviewWords words, it has at most
+	// UnitMaxSections sections, and its context keeps only its area.
 	Unit bool
 	// UnitContext is the review units the pull request is in, as the
 	// outline reads them (assemble.UnitContext.Text), masked; empty when it
@@ -68,6 +68,10 @@ type StagedRun struct {
 // UnitOverviewWords bounds the overview text of a review of several pull
 // requests (StagedRun.Unit). The unit prompt asks for under 80 words.
 const UnitOverviewWords = 90
+
+// UnitMaxSections bounds the sections of a review of several pull requests
+// (StagedRun.Unit), as the unit prompt asks.
+const UnitMaxSections = 6
 
 // StagedProgress is one stage result of a staged review.
 type StagedProgress struct {
@@ -441,7 +445,7 @@ func (s *stagedReview) outlineStage(ctx context.Context) error {
 		// The bound is asked while repairs remain; the last pass is taken
 		// as it is rather than failing the whole review over its length.
 		if s.run.Unit && pass.Number <= pass.Repairs {
-			findings = strings.Trim(findings+"\n"+unitOverviewFinding(prepared), "\n")
+			findings = strings.Trim(findings+"\n"+unitOutlineFindings(prepared), "\n")
 		}
 		outline = prepared
 		s.log(ctx, StageOutline, pass.Number, findings, prepared)
@@ -822,21 +826,27 @@ func (o *Outcome) add(stage Outcome) {
 	o.Sessions = append(o.Sessions, stage.Sessions...)
 }
 
-// unitOverviewFinding is the finding of a unit's overview text longer than
-// UnitOverviewWords words, or "".
-func unitOverviewFinding(outline []byte) string {
+// unitOutlineFindings are the findings of a unit's outline longer than one
+// review: an overview text over UnitOverviewWords words, or more than
+// UnitMaxSections sections; "" when there are none.
+func unitOutlineFindings(outline []byte) string {
 	var document struct {
 		Summary struct {
 			Text string `json:"text"`
 		} `json:"summary"`
+		Sections []json.RawMessage `json:"sections"`
 	}
 	if json.Unmarshal(outline, &document) != nil {
 		return ""
 	}
+	var findings []string
 	if n := len(strings.Fields(document.Summary.Text)); n > UnitOverviewWords {
-		return fmt.Sprintf("summary text has %d words; the overview of several pull requests has at most %d: say what the unit achieves and how its pull requests fit together, and leave each part's specifics to its section", n, UnitOverviewWords)
+		findings = append(findings, fmt.Sprintf("summary text has %d words; the overview of several pull requests has at most %d: say what the unit achieves and how its pull requests fit together, and leave each part's specifics to its section", n, UnitOverviewWords))
 	}
-	return ""
+	if n := len(document.Sections); n > UnitMaxSections {
+		findings = append(findings, fmt.Sprintf("sections: %d sections; a review of several pull requests has at most %d: merge the sections that make one change together, keeping every hunk in a section", n, UnitMaxSections))
+	}
+	return strings.Join(findings, "\n")
 }
 
 // areaOnly keeps only the area of a context, as a unit's review shows it.

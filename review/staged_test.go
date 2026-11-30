@@ -294,6 +294,58 @@ func TestAssembleStagedCompletes(t *testing.T) {
 	checkEqual(t, "The parser.", doc["summary"].(map[string]any)["context"].(map[string]any)["area"].(map[string]any)["text"])
 }
 
+// A member section's details, reused by reference, stand for a section,
+// whatever its ID, that adds to its hunks only a later stack member's changes
+// to the same files: hunks held only by members whose diffs also hold one of
+// the section's. A sibling member's hunk (as when two members conflict, even
+// when a member merging both holds it too), one of
+// the section's own member (its other sections), another file's, or a
+// missing hunk of its own needs details written; the member's ID with the
+// same hunks still takes them. Any other section's need the same ID and
+// hunks.
+func TestReusableMemberSectionDetails(t *testing.T) {
+	member := stagedDetails("sec_pr7_parser", testHunk)
+	previous := &bundlepkg.PreviousVersion{
+		Sections:    []bundlepkg.PreviousSection{{ID: "sec_pr7_parser", HunkContentHashes: []string{testHunk}, Content: encodeJSON(t, member), Member: 7}},
+		HunkPaths:   map[string]string{testHunk: "main.go", stagedTestHunk: "main.go"},
+		HunkMembers: map[string][]int{testHunk: {7, 8}, stagedTestHunk: {8}},
+	}
+	reused := func(id string, hunks ...string) bool {
+		outline := encodeJSON(t, map[string]any{"sections": []any{map[string]any{"id": id, "hunks": hunks}}})
+		return ReusableSectionDetails(previous, outline, nil)[id] != nil
+	}
+	if !reused("sec_pr7_parser", testHunk, stagedTestHunk) || !reused("sec_parser", testHunk, stagedTestHunk) {
+		t.Fatal("a member section not reused for a later stack member's change to its file")
+	}
+	if reused("sec_pr7_parser", stagedTestHunk) {
+		t.Fatal("a member section reused without its hunk")
+	}
+	for name, owners := range map[string]map[string][]int{
+		"a sibling member's": {testHunk: {7}, stagedTestHunk: {8}},
+		"its own member's":   {testHunk: {7, 8}, stagedTestHunk: {7, 8}},
+		// #9 merges siblings #7 and #8: it holds both hunks, #8 only its own.
+		"a merged sibling's": {testHunk: {7, 9}, stagedTestHunk: {8, 9}},
+	} {
+		previous.HunkMembers = owners
+		if reused("sec_parser", testHunk, stagedTestHunk) || reused("sec_pr7_parser", testHunk, stagedTestHunk) {
+			t.Fatalf("a member section reused with %s hunk", name)
+		}
+	}
+	if !reused("sec_pr7_parser", testHunk) {
+		t.Fatal("a member section not reused under its ID with its hunks")
+	}
+	previous.HunkMembers = map[string][]int{testHunk: {7, 8}, stagedTestHunk: {8}}
+	previous.HunkPaths[stagedTestHunk] = "main_test.go"
+	if reused("sec_parser", testHunk, stagedTestHunk) {
+		t.Fatal("a member section reused for another file's hunk")
+	}
+	previous.HunkPaths[stagedTestHunk] = "main.go"
+	previous.Sections[0].Member = 0
+	if reused("sec_pr7_parser", testHunk, stagedTestHunk) {
+		t.Fatal("a whole section reused for more hunks")
+	}
+}
+
 // Only a section whose hunks are unchanged and whose previous details were
 // complete is reused, with its active risks and without their lifecycle.
 func TestReusableSectionDetails(t *testing.T) {
