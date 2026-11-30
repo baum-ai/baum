@@ -394,7 +394,7 @@ function tokenizeOffThread(
   signal?: AbortSignal,
 ): Promise<HighlightedLine[]> {
   const target = highlightWorker();
-  if (!target) return shikiTokens(code, lang);
+  if (!target) return shikiTokens(code, lang, () => !signal?.aborted);
   return new Promise((resolve, reject) => {
     const id = nextJob++;
     workerJobs.set(id, { code, lang, resolve, reject });

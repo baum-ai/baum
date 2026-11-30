@@ -119,10 +119,24 @@ const GRAMMARS: Record<Lang, () => Promise<{ default: unknown }>> = {
  *  the next call retries. */
 const grammarLoads = new Map<Lang, Promise<void>>();
 
+/** Thrown by `shikiTokens` for a text no longer wanted once shiki and the
+ *  grammar have loaded. */
+export class TokenizeCancelled extends Error {
+  constructor() {
+    super("highlighting cancelled");
+    this.name = "TokenizeCancelled";
+  }
+}
+
 /** Tokens per line of `code` in `lang`, loading shiki and the grammar on first
  *  use. Synchronous once they are loaded: it holds the thread it runs on for
- *  the whole text. */
-export async function shikiTokens(code: string, lang: Lang): Promise<HighlightedLine[]> {
+ *  the whole text, so `wanted` is asked after the loads, and a text no longer
+ *  wanted is not tokenised (it throws `TokenizeCancelled`). */
+export async function shikiTokens(
+  code: string,
+  lang: Lang,
+  wanted: () => boolean = () => true,
+): Promise<HighlightedLine[]> {
   const shiki = await getHighlighter();
   let loading = grammarLoads.get(lang);
   if (!loading) {
@@ -135,6 +149,7 @@ export async function shikiTokens(code: string, lang: Lang): Promise<Highlighted
     loading.catch(() => grammarLoads.delete(lang));
   }
   await loading;
+  if (!wanted()) throw new TokenizeCancelled();
   return shiki.codeToTokensBase(code, {
     lang,
     theme: THEME,
