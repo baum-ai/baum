@@ -68,6 +68,7 @@ import (
 	"github.com/baum-ai/baum/internal/notices"
 	"github.com/baum-ai/baum/internal/planusage"
 	"github.com/baum-ai/baum/internal/pricing"
+	"github.com/baum-ai/baum/internal/proc"
 	"github.com/baum-ai/baum/internal/prupdate"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
@@ -441,6 +442,15 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			return daemon.App{}, err
 		}
 		state := filepath.Dir(database)
+		// Agents a crashed daemon left running are killed before the queue
+		// opens and retries their jobs, so a pull request never gets two.
+		agentGroups := filepath.Join(state, "agent-groups.json")
+		if killed, err := proc.KillOrphans(agentGroups); err != nil {
+			log.Warn("agents a previous daemon left running were not all stopped", "error", err)
+		} else if len(killed) > 0 {
+			log.Warn("stopped agents a previous daemon left running", "process_groups", killed)
+		}
+		proc.RecordGroups(agentGroups)
 		// Jobs are priced with the newest verified list, so reinstall the
 		// downloaded one before workers start.
 		if err := pricing.LoadPersisted(state); err != nil {
