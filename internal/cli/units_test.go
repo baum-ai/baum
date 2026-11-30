@@ -53,6 +53,37 @@ func TestUnitsCLIRunsALinearScoperOnlyThroughLinear(t *testing.T) {
 	}
 }
 
+// --run saves the scoper's units as picking it would: the other pickable
+// scopers' units are removed, a stack's stay.
+func TestUnitsCLIRunRemovesTheOtherScopersUnits(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path, err := appdb.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := reviewgroups.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	ctx := context.Background()
+	for i, scoper := range []string{"session", "linear_issue", reviewgroups.ScoperStack} {
+		if _, err := store.ReplaceUnits(ctx, "o/r", scoper, []reviewgroups.Unit{{Title: scoper, Kind: reviewgroups.KindFeature,
+			Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(i + 1), Method: "pr_created", Confidence: 1, Reason: "Test."}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errOut bytes.Buffer
+	if err := Run([]string{"internal", "units", "o/r", "--run", "feature"}, nil, &out, &errOut); err != nil {
+		t.Fatal(err, errOut.String())
+	}
+	for scoper, want := range map[string]int{"": 0, reviewgroups.ScoperStack: 1} {
+		if units, err := store.Units(ctx, "o/r", scoper); err != nil || len(units) != want {
+			t.Fatalf("%q units %+v %v", scoper, units, err)
+		}
+	}
+}
+
 type disconnected struct{}
 
 func (disconnected) LookupIssues(context.Context, []string) (map[string]linear.Issue, error) {

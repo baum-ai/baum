@@ -2,6 +2,7 @@ package decisionlog
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -86,5 +87,65 @@ func TestFeatureScoperMakesAUnitPerFeatureOfItsOpenPullRequests(t *testing.T) {
 	i := slices.IndexFunc(units, func(u reviewgroups.Unit) bool { return u.Title == "Search" })
 	if i < 0 || units[i].ID != search.ID || !slices.Equal(units[i].PullRequests(), []int{14}) {
 		t.Fatalf("after a merge %+v", units)
+	}
+}
+
+// Each part of a feature cut into parts keeps its ID on a re-run, and when
+// a pull request merges and another joins, by the pull requests it shares.
+func TestFeatureScoperPartsKeepTheirIDs(t *testing.T) {
+	ctx := context.Background()
+	f, session := newScoperFixture(t)
+	x := &FeatureScoper{Store: f.store, Units: session.Units}
+	version, err := f.store.LiveVersion(ctx, "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`INSERT INTO feature(id, version_id, repository, title, description, changed_at, created_at, updated_at) VALUES ('A',?,'o/r','Sync','',0,0,0)`, version); err != nil {
+		t.Fatal(err)
+	}
+	add := func(number int) {
+		windowPullRow(t, f, number, "open", false, false, time.Time{}, f.clock.now, "")
+		if _, err := f.store.db.Exec(`INSERT INTO feature_pull(version_id, repository, number, feature_id, assigned_by, assigned_at) VALUES (?,'o/r',?,'A','test',0)`, version, number); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for number := 1; number <= 20; number++ {
+		add(number)
+	}
+	// The ID of the unit holding each pull request.
+	ids := func() map[int]string {
+		t.Helper()
+		if err := x.Run(ctx, "o/r"); err != nil {
+			t.Fatal(err)
+		}
+		units, err := session.Units.Units(ctx, "o/r", FeatureScoperName)
+		if err != nil || len(units) != 3 {
+			t.Fatalf("units %+v %v", units, err)
+		}
+		byPull := map[int]string{}
+		for _, u := range units {
+			for _, number := range u.PullRequests() {
+				byPull[number] = u.ID
+			}
+		}
+		return byPull
+	}
+	first := ids()
+	for run := range 3 {
+		if again := ids(); !maps.Equal(again, first) {
+			t.Fatalf("run %d moved IDs: %v, was %v", run, again, first)
+		}
+	}
+	// #1 merges and #21 joins: the parts shift by one pull request, and each
+	// keeps the ID of the part it shares most with.
+	if _, err := f.store.db.Exec(`UPDATE pull_request SET state='closed', merged_at=1 WHERE number=1`); err != nil {
+		t.Fatal(err)
+	}
+	add(21)
+	changed := ids()
+	for _, number := range []int{2, 10, 18} {
+		if changed[number] != first[number] {
+			t.Fatalf("#%d moved from %s to %s: %v", number, first[number], changed[number], changed)
+		}
 	}
 }

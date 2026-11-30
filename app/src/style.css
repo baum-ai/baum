@@ -5490,8 +5490,21 @@ dialog.local-message-reader[open] {
   color: var(--status-critical);
 }
 @media (hover: hover) {
+  /* Remove shows on hover over the row's end, so the title takes the full
+     width rather than leaving room for it. */
+  .local-group-member {
+    position: relative;
+    grid-template-columns: minmax(2rem, auto) minmax(0, 1fr);
+  }
   .local-group-remove {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    background: var(--surface-card);
     opacity: 0;
+  }
+  .local-group-remove:hover {
+    background: linear-gradient(var(--surface-hover), var(--surface-hover)), var(--surface-card);
   }
   .local-group-member:hover .local-group-remove,
   .local-group-remove:focus-visible {

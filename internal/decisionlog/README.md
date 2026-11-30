@@ -1217,8 +1217,10 @@ no model call.
   description, cut as a Linear issue's is (else "The open work of the
   feature …").
 - **Identity.** A unit keeps the ID of the current unit, else of the
-  removed one, whose pull requests are, by most, in its feature now, so it
-  goes on as its pull requests merge and new ones join.
+  removed one, it shares most pull requests with, so each part of a cut
+  feature keeps its own. A unit sharing none takes the ID of one whose pull
+  requests are, by most, in its feature now, so it goes on as its pull
+  requests merge and new ones join.
 - `baum internal units <owner/name> --run feature` runs it once and saves
   its units.
 
@@ -1249,6 +1251,10 @@ scheduler's units worker and readies a review's units:
   time-window or feature scoper then always runs it: its sprints move on
   with time and commits land without a session, and features change as the
   feature log places pull requests.
+- **By hand.** `baum internal units <owner/name> --run <scoper>` runs one
+  of the Linear, time-window or feature scopers as if picked, whatever the
+  settings pick: it saves its units and removes the other pickable
+  scopers' units. The next scheduled run goes back to the picked scoper.
 
 ## Review unit sources
 

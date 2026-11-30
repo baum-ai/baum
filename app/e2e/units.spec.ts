@@ -912,6 +912,16 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await page.getByRole("button", { name: "2 pull requests · 2 issues · 1 session" }).click();
   const members = page.getByRole("region", { name: "Unit members" });
   await expect(members.getByRole("button", { name: "Remove DEMO-41" })).toHaveCount(0);
+  // Narrow, a member's title takes the row's width: Remove shows over its
+  // end on hover rather than keeping a column.
+  await page.setViewportSize({ width: 420, height: 900 });
+  const row = members.locator(".local-group-member").first();
+  const [rowBox, titleBox] = await Promise.all([
+    row.boundingBox(),
+    row.locator(".local-group-member-title").boundingBox(),
+  ]);
+  expect(rowBox!.x + rowBox!.width - (titleBox!.x + titleBox!.width)).toBeLessThan(24);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await expect(members.getByRole("link", { name: "Change how units are made" })).toHaveAttribute(
     "href",
     /page=repositories&repository=acme%2Fdemo&section=reviews$/,

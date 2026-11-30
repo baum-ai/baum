@@ -3,6 +3,7 @@ package decisionlog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -54,13 +55,27 @@ func (u *UnitScopers) picked(ctx context.Context, repository string) (string, Un
 // connected gives way to the session scoper; any other failure, such as a
 // Linear request that failed, leaves every unit as it is.
 func (u *UnitScopers) Run(ctx context.Context, repository string) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	name, runner, err := u.picked(ctx, repository)
 	if err != nil || runner == nil {
 		return err
 	}
-	err = runner.Run(ctx, repository)
+	return u.run(ctx, repository, name, runner)
+}
+
+// RunScoper runs the scoper name of Others as Run runs the picked one,
+// whatever the repository's settings pick.
+func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) error {
+	runner := u.Others[name]
+	if runner == nil {
+		return fmt.Errorf("no review unit scoper %q", name)
+	}
+	return u.run(ctx, repository, name, runner)
+}
+
+func (u *UnitScopers) run(ctx context.Context, repository, name string, runner UnitRunner) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	err := runner.Run(ctx, repository)
 	// Until Linear is connected the session scoper keeps the units current;
 	// connecting runs the picked scoper again (the daemon's Refresh).
 	if errors.Is(err, linear.ErrNotConnected) && u.Session != nil {

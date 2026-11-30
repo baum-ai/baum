@@ -58,7 +58,8 @@ func (x *FeatureScoper) Run(ctx context.Context, repository string) error {
 // Scope returns a unit per feature with open pull requests, a feature of
 // more than reviewgroups.MaxUnitPullRequests cut into the fewest even parts
 // of consecutive numbers. A unit keeps the ID of the current unit, else of
-// the removed one, whose pull requests are in its feature now, so it goes on
+// the removed one, it shares most pull requests with; one sharing none takes
+// the ID of a unit whose pull requests are in its feature now, so it goes on
 // as its pull requests merge and others open.
 func (x *FeatureScoper) Scope(ctx context.Context, repository string, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
 	// The feature log's version in use, as the feature source reads it.
@@ -141,8 +142,26 @@ ORDER BY f.id, fp.number`, version, repository)
 	if err != nil {
 		return nil, err
 	}
+	// Parts of one feature tell apart by the pull requests they share with
+	// a unit; a unit sharing none, as after its pull requests merged, takes
+	// the ID of one whose pull requests are, by most, in its feature now.
+	weight := func(m reviewgroups.Member) int {
+		if m.AddedBy == "" || m.AddedBy == x.Name() {
+			return 1
+		}
+		return 0
+	}
+	carryIDs(units, current, weight)
+	carryIDs(units, removed, weight)
+	used := map[string]bool{}
+	for _, u := range units {
+		used[u.ID] = u.ID != ""
+	}
 	for _, pool := range [][]reviewgroups.Unit{current, removed} {
 		for _, c := range pool {
+			if used[c.ID] {
+				continue
+			}
 			// The feature most of its pull requests are in now.
 			count := map[string]int{}
 			best := ""
@@ -156,7 +175,7 @@ ORDER BY f.id, fp.number`, version, repository)
 			}
 			for i := range units {
 				if best != "" && units[i].ID == "" && unitFeature[i] == best {
-					units[i].ID = c.ID
+					units[i].ID, used[c.ID] = c.ID, true
 					break
 				}
 			}
