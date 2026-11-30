@@ -1,10 +1,12 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -52,6 +54,36 @@ func TestHTTPGeneratesDirectly(t *testing.T) {
 	}
 	<-f.started
 	close(f.release)
+}
+
+// A generation whose request is cancelled while the daemon prepares it, as
+// when the window closes after the click, is still queued.
+func TestHTTPGenerateOutlivesItsRequest(t *testing.T) {
+	base := &fakeExecutor{head: "first", started: make(chan Prepared, 1), release: make(chan struct{})}
+	f := &blockedPrepare{fakeExecutor: base, block: make(chan struct{}), entered: make(chan struct{}, 1), blocking: true}
+	q, e := Open(filepath.Join(privateDir(t), "jobs.json"), f, 1, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer q.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan *httptest.ResponseRecorder)
+	go func() {
+		w := httptest.NewRecorder()
+		q.Handler().ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/jobs", strings.NewReader(`{"items":[{"clone":"clone","pr":1}],"mode":"single"}`)))
+		done <- w
+	}()
+	<-f.entered
+	cancel()
+	close(f.block)
+	if w := <-done; w.Code != 200 {
+		t.Fatalf("answer %d %s", w.Code, w.Body)
+	}
+	<-base.started
+	close(base.release)
+	if len(q.List()) != 1 {
+		t.Fatalf("jobs %+v", q.List())
+	}
 }
 
 // A request naming a clone that is gone answers with the needs_clone code,

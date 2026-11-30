@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -146,7 +147,11 @@ func (q *Queue) Handler() http.Handler {
 		if !decode(w, r, &request) {
 			return
 		}
-		v, e := q.Generate(r.Context(), request.Items, request.Mode, request.ConfirmIsolation)
+		// A click that reached the daemon queues its job even when the
+		// window closes or reloads meanwhile: a unit's job reads each member
+		// from GitHub before it is queued, which takes seconds. Each read
+		// has its own timeout.
+		v, e := q.Generate(context.WithoutCancel(r.Context()), request.Items, request.Mode, request.ConfirmIsolation)
 		var blocked *BlockedError
 		switch {
 		case errors.Is(e, ErrIsolationRequired):
