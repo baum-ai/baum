@@ -325,6 +325,41 @@ test("Where this fits opens a file whole beside the context when wide, in a dial
   expect(errors).toEqual([]);
 });
 
+test("Where this fits draws a long file's lines as they scroll into view", async ({ page }) => {
+  const errors = watchErrors(page);
+  // 5,000 lines, the widest in the middle, so the code's width must not
+  // depend on which lines are drawn.
+  const lines = Array.from({ length: 5_000 }, (_, n) =>
+    n === 2_500 ? `\t// ${"wide ".repeat(60)}` : `\tline${n + 1} := ${n}`,
+  );
+  await page.route(/\/api\/file\?/, (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path")!;
+    return route.fulfill({ json: { path, content: lines.join("\n"), truncated: false } });
+  });
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await open(page, `${PR7}&pane=section&section=context`);
+  await page.getByRole("button", { name: "daemon.go" }).click();
+  const code = page
+    .locator("[data-context-file]")
+    .getByRole("region", { name: "Contents of oss/internal/cli/daemon.go" });
+  await expect(code).toContainText("line1 := 0");
+  const drawn = () => code.locator(".local-file-line").count();
+  expect(await drawn()).toBeLessThan(300);
+  const width = await code.evaluate((box) => box.scrollWidth);
+  await code.evaluate((box) => {
+    box.scrollTop = box.scrollHeight;
+  });
+  await expect(code).toContainText("line5000 := 4999");
+  expect(await drawn()).toBeLessThan(300);
+  expect(await code.evaluate((box) => box.scrollWidth)).toBe(width);
+  // The row heights the list counts are the rows the page draws.
+  const last = code.locator(".local-file-line").last();
+  await expect(last.locator(".local-file-number")).toHaveText("5000");
+  const bottom = await code.evaluate((box) => box.getBoundingClientRect().bottom);
+  expect((await last.boundingBox())!.y).toBeLessThan(bottom);
+  expect(errors).toEqual([]);
+});
+
 test("a section keeps the reading measure until its side column opens, then takes the whole pane", async ({
   page,
 }) => {

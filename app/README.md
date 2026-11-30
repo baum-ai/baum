@@ -482,7 +482,12 @@ the viewer's `highlightCode` when the language is known, and scrolls to and
 marks the symbol's definition (best effort, `symbolLine`: the first line that
 reads as `func Name`, `func (r T) Name`, `type`, `class`, `function`, `const`
 and the like, preferring one naming a qualified symbol's qualifier, else the
-first line holding the name as a whole word). It shows "This file has no text
+first line holding the name as a whole word). A file of up to 1,000 lines
+draws every line, so a selection can copy all of it; a longer one draws only
+the lines in and near the scroll area's view (`@tanstack/react-virtual`),
+each one row of the height the first drawn row measures, in a list as tall as
+every line and as wide as the widest, so the scroll bars do not move as it
+scrolls. A selection there copies only the lines drawn. It shows "This file has no text
 to show" for a null content, a "Truncated" note past 512 KiB, a failure with
 Retry, and a "View on GitHub" link. The group page opens its context chips'
 files the same way, from `GET api/groups/<id>/file?version=<n>&path=<path>`,

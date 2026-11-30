@@ -7716,6 +7716,10 @@ dialog.local-file-dialog {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 1.55;
+  /* The number column and the space after a line, which a long file's
+     list adds to its widest line for its own width. */
+  --local-file-gutter: 4rem;
+  --local-file-end: 1rem;
 }
 /* In a side column the code takes the column's height and scrolls there. */
 .local-file-code[data-fill] {
@@ -7725,7 +7729,7 @@ dialog.local-file-dialog {
 }
 .local-file-line {
   display: grid;
-  grid-template-columns: 4rem max-content;
+  grid-template-columns: var(--local-file-gutter) max-content;
   min-width: 100%;
   width: max-content;
 }
@@ -7745,7 +7749,7 @@ dialog.local-file-dialog {
   background: var(--surface-selected);
 }
 .local-file-text {
-  padding-right: 1rem;
+  padding-right: var(--local-file-end);
   white-space: pre;
 }
 /* An inbox's head: its dot opens the colours, its name renames in place. */
