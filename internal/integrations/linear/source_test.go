@@ -212,11 +212,12 @@ func TestLookupIssuesAsksForManyKeysAtOnce(t *testing.T) {
 					continue
 				}
 				key := "WID-" + strconv.Itoa(n)
-				project := "null"
+				project, parent := "null", "null"
 				if n == 2 {
 					project = `{"id":"p1","name":"Units","description":"Review at the level of the work."}`
+					parent = `{"identifier":"wid-1"}`
 				}
-				nodes = append(nodes, `{"identifier":"`+key+`","title":"Issue `+key+`","description":"","url":"https://linear.app/acme/issue/`+key+`","state":{"name":"Todo"},"project":`+project+`}`)
+				nodes = append(nodes, `{"identifier":"`+key+`","title":"Issue `+key+`","description":"","url":"https://linear.app/acme/issue/`+key+`","state":{"name":"Todo"},"project":`+project+`,"parent":`+parent+`}`)
 			}
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":{"issues":{"nodes":[` + strings.Join(nodes, ",") + `]}}}`))}, nil
@@ -230,7 +231,7 @@ func TestLookupIssuesAsksForManyKeysAtOnce(t *testing.T) {
 	if err != nil || len(found) != 30 || len(requests) != 2 || !strings.Contains(requests[0], `"UTF"`) {
 		t.Fatalf("%v %d found, %d requests", err, len(found), len(requests))
 	}
-	if i := found["WID-2"]; i.ProjectID != "p1" || i.Project != "Units" || i.ProjectDescription != "Review at the level of the work." {
+	if i := found["WID-2"]; i.ProjectID != "p1" || i.Project != "Units" || i.ProjectDescription != "Review at the level of the work." || i.Parent != "WID-1" {
 		t.Fatalf("%+v", i)
 	}
 	// Read again within five minutes: answered from the cache, the keys

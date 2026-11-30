@@ -222,6 +222,94 @@ func TestLinearScoperCutsUnitsWithTooManyPullRequests(t *testing.T) {
 	}
 }
 
+func TestLinearIssueScoperBuildsUnitsAroundOpenWork(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	issues.issues["WID-4"] = linearIssue("WID-4", "Old fix", "", "", "")
+	issues.issues["WID-5"] = linearIssue("WID-5", "Design", "", "", "")
+	child := linearIssue("WID-6", "Build it", "", "", "")
+	child.Parent = "WID-5"
+	issues.issues["WID-6"] = child
+	// Merged work alone makes no unit.
+	pull(t, f, 40, "merged", "WID-4: old fix", "", "old", f.clock.now)
+	// Work naming an issue and its parent is the sub-issue's; the parent's
+	// unit would hold only it, so there is none.
+	pull(t, f, 41, "open", "Build it", "Part of WID-5", "sam/wid-6-build", f.clock.now)
+	pull(t, f, 42, "merged", "Start building", "Fixes WID-6", "start", f.clock.now.Add(-time.Hour))
+	if err := f.store.putScope(ctx, SessionScope{Agent: "claude-code", SessionID: "s2", Repository: "o/r", Kind: reviewgroups.KindFix,
+		Title: "t", Intent: "i", IssueKeys: []ScopeIssueKey{{Key: "WID-3", Sources: []string{"branch"}}}, ExtractedAt: f.clock.now}); err != nil {
+		t.Fatal(err)
+	}
+	scoper := &LinearScoper{Store: f.store, Units: units, Linear: issues}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := units.Units(ctx, "o/r", LinearIssueScoperName)
+	byTitle := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		byTitle[u.Title] = u
+	}
+	if len(got) != 3 || !slices.Equal(unitMembers(byTitle["Build it"]), []string{"lWID-6", "p41", "p42"}) {
+		t.Fatalf("%+v", got)
+	}
+	// Kind is the sessions' scopes', else a feature.
+	if byTitle["Fix login"].Kind != reviewgroups.KindFix || byTitle["Build it"].Kind != reviewgroups.KindFeature {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestLinearProjectScoperPacksABigProjectBySubIssueTree(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	// LAU-0 is the root of LAU-1's tree; no work names either.
+	issues.issues["LAU-0"] = linearIssue("LAU-0", "Launch everything", "", "p2", "Launch")
+	site := linearIssue("LAU-1", "Launch site", "", "p2", "Launch")
+	site.Parent = "LAU-0"
+	issues.issues["LAU-1"] = site
+	for key, title := range map[string]string{"LAU-2": "Landing page", "LAU-3": "Pricing"} {
+		issue := linearIssue(key, title, "", "p2", "Launch")
+		issue.Parent = "LAU-1"
+		issues.issues[key] = issue
+	}
+	issues.issues["LAU-4"] = linearIssue("LAU-4", "Release notes", "", "p2", "Launch")
+	issues.issues["LAU-5"] = linearIssue("LAU-5", "Press kit", "", "p2", "Launch")
+	// 14 open pull requests, more than a unit holds: seven under LAU-0's
+	// tree, six on LAU-4 and one on LAU-5.
+	for n := 50; n < 64; n++ {
+		key := []string{"LAU-2", "LAU-3"}[n%2]
+		switch {
+		case n == 63:
+			key = "LAU-5"
+		case n >= 57:
+			key = "LAU-4"
+		}
+		pull(t, f, n, "open", key+": launch", "", "launch", f.clock.now)
+	}
+	if err := f.store.putScope(ctx, SessionScope{Agent: "claude-code", SessionID: "s3", Repository: "o/r", Kind: reviewgroups.KindChore,
+		Title: "t", Intent: "i", IssueKeys: []ScopeIssueKey{{Key: "LAU-4", Sources: []string{"branch"}}}, ExtractedAt: f.clock.now}); err != nil {
+		t.Fatal(err)
+	}
+	scoper := &LinearScoper{Project: true, Store: f.store, Units: units, Linear: issues}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := units.Units(ctx, "o/r", LinearProjectScoperName)
+	byTitle := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		byTitle[u.Title] = u
+	}
+	// Whole trees are packed, titled after their root; each unit lists only
+	// the issues its pull requests name.
+	tree, notes := byTitle["Launch: Launch everything"], byTitle["Launch: Release notes and 1 more"]
+	if len(got) != 3 || len(tree.Members) != 9 || !slices.Equal(unitMembers(tree)[:2], []string{"lLAU-2", "lLAU-3"}) ||
+		!slices.Equal(unitMembers(notes), []string{"lLAU-4", "lLAU-5", "p57", "p58", "p59", "p60", "p61", "p62", "p63", "ss3"}) || len(tree.Reasons) != 3 {
+		t.Fatalf("%+v", got)
+	}
+	if notes.Kind != reviewgroups.KindChore || notes.Members[0].Reason != "An issue of the Linear project Launch that the unit's work names." {
+		t.Fatalf("%+v", notes)
+	}
+}
+
 func TestClosingKeysReadListsAfterLinearsClosingWords(t *testing.T) {
 	for text, want := range map[string]string{
 		"Fixes WID-1, WID-2 and WID-3.":                         "WID-1\nWID-2\nWID-3",

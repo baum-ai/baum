@@ -79,7 +79,8 @@ func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store
 			return err
 		}
 		defer func() { _ = registry.Close() }()
-		runner = &decisionlog.WindowScoper{Store: store, Units: units, Registry: registry, Cycles: linearLookup(ctx), Mainline: decisionlog.LocalMainline(registry)}
+		lookup := linearLookup(ctx)
+		runner = &decisionlog.WindowScoper{Store: store, Units: units, Registry: registry, Cycles: lookup, Issues: lookup, Mainline: decisionlog.LocalMainline(registry)}
 	case decisionlog.FeatureScoperName:
 		runner = &decisionlog.FeatureScoper{Store: store, Units: units}
 	default:

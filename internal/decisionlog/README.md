@@ -1133,17 +1133,34 @@ requests they opened or made commits in form a unit.
   needed, a failed request) the run fails and every unit stays as it is.
 - **Units.** An issue's unit holds the issue (`linear_issue`, 1) and the pull
   requests (`pr_named`) and sessions (`session_named`) that name it; a
-  project's holds its named issues (`in_project`, 1) and the work naming any
-  of them; an issue in no project is in no project unit. A member named in a
-  branch, title, closing words or pull request has confidence 0.9, one named
-  only in a description or prompts 0.7, and its reason says which keys it
-  names where. Work that names an issue only in passing makes no unit: an
-  issue (or project) gets one once a branch, title, closing words or pull
-  request names it. A unit of more than 8 pull requests is cut, as the
-  session scoper cuts one, into the fewest even parts of consecutive
-  numbers, titled "(1 of 2)" and so on: each part holds the issues its pull
-  requests name (the first also those only sessions name) and the sessions
-  naming any of them.
+  project's holds the issues its pull requests name (`in_project`, 1) and the
+  work naming any of them; an issue in no project is in no project unit. A
+  member named in a branch, title, closing words or pull request has
+  confidence 0.9, one named only in a description or prompts 0.7, and its
+  reason says which keys it names where. Work that names an issue only in
+  passing makes no unit: an issue (or project) gets one once a branch,
+  title, closing words or pull request names it.
+- **Open work.** A unit is made only around an open pull request: an issue
+  or project whose pull requests are all merged or closed has none. Its
+  open pull requests are all in it; merged and closed ones of the window
+  join, the latest first, as far as the unit has room (8 pull requests).
+- **Sub-issues.** The issues' parents are read too, a level a round (4 at
+  most), so trees can be walked to their roots past a parent no work names.
+  Work that names an issue and one of its sub-issues (at any depth, by
+  `linear.Issue.Parent`) names only the sub-issue, so a parent issue gets a
+  unit only from work naming it alone.
+- **Packing.** A project's pull requests go to the sub-issue tree of their
+  first issue. Whole trees with open work, in root key order, are packed
+  into units of up to 8 open pull requests; a project that fits makes one
+  unit, with the merged pull requests of its other trees as room allows.
+  A project of several units titles each "Project: root issue title" (and
+  "and 2 more" for more trees). Only an issue, or tree, with more than 8
+  open pull requests is cut, into the fewest even parts of consecutive
+  numbers of its open pull requests alone, titled "(1 of 2)" and so on.
+  Each part holds the issues its pull requests name and the sessions naming
+  any of them.
+- **Kind.** The kind most of the unit's sessions' scopes give (the first to
+  reach it on a tie), else `feature`.
 - **Text.** The title is the issue's title (else its key) or the project's
   name. The intent is the issue's or project's description, cut at a line
   within 600 bytes (" …" marks the cut), else the issue's title or "The work
@@ -1187,13 +1204,32 @@ that landed in it. It makes no model call.
   are members (`pushed_in_window`, 0.9), each with the day it landed; their
   subjects and authors are kept in `window_commit` for the unit's page
   (`UnitFacts`). A default branch that cannot be read fails the run.
-- **Units.** A sprint with neither makes no unit. The title is the sprint's
+- **Recent sprints.** Only the sprint under way and the one before it make
+  units; older sprints of the 30 days make none.
+- **Linked work.** Inside a sprint, pull requests that share a link make a
+  unit of their own: the sub-issue tree root of a Linear issue key their
+  branch, title or closing words name, a root session that opened them or
+  made commits in them (the session scoper's `unitSessions`), a stack (one
+  based on another's branch) or a target branch other than the default. A
+  fork's head branch links nothing. Only keys Linear knows link, read with
+  their ancestors through `Issues` (`linear.Provider.LookupIssues`); without
+  Linear, keys of the teams the repository's branches name
+  (`issuePrefixes`). The unit is titled with the sprint and the issue most
+  of it names, with the issue's title, else the target branch, else its
+  first pull request's title, and a reason says what links its pull
+  requests. Pull requests no link joins that name issues of one Linear
+  project make a unit titled with the project.
+- **Units.** A sprint with no work makes no unit. The title is the sprint's
   dates ("Nov 16 – Nov 29, 2026"), led by the cycle's name for a cycle; the
-  intent is the cycle's description, else what landed in it. A sprint of more
-  than 8 pull requests or 24 commits (`maxUnitCommits`: each commit's
-  evidence takes a share of the unit review's 64 KiB) is cut by time into the
-  fewest parts that fit, as even as the kind needing the most parts comes,
-  titled "(1 of 2)" and so on.
+  intent is the cycle's description, else what the unit holds ("2 pull
+  requests merged, 1 open pull request and 3 commits that landed on main
+  without a pull request"). The pull requests no link joins, with the
+  commits, make the sprint's other unit. A linked unit or the other unit of
+  more than 8 pull requests or 24 commits (`maxUnitCommits`: each commit's
+  evidence takes a share of the unit review's 64 KiB) is cut by time into
+  the fewest parts that fit, as even as the kind needing the most parts
+  comes, titled "(1 of 2)" and so on. Its kind is the one most of its pull
+  requests' sessions give, else `feature`.
 - **Identity.** A unit keeps the ID of the current unit, else of the removed
   one, sharing most of its members.
 - `baum internal units <owner/name> --run time_window` runs it once through

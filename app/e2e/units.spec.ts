@@ -417,6 +417,59 @@ test("a sprint unit marks its commits without a pull request", async ({ page }) 
   await expect(page.getByRole("button", { name: "Approve unit…" })).toBeVisible();
 });
 
+test("Generate on a unit's page says why it failed, and queues on the next click", async ({
+  page,
+}) => {
+  const answers: Answers = { groups: [unitGroup({ versions: 0 })], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  // The first queueing fails; the second takes a moment, as reading a
+  // unit's members from GitHub does, then queues the unit's job.
+  let posts = 0;
+  await page.route(
+    (url) => url.pathname.endsWith("/api/jobs"),
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      posts++;
+      if (posts === 1) {
+        return route.fulfill({ status: 503, body: "the daemon is restarting" });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      answers.jobs = [
+        {
+          id: "unit-job",
+          clone: "",
+          repository: "acme/demo",
+          pr: 0,
+          state: "queued",
+          phase: "queued",
+          calls: 0,
+          tokens: 0,
+          repairs: 0,
+          actual_cost_usd: null,
+          group: ID,
+        },
+      ];
+      await route.fulfill({ json: { jobs: answers.jobs } });
+    },
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+
+  const generate = page.getByRole("button", { name: "Generate review" });
+  await generate.click();
+  await expect(
+    page.getByText(/Local request failed \(503\): the daemon is restarting/),
+  ).toBeVisible();
+  await expect(generate).toBeEnabled();
+
+  await generate.click();
+  await expect(page.getByRole("button", { name: "Starting…" })).toBeDisabled();
+  await expect(page.getByText(/Local request failed/)).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: /unit review/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Starting…" })).toHaveCount(0);
+  expect(posts).toBe(2);
+});
+
 test("a pull request's Part of strip opens the unit's page", async ({ page }) => {
   await signIn(page);
   await go(page, "repository=acme%2Fdemo&pr=7");

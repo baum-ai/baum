@@ -66,6 +66,9 @@ type WindowScoper struct {
 	Registry Registry
 	// Cycles reads Linear cycles; nil uses date windows only.
 	Cycles CycleLookup
+	// Issues reads the Linear issues pull requests name, to link them by
+	// issue tree and project; nil links them by key prefix alone.
+	Issues IssueLookup
 	// Mainline reads the default branch's commits; nil reads none.
 	Mainline Mainline
 
@@ -111,15 +114,24 @@ type windowPull struct {
 	number int
 	merged bool
 	at     time.Time
+	// title, head and base are its title and branches; head is "" for a
+	// fork's, base "" when it is the default branch.
+	title, head, base string
 }
 
-// Scope returns a unit per window of the last LinearWindow with work in it,
-// keeping the IDs of the current units, else of removed ones, sharing most
-// of their members.
+// Scope returns the units of the current and the previous window of the
+// last LinearWindow with work in them, keeping the IDs of the current units,
+// else of removed ones, sharing most of their members.
 func (x *WindowScoper) Scope(ctx context.Context, repository string, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
 	now := x.Store.now()
 	since := now.Add(-LinearWindow)
 	windows, err := x.windows(ctx, repository, since, now)
+	if err != nil {
+		return nil, err
+	}
+	// Recent work only: the sprint under way and the one that just ended.
+	windows = windows[max(0, len(windows)-2):]
+	links, err := x.Store.windowLinks(ctx, repository, since.UnixMilli(), x.Issues)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +167,7 @@ func (x *WindowScoper) Scope(ctx context.Context, repository string, current []r
 	}
 	var units []reviewgroups.Unit
 	for _, w := range windows {
-		units = append(units, w.units(repository, branch)...)
+		units = append(units, w.units(repository, branch, links)...)
 	}
 	removed, err := x.Units.RemovedUnits(ctx, repository, x.Name())
 	if err != nil {
@@ -329,7 +341,8 @@ ON CONFLICT(repository, sha) DO UPDATE SET subject=excluded.subject, author=excl
 // or open, not a draft and updated since: each at when it merged or was last
 // updated.
 func (s *Store) windowPulls(ctx context.Context, repository string, since int64) ([]windowPull, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT number, merged_at IS NOT NULL, COALESCE(merged_at, updated_at) FROM pull_request
+	rows, err := s.db.QueryContext(ctx, `SELECT number, merged_at IS NOT NULL, COALESCE(merged_at, updated_at), title,
+CASE WHEN cross_repository THEN '' ELSE head_ref END, CASE WHEN base_ref=default_branch THEN '' ELSE base_ref END FROM pull_request
 WHERE repository=? COLLATE NOCASE AND bot=0 AND (merged_at>=? OR (state='open' AND draft=0 AND updated_at>=?)) ORDER BY number`, repository, since, since)
 	if err != nil {
 		return nil, err
@@ -339,7 +352,7 @@ WHERE repository=? COLLATE NOCASE AND bot=0 AND (merged_at>=? OR (state='open' A
 	for rows.Next() {
 		var p windowPull
 		var at int64
-		if err := rows.Scan(&p.number, &p.merged, &at); err != nil {
+		if err := rows.Scan(&p.number, &p.merged, &at, &p.title, &p.head, &p.base); err != nil {
 			return nil, err
 		}
 		p.at = time.UnixMilli(at)
@@ -348,62 +361,136 @@ WHERE repository=? COLLATE NOCASE AND bot=0 AND (merged_at>=? OR (state='open' A
 	return out, rows.Err()
 }
 
-// units makes the window's units: one, or when it holds more than
-// reviewgroups.MaxUnitPullRequests pull requests or maxUnitCommits commits, the fewest
-// parts that fit, cut by time (pull requests at when they merged or were
-// last updated), as even as the members that need the most parts come, each
-// titled "(1 of 2)" and so on.
-func (w window) units(repository, branch string) []reviewgroups.Unit {
+// windowLinks is what links a repository's pull requests (units): by
+// number, the link keys of the Linear issue trees their branch, title or
+// closing words name ("issue:ROOT") and of the root sessions that opened
+// them or made commits in them ("session:ID"), those sessions' kinds, and
+// the Linear project of their first issue; with the issues read.
+type windowLinks struct {
+	links    map[int][]string
+	kinds    map[int][]reviewgroups.Kind
+	projects map[int]string
+	issues   map[string]linear.Issue
+}
+
+// windowLinks reads them. Only keys Linear knows link, read through lookup
+// with their ancestors; without Linear (lookup nil or not connected), keys
+// whose team prefix the repository's branches use. A failed Linear request
+// fails.
+func (s *Store) windowLinks(ctx context.Context, repository string, since int64, lookup IssueLookup) (windowLinks, error) {
+	out := windowLinks{links: map[int][]string{}, kinds: map[int][]reviewgroups.Kind{}, projects: map[int]string{}}
+	mentions, err := s.pullMentions(ctx, repository, since)
+	if err != nil {
+		return out, err
+	}
+	var keys []string
+	named := map[int][]string{}
+	for _, m := range mentions {
+		firm := slices.ContainsFunc(linearPlaces, func(p linearPlace) bool { return p.firm && slices.Contains(m.where, p.where) })
+		if n, err := strconv.Atoi(m.ref.ID); err == nil && firm {
+			named[n] = append(named[n], m.key)
+			if !slices.Contains(keys, m.key) {
+				keys = append(keys, m.key)
+			}
+		}
+	}
+	var known func(string) bool
+	if lookup != nil && len(keys) > 0 {
+		issues, err := lookupWithAncestors(ctx, lookup, keys[:min(len(keys), maxLinearKeys)])
+		switch {
+		case err == nil:
+			out.issues = issues
+			known = func(k string) bool { _, ok := issues[k]; return ok }
+		case !errors.Is(err, linear.ErrNotConnected):
+			return out, err
+		}
+	}
+	if known == nil {
+		prefixes, err := s.issuePrefixes(ctx, repository)
+		if err != nil {
+			return out, err
+		}
+		known = func(k string) bool { return slices.Contains(prefixes, keyPrefix(k)) }
+	}
+	for n, ks := range named {
+		for _, k := range ks {
+			if !known(k) {
+				continue
+			}
+			key := "issue:" + rootOf(out.issues, k)
+			if !slices.Contains(out.links[n], key) {
+				out.links[n] = append(out.links[n], key)
+			}
+			if p := out.issues[k].Project; p != "" && out.projects[n] == "" {
+				out.projects[n] = p
+			}
+		}
+	}
+	sessions, err := s.unitSessions(ctx, repository)
+	if err != nil {
+		return out, err
+	}
+	for _, session := range sessions {
+		for _, p := range session.pulls {
+			out.links[p.Number] = append(out.links[p.Number], "session:"+session.scope.SessionID)
+			if session.scope.Kind != "" {
+				out.kinds[p.Number] = append(out.kinds[p.Number], session.scope.Kind)
+			}
+		}
+	}
+	return out, nil
+}
+
+// units makes the window's units. Pull requests linked by a Linear issue
+// tree, a session (links), a stack (one based on another's branch) or a
+// shared target branch other than the default make a unit of their own;
+// the rest that name issues of one Linear project make one of that
+// project's; the others, with the commits, are cut by time (parts). Each
+// unit's kind is the one most of its pull requests' sessions give.
+func (w window) units(repository, branch string, links windowLinks) []reviewgroups.Unit {
 	if len(w.prs) == 0 && len(w.commits) == 0 {
 		return nil
 	}
 	branch = cmp.Or(branch, "the default branch")
-	type item struct {
-		at     time.Time
-		pull   *windowPull
-		commit *gitlocal.LogCommit
-	}
-	items := make([]item, 0, len(w.prs)+len(w.commits))
-	for i := range w.prs {
-		items = append(items, item{at: w.prs[i].at, pull: &w.prs[i]})
-	}
-	for i := range w.commits {
-		at, _ := time.Parse(time.RFC3339, w.commits[i].Date)
-		items = append(items, item{at: at, commit: &w.commits[i]})
-	}
-	slices.SortStableFunc(items, func(a, b item) int { return a.at.Compare(b.at) })
-	// The kind of member that needs more parts sets their sizes, evenly; the
-	// other only keeps within its bound.
-	byPulls, byCommits := (len(w.prs)+reviewgroups.MaxUnitPullRequests-1)/reviewgroups.MaxUnitPullRequests, (len(w.commits)+maxUnitCommits-1)/maxUnitCommits
-	perPull, perCommit := reviewgroups.MaxUnitPullRequests, maxUnitCommits
-	if byPulls >= byCommits {
-		perPull = (len(w.prs) + byPulls - 1) / max(byPulls, 1)
-	} else {
-		perCommit = (len(w.commits) + byCommits - 1) / byCommits
-	}
-	var parts [][]reviewgroups.Member
-	pulls, commits := 0, 0
-	for _, it := range items {
-		full := (it.pull != nil && pulls == perPull) || (it.commit != nil && commits == perCommit)
-		if len(parts) == 0 || full {
-			parts, pulls, commits = append(parts, nil), 0, 0
+	// Union the pull requests sharing a link key, the first holder of each.
+	root := make([]int, len(w.prs))
+	find := func(i int) int {
+		for root[i] != i {
+			i = root[i]
 		}
-		var m reviewgroups.Member
-		switch {
-		case it.pull != nil && it.pull.merged:
-			pulls++
-			m = reviewgroups.Member{Ref: reviewgroups.PullRequestRef(it.pull.number), Method: MethodMergedInWindow, Confidence: 1,
-				Reason: "Merged on " + it.at.UTC().Format("Jan 2") + "."}
-		case it.pull != nil:
-			pulls++
-			m = reviewgroups.Member{Ref: reviewgroups.PullRequestRef(it.pull.number), Method: MethodOpenInWindow, Confidence: 0.8,
-				Reason: "Open, last updated on " + it.at.UTC().Format("Jan 2") + "."}
-		default:
-			commits++
-			m = reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: it.commit.SHA}, Method: MethodPushedInWindow, Confidence: 0.9,
-				Reason: fmt.Sprintf("Landed on %s on %s, in no pull request.", branch, it.at.UTC().Format("Jan 2"))}
+		return i
+	}
+	keysOf := make(map[int][]string, len(w.prs))
+	holder, count, heads := map[string]int{}, map[string]int{}, map[string]bool{}
+	for i, p := range w.prs {
+		root[i] = i
+		heads[p.head] = true
+		keys := slices.Clone(links.links[p.number])
+		if p.head != "" {
+			keys = append(keys, "head:"+p.head)
 		}
-		parts[len(parts)-1] = append(parts[len(parts)-1], m)
+		// A base that is another's head is a stack; one shared, a target.
+		if p.base != "" {
+			keys = append(keys, "head:"+p.base, "base:"+p.base)
+		}
+		keysOf[p.number] = keys
+		for _, k := range keys {
+			count[k]++
+			if j, ok := holder[k]; ok {
+				root[find(i)] = find(j)
+			} else {
+				holder[k] = i
+			}
+		}
+	}
+	groups := map[int][]windowPull{}
+	var order []int
+	for i, p := range w.prs {
+		r := find(i)
+		if groups[r] == nil {
+			order = append(order, r)
+		}
+		groups[r] = append(groups[r], p)
 	}
 	span := w.span()
 	title, intent := span, ""
@@ -417,19 +504,224 @@ func (w window) units(repository, branch string) []reviewgroups.Unit {
 		reasons = append(reasons, fmt.Sprintf("The work of the %d-day window %s: pull requests merged in it, open ones updated in it, and commits that landed on %s in it without a pull request.", w.days, span, branch),
 			"Windows start on a Monday (UTC) and are as long as the repository's settings say; with Linear connected, a team's cycles are the windows.")
 	}
-	out := make([]reviewgroups.Unit, 0, len(parts))
-	for i, members := range parts {
-		u := reviewgroups.Unit{Repository: repository, Title: title, Reasons: slices.Clone(reasons), Members: members}
-		u.Intent = cmp.Or(intent, fmt.Sprintf("The work that landed on %s in %s: %s and %s without a pull request.", branch, span,
-			plural(len(u.PullRequests()), "pull request", "pull requests"), plural(len(u.Commits()), "commit", "commits")))
-		if len(parts) > 1 {
-			u.Title = fmt.Sprintf("%s (%d of %d)", title, i+1, len(parts))
-			u.Reasons = append(u.Reasons, fmt.Sprintf("Its %s and %s are more than a unit holds (%d and %d); this is part %d of %d, by time.",
-				plural(len(w.prs), "pull request", "pull requests"), plural(len(w.commits), "commit", "commits"), reviewgroups.MaxUnitPullRequests, maxUnitCommits, i+1, len(parts)))
+	var out []reviewgroups.Unit
+	// add makes the units of one group: its parts, each with why its pull
+	// requests belong together (why).
+	add := func(title string, why func(part []int) string, parts [][]reviewgroups.Member, prs, commits int) {
+		for i, members := range parts {
+			u := reviewgroups.Unit{Repository: repository, Title: title, Reasons: slices.Clone(reasons), Members: members}
+			if why != nil {
+				u.Reasons = append(u.Reasons, why(u.PullRequests()))
+			}
+			u.Intent = cmp.Or(intent, windowWork("The work of "+span, members, branch))
+			var unitKinds []reviewgroups.Kind
+			for _, number := range u.PullRequests() {
+				unitKinds = append(unitKinds, links.kinds[number]...)
+			}
+			u.Kind = mostKind(unitKinds)
+			if len(parts) > 1 {
+				u.Title = fmt.Sprintf("%s (%d of %d)", title, i+1, len(parts))
+				var held []string
+				if prs > 0 {
+					held = append(held, plural(prs, "pull request", "pull requests"))
+				}
+				if commits > 0 {
+					held = append(held, plural(commits, "commit", "commits"))
+				}
+				u.Reasons = append(u.Reasons, fmt.Sprintf("Its %s are more than a unit holds (%d pull requests and %d commits); this is part %d of %d, by time.",
+					joinAnd(held), reviewgroups.MaxUnitPullRequests, maxUnitCommits, i+1, len(parts)))
+			}
+			out = append(out, u)
 		}
-		out = append(out, u)
+	}
+	// why says what links a part's pull requests: the keys of theirs that
+	// link others.
+	why := func(part []int) string {
+		var by, issues, targets []string
+		var session, stack bool
+		for _, n := range part {
+			for _, k := range keysOf[n] {
+				kind, value, _ := strings.Cut(k, ":")
+				switch {
+				case count[k] < 2:
+				case kind == "issue" && !slices.Contains(issues, value):
+					issues = append(issues, value)
+				case kind == "session":
+					session = true
+				case kind == "head" && heads[value]:
+					stack = true
+				case kind == "base" && !slices.Contains(targets, value):
+					targets = append(targets, value)
+				}
+			}
+		}
+		if len(issues) > 0 {
+			slices.SortFunc(issues, compareKeys)
+			by = append(by, "name the Linear issue "+joinAnd(issues)+" or its sub-issues")
+		}
+		if session {
+			by = append(by, "came from the same agent session")
+		}
+		if stack {
+			by = append(by, "are stacked on each other's branches")
+		}
+		if len(targets) > 0 {
+			by = append(by, "target the branch "+joinAnd(targets))
+		}
+		return "Its pull requests belong together: they " + joinAnd(by) + "."
+	}
+	var rest []windowPull
+	byProject := map[string][]windowPull{}
+	var projects []string
+	for _, r := range order {
+		group := groups[r]
+		if len(group) == 1 {
+			if p := links.projects[group[0].number]; p != "" {
+				if byProject[p] == nil {
+					projects = append(projects, p)
+				}
+				byProject[p] = append(byProject[p], group[0])
+			} else {
+				rest = append(rest, group[0])
+			}
+			continue
+		}
+		add(title+" · "+groupName(group, keysOf, count, links.issues), why, w.parts(group, nil, branch), len(group), 0)
+	}
+	for _, p := range projects {
+		if len(byProject[p]) == 1 {
+			rest = append(rest, byProject[p]...)
+			continue
+		}
+		add(title+" · "+p, func([]int) string { return "Its pull requests name issues of the Linear project " + p + "." },
+			w.parts(byProject[p], nil, branch), len(byProject[p]), 0)
+	}
+	if len(rest) > 0 || len(w.commits) > 0 {
+		var other func([]int) string
+		if len(rest) < len(w.prs) {
+			other = func([]int) string {
+				return "Its pull requests share no Linear issue, project, session or branch with others of the window."
+			}
+		}
+		add(title, other, w.parts(rest, w.commits, branch), len(rest), len(w.commits))
 	}
 	return out
+}
+
+// groupName names a group of linked pull requests: the Linear issue most of
+// them name, with its title; else the target branch they share; else its
+// first pull request's title.
+func groupName(group []windowPull, keysOf map[int][]string, count map[string]int, issues map[string]linear.Issue) string {
+	named := map[string]int{}
+	best := ""
+	for _, p := range group {
+		for _, k := range keysOf[p.number] {
+			if count[k] < 2 || !strings.HasPrefix(k, "issue:") && !strings.HasPrefix(k, "base:") {
+				continue
+			}
+			named[k]++
+			// Issues before branches, then the most named, then the lowest.
+			better := best == "" || strings.HasPrefix(k, "issue:") && !strings.HasPrefix(best, "issue:") ||
+				strings.HasPrefix(k, "issue:") == strings.HasPrefix(best, "issue:") && (named[k] > named[best] || named[k] == named[best] && k < best)
+			if better {
+				best = k
+			}
+		}
+	}
+	kind, value, _ := strings.Cut(best, ":")
+	switch kind {
+	case "issue":
+		if t := strings.TrimSpace(issues[value].Title); t != "" {
+			return value + " " + t
+		}
+		return value
+	case "base":
+		return "branch " + value
+	}
+	return cmp.Or(strings.TrimSpace(group[0].title), fmt.Sprintf("#%d", group[0].number))
+}
+
+// parts cuts pull requests and commits into the fewest parts that fit
+// reviewgroups.MaxUnitPullRequests pull requests and maxUnitCommits
+// commits, by time (pull requests at when they merged or were last
+// updated), as even as the members that need the most parts come.
+func (w window) parts(prs []windowPull, commits []gitlocal.LogCommit, branch string) [][]reviewgroups.Member {
+	type item struct {
+		at     time.Time
+		pull   *windowPull
+		commit *gitlocal.LogCommit
+	}
+	items := make([]item, 0, len(prs)+len(commits))
+	for i := range prs {
+		items = append(items, item{at: prs[i].at, pull: &prs[i]})
+	}
+	for i := range commits {
+		at, _ := time.Parse(time.RFC3339, commits[i].Date)
+		items = append(items, item{at: at, commit: &commits[i]})
+	}
+	slices.SortStableFunc(items, func(a, b item) int { return a.at.Compare(b.at) })
+	// The kind of member that needs more parts sets their sizes, evenly; the
+	// other only keeps within its bound.
+	byPulls, byCommits := (len(prs)+reviewgroups.MaxUnitPullRequests-1)/reviewgroups.MaxUnitPullRequests, (len(commits)+maxUnitCommits-1)/maxUnitCommits
+	perPull, perCommit := reviewgroups.MaxUnitPullRequests, maxUnitCommits
+	if byPulls >= byCommits {
+		perPull = (len(prs) + byPulls - 1) / max(byPulls, 1)
+	} else {
+		perCommit = (len(commits) + byCommits - 1) / byCommits
+	}
+	var parts [][]reviewgroups.Member
+	pulls, ncommits := 0, 0
+	for _, it := range items {
+		full := (it.pull != nil && pulls == perPull) || (it.commit != nil && ncommits == perCommit)
+		if len(parts) == 0 || full {
+			parts, pulls, ncommits = append(parts, nil), 0, 0
+		}
+		var m reviewgroups.Member
+		switch {
+		case it.pull != nil && it.pull.merged:
+			pulls++
+			m = reviewgroups.Member{Ref: reviewgroups.PullRequestRef(it.pull.number), Method: MethodMergedInWindow, Confidence: 1,
+				Reason: "Merged on " + it.at.UTC().Format("Jan 2") + "."}
+		case it.pull != nil:
+			pulls++
+			m = reviewgroups.Member{Ref: reviewgroups.PullRequestRef(it.pull.number), Method: MethodOpenInWindow, Confidence: 0.8,
+				Reason: "Open, last updated on " + it.at.UTC().Format("Jan 2") + "."}
+		default:
+			ncommits++
+			m = reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: it.commit.SHA}, Method: MethodPushedInWindow, Confidence: 0.9,
+				Reason: fmt.Sprintf("Landed on %s on %s, in no pull request.", branch, it.at.UTC().Format("Jan 2"))}
+		}
+		parts[len(parts)-1] = append(parts[len(parts)-1], m)
+	}
+	return parts
+}
+
+// windowWork says what members hold: "<lead>: 2 pull requests merged, 1
+// open pull request and 3 commits that landed on main without a pull
+// request."
+func windowWork(lead string, members []reviewgroups.Member, branch string) string {
+	var merged, open, commits int
+	for _, m := range members {
+		switch m.Method {
+		case MethodMergedInWindow:
+			merged++
+		case MethodOpenInWindow:
+			open++
+		case MethodPushedInWindow:
+			commits++
+		}
+	}
+	var parts []string
+	if merged > 0 {
+		parts = append(parts, plural(merged, "pull request", "pull requests")+" merged")
+	}
+	if open > 0 {
+		parts = append(parts, plural(open, "open pull request", "open pull requests"))
+	}
+	if commits > 0 {
+		parts = append(parts, plural(commits, "commit", "commits")+" that landed on "+branch+" without a pull request")
+	}
+	return lead + ": " + joinAnd(parts) + "."
 }
 
 // span is the window's days, its last day included: "Nov 16 – Nov 29, 2026".
