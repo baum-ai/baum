@@ -423,10 +423,12 @@ type PreviousVersion struct {
 	// no section's details are reused: only the details stage places images.
 	// It is never part of the bundle.
 	Attachments []string `json:"-"`
-	// HunkPaths is the path of each hunk of the bundle the version is reused
-	// for, by hunk ID, which Partial sections are matched by. It is never
-	// part of the bundle.
-	HunkPaths map[string]string `json:"-"`
+	// HunkPaths and HunkMembers are the path of each hunk of the bundle the
+	// version is reused for, and the members whose diffs hold it, by hunk ID,
+	// which member sections are matched by. They are never part of the
+	// bundle.
+	HunkPaths   map[string]string `json:"-"`
+	HunkMembers map[string][]int  `json:"-"`
 }
 
 type PreviousSection struct {
@@ -435,12 +437,12 @@ type PreviousSection struct {
 	Kind              string          `json:"kind"`
 	HunkContentHashes []string        `json:"hunk_content_hashes"`
 	Content           json.RawMessage `json:"content,omitempty"`
-	// Partial details also stand for a section that adds hunks to these in
-	// the files they change (PreviousVersion.HunkPaths), whatever its ID: a
-	// member's section a review of several pull requests reuses by
-	// reference, whose text points to the member's review. It is never part
-	// of the bundle.
-	Partial bool `json:"-"`
+	// Member, when not 0, is the pull request whose review wrote the section,
+	// which a review of several pull requests reuses by reference: its
+	// details also stand for a section that adds to its hunks only other
+	// members' changes to the same code (review.ReusableSectionDetails). It
+	// is never part of the bundle.
+	Member int `json:"-"`
 }
 
 // Sources records which bundle parts had data available.

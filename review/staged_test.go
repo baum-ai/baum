@@ -294,36 +294,52 @@ func TestAssembleStagedCompletes(t *testing.T) {
 	checkEqual(t, "The parser.", doc["summary"].(map[string]any)["context"].(map[string]any)["area"].(map[string]any)["text"])
 }
 
-// A Partial section's details, a member's reused by reference, are reused
-// for a section, whatever its ID, that adds hunks to its own in the files its
-// hunks change, as a later member of a stack changes the same code again;
-// never for one that leaves one of its hunks out or changes another file.
-// Any other section's are reused only for the same ID and hunks.
-func TestReusablePartialSectionDetails(t *testing.T) {
+// A member section's details, reused by reference, stand for a section,
+// whatever its ID, that adds to its hunks only a later stack member's changes
+// to the same files: hunks of a member whose diff also holds one of the
+// section's. A sibling member's hunk (as when two members conflict), one of
+// the section's own member (its other sections), another file's, or a
+// missing hunk of its own needs details written; the member's ID with the
+// same hunks still takes them. Any other section's need the same ID and
+// hunks.
+func TestReusableMemberSectionDetails(t *testing.T) {
 	member := stagedDetails("sec_pr7_parser", testHunk)
 	previous := &bundlepkg.PreviousVersion{
-		Sections:  []bundlepkg.PreviousSection{{ID: "sec_pr7_parser", HunkContentHashes: []string{testHunk}, Content: encodeJSON(t, member), Partial: true}},
-		HunkPaths: map[string]string{testHunk: "main.go", stagedTestHunk: "main.go"},
+		Sections:    []bundlepkg.PreviousSection{{ID: "sec_pr7_parser", HunkContentHashes: []string{testHunk}, Content: encodeJSON(t, member), Member: 7}},
+		HunkPaths:   map[string]string{testHunk: "main.go", stagedTestHunk: "main.go"},
+		HunkMembers: map[string][]int{testHunk: {7, 8}, stagedTestHunk: {8}},
 	}
-	outline := func(id string, hunks ...string) []byte {
-		return encodeJSON(t, map[string]any{"sections": []any{map[string]any{"id": id, "hunks": hunks}}})
+	reused := func(id string, hunks ...string) bool {
+		outline := encodeJSON(t, map[string]any{"sections": []any{map[string]any{"id": id, "hunks": hunks}}})
+		return ReusableSectionDetails(previous, outline, nil)[id] != nil
 	}
-	for _, id := range []string{"sec_pr7_parser", "sec_parser"} {
-		if reusable := ReusableSectionDetails(previous, outline(id, testHunk, stagedTestHunk), nil); reusable[id] == nil {
-			t.Fatalf("%s: a member section not reused for the same file's hunks: %v", id, reusable)
+	if !reused("sec_pr7_parser", testHunk, stagedTestHunk) || !reused("sec_parser", testHunk, stagedTestHunk) {
+		t.Fatal("a member section not reused for a later stack member's change to its file")
+	}
+	if reused("sec_pr7_parser", stagedTestHunk) {
+		t.Fatal("a member section reused without its hunk")
+	}
+	for name, owners := range map[string][]int{"a sibling member's": {8}, "its own member's": {7, 8}} {
+		previous.HunkMembers = map[string][]int{testHunk: {7}, stagedTestHunk: owners}
+		if name == "its own member's" {
+			previous.HunkMembers[testHunk] = []int{7, 8}
+		}
+		if reused("sec_parser", testHunk, stagedTestHunk) || reused("sec_pr7_parser", testHunk, stagedTestHunk) {
+			t.Fatalf("a member section reused with %s hunk", name)
 		}
 	}
-	if reusable := ReusableSectionDetails(previous, outline("sec_pr7_parser", stagedTestHunk), nil); len(reusable) != 0 {
-		t.Fatalf("a member section reused without its hunk: %v", reusable)
+	if !reused("sec_pr7_parser", testHunk) {
+		t.Fatal("a member section not reused under its ID with its hunks")
 	}
+	previous.HunkMembers = map[string][]int{testHunk: {7, 8}, stagedTestHunk: {8}}
 	previous.HunkPaths[stagedTestHunk] = "main_test.go"
-	if reusable := ReusableSectionDetails(previous, outline("sec_pr7_parser", testHunk, stagedTestHunk), nil); len(reusable) != 0 {
-		t.Fatalf("a member section reused for another file's hunk: %v", reusable)
+	if reused("sec_parser", testHunk, stagedTestHunk) {
+		t.Fatal("a member section reused for another file's hunk")
 	}
 	previous.HunkPaths[stagedTestHunk] = "main.go"
-	previous.Sections[0].Partial = false
-	if reusable := ReusableSectionDetails(previous, outline("sec_pr7_parser", testHunk, stagedTestHunk), nil); len(reusable) != 0 {
-		t.Fatalf("a whole section reused for more hunks: %v", reusable)
+	previous.Sections[0].Member = 0
+	if reused("sec_pr7_parser", testHunk, stagedTestHunk) {
+		t.Fatal("a whole section reused for more hunks")
 	}
 }
 

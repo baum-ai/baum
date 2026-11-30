@@ -473,7 +473,7 @@ func TestMemberSectionsOfATileReview(t *testing.T) {
 	if err := json.Unmarshal(notes.Content, &section); err != nil {
 		t.Fatal(err)
 	}
-	if notes.ID != "sec_pr7_notes" || !notes.Partial || section.Summary.Text != "Adds notes. Details are in #7's review." || len(section.Summary.Anchors) != 1 ||
+	if notes.ID != "sec_pr7_notes" || notes.Member != 7 || section.Summary.Text != "Adds notes. Details are in #7's review." || len(section.Summary.Anchors) != 1 ||
 		len(section.Risks) != 1 || section.Risks[0].Source != "model" || len(section.Risks[0].Anchors) != 1 {
 		t.Fatalf("section %s", notes.Content)
 	}

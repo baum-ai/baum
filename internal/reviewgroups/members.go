@@ -161,10 +161,9 @@ func MemberSectionID(number int, id string) string {
 // MemberSections is each member's saved review sections as a previous
 // version whose section details a review of several pull requests reuses
 // (agent.StagedRun.Reuse): a section of that review with a member section's
-// MemberSectionID and at least its hunks takes its details by reference
-// (bundle.PreviousSection.Partial). In a stack, a later member's diff holds
-// an earlier member's changes too, so a unit section often adds those hunks
-// to a member's. Hunk IDs hash their content, so the same hunks are the same
+// MemberSectionID and the same hunks takes its details by reference, and so
+// does any section holding its hunks and a later stack member's changes to
+// the same files again (bundle.PreviousSection.Member). Hunk IDs hash their content, so the same hunks are the same
 // code; each version keeps its member's hunk ranges, so the run can move its
 // line anchors to where the hunks are now. A tile review (baum.review/2)
 // offers each section's gist and active risks (tileSections).
@@ -195,7 +194,7 @@ func MemberSections(members []MemberReview) ([]*bundle.PreviousVersion, error) {
 		for i := range previous.Sections {
 			previous.Sections[i].ID = MemberSectionID(member.Number, previous.Sections[i].ID)
 			previous.Sections[i].Content = byReference(previous.Sections[i].Content, member.Number)
-			previous.Sections[i].Partial = true
+			previous.Sections[i].Member = member.Number
 		}
 		out = append(out, previous)
 	}

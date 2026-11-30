@@ -62,11 +62,11 @@ const MaxGroupMembers = 8
 // checkout archive, merges their bundles, unpacks each member's checkout at
 // members/<number>/ in the run directory, writes members.json there, and
 // returns the merged assembly with the decorator that fills the document's
-// stack and its sections' members.
-func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail func(Category, error) error, interrupted func(error) error) (assemble.Result, func([]byte) []byte, error) {
+// stack and its sections' members, and the members of each hunk.
+func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail func(Category, error) error, interrupted func(error) error) (assemble.Result, func([]byte) []byte, map[string][]int, error) {
 	group := o.Group
 	if len(group.Members) == 0 || len(group.Members) > MaxGroupMembers {
-		return assemble.Result{}, nil, fail(CategoryInput, fmt.Errorf("a review group has 1 to %d pull requests, not %d", MaxGroupMembers, len(group.Members)))
+		return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("a review group has 1 to %d pull requests, not %d", MaxGroupMembers, len(group.Members)))
 	}
 	request := o.Request
 	limits := request.Limits
@@ -79,30 +79,30 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 	paths := make([]string, 0, len(group.Members))
 	for _, member := range group.Members {
 		if member.Number <= 0 || member.ReviewVersion <= 0 {
-			return assemble.Result{}, nil, fail(CategoryInput, fmt.Errorf("pull request #%d of the group has no saved review", member.Number))
+			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d of the group has no saved review", member.Number))
 		}
 		path := filepath.Join(archives, "member-"+strconv.Itoa(member.Number)+".tar.gz")
 		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return assemble.Result{}, nil, err
+			return assemble.Result{}, nil, nil, err
 		}
 		assembled, err := o.Assembler.Assemble(ctx, assemble.Request{Repository: request.Repository, Number: member.Number, Limits: share, Checkout: file})
 		closeErr := file.Close()
 		if err != nil {
 			err = interrupted(err)
 			if CategoryOf(err) != "" {
-				return assemble.Result{}, nil, err
+				return assemble.Result{}, nil, nil, err
 			}
 			if errors.Is(err, github.ErrNotFound) {
 				err = fmt.Errorf("pull request %s#%d was not found: it does not exist, or your token cannot see it: %w", request.Repository, member.Number, err)
 			}
-			return assemble.Result{}, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w", member.Number, err))
+			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w", member.Number, err))
 		}
 		if closeErr != nil {
-			return assemble.Result{}, nil, closeErr
+			return assemble.Result{}, nil, nil, closeErr
 		}
 		if member.Head != "" && assembled.Head != member.Head {
-			return assemble.Result{}, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w; start it again", member.Number, ErrHeadChanged))
+			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w; start it again", member.Number, ErrHeadChanged))
 		}
 		members = append(members, assemble.GroupMember{Number: member.Number, Result: assembled})
 		paths = append(paths, path)
@@ -110,23 +110,23 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 	merged, err := assemble.MergeGroup(ctx, assemble.GroupText{Name: group.Name, About: group.About, Evidence: group.Evidence}, members, request.Previous, limits.Caps, o.Redactor)
 	if err != nil {
 		if err = interrupted(err); CategoryOf(err) != "" {
-			return assemble.Result{}, nil, err
+			return assemble.Result{}, nil, nil, err
 		}
-		return assemble.Result{}, nil, fail(CategoryInput, err)
+		return assemble.Result{}, nil, nil, fail(CategoryInput, err)
 	}
 	if err := review.FitPreviousHunkAnchors(&merged.Bundle); err != nil {
-		return assemble.Result{}, nil, fail(CategoryInput, fmt.Errorf("previous group review: %w", err))
+		return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("previous group review: %w", err))
 	}
 	for i, member := range group.Members {
 		dir := filepath.Join(runDir, "members", strconv.Itoa(member.Number))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return assemble.Result{}, nil, err
+			return assemble.Result{}, nil, nil, err
 		}
 		if err := bundle.UnpackCheckout(ctx, paths[i], dir, share.Checkout); err != nil {
 			if err = interrupted(err); CategoryOf(err) != "" {
-				return assemble.Result{}, nil, err
+				return assemble.Result{}, nil, nil, err
 			}
-			return assemble.Result{}, nil, fail(CategoryInput, fmt.Errorf("unpacking the checkout of #%d: %w", member.Number, err))
+			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("unpacking the checkout of #%d: %w", member.Number, err))
 		}
 	}
 	reviews := group.MemberReviews
@@ -134,13 +134,13 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 		reviews = []byte("[]\n")
 	}
 	if err := os.WriteFile(filepath.Join(runDir, "members.json"), reviews, 0o400); err != nil {
-		return assemble.Result{}, nil, err
+		return assemble.Result{}, nil, nil, err
 	}
 	stack := documentStack{Title: stackTitle(merged.Bundle.PullRequest.Title)}
 	for i, member := range group.Members {
 		stack.Members = append(stack.Members, stackMember{Number: member.Number, HeadSHA: members[i].Result.Head, ReviewVersion: member.ReviewVersion})
 	}
-	return merged.Result, groupDecorator(stack, merged.HunkMembers), nil
+	return merged.Result, groupDecorator(stack, merged.HunkMembers), merged.HunkMembers, nil
 }
 
 // stackTitle is a name as a stack title: on one line and cut to a title's
@@ -220,12 +220,12 @@ func groupDecorator(stack documentStack, hunkMembers map[string][]int) func([]by
 }
 
 // withMemberSections is the version whose section details a review of several
-// pull requests reuses: the members' sections (Partial, matched by the
-// paths of diff's hunks), their line anchors moved to
+// pull requests reuses: the members' sections (matched by the paths and the
+// members of diff's hunks, hunkMembers), their line anchors moved to
 // where their hunks are in diff (review.FitPreviousHunkAnchors, with each
 // member's own hunk ranges), and, when it has one, the review's own previous
 // version, whose sections win an ID both hold.
-func withMemberSections(previous *bundle.PreviousVersion, members []*bundle.PreviousVersion, diff []bundle.Hunk) (*bundle.PreviousVersion, error) {
+func withMemberSections(previous *bundle.PreviousVersion, members []*bundle.PreviousVersion, diff []bundle.Hunk, hunkMembers map[string][]int) (*bundle.PreviousVersion, error) {
 	reuse := &bundle.PreviousVersion{}
 	if previous != nil {
 		copied := *previous
@@ -242,7 +242,7 @@ func withMemberSections(previous *bundle.PreviousVersion, members []*bundle.Prev
 		reuse.Attachments = append(slices.Clone(reuse.Attachments), member.Attachments...)
 	}
 	reuse.Sections = append(sections, reuse.Sections...)
-	reuse.HunkPaths = map[string]string{}
+	reuse.HunkPaths, reuse.HunkMembers = map[string]string{}, hunkMembers
 	for _, hunk := range diff {
 		reuse.HunkPaths[hunk.ID] = hunk.Path
 	}

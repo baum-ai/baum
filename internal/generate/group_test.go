@@ -261,8 +261,8 @@ func TestGroupRunStopsWhenAMemberHeadMoved(t *testing.T) {
 
 // A unit's review opens its bundle with the unit's kind and intent and ends
 // it with its evidence, and reuses a member's saved section where it keeps the
-// section's ID and hunks, or holds its hunks and others of the same files
-// under its own ID: no details are written for it.
+// section's ID and hunks, or holds its hunks and a stacked member's changes
+// to the same files under its own ID: no details are written for it.
 func TestUnitRunReusesMemberSections(t *testing.T) {
 	f := newFixture(t)
 	// #7's own review: sec_changes covers its first hunk, sec_rest the rest.
@@ -344,7 +344,8 @@ func TestUnitRunReusesMemberSections(t *testing.T) {
 		t.Fatalf("unit run: %v\n%s", err, f.progress.String())
 	}
 	// The second section, under its own ID, holds #7's other section and
-	// only #8's hunks of the same files, so that section stands for it too.
+	// otherwise only #8's changes to the same files, #8 being stacked on #7
+	// (its diff holds #7's hunks), so that section stands for it too.
 	if len(asked) != 0 {
 		t.Errorf("details asked for %v; every section must be reused", asked)
 	}
