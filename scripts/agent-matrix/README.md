@@ -105,7 +105,9 @@ token just before each session and passes it to the agent in a file
 audience is `https://api.anthropic.com` for Anthropic and
 `https://api.openai.com/v1` for OpenAI; `AGENT_MATRIX_ANTHROPIC_AUDIENCE` and
 `AGENT_MATRIX_OPENAI_AUDIENCE` change them to match the provider's setting.
-Elsewhere, set the token file variable yourself. Codex runs without its sandbox,
+Elsewhere, set the token file variable yourself; `just agent-matrix` passes
+the federation settings into its container and mounts the token file
+read-only. Codex runs without its sandbox,
 since CI runners and containers often refuse the user namespaces it needs, and
 the prompt only echoes in a throwaway home. A scheduled workflow
 (`agent-transcripts.yml`, in the repository this one is published from) runs
