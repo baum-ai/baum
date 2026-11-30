@@ -1192,13 +1192,26 @@ that landed in it. It makes no model call.
   are members (`pushed_in_window`, 0.9), each with the day it landed; their
   subjects and authors are kept in `window_commit` for the unit's page
   (`UnitFacts`). A default branch that cannot be read fails the run.
-- **Units.** A sprint with neither makes no unit. The title is the sprint's
+- **Recent sprints.** Only the sprint under way and the one before it make
+  units; older sprints of the 30 days make none.
+- **Linked work.** Inside a sprint, pull requests that share a link make a
+  unit of their own: a Linear issue key their branch, title or closing words
+  name, a root session that opened them or made commits in them (the
+  session scoper's `unitSessions`), or a branch (one based on another's
+  branch, other than the default branch: a stack). The unit is titled with
+  the sprint and the title of its first pull request, and a reason says what
+  links them.
+- **Units.** A sprint with no work makes no unit. The title is the sprint's
   dates ("Nov 16 – Nov 29, 2026"), led by the cycle's name for a cycle; the
-  intent is the cycle's description, else what landed in it. A sprint of more
-  than 8 pull requests or 24 commits (`maxUnitCommits`: each commit's
-  evidence takes a share of the unit review's 64 KiB) is cut by time into the
-  fewest parts that fit, as even as the kind needing the most parts comes,
-  titled "(1 of 2)" and so on.
+  intent is the cycle's description, else what the unit holds ("2 pull
+  requests merged, 1 open pull request and 3 commits that landed on main
+  without a pull request"). The pull requests no link joins, with the
+  commits, make the sprint's other unit. A linked unit or the other unit of
+  more than 8 pull requests or 24 commits (`maxUnitCommits`: each commit's
+  evidence takes a share of the unit review's 64 KiB) is cut by time into
+  the fewest parts that fit, as even as the kind needing the most parts
+  comes, titled "(1 of 2)" and so on. Its kind is the one most of its pull
+  requests' sessions give, else `feature`.
 - **Identity.** A unit keeps the ID of the current unit, else of the removed
   one, sharing most of its members.
 - `baum internal units <owner/name> --run time_window` runs it once through
