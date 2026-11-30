@@ -655,7 +655,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 					Others: map[string]decisionlog.UnitRunner{
 						decisionlog.LinearIssueScoperName:   &decisionlog.LinearScoper{Store: decisionStore, Units: groups, Linear: linearProvider},
 						decisionlog.LinearProjectScoperName: &decisionlog.LinearScoper{Project: true, Store: decisionStore, Units: groups, Linear: linearProvider},
-						decisionlog.WindowScoperName: &decisionlog.WindowScoper{Store: decisionStore, Units: groups, Registry: registry, Cycles: linearProvider,
+						decisionlog.WindowScoperName: &decisionlog.WindowScoper{Store: decisionStore, Units: groups, Registry: registry, Cycles: linearProvider, Issues: linearProvider,
 							Mainline: decisionlog.LocalMainline(registry)},
 						decisionlog.FeatureScoperName: &decisionlog.FeatureScoper{Store: decisionStore, Units: groups},
 					}}

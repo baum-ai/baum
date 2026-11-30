@@ -34,7 +34,8 @@ for that request). It fails with `ErrNotConnected` when Linear is not
 connected or needs reconnecting, and with `ErrUnavailable` (which
 `ErrNotConnected` also is) when the credential store cannot be read or a
 request fails. An issue read either way carries its
-project's ID, name and description.
+project's ID, name and description, and its parent issue's key when it is
+a sub-issue.
 
 `Cycles` reads a team's cycles (sprints) overlapping a time span, by team
 key, for the [time-window scoper](../../decisionlog/README.md#time-window-scoper):
