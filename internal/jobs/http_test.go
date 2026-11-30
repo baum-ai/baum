@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baum-ai/baum/agent"
 )
@@ -75,6 +76,9 @@ func TestHTTPGenerateOutlivesItsRequest(t *testing.T) {
 	}()
 	<-f.entered
 	cancel()
+	// Prepare sees a cancelled context before it is released, unless the
+	// handler detached it.
+	time.Sleep(100 * time.Millisecond)
 	close(f.block)
 	if w := <-done; w.Code != 200 {
 		t.Fatalf("answer %d %s", w.Code, w.Body)
