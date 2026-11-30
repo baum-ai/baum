@@ -658,8 +658,9 @@ func (v *DocumentValidator) PrepareContext(outline, reply []byte, b *bundlepkg.B
 
 // ReusableSectionDetails returns, by section ID, the details the previous
 // version holds for each outline section (PrepareOutline's document) whose
-// hunks are those of the previous version's section with the same ID, when
-// that section's details were complete (it has no details state): its
+// hunks are those of the previous version's section with the same ID, or
+// for which a member section's details stand (standsFor: that section's,
+// when it has the ID), when that section's details were complete (it has no details state): its
 // summary, attention, active risks without their lifecycle fields, evidence
 // and blocks, in the shape the details stage writes. A mitigated risk
 // is left out, so completion keeps it mitigated. A host validates what it
@@ -690,7 +691,11 @@ func ReusableSectionDetails(previous *bundlepkg.PreviousVersion, outline []byte,
 	reusable := map[string][]byte{}
 	for _, section := range document.Sections {
 		old, ok := prior[section.ID]
-		if !ok || !sameHunks(old.HunkContentHashes, section.Hunks) {
+		ok = ok && (sameHunks(old.HunkContentHashes, section.Hunks) || old.Member > 0 && standsFor(previous, old, section.Hunks))
+		if !ok {
+			old, ok = memberSectionFor(previous, section.Hunks)
+		}
+		if !ok {
 			continue
 		}
 		content, err := decodeObject(old.Content, "previous section")
@@ -945,6 +950,56 @@ func NewImages(previous *bundlepkg.PreviousVersion, offered []bundlepkg.Attachme
 		}
 	}
 	return false
+}
+
+// standsFor reports whether a member section's details (its Member set)
+// stand for a section of these hunks: they include all of its hunks, and
+// every other hunk is a later stack member's change to the same code again,
+// in a file the member section changes, held only by members whose diffs
+// also hold one of its hunks (PreviousVersion.HunkPaths and HunkMembers). A
+// hunk of the section's own member, such as one of its other sections', or
+// of any member beside it rather than above it (even when a member merging
+// both holds it too), needs details of its own: the
+// unit's section may say what the members do together.
+func standsFor(previous *bundlepkg.PreviousVersion, member bundlepkg.PreviousSection, hunks []string) bool {
+	if len(member.HunkContentHashes) == 0 {
+		return false
+	}
+	paths, stacked := map[string]bool{}, map[int]bool{}
+	for _, hunk := range member.HunkContentHashes {
+		if !slices.Contains(hunks, hunk) {
+			return false
+		}
+		paths[previous.HunkPaths[hunk]] = true
+		for _, number := range previous.HunkMembers[hunk] {
+			stacked[number] = number != member.Member
+		}
+	}
+	for _, hunk := range hunks {
+		if slices.Contains(member.HunkContentHashes, hunk) {
+			continue
+		}
+		path, ok := previous.HunkPaths[hunk]
+		owners := previous.HunkMembers[hunk]
+		if !ok || !paths[path] || slices.Contains(owners, member.Member) || len(owners) == 0 || slices.ContainsFunc(owners, func(n int) bool { return !stacked[n] }) {
+			return false
+		}
+	}
+	return true
+}
+
+// memberSectionFor is the member section whose details stand for a section
+// of these hunks (standsFor): the one with the most hunks, and of those the
+// earliest member's, which says what the stack builds on.
+func memberSectionFor(previous *bundlepkg.PreviousVersion, hunks []string) (bundlepkg.PreviousSection, bool) {
+	var best bundlepkg.PreviousSection
+	found := false
+	for _, section := range previous.Sections {
+		if section.Member > 0 && standsFor(previous, section, hunks) && (!found || len(section.HunkContentHashes) > len(best.HunkContentHashes)) {
+			best, found = section, true
+		}
+	}
+	return best, found
 }
 
 func sameHunks(a, b []string) bool {

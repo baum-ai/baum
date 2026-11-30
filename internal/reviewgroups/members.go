@@ -9,6 +9,7 @@ import (
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/review"
+	"github.com/baum-ai/baum/reviewv2"
 	"github.com/baum-ai/baum/schema"
 )
 
@@ -160,31 +161,128 @@ func MemberSectionID(number int, id string) string {
 // MemberSections is each member's saved review sections as a previous
 // version whose section details a review of several pull requests reuses
 // (agent.StagedRun.Reuse): a section of that review with a member section's
-// MemberSectionID and the same hunks takes its details. Hunk IDs hash their
+// MemberSectionID and the same hunks takes its details by reference, and so
+// does any section holding its hunks and a later stack member's changes to
+// the same files again (bundle.PreviousSection.Member). Hunk IDs hash their
 // content, so the same hunks are the same code; each version keeps its
 // member's hunk ranges, so the run can move its line anchors to where the
-// hunks are now. Only a baum.review/1 review's sections can be reused; a
-// tile review's (baum.review/2) are not.
+// hunks are now. A tile review (baum.review/2)
+// offers each section's gist and active risks (tileSections).
 func MemberSections(members []MemberReview) ([]*bundle.PreviousVersion, error) {
 	var out []*bundle.PreviousVersion
 	for _, member := range members {
 		var doc struct {
 			Schema string `json:"schema"`
 		}
-		if json.Unmarshal(member.Document, &doc) != nil || doc.Schema != schema.Name {
+		if json.Unmarshal(member.Document, &doc) != nil {
 			continue
 		}
-		previous, err := review.PreviousVersionOf(member.Document, member.Version)
+		document := member.Document
+		switch doc.Schema {
+		case schema.Name:
+		case reviewv2.Name:
+			var err error
+			if document, err = tileSections(member.Document); err != nil {
+				return nil, fmt.Errorf("the saved review of #%d: %w", member.Number, err)
+			}
+		default:
+			continue
+		}
+		previous, err := review.PreviousVersionOf(document, member.Version)
 		if err != nil {
 			return nil, fmt.Errorf("the saved review of #%d: %w", member.Number, err)
 		}
 		for i := range previous.Sections {
 			previous.Sections[i].ID = MemberSectionID(member.Number, previous.Sections[i].ID)
 			previous.Sections[i].Content = byReference(previous.Sections[i].Content, member.Number)
+			previous.Sections[i].Member = member.Number
 		}
 		out = append(out, previous)
 	}
 	return out, nil
+}
+
+// tileSections is a tile review's sections in the shape of baum.review/1
+// section details, with its hunk index: each section's gist as its summary,
+// anchored on its hunks, and its risks, anchored where they cite hunks or
+// on the section's first hunk, and a risk without a category as "general".
+// A section whose details are pending or failed (the gist is written before
+// them) carries a details state and is not reused.
+func tileSections(document []byte) ([]byte, error) {
+	var doc struct {
+		Sections []struct {
+			ID      string   `json:"id"`
+			Title   string   `json:"title"`
+			Kind    string   `json:"kind"`
+			Hunks   []string `json:"hunks"`
+			Gist    string   `json:"gist"`
+			Details string   `json:"details"`
+			Risks   []struct {
+				ID                string `json:"id"`
+				Tier              string `json:"tier"`
+				Category          string `json:"category"`
+				Text              string `json:"text"`
+				State             string `json:"state"`
+				IntroducedVersion int    `json:"introduced_version"`
+				MitigatedVersion  *int   `json:"mitigated_version"`
+				Cites             []struct {
+					Type  string `json:"type"`
+					ID    string `json:"id"`
+					Lines []int  `json:"lines,omitempty"`
+				} `json:"cites"`
+			} `json:"risks"`
+		} `json:"sections"`
+		Index struct {
+			Hunks json.RawMessage `json:"hunks"`
+		} `json:"index"`
+	}
+	if err := json.Unmarshal(document, &doc); err != nil {
+		return nil, err
+	}
+	type anchor struct {
+		Type  string `json:"type"`
+		ID    string `json:"id"`
+		Lines []int  `json:"lines,omitempty"`
+	}
+	sections := []map[string]any{}
+	for _, s := range doc.Sections {
+		section := map[string]any{"id": s.ID, "title": s.Title, "kind": s.Kind, "hunks": s.Hunks, "attention": nil, "evidence": []any{}, "blocks": []any{}}
+		if s.Details != "" || s.Gist == "" || len(s.Hunks) == 0 {
+			section["details"] = "pending"
+			sections = append(sections, section)
+			continue
+		}
+		var anchors []anchor
+		for _, id := range s.Hunks {
+			anchors = append(anchors, anchor{Type: "hunk", ID: id})
+		}
+		section["summary"] = map[string]any{"text": s.Gist, "anchors": anchors}
+		risks := []any{}
+		for _, r := range s.Risks {
+			var cited []anchor
+			for _, cite := range r.Cites {
+				if cite.Type == "hunk" && slices.Contains(s.Hunks, cite.ID) {
+					cited = append(cited, anchor(cite))
+				}
+			}
+			if len(cited) == 0 {
+				cited = anchors[:1]
+			}
+			category := r.Category
+			if category == "" {
+				category = "general"
+			}
+			risks = append(risks, map[string]any{"id": r.ID, "tier": r.Tier, "category": category, "source": "model", "text": r.Text, "anchors": cited,
+				"finding": nil, "state": r.State, "introduced_version": max(r.IntroducedVersion, 1), "mitigated_version": r.MitigatedVersion})
+		}
+		section["risks"] = risks
+		sections = append(sections, section)
+	}
+	hunks := doc.Index.Hunks
+	if hunks == nil {
+		hunks = json.RawMessage("[]")
+	}
+	return json.Marshal(map[string]any{"schema": schema.Name, "sections": sections, "index": map[string]any{"hunks": hunks}})
 }
 
 // byReference is a member section's details as a unit's review reuses them:
