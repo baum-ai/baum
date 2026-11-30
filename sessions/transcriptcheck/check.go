@@ -123,9 +123,16 @@ func checkSession(s collector.Session, opts Options, unread map[string]int) (str
 		}
 		return "", []string{"the session has no transcript"}
 	}
+	// A warning is something discovery could not do, such as finding a
+	// Codex session's child rollouts; it fails the check even when what
+	// was found reads.
+	var warnings []string
+	for _, w := range s.Warnings {
+		warnings = append(warnings, redact(w, s))
+	}
 	inspection, err := sessions.Inspect(s)
 	if err != nil {
-		return versionOf(s), []string{"does not map: " + redact(err.Error(), s)}
+		return versionOf(s), append(warnings, "does not map: "+redact(err.Error(), s))
 	}
 
 	var version string
@@ -143,7 +150,7 @@ func checkSession(s collector.Session, opts Options, unread map[string]int) (str
 		discarded = inspection.Cursor.Bubbles.Discarded
 	}
 
-	var problems []string
+	problems := warnings
 	if prefix, ok := unknownPrefixes[s.Source]; ok {
 		for _, reason := range traceprocessing.SortedDiscardReasons(discarded) {
 			if strings.HasPrefix(reason, prefix) {
