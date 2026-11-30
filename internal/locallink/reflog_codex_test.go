@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -98,25 +97,19 @@ func assertCodexUnlinked(t *testing.T, result Result) {
 	}
 }
 
-// skipWindowsWorkdir skips a test that needs a Codex workdir to place a
-// commit. agentcmd treats only a path that starts with "/" as absolute, so a
-// Windows drive path is joined onto the base, hostDir rejects it as unknown
-// and the call gives no evidence.
-func skipWindowsWorkdir(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("agentcmd does not resolve Windows drive paths in a Codex workdir")
-	}
+// lit is a path as the body of a JSON or JavaScript string literal: Windows
+// backslashes are escaped.
+func lit(p string) string {
+	return strings.ReplaceAll(p, `\`, `\\`)
 }
 
 const codexSession = "019f0000-0000-7000-8000-000000000001"
 
 func TestCodexRolloutRealCommitShapeLinksThroughTheStoredInput(t *testing.T) {
-	skipWindowsWorkdir(t)
 	c := newCodexRepo(t)
 	wt := c.worktree("real", "feature")
 	sha := c.commit(wt, "b.txt", "Subject", "10:30:00")
-	program := `text(await tools.exec_command({cmd:"git add a b\n git diff --cached --check\n git commit -m 'Subject' -m 'Body text.'","workdir":"` + wt + `","sandbox_permissions":"require_escalated","justification":"May I commit?","max_output_tokens":2500,"yield_time_ms":1000}));` + "\n" +
+	program := `text(await tools.exec_command({cmd:"git add a b\n git diff --cached --check\n git commit -m 'Subject' -m 'Body text.'","workdir":"` + lit(wt) + `","sandbox_permissions":"require_escalated","justification":"May I commit?","max_output_tokens":2500,"yield_time_ms":1000}));` + "\n" +
 		`text(await tools.mcp__codex_apps__github_get_user_login({}));` + "\n"
 	c.rollout(codexSession, rolloutCall{program: program, start: "10:29:58", end: "10:30:02", output: `{"chunk_id":"a","exit_code":0,"output":"[feature abc] Subject"}`})
 	result := c.resolve(sha)
@@ -135,14 +128,13 @@ func TestCodexRolloutRealCommitShapeLinksThroughTheStoredInput(t *testing.T) {
 }
 
 func TestCodexRolloutCommandsKeepTheirOwnWorkdir(t *testing.T) {
-	skipWindowsWorkdir(t)
 	t.Run("a command in another workdir does not place the commit", func(t *testing.T) {
 		c := newCodexRepo(t)
 		a, b := c.worktree("a", "feature-a"), c.worktree("b", "feature-b")
 		own := c.commit(a, "a.txt", "Own", "10:30:00")
 		manual := c.commit(b, "b.txt", "By hand", "10:30:01")
-		program := `await tools.exec_command({cmd:"git commit -q -m Own",workdir:"` + a + `"});` + "\n" +
-			`await tools.exec_command({cmd:"ls",workdir:"` + b + `"});` + "\n"
+		program := `await tools.exec_command({cmd:"git commit -q -m Own",workdir:"` + lit(a) + `"});` + "\n" +
+			`await tools.exec_command({cmd:"ls",workdir:"` + lit(b) + `"});` + "\n"
 		c.rollout(codexSession, rolloutCall{program: program, start: "10:29:58", end: "10:30:03", output: nestedResults(2)})
 		assertCodexLinked(t, c.resolve(own), codexSession)
 		assertCodexUnlinked(t, c.resolve(manual))
@@ -151,8 +143,8 @@ func TestCodexRolloutCommandsKeepTheirOwnWorkdir(t *testing.T) {
 		c := newCodexRepo(t)
 		a, b := c.worktree("a", "feature-a"), c.worktree("b", "feature-b")
 		own := c.commit(a, "a.txt", "Own", "10:30:00")
-		program := `await tools.exec_command({cmd:"cd ` + b + ` && ls",workdir:"` + a + `"});` + "\n" +
-			`await tools.exec_command({cmd:"git commit -q -m Own",workdir:"` + a + `"});` + "\n"
+		program := `await tools.exec_command({cmd:"cd ` + lit(filepath.ToSlash(b)) + ` && ls",workdir:"` + lit(a) + `"});` + "\n" +
+			`await tools.exec_command({cmd:"git commit -q -m Own",workdir:"` + lit(a) + `"});` + "\n"
 		c.rollout(codexSession, rolloutCall{program: program, start: "10:29:58", end: "10:30:03", output: nestedResults(2)})
 		assertCodexLinked(t, c.resolve(own), codexSession)
 	})
@@ -163,7 +155,7 @@ func TestCodexRolloutCommandsKeepTheirOwnWorkdir(t *testing.T) {
 		c.commit(c.main, "c.txt", "Main moves on", "10:40:00")
 		c.git(wt, "10:50:00", "rebase", "-q", "main")
 		rebased := c.git(wt, "10:50:00", "rev-parse", "HEAD")
-		program := `text(await tools.exec_command({cmd:"git rebase main; git status --short --branch","workdir":"` + wt + `","sandbox_permissions":"require_escalated"}));` + "\n"
+		program := `text(await tools.exec_command({cmd:"git rebase main; git status --short --branch","workdir":"` + lit(wt) + `","sandbox_permissions":"require_escalated"}));` + "\n"
 		c.rollout(codexSession, rolloutCall{program: program, start: "10:49:58", end: "10:50:02", output: nestedResults(1)})
 		assertCodexLinked(t, c.resolve(rebased), codexSession)
 	})
@@ -188,7 +180,7 @@ func TestReflogExtendsAYieldedCommandToItsLastPoll(t *testing.T) {
 	r := newReflogRepo(t)
 	wt := r.worktree("slow", "feature")
 	sha := r.commit(wt, "b.txt", "Slow hooks", "10:29:30")
-	start := call{tool: "exec_command", input: `{"cmd":"git commit -q -m x","workdir":"` + wt + `"}`, start: at("10:29:00"), end: at("10:29:02"),
+	start := call{tool: "exec_command", input: `{"cmd":"git commit -q -m x","workdir":"` + lit(wt) + `"}`, start: at("10:29:00"), end: at("10:29:02"),
 		output: "Chunk ID: a\nWall time: 1.0 seconds\nProcess running with session ID 4242\nOriginal token count: 0\nOutput:\n"}
 	running := call{tool: "write_stdin", input: `{"session_id":4242,"chars":""}`, start: at("10:29:10"), end: at("10:29:12"),
 		output: "Chunk ID: b\nProcess running with session ID 4242\n"}
@@ -196,7 +188,6 @@ func TestReflogExtendsAYieldedCommandToItsLastPoll(t *testing.T) {
 		output: "Chunk ID: c\nProcess exited with code 0\n"}
 
 	t.Run("the commit lands between polls", func(t *testing.T) {
-		skipWindowsWorkdir(t)
 		s := reflogSession("session-slow", "codex", wt, start, running, finished)
 		_, links := resolveReflog(t, r, []sessions.Session{s}, r.commits(sha))
 		assertLinks(t, links, sha, "session-slow")
@@ -231,11 +222,10 @@ func TestReflogExtendsAYieldedCommandToItsLastPoll(t *testing.T) {
 }
 
 func TestCodexRolloutYieldedCommandIsExtendedByCodeModePolls(t *testing.T) {
-	skipWindowsWorkdir(t)
 	c := newCodexRepo(t)
 	wt := c.worktree("yield", "feature")
 	sha := c.commit(wt, "b.txt", "Slow hooks", "10:29:30")
-	first := `text(await tools.exec_command({cmd:"git commit -q -m x","workdir":"` + wt + `","yield_time_ms":1000}));` + "\n"
+	first := `text(await tools.exec_command({cmd:"git commit -q -m x","workdir":"` + lit(wt) + `","yield_time_ms":1000}));` + "\n"
 	poll := `text(await tools.write_stdin({session_id:76741,chars:"",yield_time_ms:1000,max_output_tokens:1000}));` + "\n"
 	c.rollout(codexSession,
 		rolloutCall{program: first, start: "10:29:00", end: "10:29:02", output: `{"chunk_id":"a","wall_time_seconds":1.0,"session_id":76741,"original_token_count":0,"output":""}`},
