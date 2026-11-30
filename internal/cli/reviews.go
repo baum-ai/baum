@@ -24,6 +24,9 @@ type reviewSettings struct {
 	// Updates is how automatic reviews follow later pushes: always,
 	// on_open or on_change.
 	Updates string `json:"updates"`
+	// MaxLines is the largest pull request, in changed lines, reviewed
+	// automatically; 0 is no limit.
+	MaxLines int `json:"max_lines"`
 	// Effort is the reviews' reasoning effort, empty for the agent's own.
 	Effort string `json:"effort"`
 	// FixBackend, FixModel and FixEffort are empty when fixes follow the
@@ -77,6 +80,7 @@ func newReviewsCommand() *cobra.Command {
 			Automatic:    prefs.Automatic,
 			PullRequests: cmp.Or(prefs.PullRequests, pullRequestsBoth),
 			Updates:      prefs.ReviewUpdates(),
+			MaxLines:     prefs.AutomaticLineLimit(),
 		}
 		settings.FixNetwork = prefs.FixNetworkAllowed()
 		if prefs.FixBackend != nil {
@@ -198,6 +202,12 @@ func newReviewsCommand() *cobra.Command {
 					next.Updates = ""
 				}
 			}
+			if flags.Changed("max-lines") {
+				v, _ := flags.GetInt("max-lines")
+				if invalid = next.SetAutomaticLineLimit(v); invalid != nil {
+					return p
+				}
+			}
 			if flags.Changed("decisions-backend") {
 				next.Decisions.Backend = decisionsBackend
 			}
@@ -234,6 +244,7 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().Bool("automatic", true, "generate reviews automatically (--automatic=false turns it off)")
 	set.Flags().String("pull-requests", "", "which pull requests get automatic reviews: authored, requested, both, all, or inboxes (those in a saved inbox with automatic reviews on)")
 	set.Flags().String("updates", "", "how automatic reviews follow later pushes: always, on_open (review once) or on_change (review again only when the agent finds the push changes the review)")
+	set.Flags().Int("max-lines", 0, "largest pull request, in changed lines, reviewed automatically (0 for no limit; the default is 10000)")
 	set.Flags().String("decisions-backend", "", "backend for data extraction, the decisions of agent sessions and the feature log: claude or codex (empty follows reviews again)")
 	set.Flags().String("decisions-model", "", "model for data extraction (empty uses the backend's default)")
 	root.AddCommand(show, set)

@@ -236,6 +236,12 @@ type Preferences struct {
 	// review: UpdatesOnOpen, UpdatesOnChange, or empty (UpdatesAlways) for a
 	// new review of every new head. Off is Automatic.
 	Updates string `json:"updates,omitempty"`
+	// AutomaticMaxLines is the largest pull request, in changed lines
+	// (additions plus deletions, as GitHub counts them), that is reviewed
+	// automatically (AutomaticLineLimit): 0 is DefaultAutomaticMaxLines and
+	// a negative value no limit. A larger pull request is reviewed when a
+	// person starts it.
+	AutomaticMaxLines int `json:"automatic_max_lines,omitempty"`
 	// AgentEnv, when it sets any variable, replaces the config file's
 	// agent_env (config.Config.AgentEnv).
 	AgentEnv map[string]string `json:"agent_env,omitempty"`
@@ -389,6 +395,42 @@ func (p Preferences) ReviewUpdates() string {
 		return p.Updates
 	}
 	return UpdatesAlways
+}
+
+// DefaultAutomaticMaxLines is the largest pull request, in changed lines,
+// reviewed automatically when the person has not chosen a limit. A larger
+// one takes long enough to review, and costs enough, that the person starts
+// it themselves.
+const DefaultAutomaticMaxLines = 10_000
+
+// AutomaticLineLimit is the largest pull request, in changed lines, that is
+// reviewed automatically: AutomaticMaxLines with its default spelled out, 0
+// for no limit.
+func (p Preferences) AutomaticLineLimit() int {
+	switch {
+	case p.AutomaticMaxLines < 0:
+		return 0
+	case p.AutomaticMaxLines == 0:
+		return DefaultAutomaticMaxLines
+	}
+	return p.AutomaticMaxLines
+}
+
+// SetAutomaticLineLimit sets the largest pull request, in changed lines,
+// reviewed automatically, as a person chooses it: a number of lines, or 0 for
+// no limit. The default is stored as unset.
+func (p *Preferences) SetAutomaticLineLimit(n int) error {
+	switch {
+	case n < 0:
+		return fmt.Errorf("the automatic size limit is a number of lines, or 0 for no limit; got %d", n)
+	case n == 0:
+		p.AutomaticMaxLines = -1
+	case n == DefaultAutomaticMaxLines:
+		p.AutomaticMaxLines = 0
+	default:
+		p.AutomaticMaxLines = n
+	}
+	return nil
 }
 
 // Covers reports whether automatic reviews cover a pull request the viewer

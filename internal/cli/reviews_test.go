@@ -38,13 +38,13 @@ func TestReviewsCLI(t *testing.T) {
 		return s
 	}
 	// Until the app chooses, the config file decides.
-	if got := show(); got != (reviewSettings{Backend: "claude", Model: "file-model", FixNetwork: true, Automatic: true, PullRequests: "both", Updates: "always", DecisionsBackend: "claude", DecisionsEffectiveModel: "claude-haiku-5-5"}) {
+	if got := show(); got != (reviewSettings{Backend: "claude", Model: "file-model", FixNetwork: true, Automatic: true, PullRequests: "both", Updates: "always", MaxLines: 10000, DecisionsBackend: "claude", DecisionsEffectiveModel: "claude-haiku-5-5"}) {
 		t.Fatalf("defaults %+v", got)
 	}
 	if _, e := run("set", "--backend=codex", "--model=gpt-5.5", "--automatic=false", "--pull-requests=requested"); e != nil {
 		t.Fatal(e)
 	}
-	if got := show(); got != (reviewSettings{Backend: "codex", Model: "gpt-5.5", FixNetwork: true, Automatic: false, PullRequests: "requested", Updates: "always", DecisionsBackend: "codex", DecisionsEffectiveModel: "gpt-6-luna"}) {
+	if got := show(); got != (reviewSettings{Backend: "codex", Model: "gpt-5.5", FixNetwork: true, Automatic: false, PullRequests: "requested", Updates: "always", MaxLines: 10000, DecisionsBackend: "codex", DecisionsEffectiveModel: "gpt-6-luna"}) {
 		t.Fatalf("after set %+v", got)
 	}
 	// The decision capture model is the app's choice; empty is the default.
@@ -143,6 +143,20 @@ func TestReviewsCLI(t *testing.T) {
 	}
 	if got := show(); got.Updates != "always" {
 		t.Fatalf("after choosing always %+v", got)
+	}
+	for _, c := range []struct {
+		flag string
+		want int
+	}{{"--max-lines=2500", 2500}, {"--max-lines=0", 0}, {"--max-lines=10000", 10000}} {
+		if _, e := run("set", c.flag); e != nil {
+			t.Fatal(e)
+		}
+		if got := show(); got.MaxLines != c.want {
+			t.Fatalf("after %s %+v", c.flag, got)
+		}
+	}
+	if _, e := run("set", "--max-lines=-1"); e == nil {
+		t.Fatal("a negative size limit was accepted")
 	}
 	if _, e := run("set", "--pull-requests=all"); e != nil {
 		t.Fatal(e)

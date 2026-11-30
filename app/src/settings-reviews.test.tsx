@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 /** Draws the section and returns the bodies of the PUTs to api/automatic. */
-async function draw(defaults: ReviewDefaults) {
+async function draw(defaults: ReviewDefaults, automatic: Record<string, unknown> = {}) {
   const puts: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
@@ -30,7 +30,7 @@ async function draw(defaults: ReviewDefaults) {
   await act(async () => {
     root.render(
       <ReviewsSection
-        automatic={{ enabled: true, updates: "always" } as never}
+        automatic={{ enabled: true, updates: "always", ...automatic } as never}
         defaults={defaults}
         changed={async () => {}}
       />,
@@ -66,4 +66,27 @@ it("keeps a supported effort", async () => {
   const puts = await draw({ backend: "claude", model: "claude-sonnet-5-5", effort: "high" });
   await pick("review-automatic", "never");
   expect(puts.at(-1)).toMatchObject({ effort: "high" });
+});
+
+it("sets the largest pull request reviewed automatically, and no limit", async () => {
+  const puts = await draw({ backend: "claude", model: "claude-sonnet-5-5" }, { max_lines: 10000 });
+  const select = () => node.querySelector<HTMLSelectElement>("#review-max-lines")!;
+  expect(select().value).toBe("10000");
+  await pick("review-max-lines", "25000");
+  expect(puts.at(-1)).toMatchObject({ max_lines: 25000 });
+  await pick("review-max-lines", "0");
+  expect(puts.at(-1)).toMatchObject({ max_lines: 0 });
+  expect(select().selectedOptions[0]?.textContent).toBe("No limit");
+});
+
+it("lists a limit set elsewhere and leaves it out of other saves", async () => {
+  const puts = await draw({ backend: "claude", model: "claude-sonnet-5-5" }, { max_lines: 7500 });
+  expect(node.querySelector<HTMLSelectElement>("#review-max-lines")?.value).toBe("7500");
+  await pick("review-automatic", "on_open");
+  expect(puts.at(-1)).not.toHaveProperty("max_lines");
+});
+
+it("hides the size limit while automatic reviews are off", async () => {
+  await draw({ backend: "claude", model: "claude-sonnet-5-5" }, { enabled: false });
+  expect(node.querySelector("#review-max-lines")).toBeNull();
 });

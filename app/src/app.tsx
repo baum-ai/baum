@@ -2066,6 +2066,7 @@ function Workspace({ url }: { url: UrlState }) {
                     g.members.includes(selectedEntry.pull_request.number),
                 )}
                 generate={() => void generate([selectedEntry], "single")}
+                automatic={automatic}
                 starting={starting.has(rowKey(selectedEntry))}
                 fix={cloneFor(selectedEntry) ? () => void fix(selectedEntry) : undefined}
                 fixState={fixState(selectedEntry)}
