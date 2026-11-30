@@ -4444,8 +4444,9 @@ that files were edited after (`sessionimages.Source.EditsBefore`), or that
 another linked session made. Reads of one path with no edit between them are
 different screenshots saved to the same path, and all are kept. A replaced
 capture is dropped, and so is a description image with its bytes and those of
-no current capture (the description has not caught up yet), but only when a
-current capture of that file was kept. The reader keys a tool result's images
+no current capture (the description has not caught up yet), but only once a
+current capture of that file is attached: when a limit leaves that capture
+out, the description's copy stays. The reader keys a tool result's images
 by the SHA-256 of the one path the tool read and the part it asked for
 (`pages`, `offset`, `limit`), so reads of different pages of a PDF never
 replace each other (`sessionimages.Source.File`); the path itself is never

@@ -27,6 +27,9 @@ type SessionImage struct {
 	// tells mergeImages that a description image with these bytes, and no
 	// current capture with them, is out of date. Its Origin is empty.
 	Superseded bool
+	// file is the read's key (sessionimages.Source.File), which ties a
+	// superseded capture to the current one that replaces it.
+	file string
 }
 
 type SessionImages interface {
@@ -159,14 +162,14 @@ func (l LocalSessions) ImageEvidence(ctx context.Context, linked []bundle.Sessio
 			unique[hash] = len(images)
 		}
 		originCounts[hash]++
-		images = append(images, SessionImage{Bytes: image.Bytes, Origin: origin})
+		images = append(images, SessionImage{Bytes: image.Bytes, Origin: origin, file: image.Source.File})
 		if image.Source.File != "" {
 			current[image.Source.File] = true
 		}
 	}
 	for _, i := range outdated {
 		if current[sources[i].File] {
-			images = append(images, SessionImage{Bytes: reads[i].image.Bytes, Superseded: true})
+			images = append(images, SessionImage{Bytes: reads[i].image.Bytes, Superseded: true, file: sources[i].File})
 		}
 	}
 	return images, notes, nil
@@ -251,12 +254,13 @@ func mergeImages(descriptions []bundle.DescriptionImage, contents map[string][]b
 	}
 	// A description image with the bytes of a capture the session has since
 	// taken again shows the change as it was, not as it is: the newer capture
-	// takes its place.
-	outdated := map[string]bool{}
+	// takes its place. It is kept until that capture is attached, so a limit
+	// that leaves the newer one out never leaves neither.
+	outdated := map[string]string{}
 	for _, candidate := range candidates {
-		if candidate.Superseded {
+		if candidate.Superseded && candidate.file != "" {
 			sum := sha256.Sum256(candidate.Bytes)
-			outdated[hex.EncodeToString(sum[:])] = true
+			outdated[hex.EncodeToString(sum[:])] = candidate.file
 		}
 	}
 	for _, candidate := range candidates {
@@ -266,15 +270,11 @@ func mergeImages(descriptions []bundle.DescriptionImage, contents map[string][]b
 		}
 	}
 	for _, image := range descriptions {
-		if image.State != bundle.AttachmentStored {
-			continue
+		if image.State == bundle.AttachmentStored {
+			add(image, contents[image.ID])
 		}
-		if outdated[image.SHA256] {
-			notes = append(notes, "description image omitted: a session has since taken it again")
-			continue
-		}
-		add(image, contents[image.ID])
 	}
+	attached := map[string]bool{}
 	for _, candidate := range candidates {
 		if candidate.Superseded {
 			continue
@@ -314,7 +314,28 @@ func mergeImages(descriptions []bundle.DescriptionImage, contents map[string][]b
 			SHA256: hash, Alt: alt, Origins: []bundle.ImageOrigin{candidate.Origin}}, data)
 		if at, kept := byHash[hash]; kept {
 			byHash[original] = at
+			if candidate.file != "" {
+				attached[candidate.file] = true
+			}
 		}
+	}
+	// Outdated description images whose file's newer capture was attached
+	// make way for it.
+	dropped := 0
+	images = slices.DeleteFunc(images, func(image bundle.DescriptionImage) bool {
+		file, ok := outdated[image.SHA256]
+		if !ok || image.SourceURL == "" || !attached[file] {
+			return false
+		}
+		delete(contents, image.ID)
+		dropped++
+		return true
+	})
+	for i := range images {
+		images[i].Position = i + 1
+	}
+	if dropped > 0 {
+		notes = append(notes, "description image omitted: a session has since taken it again")
 	}
 	return images, contents, notes
 }

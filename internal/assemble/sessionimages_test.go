@@ -173,15 +173,32 @@ func TestLatestReadsKeepsTheNewestReadOfEachFile(t *testing.T) {
 // description image with the earlier bytes, which the PR's author has not
 // updated yet.
 func TestMergeReplacesOutdatedCaptures(t *testing.T) {
-	before, after := screenshot(t, "png", 40, 30), screenshot(t, "png", 41, 30)
+	before, after := screenshot(t, "png", 40, 30), screenshot(t, "png", 80, 60)
 	sum := sha256.Sum256(before)
 	description := bundle.DescriptionImage{ID: "att_0123456789abcdef0123456789abcdef", State: bundle.AttachmentStored, SourceURL: "https://github.com/user-attachments/assets/1",
 		ContentType: "image/png", Width: 40, Height: 30, SHA256: hex.EncodeToString(sum[:])}
-	outdated := SessionImage{Bytes: before, Superseded: true}
+	outdated := SessionImage{Bytes: before, Superseded: true, file: "shot"}
 	newest := sessionImage(after)
+	newest.file = "shot"
 	merged, data, notes := mergeImages([]bundle.DescriptionImage{description}, map[string][]byte{description.ID: before}, []SessionImage{outdated, newest}, DefaultLimits())
-	if len(merged) != 1 || !bytes.Equal(data[merged[0].ID], after) || len(merged[0].Origins) != 1 || len(notes) != 1 {
+	if len(merged) != 1 || !bytes.Equal(data[merged[0].ID], after) || len(merged[0].Origins) != 1 || merged[0].Position != 1 || len(data) != 1 || len(notes) != 1 {
 		t.Fatalf("outdated capture kept: %+v, notes %v", merged, notes)
+	}
+	// When a limit leaves the newer capture out, the description's copy stays.
+	limits := DefaultLimits()
+	limits.MaxImageBytes = int64(len(before))
+	if len(after) <= len(before) {
+		t.Fatal("the newer capture must be the larger one")
+	}
+	merged, _, _ = mergeImages([]bundle.DescriptionImage{description}, map[string][]byte{description.ID: before}, []SessionImage{outdated, newest}, limits)
+	if len(merged) != 1 || merged[0].ID != description.ID {
+		t.Fatalf("neither capture kept under the byte limit: %+v", merged)
+	}
+	limits = DefaultLimits()
+	limits.MaxImages = 1
+	merged, _, _ = mergeImages([]bundle.DescriptionImage{description}, map[string][]byte{description.ID: before}, []SessionImage{outdated, newest}, limits)
+	if len(merged) != 1 || merged[0].ID != description.ID {
+		t.Fatalf("neither capture kept under the image limit: %+v", merged)
 	}
 	// Bytes the session also read again unchanged are not outdated.
 	again := sessionImage(before)
