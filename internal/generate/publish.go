@@ -112,7 +112,7 @@ func Publish(ctx context.Context, versions Versions, key store.Key, o Options, c
 			result.Metadata.CostReason = "cost_not_calculated"
 		}
 	}
-	next := store.Version{Metadata: result.Metadata, Document: result.Document, Attachments: result.Attachments}
+	next := store.Version{Metadata: result.Metadata, Document: result.Document, Attachments: result.Attachments, Author: result.Author}
 	if err = versions.Put(ctx, key, latest, next); err != nil {
 		return result, fmt.Errorf("store generated version: %w", err)
 	}

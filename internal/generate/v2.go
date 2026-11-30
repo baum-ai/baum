@@ -214,6 +214,7 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 		BundleDigest: b.Digest, Backend: o.Backend.Name(), BackendVersion: o.BackendVersion, Model: cmpOr(outcome.Model, model), Schema: reviewv2.Name,
 		PromptVersion: instructions.Version, PromptDigest: instructions.Digest, PromptSource: o.PromptSource, GeneratedAt: generatedAt,
 		Elapsed: time.Since(started), Calls: result.Outcome.Calls, Tokens: result.Outcome.Tokens}
+	result.Author = b.PullRequest.AuthorLogin
 	for _, s := range doc.Sections {
 		if s.Details == "failed" {
 			result.FailedSections = append(result.FailedSections, s.ID)

@@ -188,7 +188,10 @@ type Result struct {
 	// Document is the finished, strictly valid document. Nil on any failure.
 	Document []byte
 	Metadata store.Metadata
-	Outcome  agent.Outcome
+	// Author is the login of the pull request's author from the bundle,
+	// stored with the version (store.Version.Author).
+	Author  string
+	Outcome agent.Outcome
 	// RunDir is the run directory when KeepRunDir kept it.
 	RunDir string
 	// Elapsed is the wall time of the run.
@@ -527,6 +530,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		Backend: o.Backend.Name(), BackendVersion: o.BackendVersion, Model: stored.Review.Generator.Model, Schema: stored.Schema,
 		SchemaRevision: stored.Review.Generator.SchemaRevision, PromptVersion: stored.Review.Generator.PromptVersion, PromptDigest: promptDigest, PromptSource: o.PromptSource,
 		Policy: stored.Review.Generator.ReviewMD, GeneratedAt: stored.Review.GeneratedAt, Elapsed: time.Since(started), Calls: outcome.Calls, Tokens: outcome.Tokens}
+	result.Author = b.PullRequest.AuthorLogin
 	if o.Continue != nil {
 		// The version keeps the provenance of the run that wrote it.
 		if stored.Review.Version != o.Continue.Metadata.Version || stored.Review.GeneratedAt != o.Continue.Metadata.GeneratedAt {

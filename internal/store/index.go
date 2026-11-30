@@ -176,7 +176,11 @@ type Summary struct {
 	// AfterSteps are the texts of the latest version's verdict points to do
 	// after merging (baum.review/2's when "after"), in order.
 	AfterSteps []string `json:"after_steps,omitempty"`
-	Run        *Run     `json:"run,omitempty"`
+	// Author is the login of the pull request's author, as the newest
+	// version that recorded one stored it (Version.Author); empty when none
+	// did.
+	Author string `json:"author,omitempty"`
+	Run    *Run   `json:"run,omitempty"`
 	// Kept is the newer head the latest version was found to still cover,
 	// nil when there is none (see Kept).
 	Kept *Kept `json:"kept,omitempty"`
@@ -408,9 +412,19 @@ func (s *Store) Snapshot(ctx context.Context) ([]Summary, error) {
 	// A row an older binary projected has no after_steps (NULL): read them
 	// from its document, as for a row without a projection.
 	after := `CASE WHEN s.after_steps IS NULL THEN ` + strings.ReplaceAll(afterSQL, "{doc}", "v.document") + ` ELSE s.after_steps END`
+	// The newest version that recorded the author speaks for it, so a
+	// version written without one does not lose it.
+	author := `NULL`
+	hasAuthor, err := hasColumn(ctx, tx, "versions", authorColumn)
+	if err != nil {
+		return nil, err
+	}
+	if hasAuthor {
+		author = `(SELECT a.` + authorColumn + ` FROM versions a WHERE a.repository=v.repository AND a.pr=v.pr AND a.` + authorColumn + `<>'' ORDER BY a.version DESC LIMIT 1)`
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT v.repository,v.pr,v.metadata,`+
 		fromSummary("s.title", titleSQL)+`,`+fromSummary("s.pr_state", prStateSQL)+`,`+fromSummary("s.risk_score", riskSQL)+`,`+fromSummary("s.review_minutes", minutesSQL)+`,`+after+
-		`,m.n FROM versions v JOIN (SELECT repository,pr,MAX(version) latest,COUNT(*) n FROM versions GROUP BY repository,pr) m ON v.repository=m.repository AND v.pr=m.pr AND v.version=m.latest LEFT JOIN `+table+` s ON s.repository=v.repository AND s.pr=v.pr AND s.version=v.version AND s.document_length=length(v.document) ORDER BY v.repository,v.pr`)
+		`,`+author+`,m.n FROM versions v JOIN (SELECT repository,pr,MAX(version) latest,COUNT(*) n FROM versions GROUP BY repository,pr) m ON v.repository=m.repository AND v.pr=m.pr AND v.version=m.latest LEFT JOIN `+table+` s ON s.repository=v.repository AND s.pr=v.pr AND s.version=v.version AND s.document_length=length(v.document) ORDER BY v.repository,v.pr`)
 	if err != nil {
 		return nil, err
 	}
@@ -421,8 +435,8 @@ func (s *Store) Snapshot(ctx context.Context) ([]Summary, error) {
 		var raw []byte
 		var risk sql.NullString
 		var minutes sql.NullInt64
-		var after sql.NullString
-		if err = rows.Scan(&item.Key.Repository, &item.Key.Number, &raw, &item.Title, &item.PRState, &risk, &minutes, &after, &item.VersionCount); err != nil {
+		var after, author sql.NullString
+		if err = rows.Scan(&item.Key.Repository, &item.Key.Number, &raw, &item.Title, &item.PRState, &risk, &minutes, &after, &author, &item.VersionCount); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -431,6 +445,7 @@ func (s *Store) Snapshot(ctx context.Context) ([]Summary, error) {
 			// that does not parse is left without steps, not failed.
 			_ = json.Unmarshal([]byte(after.String), &item.AfterSteps)
 		}
+		item.Author = author.String
 		if minutes.Valid {
 			value := int(minutes.Int64)
 			item.ReviewMinutes = &value
