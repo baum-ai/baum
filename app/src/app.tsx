@@ -267,6 +267,8 @@ const REFRESH_TIMEOUT_MS = 600_000;
 /** How long Timeline waits after a `timeline` event before reading again,
  *  taking later events meanwhile. */
 const TIMELINE_REREAD_MS = 1000;
+// A read of the live sessions that has not answered by then is given up.
+const LIVE_READ_MS = 15_000;
 /** The Pull requests tab last shown in this window's browser, if any. */
 function lastPullsTab(): string | null {
   try {
@@ -343,19 +345,31 @@ function Application() {
     let active = true;
     // The server's bootstrap page already exchanged the launch capability;
     // the app only confirms that its namespaced session is authorized.
-    request("api/health").then(
-      () => {
-        if (active) setAuth("ready");
-      },
-      (error) => {
-        if (active) {
+    // A refused session is final; a daemon still starting or a dropped
+    // request is tried again a few times before the page gives up.
+    let retries = 3;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () =>
+      request("api/health").then(
+        () => {
+          if (active) setAuth("ready");
+        },
+        (error) => {
+          if (!active) return;
+          const refused =
+            error instanceof LocalRequestError && (error.status === 401 || error.status === 403);
+          if (!refused && retries-- > 0) {
+            timer = setTimeout(check, 1000);
+            return;
+          }
           setAuth("failed");
           setAuthError(errorText(error));
-        }
-      },
-    );
+        },
+      );
+    void check();
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, []);
   return (
@@ -468,6 +482,8 @@ function Workspace({ url }: { url: UrlState }) {
   const [liveRead, setLiveRead] = useState<"loading" | "loaded" | "failed">("loading");
   // A later read of the sessions that failed: they stay as they were.
   const [liveStale, setLiveStale] = useState(false);
+  // The event stream dropped: nothing updates until it is back.
+  const [streamDown, setStreamDown] = useState(false);
   // What agents wait on and the messages queued for them; none from a daemon
   // without the route.
   const [agentRequests, setAgentRequests] = useState<AgentRequests>(noAgentRequests);
@@ -495,18 +511,46 @@ function Workspace({ url }: { url: UrlState }) {
   const toast = useToast();
   // The pull requests being grouped, while the group name is asked.
   const [grouping, setGrouping] = useState<Entry[] | null>(null);
-  const lastLive = useRef(0);
+  // Live events come in bursts, so reads of the sessions never overlap: one
+  // runs, and events meanwhile queue a single one more that starts when it
+  // ends. Each read then publishes, where a read per event would be stale
+  // by the time it answered, and under load none would show. A read that
+  // stalls is cut off after LIVE_READ_MS, and a press of Refresh replaces
+  // the read under way, so neither leaves the page without updates for good.
+  const liveRunning = useRef<Promise<void> | null>(null);
+  const liveQueued = useRef(false);
+  // Counts the reads started over: a read from an earlier one publishes nothing.
+  const liveGeneration = useRef(0);
+  const liveAbort = useRef<AbortController | null>(null);
   // Sessions in progress change far more often than the rest, so the live
   // event rereads only them. A daemon without them serves none.
-  const reloadLive = useCallback(async () => {
-    const sequence = ++lastLive.current;
-    // A failed read keeps what the page shows: it is not the end of every session.
-    const [sessions, pending] = await Promise.all([
-      request<unknown>("api/live-sessions").then(parseLive, () => null),
-      // A daemon without the route has no requests or messages to show.
-      request<unknown>("api/agent-requests").then(parseAgentRequests, () => noAgentRequests),
-    ]);
-    if (sequence !== lastLive.current) return;
+  const readLive = useCallback(async (generation: number) => {
+    const abort = new AbortController();
+    liveAbort.current = abort;
+    const timer = setTimeout(() => abort.abort(), LIVE_READ_MS);
+    let sessions: LiveSession[] | null;
+    let pending: AgentRequests | null;
+    try {
+      // A failed read keeps what the page shows: it is not the end of every
+      // session, nor of the requests and messages waiting on the person.
+      [sessions, pending] = await Promise.all([
+        request<unknown>("api/live-sessions", undefined, "GET", abort.signal).then(
+          parseLive,
+          () => null,
+        ),
+        // A daemon without the route has no requests or messages to show.
+        request<unknown>("api/agent-requests", undefined, "GET", abort.signal).then(
+          parseAgentRequests,
+          (error) =>
+            error instanceof LocalRequestError && error.status === 404 ? noAgentRequests : null,
+        ),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      if (liveAbort.current === abort) liveAbort.current = null;
+    }
+    // A newer read has started: its answer is the one to show.
+    if (generation !== liveGeneration.current) return;
     if (sessions) {
       setLive(sessions);
       setLiveRead("loaded");
@@ -515,8 +559,36 @@ function Workspace({ url }: { url: UrlState }) {
       setLiveRead((read) => (read === "loaded" ? read : "failed"));
       setLiveStale(true);
     }
-    setAgentRequests(pending);
+    if (pending) setAgentRequests(pending);
   }, []);
+  const startLive = useCallback((): Promise<void> => {
+    const generation = ++liveGeneration.current;
+    const loop = async () => {
+      do {
+        liveQueued.current = false;
+        await readLive(generation);
+      } while (liveQueued.current && generation === liveGeneration.current);
+    };
+    const run = loop().finally(() => {
+      if (liveRunning.current === run) liveRunning.current = null;
+    });
+    liveRunning.current = run;
+    return run;
+  }, [readLive]);
+  // For the event stream: joins the read under way.
+  const reloadLive = useCallback((): Promise<void> => {
+    if (liveRunning.current) {
+      liveQueued.current = true;
+      return liveRunning.current;
+    }
+    return startLive();
+  }, [startLive]);
+  // For a person's refresh: drops the read under way and starts a new one.
+  const restartLive = useCallback((): Promise<void> => {
+    liveAbort.current?.abort();
+    liveQueued.current = false;
+    return startLive();
+  }, [startLive]);
   const reloadPending = useRef(new Set<ReloadPart>());
   const reloadInFlight = useRef<Promise<void> | null>(null);
   const reloadAbort = useRef<AbortController | null>(null);
@@ -685,13 +757,35 @@ function Workspace({ url }: { url: UrlState }) {
   useEffect(() => {
     void reload();
     void reloadLive();
-    const source = new EventSource(appURL("api/events"));
+    // The browser reconnects a dropped stream itself, but closes one the
+    // server refused (a cookie no longer valid after a daemon restart): that
+    // one is opened again here, and the page says meanwhile that it may be
+    // out of date.
+    const listeners: [string, (event: Event) => void][] = [];
+    let source = new EventSource(appURL("api/events"));
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    const on = (type: string, listener: (event: Event) => void) => {
+      listeners.push([type, listener]);
+      source.addEventListener(type, listener);
+    };
+    const connect = () => {
+      source = new EventSource(appURL("api/events"));
+      for (const [type, listener] of listeners) source.addEventListener(type, listener);
+      source.addEventListener("error", onError);
+    };
+    const onError = () => {
+      setStreamDown(true);
+      if (source.readyState !== 2 || closed) return;
+      retry = setTimeout(connect, 3000);
+    };
+    source.addEventListener("error", onError);
     const refreshLive = () =>
       gate.run("live", () => {
         setLiveTick((n) => n + 1);
         void reloadLive();
       });
-    source.addEventListener("live", refreshLive);
+    on("live", refreshLive);
     let decisionsTimer: ReturnType<typeof setTimeout> | undefined;
     const refreshDecisions = () =>
       gate.run("decisions", () => {
@@ -700,34 +794,29 @@ function Workspace({ url }: { url: UrlState }) {
           setDecisionsTick((n) => n + 1);
         }, 250);
       });
-    for (const kind of ["decisions", "open", "reset", "automatic"])
-      source.addEventListener(kind, refreshDecisions);
-    source.addEventListener("reset", refreshLive);
+    for (const kind of ["decisions", "open", "reset", "automatic"]) on(kind, refreshDecisions);
+    on("reset", refreshLive);
     // The session panel reads its conversations on their events, and all of
     // them again after a reset or a reconnection (below), as it may have
     // missed some.
-    source.addEventListener("console", (event) =>
-      publishConsoleEvent(String((event as MessageEvent).data)),
-    );
+    on("console", (event) => publishConsoleEvent(String((event as MessageEvent).data)));
     // Like the other reads, not while the window is hidden.
     const resyncConsole = () => gate.run("console", publishConsoleResync);
-    source.addEventListener("reset", resyncConsole);
+    on("reset", resyncConsole);
     // The open review page reads its tiles again when the tiles the person
     // added, or those being made, changed, from the session panel or another
     // window.
-    source.addEventListener("added_tiles", (event) =>
-      publishAddedTilesEvent(String((event as MessageEvent).data)),
-    );
+    on("added_tiles", (event) => publishAddedTilesEvent(String((event as MessageEvent).data)));
     const resyncAddedTiles = () => gate.run("added_tiles", publishAddedTilesResync);
-    source.addEventListener("reset", resyncAddedTiles);
+    on("reset", resyncAddedTiles);
     // Each kind of event reads what it can change, and what it may change
     // where that is unclear.
-    source.addEventListener("index", () => markStale(indexParts));
-    source.addEventListener("progress", () => markStale(progressParts));
+    on("index", () => markStale(indexParts));
+    on("progress", () => markStale(progressParts));
     // A running job's usage changes that job alone, unless it shows a change
     // missed meanwhile. A hidden window patches nothing: it reads the jobs
     // when it shows again.
-    source.addEventListener("job", (event) => {
+    on("job", (event) => {
       if (document.hidden) return markStale(progressParts);
       const next = applyJobUsage(jobsNow.current, (event as MessageEvent).data);
       if (next === null) markStale(progressParts);
@@ -736,28 +825,27 @@ function Workspace({ url }: { url: UrlState }) {
         setJobs(next);
       }
     });
-    source.addEventListener("automatic", () => markStale(automaticParts));
+    on("automatic", () => markStale(automaticParts));
     // The render check: open the check window, or draw in this page.
-    source.addEventListener("tile_check", (event) =>
-      onTileCheckEvent((event as MessageEvent).data),
-    );
+    on("tile_check", (event) => onTileCheckEvent((event as MessageEvent).data));
     // A new connection is not sent past checks: ask once what is waiting.
     void checkWaitingJobs();
-    source.addEventListener("reset", () => markStale(allReloadParts));
+    on("reset", () => markStale(allReloadParts));
     const refreshTimeline = () => gate.run("timeline", () => setTimelineTick((n) => n + 1));
     // Each read takes every loaded row again, so a burst of events asks once.
     let timelineTimer: ReturnType<typeof setTimeout> | undefined;
-    source.addEventListener("timeline", () => {
+    on("timeline", () => {
       timelineTimer ??= setTimeout(() => {
         timelineTimer = undefined;
         refreshTimeline();
       }, TIMELINE_REREAD_MS);
     });
-    source.addEventListener("reset", refreshTimeline);
+    on("reset", refreshTimeline);
     // The first connection is the page's first read, made above; a later one
     // may have missed events, so it reads everything again.
     let connected = false;
-    source.addEventListener("open", () => {
+    on("open", () => {
+      setStreamDown(false);
       if (connected) {
         markStale(allReloadParts);
         refreshLive();
@@ -770,6 +858,11 @@ function Workspace({ url }: { url: UrlState }) {
     return () => {
       clearTimeout(decisionsTimer);
       clearTimeout(timelineTimer);
+      clearTimeout(retry);
+      closed = true;
+      liveGeneration.current++;
+      liveAbort.current?.abort();
+      liveRunning.current = null;
       source.close();
     };
   }, [gate, reload, reloadLive, markStale]);
@@ -1340,7 +1433,7 @@ function Workspace({ url }: { url: UrlState }) {
   // A page without a refresh of its own, as one still loading, reads
   // everything again.
   const pageRefresh = usePageRefresh(shownPage, () =>
-    Promise.all([reload({ restart: true }), reloadLive()]),
+    Promise.all([reload({ restart: true }), restartLive()]),
   );
   // Retry after a failed read starts a new one: a read still under way may
   // never answer, and joining it would leave the page waiting on it.
@@ -1719,6 +1812,11 @@ function Workspace({ url }: { url: UrlState }) {
               {syncNotice(github, unsynced)}
             </Notice>
           ) : null}
+          {streamDown ? (
+            <Notice>
+              Lost the connection to baum. Reconnecting; what you see may be out of date.
+            </Notice>
+          ) : null}
           {diagnostics.problems > 0 && page !== "diagnostics" ? (
             <Notice>
               baum cannot fully work on this computer: diagnostics found {diagnostics.problems}{" "}
@@ -1863,7 +1961,7 @@ function Workspace({ url }: { url: UrlState }) {
               <PageBar
                 title="Sessions"
                 detail="Agent sessions on this computer, live"
-                actions={<RefreshButton refresh={reloadLive} />}
+                actions={<RefreshButton refresh={restartLive} />}
               />
               <div className="local-page-body local-list-page">
                 <PageRead
@@ -1873,7 +1971,7 @@ function Workspace({ url }: { url: UrlState }) {
                   })}
                   what="sessions"
                   message="baum could not read the agent sessions on this computer."
-                  retry={reloadLive}
+                  retry={restartLive}
                 >
                   {commandLine.missing || commandLine.hooksMissing ? (
                     <div className="local-list-note">
@@ -1901,7 +1999,7 @@ function Workspace({ url }: { url: UrlState }) {
                     <div className="local-list-note">
                       <Alert className="flex flex-wrap items-center gap-x-3 gap-y-2">
                         <span>Couldn't read the sessions again. They may be out of date.</span>
-                        <RetryButton onClick={reloadLive} />
+                        <RetryButton onClick={() => void restartLive()} />
                       </Alert>
                     </div>
                   ) : null}
