@@ -658,8 +658,9 @@ func (v *DocumentValidator) PrepareContext(outline, reply []byte, b *bundlepkg.B
 
 // ReusableSectionDetails returns, by section ID, the details the previous
 // version holds for each outline section (PrepareOutline's document) whose
-// hunks are those of the previous version's section with the same ID, when
-// that section's details were complete (it has no details state): its
+// hunks are those of the previous version's section with the same ID, or
+// for which a Partial section's details stand (standsFor: that section's,
+// when it has the ID), when that section's details were complete (it has no details state): its
 // summary, attention, active risks without their lifecycle fields, evidence
 // and blocks, in the shape the details stage writes. A mitigated risk
 // is left out, so completion keeps it mitigated. A host validates what it
@@ -690,7 +691,15 @@ func ReusableSectionDetails(previous *bundlepkg.PreviousVersion, outline []byte,
 	reusable := map[string][]byte{}
 	for _, section := range document.Sections {
 		old, ok := prior[section.ID]
-		if !ok || !sameHunks(old.HunkContentHashes, section.Hunks) {
+		if ok && old.Partial {
+			ok = standsFor(previous, old, section.Hunks)
+		} else if ok {
+			ok = sameHunks(old.HunkContentHashes, section.Hunks)
+		}
+		if !ok {
+			old, ok = partialFor(previous, section.Hunks)
+		}
+		if !ok {
 			continue
 		}
 		content, err := decodeObject(old.Content, "previous section")
@@ -945,6 +954,42 @@ func NewImages(previous *bundlepkg.PreviousVersion, offered []bundlepkg.Attachme
 		}
 	}
 	return false
+}
+
+// standsFor reports whether a Partial section's details stand for a section
+// of these hunks: they include all of its hunks, and every other hunk changes
+// a file its hunks change, as a later member of a stack changes the same
+// code again (PreviousVersion.HunkPaths).
+func standsFor(previous *bundlepkg.PreviousVersion, partial bundlepkg.PreviousSection, hunks []string) bool {
+	if len(partial.HunkContentHashes) == 0 {
+		return false
+	}
+	paths := map[string]bool{}
+	for _, hunk := range partial.HunkContentHashes {
+		if !slices.Contains(hunks, hunk) {
+			return false
+		}
+		paths[previous.HunkPaths[hunk]] = true
+	}
+	for _, hunk := range hunks {
+		if path, ok := previous.HunkPaths[hunk]; !ok || !paths[path] {
+			return false
+		}
+	}
+	return true
+}
+
+// partialFor is the Partial section whose details stand for a section of
+// these hunks (standsFor), the one with the most hunks when several do.
+func partialFor(previous *bundlepkg.PreviousVersion, hunks []string) (bundlepkg.PreviousSection, bool) {
+	var best bundlepkg.PreviousSection
+	found := false
+	for _, section := range previous.Sections {
+		if section.Partial && standsFor(previous, section, hunks) && (!found || len(section.HunkContentHashes) > len(best.HunkContentHashes)) {
+			best, found = section, true
+		}
+	}
+	return best, found
 }
 
 func sameHunks(a, b []string) bool {

@@ -294,6 +294,39 @@ func TestAssembleStagedCompletes(t *testing.T) {
 	checkEqual(t, "The parser.", doc["summary"].(map[string]any)["context"].(map[string]any)["area"].(map[string]any)["text"])
 }
 
+// A Partial section's details, a member's reused by reference, are reused
+// for a section, whatever its ID, that adds hunks to its own in the files its
+// hunks change, as a later member of a stack changes the same code again;
+// never for one that leaves one of its hunks out or changes another file.
+// Any other section's are reused only for the same ID and hunks.
+func TestReusablePartialSectionDetails(t *testing.T) {
+	member := stagedDetails("sec_pr7_parser", testHunk)
+	previous := &bundlepkg.PreviousVersion{
+		Sections:  []bundlepkg.PreviousSection{{ID: "sec_pr7_parser", HunkContentHashes: []string{testHunk}, Content: encodeJSON(t, member), Partial: true}},
+		HunkPaths: map[string]string{testHunk: "main.go", stagedTestHunk: "main.go"},
+	}
+	outline := func(id string, hunks ...string) []byte {
+		return encodeJSON(t, map[string]any{"sections": []any{map[string]any{"id": id, "hunks": hunks}}})
+	}
+	for _, id := range []string{"sec_pr7_parser", "sec_parser"} {
+		if reusable := ReusableSectionDetails(previous, outline(id, testHunk, stagedTestHunk), nil); reusable[id] == nil {
+			t.Fatalf("%s: a member section not reused for the same file's hunks: %v", id, reusable)
+		}
+	}
+	if reusable := ReusableSectionDetails(previous, outline("sec_pr7_parser", stagedTestHunk), nil); len(reusable) != 0 {
+		t.Fatalf("a member section reused without its hunk: %v", reusable)
+	}
+	previous.HunkPaths[stagedTestHunk] = "main_test.go"
+	if reusable := ReusableSectionDetails(previous, outline("sec_pr7_parser", testHunk, stagedTestHunk), nil); len(reusable) != 0 {
+		t.Fatalf("a member section reused for another file's hunk: %v", reusable)
+	}
+	previous.HunkPaths[stagedTestHunk] = "main.go"
+	previous.Sections[0].Partial = false
+	if reusable := ReusableSectionDetails(previous, outline("sec_pr7_parser", testHunk, stagedTestHunk), nil); len(reusable) != 0 {
+		t.Fatalf("a whole section reused for more hunks: %v", reusable)
+	}
+}
+
 // Only a section whose hunks are unchanged and whose previous details were
 // complete is reused, with its active risks and without their lifecycle.
 func TestReusableSectionDetails(t *testing.T) {

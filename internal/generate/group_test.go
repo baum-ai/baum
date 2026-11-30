@@ -261,7 +261,8 @@ func TestGroupRunStopsWhenAMemberHeadMoved(t *testing.T) {
 
 // A unit's review opens its bundle with the unit's kind and intent and ends
 // it with its evidence, and reuses a member's saved section where it keeps the
-// section's ID and hunks: no details are written for it.
+// section's ID and hunks, or holds its hunks and others of the same files
+// under its own ID: no details are written for it.
 func TestUnitRunReusesMemberSections(t *testing.T) {
 	f := newFixture(t)
 	// #7's own review: sec_changes covers its first hunk, sec_rest the rest.
@@ -342,8 +343,10 @@ func TestUnitRunReusesMemberSections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unit run: %v\n%s", err, f.progress.String())
 	}
-	if slices.Contains(asked, reused) || len(asked) == 0 {
-		t.Errorf("details asked for %v; %s must be reused", asked, reused)
+	// The second section, under its own ID, holds #7's other section and
+	// only #8's hunks of the same files, so that section stands for it too.
+	if len(asked) != 0 {
+		t.Errorf("details asked for %v; every section must be reused", asked)
 	}
 	var doc struct {
 		Sections []struct {
@@ -357,7 +360,8 @@ func TestUnitRunReusesMemberSections(t *testing.T) {
 	if err := json.Unmarshal(result.Document, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "The whole change. Details are in #7's review." || !slices.Equal(result.ReusedSections, []string{reused}) || !slices.Contains(doc.Sections[1].PullRequests, 8) {
+	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "The whole change. Details are in #7's review." ||
+		doc.Sections[1].Summary.Text != "The rest of the change. Details are in #7's review." || !slices.Equal(result.ReusedSections, []string{reused, "sec_rest"}) || !slices.Contains(doc.Sections[1].PullRequests, 8) {
 		t.Errorf("sections %+v", doc.Sections)
 	}
 	f.requireClean(t)

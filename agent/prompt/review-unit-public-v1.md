@@ -65,14 +65,14 @@ requests together".
   breaks when merged before or after another, duplicated work, a member that
   does not serve the intent. A member's own findings that matter stay, in
   sections that list that member's hunks.
-- **Reusing member sections.** When a section of this review covers exactly
-  the hunks of a section in `members.json` (the same set of hunk IDs) and the
-  same concern, give it that section's `id`: baum then reuses that member's
-  section by reference (its summary, attention and risks, pointing to the
-  member's review for the rest) instead of writing its details again.
-  Prefer this for any member section no other member changes. Otherwise
-  write a new `id`; never give a member section's `id` to a section with
-  other hunks.
+- **Reusing member sections.** baum reuses a section of `members.json` by
+  reference (its summary, attention and risks, pointing to the member's
+  review for the rest) for a section of this review that holds all of its
+  hunks and otherwise only hunks of the same files, such as a later
+  member's in a stack changing the same code again. Its details are then
+  not written again, so where a member section already covers a part of
+  the unit, build that part's section around its hunks, and
+  give it that section's `id`. Otherwise write a new `id`.
 - **Members and the stack.** A section lists in `hunks` the hunks it covers,
   and baum names the members it covers from them. Do not write a section's
   `pull_requests` or the document's `stack`: baum fills them.

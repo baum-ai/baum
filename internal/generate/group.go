@@ -220,7 +220,8 @@ func groupDecorator(stack documentStack, hunkMembers map[string][]int) func([]by
 }
 
 // withMemberSections is the version whose section details a review of several
-// pull requests reuses: the members' sections, their line anchors moved to
+// pull requests reuses: the members' sections (Partial, matched by the
+// paths of diff's hunks), their line anchors moved to
 // where their hunks are in diff (review.FitPreviousHunkAnchors, with each
 // member's own hunk ranges), and, when it has one, the review's own previous
 // version, whose sections win an ID both hold.
@@ -241,5 +242,9 @@ func withMemberSections(previous *bundle.PreviousVersion, members []*bundle.Prev
 		reuse.Attachments = append(slices.Clone(reuse.Attachments), member.Attachments...)
 	}
 	reuse.Sections = append(sections, reuse.Sections...)
+	reuse.HunkPaths = map[string]string{}
+	for _, hunk := range diff {
+		reuse.HunkPaths[hunk.ID] = hunk.Path
+	}
 	return reuse, nil
 }
