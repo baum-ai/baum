@@ -2314,6 +2314,7 @@ function Workspace({ url }: { url: UrlState }) {
               {!loading && rows.length > 0 ? (
                 <Inbox
                   rows={rows}
+                  entries={indexedEntries}
                   pageScope={JSON.stringify([activeTab, pullsQuery, pullsSort])}
                   sort={parseSort(pullsSort)}
                   cloneFor={cloneFor}
