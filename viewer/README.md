@@ -787,6 +787,13 @@ up to it renders plain.
   `default-src 'self'` policy. An aborted text the worker has not started is
   dropped. Where no worker can run (tests, a server render) or it fails to
   load, the page tokenises itself, yielding between texts.
+- **Grammar fixes** (`src/highlight-engine.ts`). Go's rule for a struct's
+  fields on one line backtracks exponentially in the JavaScript engine on a
+  line where a `{` is followed by words and no closing `}` before a quote,
+  as in a doc comment naming `Type{Field}`: one such line took over 6 s. It is
+  swapped for a rewrite that matches the same text and gives the tokens
+  Oniguruma gives for the original (checked on 300 Go files). A test fails if
+  a shiki upgrade changes the rule, so the rewrite is redone, not dropped.
 - **Colours** are CSS variables, `--syntax-*` in `src/palette.css`, derived from
   the shared hue families for each theme. A host restyles the code by overriding
   them. Changes to the bases or mixing recipes require contrast review on the

@@ -38,6 +38,47 @@ function getHighlighter(): Promise<Highlighter> {
   return highlighter;
 }
 
+type GrammarRule = { match?: string; patterns?: GrammarRule[] };
+type Grammar = { repository?: Record<string, GrammarRule> };
+
+/** The Go grammar's rule for a struct's fields written on one line
+ *  (`struct{ a, b int }`), as shiki ships it. Its runs repeat as `(\s*X+)+`,
+ *  so on a line where a `{` is not closed before a quote, the JavaScript
+ *  engine tries every way of splitting every word after it: a 2,900-line Go
+ *  file took over 6 s to tokenise, and lines past shiki's time limit were
+ *  left plain. */
+export const GO_STRUCT_FIELDS_SLOW =
+  '(?<=\\{)((?:\\s*(?:(?:\\w+,\\s*)+{0,1}\\w+\\s+)?(?:\\s*[]*\\[]+{0,1}(?:<-\\s*)?\\bchan\\b(?:\\s*<-)?\\s*)+{0,1}[^"/`\\s]+;?)+)\\s*(?=})';
+
+/** The same rule, matching the same text: it gives up at once unless a `}`
+ *  follows before any quote or slash (every character a match can hold is
+ *  in `[^"/`]`), and a run ends only at a space, a quote, a `}`, a `;` or the
+ *  line's end, so no word is split. The file above takes about 50 ms, with
+ *  the tokens Oniguruma gives for the rule as shipped. */
+export const GO_STRUCT_FIELDS_FAST =
+  '(?<=\\{)(?=[^"/`]*\\})((?:\\s*(?:(?:\\w+,\\s*)+{0,1}\\w+\\s+)?(?:\\s*[]*\\[]+{0,1}(?:<-\\s*)?\\bchan\\b(?:\\s*<-)?\\s*)+{0,1}[^"/`\\s]+(?=[\\s"/`};]|$);?)+)\\s*(?=})';
+
+/** The Go grammars with the one-line struct rule swapped for the fast one;
+ *  any other grammar, or one whose rule has changed, as it is. */
+export function withFastGoStructFields<T>(grammars: T[]): T[] {
+  return grammars.map((grammar) => {
+    const repository = (grammar as Grammar).repository;
+    const rule = repository?.struct_variables_types_fields;
+    if (!rule?.patterns?.some((pattern) => pattern.match === GO_STRUCT_FIELDS_SLOW)) {
+      return grammar;
+    }
+    const patterns = rule.patterns.map((pattern) =>
+      pattern.match === GO_STRUCT_FIELDS_SLOW
+        ? { ...pattern, match: GO_STRUCT_FIELDS_FAST }
+        : pattern,
+    );
+    return {
+      ...grammar,
+      repository: { ...repository, struct_variables_types_fields: { ...rule, patterns } },
+    };
+  });
+}
+
 /** Each grammar is its own chunk; only the requested one is fetched. */
 const GRAMMARS: Record<Lang, () => Promise<{ default: unknown }>> = {
   bash: () => import("shiki/langs/bash.mjs"),
@@ -46,7 +87,9 @@ const GRAMMARS: Record<Lang, () => Promise<{ default: unknown }>> = {
   csharp: () => import("shiki/langs/csharp.mjs"),
   css: () => import("shiki/langs/css.mjs"),
   dockerfile: () => import("shiki/langs/dockerfile.mjs"),
-  go: () => import("shiki/langs/go.mjs"),
+  go: async () => ({
+    default: withFastGoStructFields((await import("shiki/langs/go.mjs")).default),
+  }),
   graphql: () => import("shiki/langs/graphql.mjs"),
   html: () => import("shiki/langs/html.mjs"),
   java: () => import("shiki/langs/java.mjs"),
