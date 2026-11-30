@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -131,7 +132,7 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 	}
 	slices.SortFunc(keys, func(a, b string) int { return cmp.Or(cmp.Compare(latest[b], latest[a]), strings.Compare(a, b)) })
 	keys = keys[:min(len(keys), maxLinearKeys)]
-	issues, err := x.Linear.LookupIssues(ctx, keys)
+	issues, err := lookupWithAncestors(ctx, x.Linear, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -143,16 +144,7 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 		}
 	}
 	under := func(ref reviewgroups.Ref, key string) bool {
-		return slices.ContainsFunc(named[ref], func(k string) bool {
-			// Linear keeps sub-issue trees acyclic; the bound only guards a
-			// loop.
-			for p, depth := issues[k].Parent, 0; p != "" && depth < 32; p, depth = issues[p].Parent, depth+1 {
-				if p == key {
-					return true
-				}
-			}
-			return false
-		})
+		return slices.ContainsFunc(named[ref], func(k string) bool { return slices.Contains(ancestors(issues, k), key) })
 	}
 	// Each unit is keyed by its issue's current identifier, or its project's
 	// ID; text keys Linear does not know (UTF-8) make none.
@@ -172,7 +164,7 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 		}
 		d := drafts[group]
 		if d == nil {
-			d = &linearDraft{issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}}
+			d = &linearDraft{all: issues, issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}}
 			drafts[group] = d
 			order = append(order, group)
 		}
@@ -216,58 +208,78 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 
 // linearDraft is one unit's issues and the work naming them.
 type linearDraft struct {
+	// all is every issue the run read, ancestors of named ones included.
+	all     map[string]linear.Issue
 	issues  map[string]linear.Issue
 	members map[reviewgroups.Ref]*linearNamed
 	refs    []reviewgroups.Ref
 	// firm is whether a branch, title, closing words or pull request names
 	// an issue.
 	firm bool
-	// tree is the root issue key of a project's part split by sub-issue
-	// tree; "" for a whole project or an issue.
-	tree string
+	// trees are the root issue keys of a project's part when the project
+	// makes several; nil for a whole project or an issue.
+	trees []string
 	// part and of number a part cut from a draft with too many open pull
 	// requests (cut); of is 0 for a whole draft. open counts them.
 	part, of, open int
 }
 
 // parts are the units a draft makes: none without an open pull request.
-// A project with more open pull requests than a unit holds is split by
-// sub-issue tree, each pull request going to the tree of its first issue.
-// A draft, or tree, with too many is cut (cut). Each part holds the issues
-// its pull requests name and the sessions naming any of them.
+// A project's pull requests go to the sub-issue tree of their first issue;
+// whole trees with open work, in key order, are packed into units of up to
+// maxUnitPullRequests open pull requests, and only a tree with more is cut
+// (cut). Each part holds the issues its pull requests name and the
+// sessions naming any of them.
 func (d *linearDraft) parts(project bool) []*linearDraft {
-	var pulls []reviewgroups.Ref
-	open := 0
+	var trees []string
+	pieces := map[string][]reviewgroups.Ref{}
+	open := map[string]int{}
 	for _, ref := range d.refs {
-		if ref.Type == reviewgroups.MemberPullRequest {
-			pulls = append(pulls, ref)
-			if d.members[ref].open {
-				open++
-			}
+		if ref.Type != reviewgroups.MemberPullRequest {
+			continue
+		}
+		tree := ""
+		if project {
+			tree = rootOf(d.all, slices.MinFunc(d.members[ref].keys, compareKeys))
+		}
+		if pieces[tree] == nil {
+			trees = append(trees, tree)
+		}
+		pieces[tree] = append(pieces[tree], ref)
+		if d.members[ref].open {
+			open[tree]++
 		}
 	}
-	if open == 0 {
-		return nil
+	slices.SortFunc(trees, compareKeys)
+	type bin struct {
+		trees []string
+		pulls []reviewgroups.Ref
+		open  int
 	}
-	trees := []string{""}
-	pieces := map[string][]reviewgroups.Ref{"": pulls}
-	if project && open > maxUnitPullRequests {
-		trees, pieces = nil, map[string][]reviewgroups.Ref{}
-		for _, ref := range pulls {
-			root := slices.MinFunc(d.members[ref].keys, compareKeys)
-			for depth := 0; d.issues[root].Parent != "" && depth < 32; depth++ {
-				root = d.issues[root].Parent
-			}
-			if pieces[root] == nil {
-				trees = append(trees, root)
-			}
-			pieces[root] = append(pieces[root], ref)
+	var bins []bin
+	// The pull requests of trees with no open work join a project that
+	// makes one unit, as far as it has room.
+	var spare []reviewgroups.Ref
+	for _, tree := range trees {
+		switch n := open[tree]; {
+		case n == 0:
+			spare = append(spare, pieces[tree]...)
+		case len(bins) == 0 || bins[len(bins)-1].open+n > maxUnitPullRequests:
+			bins = append(bins, bin{trees: []string{tree}, pulls: pieces[tree], open: n})
+		default:
+			b := &bins[len(bins)-1]
+			b.trees, b.pulls, b.open = append(b.trees, tree), append(b.pulls, pieces[tree]...), b.open+n
 		}
+	}
+	if len(bins) == 1 {
+		bins[0].pulls = append(bins[0].pulls, spare...)
 	}
 	var out []*linearDraft
-	for _, tree := range trees {
-		for _, part := range d.cut(pieces[tree]) {
-			part.tree = tree
+	for _, b := range bins {
+		for _, part := range d.cut(b.pulls) {
+			if len(bins) > 1 {
+				part.trees = b.trees
+			}
 			out = append(out, part)
 		}
 	}
@@ -310,7 +322,7 @@ func (d *linearDraft) cut(pulls []reviewgroups.Ref) []*linearDraft {
 		if n == 1 {
 			in = append(in, done[:min(len(done), maxUnitPullRequests-len(open))]...)
 		}
-		part := &linearDraft{issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}, firm: true, open: len(open)}
+		part := &linearDraft{all: d.all, issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}, firm: true, open: len(open)}
 		if n > 1 {
 			part.part, part.of = i+1, n
 		}
@@ -382,9 +394,6 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 	}
 	slices.SortFunc(keys, compareKeys)
 	first := d.issues[keys[0]]
-	if root, ok := d.issues[d.tree]; ok {
-		first = root
-	}
 	days := int(LinearWindow.Hours() / 24)
 	u := reviewgroups.Unit{Repository: repository, Kind: d.kind()}
 	name := cmp.Or(strings.TrimSpace(first.Project), "Linear project")
@@ -398,10 +407,14 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 			fmt.Sprintf("Open pull requests, with pull requests and sessions of the last %d days, that name issues of the Linear project: %s.", days, strings.Join(keys, ", ")),
 			"The title and intent are the Linear project's.",
 		}
-		if d.tree != "" {
-			u.Title = name + ": " + cmp.Or(strings.TrimSpace(first.Title), first.Key)
-			u.Reasons = append(u.Reasons, fmt.Sprintf("The project has more open pull requests than a unit holds (%d); this is the work on the issue %s and its sub-issues.",
-				maxUnitPullRequests, d.tree))
+		if len(d.trees) > 0 {
+			root := d.trees[0]
+			u.Title = name + ": " + cmp.Or(strings.TrimSpace(d.all[root].Title), root)
+			if len(d.trees) > 1 {
+				u.Title += fmt.Sprintf(" and %d more", len(d.trees)-1)
+			}
+			u.Reasons = append(u.Reasons, fmt.Sprintf("The project has more open pull requests than a unit holds (%d); this is the work on %s and their sub-issues.",
+				maxUnitPullRequests, joinAnd(d.trees)))
 		}
 	} else {
 		u.Title = cmp.Or(strings.TrimSpace(first.Title), first.Key)
@@ -474,6 +487,68 @@ func mostKind(kinds []reviewgroups.Kind) reviewgroups.Kind {
 		}
 	}
 	return cmp.Or(best, reviewgroups.KindFeature)
+}
+
+// ancestors are key's parent, its parent's, and so on, as far as issues
+// has them. Linear keeps sub-issue trees acyclic; the bound only guards a
+// loop.
+func ancestors(issues map[string]linear.Issue, key string) []string {
+	var out []string
+	for p := issues[key].Parent; p != "" && len(out) < 32; p = issues[p].Parent {
+		out = append(out, p)
+	}
+	return out
+}
+
+// rootOf is the root of key's sub-issue tree: its last ancestor, else key.
+func rootOf(issues map[string]linear.Issue, key string) string {
+	if a := ancestors(issues, key); len(a) > 0 {
+		return a[len(a)-1]
+	}
+	return key
+}
+
+// maxAncestorReads bounds the rounds lookupWithAncestors reads parents in.
+const maxAncestorReads = 4
+
+// lookupWithAncestors reads keys and then, a level a request round, the
+// parents of the issues read that it has not read, so sub-issue trees can be
+// walked to their roots: a parent no work names still links a grandparent.
+func lookupWithAncestors(ctx context.Context, lookup IssueLookup, keys []string) (map[string]linear.Issue, error) {
+	issues, err := lookup.LookupIssues(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	for range maxAncestorReads {
+		var parents []string
+		for _, issue := range issues {
+			if p := issue.Parent; p != "" && !slices.Contains(parents, p) {
+				if _, ok := issues[p]; !ok {
+					parents = append(parents, p)
+				}
+			}
+		}
+		if len(parents) == 0 {
+			break
+		}
+		read, err := lookup.LookupIssues(ctx, parents)
+		if err != nil {
+			return nil, err
+		}
+		if len(read) == 0 {
+			break
+		}
+		maps.Copy(issues, read)
+	}
+	return issues, nil
+}
+
+// joinAnd joins items as "a, b and c".
+func joinAnd(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
 // compareKeys orders issue keys by team, then number.

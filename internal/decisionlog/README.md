@@ -1136,16 +1136,21 @@ requests they opened or made commits in form a unit.
   or project whose pull requests are all merged or closed has none. Its
   open pull requests are all in it; merged and closed ones of the window
   join, the latest first, as far as the unit has room (12 pull requests).
-- **Sub-issues.** Work that names an issue and one of its sub-issues (at any
-  depth, by `linear.Issue.Parent`) names only the sub-issue, so a parent
-  issue gets a unit only from work naming it alone.
-- **Cutting.** A project with more than 12 open pull requests is split by
-  sub-issue tree: each pull request goes to the tree of its first issue,
-  titled "Project: issue title" after the tree's root, else its first
-  issue. An issue, or tree, with more than 12 open pull requests is cut into
-  the fewest even parts of consecutive numbers of its open pull requests
-  alone, titled "(1 of 2)" and so on. Each part holds the issues its pull
-  requests name and the sessions naming any of them.
+- **Sub-issues.** The issues' parents are read too, a level a round (4 at
+  most), so trees can be walked to their roots past a parent no work names.
+  Work that names an issue and one of its sub-issues (at any depth, by
+  `linear.Issue.Parent`) names only the sub-issue, so a parent issue gets a
+  unit only from work naming it alone.
+- **Packing.** A project's pull requests go to the sub-issue tree of their
+  first issue. Whole trees with open work, in root key order, are packed
+  into units of up to 12 open pull requests; a project that fits makes one
+  unit, with the merged pull requests of its other trees as room allows.
+  A project of several units titles each "Project: root issue title" (and
+  "and 2 more" for more trees). Only an issue, or tree, with more than 12
+  open pull requests is cut, into the fewest even parts of consecutive
+  numbers of its open pull requests alone, titled "(1 of 2)" and so on.
+  Each part holds the issues its pull requests name and the sessions naming
+  any of them.
 - **Kind.** The kind most of the unit's sessions' scopes give (the first to
   reach it on a tie), else `feature`.
 - **Text.** The title is the issue's title (else its key) or the project's
