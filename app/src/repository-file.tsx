@@ -97,13 +97,11 @@ export function RepositoryFileView({
   useEffect(() => {
     const lang = languageForPath(path);
     if (content === null || !lang) return;
-    let current = true;
-    void highlightCode(content, lang).then((lines) => {
-      if (current && lines) setTokens(lines);
+    const abort = new AbortController();
+    void highlightCode(content, lang, abort.signal).then((lines) => {
+      if (!abort.signal.aborted && lines) setTokens(lines);
     });
-    return () => {
-      current = false;
-    };
+    return () => abort.abort();
   }, [content, path]);
   const lines = content === null ? [] : content.replace(/\n$/, "").split("\n");
   const target = content === null ? null : symbolLine(lines, symbol);

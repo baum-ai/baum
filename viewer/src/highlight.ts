@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 
 import type { CodeDiffHunk, CodeDiffLine } from "./components/code-diff";
+import { shikiTokens } from "./highlight-engine";
 
-/** Syntax highlighting for code the viewer shows: diff hunks and Markdown code
- *  blocks. Everything shiki is reached through dynamic `import()`, so a host's
- *  bundler splits it, and each grammar, out of the initial bundle. The
- *  synchronous exports here (language detection, token mapping) never load it.
- *  Colours are CSS variables (`--syntax-*`, defined in `viewer.css`), so the
- *  tokens follow light and dark mode without being tokenised again. */
+/** Syntax highlighting for code the viewer shows: diff hunks, Markdown code
+ *  blocks and whole files. Shiki tokenises in a Web Worker
+ *  (`highlight.worker.ts`), so a large file never holds the page's main
+ *  thread; where no worker can run (tests, a server render) the page
+ *  tokenises itself. Shiki and each grammar load through dynamic `import()`
+ *  (`highlight-engine.ts`), so a host's bundler splits them out of the initial
+ *  bundle. The synchronous exports here (language detection, token mapping)
+ *  never load it. Colours are CSS variables (`--syntax-*`, defined in
+ *  `viewer.css`), so the tokens follow light and dark mode without being
+ *  tokenised again. */
 
 /** The languages the viewer highlights. Anything else renders as plain text. */
 export const LANGS = [
@@ -52,7 +57,7 @@ export type HighlightToken = { content: string; color?: string; fontStyle?: numb
 export type HighlightedLine = HighlightToken[];
 
 /** Past either limit a diff or code block is left plain: tokenising it would
- *  hold the main thread for noticeably long and nobody reads that much inline. */
+ *  take noticeably long, and hold the main thread where no worker runs. */
 export const MAX_HIGHLIGHT_CHARS = 200_000;
 export const MAX_HIGHLIGHT_LINES = 3_000;
 
@@ -211,74 +216,9 @@ export function hunkSides(lines: readonly CodeDiffLine[]): { old: string; new: s
   };
 }
 
-type Highlighter = {
-  loadLanguage(...langs: unknown[]): Promise<void>;
-  getLoadedLanguages(): string[];
-  codeToTokensBase(
-    code: string,
-    options: { lang: string; theme: string; tokenizeMaxLineLength?: number },
-  ): { content: string; color?: string; fontStyle?: number }[][];
-};
-
-const THEME = "baum-syntax";
-/** Longer lines (minified code) are left as one plain token. */
-const MAX_LINE_LENGTH = 5_000;
-
-let highlighter: Promise<Highlighter> | undefined;
-
-function getHighlighter(): Promise<Highlighter> {
-  highlighter ??= (async () => {
-    const [{ createHighlighterCore, createCssVariablesTheme }, { createJavaScriptRegexEngine }] =
-      await Promise.all([import("shiki/core"), import("shiki/engine/javascript")]);
-    const theme = createCssVariablesTheme({ name: THEME, variablePrefix: "--syntax-" });
-    return createHighlighterCore({
-      themes: [theme],
-      langs: [],
-      engine: createJavaScriptRegexEngine(),
-    });
-  })().catch((error: unknown) => {
-    highlighter = undefined;
-    throw error;
-  });
-  return highlighter;
-}
-
-/** Each grammar is its own chunk; only the requested one is fetched. */
-const GRAMMARS: Record<Lang, () => Promise<{ default: unknown }>> = {
-  bash: () => import("shiki/langs/bash.mjs"),
-  c: () => import("shiki/langs/c.mjs"),
-  cpp: () => import("shiki/langs/cpp.mjs"),
-  csharp: () => import("shiki/langs/csharp.mjs"),
-  css: () => import("shiki/langs/css.mjs"),
-  dockerfile: () => import("shiki/langs/dockerfile.mjs"),
-  go: () => import("shiki/langs/go.mjs"),
-  graphql: () => import("shiki/langs/graphql.mjs"),
-  html: () => import("shiki/langs/html.mjs"),
-  java: () => import("shiki/langs/java.mjs"),
-  javascript: () => import("shiki/langs/javascript.mjs"),
-  json: () => import("shiki/langs/json.mjs"),
-  jsx: () => import("shiki/langs/jsx.mjs"),
-  kotlin: () => import("shiki/langs/kotlin.mjs"),
-  makefile: () => import("shiki/langs/makefile.mjs"),
-  markdown: () => import("shiki/langs/markdown.mjs"),
-  php: () => import("shiki/langs/php.mjs"),
-  proto: () => import("shiki/langs/proto.mjs"),
-  python: () => import("shiki/langs/python.mjs"),
-  ruby: () => import("shiki/langs/ruby.mjs"),
-  rust: () => import("shiki/langs/rust.mjs"),
-  scss: () => import("shiki/langs/scss.mjs"),
-  sql: () => import("shiki/langs/sql.mjs"),
-  svelte: () => import("shiki/langs/svelte.mjs"),
-  swift: () => import("shiki/langs/swift.mjs"),
-  toml: () => import("shiki/langs/toml.mjs"),
-  tsx: () => import("shiki/langs/tsx.mjs"),
-  typescript: () => import("shiki/langs/typescript.mjs"),
-  vue: () => import("shiki/langs/vue.mjs"),
-  yaml: () => import("shiki/langs/yaml.mjs"),
-};
-
-/** Work done before tokenising yields to the event loop, so one large file
- *  cannot hold the main thread for its whole run. */
+/** Work done before tokenising yields to the event loop, so where the page
+ *  tokenises itself one large diff cannot hold the main thread for its whole
+ *  run. */
 const YIELD_AFTER_MS = 8;
 
 /** Hands the main thread back: `scheduler.yield()` where the browser has it,
@@ -288,6 +228,13 @@ export function yieldToEventLoop(): Promise<void> {
   if (typeof scheduler?.yield === "function") return scheduler.yield();
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+/** Tokens per line of one text; the signal, when given, abandons it. */
+export type Tokenizer = (
+  code: string,
+  lang: Lang,
+  signal?: AbortSignal,
+) => Promise<HighlightedLine[]>;
 
 export type TokenizeOptions = {
   /** Stops the run at its next yield; the result is then null. */
@@ -355,12 +302,12 @@ const tokenCache = new TokenCache(500, 4_000_000);
  *  grammar on first use. Null for any failure, when the text is over the
  *  size limits, or when `options.signal` aborts. The texts are tokenised one
  *  after another with a yield to the event loop whenever a run has held the
- *  thread for a few milliseconds. The tokenizer is injectable so tests can
- *  fail it. */
+ *  thread for a few milliseconds; an abort also drops the texts the worker
+ *  has not started. The tokenizer is injectable so tests can fail it. */
 export async function tokenize(
   codes: readonly string[],
   lang: Lang,
-  tokenizer: (code: string, lang: Lang) => Promise<HighlightedLine[]> = shikiTokenize,
+  tokenizer: Tokenizer = shikiTokenize,
   options: TokenizeOptions = {},
 ): Promise<HighlightedLine[][] | null> {
   const lines = codes.reduce((total, code) => total + code.split("\n").length, 0);
@@ -377,7 +324,7 @@ export async function tokenize(
         if (signal?.aborted) return null;
         sliceStart = now();
       }
-      result.push(await tokenizer(code, lang));
+      result.push(await tokenizer(code, lang, signal));
     }
     return result;
   } catch {
@@ -385,39 +332,109 @@ export async function tokenize(
   }
 }
 
-/** One load per language, shared by concurrent calls; a failure is dropped so
- *  the next call retries. */
-const grammarLoads = new Map<Lang, Promise<void>>();
+/** A message to the highlight worker: a text to tokenise, or the id of one
+ *  whose tokens are no longer wanted. */
+export type HighlightWorkerRequest = { id: number; code: string; lang: Lang } | { cancel: number };
 
-async function shikiTokenize(code: string, lang: Lang): Promise<HighlightedLine[]> {
+/** The worker's answer for one text. */
+export type HighlightWorkerReply =
+  | { id: number; tokens: HighlightedLine[] }
+  | { id: number; error: string };
+
+type WorkerJob = {
+  code: string;
+  lang: Lang;
+  resolve: (tokens: HighlightedLine[]) => void;
+  reject: (error: unknown) => void;
+};
+
+/** The worker once started; null where none can run (no `Worker`, as in
+ *  tests and on a server, or it failed to start), and the page tokenises. */
+let worker: Worker | null | undefined;
+const workerJobs = new Map<number, WorkerJob>();
+let nextJob = 0;
+
+function highlightWorker(): Worker | null {
+  if (worker !== undefined) return worker;
+  if (typeof Worker === "undefined") return (worker = null);
+  try {
+    const started = new Worker(new URL("./highlight.worker.ts", import.meta.url), {
+      type: "module",
+      name: "highlight",
+    });
+    started.addEventListener("message", (event: MessageEvent<HighlightWorkerReply>) => {
+      const reply = event.data;
+      const job = workerJobs.get(reply.id);
+      if (!job) return;
+      workerJobs.delete(reply.id);
+      if ("tokens" in reply) job.resolve(reply.tokens);
+      else job.reject(new Error(reply.error));
+    });
+    // It could not load, or it died: the page tokenises from now on, starting
+    // with the texts that were waiting for it.
+    started.addEventListener("error", () => {
+      started.terminate();
+      worker = null;
+      const waiting = [...workerJobs.values()];
+      workerJobs.clear();
+      for (const job of waiting) shikiTokens(job.code, job.lang).then(job.resolve, job.reject);
+    });
+    worker = started;
+  } catch {
+    worker = null;
+  }
+  return worker;
+}
+
+/** Tokens for one text from the worker, else from shiki on this thread. An
+ *  abort drops the text if the worker has not started it, and rejects. */
+function tokenizeOffThread(
+  code: string,
+  lang: Lang,
+  signal?: AbortSignal,
+): Promise<HighlightedLine[]> {
+  const target = highlightWorker();
+  if (!target) return shikiTokens(code, lang);
+  return new Promise((resolve, reject) => {
+    const id = nextJob++;
+    workerJobs.set(id, { code, lang, resolve, reject });
+    // A worker has no target origin.
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin
+    target.postMessage({ id, code, lang } satisfies HighlightWorkerRequest);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        if (!workerJobs.delete(id)) return;
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        worker?.postMessage({ cancel: id } satisfies HighlightWorkerRequest);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
+}
+
+async function shikiTokenize(
+  code: string,
+  lang: Lang,
+  signal?: AbortSignal,
+): Promise<HighlightedLine[]> {
   const cached = tokenCache.get(lang, code);
   if (cached) return cached;
-  const shiki = await getHighlighter();
-  let loading = grammarLoads.get(lang);
-  if (!loading) {
-    loading = (async () => {
-      if (!shiki.getLoadedLanguages().includes(lang)) {
-        await shiki.loadLanguage((await GRAMMARS[lang]()).default);
-      }
-    })();
-    grammarLoads.set(lang, loading);
-    loading.catch(() => grammarLoads.delete(lang));
-  }
-  await loading;
-  const tokens = shiki.codeToTokensBase(code, {
-    lang,
-    theme: THEME,
-    tokenizeMaxLineLength: MAX_LINE_LENGTH,
-  });
+  const tokens = await tokenizeOffThread(code, lang, signal);
   tokenCache.set(lang, code, tokens);
   return tokens;
 }
 
 /** Tokens per line for a block of code, or null when it cannot be highlighted
- *  (oversized, or shiki failed). Client-side only; the first call fetches
- *  shiki and the grammar. */
-export async function highlightCode(code: string, lang: Lang): Promise<HighlightedLine[] | null> {
-  const result = await tokenize([code], lang);
+ *  (oversized, shiki failed or `signal` aborted). Client-side only; the first
+ *  call fetches shiki and the grammar. */
+export async function highlightCode(
+  code: string,
+  lang: Lang,
+  signal?: AbortSignal,
+): Promise<HighlightedLine[] | null> {
+  const result = await tokenize([code], lang, undefined, { signal });
   return result?.[0] ?? null;
 }
 
@@ -426,7 +443,7 @@ export async function highlightCode(code: string, lang: Lang): Promise<Highlight
 export async function highlightHunks(
   path: string,
   hunks: readonly CodeDiffHunk[],
-  tokenizer?: (code: string, lang: Lang) => Promise<HighlightedLine[]>,
+  tokenizer?: Tokenizer,
   options?: TokenizeOptions,
 ): Promise<HighlightedLine[][] | null> {
   const lang = languageForPath(path);
