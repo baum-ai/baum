@@ -440,17 +440,45 @@ func TestEvidenceTextQuotesTitlesWithinTheBudget(t *testing.T) {
 	}
 }
 
-// A tile review's sections read in brief from their gist, and are never
-// offered for reuse, which takes a baum.review/1 review's sections only.
+// A tile review's sections read in brief from their gist, and are offered
+// for reuse by reference: the gist as the summary, anchored on the section's
+// hunks, and the risks, anchored on the hunks they cite. A section whose
+// details failed is not offered, though its gist was written.
 func TestMemberSectionsOfATileReview(t *testing.T) {
-	tile := []byte(`{"schema":"baum.review/2","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],"gist":"Adds notes.","risks":[]}]}`)
+	tile := []byte(`{"schema":"baum.review/2","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[
+		{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],"gist":"Adds notes.","level":2,"body":[],
+		 "risks":[{"id":"rsk_a","tier":"low","category":"correctness","text":"Breaks.","cites":[{"type":"hunk","id":"h_0123456789ab","lines":[1,1]},{"type":"tile","id":"tl_a"}],"state":"active","introduced_version":1}]},
+		{"id":"sec_rest","title":"Rest","kind":"logical","hunks":["h_ba9876543210"],"gist":"Adds the rest.","details":"failed"}],
+		"index":{"hunks":[{"id":"h_0123456789ab","path":"notes.go","new_range":[1,1]}]}}`)
 	members := []MemberReview{{Number: 7, Head: "abc", Version: 2, Document: tile}}
 	file, err := MembersFile(members)
 	if err != nil || !strings.Contains(string(file), `"summary": "Adds notes."`) || !strings.Contains(string(file), `"id": "sec_pr7_notes"`) {
 		t.Fatalf("members.json %s %v", file, err)
 	}
-	if reuse, err := MemberSections(members); err != nil || len(reuse) != 0 {
-		t.Fatalf("a tile review offered for reuse: %+v %v", reuse, err)
+	reuse, err := MemberSections(members)
+	if err != nil || len(reuse) != 1 || len(reuse[0].Sections) != 2 || reuse[0].HunkRanges["h_0123456789ab"] != [2]int{1, 1} {
+		t.Fatalf("reuse %+v %v", reuse, err)
+	}
+	notes := reuse[0].Sections[0]
+	var section struct {
+		Summary struct {
+			Text    string
+			Anchors []map[string]any
+		}
+		Risks []struct {
+			ID, Source string
+			Anchors    []map[string]any
+		}
+	}
+	if err := json.Unmarshal(notes.Content, &section); err != nil {
+		t.Fatal(err)
+	}
+	if notes.ID != "sec_pr7_notes" || notes.Member != 7 || section.Summary.Text != "Adds notes. Details are in #7's review." || len(section.Summary.Anchors) != 1 ||
+		len(section.Risks) != 1 || section.Risks[0].Source != "model" || len(section.Risks[0].Anchors) != 1 {
+		t.Fatalf("section %s", notes.Content)
+	}
+	if !strings.Contains(string(reuse[0].Sections[1].Content), `"details":"pending"`) {
+		t.Fatalf("a section without its gist offered: %s", reuse[0].Sections[1].Content)
 	}
 }
 
