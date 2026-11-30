@@ -628,8 +628,8 @@ it("deletes the inbox from its page once confirmed, with Undo, and goes to the f
   expect(node.querySelector(".upnext-list-head h1")!.textContent).toBe("Reviews");
   // Focus goes to that inbox in the sidebar, not to the page.
   expect(document.activeElement).toBe(node.querySelector('.local-rail a[href$="?inbox=Reviews"]'));
-  expect(node.querySelector(".inbox-toast")!.textContent).toContain("Deleted Acme.");
-  await click(node.querySelector(".inbox-toast button"));
+  expect(node.querySelector(".local-toast")!.textContent).toContain("Deleted Acme.");
+  await click(node.querySelector(".local-toast-action"));
   expect(puts[1]!.inboxes.map((one) => one.id)).toEqual(["Reviews", "Acme"]);
 });
 

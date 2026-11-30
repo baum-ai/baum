@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PageRead, readState } from "./page-state";
+import { PageRead, RetryButton, readState } from "./page-state";
 
 it("reads as loading until a read succeeds, failed when the first one failed", () => {
   expect(readState({ loaded: false })).toBe("loading");
@@ -55,4 +55,21 @@ it("draws each state with its own words and one retry", async () => {
   expect(node.textContent).toBe("No jobs yet");
   await draw("ready");
   expect(node.textContent).toBe("The jobs");
+});
+
+it("draws Retry as one secondary compact button", async () => {
+  const retry = vi.fn();
+  await act(async () =>
+    root.render(
+      <>
+        <RetryButton onClick={retry} />
+        <RetryButton onClick={retry}>Retry saving filters</RetryButton>
+      </>,
+    ),
+  );
+  const buttons = [...node.querySelectorAll("button")];
+  expect(buttons.map((b) => b.textContent)).toEqual(["Retry", "Retry saving filters"]);
+  expect(buttons[0]!.className).toBe(buttons[1]!.className);
+  await act(async () => buttons[1]!.click());
+  expect(retry).toHaveBeenCalledOnce();
 });
