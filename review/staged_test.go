@@ -296,8 +296,9 @@ func TestAssembleStagedCompletes(t *testing.T) {
 
 // A member section's details, reused by reference, stand for a section,
 // whatever its ID, that adds to its hunks only a later stack member's changes
-// to the same files: hunks of a member whose diff also holds one of the
-// section's. A sibling member's hunk (as when two members conflict), one of
+// to the same files: hunks held only by members whose diffs also hold one of
+// the section's. A sibling member's hunk (as when two members conflict, even
+// when a member merging both holds it too), one of
 // the section's own member (its other sections), another file's, or a
 // missing hunk of its own needs details written; the member's ID with the
 // same hunks still takes them. Any other section's need the same ID and
@@ -319,11 +320,13 @@ func TestReusableMemberSectionDetails(t *testing.T) {
 	if reused("sec_pr7_parser", stagedTestHunk) {
 		t.Fatal("a member section reused without its hunk")
 	}
-	for name, owners := range map[string][]int{"a sibling member's": {8}, "its own member's": {7, 8}} {
-		previous.HunkMembers = map[string][]int{testHunk: {7}, stagedTestHunk: owners}
-		if name == "its own member's" {
-			previous.HunkMembers[testHunk] = []int{7, 8}
-		}
+	for name, owners := range map[string]map[string][]int{
+		"a sibling member's": {testHunk: {7}, stagedTestHunk: {8}},
+		"its own member's":   {testHunk: {7, 8}, stagedTestHunk: {7, 8}},
+		// #9 merges siblings #7 and #8: it holds both hunks, #8 only its own.
+		"a merged sibling's": {testHunk: {7, 9}, stagedTestHunk: {8, 9}},
+	} {
+		previous.HunkMembers = owners
 		if reused("sec_parser", testHunk, stagedTestHunk) || reused("sec_pr7_parser", testHunk, stagedTestHunk) {
 			t.Fatalf("a member section reused with %s hunk", name)
 		}

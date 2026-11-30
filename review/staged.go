@@ -955,10 +955,11 @@ func NewImages(previous *bundlepkg.PreviousVersion, offered []bundlepkg.Attachme
 // standsFor reports whether a member section's details (its Member set)
 // stand for a section of these hunks: they include all of its hunks, and
 // every other hunk is a later stack member's change to the same code again,
-// in a file the member section changes, from another member whose diff also
-// holds one of its hunks (PreviousVersion.HunkPaths and HunkMembers). A
+// in a file the member section changes, held only by members whose diffs
+// also hold one of its hunks (PreviousVersion.HunkPaths and HunkMembers). A
 // hunk of the section's own member, such as one of its other sections', or
-// of a member beside it rather than above it, needs details of its own: the
+// of any member beside it rather than above it (even when a member merging
+// both holds it too), needs details of its own: the
 // unit's section may say what the members do together.
 func standsFor(previous *bundlepkg.PreviousVersion, member bundlepkg.PreviousSection, hunks []string) bool {
 	if len(member.HunkContentHashes) == 0 {
@@ -980,7 +981,7 @@ func standsFor(previous *bundlepkg.PreviousVersion, member bundlepkg.PreviousSec
 		}
 		path, ok := previous.HunkPaths[hunk]
 		owners := previous.HunkMembers[hunk]
-		if !ok || !paths[path] || slices.Contains(owners, member.Member) || !slices.ContainsFunc(owners, func(n int) bool { return stacked[n] }) {
+		if !ok || !paths[path] || slices.Contains(owners, member.Member) || len(owners) == 0 || slices.ContainsFunc(owners, func(n int) bool { return !stacked[n] }) {
 			return false
 		}
 	}
