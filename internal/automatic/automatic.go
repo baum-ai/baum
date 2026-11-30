@@ -911,6 +911,7 @@ func (s *Scheduler) submit(ctx context.Context, v view, w work, now time.Time) (
 	}
 	result := carryOn
 	notice := rs.Notice
+	before := *pr
 	var notAutomatic *jobs.NotAutomaticError
 	var notAllowed *jobs.NotAllowedError
 	quiet := false
@@ -954,8 +955,12 @@ func (s *Scheduler) submit(ctx context.Context, v view, w work, now time.Time) (
 		s.log().Warn("automatic review not queued", "repository", w.name, "pr", w.number, "attempt", pr.Attempts, "error", err)
 	}
 	announce := notice != rs.Notice || (result == stopRepository && !quiet)
-	rs.Notice = notice
-	s.save()
+	// A pull request whose job is still running is submitted again on every
+	// pass, and changes nothing: the state is written only when it changed.
+	if *pr != before || notice != rs.Notice {
+		rs.Notice = notice
+		s.save()
+	}
 	status := s.status(w.name, w.repo, rs)
 	s.unlockState()
 	if announce {

@@ -1,6 +1,7 @@
 package automatic
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -428,6 +429,38 @@ func TestOneJobPerPRAndNewerHeadWaitsForTheRunningJob(t *testing.T) {
 	h.want("org/repo#1@a2:new_head", "org/repo#1@a3:new_head")
 }
 
+// A pull request whose job still runs stays pending, and the passes that find
+// it busy do not write the state again.
+func TestBusyPullRequestIsNotWrittenOnEveryPass(t *testing.T) {
+	h := newHarness(t)
+	h.exec.block = make(chan struct{})
+	h.exec.started = make(chan struct{}, 10)
+	h.observe(pr{number: 1, head: "a1", authored: true})
+	h.observe(pr{number: 1, head: "a2", authored: true})
+	h.pass()
+	<-h.exec.started
+	h.observe(pr{number: 1, head: "a3", authored: true})
+	h.pass()
+	// Mark the stored state: any later write replaces it.
+	raw, err := appdb.Read(h.scheduler.Path, "state", "automatic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := append([]byte(`{"marker":true,`), raw[1:]...)
+	if err := appdb.Write(h.scheduler.Path, "state", "automatic", marked); err != nil {
+		t.Fatal(err)
+	}
+	h.pass()
+	h.pass()
+	if raw, err = appdb.Read(h.scheduler.Path, "state", "automatic"); err != nil || !bytes.Contains(raw, []byte(`"marker"`)) {
+		t.Fatalf("a pass that found the pull request busy wrote the state: %s %v", raw, err)
+	}
+	close(h.exec.block)
+	h.waitIdle()
+	h.pass()
+	h.want("org/repo#1@a2:new_head", "org/repo#1@a3:new_head")
+}
+
 // running is the head of the job that runs now, "" for none.
 func (h *harness) running() string {
 	for _, j := range h.queue.List() {
@@ -834,6 +867,29 @@ func TestHandlerSavesReviewChoices(t *testing.T) {
 	// Resetting the fix agent keeps the network choice.
 	if prefs.FixNetwork == nil || prefs.FixNetworkAllowed() {
 		t.Fatalf("the reset cleared fix_network: %+v", prefs)
+	}
+}
+
+// The bots fixes act on are saved as a mode and a list of logins; no logins
+// goes back to every bot, and an unknown mode is refused.
+func TestPutFixBots(t *testing.T) {
+	h := newHarness(t)
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"only","logins":[" copilot ","Copilot","","coderabbitai"]}}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ := h.registry.Preferences(context.Background())
+	if only, logins := prefs.FixBotPolicy(); !only || len(logins) != 2 || logins[0] != "copilot" || logins[1] != "coderabbitai" {
+		t.Fatalf("%v %v", only, logins)
+	}
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"sometimes","logins":["x"]}}`); code != 400 {
+		t.Fatalf("an unknown mode: %d", code)
+	}
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"only","logins":[]}}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ = h.registry.Preferences(context.Background())
+	if only, logins := prefs.FixBotPolicy(); only || len(logins) != 0 {
+		t.Fatalf("an empty list kept a policy: %+v", prefs.FixBots)
 	}
 }
 

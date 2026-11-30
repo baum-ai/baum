@@ -22,6 +22,8 @@ import type {
 } from "@baum/viewer/components/session-list";
 import { useVisibleInterval } from "./visible-interval";
 import { Alert, Button, LiveDot } from "@baum/viewer/components/ui";
+import { RetryButton } from "./page-state";
+
 import { ChevronDownIcon, StackIcon, WarningIcon } from "@baum/viewer/components/icons";
 import { type MenuItem, useContextMenu } from "./context-menu";
 import { useHistoryView } from "@baum/viewer/use-review-version";
@@ -184,7 +186,7 @@ export function Transcript({
   if (error)
     return (
       <Alert>
-        Transcript could not be read. <Button onClick={() => setRetry((n) => n + 1)}>Retry</Button>
+        Transcript could not be read. <RetryButton onClick={() => setRetry((n) => n + 1)} />
       </Alert>
     );
   if (!load) return <LoadingStatus block>Reading redacted local transcript…</LoadingStatus>;
@@ -1368,7 +1370,7 @@ export function LocalReview({
                         {facts.rateLimited
                           ? "GitHub's rate limit is reached, so this pull request's checks, sessions and files load once it resets."
                           : "This pull request's checks, sessions and files couldn't be read."}{" "}
-                        <Button onClick={() => setFactsRetry((n) => n + 1)}>Retry</Button>
+                        <RetryButton onClick={() => setFactsRetry((n) => n + 1)} />
                       </Alert>
                     ) : null}
                     {entry.needs_clone && doc ? (

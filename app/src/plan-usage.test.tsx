@@ -66,6 +66,21 @@ it("sums up each plan in the sidebar by its lowest window, with a bar per window
   expect(html).toContain("1 h ago");
 });
 
+it("shows a window past its reset time as reset, not with the old figure", () => {
+  const past: PlanUsageEntry[] = [
+    {
+      provider: "claude",
+      available: true,
+      windows: [{ name: "5-hour", used_percent: 90, resets_at: "2026-10-26T11:59:30Z" }],
+      fetched_at: "2026-10-26T11:55:00Z",
+    },
+  ];
+  const html = renderToStaticMarkup(<PlanUsageRailView plans={past} now={now} />);
+  expect(html).toContain(">reset<");
+  expect(html).not.toContain("10% left");
+  expect(html).not.toContain("resets in");
+});
+
 it("shows only the plans it can read, and nothing when it can read none", () => {
   const missing: unknown[] = [
     {

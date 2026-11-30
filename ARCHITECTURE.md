@@ -213,7 +213,11 @@ requests a read made (`CountRequests`).
   bundle says so. Its content is capped and passed through unparsed and
   unredacted.
 - Hunk IDs hash the path and the changed lines only, so a hunk keeps its ID
-  across pushes and rebases that do not change it.
+  across pushes and rebases that do not change it. A textless file (binary,
+  mode-only, rename-only, or its patch omitted) is one entry whose ID hashes
+  the path, the rename source and the file's blob IDs and modes (the
+  compared commits when the comparison has no blob IDs), so it changes
+  whenever the file's change does.
 - Redaction runs after reference extraction and before trimming, on every
   free-text and URL field, with the `redact` engine: secrets and e-mail
   addresses are masked in place over the whole text of each field, so a key
@@ -254,8 +258,8 @@ requests a read made (`CountRequests`).
   `generator.truncated` note with its count. Past `max_diff_files` changed
   files, assembly does not read a file's patch: generated and vendored files
   are the first left unread, each is one textless entry (`file_limit`) with
-  the comparison's line counts and an ID hashed from the path and the
-  file's blob IDs and modes (the compared commits when the comparison has
+  the comparison's line counts and an ID hashed from the path, the rename
+  source and the file's blob IDs and modes (the compared commits when the comparison has
   no blob IDs), and one note gives their count. Like a hunk ID, either ID
   changes whenever the file's change does, so a later version reuses a
   section's details only for unchanged code. The
@@ -263,9 +267,12 @@ requests a read made (`CountRequests`).
   tree's pass takes it, while the budget lasts. Only the
   patch-byte limit (`max_diff_patch_bytes`) still fails assembly.
 - The checkout has `head/` and `merge-base/` trees, read-only, without Git
-  metadata. Files over the size limit, binary files (a NUL byte in the first
-  8000 bytes, as git decides; a compared file the diff holds as text is kept,
-  since the export applies working-tree-encoding) and submodule contents are
+  metadata. Files hold their committed bytes: the tree's `.gitattributes`
+  is not applied (no `export-ignore`, `export-subst`, line-ending, `ident`
+  or `working-tree-encoding` conversion), so a pull request cannot change
+  what the agent reads. Files over the size limit, binary files (a NUL byte
+  in the first 8000 bytes, as git decides; a compared file the diff holds as
+  text is always kept) and submodule contents are
   omitted with a reason; their hunks stay in the index and must still be placed. The
   compared paths are exported first, at the head and then at the merge base,
   and the rest of the head tree fills what the total byte and file budgets
@@ -4387,7 +4394,8 @@ attributes and replace refs cannot change the output, and its refs,
 configuration and worktree registrations are left as they were. An export is
 the hosted service's own command, `git archive --format=tar
 --worktree-attributes`, so it is the same archive: the clone's attributes and
-filters are not applied.
+filters are not applied, nor are the exported commit's own `.gitattributes`,
+so every file holds its committed bytes.
 
 The clone is written to only when it lacks a pull request commit: generation
 jobs fetch the head from

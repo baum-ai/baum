@@ -8,7 +8,7 @@ import {
   formatShare,
   formatUSD,
 } from "@baum/viewer/components/format";
-import { Alert, Badge, Button, SegmentedControl } from "@baum/viewer/components/ui";
+import { Alert, Badge, SegmentedControl } from "@baum/viewer/components/ui";
 import { MUTED } from "@baum/viewer/series";
 import { useUrlState, type ViewerLinkProps } from "@baum/viewer/navigation";
 import { agentName, appURL, request } from "./api";
@@ -24,7 +24,7 @@ import {
   type Series,
 } from "./analytics-charts";
 import { LoadingStatus } from "./nine-dots";
-import { PageRead, readState } from "./page-state";
+import { PageRead, RetryButton, readState } from "./page-state";
 import { lasted } from "./sessions";
 import { Notice, PageBar, RefreshButton, useReread } from "./shell";
 import { visibleTimeout } from "./visible-interval";
@@ -1202,6 +1202,9 @@ export function AnalyticsReport({
   );
 }
 
+/** How soon to read again after a read failed. */
+const FAILED_READ_RETRY_MS = 30_000;
+
 /** How soon to read again: quickly while the index or GitHub is still
  *  answering, else every five minutes. */
 export function nextRead(data: Analytics | null): number {
@@ -1222,7 +1225,7 @@ export function AnalyticsPage({ Link }: { Link: ComponentType<ViewerLinkProps> }
   const [unavailable, setUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const reread = useReread();
-  const query = `days=${days}${repo ? `&repo=${encodeURIComponent(repo)}` : ""}${agent ? `&agent=${agent}` : ""}`;
+  const query = `days=${days}${repo ? `&repo=${encodeURIComponent(repo)}` : ""}${agent ? `&agent=${encodeURIComponent(agent)}` : ""}`;
   const shown = useRef("");
   useEffect(() => {
     const abort = new AbortController();
@@ -1246,6 +1249,8 @@ export function AnalyticsPage({ Link }: { Link: ComponentType<ViewerLinkProps> }
       } catch (e) {
         if (abort.signal.aborted) return;
         setError(e instanceof Error ? e.message : "Local request failed.");
+        // A failed read does not end the page's polling.
+        cancelNext = visibleTimeout(() => void read(), FAILED_READ_RETRY_MS);
       } finally {
         if (!abort.signal.aborted) {
           setLoading(false);
@@ -1312,14 +1317,12 @@ export function AnalyticsPage({ Link }: { Link: ComponentType<ViewerLinkProps> }
         {error && data ? (
           <Alert>
             {error}{" "}
-            <Button
+            <RetryButton
               onClick={() => {
                 setError("");
                 setAttempt((n) => n + 1);
               }}
-            >
-              Retry
-            </Button>
+            />
           </Alert>
         ) : null}
         {unavailable ? (

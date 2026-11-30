@@ -499,8 +499,9 @@ registered in `LocalAPI` next to the other `api/prs/` reads, and
 
 A pull request with a merge conflict (`merge` is `conflict`), failing checks
 (`checks` is `failing`) or, on the person's own pull request
-(`authored_by_me`), unresolved review threads (`unresolved` above 0) offers a
-fix, labelled by what it fixes: **Fix conflicts**, **Fix CI**, **Fix review
+(`authored_by_me`), unresolved review threads (`unresolved` above 0) or a
+review that requests changes (`review` is `changes_requested`, even with no
+unresolved thread: its summary is the agent's task) offers a fix, labelled by what it fixes: **Fix conflicts**, **Fix CI**, **Fix review
 comments** or a combination such as **Fix conflicts, CI and review comments**
 (`fixLabel` and `fixName` in `src/api.ts`). It is offered only when the pull
 request is open, is not a fork,
@@ -1942,7 +1943,12 @@ api/settings`. A chosen fix agent applies in every repository. A
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
-sandbox allows no connection, so it can't install dependencies. **Data
+sandbox allows no connection, so it can't install dependencies. **Review
+bots** chooses whose bot comments fixes act on: a mode ("Act on every bot
+except…" or "Only act on these bots…") and a list of logins, saved together as
+`fix_bots` (`{"mode": "except" | "only", "logins": [...]}`, kept on blur or
+Enter) and reported by `GET api/settings`; no logins means every bot, as before.
+It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default.
 

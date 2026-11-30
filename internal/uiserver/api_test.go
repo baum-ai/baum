@@ -332,8 +332,12 @@ func TestLocalAPIAgentEnvironment(t *testing.T) {
 			FixBackend *string `json:"fix_backend"`
 			FixModel   *string `json:"fix_model"`
 			FixNetwork *bool   `json:"fix_network"`
+			FixBots    *struct {
+				Mode   string   `json:"mode"`
+				Logins []string `json:"logins"`
+			} `json:"fix_bots"`
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.FixBackend == nil || body.FixModel == nil || body.FixNetwork == nil {
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.FixBackend == nil || body.FixModel == nil || body.FixNetwork == nil || body.FixBots == nil || body.FixBots.Logins == nil || body.FixBots.Mode != "except" {
 			t.Fatal(rec.Body.String(), err)
 		}
 		if !*body.FixNetwork {

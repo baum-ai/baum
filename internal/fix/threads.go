@@ -49,9 +49,23 @@ type Thread struct {
 	LeftOut int
 }
 
-// Selection is the threads a fix addresses, and what it left out.
+// MaxReviews bounds the changes-requested reviews a fix addresses.
+const MaxReviews = 5
+
+// Review is a changes-requested review's summary a fix addresses, under the
+// id R1, R2… in the prompt. baum does not reply to it or resolve it: its
+// inline comments are threads, and the reviewer dismisses or renews the
+// review themselves.
+type Review struct {
+	Ref, Author, Body string
+}
+
+// Selection is the threads and reviews a fix addresses, and what it left out.
 type Selection struct {
 	Threads []Thread
+	// Reviews are the summaries of the reviews that request changes, from
+	// trusted authors.
+	Reviews []Review
 	// Capped: more unresolved threads than MaxThreads, or than baum read.
 	Capped bool
 	// Untrusted counts the unresolved threads left out because an account
@@ -113,8 +127,40 @@ func CollaboratorPushAccess(r Reader, repository github.Repository) PushAccess {
 	}
 }
 
+// BotPolicy narrows which apps' bot accounts a fix trusts. With no Logins
+// every bot is trusted. Otherwise Only trusts just the listed bots, and
+// without it every bot but the listed ones is trusted. Logins match without
+// regard to case or a trailing "[bot]".
+type BotPolicy struct {
+	Only   bool
+	Logins []string
+}
+
+// BotLogin is a bot login as BotPolicy compares it: lower case, without
+// "[bot]".
+func BotLogin(login string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(login)), "[bot]")
+}
+
+// Trusts reports whether the policy lets a fix act on the bot's comments.
+func (p BotPolicy) Trusts(login string) bool {
+	if len(p.Logins) == 0 {
+		return true
+	}
+	login = BotLogin(login)
+	listed := false
+	for _, l := range p.Logins {
+		if BotLogin(l) == login {
+			listed = true
+			break
+		}
+	}
+	return listed == p.Only
+}
+
 // trusted reports a comment whose text a fix may act on: from an account
-// that may push to the repository (canPush), or from an app's bot account.
+// that may push to the repository (canPush), or from an app's bot account
+// that bots allows.
 // Bots are trusted so that review bots' comments (Copilot, CodeRabbit…) can
 // be fixed: an app is installed by someone who administers the repository,
 // and its words reach the agent like everyone's, as untrusted data under
@@ -125,12 +171,12 @@ func CollaboratorPushAccess(r Reader, repository github.Repository) PushAccess {
 // COLLABORATOR includes read and triage access. Anyone with a GitHub
 // account can comment on a public repository's pull request; their threads
 // are left out.
-func trusted(ctx context.Context, comment github.ThreadComment, canPush PushAccess) (bool, error) {
+func trusted(ctx context.Context, comment github.ThreadComment, canPush PushAccess, bots BotPolicy) (bool, error) {
 	if comment.Author == "" {
 		return false, nil
 	}
 	if comment.Bot {
-		return true, nil
+		return bots.Trusts(comment.Author), nil
 	}
 	return canPush(ctx, comment.Author)
 }
@@ -139,14 +185,19 @@ func trusted(ctx context.Context, comment github.ThreadComment, canPush PushAcce
 // returned: those the signed-in account can reply to and resolve, whose
 // first comment comes from a trusted author, the first MaxThreads in
 // GitHub's order. Within a thread, comments of untrusted authors are left
-// out. Its error is canPush's.
-func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushAccess) (Selection, error) {
+// out. Bots are trusted as bots allows. Its error is canPush's.
+func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushAccess, bots BotPolicy) (Selection, error) {
 	out := Selection{Capped: list.Capped}
+	reviews, err := SelectReviews(ctx, list.ChangesRequested, canPush, bots)
+	if err != nil {
+		return Selection{}, err
+	}
+	out.Reviews = reviews
 	for _, thread := range list.Unresolved {
 		if !thread.CanReply || !thread.CanResolve || len(thread.Comments) == 0 {
 			continue
 		}
-		ok, err := trusted(ctx, thread.Comments[0], canPush)
+		ok, err := trusted(ctx, thread.Comments[0], canPush, bots)
 		if err != nil {
 			return Selection{}, err
 		}
@@ -160,7 +211,7 @@ func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushA
 		}
 		t := Thread{Ref: fmt.Sprintf("T%d", len(out.Threads)+1), ID: thread.ID, Path: bounded(thread.Path, 512), Line: thread.Line, Outdated: thread.Outdated}
 		for _, comment := range thread.Comments[:min(len(thread.Comments), github.MaxThreadComments)] {
-			ok, err := trusted(ctx, comment, canPush)
+			ok, err := trusted(ctx, comment, canPush, bots)
 			if err != nil {
 				return Selection{}, err
 			}
@@ -176,14 +227,50 @@ func SelectThreads(ctx context.Context, list github.ReviewThreads, canPush PushA
 	return out, nil
 }
 
-// Digest identifies the threads a fix was started for, with their comments:
-// a reply or an edit after the start changes it, and the fix must be started
-// again.
-func Digest(threads []Thread) string {
-	if len(threads) == 0 {
+// SelectReviews picks the changes-requested reviews a fix addresses: those
+// whose author is trusted, as for threads (bots as bots allows), at most
+// MaxReviews. Its error is canPush's.
+func SelectReviews(ctx context.Context, reviews []github.Review, canPush PushAccess, bots BotPolicy) ([]Review, error) {
+	var out []Review
+	for _, review := range reviews {
+		ok, err := trusted(ctx, github.ThreadComment{Author: review.Author, Bot: review.Bot}, canPush, bots)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || len(out) == MaxReviews {
+			continue
+		}
+		out = append(out, Review{Ref: fmt.Sprintf("R%d", len(out)+1), Author: bounded(review.Author, 64), Body: bounded(review.Body, maxCommentBytes)})
+	}
+	return out, nil
+}
+
+// reviewText is a review's summary as the prompt quotes it, between
+// untrusted-data markers.
+func reviewText(r Review) string {
+	author := r.Author
+	if author == "" {
+		author = "(a deleted account)"
+	}
+	return fmt.Sprintf("Review requesting changes, by %s:\n%s\n", author, strings.TrimRight(r.Body, "\n"))
+}
+
+// Digest identifies the threads and reviews a fix was started for, with their
+// comments: a reply or an edit after the start changes it, and the fix must
+// be started again. Without reviews it is the threads' digest alone.
+func Digest(threads []Thread, reviews ...Review) string {
+	if len(threads) == 0 && len(reviews) == 0 {
 		return ""
 	}
-	raw, _ := json.Marshal(threads)
+	var raw []byte
+	if len(reviews) == 0 {
+		raw, _ = json.Marshal(threads)
+	} else {
+		raw, _ = json.Marshal(struct {
+			Threads []Thread
+			Reviews []Review
+		}{threads, reviews})
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:16])
 }
