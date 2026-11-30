@@ -354,9 +354,10 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	var assembled assemble.Result
 	var captured []store.Attachment
 	var decorate func([]byte) []byte
+	var hunkMembers map[string][]int
 	if o.Group != nil {
 		progress("assembling the bundle for a group of %d pull request(s) of %s", len(o.Group.Members), request.Repository)
-		if assembled, decorate, err = assembleGroup(ctx, o, archives, runDir, fail, interrupted); err != nil {
+		if assembled, decorate, hunkMembers, err = assembleGroup(ctx, o, archives, runDir, fail, interrupted); err != nil {
 			return result, err
 		}
 	} else if assembled, captured, err = assembleOne(ctx, o, archives, runDir, fail, interrupted); err != nil {
@@ -431,7 +432,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 			stop()
 		}
 		if o.Group != nil && len(o.Group.MemberSections) > 0 {
-			if continued.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff); err != nil {
+			if continued.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff, hunkMembers); err != nil {
 				return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))
 			}
 		}
