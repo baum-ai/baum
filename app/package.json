@@ -55,6 +55,7 @@
     "vitest": "4.1.12"
   },
   "dependencies": {
-    "@baum/viewer": "link:../viewer"
+    "@baum/viewer": "link:../viewer",
+    "@tanstack/react-virtual": "3.14.26"
   }
 }
