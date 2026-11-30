@@ -174,9 +174,12 @@ export function SavedStateNotice({
   state,
   label,
 }: {
-  state: { ready: boolean; saving: boolean; error: string; retry: () => Promise<void> };
+  state: { error: string; retry: () => Promise<void> };
   label: string;
 }) {
+  // Only a failure is said. Reading and saving say nothing: the change is on
+  // screen before it is saved, and a line that comes and goes with each save
+  // moves the page under the reader for a split second.
   if (state.error)
     return (
       <p role="alert">
@@ -184,7 +187,5 @@ export function SavedStateNotice({
         <RetryButton onClick={state.retry}>Retry saving {label}</RetryButton>
       </p>
     );
-  if (!state.ready) return <p role="status">Loading saved {label}…</p>;
-  if (state.saving) return <p role="status">Saving {label}…</p>;
   return null;
 }
