@@ -4437,7 +4437,20 @@ GIF and APNG animations, JPEGs with EXIF data (whose orientation would be
 lost) and images above 24 million pixels are kept as captured, and an image
 past the count limit is dropped before it is decoded.
 Content is matched against description images before resizing, so a session
-copy of a description image still merges with it. Origins
+copy of a description image still merges with it. When linked sessions read
+the same part of a file again after more work (a screenshot taken again), the
+newest read (by the tool use's time, then order) replaces each earlier one
+that files were edited after (`sessionimages.Source.EditsBefore`), or that
+another linked session made. Reads of one path with no edit between them are
+different screenshots saved to the same path, and all are kept. A replaced
+capture is dropped, and so is a description image with its bytes and those of
+no current capture (the description has not caught up yet), but only once a
+current capture of that file is attached: when a limit leaves that capture
+out, the description's copy stays. The reader keys a tool result's images
+by the SHA-256 of the one path the tool read and the part it asked for
+(`pages`, `offset`, `limit`), so reads of different pages of a PDF never
+replace each other (`sessionimages.Source.File`); the path itself is never
+kept. Origins
 of sessions removed during fitting are pruned; an image with no remaining
 source is omitted before the archive is written. Session-only images use
 attachment-ID source anchors, never a fabricated PR-body source. Saved versions
@@ -6384,7 +6397,11 @@ it and `Queue.SubmitAutomatic` decides each job.
   answer ends the job `completed` with reason `no_significant_change` and the
   agent's reason as its `summary` (`jobs.UnchangedError`); no version is
   written and `notices` publishes nothing. An empty diff is unchanged without
-  a call. Anything triage cannot decide (no Completer, no saved version, a
+  a call. Before a review is kept, the pull request is assembled without a
+  model call and its attachment IDs compared with the saved version's
+  `index.attachments`: an image the saved version lacks (a screenshot a
+  linked session took again, a new description image) writes the review, and
+  so does an assembly that fails. Anything triage cannot decide (no Completer, no saved version, a
   diff too large or unreadable, a failed call or reply) writes the review.
   Off is still the master switch (`automatic`). The check's system prompt is
   `prompt.Triage` (`review-triage-public-v1.md`, `IDReviewTriage`), which a
