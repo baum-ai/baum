@@ -157,12 +157,16 @@ during a poll returns `github.ErrIdentityChanged` and discards what the poll
 read. A credential that changes under a poll's requests fails them, and what
 was read before stays in the old credential's partition.
 
-Polls of different repositories run at the same time. Each repository has its
-own lock. `Poll`, `Observe`, `Merged` and `Unresolved` take that lock, so a
-call for one repository does not wait for another repository's GitHub
-requests. The exceptions are brief: a poll may wait for another's read of
-`/user/teams`, and for a cache write. `Probe` takes no repository lock. A
-repository's lock is still held across its own poll's GitHub requests. Every
+Polls of different repositories run at the same time. Each repository has two
+locks, so a call for one repository does not wait for another repository's
+GitHub requests. `Poll` and `Seed` take the repository's poll lock, held
+across a poll's GitHub requests, so a repository's polls run one at a time.
+`Observe`, `Merged` and `Unresolved` take only its cache lock, for one read
+and write of the cache, and never wait for a poll under way: that poll applies
+what they recorded again to what it read before it saves its own cache, so a
+merge or thread count recorded during the poll is not undone. The exceptions
+are brief: a poll may wait for another's read of `/user/teams`, and for a
+cache write. `Probe` takes no repository lock. Every
 cache and budget write goes through one service-wide write lock, so
 `app.sqlite` has no more concurrent writers from discovery than before.
 
