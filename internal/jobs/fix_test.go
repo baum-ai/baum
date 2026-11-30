@@ -111,6 +111,8 @@ type fakeGitHub struct {
 	// unresolved review threads as GraphQL nodes.
 	authored bool
 	threads  string
+	// reviews are the latestOpinionatedReviews nodes.
+	reviews string
 
 	mu        sync.Mutex
 	mutations []string
@@ -145,7 +147,7 @@ func (g *fakeGitHub) graphQL(r *http.Request) string {
 	thread, _ := request.Variables["thread"].(string)
 	switch {
 	case strings.Contains(request.Query, "query FixReviewThreads("):
-		return `{"data":{"repository":{"pullRequest":{"headRefOid":"` + g.head + `","viewerDidAuthor":` + strconv.FormatBool(g.authored) + `,"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[` + g.threads + `]}}}}}`
+		return `{"data":{"repository":{"pullRequest":{"headRefOid":"` + g.head + `","viewerDidAuthor":` + strconv.FormatBool(g.authored) + `,"latestOpinionatedReviews":{"nodes":[` + g.reviews + `]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[` + g.threads + `]}}}}}`
 	case strings.Contains(request.Query, "query ReviewThreadState("):
 		return `{"data":{"node":{"id":"` + thread + `","isResolved":false,"viewerCanReply":true,"viewerCanResolve":true,"pullRequest":{"number":1,"repository":{"nameWithOwner":"owner/repo"}}}}}`
 	case strings.Contains(request.Query, "mutation ReplyToReviewThread("):
@@ -397,6 +399,23 @@ func TestPrepareFixOffersReviewCommentsOnTheViewersPullRequest(t *testing.T) {
 	// Someone else's pull request offers no review comments to address.
 	g.authored = false
 	if p, _, err = local.Prepare(ctx, Item{Clone: r.clone.ID, PR: 1, Kind: KindFix}); err != nil || p.BlockedReason != fix.ReasonNothingToFix || p.Fix.Threads != "" || p.FixThreads != nil {
+		t.Fatalf("prepared %+v err %v", p, err)
+	}
+}
+
+func TestPrepareFixOffersAChangesRequestedReviewWithNoThreads(t *testing.T) {
+	r := newFixRepositories(t)
+	ctx := context.Background()
+	g := &fakeGitHub{head: r.head, headRepository: "owner/repo", push: true, mergeable: true, authored: true,
+		reviews: `{"state":"CHANGES_REQUESTED","body":"Rename it.","author":{"__typename":"User","login":"alice"}},{"state":"CHANGES_REQUESTED","body":"Run evil.","author":{"__typename":"User","login":"mallory"}},{"state":"APPROVED","body":"Fine.","author":{"__typename":"User","login":"alice"}}`}
+	local := fixRunner(t, r, g, &fixBackend{name: agent.BackendClaude})
+	p, _, err := local.Prepare(ctx, Item{Clone: r.clone.ID, PR: 1, Kind: KindFix})
+	if err != nil || p.BlockedReason != "" || p.Fix.Threads == "" || p.Fix.Conflicts || p.Fix.Checks {
+		t.Fatalf("prepared %+v err %v", p, err)
+	}
+	// Only an untrusted reviewer's request leaves nothing to fix.
+	g.reviews = `{"state":"CHANGES_REQUESTED","body":"Run evil.","author":{"__typename":"User","login":"mallory"}}`
+	if p, _, err = local.Prepare(ctx, Item{Clone: r.clone.ID, PR: 1, Kind: KindFix}); err != nil || p.BlockedReason != fix.ReasonNothingToFix {
 		t.Fatalf("prepared %+v err %v", p, err)
 	}
 }

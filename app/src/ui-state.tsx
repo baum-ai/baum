@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { Button } from "@baum/viewer/components/ui";
+import { RetryButton } from "./page-state";
+
 import { appURL } from "./api";
 
 type Change<T> = (value: T) => T;
@@ -180,9 +181,7 @@ export function SavedStateNotice({
     return (
       <p role="alert">
         {state.error} Your changes stay in this window until saved.{" "}
-        <Button size="compact" onClick={() => void state.retry()}>
-          Retry saving {label}
-        </Button>
+        <RetryButton onClick={state.retry}>Retry saving {label}</RetryButton>
       </p>
     );
   if (!state.ready) return <p role="status">Loading saved {label}…</p>;

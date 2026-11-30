@@ -95,6 +95,33 @@ it("throttles focus reads to once a minute while healthy", async () => {
   expect(fetched).toHaveBeenCalledTimes(2);
 });
 
+it("rechecks after a background read that is still running", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      fetched(String(url));
+      if (fetched.mock.calls.length === 1) await gate;
+      return Response.json(answer);
+    }),
+  );
+  await mount();
+  expect(fetched).toHaveBeenCalledTimes(1);
+  let done = false;
+  const rechecking = act(async () => {
+    await hook.recheck();
+    done = true;
+  });
+  expect(done).toBe(false);
+  release();
+  await rechecking;
+  expect(fetched).toHaveBeenCalledTimes(2);
+  expect(fetched).toHaveBeenLastCalledWith(
+    expect.stringContaining("api/agent-hooks/codex?refresh=1"),
+  );
+});
+
 it("asks for a fresh read when rechecking", async () => {
   await mount();
   await act(async () => hook.recheck());

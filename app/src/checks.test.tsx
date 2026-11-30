@@ -3,7 +3,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReviewDocument } from "@baum/viewer/review-document";
 import example from "../../schema/review-example.json" with { type: "json" };
-import { type Check, PullRequestChecks, liveDetailsChecks } from "./checks";
+import {
+  type Check,
+  type ChecksRead,
+  PullRequestChecks,
+  liveDetailsChecks,
+  useChecks,
+} from "./checks";
 
 const document_ = () => structuredClone(example) as unknown as ReviewDocument;
 const pr = (head: string) => ({
@@ -71,6 +77,36 @@ it("keeps the snapshot for an earlier head, and until the live read is back", ()
   expect(loading.content).toBeUndefined();
   const failed = liveDetailsChecks(doc, pr(doc.review.head), { error: "rate limited" });
   expect(failed.content).toBeUndefined();
+});
+
+it("starts a new head with no checks, so a failed read leaves only its error", async () => {
+  let fail = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      fail
+        ? new Response(JSON.stringify({ error: "boom" }), { status: 500 })
+        : Response.json({
+            checks: [{ name: "old build", status: "completed", conclusion: "failure" }],
+          }),
+    ),
+  );
+  let seen: ChecksRead = {};
+  const Probe = ({ head }: { head: string }) => {
+    seen = useChecks("baum-ai/example", 7, head);
+    return null;
+  };
+  try {
+    await act(async () => root.render(<Probe head="old" />));
+    expect(seen.checks?.map((c) => c.name)).toEqual(["old build"]);
+    fail = true;
+    await act(async () => root.render(<Probe head="new" />));
+    // The old head's failing check does not stay beside the error.
+    expect(seen.checks).toBeUndefined();
+    expect(seen.error).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 const failing = (over: Partial<Check> = {}): Check => ({

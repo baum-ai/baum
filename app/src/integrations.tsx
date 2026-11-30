@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ExternalLinkIcon } from "@baum/viewer/components/icons";
+import { RetryButton } from "./page-state";
 import { Alert, Badge, Button } from "@baum/viewer/components/ui";
 import { request, type PR } from "./api";
 import { openExternal } from "./outside-links";
@@ -97,15 +98,12 @@ export function IntegrationConnections() {
         <Alert>
           {error}{" "}
           {readFailed && (
-            <Button
-              size="compact"
+            <RetryButton
               onClick={() => {
                 setError("");
                 setRevision((n) => n + 1);
               }}
-            >
-              Retry
-            </Button>
+            />
           )}
         </Alert>
       )}

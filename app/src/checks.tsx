@@ -159,7 +159,7 @@ export function useChecks(
   head: string,
   enabled = true,
 ): ChecksRead {
-  const [read, setRead] = useState<ChecksRead>({});
+  const [stored, setRead] = useState<ChecksRead & { query?: string }>({});
   const [reads, setReads] = useState(0);
   const query = `repository=${encodeURIComponent(repository)}&pr=${number}&head_sha=${encodeURIComponent(head)}`;
   useEffect(() => {
@@ -186,19 +186,24 @@ export function useChecks(
       })
       .then((answer) =>
         setRead({
+          query,
           checks: answer.checks ?? [],
           ...(answer.capped ? { total: answer.total, capped: true } : {}),
         }),
       )
       .catch((error: unknown) => {
         if (abort.signal.aborted) return;
+        // A failed read adds its error to the checks of this head only.
         setRead((previous) => ({
-          ...previous,
+          ...(previous.query === query ? previous : {}),
+          query,
           error: error instanceof Error ? error.message : String(error),
         }));
       });
     return () => abort.abort();
   }, [query, reads, enabled]);
+  // A new head starts with no checks, not the last head's.
+  const read: ChecksRead = stored.query === query ? stored : {};
   const running = read.checks?.some((check) => checkState(check) === "running") ?? false;
   // Every read, failed or not, sets `read` anew, so the next one is
   // scheduled after each while a check runs.
