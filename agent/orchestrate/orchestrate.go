@@ -264,8 +264,8 @@ type orchestration struct {
 	deadline time.Time
 	// mapTime is the least time the map gets (MapTime).
 	mapTime time.Duration
-	sem      chan struct{}
-	budget   *budgets
+	sem     chan struct{}
+	budget  *budgets
 
 	// mu guards everything below and the outcome.
 	mu       sync.Mutex
