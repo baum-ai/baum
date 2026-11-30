@@ -5105,7 +5105,8 @@ live outside it (see "Fix jobs" and below).
 
 `Service.Cached` resolves the local credential and reads disk without network
 access. Disk data is stale until a successful poll in the running service.
-`Service.Poll` serializes polls, honors its next deadline, and backs off unchanged
+`Service.Poll` serializes a repository's polls (polls of different repositories
+run at once), honors its next deadline, and backs off unchanged
 data from 30 seconds to 15 minutes, respecting GitHub's polling interval and rate
 reset. GraphQL has no ETag; only REST metadata uses conditional requests.
 `Service.PollNow` skips the deadline but not the budgets; the app's refresh
@@ -5172,7 +5173,8 @@ workflow changes need workflow access, which is opt-in, and offers merging on
 GitHub or Settings' Reconnect with workflow access.
 After a merge GitHub accepted, the daemon records it (`discovery.Service.Merged`:
 the pull request leaves the cached open ones and is observed `MERGED` at the
-merged head, with no read) and publishes an index change, so the inbox shows
+merged head, with no read; it does not wait for a poll of the repository under
+way, which applies the record again to what it read before it saves) and publishes an index change, so the inbox shows
 it merged at once rather than when the background refresh next reads it. It
 then answers, and runs `Service.PollNow` for the repository in the background,
 publishing another index change when that read succeeds: on a busy repository

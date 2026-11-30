@@ -259,10 +259,10 @@ var ErrTimeout = errors.New("GitHub discovery timed out")
 type Service struct {
 	client    *github.Client
 	directory string
-	// mu guards locks, the per-repository locks that serialize a repository's
-	// polls and cache writes. Polls of different repositories run at once.
+	// mu guards locks, the per-repository locks (repoLock). Polls of
+	// different repositories run at once.
 	mu     sync.Mutex
-	locks  map[string]*sync.Mutex
+	locks  map[string]*repoLock
 	liveMu sync.Mutex
 	// writeMu serializes this service's cache writes to app.sqlite.
 	writeMu sync.Mutex
@@ -331,21 +331,65 @@ func (s *Service) begin(cancel context.CancelFunc) (uint64, func()) {
 	}
 }
 
-// lock serializes one repository's polls and cache writes.
-func (s *Service) lock(repository github.Repository) func() {
+// repoLock is one repository's locks. A poll holds poll across its GitHub
+// requests, so a repository's polls run one at a time. The app's records of
+// what it just did (Merged, Unresolved) and Observe hold only cache, for one
+// read and write of the cache, and never wait for GitHub: a poll under way
+// replays them (edits) onto what it read before it writes its own cache.
+type repoLock struct {
+	poll sync.Mutex
+	// cache guards the repository's cache documents and the fields below.
+	cache sync.Mutex
+	// polling is the cache document a poll read and has not written yet, or
+	// "".
+	polling string
+	// edits are what changed that document since the poll read it, in order.
+	edits []cacheEdit
+}
+
+// cacheEdit changes a repository's cache. Applying one twice changes nothing
+// more, and it reports whether it changed anything.
+type cacheEdit func(*diskCache) bool
+
+// repo is a repository's locks.
+func (s *Service) repo(repository github.Repository) *repoLock {
 	key := strings.ToLower(repository.String())
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.locks == nil {
-		s.locks = map[string]*sync.Mutex{}
+		s.locks = map[string]*repoLock{}
 	}
-	m := s.locks[key]
-	if m == nil {
-		m = &sync.Mutex{}
-		s.locks[key] = m
+	l := s.locks[key]
+	if l == nil {
+		l = &repoLock{}
+		s.locks[key] = l
 	}
-	s.mu.Unlock()
-	m.Lock()
-	return m.Unlock
+	return l
+}
+
+// edit applies change to the repository's cache at path and saves it; a
+// poll under way applies it again to what it writes.
+func (s *Service) edit(repository github.Repository, path string, change cacheEdit) (bool, error) {
+	l := s.repo(repository)
+	l.cache.Lock()
+	defer l.cache.Unlock()
+	queued := l.polling == path
+	if queued {
+		l.edits = append(l.edits, change)
+	}
+	cache, err := s.load(path)
+	if err != nil {
+		// A first poll has no cache document yet; the queued edit reaches
+		// what the poll writes.
+		if queued && errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !change(&cache) {
+		return false, nil
+	}
+	return true, s.save(path, cache)
 }
 
 // New uses app.sqlite in directory, or the shared application database when empty.
@@ -673,7 +717,9 @@ func upgrade(cache diskCache) diskCache {
 
 func (s *Service) poll(ctx context.Context, repository github.Repository, force bool) (Snapshot, error) {
 	pauseIdle(ctx)
-	defer s.lock(repository)()
+	l := s.repo(repository)
+	l.poll.Lock()
+	defer l.poll.Unlock()
 	restartIdle(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -687,7 +733,15 @@ func (s *Service) poll(ctx context.Context, repository github.Repository, force 
 	if err != nil {
 		return Snapshot{}, err
 	}
+	l.cache.Lock()
 	cache, loadErr := s.load(path)
+	l.polling, l.edits = path, nil
+	l.cache.Unlock()
+	defer func() {
+		l.cache.Lock()
+		l.polling, l.edits = "", nil
+		l.cache.Unlock()
+	}()
 	if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
 		return Snapshot{}, loadErr
 	}
@@ -818,6 +872,21 @@ func (s *Service) poll(ctx context.Context, repository github.Repository, force 
 	if saveErr := s.save(budgetPath, budget.record()); saveErr != nil {
 		return snapshot, fmt.Errorf("save discovery rate budget: %w", saveErr)
 	}
+	l.cache.Lock()
+	defer l.cache.Unlock()
+	// What the app recorded while this poll read GitHub stays recorded: a
+	// merge the poll may have read before it happened, a thread count GitHub
+	// gives no update time for.
+	if len(l.edits) > 0 {
+		p.cache.Snapshot.PullRequests = slices.Clone(p.cache.Snapshot.PullRequests)
+		p.cache.Snapshot.Observations = slices.Clone(p.cache.Snapshot.Observations)
+		p.cache.Pulls = slices.Clone(p.cache.Pulls)
+		for _, change := range l.edits {
+			change(&p.cache)
+		}
+		snapshot = p.cache.Snapshot
+	}
+	l.polling, l.edits = "", nil
 	if saveErr := s.store(path, p.cache, true); saveErr != nil {
 		return snapshot, fmt.Errorf("save discovery cache: %w", saveErr)
 	}
@@ -1071,9 +1140,9 @@ func carryMerge(old PullRequest, row gqlPR, unknown bool) bool {
 // Observe retains fresh free metadata for open and saved historical PRs. A
 // separate service instance still treats the disk cache as stale on startup.
 // An observation older than the one kept is dropped: a read under way when
-// the app merged the pull request (Merged) does not undo it.
+// the app merged the pull request (Merged) does not undo it. It does not wait
+// for a poll of the repository.
 func (s *Service) Observe(ctx context.Context, repository github.Repository, value Observation) error {
-	defer s.lock(repository)()
 	reader, err := s.client.REST(ctx, repository)
 	if err != nil {
 		return err
@@ -1085,21 +1154,20 @@ func (s *Service) Observe(ctx context.Context, repository github.Repository, val
 	if err != nil {
 		return err
 	}
-	cache, err := s.load(path)
-	if err != nil {
-		return err
-	}
-	for i, old := range cache.Snapshot.Observations {
-		if old.Number == value.Number {
-			if old.FetchedAt.After(value.FetchedAt) {
-				return nil
+	_, err = s.edit(repository, path, func(cache *diskCache) bool {
+		for i, old := range cache.Snapshot.Observations {
+			if old.Number == value.Number {
+				if old.FetchedAt.After(value.FetchedAt) {
+					return false
+				}
+				cache.Snapshot.Observations[i] = value
+				return true
 			}
-			cache.Snapshot.Observations[i] = value
-			return s.save(path, cache)
 		}
-	}
-	cache.Snapshot.Observations = append(cache.Snapshot.Observations, value)
-	return s.save(path, cache)
+		cache.Snapshot.Observations = append(cache.Snapshot.Observations, value)
+		return true
+	})
+	return err
 }
 
 // Seed replaces a repository's cache under the client's credential with
@@ -1112,7 +1180,9 @@ func (s *Service) Seed(ctx context.Context, snapshot Snapshot) error {
 	if err != nil {
 		return err
 	}
-	defer s.lock(repository)()
+	l := s.repo(repository)
+	l.poll.Lock()
+	defer l.poll.Unlock()
 	reader, err := s.client.REST(ctx, repository)
 	if err != nil {
 		return err
@@ -1122,14 +1192,17 @@ func (s *Service) Seed(ctx context.Context, snapshot Snapshot) error {
 		return err
 	}
 	snapshot.Repository, snapshot.Epoch, snapshot.Stale, snapshot.Error = repository.String(), 0, false, ""
+	l.cache.Lock()
+	defer l.cache.Unlock()
 	return s.save(path, diskCache{Snapshot: snapshot})
 }
 
 // Merged records that the app just merged the pull request at head: GitHub
 // accepted the merge, so it leaves the open pull requests and is observed
 // merged without another read. Its title and draft state are the cached ones.
+// It does not wait for a poll of the repository: one under way that read the
+// pull request open leaves it merged all the same.
 func (s *Service) Merged(ctx context.Context, repository github.Repository, number int, head string) error {
-	defer s.lock(repository)()
 	reader, err := s.client.REST(ctx, repository)
 	if err != nil {
 		return err
@@ -1138,41 +1211,41 @@ func (s *Service) Merged(ctx context.Context, repository github.Repository, numb
 	if err != nil {
 		return err
 	}
-	cache, err := s.load(path)
-	if err != nil {
-		return err
-	}
-	observation := Observation{Number: number, HeadSHA: head, State: "MERGED", FetchedAt: s.now()}
-	for _, pr := range cache.Snapshot.PullRequests {
-		if pr.Number == number {
-			observation.Title = pr.Title
-			observation.Checks = pr.Checks
-		}
-	}
-	cache.Snapshot.PullRequests = slices.DeleteFunc(cache.Snapshot.PullRequests, func(pr PullRequest) bool { return pr.Number == number })
-	// The rows the next poll builds from leave it too, so a poll that fails
-	// before reading the merge does not list it open again.
-	cache.Pulls = slices.DeleteFunc(cache.Pulls, func(row gqlPR) bool { return row.Number == number })
-	for i, old := range cache.Snapshot.Observations {
-		if old.Number == number {
-			observation.Title = cmp.Or(observation.Title, old.Title)
-			if old.HeadSHA == head {
-				observation.Checks = cmp.Or(observation.Checks, old.Checks)
+	at := s.now()
+	_, err = s.edit(repository, path, func(cache *diskCache) bool {
+		observation := Observation{Number: number, HeadSHA: head, State: "MERGED", FetchedAt: at}
+		for _, pr := range cache.Snapshot.PullRequests {
+			if pr.Number == number {
+				observation.Title = pr.Title
+				observation.Checks = pr.Checks
 			}
-			cache.Snapshot.Observations[i] = observation
-			return s.save(path, cache)
 		}
-	}
-	cache.Snapshot.Observations = append(cache.Snapshot.Observations, observation)
-	return s.save(path, cache)
+		cache.Snapshot.PullRequests = slices.DeleteFunc(cache.Snapshot.PullRequests, func(pr PullRequest) bool { return pr.Number == number })
+		// The rows the next poll builds from leave it too, so a poll that
+		// fails before reading the merge does not list it open again.
+		cache.Pulls = slices.DeleteFunc(cache.Pulls, func(row gqlPR) bool { return row.Number == number })
+		for i, old := range cache.Snapshot.Observations {
+			if old.Number == number {
+				observation.Title = cmp.Or(observation.Title, old.Title)
+				if old.HeadSHA == head {
+					observation.Checks = cmp.Or(observation.Checks, old.Checks)
+				}
+				cache.Snapshot.Observations[i] = observation
+				return true
+			}
+		}
+		cache.Snapshot.Observations = append(cache.Snapshot.Observations, observation)
+		return true
+	})
+	return err
 }
 
 // Unresolved records the count of an open pull request's unresolved review
 // threads that the app just read from GitHub, ahead of the next poll: GitHub
 // reports no update to a pull request when a thread is resolved, so a probe
-// cannot see it. It reports whether the count changed.
+// cannot see it. It reports whether the count changed. It does not wait for a
+// poll of the repository: one under way takes the count too.
 func (s *Service) Unresolved(ctx context.Context, repository github.Repository, number, count int) (bool, error) {
-	defer s.lock(repository)()
 	reader, err := s.client.REST(ctx, repository)
 	if err != nil {
 		return false, err
@@ -1181,25 +1254,25 @@ func (s *Service) Unresolved(ctx context.Context, repository github.Repository, 
 	if err != nil {
 		return false, err
 	}
-	cache, err := s.load(path)
-	if err != nil {
-		return false, err
-	}
-	for i, pr := range cache.Snapshot.PullRequests {
-		if pr.Number != number || pr.UnresolvedCapped || pr.Unresolved == nil || *pr.Unresolved == count {
-			continue
-		}
-		cache.Snapshot.PullRequests[i].Unresolved = &count
-		// A resolution moves no update time, so an incremental poll would not
-		// read the pull request again: its row takes the count too.
-		for j, row := range cache.Pulls {
-			if row.Number == number && row.ReviewThreads != nil && !row.ReviewThreads.PageInfo.HasNextPage {
-				cache.Pulls[j].ReviewThreads.Nodes = make([]struct{ IsResolved bool }, count)
+	return s.edit(repository, path, func(cache *diskCache) bool {
+		for i, pr := range cache.Snapshot.PullRequests {
+			if pr.Number != number || pr.UnresolvedCapped || pr.Unresolved == nil || *pr.Unresolved == count {
+				continue
 			}
+			cache.Snapshot.PullRequests[i].Unresolved = &count
+			// A resolution moves no update time, so an incremental poll would
+			// not read the pull request again: its row takes the count too.
+			for j, row := range cache.Pulls {
+				if row.Number == number && row.ReviewThreads != nil && !row.ReviewThreads.PageInfo.HasNextPage {
+					threads := *row.ReviewThreads
+					threads.Nodes = make([]struct{ IsResolved bool }, count)
+					cache.Pulls[j].ReviewThreads = &threads
+				}
+			}
+			return true
 		}
-		return true, s.save(path, cache)
-	}
-	return false, nil
+		return false
+	})
 }
 
 func (s *Service) isValidated(path string) bool {

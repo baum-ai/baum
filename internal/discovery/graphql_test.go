@@ -362,8 +362,9 @@ func TestIdleTimeoutStopsOnlyAPollGitHubStoppedAnswering(t *testing.T) {
 			defer cancel()
 			started := time.Now()
 			if tc.queued {
-				unlock := s.lock(testRepo)
-				time.AfterFunc(2*idle, unlock)
+				l := s.repo(testRepo)
+				l.poll.Lock()
+				time.AfterFunc(2*idle, l.poll.Unlock)
 			}
 			got, err := s.Poll(ctx, testRepo)
 			if tc.failed != (err != nil) || !tc.failed && len(got.PullRequests) != 12 {
