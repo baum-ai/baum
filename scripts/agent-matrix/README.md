@@ -82,15 +82,29 @@ just agent-matrix --live --agent codex --version 0.180.0
 
 | Agent | Credential | Model (override) |
 | --- | --- | --- |
-| Claude Code | `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` | `haiku` (`AGENT_MATRIX_CLAUDE_MODEL`) |
-| Codex | `OPENAI_API_KEY`, logged in with `codex login --with-api-key` | `gpt-6-luna` (`AGENT_MATRIX_CODEX_MODEL`) |
+| Claude Code | Workload identity federation (`ANTHROPIC_FEDERATION_RULE_ID`, below), `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` | `haiku` (`AGENT_MATRIX_CLAUDE_MODEL`) |
+| Codex | Workload identity federation (`OPENAI_FEDERATION_RULE_ID`, below), or `OPENAI_API_KEY`, logged in with `codex login --with-api-key` | `gpt-6-luna` (`AGENT_MATRIX_CODEX_MODEL`) |
 
-An agent without its credential is skipped. Codex runs without its sandbox,
+An agent without its credential is skipped. When an agent's federation rule
+is set, federation is used even if a key is set too.
+
+With workload identity federation there is no stored key: the run exchanges an
+identity token for a short-lived access token. For Claude Code, set
+`ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`, and
+`ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` when the rule needs
+them. For Codex, set `OPENAI_FEDERATION_RULE_ID`. In a GitHub Actions job with
+the `id-token: write` permission, the check asks GitHub for a new identity
+token just before each session and passes it to the agent in a file
+(`ANTHROPIC_IDENTITY_TOKEN_FILE`, `OPENAI_IDENTITY_TOKEN_FILE`). The token's
+audience is `https://api.anthropic.com` for Anthropic and
+`https://api.openai.com/v1` for OpenAI; `AGENT_MATRIX_ANTHROPIC_AUDIENCE` and
+`AGENT_MATRIX_OPENAI_AUDIENCE` change them to match the provider's setting.
+Elsewhere, set the token file variable yourself. Codex runs without its sandbox,
 since CI runners and containers often refuse the user namespaces it needs, and
 the prompt only echoes in a throwaway home. A scheduled workflow
 (`agent-transcripts.yml`, in the repository this one is published from) runs
-this every day and fails when a check fails; its header lists the secrets it
-needs. Cursor
+this every day and fails when a check fails; its header lists the variables
+and secrets it needs. Cursor
 is not covered: baum reads the Cursor editor's own database, which no
 command-line run writes. Check it, and your own Claude Code and Codex history,
 with `just transcript-check` ([`sessions`](../../sessions/README.md#transcript-schema-check)).

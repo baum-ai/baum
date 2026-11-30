@@ -52,8 +52,8 @@ binary() {
 # matrix's releases.
 credential() {
   case "$1" in
-    claude-code) [ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] ;;
-    codex) [ -n "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ] ;;
+    claude-code) [ -n "${ANTHROPIC_FEDERATION_RULE_ID:-}${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] ;;
+    codex) [ -n "${OPENAI_FEDERATION_RULE_ID:-}${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ] ;;
   esac
 }
 rows=$work/rows
@@ -73,7 +73,7 @@ if [ -n "$live" ]; then
     echo "$agent $version supported live" >> "$rows"
   done
   if [ ! -s "$rows" ]; then
-    echo "no agent credential is set: set ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN) or OPENAI_API_KEY" >&2
+    echo "no agent credential is set: set ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN, or OPENAI_FEDERATION_RULE_ID or OPENAI_API_KEY (see README.md)" >&2
     exit 1
   fi
 else

@@ -3,6 +3,12 @@ package agentmatrix
 import (
 	"bytes"
 	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +26,15 @@ import (
 const (
 	liveClaudeModel = "haiku"
 	liveCodexModel  = "gpt-6-luna"
+)
+
+// The audiences a federated run asks GitHub Actions to put in its identity
+// token: Anthropic's documented audience, and the one OpenAI's guide uses for
+// a workload identity provider. AGENT_MATRIX_ANTHROPIC_AUDIENCE and
+// AGENT_MATRIX_OPENAI_AUDIENCE replace them, to match the provider's setting.
+const (
+	anthropicAudience = "https://api.anthropic.com"
+	openaiAudience    = "https://api.openai.com/v1"
 )
 
 // checkTranscript runs one real session of the release, the scripted prompt
@@ -54,20 +69,38 @@ func (m *matrix) checkTranscript() {
 	// failed records a command that failed, without the credential an agent
 	// may quote in its error.
 	failed := func(what string, err error, out string) {
-		m.record("transcript", "fail", "%s: %v: %s", what, err, oneLine(strings.ReplaceAll(out, secret, "<credential>")))
+		if secret != "" {
+			out = strings.ReplaceAll(out, secret, "<credential>")
+		}
+		m.record("transcript", "fail", "%s: %v: %s", what, err, oneLine(out))
 	}
 	switch m.agent {
 	case "claude-code":
 		source, store, find = vendors.ClaudeCode, filepath.Join(h.dir, ".claude"), transcriptcheck.ClaudeSessions
 		key, token := os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN")
-		if key == "" && token == "" {
-			m.record("transcript", "skip", "set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN to run a session")
-			return
-		}
-		if key != "" {
+		switch {
+		case os.Getenv("ANTHROPIC_FEDERATION_RULE_ID") != "":
+			// Claude Code uses federation only when the organization is set too.
+			if os.Getenv("ANTHROPIC_ORGANIZATION_ID") == "" {
+				m.record("transcript", "fail", "ANTHROPIC_FEDERATION_RULE_ID is set without ANTHROPIC_ORGANIZATION_ID")
+				return
+			}
+			env, jwt, err := federation(h.dir, []string{"ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
+				"ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_WORKSPACE_ID"}, "ANTHROPIC_IDENTITY_TOKEN_FILE",
+				cmp.Or(os.Getenv("AGENT_MATRIX_ANTHROPIC_AUDIENCE"), anthropicAudience))
+			if err != nil {
+				m.record("transcript", "fail", "workload identity federation: %v", err)
+				return
+			}
+			secret, h.env = jwt, append(h.env, env...)
+			m.t.Log("authenticating with workload identity federation")
+		case key != "":
 			secret, h.env = key, append(h.env, "ANTHROPIC_API_KEY="+key)
-		} else {
+		case token != "":
 			secret, h.env = token, append(h.env, "CLAUDE_CODE_OAUTH_TOKEN="+token)
+		default:
+			m.record("transcript", "skip", "set ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN to run a session")
+			return
 		}
 		model := cmp.Or(os.Getenv("AGENT_MATRIX_CLAUDE_MODEL"), liveClaudeModel)
 		out, _, err := h.run(work, 5*time.Minute, "", m.bin, "-p", transcriptcheck.Prompt,
@@ -78,13 +111,27 @@ func (m *matrix) checkTranscript() {
 		}
 	default:
 		source, store, find = vendors.Codex, filepath.Join(h.dir, ".codex"), transcriptcheck.CodexSessions
-		secret = cmp.Or(os.Getenv("OPENAI_API_KEY"), os.Getenv("CODEX_API_KEY"))
-		if secret == "" {
-			m.record("transcript", "skip", "set OPENAI_API_KEY to run a session")
-			return
-		}
-		if out, _, err := h.run(work, time.Minute, secret, m.bin, "login", "--with-api-key"); err != nil {
-			failed("codex login --with-api-key", err, out)
+		key := cmp.Or(os.Getenv("OPENAI_API_KEY"), os.Getenv("CODEX_API_KEY"))
+		switch {
+		case os.Getenv("OPENAI_FEDERATION_RULE_ID") != "":
+			// Codex reads federation from its environment and refuses
+			// `codex login` while it does, so there is no login step.
+			env, jwt, err := federation(h.dir, []string{"OPENAI_FEDERATION_RULE_ID"}, "OPENAI_IDENTITY_TOKEN_FILE",
+				cmp.Or(os.Getenv("AGENT_MATRIX_OPENAI_AUDIENCE"), openaiAudience))
+			if err != nil {
+				m.record("transcript", "fail", "workload identity federation: %v", err)
+				return
+			}
+			secret, h.env = jwt, append(h.env, env...)
+			m.t.Log("authenticating with workload identity federation")
+		case key != "":
+			secret = key
+			if out, _, err := h.run(work, time.Minute, secret, m.bin, "login", "--with-api-key"); err != nil {
+				failed("codex login --with-api-key", err, out)
+				return
+			}
+		default:
+			m.record("transcript", "skip", "set OPENAI_FEDERATION_RULE_ID or OPENAI_API_KEY to run a session")
 			return
 		}
 		model := cmp.Or(os.Getenv("AGENT_MATRIX_CODEX_MODEL"), liveCodexModel)
@@ -127,4 +174,73 @@ func (m *matrix) checkTranscript() {
 	}
 	m.record("transcript", "pass", "transcript written by %s read and mapped with every required field; %d top-level fields skipped",
 		version, len(result.UnreadFields))
+}
+
+// federation returns the environment an agent needs to authenticate with
+// workload identity federation: the variables in vars that are set, and
+// tokenFileVar naming a file that holds an identity token. In a GitHub Actions
+// job with the id-token: write permission, it asks GitHub for a token for
+// audience and writes it into dir. GitHub's tokens expire about five minutes
+// after they are issued, so the token is fetched just before the session
+// rather than in an earlier workflow step, and each agent process gets a new
+// one. Elsewhere tokenFileVar must already name a token file. It also returns
+// the token, so that failures can hide it.
+func federation(dir string, vars []string, tokenFileVar, audience string) (env []string, token string, err error) {
+	for _, k := range vars {
+		if v := os.Getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	token, err = githubIdentityToken(audience)
+	if err != nil {
+		return nil, "", err
+	}
+	if token == "" {
+		file := os.Getenv(tokenFileVar)
+		if file == "" {
+			return nil, "", fmt.Errorf("no identity token: run in a GitHub Actions job with the id-token: write permission, or set %s", tokenFileVar)
+		}
+		return append(env, tokenFileVar+"="+file), "", nil
+	}
+	file := filepath.Join(dir, ".identity-token")
+	if err := os.WriteFile(file, []byte(token), 0o600); err != nil {
+		return nil, "", err
+	}
+	return append(env, tokenFileVar+"="+file), token, nil
+}
+
+// githubIdentityToken asks the GitHub Actions job this runs in for an OIDC
+// identity token for audience. It returns "" outside such a job, or in one
+// without the id-token: write permission.
+func githubIdentityToken(audience string) (string, error) {
+	endpoint, bearer := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL"), os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+	if endpoint == "" || bearer == "" {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// The request URL already carries a query.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"&audience="+url.QueryEscape(audience), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("requesting a GitHub identity token: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("requesting a GitHub identity token: %s", resp.Status)
+	}
+	var body struct {
+		Value string `json:"value"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return "", fmt.Errorf("reading the GitHub identity token: %w", err)
+	}
+	if body.Value == "" {
+		return "", errors.New("GitHub returned an empty identity token")
+	}
+	return body.Value, nil
 }
