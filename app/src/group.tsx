@@ -1018,7 +1018,7 @@ function GroupReviewPage({
               </Notice>
             ) : null}
             {waiting && doc ? <Notice>{waitingText(reviewing, word)}</Notice> : null}
-            {error ? <Alert>{error}</Alert> : null}
+            {error ? <Alert className="mb-3">{error}</Alert> : null}
             {job && generating && doc ? (
               <ReviewJob key={job.id} job={job} changed={changed} />
             ) : job && doc && job.state !== "completed" && !generating ? (
