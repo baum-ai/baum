@@ -104,10 +104,13 @@ type Issue struct {
 	// Project is the issue's project name, "" when it has none;
 	// ProjectID and ProjectDescription are its ID and short description.
 	Project, ProjectID, ProjectDescription string
+	// Parent is the key of the issue this one is a sub-issue of, "" for
+	// none.
+	Parent string
 }
 
 // issueFields are the fields of an issue a read asks Linear for.
-const issueFields = `identifier title description url state{name} project{id name description}`
+const issueFields = `identifier title description url state{name} project{id name description} parent{identifier}`
 
 // ReadIssues reads the issues of the connected workspace named by keys (such
 // as WID-12). It returns those it could read by upper-case key; a key it
@@ -206,6 +209,7 @@ type linearIssue struct {
 	Identifier, Title, Description, URL string
 	State                               struct{ Name string }
 	Project                             *struct{ ID, Name, Description string }
+	Parent                              *struct{ Identifier string }
 }
 
 // issue is the Issue Linear answered, false when its link is not Linear's.
@@ -217,6 +221,9 @@ func (i linearIssue) issue() (Issue, bool) {
 	issue := Issue{Issue: integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name}, Description: truncate(i.Description)}
 	if i.Project != nil {
 		issue.Project, issue.ProjectID, issue.ProjectDescription = i.Project.Name, i.Project.ID, truncate(i.Project.Description)
+	}
+	if i.Parent != nil {
+		issue.Parent = strings.ToUpper(i.Parent.Identifier)
 	}
 	return issue, true
 }
