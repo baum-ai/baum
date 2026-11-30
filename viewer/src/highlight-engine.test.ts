@@ -11,9 +11,8 @@ import {
 } from "./highlight-engine";
 
 // A struct's doc comment that names `Type{Field}` and runs on: with the Go
-// grammar as shipped, the JavaScript engine took over 6 s on its second line
-// (ENG-2411). The rest are structs written on one line, which the rewritten
-// rule colours.
+// grammar as shipped, the JavaScript engine took over 6 s on its second line.
+// The rest are structs written on one line, which the rewritten rule colours.
 const SOURCE = `package jobs
 
 type Input struct {
