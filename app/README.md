@@ -3142,7 +3142,8 @@ builds the rail's model (the sections and the file list) from it.
   with steps to take after merging (points with `when: "after"`) adds a
   second pill counting them ("2 steps after merging"). Under them is
   the list of what to check (`decisionChecks` in `review-view/model.ts`):
-  first the steps after merging, tinted, each with a checkbox, its `detail`
+  first the steps after merging, one tinted group under one label, each with a
+  checkbox, its `detail`
   (exactly what to do and what happens until it is done) and its `link` to
   where it is done, shown only when it points into the pull request's own
   repository on github.com (`repositoryLink`); then the verdict's points that

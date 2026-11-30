@@ -440,17 +440,20 @@ describe("the Overview", () => {
     const card = panel(container).querySelector<HTMLElement>('[aria-label="Risk"]')!;
     expect(card.textContent).toContain("2 steps after merging");
     const rows = [...card.querySelectorAll<HTMLElement>("li[data-check]")];
-    expect(rows.slice(0, 3).map((row) => row.dataset.check)).toEqual(["after", "after", "point"]);
-    expect(rows[0]!.textContent).toContain("After merging");
-    expect(rows[0]!.textContent).toContain("Add the repository secret");
-    expect(rows[0]!.querySelector("code")?.textContent).toBe("RELAY_TOKEN");
-    expect(rows[0]!.querySelector("input[type=checkbox]")).not.toBeNull();
-    expect(rows[0]!.querySelector("a")?.getAttribute("href")).toBe(
+    expect(rows.slice(0, 2).map((row) => row.dataset.check)).toEqual(["after", "point"]);
+    // The steps are one group under one label.
+    expect(rows[0]!.textContent?.match(/After merging/g)).toHaveLength(1);
+    const steps = [...rows[0]!.querySelectorAll<HTMLElement>("li[data-step]")];
+    expect(steps).toHaveLength(2);
+    expect(steps[0]!.textContent).toContain("Add the repository secret");
+    expect(steps[0]!.querySelector("code")?.textContent).toBe("RELAY_TOKEN");
+    expect(steps[0]!.querySelector("input[type=checkbox]")).not.toBeNull();
+    expect(steps[0]!.querySelector("a")?.getAttribute("href")).toBe(
       "https://github.com/acme/demo/settings/secrets/actions",
     );
     // A link outside the pull request's repository is not shown.
-    expect(rows[1]!.querySelector("a")).toBeNull();
-    expect(rows[2]!.textContent).toContain("Before merging");
+    expect(steps[1]!.querySelector("a")).toBeNull();
+    expect(rows[1]!.textContent).toContain("Before merging");
   });
 
   it("says what was asked against what the pull request does, linking the prompt", async () => {

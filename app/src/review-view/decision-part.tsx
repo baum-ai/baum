@@ -1,4 +1,5 @@
 import pluralize from "pluralize";
+import { useId } from "react";
 import { cn } from "@baum/viewer/components/classnames";
 import { InlineMarkdown, Markdown } from "@baum/viewer/components/markdown";
 import { JumpLink } from "@baum/viewer/components/review-parts";
@@ -82,42 +83,41 @@ export function DecisionPart({
   const low = listed ? checks.low : [];
   const pr = { repository: review.review.repository, number: review.review.pull_request };
   const steps = useAfterSteps(pr);
-  const afterRow = (step: V2VerdictPoint, at: number) => {
+  const id = useId();
+  const afterStep = (step: V2VerdictPoint, at: number) => {
     const done = steps.done.has(step.text);
     const link = step.link && repositoryLink(step.link.url, pr.repository) ? step.link : undefined;
     const title = listed && step.section ? titleOf(step.section) : "";
     return (
       <li
         key={`after-${at}`}
-        data-check="after"
+        data-step=""
         data-done={done ? "" : undefined}
-        className={cn(ROW, "bg-status-info-bg")}
+        className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2.5 gap-y-0.5 @2xl:grid-cols-[auto_minmax(0,1fr)_auto]"
       >
-        <span className={cn(ROW_LABEL, "text-status-info")}>After merging</span>
-        <label className="flex min-w-0 cursor-pointer items-baseline gap-2.5">
-          <input
-            type="checkbox"
-            className="relative top-0.5 flex-none"
-            checked={done}
-            disabled={!steps.ready}
-            onChange={(event) => steps.tick(step.text, event.target.checked)}
-          />
-          <span className="min-w-0 text-base leading-[1.55]">
-            <span
-              className={cn("font-semibold", done ? "text-tertiary line-through" : "text-primary")}
-            >
-              <InlineMarkdown>{step.text}</InlineMarkdown>
-            </span>
-            {step.detail ? (
-              <span className="block text-secondary">
-                <InlineMarkdown>{step.detail}</InlineMarkdown>
-              </span>
-            ) : null}
+        <input
+          id={`${id}-${at}`}
+          type="checkbox"
+          className="relative top-0.5"
+          checked={done}
+          disabled={!steps.ready}
+          onChange={(event) => steps.tick(step.text, event.target.checked)}
+        />
+        <label htmlFor={`${id}-${at}`} className="min-w-0 cursor-pointer text-base leading-[1.55]">
+          <span
+            className={cn("font-semibold", done ? "text-tertiary line-through" : "text-primary")}
+          >
+            <InlineMarkdown>{step.text}</InlineMarkdown>
           </span>
+          {step.detail ? (
+            <span className="block text-secondary">
+              <InlineMarkdown>{step.detail}</InlineMarkdown>
+            </span>
+          ) : null}
         </label>
         {link ? (
           <a
-            className="justify-self-start text-base whitespace-nowrap text-status-info hover:underline @2xl:justify-self-end"
+            className="col-start-2 justify-self-start text-base whitespace-nowrap text-status-info hover:underline @2xl:col-start-3 @2xl:row-start-1 @2xl:justify-self-end"
             href={link.url}
             target="_blank"
             rel="noreferrer"
@@ -126,7 +126,7 @@ export function DecisionPart({
           </a>
         ) : title && step.section ? (
           <JumpLink
-            className="justify-self-start @2xl:justify-self-end"
+            className="col-start-2 justify-self-start @2xl:col-start-3 @2xl:row-start-1 @2xl:justify-self-end"
             onClick={() => select({ kind: "section", id: step.section! })}
           >
             <InlineMarkdown>{title}</InlineMarkdown> →
@@ -135,6 +135,20 @@ export function DecisionPart({
       </li>
     );
   };
+  // The steps after merging are one group under one label, a checklist.
+  const afterGroup =
+    checks.after.length > 0 ? (
+      <li
+        key="after"
+        data-check="after"
+        className="grid gap-x-4 gap-y-1.5 bg-status-info-bg px-4 py-2.5 @2xl:grid-cols-[7rem_minmax(0,1fr)] @2xl:items-baseline"
+      >
+        <span className={cn(ROW_LABEL, "text-status-info")}>After merging</span>
+        <ol aria-label="Steps after merging" className="grid gap-y-2.5">
+          {checks.after.map(afterStep)}
+        </ol>
+      </li>
+    ) : null;
   const listedChecks = checks.after.length + checks.points.length + risks.length;
   const riskRow = ({ risk, section }: CheckedRisk) => {
     const tier = TIER[risk.tier] ?? TIER.low!;
@@ -207,7 +221,7 @@ export function DecisionPart({
         <div className="border-t border-default">
           {listedChecks > 0 ? (
             <ul aria-label="Check these" className="divide-y divide-subtle">
-              {checks.after.map(afterRow)}
+              {afterGroup}
               {checks.points.map((point, at) => {
                 // A section several points name is linked once, after the
                 // last of them.
