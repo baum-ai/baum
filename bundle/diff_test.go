@@ -871,7 +871,7 @@ func TestRedactionMarginAtItsBoundary(t *testing.T) {
 // the running binary's rules, so an upgrade must not weaken or remove a rule
 // without considering saved documents that no longer store hunk text.
 func TestRedactionMarginCoversTheEngine(t *testing.T) {
-	if goredactVersion(t) != "v0.4.0" {
+	if goredactVersion(t) != "v0.5.0" {
 		t.Fatal("goredact changed: re-measure redactionMargin against its rules' lookaheads, then update the version this test pins")
 	}
 	redactor, err := NewRedactor()
