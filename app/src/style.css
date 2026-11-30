@@ -6145,6 +6145,10 @@ a.upnext-done-text:hover {
   background: var(--status-info-bg);
   color: var(--status-info);
 }
+.upnext-chip-setup {
+  background: var(--status-info-bg);
+  color: var(--status-info);
+}
 .upnext-chip-waiting {
   background: var(--surface-wash);
   color: var(--text-tertiary);

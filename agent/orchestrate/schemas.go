@@ -130,7 +130,10 @@ func OverviewSchema() []byte {
 		"summary": text(1500),
 		"verdict": object(obj{
 			"decision": enum(reviewv2.Decisions...), "text": text(300),
-			"points": array(object(obj{"text": text(500), "section": nullable(text(80))}), 0, 3),
+			"points": array(object(obj{
+				"text": text(500), "section": nullable(text(80)), "when": enum(reviewv2.PointWhens...),
+				"detail": nullable(text(600)), "link": nullable(object(obj{"label": text(80), "url": text(300)})),
+			}), 0, 3),
 		}),
 		"risk_why":    str(600),
 		"screenshots": array(text(200), 0, reviewv2.MaxScreenshots),

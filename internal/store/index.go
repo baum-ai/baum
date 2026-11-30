@@ -173,7 +173,10 @@ type Summary struct {
 	PRState       string          `json:"pr_state"`
 	ReviewMinutes *int            `json:"review_minutes"`
 	RiskScore     json.RawMessage `json:"risk_score"`
-	Run           *Run            `json:"run,omitempty"`
+	// AfterSteps are the texts of the latest version's verdict points to do
+	// after merging (baum.review/2's when "after"), in order.
+	AfterSteps []string `json:"after_steps,omitempty"`
+	Run        *Run     `json:"run,omitempty"`
 	// Kept is the newer head the latest version was found to still cover,
 	// nil when there is none (see Kept).
 	Kept *Kept `json:"kept,omitempty"`
@@ -186,10 +189,13 @@ const (
 	prStateSQL = `COALESCE(json_extract({doc},'$.review.pr_state'),'')`
 	riskSQL    = `json_extract({doc},'$.summary.risk_score')`
 	minutesSQL = `CASE WHEN json_type({doc},'$.summary.review_minutes') IN ('integer','real') AND json_extract({doc},'$.summary.review_minutes') BETWEEN 1 AND 240 AND CAST(json_extract({doc},'$.summary.review_minutes') AS INTEGER)=json_extract({doc},'$.summary.review_minutes') THEN CAST(json_extract({doc},'$.summary.review_minutes') AS INTEGER) END`
+	// afterSQL is a JSON array, empty for a document without such points,
+	// so NULL in the column only ever means "not projected".
+	afterSQL = `(SELECT json_group_array(json_extract(p.value,'$.text')) FROM json_each({doc},'$.summary.verdict.points') p WHERE json_type(p.value,'$.text')='text' AND json_extract(p.value,'$.when')='after')`
 )
 
 func extract(doc string) string {
-	return strings.NewReplacer("{doc}", doc).Replace(titleSQL + `,` + prStateSQL + `,` + riskSQL + `,` + minutesSQL)
+	return strings.NewReplacer("{doc}", doc).Replace(titleSQL + `,` + prStateSQL + `,` + riskSQL + `,` + minutesSQL + `,` + afterSQL)
 }
 
 // fromSummary reads a column of a matching summaries row, extracting from the
@@ -198,9 +204,14 @@ func fromSummary(column, expr string) string {
 	return `CASE WHEN s.pr IS NULL THEN ` + strings.ReplaceAll(expr, "{doc}", "v.document") + ` ELSE ` + column + ` END`
 }
 
-const summariesSchema = `CREATE TABLE IF NOT EXISTS summaries (repository TEXT NOT NULL, pr INTEGER NOT NULL, version INTEGER NOT NULL, document_length INTEGER NOT NULL, title, pr_state, risk_score, review_minutes INTEGER, PRIMARY KEY(repository,pr)) WITHOUT ROWID`
+const summariesSchema = `CREATE TABLE IF NOT EXISTS summaries (repository TEXT NOT NULL, pr INTEGER NOT NULL, version INTEGER NOT NULL, document_length INTEGER NOT NULL, title, pr_state, risk_score, review_minutes INTEGER, after_steps, PRIMARY KEY(repository,pr)) WITHOUT ROWID`
 
-const summaryColumns = `INSERT OR REPLACE INTO summaries(repository,pr,version,document_length,title,pr_state,risk_score,review_minutes) `
+// afterColumn was added to summaries after it shipped: setupSummaries adds
+// it to an older table. An older binary's triggers leave it NULL, which
+// Snapshot reads from the document instead.
+const afterColumn = "after_steps"
+
+const summaryColumns = `INSERT OR REPLACE INTO summaries(repository,pr,version,document_length,title,pr_state,risk_score,review_minutes,after_steps) `
 
 // summaryTriggers keep the projection current for every writer of versions, in
 // the writer's own transaction: older binaries too, once the triggers exist. A
@@ -313,6 +324,13 @@ func setupSummaries(ctx context.Context, db *sql.DB) error {
 		if _, err := conn.ExecContext(ctx, summariesSchema); err != nil {
 			return err
 		}
+		if has, err := hasColumn(ctx, conn, "summaries", afterColumn); err != nil {
+			return err
+		} else if !has {
+			if _, err := conn.ExecContext(ctx, `ALTER TABLE summaries ADD COLUMN `+afterColumn); err != nil {
+				return err
+			}
+		}
 		have, err := summaryTriggerNames(ctx, conn)
 		if err != nil {
 			return err
@@ -376,12 +394,22 @@ func (s *Store) Snapshot(ctx context.Context) ([]Summary, error) {
 	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='summaries'`).Scan(&projected); err != nil {
 		return nil, err
 	}
-	table := `(SELECT NULL repository,NULL pr,NULL version,NULL document_length,NULL title,NULL pr_state,NULL risk_score,NULL review_minutes WHERE 0)`
+	table := `(SELECT NULL repository,NULL pr,NULL version,NULL document_length,NULL title,NULL pr_state,NULL risk_score,NULL review_minutes,NULL after_steps WHERE 0)`
 	if projected != 0 {
 		table = "summaries"
+		has, err := hasColumn(ctx, tx, "summaries", afterColumn)
+		if err != nil {
+			return nil, err
+		}
+		if !has {
+			table = `(SELECT *,NULL after_steps FROM summaries)`
+		}
 	}
+	// A row an older binary projected has no after_steps (NULL): read them
+	// from its document, as for a row without a projection.
+	after := `CASE WHEN s.after_steps IS NULL THEN ` + strings.ReplaceAll(afterSQL, "{doc}", "v.document") + ` ELSE s.after_steps END`
 	rows, err := tx.QueryContext(ctx, `SELECT v.repository,v.pr,v.metadata,`+
-		fromSummary("s.title", titleSQL)+`,`+fromSummary("s.pr_state", prStateSQL)+`,`+fromSummary("s.risk_score", riskSQL)+`,`+fromSummary("s.review_minutes", minutesSQL)+
+		fromSummary("s.title", titleSQL)+`,`+fromSummary("s.pr_state", prStateSQL)+`,`+fromSummary("s.risk_score", riskSQL)+`,`+fromSummary("s.review_minutes", minutesSQL)+`,`+after+
 		`,m.n FROM versions v JOIN (SELECT repository,pr,MAX(version) latest,COUNT(*) n FROM versions GROUP BY repository,pr) m ON v.repository=m.repository AND v.pr=m.pr AND v.version=m.latest LEFT JOIN `+table+` s ON s.repository=v.repository AND s.pr=v.pr AND s.version=v.version AND s.document_length=length(v.document) ORDER BY v.repository,v.pr`)
 	if err != nil {
 		return nil, err
@@ -393,9 +421,15 @@ func (s *Store) Snapshot(ctx context.Context) ([]Summary, error) {
 		var raw []byte
 		var risk sql.NullString
 		var minutes sql.NullInt64
-		if err = rows.Scan(&item.Key.Repository, &item.Key.Number, &raw, &item.Title, &item.PRState, &risk, &minutes, &item.VersionCount); err != nil {
+		var after sql.NullString
+		if err = rows.Scan(&item.Key.Repository, &item.Key.Number, &raw, &item.Title, &item.PRState, &risk, &minutes, &after, &item.VersionCount); err != nil {
 			_ = rows.Close()
 			return nil, err
+		}
+		if after.Valid && after.String != "[]" {
+			// A document SQLite projected as text holds only strings; one
+			// that does not parse is left without steps, not failed.
+			_ = json.Unmarshal([]byte(after.String), &item.AfterSteps)
 		}
 		if minutes.Valid {
 			value := int(minutes.Int64)

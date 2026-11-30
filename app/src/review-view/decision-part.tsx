@@ -12,7 +12,15 @@ import {
   type Tone,
 } from "@baum/viewer/review-document";
 import type { Selection } from "@baum/viewer/review-selection";
-import { decisionChecks, riskSummary, type CheckedRisk, type ReviewV2 } from "./model";
+import { useAfterSteps } from "../up-next";
+import {
+  decisionChecks,
+  repositoryLink,
+  riskSummary,
+  type CheckedRisk,
+  type ReviewV2,
+  type V2VerdictPoint,
+} from "./model";
 
 const SCORE_INK: Record<Tone, string> = {
   neutral: "text-primary",
@@ -72,6 +80,62 @@ export function DecisionPart({
   const checks = decisionChecks(review);
   const risks = listed ? checks.risks : [];
   const low = listed ? checks.low : [];
+  const pr = { repository: review.review.repository, number: review.review.pull_request };
+  const steps = useAfterSteps(pr);
+  const afterRow = (step: V2VerdictPoint, at: number) => {
+    const done = steps.done.has(step.text);
+    const link = step.link && repositoryLink(step.link.url, pr.repository) ? step.link : undefined;
+    const title = listed && step.section ? titleOf(step.section) : "";
+    return (
+      <li
+        key={`after-${at}`}
+        data-check="after"
+        data-done={done ? "" : undefined}
+        className={cn(ROW, "bg-status-info-bg")}
+      >
+        <span className={cn(ROW_LABEL, "text-status-info")}>After merging</span>
+        <label className="flex min-w-0 cursor-pointer items-baseline gap-2.5">
+          <input
+            type="checkbox"
+            className="relative top-0.5 flex-none"
+            checked={done}
+            disabled={!steps.ready}
+            onChange={(event) => steps.tick(step.text, event.target.checked)}
+          />
+          <span className="min-w-0 text-base leading-[1.55]">
+            <span
+              className={cn("font-semibold", done ? "text-tertiary line-through" : "text-primary")}
+            >
+              <InlineMarkdown>{step.text}</InlineMarkdown>
+            </span>
+            {step.detail ? (
+              <span className="block text-secondary">
+                <InlineMarkdown>{step.detail}</InlineMarkdown>
+              </span>
+            ) : null}
+          </span>
+        </label>
+        {link ? (
+          <a
+            className="justify-self-start text-base whitespace-nowrap text-status-info hover:underline @2xl:justify-self-end"
+            href={link.url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {link.label} ↗
+          </a>
+        ) : title && step.section ? (
+          <JumpLink
+            className="justify-self-start @2xl:justify-self-end"
+            onClick={() => select({ kind: "section", id: step.section! })}
+          >
+            <InlineMarkdown>{title}</InlineMarkdown> →
+          </JumpLink>
+        ) : null}
+      </li>
+    );
+  };
+  const listedChecks = checks.after.length + checks.points.length + risks.length;
   const riskRow = ({ risk, section }: CheckedRisk) => {
     const tier = TIER[risk.tier] ?? TIER.low!;
     const title = titleOf(section);
@@ -101,6 +165,9 @@ export function DecisionPart({
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 p-4">
         <p className="flex min-w-0 flex-[1_1_24rem] flex-wrap items-baseline gap-x-3 gap-y-1.5">
           {decision ? <Badge tone={decision.tone}>{decision.label}</Badge> : null}
+          {checks.after.length > 0 ? (
+            <Badge tone="info">{pluralize("step", checks.after.length, true)} after merging</Badge>
+          ) : null}
           {sentence ? (
             <span data-verdict="" className="min-w-0 text-base leading-[1.5] font-semibold">
               <InlineMarkdown>{sentence}</InlineMarkdown>
@@ -136,10 +203,11 @@ export function DecisionPart({
           )}
         </p>
       </div>
-      {checks.points.length + risks.length + low.length > 0 ? (
+      {listedChecks + low.length > 0 ? (
         <div className="border-t border-default">
-          {checks.points.length + risks.length > 0 ? (
+          {listedChecks > 0 ? (
             <ul aria-label="Check these" className="divide-y divide-subtle">
+              {checks.after.map(afterRow)}
               {checks.points.map((point, at) => {
                 // A section several points name is linked once, after the
                 // last of them.
@@ -168,10 +236,7 @@ export function DecisionPart({
             </ul>
           ) : null}
           {low.length > 0 ? (
-            <details
-              data-check-low=""
-              className={cn(checks.points.length + risks.length > 0 && "border-t border-subtle")}
-            >
+            <details data-check-low="" className={cn(listedChecks > 0 && "border-t border-subtle")}>
               <summary className="cursor-pointer px-4 py-2.5 text-base text-secondary hover:text-primary">
                 {pluralize("low risk", low.length, true)} in{" "}
                 {pluralize("section", new Set(low.map((each) => each.section)).size, true)}

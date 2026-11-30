@@ -902,11 +902,13 @@ request is assigned to them), **Clone** (such a pull request whose repository
 has no local clone), **Merge** (theirs, `canMerge`
 and no checks running: GitHub can call a head just pushed clean before its
 checks are queued), **Fix** (theirs, with changes requested, unresolved threads, a
-conflict or failing checks) and **Update** (theirs, and `canUpdateBranch`).
+conflict or failing checks), **Update** (theirs, and `canUpdateBranch`) and
+**Set up** (a merged pull request whose after-merge steps the person follows,
+with some not ticked yet; see below).
 The queue runs in that order, which is the order of the list's groups:
-**Needs your eyes** (Review, Clone), **Ready to merge** (Merge) and **Hand to
+**Needs your eyes** (Review, Clone), **Ready to merge** (Merge), **Hand to
 an agent** (Fix, Update, then the person's pull requests a fix agent is working
-on, each with the loader and the fix's phase). Within Review a saved review
+on, each with the loader and the fix's phase) and **After merging** (Set up). Within Review a saved review
 ready to read comes before one being written, then the riskier first;
 otherwise the lower number first. Each pull request appears once, whatever
 clones hold it. Every row, a review group's too (a stack's has none), has
@@ -936,6 +938,21 @@ GitHub has not supplied the reason. Known blockers keep their existing rows and
 chips. **Merge** is offered beside Open, and `m` opens it, for any pull request
 GitHub can merge, failing checks or missing reviews
 included; only a Ready one joins Ready to merge.
+
+A review's verdict can list steps to do after merging. The inbox record
+(`steps`, by pull request key) holds the pull requests whose steps the person
+follows, each with the steps ticked done by their text. A key present means
+followed (an empty list, nothing ticked yet). Up next follows each of the
+person's own open pull requests whose latest review lists such steps
+(`after_steps` on the index entry), follows one when the person ticks a step
+or merges it in the app (`followAfterMerge`), and drops the key of one that
+closed unmerged. A followed pull request that is merged, with a step not
+ticked, is a **Set up** item: it comes back to the Inbox and counts in its
+badge, `internal/inboxqueue` deciding it the same way (state merged, key in
+`steps`, a step of `after_steps` not ticked), until every step is ticked.
+Archive and snooze hide it as for any item, and an archive of it is kept while
+steps are left. `upNext` takes the `steps` map as its last argument; `waiting=setup`
+filters on it.
 
 The list's header counts what is the person's, sums baum's reading estimates
 into minutes (only reviews have one), counts the fixes with agents and what was
@@ -1295,7 +1312,7 @@ Repository and Author A to Z. A pull request without a value for a key (no
 score, no estimate, or an older daemon that sends no `created_at`) goes last
 whichever way the key runs. The sort orders rows **within** each section,
 and the sections stay: an inbox's Needs your eyes, Ready to merge, Hand to
-an agent, Waiting and Not waiting on you, and Pull requests' buckets.
+an agent, After merging, Waiting and Not waiting on you, and Pull requests' buckets.
 With no key each section keeps its own order, which also settles every tie. A
 review group or stack follows its first-ranked member. Snoozed and Done today
 keep their own order. The sort is written `opened,-risk` (`-` turns a key
@@ -3121,15 +3138,24 @@ builds the rail's model (the sections and the file list) from it.
 - **What to decide** opens with the verdict: its decision as a pill (Safe to
   merge, Look first or Changes needed for `approve`, `look_first` and
   `request_changes`) and its sentence, on every review that has a verdict,
-  points or not, beside the risk score, its meter and its level. Under them is
-  the list of what to check (`decisionChecks` in `review-view/model.ts`): the
-  verdict's points (each linking to its section), then the open risks of the
+  points or not, beside the risk score, its meter and its level. A verdict
+  with steps to take after merging (points with `when: "after"`) adds a
+  second pill counting them ("2 steps after merging"). Under them is
+  the list of what to check (`decisionChecks` in `review-view/model.ts`):
+  first the steps after merging, tinted, each with a checkbox, its `detail`
+  (exactly what to do and what happens until it is done) and its `link` to
+  where it is done, shown only when it points into the pull request's own
+  repository on github.com (`repositoryLink`); then the verdict's points that
+  block the merge (each linking to its section), then the open risks of the
   sections still in the code that are above low, the most severe first, each
   opening its section at the risk. The low risks are folded under their count
   ("7 low risks in 5 sections"), since most risks are low and the list is for
   what needs a look. Last comes why the score is what it is (`risk_why`, or
   else the score's first reason). The risks still stand on their sections; a
-  brief lists none here, since its section is on the same page.
+  brief lists none here, since its section is on the same page. A ticked step
+  is saved in the inbox's record (`steps`, by pull request, each step by its
+  text, so a new version that keeps a step word for word keeps its tick) by
+  `useAfterSteps` in `up-next.tsx`, and ticking follows the pull request.
 - **A brief** is the review of a small change, read whole on the Overview, so
   a five-line change is not spread over four places with its diff on none of
   them. A review is a brief (`isBrief` in `review-view/model.ts`) when it has

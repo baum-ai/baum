@@ -3233,7 +3233,7 @@
   },
   {
    "query": "waiting=sometimes",
-   "error": "waiting takes review, merge, agent, other.",
+   "error": "waiting takes review, merge, agent, setup, other.",
    "matches": [
     "a_plain",
     "b_draft",

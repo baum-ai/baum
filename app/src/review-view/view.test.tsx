@@ -408,6 +408,51 @@ describe("the Overview", () => {
     expect(card.querySelector('li[data-check="point"]')).toBeNull();
   });
 
+  it("lists the steps after merging first, counted beside the verdict, each with what to do and where", async () => {
+    const withSteps: ReviewV2 = {
+      ...REVIEW_1303,
+      summary: {
+        ...REVIEW_1303.summary,
+        verdict: {
+          decision: "approve",
+          text: "Safe to merge, then two setup steps.",
+          points: [
+            { text: "Merge the relay first." },
+            {
+              text: "Add the repository secret",
+              when: "after",
+              detail: "`RELAY_TOKEN`; until then pairing fails.",
+              link: {
+                label: "Actions secrets",
+                url: "https://github.com/acme/demo/settings/secrets/actions",
+              },
+            },
+            {
+              text: "Start one run by hand",
+              when: "after",
+              link: { label: "Elsewhere", url: "https://evil.example/acme/demo" },
+            },
+          ],
+        },
+      },
+    };
+    const container = await page("", review1303(withSteps));
+    const card = panel(container).querySelector<HTMLElement>('[aria-label="Risk"]')!;
+    expect(card.textContent).toContain("2 steps after merging");
+    const rows = [...card.querySelectorAll<HTMLElement>("li[data-check]")];
+    expect(rows.slice(0, 3).map((row) => row.dataset.check)).toEqual(["after", "after", "point"]);
+    expect(rows[0]!.textContent).toContain("After merging");
+    expect(rows[0]!.textContent).toContain("Add the repository secret");
+    expect(rows[0]!.querySelector("code")?.textContent).toBe("RELAY_TOKEN");
+    expect(rows[0]!.querySelector("input[type=checkbox]")).not.toBeNull();
+    expect(rows[0]!.querySelector("a")?.getAttribute("href")).toBe(
+      "https://github.com/acme/demo/settings/secrets/actions",
+    );
+    // A link outside the pull request's repository is not shown.
+    expect(rows[1]!.querySelector("a")).toBeNull();
+    expect(rows[2]!.textContent).toContain("Before merging");
+  });
+
   it("says what was asked against what the pull request does, linking the prompt", async () => {
     const container = await page();
     const asked = panel(container).querySelector<HTMLElement>('[aria-label="What was asked"]')!;

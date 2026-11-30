@@ -558,7 +558,7 @@ func ReviewMinutes(d Document) int {
 	if v := d.Summary.Verdict; v != nil {
 		count(v.Text)
 		for _, p := range v.Points {
-			count(p.Text)
+			count(p.Text, p.Detail)
 		}
 	}
 	for _, in := range d.Overview.Intent {

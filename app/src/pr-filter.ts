@@ -125,6 +125,7 @@ const WAITING: Record<string, [string, (kind: string) => boolean]> = {
   review: ["My review", (kind) => kind === "review" || kind === "clone"],
   merge: ["Merging", (kind) => kind === "merge"],
   agent: ["An agent's fix", (kind) => kind === "fix" || kind === "update"],
+  setup: ["Steps after merging", (kind) => kind === "setup"],
   other: ["Nothing from me", (kind) => kind === "other"],
 };
 const REVIEW: Record<string, [string, (entry: Entry) => boolean]> = {

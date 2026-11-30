@@ -10,7 +10,7 @@ reviews are outside this store.
 
 | Document | Contents |
 | --- | --- |
-| `ui/inbox` | local day; per-PR seen/cleared records; time-based snoozes; head-based snoozes; archives (`archived`, optional) |
+| `ui/inbox` | local day; per-PR seen/cleared records; time-based snoozes; head-based snoozes; archives (`archived`, optional); after-merge steps ticked done, by PR, each by its text (`steps: {<key>: [text]}`, optional, at most 20 per PR) |
 | `ui/filters` | each page's filter query and the saved Pull requests tabs and sort (`{pages: {<page>: query}, sorts?: {<page>: sort}, tabs: [{id, name, view, query, sort?}]}`) |
 | `ui/activity` | per-PR what happened since its page was last open: `{prs: {<key>: {at, last: {head, versions, unresolved, review, updated, answers}, unread: {<kind>: count}}}}`, at most 2000 pull requests |
 | `ui/tour` | whether this computer has finished or skipped the app's first-run tour (`{seen}`) |

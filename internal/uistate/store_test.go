@@ -264,6 +264,17 @@ func TestInboxArchivesAreOptionalAndKept(t *testing.T) {
 	}
 }
 
+func TestInboxStepsAndSetupItemsAreKept(t *testing.T) {
+	s := store(t)
+	save(t, s, "inbox", "", 0, "first-client-uuid:1", inbox)
+	value := `{"day":"2026-10-30","seen":{"acme/demo#7":{"kind":"setup","title":"Add secrets","repository":"acme/demo","number":7}},"snoozed":{},"held":{},"steps":{"acme/demo#7":["Add the secrets"],"acme/demo#8":[]}}`
+	save(t, s, "inbox", "", 1, "first-client-uuid:2", value)
+	got, err := s.Read("inbox", "")
+	if err != nil || string(got.Value) != value {
+		t.Fatalf("steps not kept: %s %v", got.Value, err)
+	}
+}
+
 func TestRequiredFieldsAndNullValuesAreRefusedWithoutOverwriting(t *testing.T) {
 	invalid := map[string][]string{
 		"review": {
@@ -283,6 +294,10 @@ func TestRequiredFieldsAndNullValuesAreRefusedWithoutOverwriting(t *testing.T) {
 			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"archived":{"pr":null}}`,
 			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"archived":{"pr":-1}}`,
 			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"archived":[]}`,
+			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"steps":{"pr":[null]}}`,
+			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"steps":{"pr":[""]}}`,
+			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"steps":[]}`,
+			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"steps":{"pr":["1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21"]}}`,
 		},
 	}
 	for kind, values := range invalid {

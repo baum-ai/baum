@@ -18,8 +18,16 @@ import {
 import { isRecord, isString } from "../tiles/types";
 import { fromV1 } from "./from-v1";
 
-import type { Tone } from "./document";
-export type { ReviewV2, V2Block, V2Point, V2Section, V2Risk, ViewTile } from "./document";
+import type { Tone, V2VerdictPoint } from "./document";
+export type {
+  ReviewV2,
+  V2Block,
+  V2Point,
+  V2Section,
+  V2Risk,
+  V2VerdictPoint,
+  ViewTile,
+} from "./document";
 
 export type { Tone } from "./document";
 
@@ -191,7 +199,10 @@ const TIER_ORDER = ["critical", "high", "medium", "low"];
  *  tier's risks in the review's order), the low ones apart, since most risks
  *  are low and the list is for what needs a look. */
 export function decisionChecks(review: ReviewV2): {
-  points: { text: string; section?: string }[];
+  /** What blocks the merge. */
+  points: V2VerdictPoint[];
+  /** The steps to take once it is merged, listed first. */
+  after: V2VerdictPoint[];
   risks: CheckedRisk[];
   low: CheckedRisk[];
 } {
@@ -207,11 +218,24 @@ export function decisionChecks(review: ReviewV2): {
     return at < 0 ? TIER_ORDER.length : at;
   };
   const sorted = open.toSorted((a, b) => rank(a) - rank(b));
+  const points = review.summary.verdict?.points ?? [];
   return {
-    points: review.summary.verdict?.points ?? [],
+    points: points.filter((point) => point.when !== "after"),
+    after: points.filter((point) => point.when === "after"),
     risks: sorted.filter((each) => each.risk.tier !== "low"),
     low: sorted.filter((each) => each.risk.tier === "low"),
   };
+}
+
+/** Whether url is an https link into the GitHub repository `owner/name`:
+ *  the only links a verdict step shows, as the daemon keeps
+ *  (`reviewv2.RepositoryLink`). */
+export function repositoryLink(url: string, repository: string): boolean {
+  if (!repository) return false;
+  const prefix = `https://github.com/${repository}`;
+  if (!url.toLowerCase().startsWith(prefix.toLowerCase()) || /[\s"'<>\\]/.test(url)) return false;
+  const rest = url.slice(prefix.length);
+  return rest === "" || /^[/#?]/.test(rest);
 }
 
 // ---------- the sections list ----------

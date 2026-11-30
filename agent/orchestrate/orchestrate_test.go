@@ -181,7 +181,8 @@ const tableReply = `{"type":"table","title":"How long a job waits","caption":"Th
 const contextReplyJSON = `{"area":{"text":"The job queue runs background work.","files":["queue/retry.go"]},"reached_by":{"text":"","files":[]},"contracts":{"text":"","files":[]},"related":{"text":"","files":[]}}`
 
 const overviewReplyJSON = `{"summary":"Failed jobs now retry and land in a dead-letter table. A new endpoint requeues them.",
- "verdict":{"decision":"look_first","text":"Check who may requeue before merging.","points":[{"text":"The endpoint trusts a header any caller sets.","section":"sec_api"}]},
+ "verdict":{"decision":"look_first","text":"Check who may requeue before merging.","points":[{"text":"The endpoint trusts a header any caller sets.","section":"sec_api","when":"before","detail":null,"link":null},
+  {"text":"Run the dead-letter migration once merged.","section":null,"when":"after","detail":"Run ` + "`jobs migrate`" + `; until then failed jobs are dropped.","link":{"label":"Run workflow","url":"https://github.com/acme/jobs/actions/workflows/migrate.yml"}}]},
  "risk_why":"Every job goes through the new retry path.","screenshots":["nope"],"videos":[],"diagram":"tl_path","intent":[]}`
 
 func fullFake() *fake {
@@ -268,7 +269,7 @@ func TestGenerateWritesEveryLevel(t *testing.T) {
 	if byID["tl_backoff"].Shows != "How long each attempt waits." {
 		t.Errorf("the section did not sharpen the brief: %q", byID["tl_backoff"].Shows)
 	}
-	if doc.Summary.Verdict == nil || len(doc.Summary.Verdict.Points) != 1 || doc.Overview.Diagram == nil || *doc.Overview.Diagram != "tl_path" {
+	if doc.Summary.Verdict == nil || len(doc.Summary.Verdict.Points) != 2 || !doc.Summary.Verdict.Points[1].After() || doc.Summary.Verdict.Points[1].Link == nil || doc.Overview.Diagram == nil || *doc.Overview.Diagram != "tl_path" {
 		t.Errorf("overview: %+v %+v", doc.Summary.Verdict, doc.Overview)
 	}
 	if len(doc.Overview.Screenshots) != 0 {
