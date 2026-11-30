@@ -1522,7 +1522,9 @@ func (q *Queue) worker() {
 			j := q.jobs[i]
 			ctx, cancel := context.WithCancel(context.WithValue(q.ctx, transcriptTargetKey{}, transcriptTarget{q.transcripts, j.ID}))
 			q.cancels[j.ID] = cancel
-			log, started := q.log, time.Now()
+			// The log times the job by its record's wall-clock times: the
+			// monotonic clock stops while the computer sleeps.
+			log, started := q.log, j.UpdatedAt
 			q.mu.Unlock()
 			logStarted(log, j)
 			q.signal()
