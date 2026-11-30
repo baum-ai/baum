@@ -1939,7 +1939,12 @@ api/settings`. A chosen fix agent applies in every repository. A
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
-sandbox allows no connection, so it can't install dependencies. **Data
+sandbox allows no connection, so it can't install dependencies. **Review
+bots** chooses whose bot comments fixes act on: a mode ("Act on every bot
+except…" or "Only act on these bots…") and a list of logins, saved together as
+`fix_bots` (`{"mode": "except" | "only", "logins": [...]}`, kept on blur or
+Enter) and reported by `GET api/settings`; no logins means every bot, as before.
+It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default.
 

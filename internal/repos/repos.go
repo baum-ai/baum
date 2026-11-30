@@ -212,6 +212,9 @@ type Preferences struct {
 	// means on. Unlike FixModel and FixEffort it applies with or without a
 	// FixBackend.
 	FixNetwork *bool `json:"fix_network,omitempty"`
+	// FixBots narrows whose bot comments fixes act on (FixBotsExcept,
+	// FixBotsOnly). Empty Logins mean every bot, as before.
+	FixBots FixBots `json:"fix_bots,omitzero"`
 	// ClaudeConfigDir and FixClaudeConfigDir are the Claude Code
 	// configuration directories reviews (with data extraction) and fixes run
 	// Claude Code with (config.Config.ClaudeConfigDir), absolute paths; nil
@@ -458,6 +461,9 @@ func (p Preferences) Validate() error {
 	if p.FixBackend == nil && p.FixEffort != nil && *p.FixEffort != "" {
 		return errors.New("choose the agent for fixes before its effort")
 	}
+	if err := p.FixBots.Validate(); err != nil {
+		return err
+	}
 	if p.FixBackend == nil && (chosen(p.FixClaudeConfigDir) || chosen(p.FixCodexHome)) {
 		return errors.New("choose the agent for fixes before its configuration directory")
 	}
@@ -556,6 +562,45 @@ func (p Preferences) ResolveExtraction(cfg config.Config) config.Config {
 		}
 	}
 	return cfg
+}
+
+// The modes of FixBots: act on every bot except the listed ones, or only
+// on the listed ones.
+const (
+	FixBotsExcept = "except"
+	FixBotsOnly   = "only"
+)
+
+// MaxFixBots bounds the bot logins a preference lists.
+const MaxFixBots = 100
+
+// FixBots is the choice of bots whose review comments fixes act on. With no
+// Logins every bot is trusted; Mode says whether Logins are left out
+// (FixBotsExcept, the default) or the only ones trusted (FixBotsOnly).
+type FixBots struct {
+	Mode   string   `json:"mode,omitempty"`
+	Logins []string `json:"logins,omitempty"`
+}
+
+// Validate refuses an unknown mode, too long a list or an implausible login.
+func (b FixBots) Validate() error {
+	if b.Mode != "" && b.Mode != FixBotsExcept && b.Mode != FixBotsOnly {
+		return fmt.Errorf("fix bots mode must be %q or %q", FixBotsExcept, FixBotsOnly)
+	}
+	if len(b.Logins) > MaxFixBots {
+		return fmt.Errorf("list at most %d bots", MaxFixBots)
+	}
+	for _, login := range b.Logins {
+		if login == "" || len(login) > 64 || strings.ContainsAny(login, " \t\n/,") {
+			return fmt.Errorf("%q is not a GitHub login", login)
+		}
+	}
+	return nil
+}
+
+// FixBotPolicy is p's choice as the fix package applies it.
+func (p Preferences) FixBotPolicy() (only bool, logins []string) {
+	return p.FixBots.Mode == FixBotsOnly, p.FixBots.Logins
 }
 
 // FixNetworkAllowed reports whether the fix agent's commands get network

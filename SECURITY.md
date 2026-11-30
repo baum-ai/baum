@@ -731,7 +731,11 @@ once per author per read of the threads) and trusts `write`, `maintain` and
 the owning organisation, whatever their access to this repository, and
 `COLLABORATOR` includes read and triage access. Comments by apps' bot accounts
 (review bots such as Copilot or CodeRabbit) are kept: an app is installed by
-someone who administers the repository. What a bot writes can follow from
+someone who administers the repository. Settings › Fixes narrows this for
+everyone's repositories: a list of bot logins to leave out, or the only bots to
+trust (logins compare without case or a `[bot]` suffix); with no list every bot
+is kept. The setting never trusts anyone more: it applies only to bots, and
+people still need push access. What a bot writes can follow from
 what it read, so its comments reach the agent like everyone's, as untrusted
 data under the rules below, and the workflow and credential checks apply to
 what the fix pushes. A permission GitHub does not answer

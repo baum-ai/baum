@@ -870,6 +870,29 @@ func TestHandlerSavesReviewChoices(t *testing.T) {
 	}
 }
 
+// The bots fixes act on are saved as a mode and a list of logins; no logins
+// goes back to every bot, and an unknown mode is refused.
+func TestPutFixBots(t *testing.T) {
+	h := newHarness(t)
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"only","logins":[" copilot ","Copilot","","coderabbitai"]}}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ := h.registry.Preferences(context.Background())
+	if only, logins := prefs.FixBotPolicy(); !only || len(logins) != 2 || logins[0] != "copilot" || logins[1] != "coderabbitai" {
+		t.Fatalf("%v %v", only, logins)
+	}
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"sometimes","logins":["x"]}}`); code != 400 {
+		t.Fatalf("an unknown mode: %d", code)
+	}
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"only","logins":[]}}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ = h.registry.Preferences(context.Background())
+	if only, logins := prefs.FixBotPolicy(); only || len(logins) != 0 {
+		t.Fatalf("an empty list kept a policy: %+v", prefs.FixBots)
+	}
+}
+
 // Drafts get no automatic review; marking one ready for review is a trigger
 // when the PR otherwise qualifies and its head has no review yet.
 func TestDraftsWaitUntilReadyForReview(t *testing.T) {

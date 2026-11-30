@@ -1247,6 +1247,33 @@ it("turns network access for fixes off and on, with or without a fix agent", asy
   await act(async () => network.click());
   expect(puts.at(-1)!.body).toEqual({ fix_network: true });
 });
+it("chooses which bots' comments fixes act on", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=fixes");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, {
+    backend: "claude",
+    model: "claude-haiku-5-5",
+    fix_bots: { mode: "except", logins: [] },
+  });
+  await act(async () => root.render(<App />));
+  const mode = node.querySelector<HTMLSelectElement>("#fix-bots-mode")!;
+  const logins = node.querySelector<HTMLInputElement>("#fix-bots-logins")!;
+  expect(mode.value).toBe("except");
+  expect(logins.value).toBe("");
+  await choose(mode, "only");
+  expect(puts.at(-1)!.body).toEqual({ fix_bots: { mode: "only", logins: [] } });
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      logins,
+      "CodeRabbitAI, copilot-pull-request-reviewer",
+    );
+    logins.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => logins.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  expect(puts.at(-1)!.body).toEqual({
+    fix_bots: { mode: "only", logins: ["CodeRabbitAI", "copilot-pull-request-reviewer"] },
+  });
+});
 it("chooses the Claude Code configuration directory of reviews under Advanced", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
   stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
