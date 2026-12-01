@@ -172,8 +172,14 @@ func describe(u Unit) string {
 	return fmt.Sprintf("%q (%s)", cmp.Or(strings.TrimSpace(u.Title), "Review unit"), u.Scoper)
 }
 
-// ChooseUnits runs Choose over the repository's live units but the groups'
-// and saves each unit's choice. It reports whether a choice changed.
+// Candidates returns the repository's live units but the groups', chosen or
+// not: those Choose chooses among.
+func (s *Store) Candidates(ctx context.Context, repository string) ([]Unit, error) {
+	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND `+scoperUnits, strings.ToLower(strings.TrimSpace(repository)))
+}
+
+// ChooseUnits runs Choose over the repository's candidates and saves each
+// unit's choice. It reports whether a choice changed.
 func (s *Store) ChooseUnits(ctx context.Context, repository string, open map[int]bool) (bool, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
 	tx, err := s.db.BeginTx(ctx, nil)

@@ -43,8 +43,8 @@ func newUnitsCommand() *cobra.Command {
 			encoder.SetIndent("", "  ")
 			return encoder.Encode(units)
 		}}
-	cmd.Flags().String("scoper", "", "only the units this scoper made, such as session (default: every scoper's)")
-	cmd.Flags().String("run", "", "first run this scoper (session, linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones, and save its units, keeping the other scopers' units")
+	cmd.Flags().String("scoper", "", "only the units this scoper made, chosen or not, such as session (default: every scoper's chosen units)")
+	cmd.Flags().String("run", "", "first run this scoper (session, linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones, and save its units, keeping the other scopers' units, then choose among them")
 	return cmd
 }
 

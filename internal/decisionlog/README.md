@@ -1265,7 +1265,10 @@ no model call.
 A repository's settings turn on the scopers it runs, side by side
 (`repos.Settings.Scopers`: by default every one of `session`,
 `linear_issue`, `linear_project`, `time_window` and `feature`). Each keeps
-its own units, so the same work can be in a unit of each. Stacks and a
+its own units, so the same work can be in a unit of each; after every run
+the chooser picks one unit per piece of open work, and only the chosen ones
+are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
+and a
 person's groups are units of their own scopers, which no setting turns off
 (`reviewgroups`, "Group scopers"). So is a unit a person changed on its
 page: it is the person's, and no scoper makes a unit holding any of its
@@ -1273,8 +1276,9 @@ members again (`reviewgroups`, "Review units"). `UnitScopers` is the
 scheduler's units worker and readies a review's units:
 
 - **Run.** It runs every scoper that is on, then removes the units of the
-  ones that are off. Turning one on again brings its units back under their
-  IDs. A Linear scoper while Linear is not connected
+  ones that are off, then chooses among the units (`Store.ChooseUnits`,
+  with the repository's open pull requests). Turning one on again brings
+  its units back under their IDs. A Linear scoper while Linear is not connected
   (`linear.ErrNotConnected`) is skipped and keeps its units; a scoper whose
   run fails otherwise, such as on a failed Linear request, keeps its units,
   and the others still run.
@@ -1290,7 +1294,7 @@ scheduler's units worker and readies a review's units:
   whose scopers that are on all have units otherwise costs one read.
 - **By hand.** `baum internal units <owner/name> --run <scoper>` runs any
   one scoper whatever the settings turn
-  on, and saves its units beside the other scopers'.
+  on, saves its units beside the other scopers' and chooses among them.
 
 ## Review unit sources
 

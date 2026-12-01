@@ -410,3 +410,56 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 		t.Fatal("the scopers' names are the setting's")
 	}
 }
+
+// fixedRunner saves one unit of scoper holding pull requests, under the ID
+// it had.
+type fixedRunner struct {
+	units  *reviewgroups.Store
+	scoper string
+	pulls  []int
+}
+
+func (r fixedRunner) Run(ctx context.Context, repository string) error {
+	current, err := r.units.Units(ctx, repository, r.scoper)
+	if err != nil {
+		return err
+	}
+	u := reviewgroups.Unit{Title: "Login and caching"}
+	if len(current) > 0 {
+		u.ID = current[0].ID
+	}
+	for _, n := range r.pulls {
+		u.Members = append(u.Members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1})
+	}
+	_, err = r.units.ReplaceUnits(ctx, repository, r.scoper, []reviewgroups.Unit{u})
+	return err
+}
+
+func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Others: map[string]UnitRunner{
+		LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues},
+		FeatureScoperName:     fixedRunner{units: units, scoper: FeatureScoperName, pulls: []int{10, 12}},
+	}}
+	f.registry.settings.UnitScopers = []string{LinearIssueScoperName, FeatureScoperName}
+	run := func() (chosen, all []reviewgroups.Unit) {
+		t.Helper()
+		if err := scopers.Run(ctx, "o/r"); err != nil {
+			t.Fatal(err)
+		}
+		chosen, _ = units.Units(ctx, "o/r", "")
+		all, _ = units.Candidates(ctx, "o/r")
+		return chosen, all
+	}
+	// Each open pull request is in one issue unit, which holds it more
+	// firmly than the feature unit holding both.
+	chosen, all := run()
+	if len(all) != 3 || len(chosen) != 2 || chosen[0].Scoper != LinearIssueScoperName || chosen[1].Scoper != LinearIssueScoperName {
+		t.Fatalf("chosen %+v of %+v", chosen, all)
+	}
+	again, allAgain := run()
+	if !slices.EqualFunc(again, chosen, func(a, b reviewgroups.Unit) bool { return a.ID == b.ID && a.Choice == b.Choice }) || len(allAgain) != 3 {
+		t.Fatalf("a second run chose %+v, then %+v", chosen, again)
+	}
+}

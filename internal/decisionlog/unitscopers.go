@@ -70,7 +70,7 @@ func (u *UnitScopers) Run(ctx context.Context, repository string) error {
 }
 
 // RunScoper runs the scoper name of Others alone, whatever the repository's
-// settings turn on, and removes no units.
+// settings turn on, removes no units and chooses among them.
 func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) error {
 	runner := u.Others[name]
 	if runner == nil {
@@ -78,7 +78,10 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return runner.Run(ctx, repository)
+	if err := runner.Run(ctx, repository); err != nil {
+		return err
+	}
+	return u.choose(ctx, repository, false)
 }
 
 // run runs the scopers names, then removes the units of the scopers a
@@ -114,10 +117,23 @@ func (u *UnitScopers) run(ctx context.Context, repository string, names, enabled
 		}
 		removed = true
 	}
+	return errors.Join(append(errs, u.choose(ctx, repository, removed))...)
+}
+
+// choose chooses among the repository's units (reviewgroups.Choose), with
+// its open pull requests, and tells the app when units were removed
+// (removed) or a choice changed.
+func (u *UnitScopers) choose(ctx context.Context, repository string, removed bool) error {
+	open, err := u.Store.openPulls(ctx, repository)
+	if err == nil {
+		var changed bool
+		changed, err = u.Units.ChooseUnits(ctx, repository, open)
+		removed = removed || changed
+	}
 	if removed {
 		_ = u.Store.changed(nil)
 	}
-	return errors.Join(errs...)
+	return err
 }
 
 // EnsureUnits readies a pull request's units for its review: the session
@@ -134,6 +150,11 @@ func (u *UnitScopers) EnsureUnits(ctx context.Context, repository string, sessio
 		u.Session.EnsureUnits(ctx, repository, sessions)
 	}
 	if len(others) == 0 {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if err := u.choose(ctx, repository, false); err != nil {
+			u.logger().Warn("review units for a review not chosen", "repository", repository, "error", err)
+		}
 		return
 	}
 	if err := u.run(ctx, repository, others, names); err != nil {
@@ -151,7 +172,7 @@ func (u *UnitScopers) Refresh(ctx context.Context, repository string) {
 	if err != nil {
 		return
 	}
-	units, err := u.Units.Units(ctx, repository, "")
+	units, err := u.Units.Candidates(ctx, repository)
 	if err != nil {
 		return
 	}
@@ -172,6 +193,24 @@ func (u *UnitScopers) Refresh(ctx context.Context, repository string) {
 	if err := u.run(ctx, repository, due, names); err != nil && ctx.Err() == nil {
 		u.logger().Warn("review units not scoped", "repository", repository, "error", err)
 	}
+}
+
+// openPulls are the numbers of the repository's open pull requests.
+func (s *Store) openPulls(ctx context.Context, repository string) (map[int]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT number FROM pull_request WHERE repository=? COLLATE NOCASE AND state='open'`, repository)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int]bool{}
+	for rows.Next() {
+		var number int
+		if err := rows.Scan(&number); err != nil {
+			return nil, err
+		}
+		out[number] = true
+	}
+	return out, rows.Err()
 }
 
 func (u *UnitScopers) logger() *slog.Logger {
