@@ -430,20 +430,27 @@ they are always shown, as before.
 - The **score** adds:
   - how firm the scoper's links are: Linear issue 5, agent session 4,
     feature 3, Linear project 2, sprint (time window) 1;
-  - coverage: 6 × the unit's open pull requests and commits as a share of
+  - coverage: 12 × the unit's open pull requests and commits as a share of
     the most a unit holds (8, `MaxUnitPullRequests`), so a unit that groups
     more of the work outweighs a firmer one holding a single pull request.
     A sprint, a slice of time rather than of the work, gets no coverage
     while a firmer unit holds any of its open work;
-  - −5 for a split, a unit a scoper cut by count or by time (a title ending
-    "(3 of 21)"): more than the firmness between any two scopers, so a
-    whole unit holding the same work beats a part cut from one;
-  - −1 for a catch-all, a Linear project unit packing several issue trees
+  - −12 for a split, a unit a scoper cut by count or by time (a title
+    ending "(3 of 21)"): as much as all of coverage, so a whole unit holding
+    the same work beats a part cut from one;
+  - −4 for a catch-all, a Linear project unit packing several issue trees
     (a title ending "and 2 more");
   - +1 for the unit an earlier choice chose, so another unit must be
     clearly better to replace it and units and their reviews do not flip
     back and forth. A new unit is stored chosen, so new work is never
     hidden, but has no choice recorded yet and gets no bonus.
+
+  A whole unit (not a sprint, a split or a catch-all) with two or more
+  open pull requests that holds all of another unit's open work and more
+  scores at least 0.5 more than that unit, so coherent work is not shattered
+  into the single pull requests a firmer scoper holds. Units are raised
+  fewest open pull requests first, so a raise carries to the units that
+  hold them.
 - A unit without a pull request or commit competes with none and is
   chosen.
 

@@ -66,6 +66,15 @@ func TestChooseScoring(t *testing.T) {
 		open:   openPulls(1, 2, 3, 4, 5, 6, 7, 8),
 		chosen: []string{"s"},
 	}, {
+		name: "a whole unit holding all of a firmer unit's work and more wins",
+		units: []Unit{
+			candidate("i", "linear_issue", "Issue", 1, 2, 3),
+			candidate("p", "linear_project", "Project", 1, 2, 3, 4),
+			candidate("w", "time_window", "Week", 1, 2, 3, 4, 5),
+		},
+		open:   openPulls(1, 2, 3, 4, 5),
+		chosen: []string{"p"},
+	}, {
 		name: "a split loses to the whole",
 		units: []Unit{
 			candidate("f", "feature", "Sync (1 of 3)", 1, 2, 3, 4, 5, 6, 7, 8),
@@ -131,19 +140,19 @@ func TestChooseKeepsTheCurrentChoice(t *testing.T) {
 	// enough to win a fresh choice, not to replace the feature.
 	// A new unit is stored chosen, without a choice: it gets no bonus.
 	project := candidate("p", "linear_project", "Project", 1, 2, 3, 4, 5)
-	feature := candidate("f", "feature", "Feature", 1, 2, 3)
+	feature := candidate("f", "feature", "Feature", 1, 2, 3, 6)
 	feature.Choice = "No other unit holds its work."
-	if got := Choose([]Unit{project, feature}, openPulls(1, 2, 3, 4, 5)); !slices.Equal(chosenIDs(got), []string{"f"}) {
+	if got := Choose([]Unit{project, feature}, openPulls(1, 2, 3, 4, 5, 6)); !slices.Equal(chosenIDs(got), []string{"f"}) {
 		t.Fatalf("chosen %v, want the current feature", chosenIDs(got))
 	}
 	feature.Choice = ""
-	if got := Choose([]Unit{project, feature}, openPulls(1, 2, 3, 4, 5)); !slices.Equal(chosenIDs(got), []string{"p"}) {
+	if got := Choose([]Unit{project, feature}, openPulls(1, 2, 3, 4, 5, 6)); !slices.Equal(chosenIDs(got), []string{"p"}) {
 		t.Fatalf("fresh choice %v, want the project", chosenIDs(got))
 	}
 	feature.Choice = "No other unit holds its work."
 	// A clearly better unit replaces the current one.
 	issue := candidate("i", "linear_issue", "Issue", 1, 2, 3, 4, 5)
-	if got := Choose([]Unit{project, feature, issue}, openPulls(1, 2, 3, 4, 5)); !slices.Equal(chosenIDs(got), []string{"i"}) {
+	if got := Choose([]Unit{project, feature, issue}, openPulls(1, 2, 3, 4, 5, 6)); !slices.Equal(chosenIDs(got), []string{"i"}) {
 		t.Fatalf("chosen %v, want the issue", chosenIDs(got))
 	}
 }
