@@ -173,6 +173,19 @@ test("a stack's page is its overview, each pull request opening its own review",
       await expect(panel.getByRole("link", { name: "Open the stack" })).toBeVisible();
       // Snooze, beside it, snoozes the whole stack.
       await expect(panel.getByRole("button", { name: /^Snooze/ })).toBeVisible();
+      // One scroll bar: the panel scrolls, the page never does, and the
+      // overview's screen-reader labels are placed in the panel, not past it.
+      expect(
+        await page.evaluate(() => {
+          const main = document.querySelector<HTMLElement>(".local-main")!;
+          const detail = document.querySelector<HTMLElement>(".upnext-detail")!;
+          const labels = [...detail.querySelectorAll<HTMLElement>(".sr-only")];
+          return {
+            pageScrolls: getComputedStyle(main).overflowY !== "clip",
+            labelsOutside: labels.filter((l) => !detail.contains(l.offsetParent)).length,
+          };
+        }),
+      ).toEqual({ pageScrolls: false, labelsOutside: 0 });
       await page.screenshot({
         path: `${shots}/inbox-panel-${width}-${scheme}.png`,
         animations: "disabled",

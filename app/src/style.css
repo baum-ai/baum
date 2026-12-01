@@ -5795,7 +5795,8 @@ kbd.key-hint {
   white-space: nowrap;
 }
 /* The page fills the panel to the window's foot, and its list and panel
-   scroll on their own. */
+   scroll on their own. The page itself never scrolls: clipped, anything that
+   pokes out past a pane cannot add a second scroll bar beside the panel's. */
 .local-shell:has(.upnext-page) {
   height: 100vh;
 }
@@ -5809,6 +5810,7 @@ kbd.key-hint {
   flex-direction: column;
   min-height: 0;
   padding-bottom: 0;
+  overflow: clip;
   container-type: inline-size;
 }
 .upnext-page {
@@ -6079,8 +6081,11 @@ a.upnext-done-text:hover {
   display: none;
 }
 
-/* The panel */
+/* The panel. Positioned, so what is placed absolutely in it (a stack's
+   screen-reader labels) scrolls and clips with it instead of being placed
+   against the page, outside the panel's scroll. */
 .upnext-detail {
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;
