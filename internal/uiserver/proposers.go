@@ -947,6 +947,14 @@ func (p *Proposers) jobConcurrencyTarget() *target {
 		})
 }
 
+// proposableLabs is the labs a proposal shows: the ones the in-app agent
+// may propose, so not sync.
+func proposableLabs(p repos.Preferences) any {
+	return struct {
+		TileReviews bool `json:"tile_reviews"`
+	}{p.Labs.TileReviewsOn()}
+}
+
 // labsTarget is the labs settings (PUT /api/settings/labs).
 func (p *Proposers) labsTarget() *target {
 	decode := func(after json.RawMessage) (labsInput, error) {
@@ -957,11 +965,14 @@ func (p *Proposers) labsTarget() *target {
 		if in.TileReviews == nil {
 			return in, errors.New("tile_reviews is required")
 		}
+		if in.Sync != nil {
+			return in, errors.New("sync cannot be proposed")
+		}
 		return in, nil
 	}
 	return p.prefsTarget(
-		func(prefs repos.Preferences) any { return labsOf(prefs) },
-		func(prefs repos.Preferences) any { return labsOf(prefs) },
+		func(prefs repos.Preferences) any { return proposableLabs(prefs) },
+		func(prefs repos.Preferences) any { return proposableLabs(prefs) },
 		func(after json.RawMessage, _ repos.Preferences) error { _, err := decode(after); return err },
 		func(ctx context.Context, after json.RawMessage, check func(repos.Preferences) error) error {
 			in, err := decode(after)
