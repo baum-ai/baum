@@ -69,12 +69,13 @@ export function useUnitEdit({
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<"rename" | "combine" | "split" | null>(null);
   const path = `api/groups/${encodeURIComponent(group.id)}`;
-  const run = async (key: string, send: () => Promise<unknown>) => {
+  const run = async (key: string, send: () => Promise<unknown>, then?: () => void) => {
     setBusy(key);
     setError("");
     try {
       await send();
       await changed();
+      then?.();
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -95,6 +96,16 @@ export function useUnitEdit({
             ),
           )
       : undefined;
+  // Another grouping of the unit's work becomes the person's chosen unit,
+  // and this one a candidate: the person goes on to its page.
+  const use = unit
+    ? (id: string) =>
+        void run(
+          `use:${id}`,
+          () => request(`api/groups/${encodeURIComponent(id)}/use`, {}, "POST"),
+          () => navigate(appURL(`?page=pulls&group=${encodeURIComponent(id)}`)),
+        )
+    : undefined;
   const addable = [
     ...new Map(
       entries
@@ -222,6 +233,7 @@ export function useUnitEdit({
     add,
     actions,
     remove,
+    use,
     removing: busy,
     error: error ? <Alert>{error}</Alert> : null,
     dialogs,

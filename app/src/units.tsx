@@ -50,6 +50,11 @@ export type Unit = {
   sessions: UnitSession[];
   /** Commits without a pull request; absent from an older daemon. */
   commits?: UnitCommit[];
+  /** Why it was chosen, or which unit was chosen over it. */
+  choice?: string;
+  /** On its own page (`api/units/<id>`): the units not chosen that share
+   *  its work, the other ways it was grouped. */
+  alternatives?: Unit[];
 };
 
 /** The review units a pull request is in, none until read or when the daemon
@@ -87,11 +92,13 @@ export type MemberRef = {
 };
 
 /** A person's controls over a unit's members, on its page: `remove` takes
- *  one out (`removing` is the one going, as `type:id`), `add` heads the
- *  members, `actions` end them and `error` says why a change failed. */
+ *  one out (`removing` is the change going, as `type:id`, or `use:id`),
+ *  `use` switches to one of its alternatives, `add` heads the members,
+ *  `actions` end them and `error` says why a change failed. */
 export type MemberEdit = {
   remove?: (ref: MemberRef) => void;
   removing?: string | null;
+  use?: (id: string) => void;
   add?: ReactNode;
   actions?: ReactNode;
   error?: ReactNode;
@@ -129,6 +136,16 @@ export const kindLabel: Record<string, string> = {
   refactor: "Refactor",
   chore: "Chore",
   investigation: "Investigation",
+};
+
+/** The scoper that grouped a unit, in words; `manual` is the person's. */
+const scoperLabel: Record<string, string> = {
+  session: "Agent session",
+  feature: "Feature",
+  linear_issue: "Linear issue",
+  linear_project: "Linear project",
+  time_window: "Sprint",
+  manual: "Edited by you",
 };
 
 const stateLabel: Record<string, string> = { open: "Open", closed: "Closed", merged: "Merged" };
@@ -539,6 +556,54 @@ export function UnitMembers({
                 member={{ type: "session", id: session.id }}
                 label={`session ${session.title || session.id}`}
               />
+            </li>
+          ))}
+        </UnitList>
+      ) : null}
+      {unit.alternatives?.length ? (
+        <UnitList label="Also grouped as">
+          {unit.alternatives.map((other) => (
+            <li key={other.id} className="local-unit-alternative">
+              <div className="local-group-member-title">
+                <span className="local-unit-this">
+                  <Badge size="compact" className="flex-none">
+                    {scoperLabel[other.scoper ?? ""] ?? other.scoper}
+                  </Badge>
+                  <span className="local-unit-name" title={other.title}>
+                    {other.title || "Review unit"}
+                  </span>
+                </span>
+                <span className="local-group-member-state">
+                  {other.pull_requests.map((p) =>
+                    p.review_page ? (
+                      <ViewerLink
+                        key={p.number}
+                        title={p.title}
+                        href={appURL(
+                          `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
+                        )}
+                      >
+                        #{p.number}
+                      </ViewerLink>
+                    ) : (
+                      <span key={p.number} title={p.title}>
+                        #{p.number}
+                      </span>
+                    ),
+                  )}
+                  {other.choice ? <span className="text-secondary">{other.choice}</span> : null}
+                </span>
+              </div>
+              {edit?.use ? (
+                <Button
+                  variant="secondary"
+                  size="tiny"
+                  disabled={Boolean(edit.removing)}
+                  onClick={() => edit.use?.(other.id)}
+                >
+                  {edit.removing === `use:${other.id}` ? "Switching…" : "Use this grouping"}
+                </Button>
+              ) : null}
             </li>
           ))}
         </UnitList>

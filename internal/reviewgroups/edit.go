@@ -39,8 +39,8 @@ func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time) error {
 // writeMembers replaces the members of the person's unit u with its
 // members, each keeping why it is in the unit. The person's choice wins at
 // once (Choose): a scoper's chosen unit sharing any of its work is chosen
-// no more.
-func writeMembers(ctx context.Context, tx *sql.Tx, u Unit) error {
+// no more, and so is a unit the person changed before when people is set.
+func writeMembers(ctx context.Context, tx *sql.Tx, u Unit, people bool) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM unit_members WHERE unit_id=?`, u.ID); err != nil {
 		return err
 	}
@@ -50,9 +50,9 @@ func writeMembers(ctx context.Context, tx *sql.Tx, u Unit) error {
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE repository=? AND chosen=1 AND `+scoperUnits+` AND taken_from=''
+	_, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE repository=? AND chosen=1 AND `+scoperUnits+` AND (taken_from='' OR ?) AND id<>?
 AND id IN (SELECT unit_id FROM unit_members WHERE (type,ref) IN (SELECT type,ref FROM unit_members WHERE unit_id=? AND type IN (?,?)))`,
-		describe(u)+" was chosen over it.", u.Repository, u.ID, string(MemberPullRequest), string(MemberCommit))
+		describe(u)+" was chosen over it.", u.Repository, people, u.ID, u.ID, string(MemberPullRequest), string(MemberCommit))
 	return err
 }
 
@@ -121,7 +121,7 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 	if err := takeOver(ctx, tx, &u, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
 		return Group{}, err
 	}
-	if err := writeMembers(ctx, tx, u); err != nil {
+	if err := writeMembers(ctx, tx, u, false); err != nil {
 		return Group{}, err
 	}
 	return u.Group(), tx.Commit()
@@ -181,7 +181,7 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, error) {
 			return Group{}, err
 		}
 	}
-	if err := writeMembers(ctx, tx, into); err != nil {
+	if err := writeMembers(ctx, tx, into, false); err != nil {
 		return Group{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE units SET deleted=? WHERE id=?`, now.UnixMilli(), from.ID); err != nil {
@@ -226,7 +226,7 @@ func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Grou
 	if err := takeOver(ctx, tx, &u, now); err != nil {
 		return Group{}, err
 	}
-	if err := writeMembers(ctx, tx, u); err != nil {
+	if err := writeMembers(ctx, tx, u, false); err != nil {
 		return Group{}, err
 	}
 	split := Unit{ID: newID(), Repository: u.Repository, Scoper: ScoperManual, TakenFrom: u.TakenFrom, Kind: u.Kind, Title: name,
@@ -237,8 +237,33 @@ func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Grou
 		split.ID, split.Repository, split.Scoper, split.TakenFrom, string(split.Kind), split.Title, split.Intent, string(reasons), now.UnixMilli(), now.UnixMilli()); err != nil {
 		return Group{}, err
 	}
-	if err := writeMembers(ctx, tx, split); err != nil {
+	if err := writeMembers(ctx, tx, split, false); err != nil {
 		return Group{}, err
 	}
 	return split.Group(), tx.Commit()
+}
+
+// UseUnit makes unit id the chosen one of its work, as "Use this grouping"
+// on another unit's page does: it becomes the person's (takeOver), so no
+// scoper's run or choice changes it, and every unit sharing its work, one
+// the person changed before too, is chosen no more. Those keep their IDs
+// and reviews, as candidates. id may be a unit not chosen, but not a group.
+func (s *Store) UseUnit(ctx context.Context, id string) (Group, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Group{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	units, err := editable(ctx, tx, id)
+	if err != nil {
+		return Group{}, err
+	}
+	u := units[0]
+	if err := takeOver(ctx, tx, &u, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+		return Group{}, err
+	}
+	if err := writeMembers(ctx, tx, u, true); err != nil {
+		return Group{}, err
+	}
+	return u.Group(), tx.Commit()
 }

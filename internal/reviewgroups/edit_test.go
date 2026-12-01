@@ -247,6 +247,13 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); status != http.StatusCreated || err != nil || v.ID == first.ID || !slices.Equal(v.Members, []int{3}) || v.Unit == nil {
 		t.Fatalf("split %d %s", status, raw)
 	}
+	if status, raw := f.do(t, http.MethodPost, "/api/groups/missing/use", ``); status != http.StatusNotFound {
+		t.Fatalf("use a missing unit %d %s", status, raw)
+	}
+	status, raw = f.do(t, http.MethodPost, "/api/groups/"+v.ID+"/use", ``)
+	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.Unit == nil || v.Unit.Scoper != ScoperManual {
+		t.Fatalf("use %d %s", status, raw)
+	}
 	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+first.ID+"/combine", `{"unit":"missing"}`); status != http.StatusNotFound {
 		t.Fatalf("combine a missing unit %d %s", status, raw)
 	}
@@ -259,7 +266,7 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || !slices.Equal(v.Members, []int{1, 2, 7}) {
 		t.Fatalf("add an open pull request %d %s", status, raw)
 	}
-	if f.changed != 4 {
+	if f.changed != 5 {
 		t.Fatalf("changed %d times", f.changed)
 	}
 }

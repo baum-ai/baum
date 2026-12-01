@@ -137,6 +137,26 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 		u.PullRequests[0].URL != "https://github.com/acme/demo/pull/4" || len(u.Sessions) != 1 || u.Sessions[0].Reason != "The root session." {
 		t.Errorf("unit = %+v", u)
 	}
+	if strings.Contains(rec.Body.String(), `"alternatives"`) {
+		t.Errorf("a unit without alternatives lists some: %s", rec.Body)
+	}
+	// Another scoper's unit of #4, not chosen, is listed with why.
+	other, err := s.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week 12", Members: []Member{{Ref: PullRequestRef(4)}, {Ref: PullRequestRef(5)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/demo", map[int]bool{4: true, 5: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+saved[0].ID, nil))
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("unit %d %s", rec.Code, rec.Body)
+	}
+	if alts := body.Unit.Alternatives; len(alts) != 1 || alts[0].ID != other[0].ID || alts[0].Scoper != "time_window" || alts[0].Title != "Week 12" ||
+		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (session) was chosen over it.` || len(alts[0].Alternatives) != 0 {
+		t.Errorf("alternatives = %+v", alts)
+	}
 	rec = httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/missing", nil))
 	if rec.Code != http.StatusNotFound {

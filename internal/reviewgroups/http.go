@@ -114,6 +114,7 @@ func (h *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/groups/{id}", h.remove)
 	mux.HandleFunc("POST /api/groups/{id}/combine", h.combine)
 	mux.HandleFunc("POST /api/groups/{id}/split", h.split)
+	mux.HandleFunc("POST /api/groups/{id}/use", h.use)
 	mux.HandleFunc("GET /api/groups/{id}/versions", h.versions)
 	mux.HandleFunc("GET /api/groups/{id}/document", h.document)
 	mux.HandleFunc("GET /api/groups/{id}/patch", h.patch)
@@ -495,6 +496,16 @@ func (h *API) split(w http.ResponseWriter, r *http.Request) {
 		h.changed()
 	}
 	h.answer(w, r, http.StatusCreated, g, err)
+}
+
+// use serves POST /api/groups/{id}/use: Store.UseUnit, "Use this
+// grouping" on the page of a unit that shares id's work.
+func (h *API) use(w http.ResponseWriter, r *http.Request) {
+	g, err := h.Store.UseUnit(r.Context(), r.PathValue("id"))
+	if err == nil {
+		h.changed()
+	}
+	h.answer(w, r, http.StatusOK, g, err)
 }
 
 func (h *API) remove(w http.ResponseWriter, r *http.Request) {

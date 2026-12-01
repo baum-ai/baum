@@ -366,10 +366,14 @@ func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, un
 			return nil, err
 		}
 		// A person's unit keeps its members: the scoper's unit keeps the
-		// rest, unless they were all its work.
-		if n := len(u.Members); slices.ContainsFunc(u.Members, func(m Member) bool { return held[m.Ref] }) {
-			u.Members = slices.DeleteFunc(u.Members, func(m Member) bool { return held[m.Ref] })
-			if len(u.Members) < n && !holdsWork(u.Members) {
+		// rest. One whose work the person's units hold all of is not made,
+		// or, made before, stays whole, a candidate the chooser does not
+		// choose.
+		if rest := slices.DeleteFunc(slices.Clone(u.Members), func(m Member) bool { return held[m.Ref] }); len(rest) < len(u.Members) {
+			switch {
+			case holdsWork(rest):
+				u.Members = rest
+			case u.ID == "":
 				continue
 			}
 		}
@@ -415,7 +419,7 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 // over from any scoper, which no scoper's unit holds.
 func heldMembers(ctx context.Context, tx *sql.Tx, repository string) (map[Ref]bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT m.type, m.ref FROM unit_members m JOIN units u ON u.id=m.unit_id
-WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0`, repository, ScoperManual)
+WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0 AND u.chosen=1`, repository, ScoperManual)
 	if err != nil {
 		return nil, err
 	}

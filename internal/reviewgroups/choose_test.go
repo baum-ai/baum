@@ -150,7 +150,7 @@ func TestChooseKeepsTheCurrentChoice(t *testing.T) {
 
 func TestChooseAPersonsUnitWins(t *testing.T) {
 	person := candidate("m", ScoperManual, "Mine", 2)
-	person.TakenFrom, person.Chosen = "time_window", false
+	person.TakenFrom = "time_window"
 	other := candidate("m2", ScoperManual, "Also mine", 2, 3)
 	other.TakenFrom = "session"
 	// The window shares only #5, merged, with the person's unit: it loses too.
@@ -216,5 +216,102 @@ func TestChosenUnitsAreTheOnlyOnesShown(t *testing.T) {
 	}
 	if shown, _ := s.Units(ctx, "acme/widgets", ""); !slices.Equal(unitIDs(shown), []string{project[0].ID}) {
 		t.Fatalf("after the person's edit %v, want the project's %s", unitIDs(shown), project[0].ID)
+	}
+}
+
+// Using a candidate ("Use this grouping") makes it the person's and chosen:
+// the unit chosen before is a candidate, keeps its review, and is listed on
+// the new unit's page. The choice holds through scoper runs and choices,
+// and the person can switch back.
+func TestUsingAnotherGrouping(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	members := []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}
+	// run is a scoper's run that groups #1 and #2 again, in the unit it
+	// made before when it still has it.
+	run := func(scoper string) []Unit {
+		t.Helper()
+		unit := Unit{Title: scoper, Members: members}
+		if own, _ := s.Units(ctx, "acme/widgets", scoper); len(own) > 0 {
+			unit.ID = own[0].ID
+		}
+		saved, err := s.ReplaceUnits(ctx, "acme/widgets", scoper, []Unit{unit})
+		if err != nil {
+			t.Fatalf("%s: %v", scoper, err)
+		}
+		return saved
+	}
+	rerun := func() {
+		t.Helper()
+		run("linear_issue")
+		run("linear_project")
+		if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shown := func(want string) {
+		t.Helper()
+		if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", 1); !slices.Equal(unitIDs(got), []string{want}) {
+			t.Fatalf("units of #1 %v, want %s", unitIDs(got), want)
+		}
+	}
+	issue, project := run("linear_issue")[0], run("linear_project")[0]
+	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(ctx, issue.ID, 0, groupReview(t, "acme/widgets", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	chosen, _ := s.Unit(ctx, issue.ID)
+	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (linear_issue) was chosen over it.` {
+		t.Fatalf("alternatives %+v %v", alts, err)
+	}
+
+	if _, err := s.UseUnit(ctx, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	shown(project.ID)
+	used, err := s.Unit(ctx, project.ID)
+	if err != nil || used.Scoper != ScoperManual || used.TakenFrom != "linear_project" {
+		t.Fatalf("used unit %+v %v", used, err)
+	}
+	if alts, _ := s.Alternatives(ctx, used); !slices.Equal(unitIDs(alts), []string{issue.ID}) {
+		t.Fatalf("alternatives after the switch %v", unitIDs(alts))
+	}
+	rerun()
+	shown(project.ID)
+	// The issue's scoper keeps its unit whole, a candidate.
+	if alts, _ := s.Alternatives(ctx, used); !slices.Equal(unitIDs(alts), []string{issue.ID}) {
+		t.Fatalf("alternatives after the scopers ran %v", unitIDs(alts))
+	}
+	if latest, err := s.Latest(ctx, issue.ID); err != nil || latest.Metadata.Version != 1 {
+		t.Fatalf("the unit chosen before lost its review: %+v %v", latest.Metadata, err)
+	}
+
+	// Back to the issue's unit: the person's earlier choice gives way.
+	if _, err := s.UseUnit(ctx, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	shown(issue.ID)
+	rerun()
+	shown(issue.ID)
+	back, _ := s.Unit(ctx, issue.ID)
+	if alts, _ := s.Alternatives(ctx, back); !slices.Equal(unitIDs(alts), []string{project.ID}) {
+		t.Fatalf("alternatives after switching back %v", unitIDs(alts))
+	}
+	if _, err := s.UseUnit(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("using a missing unit: %v", err)
+	}
+}
+
+func TestChooseLeavesAPersonsUnitTheyChoseAgainst(t *testing.T) {
+	before := candidate("m", ScoperManual, "Mine before", 1, 2)
+	before.TakenFrom, before.Chosen, before.Choice = "feature", false, `"Mine now" (manual) was chosen over it.`
+	now := candidate("n", ScoperManual, "Mine now", 1, 2)
+	now.TakenFrom = "linear_issue"
+	got := Choose([]Unit{before, now, candidate("s", "session", "Session", 2)}, openPulls(1, 2))
+	if ids := chosenIDs(got); !slices.Equal(ids, []string{"n"}) || got[0].Choice != before.Choice ||
+		got[1].Choice != `A person changed it. Chosen over "Session" (session).` {
+		t.Fatalf("chosen %v: %+v", ids, got)
 	}
 }

@@ -52,7 +52,8 @@ var catchAllTitle = regexp.MustCompile(` and \d+ more$`)
 // keeping open work out of every unit.
 //
 //   - A unit a person took over is always chosen, and a unit sharing any of
-//     its work, done work too, never is.
+//     its work, done work too, never is; unless the person chose another
+//     unit over it (Store.UseUnit), which leaves it as it is.
 //   - The others are taken best score first, and a unit is chosen unless it
 //     competes with one chosen before it. Ties go to the firmer scoper, then
 //     the older unit, then the lower ID, so the choice is the same every
@@ -84,6 +85,11 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	scores := make([]float64, len(out))
 	var people, rest []int
 	for i, u := range out {
+		// A unit of the person's that another of theirs was chosen over
+		// ("Use this grouping") stays as it is.
+		if u.TakenFrom != "" && !u.Chosen {
+			continue
+		}
 		if u.TakenFrom != "" {
 			people = append(people, i)
 			continue
@@ -103,8 +109,10 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	takenLive, takenAll := map[Ref]int{}, map[Ref]int{}
 	held := map[Ref]int{}
 	winner := make([]int, len(out))
-	for _, i := range append(people, rest...) {
+	for i := range winner {
 		winner[i] = -1
+	}
+	for _, i := range append(people, rest...) {
 		if out[i].TakenFrom == "" {
 			against, refs := takenLive, live[i]
 			if len(live[i]) == 0 {
@@ -206,6 +214,18 @@ func pullNumber(ref Ref) int {
 // describe names a unit in a choice: its title and scoper.
 func describe(u Unit) string {
 	return fmt.Sprintf("%q (%s)", cmp.Or(strings.TrimSpace(u.Title), "Review unit"), u.Scoper)
+}
+
+// Alternatives returns the live units not chosen that share a pull request
+// or a commit with unit u, oldest first: the other ways its work was
+// grouped, each with its Choice. A group has none.
+func (s *Store) Alternatives(ctx context.Context, u Unit) ([]Unit, error) {
+	if u.isGroup() {
+		return []Unit{}, nil
+	}
+	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+`
+AND id IN (SELECT unit_id FROM unit_members WHERE (type,ref) IN (SELECT type,ref FROM unit_members WHERE unit_id=? AND type IN (?,?)))`,
+		u.Repository, u.ID, u.ID, string(MemberPullRequest), string(MemberCommit))
 }
 
 // Candidates returns the repository's live units but the groups', chosen or

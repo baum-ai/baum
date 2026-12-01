@@ -294,11 +294,19 @@ group of the person's.
   one's kind, intent and reasons, a new ID and no review. Each keeps at least
   one pull request or commit; this one keeps its ID and versions, outdated by
   those that left.
+- `POST /api/groups/{id}/use` (`Store.UseUnit`, "Use this grouping") makes
+  a unit, chosen or not, the chosen one of its work: it is taken over like
+  any change, and every unit sharing a pull request or commit with it, one
+  the person changed before too, is chosen no more. Those keep their IDs and
+  versions as candidates (`GET /api/units/{id}` lists them as its
+  `alternatives`), so the person can switch back.
 
 The person's choice wins over every scoper: `ReplaceUnits` leaves the members
 of the live units the person took over, from any scoper, out of a scoper's
-units (`heldMembers`), and does not make a unit that so loses members and
-keeps no pull request or commit. So a run neither changes the person's unit
+units (`heldMembers`, of the chosen ones), and does not make a unit that so
+loses members and keeps no pull request or commit; one it made before keeps
+all its members instead, a candidate the chooser does not choose, such as
+the unit a person switched away from. So a run neither changes the person's unit
 nor puts its members in a second unit, while the rest of the scoper's work
 keeps its unit: a pull request a session opens later, or a member the person
 removed, which never joins the person's other members again. A group
@@ -422,7 +430,8 @@ they are always shown, as before.
   or closed pull request.
 - A unit a person changed is always chosen, and a unit sharing any of its
   work, done work too, never is: from the change itself, which takes the
-  choice from the units it now shares work with.
+  choice from the units it now shares work with. A unit of the person's
+  that another was chosen over with `use` stays not chosen.
 - The other units are taken best score first; each is chosen unless it
   competes with one chosen before it. So every open pull request is in one
   chosen unit or in none. Ties go to the firmer scoper, then the older unit,
@@ -629,6 +638,7 @@ Behind the daemon's authenticated host. JSON is decoded strictly; errors are
 | `DELETE /api/groups/{id}` | delete (204); a group only |
 | `POST /api/groups/{id}/combine` `{"unit"}` | combine another unit into a unit |
 | `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}` | split members off into a new unit (201) |
+| `POST /api/groups/{id}/use` | make a unit the chosen one of its work, the person's |
 | `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape) and, for a unit, `commits` (the commits without a pull request it read), newest first |
 | `GET /api/groups/{id}/document?version=` | the latest or the named version |
 | `GET /api/groups/{id}/patch?version=&path=&hunk=` | `{"patch": string or null}` |
@@ -674,8 +684,11 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
   and `approved`, whether a unit approval approved it in baum.
 
 A missing or invalid `repository` or `pr` is `invalid_request` (400).
-`GET /api/units/{id}` answers `{"unit":UnitView}`, one unit as its page shows
-it, or `not_found` (404).
+Each unit has its `choice` too. `GET /api/units/{id}` answers
+`{"unit":UnitView}`, one chosen unit as its page shows it, or `not_found`
+(404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
+live units not chosen that share a pull request or commit with it, oldest
+first, each a `UnitView` whose `choice` says which unit was chosen over it.
 `POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
 answers `{"issues":{KEY: {key, title, state, url}}}` with those it read. The
 daemon mounts both beside `/api/groups`.

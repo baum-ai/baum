@@ -17,7 +17,9 @@ import (
 // Linear reads, DEMO-99, which it cannot, and DEMO-41, which #3's branch
 // names. No unit holds two pull requests one list shows (#12 is only in
 // saved history), so the lists keep their rows: tests that show a unit's row
-// add one (e2e/units.spec.ts).
+// add one (e2e/units.spec.ts). A sprint unit of #3 and #7, which the chooser
+// did not choose over the first unit, is that unit's other grouping ("Also
+// grouped as"); the second unit is new since that choice, so it is chosen.
 func seedUnits(groups *reviewgroups.Store, decided *decisionlog.Store) error {
 	ctx := context.Background()
 	merged := time.Now().Add(-48 * time.Hour)
@@ -36,17 +38,34 @@ func seedUnits(groups *reviewgroups.Store, decided *decisionlog.Store) error {
 		return reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: key}, Method: decisionlog.MethodSessionNamed, Confidence: 0.9,
 			Reason: "Named in the prompts and branch of session live-e2e."}
 	}
-	_, err := groups.ReplaceUnits(ctx, "acme/demo", "session", []reviewgroups.Unit{
-		{Kind: reviewgroups.KindFeature, Title: "Reuse the hosted review viewer",
-			Intent:  "Serve saved reviews with the hosted review viewer, so the local and hosted pages stay in step.",
-			Reasons: []string{"Sessions joined through the pull requests they share: #7 (live-e2e)."},
-			Members: []reviewgroups.Member{
-				pull(3, decisionlog.MethodPullCreated, 1, "Opened by session live-e2e."),
-				pull(7, decisionlog.MethodPullCreated, 1, "Opened by session live-e2e."),
-				pull(12, "commit_ref", 0.95, "Holds commits made by session live-e2e (2)."),
-				session("live-e2e", "The root session that opened #3 and #7 and made commits in #12."),
-				issue("DEMO-42"), issue("DEMO-99"),
-			}},
+	viewer := reviewgroups.Unit{Kind: reviewgroups.KindFeature, Title: "Reuse the hosted review viewer",
+		Intent:  "Serve saved reviews with the hosted review viewer, so the local and hosted pages stay in step.",
+		Reasons: []string{"Sessions joined through the pull requests they share: #7 (live-e2e)."},
+		Members: []reviewgroups.Member{
+			pull(3, decisionlog.MethodPullCreated, 1, "Opened by session live-e2e."),
+			pull(7, decisionlog.MethodPullCreated, 1, "Opened by session live-e2e."),
+			pull(12, "commit_ref", 0.95, "Holds commits made by session live-e2e (2)."),
+			session("live-e2e", "The root session that opened #3 and #7 and made commits in #12."),
+			issue("DEMO-42"), issue("DEMO-99"),
+		}}
+	saved, err := groups.ReplaceUnits(ctx, "acme/demo", "session", []reviewgroups.Unit{viewer})
+	if err != nil {
+		return err
+	}
+	if _, err := groups.ReplaceUnits(ctx, "acme/demo", "time_window", []reviewgroups.Unit{{Kind: reviewgroups.KindFeature, Title: "Sprint 48",
+		Intent: "The work of sprint 48.", Reasons: []string{"Pull requests open or merged in sprint 48."},
+		Members: []reviewgroups.Member{
+			pull(3, decisionlog.MethodMergedInWindow, 1, "Merged in sprint 48."),
+			pull(7, decisionlog.MethodOpenInWindow, 0.8, "Open in sprint 48."),
+		}}}); err != nil {
+		return err
+	}
+	if _, err := groups.ChooseUnits(ctx, "acme/demo", map[int]bool{7: true}); err != nil {
+		return err
+	}
+	viewer.ID = saved[0].ID
+	_, err = groups.ReplaceUnits(ctx, "acme/demo", "session", []reviewgroups.Unit{
+		viewer,
 		{Kind: reviewgroups.KindFix, Title: "Keep the review head readable when narrow",
 			Intent:  "Stop the review page's head from wrapping into the rail on narrow windows.",
 			Reasons: []string{"Session needs-e2e and the pull requests it opened or made commits in."},

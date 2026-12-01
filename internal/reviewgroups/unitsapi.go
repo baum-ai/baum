@@ -68,18 +68,25 @@ const maxIssueReads = 24
 
 // UnitView is a unit as the pull request page shows it.
 type UnitView struct {
-	ID           string            `json:"id"`
-	Scoper       string            `json:"scoper"`
-	Kind         Kind              `json:"kind"`
-	Title        string            `json:"title"`
-	Intent       string            `json:"intent"`
-	Reasons      []string          `json:"reasons"`
+	ID      string   `json:"id"`
+	Scoper  string   `json:"scoper"`
+	Kind    Kind     `json:"kind"`
+	Title   string   `json:"title"`
+	Intent  string   `json:"intent"`
+	Reasons []string `json:"reasons"`
+	// Choice is why the chooser chose the unit, or which unit it chose
+	// over it.
+	Choice       string            `json:"choice"`
 	PullRequests []UnitPullRequest `json:"pull_requests"`
 	Issues       []UnitIssue       `json:"issues"`
 	Sessions     []UnitSession     `json:"sessions"`
 	// Commits are the unit's commits without a pull request, which approving
 	// the unit approves in baum only and merging leaves alone.
 	Commits []UnitCommit `json:"commits"`
+	// Alternatives are, on GET /api/units/{id}, the units not chosen that
+	// share its work (Store.Alternatives), each with the Choice that says
+	// which unit was chosen over it.
+	Alternatives []UnitView `json:"alternatives,omitempty"`
 }
 
 // Why is why a member is in its unit, as the member records it. A Linear
@@ -169,21 +176,26 @@ func (h *UnitsAPI) units(w http.ResponseWriter, r *http.Request) {
 }
 
 // unit answers GET /api/units/{id}: {"unit": UnitView}, as the unit's page
-// shows it.
+// shows it, with its alternatives.
 func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 	u, err := h.Store.Unit(r.Context(), r.PathValue("id"))
 	if errors.Is(err, ErrUnitNotFound) {
 		failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
 		return
 	}
+	var alternatives []Unit
+	if err == nil {
+		alternatives, err = h.Store.Alternatives(r.Context(), u)
+	}
 	var views []UnitView
 	if err == nil {
-		views, err = h.views(r.Context(), u.Repository, []Unit{u})
+		views, err = h.views(r.Context(), u.Repository, append([]Unit{u}, alternatives...))
 	}
 	if err != nil {
 		failure(w, http.StatusInternalServerError, "internal", "The review unit could not be read.")
 		return
 	}
+	views[0].Alternatives = views[1:]
 	respond(w, http.StatusOK, map[string]any{"unit": views[0]})
 }
 
@@ -231,7 +243,7 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 		return nil, err
 	}
 	for _, u := range units {
-		v := UnitView{ID: u.ID, Scoper: u.Scoper, Kind: u.Kind, Title: u.Title, Intent: u.Intent, Reasons: u.Reasons,
+		v := UnitView{ID: u.ID, Scoper: u.Scoper, Kind: u.Kind, Title: u.Title, Intent: u.Intent, Reasons: u.Reasons, Choice: u.Choice,
 			PullRequests: []UnitPullRequest{}, Issues: []UnitIssue{}, Sessions: []UnitSession{}, Commits: []UnitCommit{}}
 		if v.Reasons == nil {
 			v.Reasons = []string{}
