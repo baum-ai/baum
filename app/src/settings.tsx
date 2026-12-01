@@ -3131,10 +3131,12 @@ function RepositoryReviews({
     saver.save({
       automatic: next.mode === "default" ? null : next.mode === "on",
       decisions: next.decisions ? null : false,
-      // Left out, the daemon keeps the stored scopers.
-      ...(next.scopers.join() === (clone.settings.unit_scopers ?? UNIT_SCOPERS).join()
-        ? {}
-        : { unit_scopers: next.scopers }),
+      // Left out, the daemon keeps the stored scopers; sent on every change
+      // of them, as the stored ones lag behind a save in flight.
+      ...("scopers" in patch ||
+      next.scopers.join() !== (clone.settings.unit_scopers ?? UNIT_SCOPERS).join()
+        ? { unit_scopers: next.scopers }
+        : {}),
       ...(next.windowDays === (clone.settings.unit_window_days ?? 14)
         ? {}
         : { unit_window_days: next.windowDays }),

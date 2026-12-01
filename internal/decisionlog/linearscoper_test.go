@@ -364,19 +364,21 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	// cannot be read, then its units join the session scoper's.
 	f.registry.settings.UnitScopers = []string{SessionScoperName, LinearIssueScoperName}
 	issues.err = linear.ErrUnavailable
-	scopers.Refresh(ctx, "o/r")
+	scopers.Refresh(ctx, "o/r", true)
 	if got := count(); !maps.Equal(got, map[string]int{SessionScoperName: 1}) {
 		t.Fatal(got)
 	}
 	issues.err = nil
-	scopers.Refresh(ctx, "o/r")
+	scopers.Refresh(ctx, "o/r", true)
 	both := map[string]int{SessionScoperName: 1, LinearIssueScoperName: 2}
 	if got := count(); !maps.Equal(got, both) {
 		t.Fatal(got)
 	}
 	before, _ := units.Units(ctx, "o/r", "")
-	// Linear disconnected: its scoper is skipped, and nothing fails.
+	// Linear disconnected: its scoper is skipped on a review, and nothing
+	// fails; a session's scope runs the session scoper alone.
 	issues.err = linear.ErrNotConnected
+	scopers.EnsureUnits(ctx, "o/r", nil)
 	if err := scopers.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
@@ -387,12 +389,12 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	// default, every scoper), it comes back under its ID.
 	issues.err = nil
 	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
-	scopers.Refresh(ctx, "o/r")
+	scopers.Refresh(ctx, "o/r", true)
 	if got := count(); !maps.Equal(got, map[string]int{LinearIssueScoperName: 2}) {
 		t.Fatal(got)
 	}
 	f.registry.settings.UnitScopers = nil
-	scopers.Refresh(ctx, "o/r")
+	scopers.Refresh(ctx, "o/r", true)
 	after, _ := units.Units(ctx, "o/r", "")
 	ids := func(us []reviewgroups.Unit) []string {
 		out := []string{}

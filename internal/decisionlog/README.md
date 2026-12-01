@@ -1278,16 +1278,16 @@ scheduler's units worker and readies a review's units:
   (`linear.ErrNotConnected`) is skipped and keeps its units; a scoper whose
   run fails otherwise, such as on a failed Linear request, keeps its units,
   and the others still run.
-- **When.** The scheduler runs it where it ran the session scoper (after a
-  session's scope). A tile review's `EnsureUnits` goes to the session
+- **When.** The scheduler runs the session scoper, when it is on, after a
+  session's scope. A tile review's `EnsureUnits` goes to the session
   scoper's when it is on, and runs the other scopers that are on, whose
   Linear reads the cache mostly answers. A settings change, and Linear
-  connecting, runs every scoper that is on and has no units yet, and
-  removes the units of those that are off. The daemon does the same every
-  15 minutes, and then always runs the time-window and feature scopers that
-  are on: sprints move on with time and commits land without a session, and
-  features change as the feature log places pull requests. A repository
-  whose scopers that are on all have units otherwise costs one read.
+  connecting, runs every scoper that is on and has no units yet. Every 15
+  minutes the daemon runs the time-window and feature scopers that are on:
+  sprints move on with time and commits land without a session, and
+  features change as the feature log places pull requests. Each of these
+  removes the units of the scopers that are off. A repository with neither
+  of those two on otherwise costs one read.
 - **By hand.** `baum internal units <owner/name> --run <scoper>` runs any
   one scoper whatever the settings turn
   on, and saves its units beside the other scopers'.

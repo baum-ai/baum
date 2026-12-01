@@ -57,16 +57,16 @@ func (u *UnitScopers) runner(name string) UnitRunner {
 	return u.Others[name]
 }
 
-// Run runs every scoper the repository turns on, then removes the units of
-// the ones it turned off. A Linear scoper while Linear is not connected is
-// skipped; a scoper that fails otherwise, such as on a failed Linear
-// request, keeps its units as they are, and the others still run.
+// Run follows a session's scope: it runs the session scoper when the
+// repository turns it on, then removes the units of the scopers it turned
+// off. The other scopers run on a review (EnsureUnits) and on Refresh.
 func (u *UnitScopers) Run(ctx context.Context, repository string) error {
 	names, err := u.enabled(ctx, repository)
 	if err != nil {
 		return err
 	}
-	return u.run(ctx, repository, names, names)
+	session := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name != repos.UnitScoperSession })
+	return u.run(ctx, repository, session, names)
 }
 
 // RunScoper runs the scoper name of Others alone, whatever the repository's
@@ -82,7 +82,10 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 }
 
 // run runs the scopers names, then removes the units of the scopers a
-// repository can turn on that are not in enabled.
+// repository can turn on that are not in enabled. A Linear scoper while
+// Linear is not connected is skipped; a scoper that fails otherwise, such
+// as on a failed Linear request, keeps its units as they are, and the
+// others still run.
 func (u *UnitScopers) run(ctx context.Context, repository string, names, enabled []string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -142,11 +145,11 @@ func (u *UnitScopers) EnsureUnits(ctx context.Context, repository string, sessio
 }
 
 // Refresh runs, of the scopers a repository turns on, the time-window and
-// feature scopers always and any other that has no units yet, as after it
-// was turned on or Linear connected, and removes the units of the ones it
-// turned off. A repository whose other scopers all have units, and that
-// has no turned-off scoper's units, costs one read.
-func (u *UnitScopers) Refresh(ctx context.Context, repository string) {
+// feature scopers always and, when changed (its settings changed or Linear
+// connected), any other that has no units yet, and removes the units of
+// the ones it turned off. A repository with neither of the first two on,
+// and no turned-off scoper's units, costs one read.
+func (u *UnitScopers) Refresh(ctx context.Context, repository string, changed bool) {
 	names, err := u.enabled(ctx, repository)
 	if err != nil {
 		return
@@ -164,7 +167,7 @@ func (u *UnitScopers) Refresh(ctx context.Context, repository string) {
 	// A time window moves on with time, and features with the feature log,
 	// so their scopers always run.
 	due := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
-		return name != WindowScoperName && name != FeatureScoperName && has(name)
+		return name != WindowScoperName && name != FeatureScoperName && (!changed || has(name))
 	})
 	if len(due) == 0 && !off {
 		return

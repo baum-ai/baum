@@ -581,7 +581,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			changed()
 			// A repository may just have turned a unit scoper on or off.
 			if unitScopers != nil {
-				go refreshUnits(ctx, registry, unitScopers)
+				go refreshUnits(ctx, registry, unitScopers, true)
 			}
 			// A repository's decisions may just have been turned on or off.
 			timelineChanged()
@@ -662,7 +662,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				// A repository with a Linear scoper on gets its Linear units
 				// once Linear connects.
 				scopers := unitScopers
-				linearProvider.Connected = func() { refreshUnits(ctx, registry, scopers) }
+				linearProvider.Connected = func() { refreshUnits(ctx, registry, scopers, true) }
 				// A time window moves on with time, and commits land on the
 				// default branch without a session: its units are scoped again
 				// every unitRefresh.
@@ -674,7 +674,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 						case <-ctx.Done():
 							return
 						case <-ticker.C:
-							refreshUnits(ctx, registry, scopers)
+							refreshUnits(ctx, registry, scopers, false)
 						}
 					}
 				}()
@@ -1539,14 +1539,15 @@ func reviewUnitContext(units *reviewgroups.Store, scoper unitEnsurer, index func
 const unitRefresh = 15 * time.Minute
 
 // refreshUnits has each picked repository's units follow the scopers its
-// settings turn on.
-func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisionlog.UnitScopers) {
+// settings turn on; changed is a settings change or Linear connecting
+// (decisionlog.UnitScopers.Refresh).
+func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisionlog.UnitScopers, changed bool) {
 	rows, err := registry.RepositoryRows(ctx)
 	if err != nil {
 		return
 	}
 	for _, r := range rows {
-		scopers.Refresh(ctx, r.Repository)
+		scopers.Refresh(ctx, r.Repository, changed)
 	}
 }
 
