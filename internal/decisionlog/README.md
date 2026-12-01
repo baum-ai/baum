@@ -1094,8 +1094,8 @@ requests they opened or made commits in form a unit.
 - **Keys of older scopes.** A scope stored before its issue keys were kept
   gets them on the next extraction pass that finds its session unchanged,
   without a call.
-- **When.** The decision log's scheduler runs it, when the repository picks
-  it (Picking the scoper, below), for a session's
+- **When.** The decision log's scheduler runs it, when the repository turns
+  it on (Turning scopers on, below), for a session's
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
   scheduler runs one thing at a time, and `Run` holds a lock, so one run
@@ -1260,37 +1260,37 @@ no model call.
 - `baum internal units <owner/name> --run feature` runs it once and saves
   its units.
 
-## Picking the scoper
+## Turning scopers on
 
-A repository's settings pick its scoper (`repos.Settings.UnitScoper`: the
-session scoper unless `linear_issue`, `linear_project`, `time_window` or
-`feature`). Stacks and a person's groups are units of their own scopers,
-which no setting picks: they run beside the picked one and stay whichever
-is picked (`reviewgroups`, "Group scopers"). So does a unit a person changed
-on its page: it is the person's, and no scoper makes a unit holding any of
-its members again (`reviewgroups`, "Review units"). `UnitScopers` is the
+A repository's settings turn on the scopers it runs, side by side
+(`repos.Settings.Scopers`: by default every one of `session`,
+`linear_issue`, `linear_project`, `time_window` and `feature`). Each keeps
+its own units, so the same work can be in a unit of each. Stacks and a
+person's groups are units of their own scopers, which no setting turns off
+(`reviewgroups`, "Group scopers"). So is a unit a person changed on its
+page: it is the person's, and no scoper makes a unit holding any of its
+members again (`reviewgroups`, "Review units"). `UnitScopers` is the
 scheduler's units worker and readies a review's units:
 
-- **Run.** It runs the picked scoper and then removes the units of the other
-  scopers a repository can pick, so a repository's units are one scoper's.
-  Picking one again brings its units back under their IDs. A Linear scoper
-  while Linear is not connected (`linear.ErrNotConnected`) gives way to the
-  session scoper, so the units stay current; any other failed run, such as
-  a failed Linear request, changes nothing.
+- **Run.** It runs every scoper that is on, then removes the units of the
+  ones that are off. Turning one on again brings its units back under their
+  IDs. A Linear scoper while Linear is not connected
+  (`linear.ErrNotConnected`) is skipped and keeps its units; a scoper whose
+  run fails otherwise, such as on a failed Linear request, keeps its units,
+  and the others still run.
 - **When.** The scheduler runs it where it ran the session scoper (after a
   session's scope). A tile review's `EnsureUnits` goes to the session
-  scoper's when it is picked; otherwise it runs the picked scoper, whose
+  scoper's when it is on, and runs the other scopers that are on, whose
   Linear reads the cache mostly answers. A settings change, and Linear
-  connecting, has every picked repository whose units are not all the
-  picked scoper's (or that has none of a Linear scoper's) run it. The
-  daemon does the same every 15 minutes, and a repository on the
-  time-window or feature scoper then always runs it: its sprints move on
-  with time and commits land without a session, and features change as the
-  feature log places pull requests.
+  connecting, runs every scoper that is on and has no units yet, and
+  removes the units of those that are off. The daemon does the same every
+  15 minutes, and then always runs the time-window and feature scopers that
+  are on: sprints move on with time and commits land without a session, and
+  features change as the feature log places pull requests. A repository
+  whose scopers that are on all have units otherwise costs one read.
 - **By hand.** `baum internal units <owner/name> --run <scoper>` runs one
-  of the Linear, time-window or feature scopers as if picked, whatever the
-  settings pick: it saves its units and removes the other pickable
-  scopers' units. The next scheduled run goes back to the picked scoper.
+  of the Linear, time-window or feature scopers whatever the settings turn
+  on, and saves its units beside the other scopers'.
 
 ## Review unit sources
 

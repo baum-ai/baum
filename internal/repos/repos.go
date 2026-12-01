@@ -53,8 +53,11 @@ type Settings struct {
 	// Tiles are the repository's standing preferences for the tile pages of
 	// its reviews (TileSettings); nil is none.
 	Tiles *TileSettings `json:"tiles,omitempty"`
-	// UnitScoper names the review unit scoper whose units the repository
-	// reviews at (one of UnitScopers); empty is the session scoper.
+	// UnitScopers are the review unit scopers the repository runs side by
+	// side (of UnitScopers); nil is every one (Scopers), and empty is none.
+	UnitScopers []string `json:"unit_scopers,omitzero"`
+	// UnitScoper is the single scoper an older app picks; a write turns it
+	// on (Checked, the settings PUT) and drops it.
 	UnitScoper string `json:"unit_scoper,omitempty"`
 	// UnitWindowDays is the length in days of the time-window scoper's
 	// windows when Linear has no cycles for the repository; zero is
@@ -66,9 +69,8 @@ type Settings struct {
 // goal (decisionlog.SessionScoper).
 const UnitScoperSession = "session"
 
-// UnitScopers are the review unit scopers a repository can pick, one at a
-// time; the repository's units are the picked one's. Stacks and a person's
-// groups are units of their own scopers, which run beside the picked one.
+// UnitScopers are the review unit scopers a repository can turn on. Stacks
+// and a person's groups are units of their own scopers, which are always on.
 var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window", "feature"}
 
 // DefaultUnitWindowDays is the time-window scoper's window length without
@@ -80,9 +82,17 @@ const (
 	MaxUnitWindowDays     = 28
 )
 
-// Scoper is the review unit scoper the settings pick.
-func (s Settings) Scoper() string {
-	return cmp.Or(s.UnitScoper, UnitScoperSession)
+// Scopers are the review unit scopers the settings turn on, in the order
+// of UnitScopers: every one unless UnitScopers lists them, and an older
+// app's pick (UnitScoper) too. A Linear one runs only while Linear is
+// connected.
+func (s Settings) Scopers() []string {
+	if s.UnitScopers == nil {
+		return slices.Clone(UnitScopers)
+	}
+	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool {
+		return name != s.UnitScoper && !slices.Contains(s.UnitScopers, name)
+	})
 }
 
 // WindowDays is the time-window scoper's window length in days.

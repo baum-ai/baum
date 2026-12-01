@@ -56,12 +56,16 @@ func checkedTiles(t *TileSettings) (*TileSettings, error) {
 // them tidied, or an error wrapping ErrInvalidSettings whose message is the
 // reason.
 func (s Settings) Checked() (Settings, error) {
-	if s.UnitScoper == UnitScoperSession {
-		s.UnitScoper = ""
+	for _, name := range append([]string{s.UnitScoper}, s.UnitScopers...) {
+		if name != "" && !slices.Contains(UnitScopers, name) {
+			return s, fmt.Errorf("%w: %q is not a review unit scoper: one of %s", ErrInvalidSettings, name, strings.Join(UnitScopers, ", "))
+		}
 	}
-	if s.UnitScoper != "" && !slices.Contains(UnitScopers, s.UnitScoper) {
-		return s, fmt.Errorf("%w: %q is not a review unit scoper: one of %s", ErrInvalidSettings, s.UnitScoper, strings.Join(UnitScopers, ", "))
+	// Stored as the set it turns on, in UnitScopers' order; nil stays nil.
+	if s.UnitScopers != nil {
+		s.UnitScopers = s.Scopers()
 	}
+	s.UnitScoper = ""
 	if s.UnitWindowDays != 0 && (s.UnitWindowDays < MinUnitWindowDays || s.UnitWindowDays > MaxUnitWindowDays) {
 		return s, fmt.Errorf("%w: a review unit window is %d to %d days, not %d", ErrInvalidSettings, MinUnitWindowDays, MaxUnitWindowDays, s.UnitWindowDays)
 	}

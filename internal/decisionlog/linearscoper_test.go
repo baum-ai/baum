@@ -3,6 +3,7 @@ package decisionlog
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -336,60 +337,73 @@ func TestBriefCutsLongDescriptionsAtALine(t *testing.T) {
 	}
 }
 
-func TestUnitScopersRunThePickedScoper(t *testing.T) {
+func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	ctx := context.Background()
 	f, units, issues := newLinearFixture(t)
 	f.registry.prefs.Automatic = true
 	session := &SessionScoper{Scopes: &Scopes{Store: f.store, Registry: f.registry}, Units: units}
 	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Session: session,
 		Others: map[string]UnitRunner{LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues}}}
-	// The default is the session scoper: the session's scope makes a unit.
+	count := func() map[string]int {
+		got, _ := units.Units(ctx, "o/r", "")
+		n := map[string]int{}
+		for _, u := range got {
+			n[u.Scoper]++
+		}
+		return n
+	}
+	// The session scoper alone: the session's scope makes a unit.
+	f.registry.settings.UnitScopers = []string{SessionScoperName}
 	if err := scopers.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := units.Units(ctx, "o/r", ""); len(got) != 1 || got[0].Scoper != SessionScoperName {
-		t.Fatalf("%+v", got)
+	if got := count(); !maps.Equal(got, map[string]int{SessionScoperName: 1}) {
+		t.Fatal(got)
 	}
-	// Picking the Linear issue scoper: nothing changes while Linear cannot
-	// be read, then its units replace the session scoper's.
-	f.registry.settings.UnitScoper = LinearIssueScoperName
+	// Turning the Linear issue scoper on too: nothing changes while Linear
+	// cannot be read, then its units join the session scoper's.
+	f.registry.settings.UnitScopers = []string{SessionScoperName, LinearIssueScoperName}
 	issues.err = linear.ErrUnavailable
 	scopers.Refresh(ctx, "o/r")
-	if got, _ := units.Units(ctx, "o/r", ""); len(got) != 1 || got[0].Scoper != SessionScoperName {
-		t.Fatalf("%+v", got)
+	if got := count(); !maps.Equal(got, map[string]int{SessionScoperName: 1}) {
+		t.Fatal(got)
 	}
 	issues.err = nil
 	scopers.Refresh(ctx, "o/r")
-	got, _ := units.Units(ctx, "o/r", "")
-	if len(got) != 2 || slices.ContainsFunc(got, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {
-		t.Fatalf("%+v", got)
+	both := map[string]int{SessionScoperName: 1, LinearIssueScoperName: 2}
+	if got := count(); !maps.Equal(got, both) {
+		t.Fatal(got)
 	}
-	// Linear disconnected: the session scoper keeps the units current.
-	sessionID := ""
-	if removed, _ := units.RemovedUnits(ctx, "o/r", SessionScoperName); len(removed) == 1 {
-		sessionID = removed[0].ID
-	}
+	before, _ := units.Units(ctx, "o/r", "")
+	// Linear disconnected: its scoper is skipped, and nothing fails.
 	issues.err = linear.ErrNotConnected
 	if err := scopers.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := units.Units(ctx, "o/r", ""); len(got) != 1 || got[0].ID != sessionID {
-		t.Fatalf("%+v", got)
+	if got := count(); !maps.Equal(got, both) {
+		t.Fatal(got)
 	}
-	// Linear connects again: its units come back under their IDs.
+	// Turning the session scoper off removes only its unit; on again (the
+	// default, every scoper), it comes back under its ID.
 	issues.err = nil
+	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
 	scopers.Refresh(ctx, "o/r")
-	if back, _ := units.Units(ctx, "o/r", ""); len(back) != 2 || !slices.ContainsFunc(back, func(u reviewgroups.Unit) bool { return u.ID == got[0].ID }) ||
-		slices.ContainsFunc(back, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {
-		t.Fatalf("%+v %+v", back, got)
+	if got := count(); !maps.Equal(got, map[string]int{LinearIssueScoperName: 2}) {
+		t.Fatal(got)
 	}
-	// Back to the session scoper: its unit returns under its ID.
-	removed, _ := units.RemovedUnits(ctx, "o/r", SessionScoperName)
-	f.registry.settings.UnitScoper = ""
+	f.registry.settings.UnitScopers = nil
 	scopers.Refresh(ctx, "o/r")
-	got, _ = units.Units(ctx, "o/r", "")
-	if len(got) != 1 || got[0].ID != removed[0].ID {
-		t.Fatalf("%+v %+v", got, removed)
+	after, _ := units.Units(ctx, "o/r", "")
+	ids := func(us []reviewgroups.Unit) []string {
+		out := []string{}
+		for _, u := range us {
+			out = append(out, u.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if !slices.Equal(ids(before), ids(after)) {
+		t.Fatalf("%+v\n%+v", before, after)
 	}
 	if !slices.Contains(repos.UnitScopers, LinearIssueScoperName) || !slices.Contains(repos.UnitScopers, LinearProjectScoperName) ||
 		!slices.Contains(repos.UnitScopers, SessionScoperName) {

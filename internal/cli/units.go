@@ -43,7 +43,7 @@ func newUnitsCommand() *cobra.Command {
 			return encoder.Encode(units)
 		}}
 	cmd.Flags().String("scoper", "", "only the units this scoper made, such as session (default: every scoper's)")
-	cmd.Flags().String("run", "", "first run this scoper (linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones, save its units and remove the other scopers' units, as picking it in the repository's settings would")
+	cmd.Flags().String("run", "", "first run this scoper (linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones, and save its units, keeping the other scopers' units")
 	return cmd
 }
 
@@ -61,8 +61,8 @@ type linearConnection interface {
 }
 
 // runLinearScoper runs the Linear, time-window or feature scoper name for
-// repository, as the daemon would with the repository's setting on it: the
-// other scopers' units are removed (decisionlog.UnitScopers).
+// repository, as the daemon would with it turned on in the repository's
+// settings; the other scopers' units stay (decisionlog.UnitScopers.RunScoper).
 func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store, name, repository string) error {
 	var runner decisionlog.UnitRunner
 	store, err := decisionlog.Open(path, decisionlog.OpenOptions{})

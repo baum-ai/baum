@@ -19,135 +19,158 @@ type UnitRunner interface {
 	Run(ctx context.Context, repository string) error
 }
 
-// UnitScopers runs the review unit scoper each repository's settings pick
-// (repos.Settings.UnitScoper; README.md, "Picking the scoper"). A
-// repository's units are the picked scoper's: once it ran, the units of the
-// other scopers a repository can pick are removed, so picking one again
-// brings its units back under their IDs. It is the scheduler's UnitsWorker.
+// UnitScopers runs the review unit scopers each repository's settings turn
+// on (repos.Settings.Scopers; README.md, "Turning scopers on"), side by
+// side: each keeps its own units. The units of a scoper the repository
+// turned off are removed, so turning it on again brings them back under
+// their IDs. It is the scheduler's UnitsWorker.
 type UnitScopers struct {
 	Registry Registry
 	Store    *Store
 	Units    *reviewgroups.Store
 	Session  *SessionScoper
-	// Others are the other scopers a repository can pick, by name; one
-	// that is not here leaves the repository's units as they are.
+	// Others are the other scopers a repository can turn on, by name; one
+	// that is not here does not run.
 	Others map[string]UnitRunner
 	Log    *slog.Logger
 
 	mu sync.Mutex
 }
 
-// picked is the scoper the repository's settings pick.
-func (u *UnitScopers) picked(ctx context.Context, repository string) (string, UnitRunner, error) {
+// enabled is the scopers the repository's settings turn on.
+func (u *UnitScopers) enabled(ctx context.Context, repository string) ([]string, error) {
 	settings, _, err := u.Registry.RepositorySettings(ctx, repository)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	name := settings.Scoper()
-	if name == repos.UnitScoperSession {
-		return name, u.Session, nil
-	}
-	return name, u.Others[name], nil
+	return settings.Scopers(), nil
 }
 
-// Run scopes the repository's units with the picked scoper, then removes the
-// other pickable scopers' units. A Linear scoper while Linear is not
-// connected gives way to the session scoper; any other failure, such as a
-// Linear request that failed, leaves every unit as it is.
+// runner is the scoper name, nil when it is not here.
+func (u *UnitScopers) runner(name string) UnitRunner {
+	if name == repos.UnitScoperSession {
+		if u.Session == nil {
+			return nil
+		}
+		return u.Session
+	}
+	return u.Others[name]
+}
+
+// Run runs every scoper the repository turns on, then removes the units of
+// the ones it turned off. A Linear scoper while Linear is not connected is
+// skipped; a scoper that fails otherwise, such as on a failed Linear
+// request, keeps its units as they are, and the others still run.
 func (u *UnitScopers) Run(ctx context.Context, repository string) error {
-	name, runner, err := u.picked(ctx, repository)
-	if err != nil || runner == nil {
+	names, err := u.enabled(ctx, repository)
+	if err != nil {
 		return err
 	}
-	return u.run(ctx, repository, name, runner)
+	return u.run(ctx, repository, names, names)
 }
 
-// RunScoper runs the scoper name of Others as Run runs the picked one,
-// whatever the repository's settings pick.
+// RunScoper runs the scoper name of Others alone, whatever the repository's
+// settings turn on, and removes no units.
 func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) error {
 	runner := u.Others[name]
 	if runner == nil {
 		return fmt.Errorf("no review unit scoper %q", name)
 	}
-	return u.run(ctx, repository, name, runner)
-}
-
-func (u *UnitScopers) run(ctx context.Context, repository, name string, runner UnitRunner) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	err := runner.Run(ctx, repository)
-	// Until Linear is connected the session scoper keeps the units current;
-	// connecting runs the picked scoper again (the daemon's Refresh).
-	if errors.Is(err, linear.ErrNotConnected) && u.Session != nil {
-		name, err = repos.UnitScoperSession, u.Session.Run(ctx, repository)
-	}
-	if err != nil {
-		return err
+	return runner.Run(ctx, repository)
+}
+
+// run runs the scopers names, then removes the units of the scopers a
+// repository can turn on that are not in enabled.
+func (u *UnitScopers) run(ctx context.Context, repository string, names, enabled []string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var errs []error
+	for _, name := range names {
+		runner := u.runner(name)
+		if runner == nil {
+			continue
+		}
+		// Connecting Linear runs its scopers (the daemon's Refresh).
+		if err := runner.Run(ctx, repository); err != nil && !errors.Is(err, linear.ErrNotConnected) {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
 	}
 	removed := false
 	for _, other := range repos.UnitScopers {
-		if other == name {
+		if slices.Contains(enabled, other) {
 			continue
 		}
 		live, err := u.Units.Units(ctx, repository, other)
 		if err != nil {
-			return err
+			return errors.Join(append(errs, err)...)
 		}
 		if len(live) == 0 {
 			continue
 		}
 		if _, err := u.Units.ReplaceUnits(ctx, repository, other, nil); err != nil {
-			return err
+			return errors.Join(append(errs, err)...)
 		}
 		removed = true
 	}
 	if removed {
 		_ = u.Store.changed(nil)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // EnsureUnits readies a pull request's units for its review: the session
-// scoper's EnsureUnits when it is picked, else a run of the picked scoper,
-// which reads Linear's recent answers from its cache. It never fails: what it
-// cannot do it logs.
+// scoper's EnsureUnits when it is on, and a run of the other scopers that
+// are, whose Linear reads mostly come from its cache. It never fails: what
+// it cannot do it logs.
 func (u *UnitScopers) EnsureUnits(ctx context.Context, repository string, sessions []Target) {
-	name, runner, err := u.picked(ctx, repository)
-	switch {
-	case err != nil || runner == nil:
-	case name == repos.UnitScoperSession:
+	names, err := u.enabled(ctx, repository)
+	if err != nil {
+		return
+	}
+	others := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == repos.UnitScoperSession })
+	if len(others) < len(names) && u.Session != nil {
 		u.Session.EnsureUnits(ctx, repository, sessions)
-	default:
-		if err := u.Run(ctx, repository); err != nil {
-			u.logger().Warn("review units for a review not scoped", "repository", repository, "scoper", name, "error", err)
-		}
+	}
+	if len(others) == 0 {
+		return
+	}
+	if err := u.run(ctx, repository, others, names); err != nil {
+		u.logger().Warn("review units for a review not scoped", "repository", repository, "error", err)
 	}
 }
 
-// Refresh runs the picked scoper for a repository whose units are not all
-// its own, or that has none of it, as after its setting changed, and the
-// time-window scoper always. A repository on the session scoper with only
-// its units costs one read.
+// Refresh runs, of the scopers a repository turns on, the time-window and
+// feature scopers always and any other that has no units yet, as after it
+// was turned on or Linear connected, and removes the units of the ones it
+// turned off. A repository whose other scopers all have units, and that
+// has no turned-off scoper's units, costs one read.
 func (u *UnitScopers) Refresh(ctx context.Context, repository string) {
-	name, runner, err := u.picked(ctx, repository)
-	if err != nil || runner == nil {
+	names, err := u.enabled(ctx, repository)
+	if err != nil {
 		return
 	}
 	units, err := u.Units.Units(ctx, repository, "")
 	if err != nil {
 		return
 	}
-	own := slices.ContainsFunc(units, func(x reviewgroups.Unit) bool { return x.Scoper == name })
-	others := slices.ContainsFunc(units, func(x reviewgroups.Unit) bool {
-		return x.Scoper != name && slices.Contains(repos.UnitScopers, x.Scoper)
+	has := func(name string) bool {
+		return slices.ContainsFunc(units, func(x reviewgroups.Unit) bool { return x.Scoper == name })
+	}
+	off := slices.ContainsFunc(units, func(x reviewgroups.Unit) bool {
+		return !slices.Contains(names, x.Scoper) && slices.Contains(repos.UnitScopers, x.Scoper)
 	})
 	// A time window moves on with time, and features with the feature log,
 	// so their scopers always run.
-	if !others && (own || name == repos.UnitScoperSession) && name != WindowScoperName && name != FeatureScoperName {
+	due := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return name != WindowScoperName && name != FeatureScoperName && has(name)
+	})
+	if len(due) == 0 && !off {
 		return
 	}
-	if err := u.Run(ctx, repository); err != nil && ctx.Err() == nil {
-		u.logger().Warn("review units not scoped", "repository", repository, "scoper", name, "error", err)
+	if err := u.run(ctx, repository, due, names); err != nil && ctx.Err() == nil {
+		u.logger().Warn("review units not scoped", "repository", repository, "error", err)
 	}
 }
 

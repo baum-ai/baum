@@ -47,6 +47,7 @@ import {
   type AutomaticStatus,
   type Clone,
   type UnitScoper,
+  UNIT_SCOPERS,
   type Entry,
   type Job,
   type GitHubConnection,
@@ -3098,7 +3099,7 @@ function RepositoryReviews({
   const stored = () => ({
     mode: automaticMode(clone),
     decisions: clone.settings.decisions !== false,
-    scoper: clone.settings.unit_scoper ?? ("session" as UnitScoper),
+    scopers: clone.settings.unit_scopers ?? UNIT_SCOPERS,
     windowDays: clone.settings.unit_window_days ?? 14,
   });
   const [draft, setDraft] = useState(stored);
@@ -3130,11 +3131,10 @@ function RepositoryReviews({
     saver.save({
       automatic: next.mode === "default" ? null : next.mode === "on",
       decisions: next.decisions ? null : false,
-      // Left out, the daemon keeps the stored scoper; the default is sent
-      // only to replace another.
-      ...(next.scoper === "session" && !clone.settings.unit_scoper
+      // Left out, the daemon keeps the stored scopers.
+      ...(next.scopers.join() === (clone.settings.unit_scopers ?? UNIT_SCOPERS).join()
         ? {}
-        : { unit_scoper: next.scoper }),
+        : { unit_scopers: next.scopers }),
       ...(next.windowDays === (clone.settings.unit_window_days ?? 14)
         ? {}
         : { unit_window_days: next.windowDays }),
@@ -3203,23 +3203,32 @@ function RepositoryReviews({
         </SettingRow>
         <SettingRow
           label="Review units"
-          htmlFor="repository-unit-scoper"
-          detail={unitScoperDetail[draft.scoper]}
-        >
-          <select
-            id="repository-unit-scoper"
-            className={cn(SELECT_FIELD, "settings-select")}
-            value={draft.scoper}
-            onChange={(e) => change({ scoper: e.target.value as UnitScoper })}
+          detail="Each grouping that is on makes its own units. Stacks and groups you make are always on."
+        />
+        {unitScoperOrder.map((scoper) => (
+          <SettingRow
+            key={scoper}
+            label={unitScoperName[scoper]}
+            htmlFor={`repository-unit-scoper-${scoper}`}
+            detail={unitScoperDetail[scoper]}
           >
-            <option value="session">Agent sessions</option>
-            <option value="linear_issue">Linear issues</option>
-            <option value="linear_project">Linear projects</option>
-            <option value="time_window">Sprints</option>
-            <option value="feature">Features</option>
-          </select>
-        </SettingRow>
-        {draft.scoper === "time_window" ? (
+            <input
+              id={`repository-unit-scoper-${scoper}`}
+              type="checkbox"
+              role="switch"
+              className="local-switch"
+              checked={draft.scopers.includes(scoper)}
+              onChange={(event) =>
+                change({
+                  scopers: UNIT_SCOPERS.filter((s) =>
+                    s === scoper ? event.target.checked : latest.current.scopers.includes(s),
+                  ),
+                })
+              }
+            />
+          </SettingRow>
+        ))}
+        {draft.scopers.includes("time_window") ? (
           <SettingRow
             label="Sprint length"
             htmlFor="repository-unit-window"
@@ -3240,12 +3249,30 @@ function RepositoryReviews({
           </SettingRow>
         ) : null}
       </div>
-      {draft.scoper === "linear_issue" || draft.scoper === "linear_project" ? (
+      {draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project") ? (
         <LinearConnectPrompt needed="this repository's review units are made from its Linear issues." />
       ) : null}
     </section>
   );
 }
+
+/** The review unit scopers in the order the setting lists them. */
+const unitScoperOrder: UnitScoper[] = [
+  "session",
+  "feature",
+  "linear_issue",
+  "linear_project",
+  "time_window",
+];
+
+/** Each review unit scoper's name in the setting. */
+const unitScoperName: Record<UnitScoper, string> = {
+  session: "Agent sessions",
+  feature: "Features",
+  linear_issue: "Linear issues",
+  linear_project: "Linear projects",
+  time_window: "Sprints",
+};
 
 /** What each review unit scoper groups a repository's work by. */
 const unitScoperDetail: Record<UnitScoper, string> = {
