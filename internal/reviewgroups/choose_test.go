@@ -121,20 +121,20 @@ func TestChooseRecordsWhy(t *testing.T) {
 func TestChooseKeepsTheCurrentChoice(t *testing.T) {
 	// The project unit holds one open pull request more than the feature:
 	// enough to win a fresh choice, not to replace the feature.
+	// A new unit is stored chosen, without a choice: it gets no bonus.
 	project := candidate("p", "linear_project", "Project", 1, 2, 3, 4, 5)
 	feature := candidate("f", "feature", "Feature", 1, 2, 3)
-	project.Chosen = false
+	feature.Choice = "No other unit holds its work."
 	if got := Choose([]Unit{project, feature}, openPulls(1, 2, 3, 4, 5)); !slices.Equal(chosenIDs(got), []string{"f"}) {
 		t.Fatalf("chosen %v, want the current feature", chosenIDs(got))
 	}
-	project.Chosen = true
+	feature.Choice = ""
 	if got := Choose([]Unit{project, feature}, openPulls(1, 2, 3, 4, 5)); !slices.Equal(chosenIDs(got), []string{"p"}) {
 		t.Fatalf("fresh choice %v, want the project", chosenIDs(got))
 	}
+	feature.Choice = "No other unit holds its work."
 	// A clearly better unit replaces the current one.
 	issue := candidate("i", "linear_issue", "Issue", 1, 2, 3, 4, 5)
-	issue.Chosen = false
-	project.Chosen = false
 	if got := Choose([]Unit{project, feature, issue}, openPulls(1, 2, 3, 4, 5)); !slices.Equal(chosenIDs(got), []string{"i"}) {
 		t.Fatalf("chosen %v, want the issue", chosenIDs(got))
 	}
@@ -145,11 +145,14 @@ func TestChooseAPersonsUnitWins(t *testing.T) {
 	person.TakenFrom, person.Chosen = "time_window", false
 	other := candidate("m2", ScoperManual, "Also mine", 2, 3)
 	other.TakenFrom = "session"
-	got := Choose([]Unit{candidate("i", "linear_issue", "Issue", 1, 2), person, other, candidate("s", "session", "Session", 4)}, openPulls(1, 2, 3, 4))
+	// The window shares only #5, merged, with the person's unit: it loses too.
+	window := candidate("w", "time_window", "Window", 5, 6)
+	person.Members = append(person.Members, Member{Ref: PullRequestRef(5)})
+	got := Choose([]Unit{candidate("i", "linear_issue", "Issue", 1, 2), person, other, candidate("s", "session", "Session", 4), window}, openPulls(1, 2, 3, 4, 6))
 	if ids := chosenIDs(got); !slices.Equal(ids, []string{"m", "m2", "s"}) {
 		t.Fatalf("chosen %v", ids)
 	}
-	if got[1].Choice != `A person changed it. Chosen over "Issue" (linear_issue).` {
+	if got[1].Choice != `A person changed it. Chosen over "Issue" (linear_issue), "Window" (time_window).` {
 		t.Fatalf("choice %q", got[1].Choice)
 	}
 }

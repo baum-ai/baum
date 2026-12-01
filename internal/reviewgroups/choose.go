@@ -22,13 +22,14 @@ var firmness = map[string]float64{
 
 // The other parts of the score: coverage (0 to 1) is weighed by
 // coverageWeight, a split or a catch-all costs its penalty, and the unit
-// chosen now gets stickyBonus, so another candidate must be clearly better
-// to replace it.
+// an earlier choice chose gets stickyBonus, so another candidate must be
+// clearly better to replace it. A new unit, stored chosen until the next
+// choice, gets no bonus: it has no Choice yet.
 const (
 	coverageWeight  = 6
 	splitPenalty    = 1
-	catchAllPenalty = 1.0
-	stickyBonus     = 1.0
+	catchAllPenalty = 1
+	stickyBonus     = 1
 )
 
 // splitTitle is a unit a scoper cut by count or by time: "… (3 of 21)".
@@ -48,8 +49,8 @@ var catchAllTitle = regexp.MustCompile(` and \d+ more$`)
 // closed pull request: work that is done stays in one unit too, without
 // keeping open work out of every unit.
 //
-//   - A unit a person took over is always chosen, and a unit competing with
-//     it never is.
+//   - A unit a person took over is always chosen, and a unit sharing any of
+//     its work, done work too, never is.
 //   - The others are taken best score first, and a unit is chosen unless it
 //     competes with one chosen before it. Ties go to the firmer scoper, then
 //     the older unit, then the lower ID, so the choice is the same every
@@ -91,6 +92,7 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	// takenLive and takenAll name the chosen unit holding each piece of
 	// work, of its open work and of all of it.
 	takenLive, takenAll := map[Ref]int{}, map[Ref]int{}
+	held := map[Ref]int{}
 	winner := make([]int, len(out))
 	for _, i := range append(people, rest...) {
 		winner[i] = -1
@@ -103,6 +105,11 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 				if j, ok := against[ref]; ok {
 					winner[i] = j
 					break
+				}
+			}
+			for _, ref := range all[i] {
+				if j, ok := held[ref]; ok && winner[i] < 0 {
+					winner[i] = j
 				}
 			}
 		}
@@ -121,6 +128,12 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 				takenLive[ref] = i
 			}
 		}
+		// A person's unit keeps all its work, done work too, from the rest.
+		if out[i].TakenFrom != "" {
+			for _, ref := range all[i] {
+				held[ref] = i
+			}
+		}
 	}
 	for i := range out {
 		if !out[i].Chosen {
@@ -136,8 +149,11 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 				lost = append(lost, describe(out[j]))
 			}
 		}
-		if len(lost) > 0 {
+		switch {
+		case len(lost) > 0:
 			why = append(why, "Chosen over "+strings.Join(lost, ", ")+".")
+		case len(why) == 0:
+			why = append(why, "No other unit holds its work.")
 		}
 		out[i].Choice = strings.Join(why, " ")
 	}
@@ -155,7 +171,7 @@ func score(u Unit, coverage float64) float64 {
 	if u.Scoper == "linear_project" && catchAllTitle.MatchString(u.Title) {
 		s -= catchAllPenalty
 	}
-	if u.Chosen {
+	if u.Chosen && u.Choice != "" {
 		s += stickyBonus
 	}
 	return s

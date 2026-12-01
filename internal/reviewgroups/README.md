@@ -371,8 +371,8 @@ they are always shown, as before.
 - Two units compete when they share open work (an open pull request, or a
   commit), or when one of them holds no open work and they share a merged
   or closed pull request.
-- A unit a person changed is always chosen, and a unit competing with it
-  never is.
+- A unit a person changed is always chosen, and a unit sharing any of its
+  work, done work too, never is.
 - The other units are taken best score first; each is chosen unless it
   competes with one chosen before it. So every open pull request is in one
   chosen unit or in none. Ties go to the firmer scoper, then the older unit,
@@ -387,8 +387,10 @@ they are always shown, as before.
     "(3 of 21)");
   - −1 for a catch-all, a Linear project unit packing several issue trees
     (a title ending "and 2 more");
-  - +1 for the unit chosen now, so another unit must be clearly better to
-    replace it and units and their reviews do not flip back and forth.
+  - +1 for the unit an earlier choice chose, so another unit must be
+    clearly better to replace it and units and their reviews do not flip
+    back and forth. A new unit is stored chosen, so new work is never
+    hidden, but has no choice recorded yet and gets no bonus.
 - A unit without a pull request or commit competes with none and is
   chosen.
 A pull request's page shows the units it is in, and a unit's page its
