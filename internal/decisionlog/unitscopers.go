@@ -35,14 +35,14 @@ type UnitScopers struct {
 	Log    *slog.Logger
 
 	mu sync.Mutex
-	// seen is the scopers each repository turned on at its last run, to
-	// tell the ones a settings change turned on.
+	// seen is the scopers each repository turned on at its last refresh
+	// after a change, to tell the ones the next change turned on.
 	seen map[string][]string
 }
 
 // unitState is what a run reads of a repository under the lock: the
 // scopers its settings turn on, its units, and the scopers it turned on at
-// the last run (known false before one).
+// the last refresh after a change (known false before one).
 type unitState struct {
 	enabled []string
 	units   []reviewgroups.Unit
@@ -74,7 +74,7 @@ func (u *UnitScopers) runner(name string) UnitRunner {
 // repository turns it on, and removes the units of the scopers it turned
 // off. The other scopers run on a review (EnsureUnits) and on Refresh.
 func (u *UnitScopers) Run(ctx context.Context, repository string) error {
-	return u.run(ctx, repository, func(s unitState) []string {
+	return u.run(ctx, repository, false, func(s unitState) []string {
 		return s.on(func(name string) bool { return name == repos.UnitScoperSession })
 	})
 }
@@ -93,12 +93,14 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 
 // run reads, under the lock, the scopers the repository turns on, runs
 // those due picks of them, and removes the units of the scopers it turned
-// off. Every run goes through it, so a settings change between reading
+// off; record keeps the scopers turned on as seen, which only a refresh
+// after a change does, so another run in between hides no newly turned-on
+// scoper from it. Every run goes through it, so a settings change between reading
 // and removing cannot remove a scoper's units it turned on again. A Linear
 // scoper while Linear is not connected is skipped; a scoper that fails
 // otherwise, such as on a failed Linear request, keeps its units as they
 // are, and the others still run.
-func (u *UnitScopers) run(ctx context.Context, repository string, due func(unitState) []string) error {
+func (u *UnitScopers) run(ctx context.Context, repository string, record bool, due func(unitState) []string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	settings, _, err := u.Registry.RepositorySettings(ctx, repository)
@@ -111,10 +113,12 @@ func (u *UnitScopers) run(ctx context.Context, repository string, due func(unitS
 	}
 	state := unitState{enabled: settings.Scopers(), units: units}
 	state.seen, state.known = u.seen[repository]
-	if u.seen == nil {
-		u.seen = map[string][]string{}
+	if record {
+		if u.seen == nil {
+			u.seen = map[string][]string{}
+		}
+		u.seen[repository] = state.enabled
 	}
-	u.seen[repository] = state.enabled
 	var errs []error
 	for _, name := range due(state) {
 		runner := u.runner(name)
@@ -158,7 +162,7 @@ func (u *UnitScopers) EnsureUnits(ctx context.Context, repository string, sessio
 	if u.Session != nil && slices.Contains(settings.Scopers(), repos.UnitScoperSession) {
 		scoped = u.Session.EnsureScopes(ctx, repository, sessions)
 	}
-	err = u.run(ctx, repository, func(s unitState) []string {
+	err = u.run(ctx, repository, false, func(s unitState) []string {
 		return s.on(func(name string) bool { return name != repos.UnitScoperSession || scoped })
 	})
 	if err != nil {
@@ -173,11 +177,11 @@ var RefreshScopers = []string{WindowScoperName, FeatureScoperName, LinearIssueSc
 
 // Refresh runs the scopers of always that the repository turns on and, when
 // changed (its settings changed, or Linear connected), those turned on
-// since its last run, or before one, that have no units; it removes the
+// since the last such refresh, or before one, that have no units; it removes the
 // units of the scopers turned off. A repository with nothing to run costs
 // two reads.
 func (u *UnitScopers) Refresh(ctx context.Context, repository string, changed bool, always ...string) {
-	err := u.run(ctx, repository, func(s unitState) []string {
+	err := u.run(ctx, repository, changed, func(s unitState) []string {
 		return s.on(func(name string) bool {
 			fresh := !s.has(name) && (!s.known || !slices.Contains(s.seen, name))
 			return slices.Contains(always, name) || changed && fresh

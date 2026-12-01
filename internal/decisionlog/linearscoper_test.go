@@ -414,6 +414,27 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	}
 }
 
+// A run between a settings save and its refresh leaves the scoper the save
+// turned on to that refresh.
+func TestUnitScopersRefreshRunsAScoperTurnedOnAfterAnotherRun(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	f.registry.prefs.Automatic = true
+	session := &SessionScoper{Scopes: &Scopes{Store: f.store, Registry: f.registry}, Units: units}
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Session: session,
+		Others: map[string]UnitRunner{LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues}}}
+	f.registry.settings.UnitScopers = []string{SessionScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	f.registry.settings.UnitScopers = []string{SessionScoperName, LinearIssueScoperName}
+	if err := scopers.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	scopers.Refresh(ctx, "o/r", true)
+	if got, _ := units.Units(ctx, "o/r", LinearIssueScoperName); len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+}
+
 // A refresh waiting on another run reads the settings once it runs: a
 // scoper turned off and on again meanwhile keeps its units.
 func TestUnitScopersRefreshReadsTheSettingsItActsOn(t *testing.T) {
