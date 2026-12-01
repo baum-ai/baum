@@ -126,6 +126,17 @@ func TestApproveUnit(t *testing.T) {
 	if status, out := approve(`{"version":1,"message":""}`); status != http.StatusOK || len(out.Approved) != 0 || out.Skipped[0] != (Skipped{7, SkipApproved}) || len(sent(7)) != 1 {
 		t.Fatalf("again %d %+v", status, out)
 	}
+	// The unit's view names the open member the reader approved at its head,
+	// with the merged and closed ones Facts reads.
+	api.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
+		return MemberFacts{Pulls: map[int]PullFacts{10: {State: StateMerged}, 12: {State: StateClosed}}}, nil
+	}
+	var view View
+	if status, raw := f.do(t, http.MethodGet, "/api/groups/"+id, ""); status != http.StatusOK || json.Unmarshal(raw, &view) != nil || view.Unit == nil ||
+		!reflect.DeepEqual(view.Unit.Approved, []int{7}) || !reflect.DeepEqual(view.Unit.Merged, []int{10}) || !reflect.DeepEqual(view.Unit.Closed, []int{12}) {
+		t.Fatalf("view %d %s", status, raw)
+	}
+	api.Facts = nil
 
 	// Posted to GitHub: the approval not yet there is posted at the covered
 	// head, and a refusal is reported on its member.

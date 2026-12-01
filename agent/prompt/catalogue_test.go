@@ -20,16 +20,16 @@ var backends = []string{agent.BackendClaude, agent.BackendAnthropic, agent.Backe
 // digests of the built-in texts; update them with the prompt versions.
 var baseline = map[string]string{
 	"claude review":       "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
-	"claude unit":         "1859f4d0d9958f688d12110214ee8ca6601533e54de612ac3e457a2acafceccf",
+	"claude unit":         "7e2ba7ab669b996725a4ea45f6199f4ed09201d3ec825f66dd3d00ee5b56df61",
 	"claude staged":       "d017c2e41c01472d11014a00de84b90318d5a89286f047a8728c82d17249ba55",
 	"anthropic review":    "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
-	"anthropic unit":      "1859f4d0d9958f688d12110214ee8ca6601533e54de612ac3e457a2acafceccf",
+	"anthropic unit":      "7e2ba7ab669b996725a4ea45f6199f4ed09201d3ec825f66dd3d00ee5b56df61",
 	"anthropic staged":    "d017c2e41c01472d11014a00de84b90318d5a89286f047a8728c82d17249ba55",
 	"codex review":        "98aa0b576212d2d4a09a4f22fa489ccadcdb8e984341a0255d2eebde22310d09",
-	"codex unit":          "aa1773bf4858b25c81b54d4cda4226372bb7f07f7df8ba557ed1c3a830a15b2f",
+	"codex unit":          "ae0a7fee49685b3a1287fa0894b97ad50f3502dfb2f143e033f4fd4fa94d5004",
 	"codex staged":        "3722e9ff3a0850358fccb522fc3e6fd6d229e72979ef1cd0b1845355eda671b7",
 	"cursor-agent review": "d5998d7816dd1f46a8649fe185259d8d457fd1969246d8ed56f043258999c269",
-	"cursor-agent unit":   "8dadfd40657469b4a48689c0d98e9155aeb9dce2aa29e4d63be4472e16f19382",
+	"cursor-agent unit":   "7d23c3a3d6d395d5b3a828fd636ce52e6ff86fbad4bd1690de4a302fc315e281",
 	"cursor-agent staged": "da0362a897c67111c52f4fa824b0ac0720a23fdff36cf0e0f5da68f084b91cc7",
 	"fix 0":               "fe66f520877324fce47415babd1b6a499ae14439c3b54228110ac37e642370ee",
 	"fix 1":               "fb8a3cbd108bfcf1a9a3ddc8fa27cb32c5cd9617d20c69cde9af0cd389334871",
@@ -219,7 +219,7 @@ func TestCatalogue(t *testing.T) {
 		t.Error("unknown id found")
 	}
 	// the defaults are their files
-	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != readFile(t, "review-unit-public-v1.md") || e.DefaultVersion != prompt.UnitVersion {
+	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != readFile(t, "review-unit-public-v2.md") || e.DefaultVersion != prompt.UnitVersion {
 		t.Error("unit default")
 	}
 	if e, _ := prompt.Lookup(prompt.IDReviewStagedOutline); e.Default+"## Submitting\n" != readFile(t, "review-outline-public-v1.md") {

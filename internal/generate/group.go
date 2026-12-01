@@ -56,6 +56,9 @@ type GroupMember struct {
 	// ReviewVersion is the member's saved review version the run reads,
 	// recorded in the document's stack; at least 1.
 	ReviewVersion int
+	// Done, for a unit's member that is done work, says why: merged, or
+	// approved by the reader (assemble.GroupMember.Done).
+	Done string
 }
 
 // MaxGroupMembers bounds a group; internal/reviewgroups enforces it on
@@ -108,7 +111,7 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 		if member.Head != "" && assembled.Head != member.Head {
 			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w; start it again", member.Number, ErrHeadChanged))
 		}
-		members = append(members, assemble.GroupMember{Number: member.Number, Result: assembled})
+		members = append(members, assemble.GroupMember{Number: member.Number, Result: assembled, Done: member.Done})
 		paths = append(paths, path)
 	}
 	merged, err := assemble.MergeGroup(ctx, assemble.GroupText{Name: group.Name, About: group.About, Evidence: group.Evidence, Commits: group.Commits}, members, request.Previous, limits.Caps, o.Redactor)

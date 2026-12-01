@@ -279,11 +279,36 @@ export function useUnit(id: string, revision: unknown) {
 }
 
 /** "3 pull requests · 2 commits · 2 issues": what a unit holds. */
-export function unitCounts(unit: Unit, issueCount: number) {
+/** Its pull requests by what is left: those to review (open and not in
+ *  `approved`, the reader's approvals) and its done ones. */
+function pullProgress(unit: Unit, approved: number[]) {
+  const done = (p: UnitPullRequest) =>
+    p.state === "merged" || p.state === "closed" || approved.includes(p.number);
+  return {
+    open: unit.pull_requests.filter((p) => !done(p)),
+    done: unit.pull_requests.filter(done),
+  };
+}
+
+export function unitCounts(unit: Unit, issueCount: number, approved: number[] = []) {
   const commits = unit.commits?.length ?? 0;
-  return `${count(unit.pull_requests.length, "pull request", "pull requests")}${
-    commits > 0 ? ` · ${count(commits, "commit", "commits")}` : ""
-  }${issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""}`;
+  const { open, done } = pullProgress(unit, approved);
+  // With done work, the count is what is left to review, then the done work.
+  const of = (state: string) => done.filter((p) => p.state === state).length;
+  const pulls =
+    done.length === 0
+      ? count(open.length, "pull request", "pull requests")
+      : [
+          `${open.length} to review`,
+          `${done.length - of("merged") - of("closed")} approved`,
+          `${of("merged")} merged`,
+          `${of("closed")} closed`,
+        ]
+          .filter((part, i) => i === 0 || !part.startsWith("0 "))
+          .join(" · ");
+  return `${pulls}${commits > 0 ? ` · ${count(commits, "commit", "commits")}` : ""}${
+    issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""
+  }`;
 }
 
 /** The address of a unit's page. */
@@ -378,6 +403,7 @@ export function UnitMembers({
   number,
   linkPrefix,
   edit,
+  approved = [],
   children,
 }: {
   unit: Unit;
@@ -386,10 +412,64 @@ export function UnitMembers({
   number?: number;
   linkPrefix: string;
   edit?: MemberEdit;
+  /** Its open pull requests the reader approved: done work, listed apart. */
+  approved?: number[];
   children?: ReactNode;
 }) {
   // A member row has room for its Remove button when the unit can change.
   const row = edit?.remove ? "local-group-member" : "local-group-member local-unit-member";
+  // Done work (merged, closed or approved) is listed apart from what is
+  // left to review.
+  const { open, done } = pullProgress(unit, approved);
+  const pullRow = (p: UnitPullRequest) => (
+    <li key={p.number} className={row}>
+      <span className="local-group-number">#{p.number}</span>
+      <div className="local-group-member-title">
+        {p.number === number ? (
+          <span className="local-unit-this">
+            <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+            <Badge size="compact" tone="info">
+              This pull request
+            </Badge>
+          </span>
+        ) : p.review_page ? (
+          <ViewerLink
+            href={appURL(
+              `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
+            )}
+          >
+            {p.title || `#${p.number}`}
+          </ViewerLink>
+        ) : p.url ? (
+          <a href={p.url} target="_blank" rel="noreferrer" title="Open on GitHub">
+            {p.title || `#${p.number}`}
+          </a>
+        ) : (
+          <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+        )}
+        <MemberWhy why={p}>
+          {p.state === "merged" ? (
+            <span className="local-merged">
+              <MergeIcon size={13} className="flex-none" />
+              Merged
+            </span>
+          ) : approved.includes(p.number) && p.state !== "closed" ? (
+            <span className="local-unit-approved" title="You approved its current head">
+              <CircleCheckIcon size={13} className="flex-none" />
+              <span className="local-unit-approved-text">Approved by you</span>
+            </span>
+          ) : stateLabel[p.state] ? (
+            <span>{stateLabel[p.state]}</span>
+          ) : null}
+        </MemberWhy>
+      </div>
+      <RemoveMember
+        edit={edit}
+        member={{ type: "pull_request", id: String(p.number) }}
+        label={`#${p.number}`}
+      />
+    </li>
+  );
   return (
     <>
       {children || unit.reasons.length > 0 ? (
@@ -403,52 +483,14 @@ export function UnitMembers({
         </header>
       ) : null}
       {edit?.add ? <div className="local-group-head">{edit.add}</div> : null}
-      <UnitList label="Pull requests">
-        {unit.pull_requests.map((p) => (
-          <li key={p.number} className={row}>
-            <span className="local-group-number">#{p.number}</span>
-            <div className="local-group-member-title">
-              {p.number === number ? (
-                <span className="local-unit-this">
-                  <span className="local-unit-name">{p.title || `#${p.number}`}</span>
-                  <Badge size="compact" tone="info">
-                    This pull request
-                  </Badge>
-                </span>
-              ) : p.review_page ? (
-                <ViewerLink
-                  href={appURL(
-                    `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
-                  )}
-                >
-                  {p.title || `#${p.number}`}
-                </ViewerLink>
-              ) : p.url ? (
-                <a href={p.url} target="_blank" rel="noreferrer" title="Open on GitHub">
-                  {p.title || `#${p.number}`}
-                </a>
-              ) : (
-                <span className="local-unit-name">{p.title || `#${p.number}`}</span>
-              )}
-              <MemberWhy why={p}>
-                {p.state === "merged" ? (
-                  <span className="local-merged">
-                    <MergeIcon size={13} className="flex-none" />
-                    Merged
-                  </span>
-                ) : stateLabel[p.state] ? (
-                  <span>{stateLabel[p.state]}</span>
-                ) : null}
-              </MemberWhy>
-            </div>
-            <RemoveMember
-              edit={edit}
-              member={{ type: "pull_request", id: String(p.number) }}
-              label={`#${p.number}`}
-            />
-          </li>
-        ))}
-      </UnitList>
+      {done.length === 0 ? (
+        <UnitList label="Pull requests">{open.map(pullRow)}</UnitList>
+      ) : (
+        <>
+          {open.length > 0 ? <UnitList label="To review">{open.map(pullRow)}</UnitList> : null}
+          <UnitList label="Done">{done.map(pullRow)}</UnitList>
+        </>
+      )}
       {unit.commits?.length ? (
         <UnitList label="Commits without a pull request">
           {unit.commits.map((c) => (
@@ -560,6 +602,7 @@ export function UnitAbout({
   repository,
   linkPrefix,
   edit,
+  approved,
 }: {
   read: ReturnType<typeof useUnit>;
   intent: string;
@@ -567,6 +610,8 @@ export function UnitAbout({
   repository: string;
   linkPrefix: string;
   edit?: MemberEdit;
+  /** Its open pull requests the reader approved. */
+  approved?: number[];
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -584,7 +629,7 @@ export function UnitAbout({
         <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
         <span>
           {unit
-            ? `${unitCounts(unit, issueCount)}${
+            ? `${unitCounts(unit, issueCount, approved)}${
                 unit.sessions.length > 0
                   ? ` · ${count(unit.sessions.length, "session", "sessions")}`
                   : ""
@@ -601,6 +646,7 @@ export function UnitAbout({
               repository={repository}
               linkPrefix={linkPrefix}
               edit={edit}
+              approved={approved}
             />
           ) : failed ? (
             <p className="local-unit-head text-base text-secondary">

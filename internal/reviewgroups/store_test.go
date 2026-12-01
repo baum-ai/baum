@@ -215,7 +215,7 @@ func TestMembersFileKeepsCurrentSectionsAndActiveRisks(t *testing.T) {
 	document := []byte(`{"review":{"head":"old"},"summary":{"title":"Notes","text":"Keeps notes.","change_kind":"feature","risk_score":{"score":4}},
 "sections":[{"title":"Gone","kind":"logical","summary":{"text":"x"},"derived":{"state":"stale"}},
 {"title":"Notes","kind":"logical","summary":{"text":"Adds notes."},"risks":[{"tier":"high","category":"security","text":"Open","state":"active"},{"tier":"low","category":"other","text":"Fixed","state":"mitigated"}]}]}`)
-	raw, err := MembersFile([]MemberReview{{Number: 7, Head: "new", Version: 3, Document: document}})
+	raw, err := MembersFile([]MemberReview{{Number: 7, Head: "new", Version: 3, Document: document}, {Number: 9, Head: "h", Version: 1, Document: document, Status: StateMerged}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,11 @@ func TestMembersFileKeepsCurrentSectionsAndActiveRisks(t *testing.T) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file) != 1 || file[0].ReviewedHead != "old" || file[0].Head != "new" || file[0].ReviewVersion != 3 || *file[0].RiskScore != 4 {
+	// A member to review is open; a done one says why it is done.
+	if len(file) != 2 || file[0].Status != "open" || file[1].Status != StateMerged {
+		t.Fatalf("members.json %+v", file)
+	}
+	if file[0].ReviewedHead != "old" || file[0].Head != "new" || file[0].ReviewVersion != 3 || *file[0].RiskScore != 4 {
 		t.Fatalf("members.json %+v", file)
 	}
 	if sections := file[0].Sections; len(sections) != 1 || sections[0].Title != "Notes" || len(sections[0].Risks) != 1 || sections[0].Risks[0].Text != "Open" {

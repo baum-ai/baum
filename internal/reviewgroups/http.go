@@ -84,14 +84,36 @@ type UnitAbout struct {
 	Scoper string `json:"scoper"`
 	// Commits counts its commits without a pull request.
 	Commits int `json:"commits"`
+	// Merged and Closed are its pull requests that merged or closed
+	// unmerged, and Approved its open ones the reader approved at their
+	// current head: what is left to review is the rest.
+	Merged   []int `json:"merged"`
+	Closed   []int `json:"closed"`
+	Approved []int `json:"approved"`
 }
 
-// unitView is a review unit's view as a group with summary.
-func unitView(g Group, u Unit, summary Summary, current map[int]string, closed map[int]bool) View {
+// unitView is a review unit's view as a group with summary: states are its
+// members' states (memberStates) and records the review records
+// (reviewRecords).
+func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record) View {
+	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Approved: []int{}}
+	closed := map[int]bool{}
+	for _, n := range g.Members {
+		switch states[n] {
+		case StateMerged:
+			about.Merged = append(about.Merged, n)
+		case StateClosed:
+			about.Closed = append(about.Closed, n)
+			closed[n] = true
+		default:
+			if approvedAt(records[reviewKey(g.Repository, n)].Value, current[n]) {
+				about.Approved = append(about.Approved, n)
+			}
+		}
+	}
 	// A commit that joined or left since the version outdates it too.
 	commits := len(summary.Reviewed) > 0 && !sameSet(u.Commits(), summary.ReviewedCommits)
-	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current, closed),
-		Unit: &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits())}}
+	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current, closed), Unit: about}
 }
 
 const maxPatchReads = 4
@@ -197,10 +219,10 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 	return out
 }
 
-// closedMembers is which of a repository's pull requests have closed
-// unmerged, as Facts reads them; none without Facts or when it fails, since
-// it only marks a unit review outdated.
-func (h *API) closedMembers(ctx context.Context, repository string, pulls []int) map[int]bool {
+// memberStates are a repository's pull requests' states ("open", "merged"
+// or "closed"), as Facts reads them; none without Facts or when it fails,
+// since they only mark a unit review outdated and count a unit's done work.
+func (h *API) memberStates(ctx context.Context, repository string, pulls []int) map[int]string {
 	if h.Facts == nil || len(pulls) == 0 {
 		return nil
 	}
@@ -208,13 +230,25 @@ func (h *API) closedMembers(ctx context.Context, repository string, pulls []int)
 	if err != nil {
 		return nil
 	}
-	out := map[int]bool{}
+	out := map[int]string{}
 	for number, pull := range facts.Pulls {
-		if pull.State == "closed" {
-			out[number] = true
-		}
+		out[number] = pull.State
 	}
 	return out
+}
+
+// reviewRecords are the pull requests' review records by key; none without
+// Reviews or when they cannot be read, since they only count a unit's
+// approved members.
+func (h *API) reviewRecords() map[string]uistate.Record {
+	if h.Reviews == nil {
+		return nil
+	}
+	records, err := h.Reviews.Records("review")
+	if err != nil {
+		return nil
+	}
+	return records
 }
 
 // view answers one group. A stack group's combined review versions, which
@@ -233,7 +267,7 @@ func (h *API) view(ctx context.Context, g Group, unit *Unit, snapshot reviewinde
 		return View{}, err
 	}
 	if unit != nil {
-		return unitView(g, *unit, summary, heads(snapshot)[g.Repository], h.closedMembers(ctx, g.Repository, g.Members)), nil
+		return unitView(g, *unit, summary, heads(snapshot)[g.Repository], h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords()), nil
 	}
 	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, heads(snapshot)[g.Repository])}, nil
 }
@@ -304,19 +338,21 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 			pulls[g.Repository] = append(pulls[g.Repository], g.Members...)
 		}
 	}
-	// The members' states, read once per repository.
-	closed := map[string]map[int]bool{}
+	// The members' states, read once per repository, and the review
+	// records once.
+	states := map[string]map[int]string{}
 	for repository, numbers := range pulls {
 		slices.Sort(numbers)
-		closed[repository] = h.closedMembers(r.Context(), repository, slices.Compact(numbers))
+		states[repository] = h.memberStates(r.Context(), repository, slices.Compact(numbers))
 	}
+	records := h.reviewRecords()
 	for _, u := range shown {
 		g := u.Group()
 		summary, ok := summaries[g.ID]
 		if !ok {
 			summary = Summary{Reviewed: []ReviewedMember{}}
 		}
-		views = append(views, unitView(g, u, summary, current[g.Repository], closed[g.Repository]))
+		views = append(views, unitView(g, u, summary, current[g.Repository], states[g.Repository], records))
 	}
 	respond(w, http.StatusOK, map[string]any{"available": true, "groups": views})
 }

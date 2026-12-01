@@ -242,6 +242,59 @@ test("the lists show a unit as one row holding its pull requests", async ({ page
   await expect(page.getByText(INTENT)).toBeVisible();
 });
 
+test("a unit counts what is left to review and lists its done work apart", async ({ page }) => {
+  const group = {
+    ...unitGroup({ versions: 1 }, [7, 11, 20, 21]),
+    unit: {
+      kind: "feature",
+      intent: INTENT,
+      scoper: "session",
+      merged: [20, 21],
+      closed: [],
+      approved: [11],
+    },
+  };
+  const unit = unitView([
+    ...OPEN,
+    { number: 20, title: "Store review units", state: "merged" },
+    { number: 21, title: "Scope a session's work into units", state: "merged" },
+  ]);
+  const answers: Answers = { groups: [group], unit };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, "page=pulls");
+  const row = page.locator(`[data-row-id="group:${ID}"]`);
+  await expect(row.getByText("Unit of 1", { exact: true })).toBeVisible();
+  await expect(
+    row.getByText("acme/demo · 1 approved · 2 merged · #7, #11, #20, #21"),
+  ).toBeVisible();
+  await shoot(page, "unit-done-row");
+
+  // The inbox's row counts what is left to review too.
+  answers.groups = [
+    { ...group, members: [8, 10, 11, 20, 21], unit: { ...group.unit, approved: [] } },
+  ];
+  await go(page, "page=inbox");
+  await expect(page.locator(".upnext-row", { hasText: "Unit of 3 · 2 merged" })).toBeVisible();
+  await shoot(page, "unit-done-inbox");
+
+  answers.groups = [group];
+
+  await go(page, `page=pulls&group=${ID}`);
+  await page
+    .getByRole("button", { name: "1 to review · 1 approved · 2 merged · 1 issue · 1 session" })
+    .click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  const list = (label: string) => members.locator(".local-unit-list", { hasText: label });
+  await expect(
+    list("To review").getByRole("link", { name: "Reuse the existing PR page" }),
+  ).toBeVisible();
+  await expect(list("Done").getByRole("link", { name: "A branch behind its base" })).toBeVisible();
+  await expect(list("Done").getByText("Approved by you")).toBeVisible();
+  await expect(list("Done").getByText("Merged")).toHaveCount(2);
+  await shoot(page, "unit-done-page");
+});
+
 test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
   test.slow();
   const answers: Answers = { groups: [unitGroup({ versions: 0 })], unit: unitView(OPEN) };
@@ -482,7 +535,7 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
   await expect(
     page.getByText("Serve saved reviews with the hosted review viewer, so the local"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "3 pull requests · 2 issues · 1 session" }).click();
+  await page.getByRole("button", { name: "2 to review · 1 merged · 2 issues · 1 session" }).click();
   await expect(
     page.getByRole("region", { name: "Unit members" }).getByText("Opened by session live-e2e."),
   ).toHaveCount(2);

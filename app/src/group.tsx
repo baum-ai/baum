@@ -730,6 +730,7 @@ function GroupReviewPage({
               repository={group.repository}
               linkPrefix={back.prefix}
               edit={editing}
+              approved={group.unit.approved}
             />
           ) : (
             <div className="local-group-fold">

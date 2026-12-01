@@ -207,6 +207,12 @@ export type ReviewGroup = {
     /** How many commits without a pull request it holds; absent from an
      *  older daemon. */
     commits?: number;
+    /** Its pull requests that merged or closed unmerged, and its open ones
+     *  the reader approved at their current head; absent from an older
+     *  daemon. */
+    merged?: number[];
+    closed?: number[];
+    approved?: number[];
   };
 };
 /** What a stack's page shows beside its pull requests, from their saved
@@ -234,6 +240,39 @@ export function parseGroups(body: unknown): ReviewGroup[] {
     ? (list as ReviewGroup[])
     : [];
 }
+/** A unit's pull requests by what is left: those still to review (open and
+ *  not approved by the reader), and its done work, approved or merged. */
+export function unitProgress(group: Pick<ReviewGroup, "members" | "unit">) {
+  const merged = group.unit?.merged ?? [];
+  const closed = group.unit?.closed ?? [];
+  const approved = group.unit?.approved ?? [];
+  const open = group.members.filter((n) => !merged.includes(n) && !closed.includes(n));
+  return { open, toReview: open.filter((n) => !approved.includes(n)), approved, merged };
+}
+
+/** A unit that asks the reader for no review: it has open pull requests and
+ *  the reader approved them all. */
+export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
+  const { open, toReview } = unitProgress(group);
+  return !!group.unit && open.length > 0 && toReview.length === 0;
+}
+
+/** A unit's label by what is left to review, then its done work:
+ *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left. */
+export function unitLabelParts(group: Pick<ReviewGroup, "members" | "unit">) {
+  const { toReview, approved, merged } = unitProgress(group);
+  return [
+    toReview.length > 0 ? `Unit of ${toReview.length}` : "Unit",
+    approved.length > 0 ? `${approved.length} approved` : "",
+    merged.length > 0 ? `${merged.length} merged` : "",
+  ].filter(Boolean);
+}
+
+/** A unit's label: "Unit of 3 · 4 merged". */
+export function unitLabel(group: Pick<ReviewGroup, "members" | "unit">) {
+  return unitLabelParts(group).join(" · ");
+}
+
 /** "Stack", "Unit" or "Group": what a review group is, in a word. */
 export function groupKind(group: Pick<ReviewGroup, "stack" | "unit">) {
   return group.stack ? "Stack" : group.unit ? "Unit" : "Group";

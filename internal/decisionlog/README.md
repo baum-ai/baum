@@ -1045,11 +1045,16 @@ requests they opened or made commits in form a unit.
   (above) is in a unit. Sessions join through the pull requests they share:
   one they created (read from the transcript when the scope was extracted)
   or one holding a commit linked to them by more than a heuristic (Session
-  scope signals, above). Joins stop at 8 sessions or 8 pull requests
-  (`reviewgroups.MaxUnitPullRequests`, the most one review reads); a
-  pull request shared by units kept apart is in each. A unit of one
-  session's work with more than 8 pull requests is cut into the fewest
-  even parts of consecutive numbers that fit, titled "(1 of 2)" and so on.
+  scope signals, above). Units are built around open work, as the Linear
+  scopers' are: joins stop at 8 sessions or 8 open pull requests
+  (`reviewgroups.MaxUnitPullRequests`, the most one review reads), and
+  merged or closed ones count toward neither; a pull request shared by
+  units kept apart is in each. A unit of one session's work with more than
+  8 open pull requests is cut into the fewest even parts of consecutive
+  open numbers that fit, titled "(1 of 2)" and so on, without done ones; a
+  unit of up to 8 keeps as many done ones, the latest first, as fit beside
+  them, as context. A part of pull requests none of which is open is not
+  made.
   A pull request no session is linked to is in no unit, and a session of no
   work (`no_work`) has no scope and so no unit. The issue keys of the unit's
   sessions' signals (Session scope signals, "Issue keys", so a prompt's

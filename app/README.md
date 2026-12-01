@@ -1585,7 +1585,13 @@ before its name instead of the badge, its riskiest pull request's risk, and
 neither the dot nor that line. A [review unit](../internal/reviewgroups/README.md#review-units)
 is listed the same way, with a "Unit of N" badge and "No unit review yet",
 and so is it in the Inbox ("Unit of N" under its name; its panel adds the
-unit's intent). A pull request is held by one row only (`groupRows`,
+unit's intent). A unit's N is what is left to review: its open pull requests
+the reader has not approved (`unitProgress`, from `unit.merged`, `closed` and
+`approved`); its done work follows ("Unit of 3 · 4 merged", on the Pull
+requests list at the start of the line under the name). A unit whose open
+pull requests the reader all approved does not ask for their review: the
+Inbox leaves them out of Review and the Pull requests list out of Review
+requested (`unitSettled`). A pull request is held by one row only (`groupRows`,
 `src/api.ts`): a group the person made first, then a unit, the oldest first,
 then a stack. A unit takes a row only for two or more shown pull requests no
 other row holds, so a pull request in several units shows under the first of
@@ -1630,7 +1636,9 @@ unit's title as heading and its kind as a badge ("Feature unit"); the review's
 change kind is left out when it is the unit's kind. Under the title are its
 intent and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
-formed, then each pull request, commit without a pull request, Linear issue
+formed, then each pull request (with done work, merged, closed or "Approved by
+you", listed under Done apart from those To review, and the line counting
+them: "1 to review · 2 merged · …"), commit without a pull request, Linear issue
 and session with why it is in the unit; a failed read says so with Retry. A
 commit without a pull request (a sprint unit's) shows its short SHA, subject
 linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit

@@ -33,6 +33,33 @@ const (
 	SkipLeft             = "left"
 )
 
+// StatusApproved is an open member of a unit the reader approved at its
+// head: done work, as a merged one (StateMerged) is, which the unit's review
+// reads as context and does not review again (MemberReview.Status).
+const StatusApproved = "approved"
+
+// reviewKey is a pull request's review record key.
+func reviewKey(repository string, number int) string {
+	return strings.ToLower(repository) + "#" + strconv.Itoa(number)
+}
+
+// approvedAt reports whether a review record's standing verdict, sent from
+// the app, approves head.
+func approvedAt(value json.RawMessage, head string) bool {
+	return head != "" && verdictSkip(value, head, false) == SkipApproved
+}
+
+// ApprovedAt reports whether the reader approved the pull request at head
+// from the app, as their standing verdict: false without reviews or when
+// its record cannot be read.
+func ApprovedAt(reviews *uistate.Store, repository string, number int, head string) bool {
+	if reviews == nil {
+		return false
+	}
+	record, err := reviews.Read("review", reviewKey(repository, number))
+	return err == nil && approvedAt(record.Value, head)
+}
+
 // unitApprovalClient is the client the daemon's writes to review records
 // are made as, beside the app windows' own.
 const unitApprovalClient = "daemon-unit-approval"
@@ -150,7 +177,7 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 			out.Skipped = append(out.Skipped, Skipped{p.number, p.skip})
 			continue
 		}
-		key := strings.ToLower(p.repository) + "#" + strconv.Itoa(p.number)
+		key := reviewKey(p.repository, p.number)
 		record, err := h.Reviews.Read("review", key)
 		if err != nil {
 			fail(w, err)

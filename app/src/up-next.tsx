@@ -63,6 +63,8 @@ import {
   reviewJob,
   groupRows,
   groupKind,
+  unitLabel,
+  unitSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -385,9 +387,22 @@ export function upNext(
   const others: Entry[] = [];
   const fixing: { entry: Entry; job: Job }[] = [];
   const stackedOn = stackBases([...best.values()], groups);
+  // A unit whose open pull requests the reader all approved asks for no
+  // review of them.
+  const settled = new Set(
+    groups
+      .filter(unitSettled)
+      .flatMap((group) =>
+        group.members.map((number) => upNextKey({ repository: group.repository, number })),
+      ),
+  );
   for (const [key, entry] of best) {
     const own = kindOf(entry, jobs);
-    const kind = own === "merge" && stackedOn.has(key) ? null : own;
+    const kind =
+      (own === "merge" && stackedOn.has(key)) ||
+      ((own === "review" || own === "clone") && settled.has(key))
+        ? null
+        : own;
     if (!kind) {
       if (!isOpen(entry)) continue;
       if (entry.pull_request.authored_by_me) {
@@ -2229,6 +2244,8 @@ function UnreadBadge({ activity }: { activity?: Activity }) {
 
 /** A group's kind in words: "Stack of 3", "Unit of 3" or "Group of 2". */
 function groupName(group: ReviewGroup) {
+  // A unit counts what is left to review; its done work follows.
+  if (group.unit) return unitLabel(group);
   // A stack's merged and closed members still count: it is the stack it was.
   const size = group.members.length + (group.landed?.length ?? 0);
   return `${groupKind(group)} of ${formatCount(size)}`;

@@ -13,6 +13,7 @@ import {
   type Entry,
   type Job,
   type ReviewGroup,
+  unitLabel,
 } from "./api";
 import { inboxGroups } from "./inbox";
 import { forgetLastRows } from "./shortcuts";
@@ -291,6 +292,22 @@ it("places a group in its highest-priority bucket and nests its shown members", 
     ["mine", [], [["mixed", [2, 3]]]],
     ["history", [], [["old", [4]]]],
   ]);
+});
+
+it("asks for no review of a unit whose open pull requests the reader all approved", () => {
+  const unit = (approved: number[]) =>
+    group([1, 3, 7], {
+      unit: { kind: "feature", intent: "", scoper: "session", merged: [7], closed: [], approved },
+    });
+  const placed = (approved: number[]) =>
+    inboxGroups([entry(1), entry(3)], [unit(approved)]).map((b) => [b.id, b.groups.length]);
+  expect(placed([1])).toEqual([["requested", 1]]);
+  expect(placed([1, 3])).toEqual([["other", 1]]);
+  expect(unitLabel(unit([1]))).toBe("Unit of 1 · 1 approved · 1 merged");
+  expect(unitLabel(unit([1, 3]))).toBe("Unit · 2 approved · 1 merged");
+  expect(
+    unitLabel(group([1, 3], { unit: { kind: "feature", intent: "", scoper: "session" } })),
+  ).toBe("Unit of 2");
 });
 
 it("renders a group as one row with its members nested when expanded", async () => {

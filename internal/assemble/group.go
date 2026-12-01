@@ -15,6 +15,10 @@ import (
 type GroupMember struct {
 	Number int
 	Result Result
+	// Done, for a unit's member that is done work, read as context and not
+	// reviewed again, says why: "merged", or "approved" by the reader at
+	// its head. Empty for a member to review.
+	Done string
 }
 
 // GroupResult is the merged bundle of a review group.
@@ -39,6 +43,13 @@ type GroupText struct {
 	// Commits counts a unit's commits without a pull request, whose
 	// evidence is in Evidence.
 	Commits int
+}
+
+// doneText is what the body says of a member that is done work, by
+// GroupMember.Done.
+var doneText = map[string]string{
+	"merged":   "Done: merged. Context for the work to review, not work to review.",
+	"approved": "Done: approved by the reader at this head. Context for the work to review, not work to review.",
 }
 
 // maxGroupMemberBody bounds each member's description in the group's body,
@@ -110,7 +121,11 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 		if text.Commits > 0 {
 			commits = fmt.Sprintf(" and %d commits without a pull request (in the evidence below)", text.Commits)
 		}
-		fmt.Fprintf(&body, "A review unit of %d pull requests%s of %s, reviewed together.\n\n%s\n\n# Members\n", len(members), commits, b.Repository, about)
+		done := ""
+		if n := len(slices.DeleteFunc(slices.Clone(members), func(m GroupMember) bool { return doneText[m.Done] == "" })); n > 0 {
+			done = fmt.Sprintf(" %d of the pull requests are done work, read as context: what is left to review is the rest.", n)
+		}
+		fmt.Fprintf(&body, "A review unit of %d pull requests%s of %s, reviewed together.%s\n\n%s\n\n# Members\n", len(members), commits, b.Repository, done, about)
 	}
 	hunkMembers := map[string][]int{}
 	seen := map[string]bool{}
@@ -118,6 +133,9 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 		mb := member.Result.Bundle
 		pr := mb.PullRequest
 		fmt.Fprintf(&body, "\n## #%d: %s\n\nBranch `%s` into `%s`, head %s.\n", member.Number, pr.Title, pr.HeadRef, pr.BaseRef, shortSHA(member.Result.Head))
+		if said := doneText[member.Done]; said != "" {
+			body.WriteString(said + "\n")
+		}
 		if description := strings.TrimSpace(pr.Body); description != "" {
 			if len(description) > maxGroupMemberBody {
 				description = strings.ToValidUTF8(description[:maxGroupMemberBody], "") + "…"

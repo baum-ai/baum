@@ -40,10 +40,11 @@ const StageSessionUnit = "session_unit"
 
 // Bounds of the session scoper.
 const (
-	// maxUnitSessions and reviewgroups.MaxUnitPullRequests stop pull requests joining
-	// sessions into a unit past this size; a pull request shared by units
-	// that stay apart is in each. A unit of one session's work that would
-	// hold more pull requests is cut into parts (cutDraft).
+	// maxUnitSessions and reviewgroups.MaxUnitPullRequests, of open pull
+	// requests, stop pull requests joining sessions into a unit past this
+	// size; a pull request shared by units that stay apart is in each. A
+	// unit of one session's work that would hold more open pull requests is
+	// cut into parts (cutDraft).
 	maxUnitSessions = 8
 	// maxUnitReplyUnits is the most units one call may split work into.
 	maxUnitReplyUnits   = 8
@@ -203,10 +204,12 @@ type unitSession struct {
 }
 
 // unitPull is a pull request a session opened (Created) or made Commits of,
-// linked with Method and Confidence.
+// linked with Method and Confidence. Done: it merged or closed; one the
+// repository's pull requests do not list counts as open.
 type unitPull struct {
 	Number     int
 	Title      string
+	Done       bool
 	Created    bool
 	Commits    int
 	Method     string
@@ -248,21 +251,23 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 	if err != nil {
 		return nil, err
 	}
-	// One read of the titles: the spelling of the repository may differ, so
-	// no key finds them.
+	// One read of the titles and states: the spelling of the repository
+	// may differ, so no key finds them.
 	titles := map[int]string{}
-	rows, err := s.db.QueryContext(ctx, `SELECT number, title FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
+	done := map[int]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT number, title, state<>'open' FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var number int
 		var title string
-		if err := rows.Scan(&number, &title); err != nil {
+		var closed bool
+		if err := rows.Scan(&number, &title, &closed); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		titles[number] = title
+		titles[number], done[number] = title, closed
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
@@ -292,7 +297,7 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 		}
 		slices.SortFunc(u.pulls, func(a, b unitPull) int { return a.Number - b.Number })
 		for i := range u.pulls {
-			u.pulls[i].Title = titles[u.pulls[i].Number]
+			u.pulls[i].Title, u.pulls[i].Done = titles[u.pulls[i].Number], done[u.pulls[i].Number]
 		}
 		out = append(out, u)
 	}
@@ -301,16 +306,20 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 
 // components groups sessions joined through the pull requests they share,
 // in the order of their first session. A join that would pass
-// maxUnitSessions or reviewgroups.MaxUnitPullRequests is not made.
+// maxUnitSessions, or reviewgroups.MaxUnitPullRequests open pull requests,
+// is not made: done ones are context and count toward neither.
 func components(sessions []unitSession) [][]int {
 	root := make([]int, len(sessions))
 	members := make([][]int, len(sessions))
+	// pulls are each root's open pull requests.
 	pulls := make([]map[int]bool, len(sessions))
 	byPull := map[int][]int{}
 	for i, s := range sessions {
 		root[i], members[i], pulls[i] = i, []int{i}, map[int]bool{}
 		for _, p := range s.pulls {
-			pulls[i][p.Number] = true
+			if !p.Done {
+				pulls[i][p.Number] = true
+			}
 			byPull[p.Number] = append(byPull[p.Number], i)
 		}
 	}
@@ -380,13 +389,19 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 	// byBranch counts, per issue key, the components whose sessions' branches
 	// name it.
 	byBranch := map[string]int{}
+	done := map[int]bool{}
+	for _, s := range sessions {
+		for _, p := range s.pulls {
+			done[p.Number] = p.Done
+		}
+	}
 	for _, component := range components(sessions) {
 		drafts, err := x.drafts(ctx, repository, sessions, component)
 		if err != nil {
 			return nil, err
 		}
 		for _, d := range drafts {
-			parts = append(parts, cutDraft(d)...)
+			parts = append(parts, cutDraft(d, done)...)
 		}
 		seen := map[string]bool{}
 		for _, i := range component {
@@ -461,21 +476,40 @@ func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions 
 	return drafts, nil
 }
 
-// cutDraft cuts a draft of more than reviewgroups.MaxUnitPullRequests pull requests, which
-// only one session's work can make (joins stop below it), into the fewest
-// parts of consecutive pull request numbers that fit, as even as they come.
-func cutDraft(d unitDraft) []unitDraft {
-	n := (len(d.pulls) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
+// cutDraft makes the parts of a draft by its open pull requests, as the
+// Linear scoper does; done ones (merged or closed) are context. A draft of
+// pull requests none of which is open makes none. One of at most
+// reviewgroups.MaxUnitPullRequests open ones is one part, with as many done
+// ones, the latest first, as fit beside them. More, which only one session's
+// work can make (joins stop below it), are cut into the fewest parts of
+// consecutive open numbers that fit, as even as they come, without done ones.
+func cutDraft(d unitDraft, done map[int]bool) []unitDraft {
+	var open, closed []int
+	for _, n := range d.pulls {
+		if done[n] {
+			closed = append(closed, n)
+		} else {
+			open = append(open, n)
+		}
+	}
+	if len(d.pulls) > 0 && len(open) == 0 {
+		return nil
+	}
+	slices.Sort(open)
+	slices.Sort(closed)
+	n := (len(open) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
 	if n <= 1 {
+		d.pulls = append(open, closed[max(0, len(closed)-(reviewgroups.MaxUnitPullRequests-len(open))):]...)
+		slices.Sort(d.pulls)
 		return []unitDraft{d}
 	}
 	parts := make([]unitDraft, n)
 	for i := range parts {
 		part := d
-		part.pulls, part.cut = d.pulls[i*len(d.pulls)/n:(i+1)*len(d.pulls)/n], true
+		part.pulls, part.cut = open[i*len(open)/n:(i+1)*len(open)/n], true
 		part.title = fmt.Sprintf("%s (%d of %d)", d.title, i+1, n)
-		part.reasons = append(slices.Clone(d.reasons), fmt.Sprintf("Its %d pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
-			len(d.pulls), reviewgroups.MaxUnitPullRequests, i+1, n))
+		part.reasons = append(slices.Clone(d.reasons), fmt.Sprintf("Its %d open pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
+			len(open), reviewgroups.MaxUnitPullRequests, i+1, n))
 		parts[i] = part
 	}
 	return parts

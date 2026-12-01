@@ -223,7 +223,11 @@ feature, a Linear issue), with pull requests as members.
   unit, and its versions are kept as a group's, keyed by the unit's ID. A
   unit's merged pull requests stay in its review with their latest saved
   review, at their last head, and are never waited for (one without a saved
-  review is left out); those closed unmerged are left out. One with fewer
+  review is left out); those closed unmerged are left out. **Done work is
+  context:** a merged member, and an open one the reader approved from the
+  app at the head prepared (`ApprovedAt`, `jobs.Local.Reviews`), is read in
+  full but marked done (`Prepared.Done`), and the review presents it as
+  done rather than as work to review. One with fewer
   than two such pull requests has none (`ErrOnePullRequest`, a 409
   `one_pull_request` from `POST /api/jobs`): its pull request's review stands
   in for it. A unit with commit members, commits without a pull request,
@@ -535,7 +539,9 @@ prepared and run as below, with its kind, intent and evidence.
    budget for all of it.
 3. Unpacks each member's checkout at `members/<number>/head/` and
    `members/<number>/merge-base/` in the run directory, and writes
-   `members.json`: each member's number, title, reviewed head and a compact
+   `members.json`: each member's number, title, `status` (`open` to review,
+   or the done work's `merged` or `approved`, which the body marks too),
+   reviewed head and a compact
    projection of its saved review (summary, and sections with their ID and
    hunks, and risks). A section's ID there is `MemberSectionID`:
    `sec_pr<number>_` and the section's own ID without `sec_`. A section
@@ -543,11 +549,14 @@ prepared and run as below, with its kind, intent and evidence.
    unavailable." in place of its summary.
 4. Writes the review in stages (`agent.Generator.StagedReview`) with the
    unit prompts (`agent/prompt` `UnitPrompts`, version
-   `unit-review-public-v1`): the staged review's prompts with
-   `review-unit-public-v1.md` after the shared text. It leads the overview
+   `unit-review-public-v2`): the staged review's prompts with
+   `review-unit-public-v2.md` after the shared text. It leads the overview
    with what the unit achieves against its intent, then how its pull
    requests fit together; the sections, which may cover hunks of several
-   members, carry what needs attention. It is about as long as one pull
+   members, carry what needs attention. Done members' hunks go in sections
+   of their own after the open work's, at level 1 without risks or
+   attention; findings and the recommendation are about the open members
+   the reader has not approved, and done work only where it bears on them. It is about as long as one pull
    request's review: one to six logical sections for the whole unit, and
    details sized as for one pull request. A section of the outline takes a
    member section's saved details by reference (`MemberSections`, as
@@ -652,9 +661,13 @@ stack summary (or null) and whether that summary read every open member's
 latest saved review. Its `versions` route answers `[]` and its `document`,
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
 A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
-members) adds `unit`: `{kind, intent, scoper, commits}`, `commits` counting
-its commits without a pull request, and `reviewed_commits`, those its latest
-version read; the list holds, after the groups, every live unit with a pull
+members) adds `unit`: `{kind, intent, scoper, commits, merged, closed,
+approved}`, `commits` counting its commits without a pull request, `merged`
+and `closed` its pull requests that merged or closed unmerged (as `Facts`
+reads them), and `approved` its other ones the reader approved from the app
+at their current head (their review records' standing verdict): the app
+counts what is left to review from these. It adds `reviewed_commits`, those
+its latest version read; the list holds, after the groups, every live unit with a pull
 request the review index lists.
 
 `GET /api/units?repository=&pr=` (`UnitsAPI`) answers `{"units":[UnitView]}`,
