@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Entry, ReviewGroup, Snapshot } from "../src/api";
 import { launchURL } from "./inbox-helpers";
+import { expectPanesScrollAlone } from "./pane-scroll";
 
 test.afterEach(async ({ page }) => {
   // A background index poll may still be in flight when the page closes.
@@ -173,19 +174,9 @@ test("a stack's page is its overview, each pull request opening its own review",
       await expect(panel.getByRole("link", { name: "Open the stack" })).toBeVisible();
       // Snooze, beside it, snoozes the whole stack.
       await expect(panel.getByRole("button", { name: /^Snooze/ })).toBeVisible();
-      // One scroll bar: the panel scrolls, the page never does, and the
-      // overview's screen-reader labels are placed in the panel, not past it.
-      expect(
-        await page.evaluate(() => {
-          const main = document.querySelector<HTMLElement>(".local-main")!;
-          const detail = document.querySelector<HTMLElement>(".upnext-detail")!;
-          const labels = [...detail.querySelectorAll<HTMLElement>(".sr-only")];
-          return {
-            pageScrolls: getComputedStyle(main).overflowY !== "clip",
-            labelsOutside: labels.filter((l) => !detail.contains(l.offsetParent)).length,
-          };
-        }),
-      ).toEqual({ pageScrolls: false, labelsOutside: 0 });
+      // One scroll bar each for the list and the panel: the overview's
+      // screen-reader labels once made the page scroll beside the panel.
+      await expectPanesScrollAlone(page, ".upnext-list-body, .upnext-detail");
       await page.screenshot({
         path: `${shots}/inbox-panel-${width}-${scheme}.png`,
         animations: "disabled",
@@ -193,6 +184,7 @@ test("a stack's page is its overview, each pull request opening its own review",
       await panel.getByRole("link", { name: "Open the stack" }).click();
       const overview = page.locator('article[aria-label="Tiles in the review"]');
       await expect(overview.locator(".upnext-chip")).toHaveText("Stack");
+      await expectPanesScrollAlone(page, ".upnext-detail");
       // Snoozing is the Inbox's: the stack's own page does not offer it.
       await expect(overview.getByRole("button", { name: /^Snooze/ })).toHaveCount(0);
       await expect(overview.locator(".upnext-risk")).toContainText("4 of 5");
