@@ -216,8 +216,10 @@ func score(u Unit, coverage float64) float64 {
 	return s
 }
 
-func isSplit(u Unit) bool    { return splitTitle.MatchString(u.Title) }
-func isCatchAll(u Unit) bool { return u.Scoper == "linear_project" && catchAllTitle.MatchString(u.Title) }
+func isSplit(u Unit) bool { return splitTitle.MatchString(u.Title) }
+func isCatchAll(u Unit) bool {
+	return u.Scoper == "linear_project" && catchAllTitle.MatchString(u.Title)
+}
 
 // whole reports whether u is a unit of whole work: not a sprint, a split
 // or a catch-all.
