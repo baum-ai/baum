@@ -1288,8 +1288,8 @@ scheduler's units worker and readies a review's units:
   are on: sprints move on with time and commits land without a session, and
   features change as the feature log places pull requests. A repository
   whose scopers that are on all have units otherwise costs one read.
-- **By hand.** `baum internal units <owner/name> --run <scoper>` runs one
-  of the Linear, time-window or feature scopers whatever the settings turn
+- **By hand.** `baum internal units <owner/name> --run <scoper>` runs any
+  one scoper whatever the settings turn
   on, and saves its units beside the other scopers'.
 
 ## Review unit sources
