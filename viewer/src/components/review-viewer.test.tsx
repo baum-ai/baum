@@ -918,6 +918,21 @@ describe("ReviewViewer for a review of more than one pull request", () => {
     );
     expect(links.every((link) => link.textContent?.startsWith("v2 "))).toBe(true);
   });
+
+  it("mutes and names a section of done work in the Changes overview", async () => {
+    const container = await render(
+      <Host initial="pane=changes">
+        <ReviewViewer
+          document={current}
+          sectionDone={(section) => (section.id === "sec_api" ? "Merged" : null)}
+        />
+      </Host>,
+    );
+    const items = [...container.querySelectorAll("#review-section li")];
+    const done = items.filter((item) => item.className.includes("opacity-60"));
+    expect(done.length).toBe(1);
+    expect(done[0]?.textContent).toContain("Merged");
+  });
 });
 
 const hostChecks = (document: ReviewDocument) => ({

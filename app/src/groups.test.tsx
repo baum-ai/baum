@@ -13,6 +13,7 @@ import {
   type Entry,
   type Job,
   type ReviewGroup,
+  doneSection,
   unitLabel,
 } from "./api";
 import { inboxGroups } from "./inbox";
@@ -308,6 +309,11 @@ it("asks for no review of a unit whose open pull requests the reader all approve
   expect(
     unitLabel(group([1, 3], { unit: { kind: "feature", intent: "", scoper: "session" } })),
   ).toBe("Unit of 2");
+  // A review section is done work when it covers no pull request to review.
+  expect(doneSection(unit([1]), [7])).toBe("merged");
+  expect(doneSection(unit([1]), [1, 7])).toBe("approved");
+  expect(doneSection(unit([1]), [3, 7])).toBeNull();
+  expect(doneSection(group([1, 3]), [1])).toBeNull();
 });
 
 it("renders a group as one row with its members nested when expanded", async () => {

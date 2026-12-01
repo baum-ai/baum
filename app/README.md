@@ -1645,6 +1645,11 @@ linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
 approval approved it, and its author, and the folded line counts them
 ("2 pull requests · 3 commits"). Approving the unit says those commits are
 approved in baum only, and its result lists each one approved or skipped.
+A section of the unit's review whose pull requests are all done work
+(`doneSection`) is muted and marked "Merged" or "Approved by you" in the
+rail and the Changes overview (`sectionDone`), and in the Inbox panel's What
+changed, where it comes after the work to review. A pull request's "Part
+of" line counts approvals as the unit's page does.
 The person changes a unit in that panel (`src/unit-edit.tsx`): **Add…** (an
 open pull request of the repository, up to 8), Remove on each member (while
 the unit holds more than one; an issue key a pull request only names is no

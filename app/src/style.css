@@ -6485,6 +6485,14 @@ a.upnext-done-text:hover {
   min-width: 0;
   line-height: 1.4;
 }
+/* A unit review's section of done work: muted, saying what it is. */
+.upnext-block-done {
+  opacity: 0.6;
+}
+.upnext-block-done-label {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
 /* A row's title with a count beside it: "Checks failing 1/9 failing". */
 .upnext-block-title {
   display: flex;

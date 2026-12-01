@@ -245,9 +245,44 @@ export function parseGroups(body: unknown): ReviewGroup[] {
 export function unitProgress(group: Pick<ReviewGroup, "members" | "unit">) {
   const merged = group.unit?.merged ?? [];
   const closed = group.unit?.closed ?? [];
-  const approved = group.unit?.approved ?? [];
-  const open = group.members.filter((n) => !merged.includes(n) && !closed.includes(n));
-  return { open, toReview: open.filter((n) => !approved.includes(n)), approved, merged };
+  return splitDone(
+    group.members.map((number) => ({
+      number,
+      state: merged.includes(number) ? "merged" : closed.includes(number) ? "closed" : "open",
+    })),
+    group.unit?.approved ?? [],
+  );
+}
+
+/** Pull requests by what is left: `toReview` (open, not in `approved`, the
+ *  reader's approvals) and the done ones, `approved`, `merged` and `closed`;
+ *  `open` is to review and approved. A state other than merged or closed is
+ *  open. */
+export function splitDone<P extends { number: number; state: string }>(
+  pulls: P[],
+  approved: number[],
+) {
+  const open = pulls.filter((p) => p.state !== "merged" && p.state !== "closed");
+  return {
+    open,
+    toReview: open.filter((p) => !approved.includes(p.number)),
+    approved: open.filter((p) => approved.includes(p.number)),
+    merged: pulls.filter((p) => p.state === "merged"),
+    closed: pulls.filter((p) => p.state === "closed"),
+  };
+}
+
+/** Whether a section of a unit's review holds only done work, and which:
+ *  "merged" when every pull request it covers merged, "approved" when they
+ *  are all done and the reader approved one; null otherwise. */
+export function doneSection(
+  group: Pick<ReviewGroup, "members" | "unit">,
+  pulls: number[] | undefined,
+): "merged" | "approved" | null {
+  if (!group.unit || !pulls?.length) return null;
+  const { toReview, approved } = unitProgress(group);
+  if (pulls.some((n) => toReview.some((p) => p.number === n))) return null;
+  return pulls.some((n) => approved.some((p) => p.number === n)) ? "approved" : "merged";
 }
 
 /** A unit that asks the reader for no review: it has open pull requests and

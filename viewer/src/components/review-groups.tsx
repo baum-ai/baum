@@ -41,6 +41,7 @@ export function ChangesOverview({
   onSelectSection,
   renderCheck,
   renderLabels,
+  sectionDone,
   showObsolete,
   onToggleObsolete,
 }: {
@@ -51,6 +52,9 @@ export function ChangesOverview({
   /** A host's labels for each row, after its badges. Above the row's
    *  overlay, so a link in them is its own destination. */
   renderLabels?: (section: Section) => ReactNode;
+  /** Names a section of done work, whose row is muted and carries the name;
+   *  null for work to review. */
+  sectionDone?: (section: Section) => string | null;
   showObsolete?: boolean;
   onToggleObsolete?: () => void;
 }) {
@@ -91,12 +95,14 @@ export function ChangesOverview({
               const check = renderCheck?.(section);
               const labels = renderLabels?.(section);
               const badgeState = sectionBadgeState(section.derived.state, document.review);
+              const done = sectionDone?.(section) ?? null;
               return (
                 <Item
                   key={section.id}
                   className={cn(
                     "relative flex items-start gap-2.5 hover:border-strong hover:bg-surface-hover",
                     section.derived.state === "stale" && "opacity-60 grayscale",
+                    done && section.derived.state !== "stale" && "opacity-60",
                   )}
                 >
                   {/* Above the title's overlay, so the box is still a box. */}
@@ -118,6 +124,7 @@ export function ChangesOverview({
                       {section.derived.review_score !== undefined && (
                         <ReviewScoreBadge score={section.derived.review_score} withMeaning />
                       )}
+                      {done && <Badge size="compact">{done}</Badge>}
                       {badgeState !== "unchanged" && (
                         <Badge size="compact" tone={sectionStateTone(badgeState)}>
                           {humanize(badgeState)}

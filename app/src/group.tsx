@@ -23,6 +23,7 @@ import {
   appURL,
   backTo,
   automaticLabel,
+  doneSection,
   generateGroup,
   groupKind,
   groupDocumentRequest,
@@ -1088,6 +1089,12 @@ function GroupReviewPage({
           </>
         }
         renderSectionLabels={sectionLabels}
+        // A unit review's section of only merged or approved work is done
+        // work, read as context.
+        sectionDone={(section) => {
+          const done = doneSection(group, section.pull_requests);
+          return done === "merged" ? "Merged" : done === "approved" ? "Approved by you" : null;
+        }}
         hunkPatches={patches}
         {...rail}
       />

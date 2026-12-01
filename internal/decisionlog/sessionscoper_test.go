@@ -292,8 +292,8 @@ func TestSessionScoperCutsALargeSessionUnit(t *testing.T) {
 }
 
 // Only open pull requests cut a session's work: merged ones join beside
-// them as far as there is room, the latest first, and a session whose pull
-// requests all merged makes no unit.
+// them as far as there is room, the latest first, closed ones are left out,
+// and a session whose pull requests all merged makes no unit.
 func TestSessionScoperCutsByOpenWork(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
@@ -301,12 +301,16 @@ func TestSessionScoperCutsByOpenWork(t *testing.T) {
 	for n := 1; n <= 12; n++ {
 		state := "open"
 		if n <= 9 {
-			state = "merged"
+			state = "closed"
 		}
 		pull(t, f, n, state, "PR "+strconv.Itoa(n), "", "b", f.clock.now)
 		created = append(created, n)
 	}
-	pull(t, f, 20, "merged", "Done", "", "c", f.clock.now)
+	pull(t, f, 20, "closed", "Done", "", "c", f.clock.now)
+	// All closed ones merged but #8, which closed unmerged.
+	if _, err := f.store.db.Exec(`UPDATE pull_request SET merged_at=1 WHERE state='closed' AND number<>8`); err != nil {
+		t.Fatal(err)
+	}
 	scoped(t, f, "a", created)
 	scoped(t, f, "b", []int{20})
 	if err := scoper.Run(ctx, "o/r"); err != nil {
@@ -316,7 +320,7 @@ func TestSessionScoperCutsByOpenWork(t *testing.T) {
 	if len(units) != 1 || units[0].Title != "Work of a" {
 		t.Fatalf("%+v", units)
 	}
-	if got := units[0].PullRequests(); !slices.Equal(got, []int{5, 6, 7, 8, 9, 10, 11, 12}) {
+	if got := units[0].PullRequests(); !slices.Equal(got, []int{4, 5, 6, 7, 9, 10, 11, 12}) {
 		t.Fatalf("%v", got)
 	}
 }

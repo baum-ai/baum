@@ -63,6 +63,7 @@ import {
   reviewJob,
   groupRows,
   groupKind,
+  doneSection,
   unitLabel,
   unitSettled,
   sameRepository,
@@ -2348,6 +2349,8 @@ type PanelRow = {
   detail?: "threads" | "checks" | "conflicts";
   /** It starts open. */
   open?: boolean;
+  /** A unit review's section of done work: what it is ("Merged"). */
+  done?: string;
 };
 type PanelBlock = { title: string; lead?: string; rows: PanelRow[]; more?: string };
 
@@ -2398,11 +2401,15 @@ const SECTIONS_SHOWN = 6;
 
 /** What a review says changed: its summary, then its sections in
  *  review order with their scores and lines; none without a review. */
-function whatChanged(doc: ReviewDocument | null): PanelBlock[] {
+function whatChanged(
+  doc: ReviewDocument | null,
+  done: (section: ReviewDocument["sections"][number]) => string | null = () => null,
+): PanelBlock[] {
   if (!doc) return [];
-  const sections = sectionsInReviewOrder(doc.sections).filter(
-    (section) => section.derived.state !== "stale",
-  );
+  // A unit's done work comes after the work to review.
+  const sections = sectionsInReviewOrder(doc.sections)
+    .filter((section) => section.derived.state !== "stale")
+    .sort((a, b) => Number(!!done(a)) - Number(!!done(b)));
   return [
     {
       title: "What changed",
@@ -2412,6 +2419,7 @@ function whatChanged(doc: ReviewDocument | null): PanelBlock[] {
           section.derived.review_score != null ? String(section.derived.review_score) : undefined,
         main: section.title,
         lines: section.derived,
+        done: done(section) ?? undefined,
       })),
       more:
         sections.length > SECTIONS_SHOWN
@@ -3317,7 +3325,10 @@ function GroupPanel({
           ) : null}
         </RiskCard>
       ) : null}
-      {whatChanged(doc).map((block) => (
+      {whatChanged(doc, (section) => {
+        const done = doneSection(group, section.pull_requests);
+        return done === "merged" ? "Merged" : done === "approved" ? "Approved by you" : null;
+      }).map((block) => (
         <section key={block.title} className="upnext-block" aria-label={block.title}>
           <h3 className="upnext-label">{block.title}</h3>
           {block.lead ? (
@@ -3327,12 +3338,13 @@ function GroupPanel({
           ) : null}
           <ul>
             {block.rows.map((row) => (
-              <li key={row.main}>
+              <li key={row.main} className={row.done ? "upnext-block-done" : undefined}>
                 {row.badge ? (
                   <span className={`upnext-badge upnext-badge-${row.badge}`}>{row.badge}</span>
                 ) : null}
                 <span className="upnext-block-text">
                   <InlineMarkdown>{row.main}</InlineMarkdown>
+                  {row.done ? <span className="upnext-block-done-label">{row.done}</span> : null}
                 </span>
                 {row.lines ? (
                   <Lines

@@ -553,10 +553,12 @@ prepared and run as below, with its kind, intent and evidence.
    `review-unit-public-v2.md` after the shared text. It leads the overview
    with what the unit achieves against its intent, then how its pull
    requests fit together; the sections, which may cover hunks of several
-   members, carry what needs attention. Done members' hunks go in sections
-   of their own after the open work's, at level 1 without risks or
-   attention; findings and the recommendation are about the open members
-   the reader has not approved, and done work only where it bears on them. It is about as long as one pull
+   members, carry what needs attention. Each done member gets one short
+   section after the open work's, at level 1 without risks or attention,
+   holding only its hunks the open work builds on; its other hunks stay
+   unassigned, in the diff as context. Findings, `implements` and the
+   recommendation are about the open members the reader has not approved,
+   and done work only where it bears on them. It is about as long as one pull
    request's review: one to six logical sections for the whole unit, and
    details sized as for one pull request. A section of the outline takes a
    member section's saved details by reference (`MemberSections`, as

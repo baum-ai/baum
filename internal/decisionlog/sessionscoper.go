@@ -204,12 +204,13 @@ type unitSession struct {
 }
 
 // unitPull is a pull request a session opened (Created) or made Commits of,
-// linked with Method and Confidence. Done: it merged or closed; one the
-// repository's pull requests do not list counts as open.
+// linked with Method and Confidence. Done: it merged or closed (Merged: it
+// merged); one the repository's pull requests do not list counts as open.
 type unitPull struct {
 	Number     int
 	Title      string
 	Done       bool
+	Merged     bool
 	Created    bool
 	Commits    int
 	Method     string
@@ -254,20 +255,20 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 	// One read of the titles and states: the spelling of the repository
 	// may differ, so no key finds them.
 	titles := map[int]string{}
-	done := map[int]bool{}
-	rows, err := s.db.QueryContext(ctx, `SELECT number, title, state<>'open' FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
+	done, merged := map[int]bool{}, map[int]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT number, title, state<>'open', merged_at IS NOT NULL FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var number int
 		var title string
-		var closed bool
-		if err := rows.Scan(&number, &title, &closed); err != nil {
+		var closed, wasMerged bool
+		if err := rows.Scan(&number, &title, &closed, &wasMerged); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		titles[number], done[number] = title, closed
+		titles[number], done[number], merged[number] = title, closed, wasMerged
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
@@ -297,7 +298,8 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 		}
 		slices.SortFunc(u.pulls, func(a, b unitPull) int { return a.Number - b.Number })
 		for i := range u.pulls {
-			u.pulls[i].Title, u.pulls[i].Done = titles[u.pulls[i].Number], done[u.pulls[i].Number]
+			n := u.pulls[i].Number
+			u.pulls[i].Title, u.pulls[i].Done, u.pulls[i].Merged = titles[n], done[n], merged[n]
 		}
 		out = append(out, u)
 	}
@@ -389,10 +391,10 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 	// byBranch counts, per issue key, the components whose sessions' branches
 	// name it.
 	byBranch := map[string]int{}
-	done := map[int]bool{}
+	pulls := map[int]unitPull{}
 	for _, s := range sessions {
 		for _, p := range s.pulls {
-			done[p.Number] = p.Done
+			pulls[p.Number] = p
 		}
 	}
 	for _, component := range components(sessions) {
@@ -401,7 +403,7 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 			return nil, err
 		}
 		for _, d := range drafts {
-			parts = append(parts, cutDraft(d, done)...)
+			parts = append(parts, cutDraft(d, pulls)...)
 		}
 		seen := map[string]bool{}
 		for _, i := range component {
@@ -477,29 +479,32 @@ func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions 
 }
 
 // cutDraft makes the parts of a draft by its open pull requests, as the
-// Linear scoper does; done ones (merged or closed) are context. A draft of
-// pull requests none of which is open makes none. One of at most
-// reviewgroups.MaxUnitPullRequests open ones is one part, with as many done
-// ones, the latest first, as fit beside them. More, which only one session's
-// work can make (joins stop below it), are cut into the fewest parts of
-// consecutive open numbers that fit, as even as they come, without done ones.
-func cutDraft(d unitDraft, done map[int]bool) []unitDraft {
-	var open, closed []int
+// Linear scoper does; merged ones are context, and closed ones, which a
+// review leaves out, are dropped. A draft of pull requests none of which is
+// open makes none. One of at most reviewgroups.MaxUnitPullRequests open ones
+// is one part, with as many merged ones, the latest first, as fit beside
+// them. More, which only one session's work can make (joins stop below it),
+// are cut into the fewest parts of consecutive open numbers that fit, as
+// even as they come, without merged ones. pulls are the pull requests'
+// states by number.
+func cutDraft(d unitDraft, pulls map[int]unitPull) []unitDraft {
+	var open, merged []int
 	for _, n := range d.pulls {
-		if done[n] {
-			closed = append(closed, n)
-		} else {
+		switch p := pulls[n]; {
+		case !p.Done:
 			open = append(open, n)
+		case p.Merged:
+			merged = append(merged, n)
 		}
 	}
 	if len(d.pulls) > 0 && len(open) == 0 {
 		return nil
 	}
 	slices.Sort(open)
-	slices.Sort(closed)
+	slices.Sort(merged)
 	n := (len(open) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
 	if n <= 1 {
-		d.pulls = append(open, closed[max(0, len(closed)-(reviewgroups.MaxUnitPullRequests-len(open))):]...)
+		d.pulls = append(open, merged[max(0, len(merged)-(reviewgroups.MaxUnitPullRequests-len(open))):]...)
 		slices.Sort(d.pulls)
 		return []unitDraft{d}
 	}

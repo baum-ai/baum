@@ -8,7 +8,7 @@ import {
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
-import { appURL, request, type PR } from "./api";
+import { appURL, request, splitDone, type PR } from "./api";
 import { DecisionsRevision } from "./decisions";
 import { LinearIcon } from "./integrations";
 import { LoadingStatus } from "./nine-dots";
@@ -186,6 +186,7 @@ export function PartOf({
   number,
   linkPrefix,
   approvedVia,
+  approvals = {},
 }: {
   units: Unit[];
   repository: string;
@@ -194,6 +195,9 @@ export function PartOf({
   linkPrefix: string;
   /** The unit the reader's approval on the current head came through. */
   approvedVia?: string;
+  /** Each unit's open pull requests the reader approved, by unit ID, as
+   *  `api/groups` lists them. */
+  approvals?: Record<string, number[]>;
 }) {
   return (
     <div className="grid gap-2">
@@ -205,6 +209,7 @@ export function PartOf({
           number={number}
           linkPrefix={linkPrefix}
           approved={unit.id === approvedVia}
+          approvedPulls={approvals[unit.id]}
         />
       ))}
     </div>
@@ -278,32 +283,20 @@ export function useUnit(id: string, revision: unknown) {
   return { unit, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
-/** Its pull requests by what is left: those to review (open and not in
- *  `approved`, the reader's approvals) and its done ones. */
-function pullProgress(unit: Unit, approved: number[]) {
-  const done = (p: UnitPullRequest) =>
-    p.state === "merged" || p.state === "closed" || approved.includes(p.number);
-  return {
-    open: unit.pull_requests.filter((p) => !done(p)),
-    done: unit.pull_requests.filter(done),
-  };
-}
-
 /** "3 pull requests · 2 commits · 2 issues": what a unit holds, or with done
  *  work "1 to review · 2 merged · 2 issues". */
 export function unitCounts(unit: Unit, issueCount: number, approved: number[] = []) {
   const commits = unit.commits?.length ?? 0;
-  const { open, done } = pullProgress(unit, approved);
+  const split = splitDone(unit.pull_requests, approved);
   // With done work, the count is what is left to review, then the done work.
-  const of = (state: string) => done.filter((p) => p.state === state).length;
   const pulls =
-    done.length === 0
-      ? count(open.length, "pull request", "pull requests")
+    split.toReview.length === unit.pull_requests.length
+      ? count(unit.pull_requests.length, "pull request", "pull requests")
       : [
-          `${open.length} to review`,
-          `${done.length - of("merged") - of("closed")} approved`,
-          `${of("merged")} merged`,
-          `${of("closed")} closed`,
+          `${split.toReview.length} to review`,
+          `${split.approved.length} approved`,
+          `${split.merged.length} merged`,
+          `${split.closed.length} closed`,
         ]
           .filter((part) => !part.startsWith("0 "))
           .join(" · ");
@@ -323,12 +316,15 @@ function UnitFold({
   number,
   linkPrefix,
   approved,
+  approvedPulls,
 }: {
   unit: Unit;
   repository: string;
   number: number;
   linkPrefix: string;
   approved: boolean;
+  /** Its open pull requests the reader approved. */
+  approvedPulls?: number[];
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -354,7 +350,9 @@ function UnitFold({
           <span className="local-unit-title" title={unit.title}>
             {unit.title}
           </span>
-          <span className="flex-none text-tertiary">{unitCounts(unit, issueCount)}</span>
+          <span className="flex-none text-tertiary">
+            {unitCounts(unit, issueCount, approvedPulls)}
+          </span>
         </button>
         {approved ? (
           <span className="local-unit-approved" title="Approved via unit">
@@ -382,6 +380,7 @@ function UnitFold({
             repository={repository}
             number={number}
             linkPrefix={linkPrefix}
+            approved={approvedPulls}
           >
             {/* The line above may cut a long title short. */}
             <p className="text-base font-medium text-primary">{unit.title}</p>
@@ -421,7 +420,8 @@ export function UnitMembers({
   const row = edit?.remove ? "local-group-member" : "local-group-member local-unit-member";
   // Done work (merged, closed or approved) is listed apart from what is
   // left to review.
-  const { open, done } = pullProgress(unit, approved);
+  const open = splitDone(unit.pull_requests, approved).toReview;
+  const done = unit.pull_requests.filter((p) => !open.includes(p));
   const pullRow = (p: UnitPullRequest) => (
     <li key={p.number} className={row}>
       <span className="local-group-number">#{p.number}</span>

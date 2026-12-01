@@ -1052,9 +1052,9 @@ requests they opened or made commits in form a unit.
   units kept apart is in each. A unit of one session's work with more than
   8 open pull requests is cut into the fewest even parts of consecutive
   open numbers that fit, titled "(1 of 2)" and so on, without done ones; a
-  unit of up to 8 keeps as many done ones, the latest first, as fit beside
-  them, as context. A part of pull requests none of which is open is not
-  made.
+  unit of up to 8 keeps as many merged ones, the latest first, as fit beside
+  them, as context, and drops closed ones, which its review leaves out. A
+  part of pull requests none of which is open is not made.
   A pull request no session is linked to is in no unit, and a session of no
   work (`no_work`) has no scope and so no unit. The issue keys of the unit's
   sessions' signals (Session scope signals, "Issue keys", so a prompt's

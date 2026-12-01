@@ -293,6 +293,35 @@ test("a unit counts what is left to review and lists its done work apart", async
   await expect(list("Done").getByText("Approved by you")).toBeVisible();
   await expect(list("Done").getByText("Merged")).toHaveCount(2);
   await shoot(page, "unit-done-page");
+
+  // A section of the review covering only merged work is muted and says so.
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/document`),
+    async (route) => {
+      const base = route
+        .request()
+        .url()
+        .replace(/api\/.*$/, "");
+      const index = (await (await route.fetch({ url: `${base}api/index` })).json()) as {
+        entries: { clone_id?: string; historical: boolean; pull_request: { number: number } }[];
+      };
+      const seven = index.entries.find((e) => e.pull_request.number === 7 && !e.historical);
+      const doc = (await (
+        await route.fetch({
+          url: `${base}api/document?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
+        })
+      ).json()) as { sections: { pull_requests?: number[] }[] };
+      doc.sections.forEach((section, i) => {
+        section.pull_requests = i === 0 ? [20, 21] : [7];
+      });
+      await route.fulfill({ json: doc });
+    },
+  );
+  await go(page, `page=pulls&group=${ID}&pane=changes`);
+  const merged = page.locator("#review-section li", { hasText: "Merged" });
+  await expect(merged).toHaveCount(1);
+  await expect(merged).toHaveClass(/opacity-60/);
+  await shoot(page, "unit-done-changes");
 });
 
 test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
