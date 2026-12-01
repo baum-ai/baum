@@ -583,12 +583,17 @@ func readUnits(ctx context.Context, tx *sql.Tx, state, where string, args ...any
 // members. Every review's versions are kept as a group's, keyed by the
 // unit's ID. ErrNotFound when no chosen unit has id.
 func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error) {
+	return s.reviewable(ctx, shownUnits, id)
+}
+
+// reviewable is Reviewable reading units in state.
+func (s *Store) reviewable(ctx context.Context, state, id string) (Group, *Unit, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Group{}, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	units, err := readUnits(ctx, tx, shownUnits, `id=?`, id)
+	units, err := readUnits(ctx, tx, state, `id=?`, id)
 	if err != nil {
 		return Group{}, nil, err
 	}

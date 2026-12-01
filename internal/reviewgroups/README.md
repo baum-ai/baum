@@ -353,51 +353,11 @@ a pull request, or the feature scoper (`feature`, "Feature scoper" there);
 each keeps its own units ("Turning scopers on" there), beside the group
 scopers' units.
 `baum internal units <owner/name>` prints a repository's units as JSON.
-
-### Choosing among scopers
-
-When several scopers give the same work a unit, one of them is **chosen**
-(`Choose`, saved by `Store.ChooseUnits` after the scopers run), so a person
-sees and reviews each piece of open work once. Each unit records whether it
-was chosen and why (`chosen`, `choice`: "Chosen over …", or which unit was
-chosen over it). Units that were not chosen are kept, with their IDs, and
-read only by their scoper and the chooser: every read that lists, shows,
-reviews, approves or merges units (`Units` with no scoper, `AllUnits`,
-`UnitsOfPullRequest`, `UnitsOfSession`, `Unit`, `Reviewable`) reads chosen
-units alone, so they get no list row, "Part of" line, automatic review,
-approval or merge. Groups (stacks and the person's groups) are not choices:
-they are always shown, as before.
-
-- Two units compete when they share open work (an open pull request, or a
-  commit), or when one of them holds no open work and they share a merged
-  or closed pull request.
-- A unit a person changed is always chosen, and a unit sharing any of its
-  work, done work too, never is.
-- The other units are taken best score first; each is chosen unless it
-  competes with one chosen before it. So every open pull request is in one
-  chosen unit or in none. Ties go to the firmer scoper, then the older unit,
-  then the lower ID, so a run with no change chooses the same units.
-- The **score** adds:
-  - how firm the scoper's links are: Linear issue 5, agent session 4,
-    feature 3, Linear project 2, sprint (time window) 1;
-  - coverage: 6 × the unit's open pull requests and commits as a share of
-    the most a unit holds (8, `MaxUnitPullRequests`), so a unit that groups
-    more of the work outweighs a firmer one holding a single pull request;
-  - −1 for a split, a unit a scoper cut by count or by time (a title ending
-    "(3 of 21)");
-  - −1 for a catch-all, a Linear project unit packing several issue trees
-    (a title ending "and 2 more");
-  - +1 for the unit an earlier choice chose, so another unit must be
-    clearly better to replace it and units and their reviews do not flip
-    back and forth. A new unit is stored chosen, so new work is never
-    hidden, but has no choice recorded yet and gets no bonus.
-- A unit without a pull request or commit competes with none and is
-  chosen.
 A pull request's page shows the units it is in, and a unit's page its
 members (`UnitsAPI`, below). Unit reviews are read through the
 group routes by the unit's ID (`GET /api/groups/{id}`, its `versions`,
 `document`, `patch` and `file`), with `outdated` as `UnitOutdated` has it.
-`GET /api/groups` lists, after the groups and read the same way, every live
+`GET /api/groups` lists, after the groups and read the same way, every chosen
 unit with a pull request the review index lists (open or saved), so the
 app's lists and pages take units as groups and the list does not grow with
 all history.
@@ -441,6 +401,51 @@ units, and only the lookup of its units:
   unit's change or an issue's edit never makes the pull request's review
   out of date; the next review reads them as they are then. A stored
   review does not record the unit context it was written with.
+
+### Choosing among scopers
+
+When several scopers give the same work a unit, one of them is **chosen**
+(`Choose`, saved by `Store.ChooseUnits` after the scopers run), so a person
+sees and reviews each piece of open work once. Each unit records whether it
+was chosen and why (`chosen`, `choice`: "Chosen over …", or which unit was
+chosen over it). Units that were not chosen are kept, with their IDs, and
+read only by their scoper and the chooser: every read that lists, shows,
+reviews, approves or merges units (`Units` with no scoper, `AllUnits`,
+`UnitsOfPullRequest`, `UnitsOfSession`, `Unit`, `Reviewable`) reads chosen
+units alone, so they get no list row, "Part of" line, automatic review,
+approval or merge. Saving a review reads any live unit, so a review
+that finishes after its unit lost the choice is kept. Groups (stacks and the person's groups) are not choices:
+they are always shown, as before.
+
+- Two units compete when they share open work (an open pull request, or a
+  commit), or when one of them holds no open work and they share a merged
+  or closed pull request.
+- A unit a person changed is always chosen, and a unit sharing any of its
+  work, done work too, never is: from the change itself, which takes the
+  choice from the units it now shares work with.
+- The other units are taken best score first; each is chosen unless it
+  competes with one chosen before it. So every open pull request is in one
+  chosen unit or in none. Ties go to the firmer scoper, then the older unit,
+  then the lower ID, so a run with no change chooses the same units.
+- The **score** adds:
+  - how firm the scoper's links are: Linear issue 5, agent session 4,
+    feature 3, Linear project 2, sprint (time window) 1;
+  - coverage: 6 × the unit's open pull requests and commits as a share of
+    the most a unit holds (8, `MaxUnitPullRequests`), so a unit that groups
+    more of the work outweighs a firmer one holding a single pull request.
+    A sprint, a slice of time rather than of the work, gets no coverage
+    while a firmer unit holds any of its open work;
+  - −5 for a split, a unit a scoper cut by count or by time (a title ending
+    "(3 of 21)"): more than the firmness between any two scopers, so a
+    whole unit holding the same work beats a part cut from one;
+  - −1 for a catch-all, a Linear project unit packing several issue trees
+    (a title ending "and 2 more");
+  - +1 for the unit an earlier choice chose, so another unit must be
+    clearly better to replace it and units and their reviews do not flip
+    back and forth. A new unit is stored chosen, so new work is never
+    hidden, but has no choice recorded yet and gets no bonus.
+- A unit without a pull request or commit competes with none and is
+  chosen.
 
 ## Storage
 

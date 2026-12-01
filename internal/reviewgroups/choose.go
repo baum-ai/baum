@@ -21,13 +21,15 @@ var firmness = map[string]float64{
 }
 
 // The other parts of the score: coverage (0 to 1) is weighed by
-// coverageWeight, a split or a catch-all costs its penalty, and the unit
+// coverageWeight, a split or a catch-all costs its penalty (a split's is
+// more than the firmness between any two scopers, so a whole unit holding
+// the same work beats a part cut from one), and the unit
 // an earlier choice chose gets stickyBonus, so another candidate must be
 // clearly better to replace it. A new unit, stored chosen until the next
 // choice, gets no bonus: it has no Choice yet.
 const (
 	coverageWeight  = 6
-	splitPenalty    = 1
+	splitPenalty    = 5
 	catchAllPenalty = 1
 	stickyBonus     = 1
 )
@@ -72,6 +74,13 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 			}
 		}
 	}
+	// firmest is the firmest scoper's firmness holding each piece of work.
+	firmest := map[Ref]float64{}
+	for i, u := range out {
+		for _, ref := range all[i] {
+			firmest[ref] = max(firmest[ref], firmness[u.Scoper])
+		}
+	}
 	scores := make([]float64, len(out))
 	var people, rest []int
 	for i, u := range out {
@@ -79,7 +88,7 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 			people = append(people, i)
 			continue
 		}
-		scores[i] = score(u, min(1, float64(len(live[i]))/MaxUnitPullRequests))
+		scores[i] = score(u, coverage(u, live[i], firmest))
 		rest = append(rest, i)
 	}
 	slices.SortStableFunc(rest, func(a, b int) int {
@@ -160,9 +169,20 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	return out
 }
 
+// coverage is how much open work u holds (live), as a share of the most a
+// unit holds (MaxUnitPullRequests). A sprint, a slice of time rather than of
+// the work, gets none while a firmer unit holds any of its open work, so a
+// big sprint never outweighs the goals, issues or features its work belongs
+// to.
+func coverage(u Unit, live []Ref, firmest map[Ref]float64) float64 {
+	if u.Scoper == "time_window" && slices.ContainsFunc(live, func(ref Ref) bool { return firmest[ref] > firmness[u.Scoper] }) {
+		return 0
+	}
+	return min(1, float64(len(live))/MaxUnitPullRequests)
+}
+
 // score is a candidate's score: how firm its scoper's links are, plus its
-// weighed coverage (its open work as a share of the most a unit holds,
-// MaxUnitPullRequests), less its penalties, plus the current choice's bonus.
+// weighed coverage, less its penalties, plus the current choice's bonus.
 func score(u Unit, coverage float64) float64 {
 	s := firmness[u.Scoper] + coverageWeight*coverage
 	if splitTitle.MatchString(u.Title) {

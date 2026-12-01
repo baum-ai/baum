@@ -1268,11 +1268,10 @@ A repository's settings turn on the scopers it runs, side by side
 its own units, so the same work can be in a unit of each; after every run
 the chooser picks one unit per piece of open work, and only the chosen ones
 are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
-and a
-person's groups are units of their own scopers, which no setting turns off
-(`reviewgroups`, "Group scopers"). So is a unit a person changed on its
-page: it is the person's, and no scoper makes a unit holding any of its
-members again (`reviewgroups`, "Review units"). `UnitScopers` is the
+and a person's groups are units of their own scopers, which no setting
+turns off (`reviewgroups`, "Group scopers"). So is a unit a person changed
+on its page: it is the person's, and no scoper makes a unit holding any of
+its members again (`reviewgroups`, "Review units"). `UnitScopers` is the
 scheduler's units worker and readies a review's units:
 
 - **Run.** It runs every scoper that is on, then removes the units of the

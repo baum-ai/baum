@@ -58,13 +58,21 @@ func TestChooseScoring(t *testing.T) {
 		open:   openPulls(1, 2, 3, 4),
 		chosen: []string{"f"},
 	}, {
+		name: "a sprint gets no coverage over a firmer unit's work",
+		units: []Unit{
+			candidate("w", "time_window", "Week", 1, 2, 3, 4, 5, 6, 7, 8),
+			candidate("s", "session", "Session", 1),
+		},
+		open:   openPulls(1, 2, 3, 4, 5, 6, 7, 8),
+		chosen: []string{"s"},
+	}, {
 		name: "a split loses to the whole",
 		units: []Unit{
-			candidate("s", "session", "Sync (1 of 2)", 1, 2, 3, 4),
-			candidate("f", "feature", "Sync", 1, 2, 3, 4, 5),
+			candidate("f", "feature", "Sync (1 of 3)", 1, 2, 3, 4, 5, 6, 7, 8),
+			candidate("p", "linear_project", "Sync", 1, 2, 3, 4, 5, 6, 7, 8),
 		},
-		open:   openPulls(1, 2, 3, 4, 5),
-		chosen: []string{"f"},
+		open:   openPulls(1, 2, 3, 4, 5, 6, 7, 8),
+		chosen: []string{"p"},
 	}, {
 		name: "a catch-all project loses to the features it packs",
 		units: []Unit{
@@ -195,5 +203,18 @@ func TestChosenUnitsAreTheOnlyOnesShown(t *testing.T) {
 	}
 	if _, _, err := s.Reviewable(ctx, project[0].ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("review of a unit not chosen: %v", err)
+	}
+	// A review that finishes after its unit lost the choice is kept.
+	if err := s.Put(ctx, project[0].ID, 0, groupReview(t, "acme/widgets", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatalf("a finished review of a unit not chosen: %v", err)
+	}
+	// A person renaming the project unit makes it the choice at once.
+	name := "Our project"
+	rename := func(Group) (*string, []int, error) { return &name, nil, nil }
+	if _, err := s.UpdateWith(ctx, project[0].ID, rename); err != nil {
+		t.Fatal(err)
+	}
+	if shown, _ := s.Units(ctx, "acme/widgets", ""); !slices.Equal(unitIDs(shown), []string{project[0].ID}) {
+		t.Fatalf("after the person's edit %v, want the project's %s", unitIDs(shown), project[0].ID)
 	}
 }

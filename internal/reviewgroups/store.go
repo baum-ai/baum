@@ -635,8 +635,10 @@ func (s *Store) Put(ctx context.Context, id string, previous int, v store.Versio
 }
 
 // put is Put recording the commits without a pull request the version read.
+// It reads live units, chosen or not, so a review that finishes after its
+// unit lost the choice is still kept.
 func (s *Store) put(ctx context.Context, id string, previous int, v store.Version, commits []string) error {
-	g, _, err := s.Reviewable(ctx, id)
+	g, _, err := s.reviewable(ctx, liveUnits, id)
 	if err != nil {
 		return err
 	}
