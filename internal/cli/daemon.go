@@ -581,7 +581,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			changed()
 			// A repository may just have turned a unit scoper on or off.
 			if unitScopers != nil {
-				go refreshUnits(ctx, registry, unitScopers)
+				go refreshUnits(ctx, registry, unitScopers, true)
 			}
 			// A repository's decisions may just have been turned on or off.
 			timelineChanged()
@@ -662,10 +662,12 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				// A repository with a Linear scoper on gets its Linear units
 				// once Linear connects.
 				scopers := unitScopers
-				linearProvider.Connected = func() { refreshUnits(ctx, registry, scopers) }
-				// A time window moves on with time, and commits land on the
-				// default branch without a session: its units are scoped again
-				// every unitRefresh.
+				linearProvider.Connected = func() {
+					refreshUnits(ctx, registry, scopers, true, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
+				}
+				// Sprints move on with time, features with the feature log and
+				// Linear units with the pull requests naming their issues:
+				// their scopers run again every unitRefresh.
 				go func() {
 					ticker := time.NewTicker(unitRefresh)
 					defer ticker.Stop()
@@ -674,7 +676,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 						case <-ctx.Done():
 							return
 						case <-ticker.C:
-							refreshUnits(ctx, registry, scopers)
+							refreshUnits(ctx, registry, scopers, false, decisionlog.RefreshScopers...)
 						}
 					}
 				}()
@@ -1534,19 +1536,19 @@ func reviewUnitContext(units *reviewgroups.Store, scoper unitEnsurer, index func
 	return out
 }
 
-// unitRefresh is how often the review units of the repositories with the
-// time-window or feature scoper on are scoped again.
+// unitRefresh is how often the time-window, feature and Linear scopers
+// that are on run again (decisionlog.RefreshScopers).
 const unitRefresh = 15 * time.Minute
 
 // refreshUnits has each picked repository's units follow the scopers its
-// settings turn on.
-func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisionlog.UnitScopers) {
+// settings turn on (decisionlog.UnitScopers.Refresh).
+func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisionlog.UnitScopers, changed bool, always ...string) {
 	rows, err := registry.RepositoryRows(ctx)
 	if err != nil {
 		return
 	}
 	for _, r := range rows {
-		scopers.Refresh(ctx, r.Repository)
+		scopers.Refresh(ctx, r.Repository, changed, always...)
 	}
 }
 

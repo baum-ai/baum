@@ -360,23 +360,26 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	if got := count(); !maps.Equal(got, map[string]int{SessionScoperName: 1}) {
 		t.Fatal(got)
 	}
-	// Turning the Linear issue scoper on too: nothing changes while Linear
-	// cannot be read, then its units join the session scoper's.
+	// Turning the Linear issue scoper on too: the settings change runs it,
+	// and nothing changes while Linear cannot be read; the next 15-minute
+	// refresh brings its units beside the session scoper's.
 	f.registry.settings.UnitScopers = []string{SessionScoperName, LinearIssueScoperName}
 	issues.err = linear.ErrUnavailable
-	scopers.Refresh(ctx, "o/r")
+	scopers.Refresh(ctx, "o/r", true)
 	if got := count(); !maps.Equal(got, map[string]int{SessionScoperName: 1}) {
 		t.Fatal(got)
 	}
 	issues.err = nil
-	scopers.Refresh(ctx, "o/r")
+	scopers.Refresh(ctx, "o/r", false, RefreshScopers...)
 	both := map[string]int{SessionScoperName: 1, LinearIssueScoperName: 2}
 	if got := count(); !maps.Equal(got, both) {
 		t.Fatal(got)
 	}
 	before, _ := units.Units(ctx, "o/r", "")
-	// Linear disconnected: its scoper is skipped, and nothing fails.
+	// Linear disconnected: its scoper is skipped on a review, and nothing
+	// fails; a session's scope runs the session scoper alone.
 	issues.err = linear.ErrNotConnected
+	scopers.EnsureUnits(ctx, "o/r", nil)
 	if err := scopers.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
@@ -387,12 +390,12 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	// default, every scoper), it comes back under its ID.
 	issues.err = nil
 	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
-	scopers.Refresh(ctx, "o/r")
+	scopers.Refresh(ctx, "o/r", true)
 	if got := count(); !maps.Equal(got, map[string]int{LinearIssueScoperName: 2}) {
 		t.Fatal(got)
 	}
 	f.registry.settings.UnitScopers = nil
-	scopers.Refresh(ctx, "o/r")
+	scopers.Refresh(ctx, "o/r", true)
 	after, _ := units.Units(ctx, "o/r", "")
 	ids := func(us []reviewgroups.Unit) []string {
 		out := []string{}
@@ -408,6 +411,35 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	if !slices.Contains(repos.UnitScopers, LinearIssueScoperName) || !slices.Contains(repos.UnitScopers, LinearProjectScoperName) ||
 		!slices.Contains(repos.UnitScopers, SessionScoperName) {
 		t.Fatal("the scopers' names are the setting's")
+	}
+}
+
+// A refresh waiting on another run reads the settings once it runs: a
+// scoper turned off and on again meanwhile keeps its units.
+func TestUnitScopersRefreshReadsTheSettingsItActsOn(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units,
+		Others: map[string]UnitRunner{LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues}}}
+	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	if got, _ := units.Units(ctx, "o/r", LinearIssueScoperName); len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	// Off, and a refresh waits on the lock; on again before it runs.
+	f.registry.settings.UnitScopers = []string{}
+	scopers.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		scopers.Refresh(ctx, "o/r", true)
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
+	scopers.mu.Unlock()
+	<-done
+	if got, _ := units.Units(ctx, "o/r", LinearIssueScoperName); len(got) != 2 {
+		t.Fatalf("a stale read removed the units: %+v", got)
 	}
 }
 
@@ -445,9 +477,7 @@ func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 	f.registry.settings.UnitScopers = []string{LinearIssueScoperName, FeatureScoperName}
 	run := func() (chosen, all []reviewgroups.Unit) {
 		t.Helper()
-		if err := scopers.Run(ctx, "o/r"); err != nil {
-			t.Fatal(err)
-		}
+		scopers.Refresh(ctx, "o/r", false, RefreshScopers...)
 		chosen, _ = units.Units(ctx, "o/r", "")
 		all, _ = units.Candidates(ctx, "o/r")
 		return chosen, all

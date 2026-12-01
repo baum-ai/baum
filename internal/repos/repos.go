@@ -56,8 +56,8 @@ type Settings struct {
 	// UnitScopers are the review unit scopers the repository runs side by
 	// side (of UnitScopers); nil is every one (Scopers), and empty is none.
 	UnitScopers []string `json:"unit_scopers,omitzero"`
-	// UnitScoper is the single scoper an older app picks; a write turns it
-	// on (Checked, the settings PUT) and drops it.
+	// UnitScoper is the single scoper an older app picks: Checked turns it
+	// on and drops it.
 	UnitScoper string `json:"unit_scoper,omitempty"`
 	// UnitWindowDays is the length in days of the time-window scoper's
 	// windows when Linear has no cycles for the repository; zero is
@@ -83,16 +83,13 @@ const (
 )
 
 // Scopers are the review unit scopers the settings turn on, in the order
-// of UnitScopers: every one unless UnitScopers lists them, and an older
-// app's pick (UnitScoper) too. A Linear one runs only while Linear is
-// connected.
+// of UnitScopers: every one unless UnitScopers lists them. A Linear one
+// runs only while Linear is connected.
 func (s Settings) Scopers() []string {
 	if s.UnitScopers == nil {
 		return slices.Clone(UnitScopers)
 	}
-	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool {
-		return name != s.UnitScoper && !slices.Contains(s.UnitScopers, name)
-	})
+	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool { return !slices.Contains(s.UnitScopers, name) })
 }
 
 // WindowDays is the time-window scoper's window length in days.
