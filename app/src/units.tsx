@@ -278,7 +278,6 @@ export function useUnit(id: string, revision: unknown) {
   return { unit, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
-/** "3 pull requests · 2 commits · 2 issues": what a unit holds. */
 /** Its pull requests by what is left: those to review (open and not in
  *  `approved`, the reader's approvals) and its done ones. */
 function pullProgress(unit: Unit, approved: number[]) {
@@ -290,6 +289,8 @@ function pullProgress(unit: Unit, approved: number[]) {
   };
 }
 
+/** "3 pull requests · 2 commits · 2 issues": what a unit holds, or with done
+ *  work "1 to review · 2 merged · 2 issues". */
 export function unitCounts(unit: Unit, issueCount: number, approved: number[] = []) {
   const commits = unit.commits?.length ?? 0;
   const { open, done } = pullProgress(unit, approved);
@@ -304,7 +305,7 @@ export function unitCounts(unit: Unit, issueCount: number, approved: number[] = 
           `${of("merged")} merged`,
           `${of("closed")} closed`,
         ]
-          .filter((part, i) => i === 0 || !part.startsWith("0 "))
+          .filter((part) => !part.startsWith("0 "))
           .join(" · ");
   return `${pulls}${commits > 0 ? ` · ${count(commits, "commit", "commits")}` : ""}${
     issueCount > 0 ? ` · ${count(issueCount, "issue", "issues")}` : ""

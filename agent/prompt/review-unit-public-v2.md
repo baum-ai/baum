@@ -50,7 +50,9 @@ requests together".
     work, naming a done member as done ("#12, merged") only where it
     explains the open work;
   - put done members' hunks in sections of their own, after the open
-    work's, titled by what they did. Such a section has assessment level 1
+    work's, titled by what they did; a hunk an open member also makes is
+    open work. These sections do not count toward the logical sections
+    below. Such a section has assessment level 1
     and no risks or attention, and does not reuse a member section, which
     would copy its risks. Its summary says the work is done ("Merged in
     #12: …");
@@ -59,8 +61,9 @@ requests together".
     only where it bears on the open work, such as a contract an open member
     changes or relies on: report it as a risk in the open work's section.
 - **What the reader needs, in this order.** The overview's `text` first says
-  what the unit achieves, measured against its intent when it has one: is
-  the intent met, partly met, or exceeded by work outside it? Then how the
+  what the unit achieves with its open work (above), measured against its
+  intent when it has one: is the intent met, partly met, or exceeded by work
+  outside it? Then how the
   pull requests fit together: where one depends on another, and whether they
   must merge in a particular order; name a member (`#N`) only where its
   part matters to that. Three or four sentences in all, under 80 words, not
