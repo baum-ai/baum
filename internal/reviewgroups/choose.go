@@ -21,17 +21,19 @@ var firmness = map[string]float64{
 }
 
 // The other parts of the score: coverage (0 to 1) is weighed by
-// coverageWeight, a split or a catch-all costs its penalty (a split's is
-// more than the firmness between any two scopers, so a whole unit holding
-// the same work beats a part cut from one), and the unit
-// an earlier choice chose gets stickyBonus, so another candidate must be
-// clearly better to replace it. A new unit, stored chosen until the next
-// choice, gets no bonus: it has no Choice yet.
+// coverageWeight, a split or a catch-all costs its penalty (a split's is as
+// much as all of coverage, so a whole unit holding the same work beats a
+// part cut from one), and the unit an earlier choice chose gets
+// stickyBonus, so another candidate must be clearly better to replace it.
+// A new unit, stored chosen until the next choice, gets no bonus: it has no
+// Choice yet. A whole unit holding all of another's open work and more
+// scores at least containBonus more than it (Choose).
 const (
-	coverageWeight  = 6
-	splitPenalty    = 5
-	catchAllPenalty = 1
+	coverageWeight  = 12
+	splitPenalty    = 12
+	catchAllPenalty = 4
 	stickyBonus     = 1
+	containBonus    = 0.5
 )
 
 // splitTitle is a unit a scoper cut by count or by time: "… (3 of 21)".
@@ -96,6 +98,23 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 		}
 		scores[i] = score(u, coverage(u, live[i], firmest))
 		rest = append(rest, i)
+	}
+	// A whole unit (not a sprint, a split or a catch-all) with two or more
+	// open pull requests that holds all of another unit's open work and
+	// more outranks it, so coherent work is not shattered into the single
+	// pull requests firmer scopers hold. Fewest open pull requests first,
+	// so a containing unit's raised score carries to the units holding it.
+	byOpen := slices.Clone(rest)
+	slices.SortStableFunc(byOpen, func(a, b int) int { return len(live[a]) - len(live[b]) })
+	for _, i := range byOpen {
+		if len(live[i]) < 2 || !whole(out[i]) {
+			continue
+		}
+		for _, j := range rest {
+			if len(live[j]) > 0 && len(live[j]) < len(live[i]) && holdsAll(live[i], live[j]) {
+				scores[i] = max(scores[i], scores[j]+containBonus)
+			}
+		}
 	}
 	slices.SortStableFunc(rest, func(a, b int) int {
 		return cmp.Or(
@@ -193,16 +212,30 @@ func coverage(u Unit, live []Ref, firmest map[Ref]float64) float64 {
 // weighed coverage, less its penalties, plus the current choice's bonus.
 func score(u Unit, coverage float64) float64 {
 	s := firmness[u.Scoper] + coverageWeight*coverage
-	if splitTitle.MatchString(u.Title) {
+	if isSplit(u) {
 		s -= splitPenalty
 	}
-	if u.Scoper == "linear_project" && catchAllTitle.MatchString(u.Title) {
+	if isCatchAll(u) {
 		s -= catchAllPenalty
 	}
 	if u.Chosen && u.Choice != "" {
 		s += stickyBonus
 	}
 	return s
+}
+
+func isSplit(u Unit) bool { return splitTitle.MatchString(u.Title) }
+func isCatchAll(u Unit) bool {
+	return u.Scoper == "linear_project" && catchAllTitle.MatchString(u.Title)
+}
+
+// whole reports whether u is a unit of whole work: not a sprint, a split
+// or a catch-all.
+func whole(u Unit) bool { return u.Scoper != "time_window" && !isSplit(u) && !isCatchAll(u) }
+
+// holdsAll reports whether outer holds every ref of inner.
+func holdsAll(outer, inner []Ref) bool {
+	return !slices.ContainsFunc(inner, func(r Ref) bool { return !slices.Contains(outer, r) })
 }
 
 func pullNumber(ref Ref) int {

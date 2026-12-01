@@ -503,10 +503,10 @@ func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 		all, _ = units.Candidates(ctx, "o/r")
 		return chosen, all
 	}
-	// Each open pull request is in one issue unit, which holds it more
-	// firmly than the feature unit holding both.
+	// The feature unit holds both open pull requests, each of which an
+	// issue unit holds alone: the whole work wins.
 	chosen, all := run()
-	if len(all) != 3 || len(chosen) != 2 || chosen[0].Scoper != LinearIssueScoperName || chosen[1].Scoper != LinearIssueScoperName {
+	if len(all) != 3 || len(chosen) != 1 || chosen[0].Scoper != FeatureScoperName {
 		t.Fatalf("chosen %+v of %+v", chosen, all)
 	}
 	again, allAgain := run()
