@@ -560,9 +560,10 @@ test("a unit's page lists the other groupings of its work and switches to one", 
       'A person changed it. Chosen over "Review the pull requests of a session together" (session).',
     ),
     alternatives: [
+      // The unit left is the person's too, so no scoper changes it.
       {
         ...unitView(OPEN),
-        scoper: "session",
+        scoper: "manual",
         choice: '"Sprint 48" (manual) was chosen over it.',
       },
     ],

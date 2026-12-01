@@ -296,17 +296,17 @@ group of the person's.
   those that left.
 - `POST /api/groups/{id}/use` (`Store.UseUnit`, "Use this grouping") makes
   a unit, chosen or not, the chosen one of its work: it is taken over like
-  any change, and every unit sharing a pull request or commit with it, one
-  the person changed before too, is chosen no more. Those keep their IDs and
-  versions as candidates (`GET /api/units/{id}` lists them as its
-  `alternatives`), so the person can switch back.
+  any change, and every chosen unit sharing a pull request or commit with
+  it is taken over too and chosen no more. Those keep all their members,
+  IDs and versions as the person's candidates (`GET /api/units/{id}` lists
+  them as its `alternatives`), so the person can switch back; their work
+  the used unit does not hold gets a unit from its scoper's next run, as
+  the person's units not chosen hold no members.
 
 The person's choice wins over every scoper: `ReplaceUnits` leaves the members
 of the live units the person took over, from any scoper, out of a scoper's
 units (`heldMembers`, of the chosen ones), and does not make a unit that so
-loses members and keeps no pull request or commit; one it made before keeps
-all its members instead, a candidate the chooser does not choose, such as
-the unit a person switched away from. So a run neither changes the person's unit
+loses members and keeps no pull request or commit. So a run neither changes the person's unit
 nor puts its members in a second unit, while the rest of the scoper's work
 keeps its unit: a pull request a session opens later, or a member the person
 removed, which never joins the person's other members again. A group

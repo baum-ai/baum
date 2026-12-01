@@ -366,14 +366,10 @@ func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, un
 			return nil, err
 		}
 		// A person's unit keeps its members: the scoper's unit keeps the
-		// rest. One whose work the person's units hold all of is not made,
-		// or, made before, stays whole, a candidate the chooser does not
-		// choose.
-		if rest := slices.DeleteFunc(slices.Clone(u.Members), func(m Member) bool { return held[m.Ref] }); len(rest) < len(u.Members) {
-			switch {
-			case holdsWork(rest):
-				u.Members = rest
-			case u.ID == "":
+		// rest, unless they were all its work.
+		if n := len(u.Members); slices.ContainsFunc(u.Members, func(m Member) bool { return held[m.Ref] }) {
+			u.Members = slices.DeleteFunc(u.Members, func(m Member) bool { return held[m.Ref] })
+			if len(u.Members) < n && !holdsWork(u.Members) {
 				continue
 			}
 		}

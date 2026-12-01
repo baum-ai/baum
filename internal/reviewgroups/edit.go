@@ -245,9 +245,11 @@ func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Grou
 
 // UseUnit makes unit id the chosen one of its work, as "Use this grouping"
 // on another unit's page does: it becomes the person's (takeOver), so no
-// scoper's run or choice changes it, and every unit sharing its work, one
-// the person changed before too, is chosen no more. Those keep their IDs
-// and reviews, as candidates. id may be a unit not chosen, but not a group.
+// scoper's run or choice changes it, and every chosen unit sharing its work
+// is chosen no more. Those are taken over too, so they keep their members,
+// IDs and reviews, as candidates the person can switch back to; a scoper
+// makes a unit again of their work id does not hold. id may be a unit not
+// chosen, but not a group.
 func (s *Store) UseUnit(ctx context.Context, id string) (Group, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -259,7 +261,19 @@ func (s *Store) UseUnit(ctx context.Context, id string) (Group, error) {
 		return Group{}, err
 	}
 	u := units[0]
-	if err := takeOver(ctx, tx, &u, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+	replaced, err := readUnits(ctx, tx, shownUnits, `repository=? AND id<>? AND `+scoperUnits+`
+AND id IN (SELECT unit_id FROM unit_members WHERE (type,ref) IN (SELECT type,ref FROM unit_members WHERE unit_id=? AND type IN (?,?)))`,
+		u.Repository, u.ID, u.ID, string(MemberPullRequest), string(MemberCommit))
+	if err != nil {
+		return Group{}, err
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	for _, r := range replaced {
+		if err := takeOver(ctx, tx, &r, now); err != nil {
+			return Group{}, err
+		}
+	}
+	if err := takeOver(ctx, tx, &u, now); err != nil {
 		return Group{}, err
 	}
 	if err := writeMembers(ctx, tx, u, true); err != nil {
