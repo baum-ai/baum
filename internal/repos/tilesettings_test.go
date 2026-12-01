@@ -139,6 +139,10 @@ func TestUnitScopersAreSavedByTheRoutes(t *testing.T) {
 			t.Fatal(body, w.Code, w.Body)
 		}
 	}
+	// Every scoper is stored as the default, so one added later is on too.
+	if w := do(`{"automatic":null,"unit_scopers":["feature","time_window","linear_project","linear_issue","session"]}`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "unit_scopers") {
+		t.Fatal(w.Code, w.Body)
+	}
 	// None is a set too: only stacks and a person's groups.
 	if w := do(`{"automatic":null,"unit_scopers":[]}`); w.Code != http.StatusOK {
 		t.Fatal(w.Code, w.Body)

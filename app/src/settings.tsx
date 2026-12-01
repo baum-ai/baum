@@ -47,7 +47,6 @@ import {
   type AutomaticStatus,
   type Clone,
   type UnitScoper,
-  UNIT_SCOPERS,
   type Entry,
   type Job,
   type GitHubConnection,
@@ -3099,7 +3098,7 @@ function RepositoryReviews({
   const stored = () => ({
     mode: automaticMode(clone),
     decisions: clone.settings.decisions !== false,
-    scopers: clone.settings.unit_scopers ?? UNIT_SCOPERS,
+    scopers: storedScopers(clone),
     windowDays: clone.settings.unit_window_days ?? 14,
   });
   const [draft, setDraft] = useState(stored);
@@ -3133,8 +3132,7 @@ function RepositoryReviews({
       decisions: next.decisions ? null : false,
       // Left out, the daemon keeps the stored scopers; sent on every change
       // of them, as the stored ones lag behind a save in flight.
-      ...("scopers" in patch ||
-      next.scopers.join() !== (clone.settings.unit_scopers ?? UNIT_SCOPERS).join()
+      ...("scopers" in patch || next.scopers.join() !== storedScopers(clone).join()
         ? { unit_scopers: next.scopers }
         : {}),
       ...(next.windowDays === (clone.settings.unit_window_days ?? 14)
@@ -3207,12 +3205,12 @@ function RepositoryReviews({
           label="Review units"
           detail="Each grouping that is on makes its own units. Stacks and groups you make are always on."
         />
-        {unitScoperOrder.map((scoper) => (
+        {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
           <SettingRow
             key={scoper}
-            label={unitScoperName[scoper]}
+            label={name}
             htmlFor={`repository-unit-scoper-${scoper}`}
-            detail={unitScoperDetail[scoper]}
+            detail={detail}
           >
             <input
               id={`repository-unit-scoper-${scoper}`}
@@ -3222,8 +3220,8 @@ function RepositoryReviews({
               checked={draft.scopers.includes(scoper)}
               onChange={(event) =>
                 change({
-                  scopers: UNIT_SCOPERS.filter((s) =>
-                    s === scoper ? event.target.checked : latest.current.scopers.includes(s),
+                  scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
+                    id === scoper ? event.target.checked : latest.current.scopers.includes(id),
                   ),
                 })
               }
@@ -3252,42 +3250,52 @@ function RepositoryReviews({
         ) : null}
       </div>
       {draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project") ? (
-        <LinearConnectPrompt needed="this repository's review units are made from its Linear issues." />
+        <LinearConnectPrompt needed="this repository's Linear issue and project units need it." />
       ) : null}
     </section>
   );
 }
 
-/** The review unit scopers in the order the setting lists them. */
-const unitScoperOrder: UnitScoper[] = [
-  "session",
-  "feature",
-  "linear_issue",
-  "linear_project",
-  "time_window",
+/** The review unit scopers, in the order the setting lists them: what
+ *  each groups a repository's work by. */
+const UNIT_SCOPERS: { id: UnitScoper; name: string; detail: string }[] = [
+  {
+    id: "session",
+    name: "Agent sessions",
+    detail: "Group work by the goal of each agent session and the pull requests it opened.",
+  },
+  {
+    id: "feature",
+    name: "Features",
+    detail:
+      "Group work by feature of the feature log: its open pull requests, with its merged ones as context.",
+  },
+  {
+    id: "linear_issue",
+    name: "Linear issues",
+    detail:
+      "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
+  },
+  {
+    id: "linear_project",
+    name: "Linear projects",
+    detail:
+      "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
+  },
+  {
+    id: "time_window",
+    name: "Sprints",
+    detail:
+      "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
+  },
 ];
 
-/** Each review unit scoper's name in the setting. */
-const unitScoperName: Record<UnitScoper, string> = {
-  session: "Agent sessions",
-  feature: "Features",
-  linear_issue: "Linear issues",
-  linear_project: "Linear projects",
-  time_window: "Sprints",
-};
-
-/** What each review unit scoper groups a repository's work by. */
-const unitScoperDetail: Record<UnitScoper, string> = {
-  session: "Group work by the goal of each agent session and the pull requests it opened.",
-  linear_issue:
-    "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
-  linear_project:
-    "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
-  time_window:
-    "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
-  feature:
-    "Group work by feature of the feature log: its open pull requests, with its merged ones as context.",
-};
+/** The scopers a repository runs, in the setting's order; the daemon
+ *  stores every one as absent. */
+function storedScopers(clone: Clone): UnitScoper[] {
+  const stored = clone.settings.unit_scopers;
+  return UNIT_SCOPERS.map((s) => s.id).filter((id) => !stored || stored.includes(id));
+}
 
 /** What a repository has going on: its open pull requests, when baum last
  *  reviewed one of them, and how many reviews are running now. */

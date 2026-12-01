@@ -61,11 +61,18 @@ func (s Settings) Checked() (Settings, error) {
 			return s, fmt.Errorf("%w: %q is not a review unit scoper: one of %s", ErrInvalidSettings, name, strings.Join(UnitScopers, ", "))
 		}
 	}
-	// Stored as the set it turns on, in UnitScopers' order; nil stays nil.
-	if s.UnitScopers != nil {
-		s.UnitScopers = s.Scopers()
+	// An older app's pick turns its scoper on. The set is stored in
+	// UnitScopers' order, and as nil when it is every one, so a scoper
+	// added later is on too.
+	if s.UnitScopers != nil && s.UnitScoper != "" {
+		s.UnitScopers = append(slices.Clone(s.UnitScopers), s.UnitScoper)
 	}
 	s.UnitScoper = ""
+	if s.UnitScopers != nil {
+		if s.UnitScopers = s.Scopers(); len(s.UnitScopers) == len(UnitScopers) {
+			s.UnitScopers = nil
+		}
+	}
 	if s.UnitWindowDays != 0 && (s.UnitWindowDays < MinUnitWindowDays || s.UnitWindowDays > MaxUnitWindowDays) {
 		return s, fmt.Errorf("%w: a review unit window is %d to %d days, not %d", ErrInvalidSettings, MinUnitWindowDays, MaxUnitWindowDays, s.UnitWindowDays)
 	}

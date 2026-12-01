@@ -208,9 +208,9 @@ it("turns review unit scopers on and off and offers to connect Linear while a Li
     {
       automatic: null,
       decisions: null,
-      unit_scopers: ["session", "linear_issue", "linear_project", "feature"],
+      unit_scopers: ["session", "feature", "linear_issue", "linear_project"],
     },
-    { automatic: null, decisions: null, unit_scopers: ["session", "linear_project", "feature"] },
+    { automatic: null, decisions: null, unit_scopers: ["session", "feature", "linear_project"] },
   ]);
   expect(node.querySelector("#repository-unit-window")).toBeNull();
   const connect = [...node.querySelectorAll("button")].find(
