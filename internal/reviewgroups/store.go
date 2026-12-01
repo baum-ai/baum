@@ -376,7 +376,7 @@ func (s *Store) List(ctx context.Context) ([]Group, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	units, err := readUnits(ctx, tx, "deleted=0", groupWhere)
+	units, err := readUnits(ctx, tx, liveUnits, groupWhere)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +416,7 @@ func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (nam
 		return Group{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	units, err := readUnits(ctx, tx, "deleted=0", `id=?`, id)
+	units, err := readUnits(ctx, tx, liveUnits, `id=?`, id)
 	if err != nil {
 		return Group{}, err
 	}

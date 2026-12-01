@@ -20,8 +20,8 @@ const takenReason = "A person changed this unit, so baum's scopers leave it as i
 const methodAdded = "manual"
 
 // takeOver makes u the person's in tx: the manual scoper's, recording the
-// scoper it came from, with every member the person's. Its kind and intent
-// stay.
+// scoper it came from, with every member the person's, and chosen. Its kind
+// and intent stay.
 func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time) error {
 	if u.Scoper != ScoperManual {
 		u.TakenFrom, u.Scoper = u.Scoper, ScoperManual
@@ -31,7 +31,7 @@ func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time) error {
 	}
 	u.updated = now
 	reasons, _ := json.Marshal(u.Reasons)
-	_, err := tx.ExecContext(ctx, `UPDATE units SET scoper=?, taken_from=?, title=?, reasons=?, updated=? WHERE id=?`,
+	_, err := tx.ExecContext(ctx, `UPDATE units SET scoper=?, taken_from=?, title=?, reasons=?, updated=?, chosen=1 WHERE id=?`,
 		u.Scoper, u.TakenFrom, u.Title, string(reasons), now.UnixMilli(), u.ID)
 	return err
 }
@@ -127,7 +127,7 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 func editable(ctx context.Context, tx *sql.Tx, ids ...string) ([]Unit, error) {
 	out := make([]Unit, 0, len(ids))
 	for _, id := range ids {
-		units, err := readUnits(ctx, tx, "deleted=0", `id=?`, id)
+		units, err := readUnits(ctx, tx, liveUnits, `id=?`, id)
 		if err != nil {
 			return nil, err
 		}
