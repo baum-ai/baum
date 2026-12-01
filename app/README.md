@@ -198,11 +198,11 @@ the same keys (`useSettingsKeys`: Shift+J/K between sections, 1 to 3, j/k
 through the section's controls, Esc back to the list). Esc on the list, `u`, or the back link return to Repositories. The
 sections are **Reviews** (automatic reviews for this repository, decision
 capture and **Review units**, setting rows saved as they change with "Saved" by
-the heading, as Settings' sections are; Review units picks the unit scoper,
-`unit_scoper`: agent sessions, Linear issues, Linear projects, sprints or
-features, with **Sprint length** (`unit_window_days`, one to four weeks) for
-sprints, and for a
-Linear one while Linear is not connected a notice offers **Connect Linear**,
+the heading, as Settings' sections are; Review units is a switch per unit scoper
+the repository runs side by side, `unit_scopers` (all on when absent): agent
+sessions, features, Linear issues, Linear projects and sprints, with **Sprint
+length** (`unit_window_days`, one to four weeks) while sprints are on, and
+while a Linear one is on and Linear is not connected a notice offers **Connect Linear**,
 which starts the same sign-in as Settings › Integrations), **Prompts** (below; its line counts the custom ones and
 shows an attention dot as Settings › Prompts does) and **Registration** (the local
 clone, and **Remove registration**, which returns to the list). A repository not

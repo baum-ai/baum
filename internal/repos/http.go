@@ -93,12 +93,14 @@ func (r *Registry) HandlerWith(current CurrentName) http.Handler {
 		return s, fields, true
 	}
 	// merged applies a PUT's settings to the stored ones: the tiles merge
-	// member by member, and a request without unit_scoper (or
-	// unit_window_days) keeps the stored one, as an older app sends none.
+	// member by member, and a request without unit_scopers (or
+	// unit_window_days) keeps the stored ones, as an older app sends none;
+	// an older app's unit_scoper turns that scoper on.
 	merged := func(stored, s Settings, fields map[string]json.RawMessage) Settings {
 		s.Tiles = mergedTiles(stored.Tiles, s.Tiles, fields["tiles"])
-		if _, ok := fields["unit_scoper"]; !ok {
-			s.UnitScoper = stored.UnitScoper
+		if _, ok := fields["unit_scopers"]; !ok {
+			s.UnitScopers = stored.UnitScopers
+			_ = json.Unmarshal(fields["unit_scoper"], &s.UnitScoper)
 		}
 		if _, ok := fields["unit_window_days"]; !ok {
 			s.UnitWindowDays = stored.UnitWindowDays

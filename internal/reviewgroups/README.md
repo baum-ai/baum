@@ -203,8 +203,8 @@ feature, a Linear issue), with pull requests as members.
   request or a session is in; `Units` lists a repository's units of one
   scoper, chosen or not, or the chosen units of all; `RemovedUnits` lists a
   scoper's removed units, which it can bring back.
-- **Group scopers.** Two scopers run beside the one a repository picks, and
-  no pick removes their units: the stack scoper (`stack`, Stack groups) and
+- **Group scopers.** Two scopers run beside the ones a repository turns on,
+  and no setting removes their units: the stack scoper (`stack`, Stack groups) and
   the person's (`manual`): a group made with "Review together", or a stack
   group the person changed, is a unit of the person's (method `picked`), and
   no scoper's run changes it, as `ReplaceUnits` only touches the scoper's own
@@ -346,12 +346,12 @@ Every grouping takes this route, a person's group and a stack too:
 The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper"). A repository's
-settings can pick a Linear scoper instead (`linear_issue`, `linear_project`;
+settings turn on, beside it, Linear scopers (`linear_issue`, `linear_project`;
 `internal/decisionlog`, "Linear scopers"), the time-window scoper
 (`time_window`, "Time-window scoper" there), whose units hold commits without
 a pull request, or the feature scoper (`feature`, "Feature scoper" there);
-its units are then that scoper's alone ("Picking the scoper" there), beside
-the group scopers' units.
+each keeps its own units ("Turning scopers on" there), beside the group
+scopers' units.
 `baum internal units <owner/name>` prints a repository's units as JSON.
 
 ### Choosing among scopers

@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/baum-ai/baum/internal/appdb"
+	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/repos"
@@ -30,7 +31,7 @@ func newUnitsCommand() *cobra.Command {
 			defer func() { _ = store.Close() }()
 			scoper, _ := cmd.Flags().GetString("scoper")
 			if run, _ := cmd.Flags().GetString("run"); run != "" {
-				if err := runLinearScoper(cmd.Context(), path, store, run, args[0]); err != nil {
+				if err := runScoper(cmd.Context(), path, store, run, args[0]); err != nil {
 					return err
 				}
 			}
@@ -43,7 +44,7 @@ func newUnitsCommand() *cobra.Command {
 			return encoder.Encode(units)
 		}}
 	cmd.Flags().String("scoper", "", "only the units this scoper made, such as session (default: every scoper's)")
-	cmd.Flags().String("run", "", "first run this scoper (linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones, save its units and remove the other scopers' units, as picking it in the repository's settings would")
+	cmd.Flags().String("run", "", "first run this scoper (session, linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones, and save its units, keeping the other scopers' units")
 	return cmd
 }
 
@@ -60,10 +61,10 @@ type linearConnection interface {
 	decisionlog.CycleLookup
 }
 
-// runLinearScoper runs the Linear, time-window or feature scoper name for
-// repository, as the daemon would with the repository's setting on it: the
-// other scopers' units are removed (decisionlog.UnitScopers).
-func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store, name, repository string) error {
+// runScoper runs the session, Linear, time-window or feature scoper name for
+// repository, as the daemon would with it turned on in the repository's
+// settings; the other scopers' units stay (decisionlog.UnitScopers.RunScoper).
+func runScoper(ctx context.Context, path string, units *reviewgroups.Store, name, repository string) error {
 	var runner decisionlog.UnitRunner
 	store, err := decisionlog.Open(path, decisionlog.OpenOptions{})
 	if err != nil {
@@ -71,6 +72,17 @@ func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store
 	}
 	defer func() { _ = store.Close() }()
 	switch name {
+	case decisionlog.SessionScoperName:
+		registry, err := repos.Open(path)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = registry.Close() }()
+		cfg, err := config.Load(config.Overrides{})
+		if err != nil {
+			return err
+		}
+		runner = &decisionlog.SessionScoper{Scopes: &decisionlog.Scopes{Store: store, Registry: registry, Config: cfg}, Units: units}
 	case decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName:
 		runner = &decisionlog.LinearScoper{Project: name == decisionlog.LinearProjectScoperName, Store: store, Units: units, Linear: linearLookup(ctx)}
 	case decisionlog.WindowScoperName:
@@ -84,7 +96,7 @@ func runLinearScoper(ctx context.Context, path string, units *reviewgroups.Store
 	case decisionlog.FeatureScoperName:
 		runner = &decisionlog.FeatureScoper{Store: store, Units: units}
 	default:
-		return fmt.Errorf("--run takes %s, %s, %s or %s", decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName, decisionlog.FeatureScoperName)
+		return fmt.Errorf("--run takes %s, %s, %s, %s or %s", decisionlog.SessionScoperName, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName, decisionlog.FeatureScoperName)
 	}
 	scopers := &decisionlog.UnitScopers{Store: store, Units: units, Others: map[string]decisionlog.UnitRunner{name: runner}}
 	return scopers.RunScoper(ctx, repository, name)
