@@ -90,7 +90,7 @@ import {
   type PullRequestDecisionsRead,
 } from "./decisions";
 import { LoadingStatus } from "./nine-dots";
-import { useIssueLinks } from "./integrations";
+import { linkedIssuesSlot, useLinkedIssues } from "./linked-issues";
 import { DescriptionDialog } from "./description";
 import { RepositoryFileDialog } from "./repository-file";
 import { type RepositoryFileSources, RepositoryFileSourceContext } from "./repository-file-source";
@@ -374,7 +374,7 @@ export function LocalReview({
     covered && limit > 0 && changedLines > limit
       ? `Not reviewed automatically: it changes ${changedLines.toLocaleString("en-US")} lines, over the ${limit.toLocaleString("en-US")}-line limit.`
       : "";
-  const linkedIssues = useIssueLinks(pr);
+  const linkedIssues = useLinkedIssues(pr);
   const url = useUrlState();
   // The page reads a baum.review/2 version with its tile document, and a
   // baum.review/1 one as stored.
@@ -1180,9 +1180,10 @@ export function LocalReview({
                   back: { href: back.href, label: back.label },
                   generation: { state: generationState, rewriting: generating && Boolean(doc) },
                   actions: refreshButton,
-                  // The pull request's description and the stacks, groups and
-                  // linked issues it belongs to, under the title with its other
-                  // facts rather than as a notice over the review.
+                  // The pull request's description and the stacks and groups it
+                  // belongs to, under the title with its other facts rather than
+                  // as a notice over the review. Its linked issues are a group
+                  // of the rail, below Commits.
                   subtitle: (
                     <>
                       <Button
@@ -1207,7 +1208,6 @@ export function LocalReview({
                           Still applies to the newer commits
                         </span>
                       ) : null}
-                      {linkedIssues}
                       {groups.map((group) => (
                         <ViewerLink
                           key={group.id}
@@ -1484,6 +1484,7 @@ export function LocalReview({
                       )
                     : undefined
                 }
+                issues={linkedIssuesSlot(linkedIssues, pr)}
                 decisions={
                   decisions
                     ? {

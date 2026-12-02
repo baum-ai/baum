@@ -18,5 +18,9 @@ Linear's application settings.
 Issue lookup recognizes explicit Linear issue URLs for the connected workspace
 in a PR description. Only issue identifiers are sent to Linear. Successful
 lookups are cached in daemon memory for five minutes and cleared on account
-changes. Run `just oss-go test -race ./internal/integrations/...` to exercise
+changes. Opening one linked issue in the app also reads that issue's
+description, state, labels and first 50 comments by its identifier (`Issue`,
+served as `GET /api/prs/issue?id=linear:DEMO-12`). That read is not cached, and
+it needs the identifier to look like one and the returned URL to be on
+linear.app. Run `just oss-go test -race ./internal/integrations/...` to exercise
 callback handling, refresh and lookup with a simulated Linear API.

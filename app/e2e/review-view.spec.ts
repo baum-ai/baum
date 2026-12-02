@@ -921,16 +921,109 @@ test("k back to the first block, and to the first place, shows the review's head
   await expect.poll(top).toBe(0);
 });
 
-test("shows the linked issue beneath the pull request title", async ({ page }) => {
-  // Other tests disconnect the fixture's GitHub account. Supply its PR
-  // description here and exercise the daemon's provider registry and resolver.
-  await page.route("**/api/prs/description?*", (route) =>
-    route.fulfill({ json: { body: "Tracks https://linear.app/acme/issue/DEMO-42" } }),
+test("lists linked GitHub and Linear issues in the rail and opens one in the app", async ({
+  page,
+}) => {
+  const issues = [
+    {
+      id: "github:acme/demo#12",
+      provider: "github",
+      key: "#12",
+      title: "Reviews lose their place on reload",
+      state: "open",
+      url: "https://github.com/acme/demo/issues/12",
+      repository: "acme/demo",
+      number: 12,
+      closes: true,
+    },
+    {
+      id: "linear:DEMO-42",
+      provider: "linear",
+      key: "DEMO-42",
+      title: "Improve review navigation",
+      state: "In progress",
+      state_type: "started",
+      url: "https://linear.app/acme/issue/DEMO-42",
+    },
+  ];
+  await page.route("**/api/prs/issues?*", (route) => route.fulfill({ json: issues }));
+  await page.route("**/api/prs/issue?*", (route) => {
+    const id = new URL(route.request().url()).searchParams.get("id");
+    const issue = issues.find((each) => each.id === id)!;
+    return route.fulfill({
+      json: {
+        ...issue,
+        author: "sam",
+        created_at: "2026-11-30T10:00:00Z",
+        body: "Reloading the page **forgets** the section being read.",
+        labels: ["bug"],
+        comments_total: 1,
+        comments: [
+          {
+            author: "alex",
+            body: "Seen on the Files tab too.",
+            created_at: "2026-12-01T09:00:00Z",
+            url: "https://github.com/acme/demo/issues/12#issuecomment-1",
+          },
+        ],
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, PR7);
+  const rail = page.locator("#review-rail");
+  const group = rail.getByRole("button", { name: /^Linked issues/ });
+  await expect(group).toBeVisible();
+  // Each issue is a row of the group, below Commits.
+  const github = rail.getByRole("button", { name: /#12 Reviews lose their place on reload/ });
+  await expect(github).toBeVisible();
+  await expect(
+    rail.getByRole("button", { name: /DEMO-42 Improve review navigation/ }),
+  ).toBeVisible();
+  // The group lists them all in the pane.
+  await group.click();
+  const pane = page.locator("#review-section");
+  await expect(pane.getByRole("heading", { name: "Linked issues" })).toBeVisible();
+  await expect(pane.getByText("Closes on merge")).toBeVisible();
+  await expect(pane.getByText("In progress")).toBeVisible();
+  // An issue opens in the app, with its description and comments, and a way
+  // out to its tracker.
+  await github.click();
+  await expect(page).toHaveURL(/pane=issue&issue=github%3Aacme%2Fdemo%2312/);
+  await expect(
+    pane.getByRole("heading", { name: "Reviews lose their place on reload" }),
+  ).toBeVisible();
+  await expect(pane.getByText("forgets")).toBeVisible();
+  await expect(pane.getByText("Seen on the Files tab too.")).toBeVisible();
+  await expect(pane.getByRole("link", { name: "Open in GitHub" })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/demo/issues/12",
   );
-  await signedIn(page, PR7);
-  const issue = page.getByRole("link", { name: /DEMO-42 Improve review navigation/ });
-  await expect(issue).toHaveAttribute("href", "https://linear.app/acme/issue/DEMO-42");
-  await expect(issue).toContainText("In progress");
+  // The header no longer carries the issues.
+  await expect(page.locator(".local-group-link", { hasText: "DEMO-42" })).toHaveCount(0);
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(SHOTS, `linked-issue-${scheme}.png`) });
+    }
+    await group.click();
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(SHOTS, "linked-issues-light.png") });
+  }
+});
+
+test("leaves the rail without a Linked issues row when the pull request links none", async ({
+  page,
+}) => {
+  await page.route("**/api/prs/issues?*", (route) => route.fulfill({ json: [] }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, PR7);
+  const rail = page.locator("#review-rail");
+  await expect(rail.getByRole("button", { name: /^Commits/ })).toBeVisible();
+  await expect(rail.getByRole("button", { name: /^Linked issues/ })).toHaveCount(0);
 });
 
 test("a failed disconnect keeps the connection and can be tried again", async ({ page }) => {

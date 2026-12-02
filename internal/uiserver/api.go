@@ -71,6 +71,10 @@ type LocalAPI struct {
 	// GitHubReads serves /api/prs/threads, /api/prs/timeline and /api/issue:
 	// read-only GitHub answers for baum's MCP tools.
 	GitHubReads http.Handler
+	// LinkedIssues serves GET /api/prs/issues and /api/prs/issue: the issues
+	// linked to a pull request, GitHub's and the connected trackers'
+	// (LinkedIssuesHandler).
+	LinkedIssues http.Handler
 	// Groups serves /api/groups: review groups and their combined reviews
 	// (internal/reviewgroups).
 	Groups http.Handler
@@ -255,6 +259,9 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.Handle("GET /api/prs/threads", reads)
 	mux.Handle("GET /api/prs/timeline", reads)
 	mux.Handle("GET /api/issue", reads)
+	linkedIssues := provider(a.LinkedIssues, "linked_issues_unavailable")
+	mux.Handle("GET /api/prs/issues", linkedIssues)
+	mux.Handle("GET /api/prs/issue", linkedIssues)
 	mux.Handle("POST /api/prs/resolve-thread", update)
 	mux.Handle("GET /api/prs/failing-checks", update)
 	mux.Handle("GET /api/prs/checks", update)

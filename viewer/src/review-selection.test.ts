@@ -52,6 +52,14 @@ describe("readSelection", () => {
     expect(readSelection(new URLSearchParams("pane=commit"))).toEqual({ kind: "summary" });
   });
 
+  it("reads the linked issues and one issue", () => {
+    expect(readSelection(new URLSearchParams("pane=issues"))).toEqual({ kind: "issues" });
+    expect(
+      readSelection(new URLSearchParams("pane=issue&issue=github%3Aacme%2Fdemo%2312")),
+    ).toEqual({ kind: "issue", id: "github:acme/demo#12" });
+    expect(readSelection(new URLSearchParams("pane=issue"))).toEqual({ kind: "summary" });
+  });
+
   it("falls back to summary when a section or risk pane is missing its id", () => {
     expect(readSelection(new URLSearchParams("pane=section"))).toEqual({ kind: "summary" });
     expect(readSelection(new URLSearchParams("pane=risk&risk_section=sec_a"))).toEqual({
@@ -77,6 +85,8 @@ describe("withSelection", () => {
       { kind: "session" as const, id: "run_1" },
       { kind: "commits" as const },
       { kind: "commit" as const, id: "abc123" },
+      { kind: "issues" as const },
+      { kind: "issue" as const, id: "linear:DEMO-12" },
       { kind: "decisions" as const },
       { kind: "tile" as const, id: "overview" },
       { kind: "tile" as const, id: "sec_a", item: "rsk_1" },

@@ -29,10 +29,10 @@ func TestProviderRoutesAndOptionalResolver(t *testing.T) {
 		status                   int
 	}{
 		{"GET", "", "", `"id":"calendar"`, 200},
+		{"GET", "", "", `"resolves_issues":true,"id":"tracker"`, 200},
 		{"POST", "/calendar/connect", "", "https://calendar.example/connect", 200},
 		{"POST", "/calendar/disconnect", "", "", 204},
-		{"POST", "/issues", `{"description":"example"}`, `"title":"example"`, 200},
-		{"POST", "/issues", "oops", "", 400},
+		{"POST", "/issues", `{"description":"example"}`, "", 404},
 		{"POST", "/missing/connect", "", "", 404},
 	} {
 		w := httptest.NewRecorder()

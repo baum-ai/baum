@@ -4,7 +4,9 @@ package integrations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"time"
 )
 
 type Connection struct {
@@ -22,10 +24,39 @@ type Provider interface {
 }
 
 type Issue struct {
-	Key   string `json:"key"`
-	Title string `json:"title"`
-	State string `json:"state"`
-	URL   string `json:"url"`
+	Key       string `json:"key"`
+	Title     string `json:"title"`
+	State     string `json:"state"`
+	StateType string `json:"state_type,omitempty"`
+	URL       string `json:"url"`
+}
+
+// IssueComment is one comment on an issue, in Markdown.
+type IssueComment struct {
+	Author    string
+	Body      string
+	CreatedAt time.Time
+	URL       string
+}
+
+// IssueDetail is one issue with its description and comments, in Markdown.
+// The text is untrusted.
+type IssueDetail struct {
+	Issue
+	Author    string
+	CreatedAt time.Time
+	Body      string
+	Labels    []string
+	Comments  []IssueComment
+}
+
+// ErrIssueNotFound is an issue the provider cannot show: unknown, not
+// visible, or the provider is not connected.
+var ErrIssueNotFound = errors.New("issue not found")
+
+// An IssueReader reads one issue by the key its IssueResolver lists.
+type IssueReader interface {
+	Issue(ctx context.Context, key string) (IssueDetail, error)
 }
 
 // An IssueResolver recognizes its own references in a pull request description.
@@ -68,20 +99,6 @@ func Handler(providers ...Provider) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
-	mux.HandleFunc("POST /api/integrations/issues", func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Description string }
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-			http.Error(w, "Invalid description", http.StatusBadRequest)
-			return
-		}
-		issues := []Issue{}
-		for _, p := range providers {
-			if resolver, ok := p.(IssueResolver); ok {
-				issues = append(issues, resolver.Issues(r.Context(), req.Description)...)
-			}
-		}
-		reply(w, issues)
-	})
 	return mux
 }
 

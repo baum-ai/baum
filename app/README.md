@@ -1818,12 +1818,27 @@ with tooltips on hover and focus. The page reads again every two seconds while
 the daemon is still indexing or searching GitHub, then every five minutes. An
 older daemon without the capability gets a note to update baum.
 Settings › Connections lists the daemon's integration providers. Connect
-opens the provider in the system browser. A connected Linear workspace adds
-links below the pull request title for issues explicitly linked in the PR
-description, with each issue's identifier, title and workflow state. The page
-loads independently of these lookups. See the [Linear daemon
+opens the provider in the system browser. See the [Linear daemon
 provider](../internal/integrations/linear/README.md) for registration and
 credential storage.
+
+The PR page's rail has a **Linked issues** group below Commits (the viewer's
+`issues` slot, `linkedIssuesSlot` in `src/linked-issues.tsx`), read from the
+daemon's `GET /api/prs/issues`: the GitHub issues the pull request closes
+(GitHub's closing references, from closing keywords or the sidebar), then
+GitHub issues its description mentions (issue links, `owner/repo#N` and
+`#N`, outside code), then the Linear issues its description links to when a
+Linear workspace is connected. Each issue is a row of its own, listed under
+the group even in the flat rail, since there are few and they are what a
+reader looks for; the group row (`?pane=issues`) lists them in the pane with
+their state and, for a closing reference, "Closes on merge". An issue
+(`?pane=issue&issue=<id>`, `github:owner/repo#N` or `linear:KEY-N`) opens in
+the pane from `GET /api/prs/issue`: its title, state, author, labels,
+description and first comments as Markdown, and **Open in GitHub** or **Open
+in Linear**. The group is left out while the issues are read and when there
+are none; a failed read shows the group with a Retry. The page loads
+independently of these lookups. A pull request that still needs a local clone
+shows the same issues as plain links (`LinkedIssueLinks`).
 
 Settings (`?page=settings&section=…`, `SettingsPage` in `src/settings.tsx`)
 shows one section at a time, listed on the left with a line on where each
