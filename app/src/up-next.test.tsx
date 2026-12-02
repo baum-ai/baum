@@ -1616,6 +1616,29 @@ it("lists the files that conflict with the base", async () => {
   ).toEqual(["go.sum", "internal/app/app.go"]);
 });
 
+it("says why GitHub reports conflicts that git does not find", async () => {
+  entries = [mine(2, { merge: "conflict" })];
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  let several = false;
+  vi.mocked(fetch).mockImplementation(async (...args) =>
+    String(args[0]).includes("api/prs/conflicts")
+      ? Response.json({
+          head_sha: "head",
+          base_ref: "main",
+          base_sha: "base",
+          files: [],
+          several_merge_bases: several,
+        })
+      : original(...args),
+  );
+  await render();
+  expect(panel().textContent).toContain("GitHub has not caught up yet");
+  several = true;
+  await render();
+  expect(panel().textContent).toContain("share more than one merge base");
+  expect(panel().textContent).not.toContain("GitHub has not caught up yet");
+});
+
 it("opens an unresolved thread to its whole conversation", async () => {
   entries = [mine(2, { unresolved: 1 })];
   const original = vi.mocked(fetch).getMockImplementation()!;

@@ -5334,7 +5334,11 @@ then in the repository's first available clone fetches the head (when
 missing) and the base tip into `refs/baum/pull/<N>/` and runs `git merge-tree
 --write-tree --name-only -z` in the private mirror (`gitlocal.Repo.Conflicts`),
 which touches neither the working tree nor any branch; `files` is empty when
-the merge is clean. It needs git 2.38 or newer. Without an available clone with
+the merge is clean. A clean merge of two commits with more than one merge
+base (`git merge-base --all`) also answers `several_merge_bases: true`: git
+merges the bases into one ancestor first, while GitHub can report conflicts
+for such a pair until the base is merged into the head. It needs git 2.38 or
+newer. Without an available clone with
 a remote naming the repository it answers `no_clone` (`422`).
 
 `POST /api/prs/rerun-job` takes `{repository, pr, head_sha, job_id}`,

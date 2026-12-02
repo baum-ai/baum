@@ -459,7 +459,10 @@ with `GET api/prs/conflicts`. The daemon fetches the base branch's tip (and the
 head when missing) into the clone's `refs/baum/pull/<N>/` and merges them in
 memory with `git merge-tree --write-tree` (git 2.38 or newer), touching no
 working tree or branch. Without an available clone it answers `no_clone`, which
-the panel shows with a link to GitHub.
+the panel shows with a link to GitHub. When that merge is clean the panel says
+GitHub has not caught up yet, unless the answer has `several_merge_bases`: then
+GitHub will not catch up, and the panel says to merge the base into the branch
+and push.
 Source chips of a pull request's review stay in the app where the app has a
 place for them (`openSource` of the viewer, `src/review.tsx`). The **PR description**
 button in the review header (shortcut `d`) and the chip for the PR description
