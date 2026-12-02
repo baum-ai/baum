@@ -82,7 +82,7 @@ func (s *Service) LinkedIssues(ctx context.Context, repo github.Repository, numb
 			}
 			seen[strings.ToLower(id)] = true
 			key := "#" + strconv.Itoa(i.Number)
-			if !strings.EqualFold(i.Repository, repo.String()) {
+			if !strings.EqualFold(i.Repository, repo.Owner+"/"+repo.Name) {
 				key = i.Repository + key
 			}
 			out.Issues = append(out.Issues, LinkedIssue{ID: id, Provider: "github", Key: key, Title: bounded(i.Title, maxExcerpt), State: strings.ToLower(i.State),
@@ -133,13 +133,13 @@ func (s *Service) IssueMarkdown(ctx context.Context, repo github.Repository, num
 }
 
 var (
-	mentionURL  = regexp.MustCompile(`https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)/issues/([0-9]{1,9})\b`)
+	mentionURL  = regexp.MustCompile(`https://([A-Za-z0-9.-]+)/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)/issues/([0-9]{1,9})\b`)
 	mentionFull = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.#&-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)#([0-9]{1,9})\b`)
 	mentionBare = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/#&-])#([0-9]{1,9})\b`)
 )
 
 // mentions lists the issues a pull request description refers to, in order
-// of appearance, at most maxMentions distinct: GitHub issue URLs, owner/name#n
+// of appearance, at most maxMentions distinct: issue URLs on repo's host, owner/name#n
 // and bare #n (in repo). Code blocks and code spans are ignored. Some may be
 // pull requests; GitHub tells.
 func mentions(body string, repo github.Repository) []github.IssueRef {
@@ -151,7 +151,12 @@ func mentions(body string, repo github.Repository) []github.IssueRef {
 	var all []found
 	number := func(s string) int { n, _ := strconv.Atoi(s); return n }
 	for _, m := range mentionURL.FindAllStringSubmatchIndex(text, -1) {
-		all = append(all, found{m[0], github.IssueRef{Owner: text[m[2]:m[3]], Name: strings.TrimSuffix(text[m[4]:m[5]], ".git"), Number: number(text[m[6]:m[7]])}})
+		// Only issue URLs on the pull request's host, github.com or its
+		// Enterprise server.
+		if !strings.EqualFold(text[m[2]:m[3]], repo.Host) {
+			continue
+		}
+		all = append(all, found{m[0], github.IssueRef{Owner: text[m[4]:m[5]], Name: strings.TrimSuffix(text[m[6]:m[7]], ".git"), Number: number(text[m[8]:m[9]])}})
 	}
 	for _, m := range mentionFull.FindAllStringSubmatchIndex(text, -1) {
 		all = append(all, found{m[2], github.IssueRef{Owner: text[m[2]:m[3]], Name: text[m[4]:m[5]], Number: number(text[m[6]:m[7]])}})

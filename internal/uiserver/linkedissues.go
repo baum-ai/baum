@@ -129,11 +129,15 @@ func LinkedIssuesHandler(registry *repos.Registry, reads LinkedIssueReads, track
 		}
 		id := r.URL.Query().Get("id")
 		if m := githubIssueID.FindStringSubmatch(id); m != nil {
+			// The id names owner/name as GitHub's nameWithOwner does; the
+			// issue is on the pull request's host, Enterprise included.
 			issueRepo, err := github.ParseRepository(m[1])
-			if err != nil || issueRepo.Host != repo.Host {
+			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
+			issueRepo.Host = repo.Host
+			name := issueRepo.Owner + "/" + issueRepo.Name
 			issueNumber, _ := strconv.Atoi(m[2])
 			issue, err := reads.IssueMarkdown(r.Context(), issueRepo, issueNumber)
 			if err != nil {
@@ -146,11 +150,11 @@ func LinkedIssuesHandler(registry *repos.Registry, reads LinkedIssueReads, track
 				return
 			}
 			key := "#" + strconv.Itoa(issue.Number)
-			if !strings.EqualFold(issue.Repository, repo.String()) {
-				key = issue.Repository + key
+			if !strings.EqualFold(name, repo.Owner+"/"+repo.Name) {
+				key = name + key
 			}
-			detail := issueDetail{ID: "github:" + issue.Repository + "#" + strconv.Itoa(issue.Number), Provider: "github", Key: key, Title: issue.Title, State: issue.State,
-				StateReason: issue.StateReason, URL: issue.URL, Repository: issue.Repository, Number: issue.Number, Author: issue.Author, CreatedAt: issue.CreatedAt,
+			detail := issueDetail{ID: "github:" + name + "#" + strconv.Itoa(issue.Number), Provider: "github", Key: key, Title: issue.Title, State: issue.State,
+				StateReason: issue.StateReason, URL: issue.URL, Repository: name, Number: issue.Number, Author: issue.Author, CreatedAt: issue.CreatedAt,
 				Body: issue.Body, Labels: issue.Labels, CommentsTotal: issue.CommentsTotal, Comments: make([]issueComment, 0, len(issue.Comments))}
 			for _, c := range issue.Comments {
 				detail.Comments = append(detail.Comments, issueComment{Author: c.Author, Body: c.Body, CreatedAt: c.CreatedAt, URL: c.URL})

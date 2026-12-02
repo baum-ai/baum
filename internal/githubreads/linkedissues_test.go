@@ -77,6 +77,25 @@ func TestLinkedIssuesClosingThenMentions(t *testing.T) {
 	}
 }
 
+// On an Enterprise server GitHub still names repositories owner/name, so the
+// pull request's own issues keep their short key.
+func TestLinkedIssuesOnEnterprise(t *testing.T) {
+	t.Setenv("GH_HOST", "ghe.example.com")
+	var sent []string
+	s := queryService(func(string, map[string]any) string {
+		return `{"data":{"repository":{"pullRequest":{"body":"","closingIssuesReferences":{"nodes":[` +
+			`{"number":1,"title":"Closing","state":"OPEN","stateReason":null,"url":"https://ghe.example.com/acme/app/issues/1","repository":{"nameWithOwner":"acme/app"}},` +
+			`{"number":2,"title":"Elsewhere","state":"OPEN","stateReason":null,"url":"https://ghe.example.com/acme/lib/issues/2","repository":{"nameWithOwner":"acme/lib"}}]}}}}}`
+	}, &sent)
+	got, err := s.LinkedIssues(context.Background(), github.Repository{Host: "ghe.example.com", Owner: "acme", Name: "app"}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Issues) != 2 || got.Issues[0].Key != "#1" || got.Issues[0].ID != "github:acme/app#1" || got.Issues[1].Key != "acme/lib#2" {
+		t.Errorf("enterprise: %+v", got.Issues)
+	}
+}
+
 func TestLinkedIssuesWithoutMentionsIsOneRequestAndNeverNull(t *testing.T) {
 	var sent []string
 	s := queryService(func(string, map[string]any) string {
@@ -108,6 +127,16 @@ func TestMentions(t *testing.T) {
 	want := "acme/app#1 acme/app#2 Other-Org/lib.js#3 x/y#4 acme/app#10 acme/app#9 acme/app#15"
 	if strings.Join(got, " ") != want {
 		t.Errorf("got  %s\nwant %s", strings.Join(got, " "), want)
+	}
+	// On an Enterprise server, issue URLs on that host count and github.com's
+	// do not.
+	ghe := github.Repository{Host: "ghe.example.com", Owner: "acme", Name: "app"}
+	got = nil
+	for _, r := range mentions("https://github.com/x/y/issues/4 https://GHE.example.com/x/y/issues/5 #6", ghe) {
+		got = append(got, r.Owner+"/"+r.Name+"#"+itoa(r.Number))
+	}
+	if strings.Join(got, " ") != "x/y#5 acme/app#6" {
+		t.Errorf("enterprise: %v", got)
 	}
 	var many strings.Builder
 	for i := 1; i <= 30; i++ {
