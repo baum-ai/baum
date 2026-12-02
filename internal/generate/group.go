@@ -61,6 +61,28 @@ type GroupMember struct {
 	Done string
 }
 
+// openHunks are the hunks of diff a group's members to review make, those of
+// a member that is not done work (GroupMember.Done), in diff order: nil when
+// no member is done, so every hunk follows the outline's own rules.
+func openHunks(members []GroupMember, hunkMembers map[string][]int, diff []bundle.Hunk) []string {
+	open := map[int]bool{}
+	for _, m := range members {
+		if m.Done == "" {
+			open[m.Number] = true
+		}
+	}
+	if len(open) == len(members) {
+		return nil
+	}
+	out := []string{}
+	for _, hunk := range diff {
+		if slices.ContainsFunc(hunkMembers[hunk.ID], func(n int) bool { return open[n] }) {
+			out = append(out, hunk.ID)
+		}
+	}
+	return out
+}
+
 // MaxGroupMembers bounds a group; internal/reviewgroups enforces it on
 // definitions, and its scopers cut units to it.
 const MaxGroupMembers = reviewgroups.MaxUnitPullRequests

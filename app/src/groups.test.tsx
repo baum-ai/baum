@@ -309,11 +309,20 @@ it("asks for no review of a unit whose open pull requests the reader all approve
   expect(
     unitLabel(group([1, 3], { unit: { kind: "feature", intent: "", scoper: "session" } })),
   ).toBe("Unit of 2");
-  // A review section is done work when it covers no pull request to review.
-  expect(doneSection(unit([1]), [7])).toBe("merged");
-  expect(doneSection(unit([1]), [1, 7])).toBe("approved");
+  // A review section is done work when every pull request it covers is.
+  expect(doneSection(unit([1]), [7])).toBe("Merged");
+  expect(doneSection(unit([1]), [1, 7])).toBe("Approved by you");
   expect(doneSection(unit([1]), [3, 7])).toBeNull();
   expect(doneSection(group([1, 3]), [1])).toBeNull();
+  // A pull request no longer in the unit is not done work, and one closed
+  // unmerged is "Closed", not "Merged".
+  expect(doneSection(unit([1]), [9])).toBeNull();
+  expect(
+    doneSection(
+      group([1, 8], { unit: { kind: "feature", intent: "", scoper: "session", closed: [8] } }),
+      [8],
+    ),
+  ).toBe("Closed");
 });
 
 it("renders a group as one row with its members nested when expanded", async () => {

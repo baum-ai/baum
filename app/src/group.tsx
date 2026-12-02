@@ -1091,10 +1091,7 @@ function GroupReviewPage({
         renderSectionLabels={sectionLabels}
         // A unit review's section of only merged or approved work is done
         // work, read as context.
-        sectionDone={(section) => {
-          const done = doneSection(group, section.pull_requests);
-          return done === "merged" ? "Merged" : done === "approved" ? "Approved by you" : null;
-        }}
+        sectionDone={(section) => doneSection(group, section.pull_requests)}
         hunkPatches={patches}
         {...rail}
       />

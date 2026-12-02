@@ -3325,10 +3325,7 @@ function GroupPanel({
           ) : null}
         </RiskCard>
       ) : null}
-      {whatChanged(doc, (section) => {
-        const done = doneSection(group, section.pull_requests);
-        return done === "merged" ? "Merged" : done === "approved" ? "Approved by you" : null;
-      }).map((block) => (
+      {whatChanged(doc, (section) => doneSection(group, section.pull_requests)).map((block) => (
         <section key={block.title} className="upnext-block" aria-label={block.title}>
           <h3 className="upnext-label">{block.title}</h3>
           {block.lead ? (

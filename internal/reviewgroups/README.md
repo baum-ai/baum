@@ -587,7 +587,10 @@ prepared and run as below, with its kind, intent and evidence.
    stage. The run is marked `StagedRun.Unit`: an
    overview text over `agent.UnitOverviewWords` words, or an outline of more
    than `agent.UnitMaxSections` sections, is sent back for repair while
-   repairs remain, and the context keeps only its `area`. Their line
+   repairs remain, and the context keeps only its `area`. With done members,
+   `StagedRun.OpenHunks` names the hunks of the members to review: one in no
+   section is sent back too, and only sections holding one count toward the
+   bound. Their line
    anchors are first moved to where each hunk is in the merged diff, by the
    member's own hunk ranges (`review.FitPreviousHunkAnchors`). To every
    draft and to the document the host adds `stack` (title: the name on one

@@ -272,17 +272,21 @@ export function splitDone<P extends { number: number; state: string }>(
   };
 }
 
-/** Whether a section of a unit's review holds only done work, and which:
- *  "merged" when every pull request it covers merged, "approved" when they
- *  are all done and the reader approved one; null otherwise. */
+/** The label of a section of a unit's review that covers only done work:
+ *  "Merged" when every pull request it covers merged, "Closed" when they all
+ *  closed unmerged, else "Approved by you" when each is merged, closed or
+ *  approved. Null when one is to review or no longer in the unit. */
 export function doneSection(
-  group: Pick<ReviewGroup, "members" | "unit">,
+  group: Pick<ReviewGroup, "unit">,
   pulls: number[] | undefined,
-): "merged" | "approved" | null {
-  if (!group.unit || !pulls?.length) return null;
-  const { toReview, approved } = unitProgress(group);
-  if (pulls.some((n) => toReview.some((p) => p.number === n))) return null;
-  return pulls.some((n) => approved.some((p) => p.number === n)) ? "approved" : "merged";
+): "Merged" | "Closed" | "Approved by you" | null {
+  const { merged = [], closed = [], approved = [] } = group.unit ?? {};
+  if (!pulls?.length) return null;
+  if (pulls.every((n) => merged.includes(n))) return "Merged";
+  if (pulls.every((n) => closed.includes(n))) return "Closed";
+  return pulls.every((n) => merged.includes(n) || closed.includes(n) || approved.includes(n))
+    ? "Approved by you"
+    : null;
 }
 
 /** A unit that asks the reader for no review: it has open pull requests and
