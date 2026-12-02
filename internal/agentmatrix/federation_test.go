@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -47,8 +48,15 @@ func TestFederationFetchesAGitHubIdentityToken(t *testing.T) {
 	if err != nil || string(data) != token {
 		t.Fatalf("token file = %q, %v", data, err)
 	}
-	if info, _ := os.Stat(file); info.Mode().Perm() != 0o600 {
-		t.Fatalf("token file mode = %v", info.Mode().Perm())
+	// Windows reports a synthesized mode, not the file's ACL.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Fatalf("token file mode = %v, want 0600", mode)
+		}
 	}
 }
 
