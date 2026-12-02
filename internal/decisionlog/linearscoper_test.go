@@ -514,3 +514,37 @@ func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 		t.Fatalf("a second run chose %+v, then %+v", chosen, again)
 	}
 }
+
+// countingRunner counts its runs.
+type countingRunner struct{ runs int }
+
+func (c *countingRunner) Run(context.Context, string) error {
+	c.runs++
+	return nil
+}
+
+// A settings change that changes the sprint length scopes the sprints
+// again; one that changes something else does not.
+func TestUnitScopersRefreshRescopesSprintsOfANewLength(t *testing.T) {
+	ctx := context.Background()
+	f, units, _ := newLinearFixture(t)
+	window := &countingRunner{}
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Others: map[string]UnitRunner{WindowScoperName: window}}
+	f.registry.settings.UnitScopers = []string{WindowScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	if window.runs != 1 {
+		t.Fatalf("first refresh ran the sprints %d times", window.runs)
+	}
+	if _, err := units.ReplaceUnits(ctx, "o/r", WindowScoperName, []reviewgroups.Unit{{Title: "Week", Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(1)}}}}); err != nil {
+		t.Fatal(err)
+	}
+	scopers.Refresh(ctx, "o/r", true)
+	if window.runs != 1 {
+		t.Fatalf("an unchanged length ran the sprints again: %d", window.runs)
+	}
+	f.registry.settings.UnitWindowDays = 7
+	scopers.Refresh(ctx, "o/r", true)
+	if window.runs != 2 {
+		t.Fatalf("a new length ran the sprints %d times, want 2", window.runs)
+	}
+}

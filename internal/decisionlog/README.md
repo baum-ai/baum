@@ -1286,7 +1286,9 @@ scheduler's units worker and readies a review's units:
   scopes of its pull request's sessions and runs the session scoper when
   any has one, and the other scopers that are on, whose Linear reads the
   cache mostly answers. A settings change runs the scopers turned on since
-  a repository's last run that have no units; Linear connecting runs the
+  a repository's last run that have no units, and the time-window scoper
+  when the sprint length changed (or the change is the first since the
+  daemon started); Linear connecting runs the
   Linear and time-window scopers too. Every 15 minutes the daemon runs the
   time-window, feature and Linear scopers that are on (`RefreshScopers`):
   sprints move on with time and commits land without a session, features
