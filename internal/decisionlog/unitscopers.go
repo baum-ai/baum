@@ -35,9 +35,17 @@ type UnitScopers struct {
 	Log    *slog.Logger
 
 	mu sync.Mutex
-	// seen is the scopers each repository turned on at its last refresh
-	// after a change, to tell the ones the next change turned on.
-	seen map[string][]string
+	// seen is the scopers each repository turned on, and its sprint length,
+	// at its last refresh after a change, to tell what the next change
+	// turned on or changed.
+	seen map[string]seenSettings
+}
+
+// seenSettings is what a refresh after a change records of a repository's
+// settings: the scopers it turns on and its sprint length.
+type seenSettings struct {
+	scopers []string
+	window  int
 }
 
 // unitState is what a run reads of a repository under the lock: the
@@ -45,8 +53,9 @@ type UnitScopers struct {
 // the last refresh after a change (known false before one).
 type unitState struct {
 	enabled []string
+	window  int
 	units   []reviewgroups.Unit
-	seen    []string
+	seen    seenSettings
 	known   bool
 }
 
@@ -111,13 +120,13 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 	if err != nil {
 		return err
 	}
-	state := unitState{enabled: settings.Scopers(), units: units}
+	state := unitState{enabled: settings.Scopers(), window: settings.UnitWindowDays, units: units}
 	state.seen, state.known = u.seen[repository]
 	if record {
 		if u.seen == nil {
-			u.seen = map[string][]string{}
+			u.seen = map[string]seenSettings{}
 		}
-		u.seen[repository] = state.enabled
+		u.seen[repository] = seenSettings{scopers: state.enabled, window: state.window}
 	}
 	var errs []error
 	for _, name := range due(state) {
@@ -177,14 +186,16 @@ var RefreshScopers = []string{WindowScoperName, FeatureScoperName, LinearIssueSc
 
 // Refresh runs the scopers of always that the repository turns on and, when
 // changed (its settings changed, or Linear connected), those turned on
-// since the last such refresh, or before one, that have no units; it removes the
+// since the last such refresh, or before one, that have no units, and the
+// sprint scoper when the sprint length may have changed; it removes the
 // units of the scopers turned off. A repository with nothing to run costs
 // two reads.
 func (u *UnitScopers) Refresh(ctx context.Context, repository string, changed bool, always ...string) {
 	err := u.run(ctx, repository, changed, func(s unitState) []string {
 		return s.on(func(name string) bool {
-			fresh := !s.has(name) && (!s.known || !slices.Contains(s.seen, name))
-			return slices.Contains(always, name) || changed && fresh
+			fresh := !s.has(name) && (!s.known || !slices.Contains(s.seen.scopers, name))
+			resized := name == WindowScoperName && (!s.known || s.window != s.seen.window)
+			return slices.Contains(always, name) || changed && (fresh || resized)
 		})
 	})
 	if err != nil && ctx.Err() == nil {
