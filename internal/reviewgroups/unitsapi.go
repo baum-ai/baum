@@ -68,12 +68,14 @@ const maxIssueReads = 24
 
 // UnitView is a unit as the pull request page shows it.
 type UnitView struct {
-	ID      string   `json:"id"`
-	Scoper  string   `json:"scoper"`
-	Kind    Kind     `json:"kind"`
-	Title   string   `json:"title"`
-	Intent  string   `json:"intent"`
-	Reasons []string `json:"reasons"`
+	ID     string `json:"id"`
+	Scoper string `json:"scoper"`
+	// TakenFrom is the scoper a unit of the person's came from.
+	TakenFrom string   `json:"taken_from,omitempty"`
+	Kind      Kind     `json:"kind"`
+	Title     string   `json:"title"`
+	Intent    string   `json:"intent"`
+	Reasons   []string `json:"reasons"`
 	// Choice is why the chooser chose the unit, or which unit it chose
 	// over it.
 	Choice       string            `json:"choice"`
@@ -85,8 +87,9 @@ type UnitView struct {
 	Commits []UnitCommit `json:"commits"`
 	// Alternatives are, on GET /api/units/{id}, the units not chosen that
 	// share its work (Store.Alternatives), each with the Choice that says
-	// which unit was chosen over it.
+	// which unit was chosen over it; ChosenOver marks those it is this one.
 	Alternatives []UnitView `json:"alternatives,omitempty"`
+	ChosenOver   bool       `json:"chosen_over,omitempty"`
 }
 
 // Why is why a member is in its unit, as the member records it. A Linear
@@ -196,6 +199,9 @@ func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	views[0].Alternatives = views[1:]
+	for i := range views[0].Alternatives {
+		views[0].Alternatives[i].ChosenOver = alternatives[i].Choice == describe(u)+" was chosen over it."
+	}
 	respond(w, http.StatusOK, map[string]any{"unit": views[0]})
 }
 
@@ -243,7 +249,7 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 		return nil, err
 	}
 	for _, u := range units {
-		v := UnitView{ID: u.ID, Scoper: u.Scoper, Kind: u.Kind, Title: u.Title, Intent: u.Intent, Reasons: u.Reasons, Choice: u.Choice,
+		v := UnitView{ID: u.ID, Scoper: u.Scoper, Kind: u.Kind, Title: u.Title, Intent: u.Intent, Reasons: u.Reasons, Choice: u.Choice, TakenFrom: u.TakenFrom,
 			PullRequests: []UnitPullRequest{}, Issues: []UnitIssue{}, Sessions: []UnitSession{}, Commits: []UnitCommit{}}
 		if v.Reasons == nil {
 			v.Reasons = []string{}

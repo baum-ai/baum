@@ -500,9 +500,7 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
     /repository=acme%2Fdemo&pr=7$/,
   );
   await expect(sprint.getByText("#3", { exact: true })).toBeVisible();
-  await expect(
-    sprint.getByText('"Reuse the hosted review viewer" (session) was chosen over it.'),
-  ).toBeVisible();
+  await expect(sprint.getByText("baum chose this page's unit instead.")).toBeVisible();
   await expect(sprint.getByRole("button", { name: "Use this grouping" })).toBeEnabled();
 });
 
@@ -511,7 +509,7 @@ test("a unit's page lists the other groupings of its work and switches to one", 
 }) => {
   test.slow();
   const SPRINT = "unit-e2e-sprint";
-  const sprintView = (scoper: string, choice: string): Unit => ({
+  const sprintView = (scoper: string, choice: string, more: Partial<Unit> = {}): Unit => ({
     ...unitView(OPEN),
     id: SPRINT,
     scoper,
@@ -522,13 +520,15 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     issues: [],
     sessions: [],
     choice,
+    ...more,
   });
   const project: Unit = {
     ...unitView(OPEN.slice(0, 1)),
     id: "unit-e2e-project",
     scoper: "linear_project",
     title: "Review navigation: Header and 2 more",
-    choice: '"Review the pull requests of a session together" (session) was chosen over it.',
+    // It lost to another unit than this page's.
+    choice: '"Improve review navigation" (Linear issue) was chosen over it.',
   };
   const answers: Answers = {
     groups: [unitGroup({ versions: 1 })],
@@ -538,7 +538,8 @@ test("a unit's page lists the other groupings of its work and switches to one", 
       alternatives: [
         sprintView(
           "time_window",
-          '"Review the pull requests of a session together" (session) was chosen over it.',
+          '"Review the pull requests of a session together" (agent session) was chosen over it.',
+          { chosen_over: true },
         ),
         project,
       ],
@@ -557,22 +558,25 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   const usedView: Unit = {
     ...sprintView(
       "manual",
-      'A person changed it. Chosen over "Review the pull requests of a session together" (session).',
+      'A person changed it. Chosen over "Review the pull requests of a session together" (agent session).',
+      { taken_from: "time_window" },
     ),
     alternatives: [
-      // The unit left is the person's too, so no scoper changes it.
+      // The unit left is kept by the person, so no scoper changes it.
       {
         ...unitView(OPEN),
         scoper: "manual",
-        choice: '"Sprint 48" (manual) was chosen over it.',
+        taken_from: "session",
+        choice: '"Sprint 48" (sprint, yours) was chosen over it.',
+        chosen_over: true,
       },
     ],
   };
-  const sent: string[] = [];
+  const sent: unknown[] = [];
   await page.route(
     (url) => url.pathname.endsWith(`/api/groups/${SPRINT}/use`),
     async (route) => {
-      sent.push(route.request().method());
+      sent.push(route.request().postDataJSON());
       answers.groups = [used];
       await route.fulfill({ json: used });
     },
@@ -593,10 +597,11 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   await expect(others).toHaveCount(2);
   await expect(others.first()).toContainText("Sprint");
   await expect(others.first()).toContainText("Sprint 48");
-  await expect(others.first()).toContainText(
-    '"Review the pull requests of a session together" (session) was chosen over it.',
-  );
+  await expect(others.first()).toContainText("baum chose this page's unit instead.");
   await expect(others.nth(1)).toContainText("Linear project");
+  await expect(others.nth(1)).toContainText(
+    '"Improve review navigation" (Linear issue) was chosen over it.',
+  );
   await expect(others.first().getByRole("link", { name: "#11" })).toHaveAttribute(
     "href",
     /repository=acme%2Fdemo&pr=11$/,
@@ -606,13 +611,15 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   await others.first().getByRole("button", { name: "Use this grouping" }).click();
   // The person goes on to the unit they chose, now theirs.
   await expect(page).toHaveURL(new RegExp(`[?&]group=${SPRINT}(&|$)`));
-  expect(sent).toEqual(["POST"]);
+  expect(sent).toEqual([{ from: ID }]);
   await expect(page.getByRole("heading", { level: 1, name: "Sprint 48" })).toBeVisible();
   await expect(page.getByText("Edited by you")).toBeVisible();
   await page.getByRole("button", { name: "2 pull requests" }).click();
-  await expect(
-    page.getByRole("region", { name: "Unit members" }).locator(".local-unit-alternative"),
-  ).toContainText('"Sprint 48" (manual) was chosen over it.');
+  const left = page
+    .getByRole("region", { name: "Unit members" })
+    .locator(".local-unit-alternative");
+  await expect(left).toContainText("Agent session · kept by you");
+  await expect(left).toContainText("You chose this page's unit instead.");
   await shoot(
     page,
     "unit-alternatives-used",

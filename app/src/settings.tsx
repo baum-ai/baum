@@ -47,6 +47,7 @@ import {
   type AutomaticStatus,
   type Clone,
   type UnitScoper,
+  UNIT_SCOPERS,
   type Entry,
   type Job,
   type GitHubConnection,
@@ -3255,40 +3256,6 @@ function RepositoryReviews({
     </section>
   );
 }
-
-/** The review unit scopers, in the order the setting lists them: what
- *  each groups a repository's work by. */
-const UNIT_SCOPERS: { id: UnitScoper; name: string; detail: string }[] = [
-  {
-    id: "session",
-    name: "Agent sessions",
-    detail: "Group work by the goal of each agent session and the pull requests it opened.",
-  },
-  {
-    id: "feature",
-    name: "Features",
-    detail:
-      "Group work by feature of the feature log: its open pull requests, with its merged ones as context.",
-  },
-  {
-    id: "linear_issue",
-    name: "Linear issues",
-    detail:
-      "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
-  },
-  {
-    id: "linear_project",
-    name: "Linear projects",
-    detail:
-      "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
-  },
-  {
-    id: "time_window",
-    name: "Sprints",
-    detail:
-      "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
-  },
-];
 
 /** The scopers a repository runs, in the setting's order; the daemon
  *  stores every one as absent. */

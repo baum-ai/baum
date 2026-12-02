@@ -127,7 +127,7 @@ func TestChooseScoring(t *testing.T) {
 
 func TestChooseRecordsWhy(t *testing.T) {
 	got := Choose([]Unit{candidate("p", "linear_project", "Project", 1, 2), candidate("i", "linear_issue", "Issue", 1, 2)}, openPulls(1, 2))
-	if got[1].Choice != `Chosen over "Project" (linear_project).` || got[0].Choice != `"Issue" (linear_issue) was chosen over it.` {
+	if got[1].Choice != `Chosen over "Project" (Linear project).` || got[0].Choice != `"Issue" (Linear issue) was chosen over it.` {
 		t.Fatalf("choices %q, %q", got[0].Choice, got[1].Choice)
 	}
 	if again := Choose(got, openPulls(1, 2)); !slices.Equal(chosenIDs(again), []string{"i"}) || again[1].Choice != got[1].Choice {
@@ -169,7 +169,7 @@ func TestChooseAPersonsUnitWins(t *testing.T) {
 	if ids := chosenIDs(got); !slices.Equal(ids, []string{"m", "m2", "s"}) {
 		t.Fatalf("chosen %v", ids)
 	}
-	if got[1].Choice != `A person changed it. Chosen over "Issue" (linear_issue), "Window" (time_window).` {
+	if got[1].Choice != `A person changed it. Chosen over "Issue" (Linear issue), "Window" (sprint).` {
 		t.Fatalf("choice %q", got[1].Choice)
 	}
 }
@@ -272,11 +272,11 @@ func TestUsingAnotherGrouping(t *testing.T) {
 		t.Fatal(err)
 	}
 	chosen, _ := s.Unit(ctx, issue.ID)
-	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (linear_issue) was chosen over it.` {
+	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (Linear issue) was chosen over it.` {
 		t.Fatalf("alternatives %+v %v", alts, err)
 	}
 
-	if _, err := s.UseUnit(ctx, project.ID); err != nil {
+	if _, _, err := s.UseUnit(ctx, project.ID, issue.ID); err != nil {
 		t.Fatal(err)
 	}
 	shown(project.ID)
@@ -298,7 +298,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 	}
 
 	// Back to the issue's unit: the person's earlier choice gives way.
-	if _, err := s.UseUnit(ctx, issue.ID); err != nil {
+	if _, _, err := s.UseUnit(ctx, issue.ID, project.ID); err != nil {
 		t.Fatal(err)
 	}
 	shown(issue.ID)
@@ -308,26 +308,27 @@ func TestUsingAnotherGrouping(t *testing.T) {
 	if alts, _ := s.Alternatives(ctx, back); !slices.Equal(unitIDs(alts), []string{project.ID}) {
 		t.Fatalf("alternatives after switching back %v", unitIDs(alts))
 	}
-	if _, err := s.UseUnit(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := s.UseUnit(ctx, "missing", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("using a missing unit: %v", err)
 	}
 }
 
 func TestChooseLeavesAPersonsUnitTheyChoseAgainst(t *testing.T) {
 	before := candidate("m", ScoperManual, "Mine before", 1, 2)
-	before.TakenFrom, before.Chosen, before.Choice = "feature", false, `"Mine now" (manual) was chosen over it.`
+	before.TakenFrom, before.Chosen, before.Choice = "feature", false, `"Mine now" (Linear issue, yours) was chosen over it.`
 	now := candidate("n", ScoperManual, "Mine now", 1, 2)
 	now.TakenFrom = "linear_issue"
 	got := Choose([]Unit{before, now, candidate("s", "session", "Session", 2)}, openPulls(1, 2))
 	if ids := chosenIDs(got); !slices.Equal(ids, []string{"n"}) || got[0].Choice != before.Choice ||
-		got[1].Choice != `A person changed it. Chosen over "Session" (session).` {
+		got[1].Choice != `A person changed it. Chosen over "Session" (agent session).` {
 		t.Fatalf("chosen %v: %+v", ids, got)
 	}
 }
 
-// Using a unit that holds part of the chosen unit's work: the unit left
-// keeps all its members and its review, as the person's candidate, and the
-// rest of its work gets a unit from its scoper's next run.
+// Using a unit that holds part of the chosen unit's work, and back, round
+// after round: the unit left keeps all its members and its review, as the
+// person's candidate, the rest of its work gets a unit from its scoper's
+// run, and no round leaves another unit behind.
 func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
@@ -338,55 +339,69 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		}
 		return out
 	}
-	feature, err := s.ReplaceUnits(ctx, "acme/widgets", "feature", []Unit{{Title: "Sync", Members: pulls(1, 2, 3)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	window, err := s.ReplaceUnits(ctx, "acme/widgets", "time_window", []Unit{{Title: "Week", Members: pulls(1)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Put(ctx, feature[0].ID, 0, groupReview(t, "acme/widgets", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.UseUnit(ctx, window[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	// The feature scoper runs again: its unit is the person's now, so it
-	// makes one of the work the week does not hold.
-	again, err := s.ReplaceUnits(ctx, "acme/widgets", "feature", []Unit{{Title: "Sync", Members: pulls(1, 2, 3)}})
-	if err != nil || len(again) != 1 || !slices.Equal(refs(again[0]), []Ref{PullRequestRef(2), PullRequestRef(3)}) {
-		t.Fatalf("the feature scoper's run %+v %v", again, err)
-	}
-	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3)); err != nil {
-		t.Fatal(err)
-	}
-	for n, want := range map[int]string{1: window[0].ID, 2: again[0].ID} {
-		if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", n); !slices.Equal(unitIDs(got), []string{want}) {
-			t.Fatalf("units of #%d %v, want %s", n, unitIDs(got), want)
+	// run is a scoper's run, in the unit it made before when it has one.
+	run := func(scoper, title string, members []Member) []Unit {
+		t.Helper()
+		unit := Unit{Title: title, Members: members}
+		if own, _ := s.Units(ctx, "acme/widgets", scoper); len(own) > 0 {
+			unit.ID = own[0].ID
 		}
+		saved, err := s.ReplaceUnits(ctx, "acme/widgets", scoper, []Unit{unit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3)); err != nil {
+			t.Fatal(err)
+		}
+		return saved
 	}
-	week, _ := s.Unit(ctx, window[0].ID)
-	alts, _ := s.Alternatives(ctx, week)
-	if !slices.Equal(unitIDs(alts), []string{feature[0].ID}) || len(alts[0].Members) != 3 {
-		t.Fatalf("alternatives of the week %+v", alts)
+	shown := func(n int) []string {
+		got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", n)
+		return unitIDs(got)
 	}
-	if latest, err := s.Latest(ctx, feature[0].ID); err != nil || latest.Metadata.Version != 1 {
-		t.Fatalf("the unit left lost its review: %+v %v", latest.Metadata, err)
-	}
-	// Back to the whole feature.
-	if _, err := s.UseUnit(ctx, feature[0].ID); err != nil {
+	sync := run("feature", "Sync", pulls(1, 2, 3))[0]
+	week := run("time_window", "Week", pulls(1))[0]
+	if err := s.Put(ctx, sync.ID, 0, groupReview(t, "acme/widgets", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3)); err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range []int{1, 2, 3} {
-		if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", n); !slices.Equal(unitIDs(got), []string{feature[0].ID}) {
-			t.Fatalf("units of #%d %v after switching back", n, unitIDs(got))
+	for round := range 3 {
+		if _, _, err := s.UseUnit(ctx, week.ID, sync.ID); err != nil {
+			t.Fatal(err)
+		}
+		// The feature scoper makes a unit of the work the week does not
+		// hold: Sync is the person's now.
+		rest := run("feature", "Sync", pulls(1, 2, 3))
+		if len(rest) != 1 || rest[0].ID == sync.ID || !slices.Equal(refs(rest[0]), []Ref{PullRequestRef(2), PullRequestRef(3)}) {
+			t.Fatalf("round %d: the feature scoper's run %+v", round, rest)
+		}
+		run("time_window", "Week", pulls(1))
+		if !slices.Equal(shown(1), []string{week.ID}) || !slices.Equal(shown(2), []string{rest[0].ID}) {
+			t.Fatalf("round %d: units of #1 %v, of #2 %v", round, shown(1), shown(2))
+		}
+		chosen, _ := s.Unit(ctx, week.ID)
+		alts, _ := s.Alternatives(ctx, chosen)
+		if !slices.Equal(unitIDs(alts), []string{sync.ID}) || len(alts[0].Members) != 3 {
+			t.Fatalf("round %d: alternatives of the week %+v", round, alts)
+		}
+		if latest, err := s.Latest(ctx, sync.ID); err != nil || latest.Metadata.Version != 1 {
+			t.Fatalf("round %d: the unit left lost its review: %+v %v", round, latest.Metadata, err)
+		}
+
+		// Back to the whole of Sync: the feature scoper's unit of the rest
+		// goes, the week is the person's candidate.
+		if _, _, err := s.UseUnit(ctx, sync.ID, week.ID); err != nil {
+			t.Fatal(err)
+		}
+		run("feature", "Sync", pulls(1, 2, 3))
+		run("time_window", "Week", pulls(1))
+		for _, n := range []int{1, 2, 3} {
+			if !slices.Equal(shown(n), []string{sync.ID}) {
+				t.Fatalf("round %d: units of #%d %v after switching back", round, n, shown(n))
+			}
+		}
+		chosen, _ = s.Unit(ctx, sync.ID)
+		if alts, _ := s.Alternatives(ctx, chosen); !slices.Equal(unitIDs(alts), []string{week.ID}) {
+			t.Fatalf("round %d: alternatives of Sync %v", round, unitIDs(alts))
 		}
 	}
 }

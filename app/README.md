@@ -1652,11 +1652,14 @@ buttons until a change goes through. They go through
 longer changes it. **Change how units are made** links to the repository's
 Review units setting. Under the members, **Also grouped as** lists the
 unit's `alternatives` from `api/units/{id}`, the other scopers' units of the
-same work that were not chosen, each with its scoper, title, pull requests
-and why this unit was chosen over it; with none, the list is not drawn.
-**Use this grouping** on one (`POST api/groups/{id}/use`) makes it the
-person's chosen unit, reads the lists again so their rows and "Part of"
-lines hold it, and goes on to its page, where the unit left is one of its
+same work that were not chosen, each with its scoper (one the person keeps
+as "Agent session · kept by you"), title, pull requests and why it was not
+chosen: "baum chose this page's unit instead.", "You chose this page's unit
+instead." once this unit is the person's, or the choice naming another
+unit; with none, the list is not drawn. **Use this grouping** on one
+(`POST api/groups/{id}/use` with this unit as `from`) makes it the person's
+chosen unit, reads the lists again so their rows and "Part of" lines hold
+it, and goes on to its page, where the unit left is one of its
 alternatives. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",

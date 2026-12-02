@@ -8,7 +8,7 @@ import {
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
-import { appURL, request, type PR } from "./api";
+import { appURL, request, UNIT_SCOPERS, type PR } from "./api";
 import { DecisionsRevision } from "./decisions";
 import { LinearIcon } from "./integrations";
 import { LoadingStatus } from "./nine-dots";
@@ -41,6 +41,8 @@ export type Unit = {
   id: string;
   /** The scoper that made it; `manual` once a person changed it. */
   scoper?: string;
+  /** The scoper a unit of the person's came from. */
+  taken_from?: string;
   kind: string;
   title: string;
   intent: string;
@@ -53,8 +55,10 @@ export type Unit = {
   /** Why it was chosen, or which unit was chosen over it. */
   choice?: string;
   /** On its own page (`api/units/<id>`): the units not chosen that share
-   *  its work, the other ways it was grouped. */
+   *  its work, the other ways it was grouped; `chosen_over` marks those the
+   *  page's unit was chosen over. */
   alternatives?: Unit[];
+  chosen_over?: boolean;
 };
 
 /** The review units a pull request is in, none until read or when the daemon
@@ -138,15 +142,13 @@ export const kindLabel: Record<string, string> = {
   investigation: "Investigation",
 };
 
-/** The scoper that grouped a unit, in words; `manual` is the person's. */
-const scoperLabel: Record<string, string> = {
-  session: "Agent session",
-  feature: "Feature",
-  linear_issue: "Linear issue",
-  linear_project: "Linear project",
-  time_window: "Sprint",
-  manual: "Edited by you",
-};
+/** The scoper that grouped a unit, in words: a unit of the person's says
+ *  where it came from, kept by them. */
+function scoperLabel({ scoper, taken_from }: Unit) {
+  const one = (id = "") => UNIT_SCOPERS.find((s) => s.id === id)?.one ?? id;
+  if (scoper !== "manual") return one(scoper);
+  return taken_from ? `${one(taken_from)} · kept by you` : "Edited by you";
+}
 
 const stateLabel: Record<string, string> = { open: "Open", closed: "Closed", merged: "Merged" };
 
@@ -567,7 +569,7 @@ export function UnitMembers({
               <div className="local-group-member-title">
                 <span className="local-unit-this">
                   <Badge size="compact" className="flex-none">
-                    {scoperLabel[other.scoper ?? ""] ?? other.scoper}
+                    {scoperLabel(other)}
                   </Badge>
                   <span className="local-unit-name" title={other.title}>
                     {other.title || "Review unit"}
@@ -591,7 +593,15 @@ export function UnitMembers({
                       </span>
                     ),
                   )}
-                  {other.choice ? <span className="text-secondary">{other.choice}</span> : null}
+                  {other.chosen_over || other.choice ? (
+                    <span className="text-secondary">
+                      {!other.chosen_over
+                        ? other.choice
+                        : unit.scoper === "manual"
+                          ? "You chose this page's unit instead."
+                          : "baum chose this page's unit instead."}
+                    </span>
+                  ) : null}
                 </span>
               </div>
               {edit?.use ? (

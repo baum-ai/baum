@@ -244,9 +244,24 @@ func pullNumber(ref Ref) int {
 	return n
 }
 
-// describe names a unit in a choice: its title and scoper.
+// scoperNames name the scopers in a choice; a scoper not named here is
+// named as it is.
+var scoperNames = map[string]string{
+	"session":        "agent session",
+	"feature":        "feature",
+	"linear_issue":   "Linear issue",
+	"linear_project": "Linear project",
+	"time_window":    "sprint",
+}
+
+// describe names a unit in a choice: its title and scoper, or that the
+// person kept or changed it.
 func describe(u Unit) string {
-	return fmt.Sprintf("%q (%s)", cmp.Or(strings.TrimSpace(u.Title), "Review unit"), u.Scoper)
+	by := cmp.Or(scoperNames[u.Scoper], u.Scoper)
+	if u.TakenFrom != "" {
+		by = cmp.Or(scoperNames[u.TakenFrom], u.TakenFrom) + ", yours"
+	}
+	return fmt.Sprintf("%q (%s)", cmp.Or(strings.TrimSpace(u.Title), "Review unit"), by)
 }
 
 // Alternatives returns the live units not chosen that share a pull request
@@ -256,8 +271,7 @@ func (s *Store) Alternatives(ctx context.Context, u Unit) ([]Unit, error) {
 	if u.isGroup() {
 		return []Unit{}, nil
 	}
-	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+`
-AND id IN (SELECT unit_id FROM unit_members WHERE (type,ref) IN (SELECT type,ref FROM unit_members WHERE unit_id=? AND type IN (?,?)))`,
+	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+` AND `+sharesWork,
 		u.Repository, u.ID, u.ID, string(MemberPullRequest), string(MemberCommit))
 }
 

@@ -29,6 +29,46 @@ export type Clone = {
 /** What a repository's review units are made at: an agent session's goal,
  *  a Linear issue, a Linear project, a sprint (a time window) or a feature. */
 export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window" | "feature";
+
+/** The review unit scopers, in the order the setting lists them: what
+ *  each groups a repository's work by, named as the setting lists them and,
+ *  `one`, as a unit's badge names its scoper. */
+export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: string }[] = [
+  {
+    id: "session",
+    one: "Agent session",
+    name: "Agent sessions",
+    detail: "Group work by the goal of each agent session and the pull requests it opened.",
+  },
+  {
+    id: "feature",
+    one: "Feature",
+    name: "Features",
+    detail:
+      "Group work by feature of the feature log: its open pull requests, with its merged ones as context.",
+  },
+  {
+    id: "linear_issue",
+    one: "Linear issue",
+    name: "Linear issues",
+    detail:
+      "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
+  },
+  {
+    id: "linear_project",
+    one: "Linear project",
+    name: "Linear projects",
+    detail:
+      "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
+  },
+  {
+    id: "time_window",
+    one: "Sprint",
+    name: "Sprints",
+    detail:
+      "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
+  },
+];
 /** A repository's tile settings: the library types pinned to it. */
 export type TileSettings = { types?: string[] };
 export type Repository = {

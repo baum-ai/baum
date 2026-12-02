@@ -5382,6 +5382,11 @@ dialog.local-message-reader[open] {
 .local-unit-alternative + .local-unit-alternative {
   border-top: 1px solid var(--border-subtle);
 }
+/* The scoper's badge and the title wrap rather than cut the title short. */
+.local-unit-alternative .local-unit-this {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+}
 @media (max-width: 600px) {
   .local-unit-alternative {
     grid-template-columns: minmax(0, 1fr);

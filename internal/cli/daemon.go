@@ -854,6 +854,12 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		if decisionStore != nil {
 			groupsAPI.Facts = decisionStore.UnitFacts
 		}
+		if unitScopers != nil {
+			scopers := unitScopers
+			groupsAPI.Rescope = func(ctx context.Context, repository string, names []string) {
+				scopers.Refresh(ctx, repository, false, names...)
+			}
+		}
 		savedInboxes := inboxes.Open(database)
 		// The app's Inbox, and which saved inboxes hold each pull request;
 		// the desktop app's badge and tray count what it lists.

@@ -102,7 +102,7 @@ export function useUnitEdit({
     ? (id: string) =>
         void run(
           `use:${id}`,
-          () => request(`api/groups/${encodeURIComponent(id)}/use`, {}, "POST"),
+          () => request(`api/groups/${encodeURIComponent(id)}/use`, { from: group.id }, "POST"),
           () => navigate(appURL(`?page=pulls&group=${encodeURIComponent(id)}`)),
         )
     : undefined;

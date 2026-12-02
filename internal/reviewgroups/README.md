@@ -294,20 +294,24 @@ group of the person's.
   one's kind, intent and reasons, a new ID and no review. Each keeps at least
   one pull request or commit; this one keeps its ID and versions, outdated by
   those that left.
-- `POST /api/groups/{id}/use` (`Store.UseUnit`, "Use this grouping") makes
-  a unit, chosen or not, the chosen one of its work: it is taken over like
-  any change, and every chosen unit sharing a pull request or commit with
-  it is taken over too and chosen no more. Those keep all their members,
-  IDs and versions as the person's candidates (`GET /api/units/{id}` lists
-  them as its `alternatives`), so the person can switch back; their work
-  the used unit does not hold gets a unit from its scoper's next run, as
-  the person's units not chosen hold no members.
+- `POST /api/groups/{id}/use` `{"from"}` (`Store.UseUnit`, "Use this
+  grouping" on unit `from`'s page) makes a unit, chosen or not, the chosen
+  one of its work: it is taken over like any change, and every chosen unit
+  sharing a pull request or commit with it is chosen no more. `from`, when
+  it is one of those, is taken over too: it keeps all its members, its ID
+  and its versions as the person's candidate (`GET /api/units/{id}` lists
+  it among the `alternatives`), so the person can switch back. The others
+  are left to their scopers, as after any change. Before answering, the
+  route runs the scopers of the units it replaced and chooses again
+  (`API.Rescope`, the daemon's `UnitScopers.Refresh`), so their work the
+  used unit does not hold has a unit at once: a unit of the person's that
+  is not chosen holds no members.
 
 The person's choice wins over every scoper: `ReplaceUnits` leaves the members
 of the live units the person took over, from any scoper, out of a scoper's
 units (`heldMembers`, of the chosen ones), and does not make a unit that so
-loses members and keeps no pull request or commit. So a run neither changes the person's unit
-nor puts its members in a second unit, while the rest of the scoper's work
+loses members and keeps no pull request or commit. So a run neither changes
+the person's unit nor puts its members in a second unit, while the rest of the scoper's work
 keeps its unit: a pull request a session opens later, or a member the person
 removed, which never joins the person's other members again. A group
 the person made takes no member from a scoper's units (a pull request can be
@@ -691,11 +695,14 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
   and `approved`, whether a unit approval approved it in baum.
 
 A missing or invalid `repository` or `pr` is `invalid_request` (400).
-Each unit has its `choice` too. `GET /api/units/{id}` answers
+Each unit has its `choice` too, naming units by title and scoper ("…
+(agent session) was chosen over it.", "(sprint, yours)" for one of the
+person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answers
 `{"unit":UnitView}`, one chosen unit as its page shows it, or `not_found`
 (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
 live units not chosen that share a pull request or commit with it, oldest
-first, each a `UnitView` whose `choice` says which unit was chosen over it.
+first, each a `UnitView` whose `choice` says which unit was chosen over it,
+with `chosen_over` when that is this one.
 `POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
 answers `{"issues":{KEY: {key, title, state, url}}}` with those it read. The
 daemon mounts both beside `/api/groups`.

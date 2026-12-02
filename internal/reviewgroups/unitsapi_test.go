@@ -154,7 +154,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 		t.Fatalf("unit %d %s", rec.Code, rec.Body)
 	}
 	if alts := body.Unit.Alternatives; len(alts) != 1 || alts[0].ID != other[0].ID || alts[0].Scoper != "time_window" || alts[0].Title != "Week 12" ||
-		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (session) was chosen over it.` || len(alts[0].Alternatives) != 0 {
+		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (agent session) was chosen over it.` || !alts[0].ChosenOver || len(alts[0].Alternatives) != 0 {
 		t.Errorf("alternatives = %+v", alts)
 	}
 	rec = httptest.NewRecorder()

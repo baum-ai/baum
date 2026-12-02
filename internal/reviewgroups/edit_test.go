@@ -247,12 +247,12 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); status != http.StatusCreated || err != nil || v.ID == first.ID || !slices.Equal(v.Members, []int{3}) || v.Unit == nil {
 		t.Fatalf("split %d %s", status, raw)
 	}
-	if status, raw := f.do(t, http.MethodPost, "/api/groups/missing/use", ``); status != http.StatusNotFound {
+	if status, raw := f.do(t, http.MethodPost, "/api/groups/missing/use", `{}`); status != http.StatusNotFound {
 		t.Fatalf("use a missing unit %d %s", status, raw)
 	}
-	status, raw = f.do(t, http.MethodPost, "/api/groups/"+v.ID+"/use", ``)
-	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.Unit == nil || v.Unit.Scoper != ScoperManual {
-		t.Fatalf("use %d %s", status, raw)
+	status, raw = f.do(t, http.MethodPost, "/api/groups/"+v.ID+"/use", `{}`)
+	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.Unit == nil || v.Unit.Scoper != ScoperManual || len(f.rescoped) != 0 {
+		t.Fatalf("use %d %s, rescoped %v", status, raw, f.rescoped)
 	}
 	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+first.ID+"/combine", `{"unit":"missing"}`); status != http.StatusNotFound {
 		t.Fatalf("combine a missing unit %d %s", status, raw)
@@ -268,5 +268,37 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 	}
 	if f.changed != 5 {
 		t.Fatalf("changed %d times", f.changed)
+	}
+}
+
+// Using another grouping over HTTP runs the scopers of the units it
+// replaced, so the work only they held has a unit at once.
+func TestUsingAGroupingOverHTTP(t *testing.T) {
+	f := newAPI(t)
+	ctx := context.Background()
+	feature, err := f.store.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Sync", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	week, err := f.store.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: []Member{{Ref: PullRequestRef(1)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.ChooseUnits(ctx, "acme/demo", map[int]bool{1: true, 2: true}); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := f.do(t, http.MethodPost, "/api/groups/"+week[0].ID+"/use", `{"from":"`+feature[0].ID+`"}`)
+	var v View
+	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.ID != week[0].ID || v.Unit == nil || v.Unit.Scoper != ScoperManual {
+		t.Fatalf("use %d %s", status, raw)
+	}
+	if len(f.rescoped) != 1 || !slices.Equal(f.rescoped[0], []string{"feature"}) || f.changed != 1 {
+		t.Fatalf("rescoped %v, changed %d", f.rescoped, f.changed)
+	}
+	// The unit left is the person's candidate.
+	if left, _ := f.store.Candidates(ctx, "acme/demo"); !slices.ContainsFunc(left, func(u Unit) bool {
+		return u.ID == feature[0].ID && !u.Chosen && u.Scoper == ScoperManual && u.TakenFrom == "feature"
+	}) {
+		t.Fatalf("candidates %+v", left)
 	}
 }
