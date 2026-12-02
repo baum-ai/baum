@@ -342,3 +342,70 @@ describe("hunk IDs in review prose", () => {
     expect(open).toHaveBeenCalledWith("oss/app/src/ui-state.tsx", 42);
   });
 });
+
+function resolveSampleMedia(url: string) {
+  if (url === "https://github.com/user-attachments/assets/1111") {
+    return { src: "/api/attachments/att_1", alt: "Pairing", width: 400, height: 800 };
+  }
+  if (url === "https://github.com/user-attachments/assets/2222") {
+    return {
+      src: "/api/attachments/att_2",
+      alt: "Demo clip",
+      width: 640,
+      height: 360,
+      video: true,
+    };
+  }
+  return null;
+}
+
+describe("Markdown resolved media", () => {
+  it("renders resolved images and bare video links while keeping unresolved images inert", () => {
+    const opened: unknown[] = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        <Markdown reading resolveMedia={resolveSampleMedia} onOpenImage={(img) => opened.push(img)}>
+          {[
+            "![pairing-light](https://github.com/user-attachments/assets/1111)",
+            "",
+            "![tracker](https://evil.example/pixel.png)",
+            "",
+            "[![linked](https://github.com/user-attachments/assets/1111)](https://github.com/acme/demo)",
+            "",
+            "https://github.com/user-attachments/assets/2222",
+          ].join("\n")}
+        </Markdown>,
+      ),
+    );
+    const images = [...host.querySelectorAll("img")];
+    expect(images).toHaveLength(2);
+    expect(images[0]?.getAttribute("src")).toBe("/api/attachments/att_1");
+    expect(images[0]?.getAttribute("alt")).toBe("pairing-light");
+    // Standalone image opens in the image viewer; linked image stays inside its anchor with no nested button.
+    const zoomButton = images[0]?.closest("button");
+    expect(zoomButton).not.toBeNull();
+    expect(images[1]?.closest("a")?.getAttribute("href")).toBe("https://github.com/acme/demo");
+    expect(images[1]?.closest("button")).toBeNull();
+    act(() => zoomButton?.click());
+    expect(opened).toEqual([
+      { src: "/api/attachments/att_1", alt: "pairing-light", width: 400, height: 800 },
+    ]);
+    // Unresolved third-party image never becomes an <img>.
+    expect(host.textContent).toContain("tracker");
+    expect(host.querySelector('img[src*="evil.example"]')).toBeNull();
+    // Bare video upload URL renders in place.
+    const video = host.querySelector("video");
+    expect(video?.getAttribute("src")).toBe("/api/attachments/att_2");
+    expect(video?.getAttribute("aria-label")).toBe("Demo clip");
+    // Falling back to inert text when a stored image fails to load.
+    act(() => {
+      images[0]?.dispatchEvent(new Event("error"));
+    });
+    expect(host.querySelectorAll("img")).toHaveLength(1);
+    expect(host.textContent).toContain("pairing-light");
+  });
+});

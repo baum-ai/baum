@@ -1013,3 +1013,113 @@ test("j and k step through a section's files, and read through one taller than t
     .toBe(true);
   await expect(file).toHaveAttribute("data-review-block-active", "");
 });
+
+test("shows the pull request description on demand from the header button or d", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const assetUrl =
+    "https://github.com/user-attachments/assets/0f3b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b";
+  const attachmentId = "att_0123456789abcdef0123456789abcdef";
+  // 1x1 PNG served for the extracted PR description attachment.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await page.route(`**/api/attachments/${attachmentId}*`, (route) =>
+    route.fulfill({ contentType: "image/png", body: png }),
+  );
+  const longBody = [
+    "## Why",
+    "",
+    "Reviewers sometimes want the **author's original description**.",
+    "",
+    `![pairing-light](${assetUrl})`,
+    "",
+    ...Array.from(
+      { length: 24 },
+      (_, i) => `- Detail item ${i + 1}: enough content to make the description scroll smoothly.`,
+    ),
+  ].join("\n");
+  let reads = 0;
+  await page.route("**/api/prs/description?*", (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        body: longBody,
+        url: "https://github.com/acme/demo/pull/7",
+      },
+    });
+  });
+  await open(page, PR7, {
+    document: {
+      ...REVIEW_1303,
+      index: {
+        ...REVIEW_1303.index,
+        attachments: [
+          {
+            id: attachmentId,
+            position: 1,
+            source_url: assetUrl,
+            content_type: "image/png",
+            width: 320,
+            height: 240,
+            alt: "pairing-light",
+          },
+        ],
+      },
+    },
+  });
+  const trigger = page.getByRole("button", { name: "PR description" });
+  await expect(trigger).toBeVisible();
+  // The description is not shown inline by default.
+  await expect(page.getByText("author's original description")).toHaveCount(0);
+  const beforeOpen = reads;
+
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Description of #7" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Why" })).toBeVisible();
+  await expect(dialog.getByText("author's original description")).toBeVisible();
+  const img = dialog.getByRole("img", { name: "pairing-light" });
+  await expect(img).toBeVisible();
+  await expect
+    .poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(dialog.getByRole("link", { name: /View on GitHub/ })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/demo/pull/7",
+  );
+  expect(reads).toBeGreaterThan(beforeOpen);
+
+  // Close is not focused on open; the scrollable body takes focus so j/k scroll it.
+  const closeButton = dialog.getByRole("button", { name: "Close" });
+  const scroller = dialog.getByRole("document");
+  await expect(closeButton).not.toBeFocused();
+  await expect(scroller).toBeFocused();
+  const scrollTop = () => scroller.evaluate((el) => el.scrollTop);
+  expect(await scrollTop()).toBe(0);
+  await page.keyboard.press("j");
+  await expect.poll(scrollTop).toBeGreaterThan(0);
+  const afterDown = await scrollTop();
+  await page.keyboard.press("k");
+  await expect.poll(scrollTop).toBeLessThan(afterDown);
+
+  // Escape closes it and returns focus to the button.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  // Pressing d opens it from anywhere on the review page, and clicking the backdrop closes it.
+  await page.keyboard.press("d");
+  await expect(dialog).toBeVisible();
+  await expect(closeButton).not.toBeFocused();
+  await page.mouse.click(10, 10);
+  await expect(dialog).toHaveCount(0);
+
+  // Narrow viewport keeps no horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(trigger).toBeVisible();
+  expect(await overflows(page)).toBe(false);
+});

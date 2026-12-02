@@ -461,14 +461,21 @@ memory with `git merge-tree --write-tree` (git 2.38 or newer), touching no
 working tree or branch. Without an available clone it answers `no_clone`, which
 the panel shows with a link to GitHub.
 Source chips of a pull request's review stay in the app where the app has a
-place for them (`openSource` of the viewer, `src/review.tsx`). The chip for the
-PR description ("From the PR description § <section>") opens `DescriptionDialog`
+place for them (`openSource` of the viewer, `src/review.tsx`). The **PR description**
+button in the review header (shortcut `d`) and the chip for the PR description
+("From the PR description § <section>") open `DescriptionDialog`
 (`src/description.tsx`), a native dialog that reads `GET api/prs/description?repository=<owner/name>&pr=<n>`
 (`{"body": "<markdown>", "url": "<pr url>"}`, the body bounded to 64 KiB and
-possibly empty; any state of the pull request; picked repositories only). It
-draws the body with the viewer's `Markdown` (raw HTML sanitized as for GitHub
-comments), scrolls to and marks the cited heading when one matches, shows a
-failure with Retry, and keeps a "View on GitHub" link. A chip for another pull
+possibly empty; any state of the pull request; picked repositories only) on demand
+rather than showing the description inline by default. It pins its header and
+"View on GitHub" footer while the body scrolls, draws the body with the viewer's
+`Markdown` (raw HTML sanitized as for GitHub comments), renders extracted
+description images and video clips from the review's stored attachments
+(opening an image full size in `ImageViewer` on click while keeping unmatched
+external URLs inert), focuses the scrolling body rather than the Close button
+so `j`/`k` and arrow/page keys scroll it right away, scrolls to and marks the
+cited heading when one matches, closes on Escape, Close or a backdrop click
+(restoring focus), and shows a failure with Retry. A chip for another pull
 request navigates to its page (`?clone=<clone>&pr=<n>`, else `repository=`).
 A Summary context chip for a file, whether or not the pull request changes it
 (context is about the code, not the diff, and the reader stays on the page;

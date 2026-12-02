@@ -24,7 +24,12 @@ import { useVisibleInterval } from "./visible-interval";
 import { Alert, Button, LiveDot } from "@baum/viewer/components/ui";
 import { RetryButton } from "./page-state";
 
-import { ChevronDownIcon, StackIcon, WarningIcon } from "@baum/viewer/components/icons";
+import {
+  ChevronDownIcon,
+  StackIcon,
+  SummaryIcon,
+  WarningIcon,
+} from "@baum/viewer/components/icons";
 import { type MenuItem, useContextMenu } from "./context-menu";
 import { useHistoryView } from "@baum/viewer/use-review-version";
 import { AttachmentUrlProvider } from "@baum/viewer/host";
@@ -397,7 +402,8 @@ export function LocalReview({
       else current.delete("questions");
       return current;
     });
-  // The pull request's description, opened from a source chip that cites it.
+  // The pull request's description, opened from the header, with d, or from a
+  // source chip that cites it.
   const [description, setDescription] = useState<{ section?: string } | null>(null);
   // A repository file a context chip opened, with the selector and GitHub
   // link of the version it was opened from.
@@ -578,6 +584,9 @@ export function LocalReview({
         ...(tiled ? commentTarget(viewedDocument ?? null, { kind: "tile", id: card }) : commentOn),
       });
       setRevealComments((n) => n + 1);
+    } else if (event.key === "d") {
+      event.preventDefault();
+      setDescription({});
     } else if (event.key === "v") {
       // As a click on the review button: its menu of verdicts.
       const button = window.document.querySelector<HTMLElement>("[data-review-button]");
@@ -1171,36 +1180,50 @@ export function LocalReview({
                   back: { href: back.href, label: back.label },
                   generation: { state: generationState, rewriting: generating && Boolean(doc) },
                   actions: refreshButton,
-                  // The stacks and groups it belongs to, under the title with its
-                  // other facts rather than as a notice over the review.
-                  subtitle:
-                    groups.length > 0 || kept || linkedIssues ? (
-                      <>
-                        {kept ? (
-                          <span
-                            className="local-kept-note"
-                            title={`Checked ${formatDate(kept.kept_at)}: ${kept.reason}`}
-                          >
-                            Still applies to the newer commits
+                  // The pull request's description and the stacks, groups and
+                  // linked issues it belongs to, under the title with its other
+                  // facts rather than as a notice over the review.
+                  subtitle: (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="tiny"
+                        aria-keyshortcuts="d"
+                        title="Show the pull request description"
+                        className="gap-1.5 font-normal whitespace-nowrap text-secondary"
+                        onClick={() => setDescription({})}
+                      >
+                        <SummaryIcon size={13} className="flex-none text-tertiary" />
+                        PR description
+                        <kbd aria-hidden="true" className="key-hint">
+                          d
+                        </kbd>
+                      </Button>
+                      {kept ? (
+                        <span
+                          className="local-kept-note"
+                          title={`Checked ${formatDate(kept.kept_at)}: ${kept.reason}`}
+                        >
+                          Still applies to the newer commits
+                        </span>
+                      ) : null}
+                      {linkedIssues}
+                      {groups.map((group) => (
+                        <ViewerLink
+                          key={group.id}
+                          href={appURL(`?${back.prefix}group=${encodeURIComponent(group.id)}`)}
+                          className="local-group-link"
+                          title={`Open the ${group.stack ? "stack" : "group"}`}
+                        >
+                          <StackIcon size={14} className="flex-none" />
+                          <span className="local-group-link-kind">
+                            {group.stack ? "Stack" : "Group"}
                           </span>
-                        ) : null}
-                        {linkedIssues}
-                        {groups.map((group) => (
-                          <ViewerLink
-                            key={group.id}
-                            href={appURL(`?${back.prefix}group=${encodeURIComponent(group.id)}`)}
-                            className="local-group-link"
-                            title={`Open the ${group.stack ? "stack" : "group"}`}
-                          >
-                            <StackIcon size={14} className="flex-none" />
-                            <span className="local-group-link-kind">
-                              {group.stack ? "Stack" : "Group"}
-                            </span>
-                            <span className="local-group-link-name">{group.name}</span>
-                          </ViewerLink>
-                        ))}
-                      </>
-                    ) : undefined,
+                          <span className="local-group-link-name">{group.name}</span>
+                        </ViewerLink>
+                      ))}
+                    </>
+                  ),
                   // Generating the review again is about the review, so it sits
                   // with its versions.
                   versionActions: doc
@@ -1537,6 +1560,7 @@ export function LocalReview({
             repository={pr.repository}
             number={pr.number}
             section={description.section}
+            document={showingDraft ? null : (viewedDocument ?? doc)}
             close={() => setDescription(null)}
           />
         ) : null}
