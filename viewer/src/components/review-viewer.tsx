@@ -2558,18 +2558,21 @@ function ReviewWorkspace<F extends ReviewFile>({
                           />
                           {/* Few, and what the reader looks for, so listed in
                               a flat rail too rather than only in the pane. */}
-                          {issueState.status === "ready" &&
-                            issueState.items.map((item) => (
-                              <SideNavButton
-                                key={item.id}
-                                label={item.label}
-                                icon={IssueIcon}
-                                depth={1}
-                                active={selection.kind === "issue" && selection.id === item.id}
-                                controls="review-section"
-                                onSelect={() => setSelection({ kind: "issue", id: item.id })}
-                              />
-                            ))}
+                          {issueState.status === "ready" && issueState.items.length > 0 && (
+                            <SideNavNest id="review-issues">
+                              {issueState.items.map((item) => (
+                                <SideNavButton
+                                  key={item.id}
+                                  label={item.label}
+                                  icon={IssueIcon}
+                                  depth={1}
+                                  active={selection.kind === "issue" && selection.id === item.id}
+                                  controls="review-section"
+                                  onSelect={() => setSelection({ kind: "issue", id: item.id })}
+                                />
+                              ))}
+                            </SideNavNest>
+                          )}
                         </>
                       ) : issueState ? (
                         <>
