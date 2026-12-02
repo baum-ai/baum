@@ -1112,12 +1112,17 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   // Narrow, a member's title takes the row's width: Remove shows over its
   // end on hover rather than keeping a column.
   await page.setViewportSize({ width: 420, height: 900 });
+  // Both measured in one frame, once the resize has settled: two separate
+  // reads can straddle the narrowing layout.
   const row = members.locator(".local-group-member").first();
-  const [rowBox, titleBox] = await Promise.all([
-    row.boundingBox(),
-    row.locator(".local-group-member-title").boundingBox(),
-  ]);
-  expect(rowBox!.x + rowBox!.width - (titleBox!.x + titleBox!.width)).toBeLessThan(24);
+  await expect
+    .poll(() =>
+      row.evaluate((el) => {
+        const title = el.querySelector(".local-group-member-title")!;
+        return el.getBoundingClientRect().right - title.getBoundingClientRect().right;
+      }),
+    )
+    .toBeLessThan(24);
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(members.getByRole("link", { name: "Change how units are made" })).toHaveAttribute(
     "href",
