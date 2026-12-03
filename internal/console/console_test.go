@@ -70,12 +70,15 @@ type fixture struct {
 	opts    Options
 	log     string
 	events  chan Event
-	limit   time.Duration
+	// limit is the session time limit and run the fix time limit the
+	// configuration gives.
+	limit time.Duration
+	run   time.Duration
 }
 
 func newFixture(t *testing.T, change func(*Options)) *fixture {
 	t.Helper()
-	f := &fixture{t: t, log: t.TempDir(), events: make(chan Event, 256), limit: time.Minute}
+	f := &fixture{t: t, log: t.TempDir(), events: make(chan Event, 256), limit: time.Minute, run: time.Minute}
 	script := filepath.Join(f.log, "claude")
 	if err := os.WriteFile(script, []byte(fakeClaude), 0o700); err != nil {
 		t.Fatal(err)
@@ -90,7 +93,8 @@ func newFixture(t *testing.T, change func(*Options)) *fixture {
 		Config: func(context.Context) (config.Config, error) {
 			var cfg config.Config
 			cfg.BackendPaths = map[config.Backend]string{config.BackendClaude: script}
-			cfg.Budgets.RunTimeout = config.Duration(f.limit)
+			cfg.Budgets.SessionTimeout = config.Duration(f.limit)
+			cfg.Budgets.RunTimeout = config.Duration(f.run)
 			return cfg, nil
 		},
 		Price: func(string, *agent.Accounting) (*float64, string) {
@@ -326,8 +330,8 @@ func TestStopKillsTheAgentsProcessGroup(t *testing.T) {
 	}
 }
 
-// A turn longer than the run time limit is stopped and fails naming it.
-func TestATurnIsBoundedByTheRunTimeLimit(t *testing.T) {
+// A turn longer than the session time limit is stopped and fails naming it.
+func TestATurnIsBoundedByTheSessionTimeLimit(t *testing.T) {
 	f := newFixture(t, nil)
 	f.limit = 500 * time.Millisecond
 	ctx := context.Background()
@@ -344,8 +348,32 @@ func TestATurnIsBoundedByTheRunTimeLimit(t *testing.T) {
 	child, _ := strconv.Atoi(f.read("child.pid"))
 	gone(t, child)
 	got, _ := f.service.Get(ctx, c.ID)
-	if got.State != StateFailed || !strings.Contains(got.Error, "run time limit") {
+	if got.State != StateFailed || !strings.Contains(got.Error, "session time limit") {
 		t.Fatalf("after the limit %+v", got)
+	}
+}
+
+// With no session time limit, the default, a turn runs past the fix time
+// limit until it ends.
+func TestATurnWithoutASessionTimeLimitOutlivesTheFixTimeLimit(t *testing.T) {
+	f := newFixture(t, nil)
+	f.limit, f.run = 0, 200*time.Millisecond
+	ctx := context.Background()
+	c, err := f.service.Create(ctx, CreateRequest{Agent: AgentClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.Send(ctx, c.ID, "hold on", nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(4 * f.run)
+	if err := os.WriteFile(filepath.Join(f.log, "release"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.finished(c.ID)
+	got, _ := f.service.Get(ctx, c.ID)
+	if got.State != StateIdle || got.Error != "" {
+		t.Fatalf("after the fix time limit %+v", got)
 	}
 }
 

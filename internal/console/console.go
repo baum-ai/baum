@@ -229,7 +229,7 @@ type Options struct {
 	Clones func(ctx context.Context) ([]repos.Clone, error)
 	Pull   func(ctx context.Context, repository string, number int) (Pull, error)
 	// Config is the configuration a turn runs with, the app's settings
-	// applied: its run_timeout bounds each turn, and its agent environment
+	// applied: its session_timeout, when set, bounds each turn, and its agent environment
 	// and backend paths reach the agent CLI.
 	Config func(ctx context.Context) (config.Config, error)
 	// Backend builds the agent a turn runs and names the backend its cost is
@@ -321,7 +321,7 @@ type live struct {
 	flush *time.Timer
 	// lastText is when the text was last published.
 	lastText time.Time
-	// limit is the running turn's run time limit.
+	// limit is the running turn's session time limit, zero for none.
 	limit time.Duration
 }
 

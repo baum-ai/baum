@@ -5473,13 +5473,16 @@ once more at shutdown after the workers stop.
 A run's time limit is its only bound by default: `budgets.review_timeout` (10
 minutes) for a review of a pull request and `budgets.run_timeout`
 (30 minutes) for every other agent run, a fix, a question to a review's agent
-or a feature build. A group's review is written in one pass whose final
+or a feature build. A turn of the session panel has its own,
+`budgets.session_timeout`, which is zero, no limit, by default (see "Session
+panel conversations"). A group's review is written in one pass whose final
 document alone takes several minutes, so its limit is the review limit plus
 half of it for each member after the first, at most three times the review
 limit (`groupReviewTimeout`: 15 minutes for two members by default, 30 for
 five or more). The preferences' `review_time_limit_minutes` and
-`run_time_limit_minutes` (`PUT api/settings/time-limits`, 1–240) replace the
-config file's (`Preferences.Resolve`). `max_calls` and `max_tokens` are zero,
+`run_time_limit_minutes` (`PUT api/settings/time-limits`, 1–240) and
+`session_time_limit_minutes` (0, no limit, or 1–240; left out of the PUT, the
+saved one stays) replace the config file's (`Preferences.Resolve`). `max_calls` and `max_tokens` are zero,
 no limit, unless the config file sets them; `agent.Exceeds` and the backends
 treat a zero call or token budget as none, and Claude Code gets `--max-turns`
 only with a call budget.
@@ -7497,9 +7500,10 @@ closed or whose directory is gone, saves the page it came from, and runs the age
 prompt, the conversation's session resumed and the daemon's `/api/mcp` as its
 MCP server (`Options.MCPURL`, read at each turn, since the app server listens
 only after the daemon's application starts). The agent backend is built once per agent, model,
-executable and agent environment, so its version check runs once. The run
-time limit (`run_timeout`, as Settings resolves it; 30 minutes by default)
-bounds each turn. `Stop` cancels it, which kills the agent's whole process
+executable and agent environment, so its version check runs once. The session
+time limit (`session_timeout`, as Settings resolves it), when set, bounds each
+turn; by default there is none, since the person watches the turn and can stop
+it, and the fix time limit (`run_timeout`) does not apply. `Stop` cancels it, which kills the agent's whole process
 group on Unix, and the conversation goes back to `idle` with the reason; a
 turn over the limit fails naming it. When the agent cannot find the session
 to resume (`agent.ErrSessionNotFound`), the turn fails saying so, the stored

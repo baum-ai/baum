@@ -85,17 +85,19 @@ func (*discarded) UnmarshalJSON([]byte) error { return nil }
 // agent environment is decoded for its names alone, and the budgets and caps
 // not at all.
 type appSettings struct {
-	Backend         string               `json:"backend"`
-	Model           string               `json:"model"`
-	Effort          string               `json:"effort"`
-	FixBackend      string               `json:"fix_backend"`
-	FixModel        string               `json:"fix_model"`
-	FixEffort       string               `json:"fix_effort"`
-	JobConcurrency  int                  `json:"job_concurrency"`
-	ReviewTimeLimit int                  `json:"review_time_limit_minutes"`
-	RunTimeLimit    int                  `json:"run_time_limit_minutes"`
-	AgentEnv        map[string]discarded `json:"agent_env"`
-	AgentEnvSource  string               `json:"agent_env_source"`
+	Backend         string `json:"backend"`
+	Model           string `json:"model"`
+	Effort          string `json:"effort"`
+	FixBackend      string `json:"fix_backend"`
+	FixModel        string `json:"fix_model"`
+	FixEffort       string `json:"fix_effort"`
+	JobConcurrency  int    `json:"job_concurrency"`
+	ReviewTimeLimit int    `json:"review_time_limit_minutes"`
+	RunTimeLimit    int    `json:"run_time_limit_minutes"`
+	// SessionTimeLimit is the session panel's, 0 for no limit.
+	SessionTimeLimit int                  `json:"session_time_limit_minutes"`
+	AgentEnv         map[string]discarded `json:"agent_env"`
+	AgentEnvSource   string               `json:"agent_env_source"`
 	// PreferencesUnavailable is set when the app's saved choices could not
 	// be read and the route answered with the config file's alone.
 	PreferencesUnavailable bool `json:"preferences_unavailable"`
@@ -163,7 +165,7 @@ func (s *Server) settingsTools() []Tool {
 		Call:      s.callSettingsConnections,
 	}, {
 		Name: "settings_computer",
-		Description: "What the Settings page's This computer section shows: how many jobs run at once, the review and run time limits in minutes, the names of the agent environment variables (never their values) and whether the app or the config file sets them, whether the app answers Codex's permission requests (codex_approvals), and the agent setup: each harness check of the diagnostics (claude, codex, cursor-agent, backend-auto, backend-configured, anthropic-api-key) with its label, status and version, and how many problems the diagnostics found. No folders, details or fixes. " +
+		Description: "What the Settings page's This computer section shows: how many jobs run at once, the review, run (fix) and session panel time limits in minutes (a session limit of 0 is no limit), the names of the agent environment variables (never their values) and whether the app or the config file sets them, whether the app answers Codex's permission requests (codex_approvals), and the agent setup: each harness check of the diagnostics (claude, codex, cursor-agent, backend-auto, backend-configured, anthropic-api-key) with its label, status and version, and how many problems the diagnostics found. No folders, details or fixes. " +
 			"What only the desktop app knows (updates, zoom, the baum command line tool, whether each agent CLI is signed in) is not in the daemon, so it is not here.",
 		Scope:     ScopeGlobal,
 		Reads:     []string{"/api/agent-requests"},
@@ -583,6 +585,7 @@ func callSettingsComputer(ctx context.Context, c CallContext, _ json.RawMessage)
 		JobConcurrency      int          `json:"job_concurrency"`
 		ReviewTimeLimit     int          `json:"review_time_limit_minutes"`
 		RunTimeLimit        int          `json:"run_time_limit_minutes"`
+		SessionTimeLimit    int          `json:"session_time_limit_minutes"`
 		AgentEnvNames       []string     `json:"agent_env_names"`
 		AgentEnvSource      string       `json:"agent_env_source,omitempty"`
 		CodexApprovals      *bool        `json:"codex_approvals"`
@@ -590,7 +593,7 @@ func callSettingsComputer(ctx context.Context, c CallContext, _ json.RawMessage)
 		DiagnosticsStatus   string       `json:"diagnostics_status,omitempty"`
 		DiagnosticsProblems int          `json:"diagnostics_problems"`
 		Unavailable         []string     `json:"unavailable,omitempty"`
-	}{JobConcurrency: settings.JobConcurrency, ReviewTimeLimit: settings.ReviewTimeLimit, RunTimeLimit: settings.RunTimeLimit,
+	}{JobConcurrency: settings.JobConcurrency, ReviewTimeLimit: settings.ReviewTimeLimit, RunTimeLimit: settings.RunTimeLimit, SessionTimeLimit: settings.SessionTimeLimit,
 		AgentEnvNames: []string{}, AgentEnvSource: settings.AgentEnvSource, AgentSetup: []agentCheck{}}
 	for name := range settings.AgentEnv {
 		if envName.MatchString(name) {

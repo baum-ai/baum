@@ -1994,7 +1994,7 @@ it("sets how many jobs run at once and puts it back when refused", async () => {
   expect(select().value).toBe("2");
   expect(node.textContent).toContain("settings unavailable");
 });
-it("sets the time limits of reviews and fixes and puts one back when refused", async () => {
+it("sets the time limits of reviews, fixes and sessions and puts one back when refused", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=computer");
   stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
   const puts = stubAutomatic(demoClone, automaticOverview, {
@@ -2006,16 +2006,35 @@ it("sets the time limits of reviews and fixes and puts one back when refused", a
   await act(async () => root.render(<App />));
   const review = () => node.querySelector<HTMLSelectElement>("#review-time-limit")!;
   const run = () => node.querySelector<HTMLSelectElement>("#run-time-limit")!;
+  const session = () => node.querySelector<HTMLSelectElement>("#session-time-limit")!;
   expect(review().value).toBe("10");
+  // The session panel has no limit by default, which only its row offers.
+  expect(session().value).toBe("0");
+  expect(session().selectedOptions[0]?.textContent).toBe("No limit");
+  expect([...run().options].map((o) => o.value)).not.toContain("0");
   // A limit the list does not offer, such as one from the config file, is kept.
   expect(run().value).toBe("25");
   expect([...run().options].map((o) => o.value)).toContain("25");
   await choose(review(), "20");
   expect(puts).toContainEqual({
     path: "/s/test-ns/api/settings/time-limits",
-    body: { review_time_limit_minutes: 20, run_time_limit_minutes: 25 },
+    body: {
+      review_time_limit_minutes: 20,
+      run_time_limit_minutes: 25,
+      session_time_limit_minutes: 0,
+    },
   });
   expect(review().value).toBe("20");
+  await choose(session(), "60");
+  expect(puts).toContainEqual({
+    path: "/s/test-ns/api/settings/time-limits",
+    body: {
+      review_time_limit_minutes: 20,
+      run_time_limit_minutes: 25,
+      session_time_limit_minutes: 60,
+    },
+  });
+  expect(session().value).toBe("60");
   const accepted = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((...args) =>
     String(args[0]).endsWith("api/settings/time-limits")

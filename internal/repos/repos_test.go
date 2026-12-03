@@ -344,6 +344,24 @@ func TestPreferencesTimeLimitsReplaceTheFiles(t *testing.T) {
 			t.Errorf("%+v blocks other settings: %v", p, err)
 		}
 	}
+	// The session panel's limit is its own, no limit by default, and the
+	// app can set it, or no limit over a file's.
+	if global.Budgets.SessionTimeout != 0 {
+		t.Errorf("default session limit: %v", global.Budgets.SessionTimeout)
+	}
+	fileLimited := global
+	fileLimited.Budgets.SessionTimeout = config.Duration(time.Hour)
+	for stored, want := range map[int]time.Duration{0: 0, 45: 45 * time.Minute} {
+		got := (Preferences{SessionTimeLimit: &stored}).Resolve(fileLimited).Budgets
+		if time.Duration(got.SessionTimeout) != want || got.RunTimeout != global.Budgets.RunTimeout {
+			t.Errorf("session limit %d: %+v", stored, got)
+		}
+	}
+	for _, stored := range []int{-1, MaxTimeLimit + 1} {
+		if got := (Preferences{SessionTimeLimit: &stored}).Resolve(fileLimited).Budgets; got != fileLimited.Budgets {
+			t.Errorf("session limit %d changed the file's: %+v", stored, got)
+		}
+	}
 	if ValidateTimeLimit(0) != nil || ValidateTimeLimit(MaxTimeLimit) != nil || ValidateTimeLimit(MaxTimeLimit+1) == nil || ValidateTimeLimit(-1) == nil {
 		t.Error("ValidateTimeLimit bounds")
 	}

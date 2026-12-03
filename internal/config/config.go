@@ -137,15 +137,18 @@ func (d *Duration) UnmarshalText(text []byte) error {
 
 // Budgets bound agent runs. Exceeding one fails the run naming it.
 // ReviewTimeout is a review's time limit and RunTimeout that of every other
-// agent run (a fix, a question to a review's agent, a feature build);
+// agent run (a fix, a question to a review's agent, a feature build) except
+// a turn of the session panel, which SessionTimeout bounds: zero, the
+// default, is no limit, since a person watches and can stop it.
 // PassTimeout bounds each model call. MaxCalls and MaxTokens bound each run
 // when set; zero, the default, is no limit, so only the time limit ends a run.
 type Budgets struct {
-	PassTimeout   Duration `toml:"pass_timeout"`
-	ReviewTimeout Duration `toml:"review_timeout"`
-	RunTimeout    Duration `toml:"run_timeout"`
-	MaxCalls      int      `toml:"max_calls,omitempty"`
-	MaxTokens     int      `toml:"max_tokens,omitempty"`
+	PassTimeout    Duration `toml:"pass_timeout"`
+	ReviewTimeout  Duration `toml:"review_timeout"`
+	RunTimeout     Duration `toml:"run_timeout"`
+	SessionTimeout Duration `toml:"session_timeout,omitempty"`
+	MaxCalls       int      `toml:"max_calls,omitempty"`
+	MaxTokens      int      `toml:"max_tokens,omitempty"`
 }
 
 // Default time limits (Budgets).
@@ -154,11 +157,15 @@ const (
 	DefaultRunTimeout    = 30 * time.Minute
 )
 
-// Validate requires positive time limits and call and token budgets that are
-// zero (no limit) or positive.
+// Validate requires positive time limits, a session time limit that is zero
+// (no limit) or positive, and call and token budgets that are zero (no
+// limit) or positive.
 func (b Budgets) Validate() error {
 	if b.PassTimeout <= 0 || b.ReviewTimeout <= 0 || b.RunTimeout <= 0 {
 		return errors.New("budgets: pass_timeout, review_timeout and run_timeout must be positive")
+	}
+	if b.SessionTimeout < 0 {
+		return errors.New("budgets: session_timeout must be zero (no limit) or positive")
 	}
 	if b.MaxCalls < 0 || b.MaxTokens < 0 {
 		return errors.New("budgets: max_calls and max_tokens must be zero (no limit) or positive")
@@ -410,7 +417,7 @@ func ReadFile(path string) (cfg Config, ok bool, err error) {
 }
 
 // durationKeys are the dotted names of every Duration field in the file.
-var durationKeys = []string{"budgets.pass_timeout", "budgets.review_timeout", "budgets.run_timeout"}
+var durationKeys = []string{"budgets.pass_timeout", "budgets.review_timeout", "budgets.run_timeout", "budgets.session_timeout"}
 
 // checkDurationTypes rejects a Duration key written as anything but a string.
 // go-toml decodes an integer into a Duration as raw nanoseconds, so

@@ -2421,20 +2421,27 @@ function JobConcurrencyRow() {
   );
 }
 
-type TimeLimits = { review_time_limit_minutes: number; run_time_limit_minutes: number };
+type TimeLimits = {
+  review_time_limit_minutes: number;
+  run_time_limit_minutes: number;
+  /** 0 is no limit. */
+  session_time_limit_minutes: number;
+};
 
-/** The daemon's defaults (config.DefaultReviewTimeout, DefaultRunTimeout). */
+/** The daemon's defaults (config.DefaultReviewTimeout, DefaultRunTimeout;
+ *  the session panel has no limit unless one is set). */
 const DEFAULT_TIME_LIMITS: TimeLimits = {
   review_time_limit_minutes: 10,
   run_time_limit_minutes: 30,
+  session_time_limit_minutes: 0,
 };
 
 /** The minutes offered, up to repos.MaxTimeLimit. */
 const TIME_LIMIT_CHOICES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
 
-/** How long a review, and any other agent run, may take before it stops.
- *  Runs have no call or token limit; a change applies to runs started after
- *  it. */
+/** How long a review, a fix or other agent run, and a turn of the session
+ *  panel may take before it stops. Runs have no call or token limit; a
+ *  change applies to runs started after it. */
 function TimeLimitRows() {
   const [value, setValue] = useState<TimeLimits | null>(null);
   const [saving, setSaving] = useState(false);
@@ -2448,6 +2455,8 @@ function TimeLimitRows() {
             settings.review_time_limit_minutes ?? DEFAULT_TIME_LIMITS.review_time_limit_minutes,
           run_time_limit_minutes:
             settings.run_time_limit_minutes ?? DEFAULT_TIME_LIMITS.run_time_limit_minutes,
+          session_time_limit_minutes:
+            settings.session_time_limit_minutes ?? DEFAULT_TIME_LIMITS.session_time_limit_minutes,
         }),
       (e) => setError({ key: "review_time_limit_minutes", text: errorText(e) }),
     );
@@ -2469,11 +2478,18 @@ function TimeLimitRows() {
       setSaving(false);
     }
   }
-  const row = (key: keyof TimeLimits, id: string, label: string, detail: string) => {
+  const row = (
+    key: keyof TimeLimits,
+    id: string,
+    label: string,
+    detail: string,
+    noLimit = false,
+  ) => {
     const current = value?.[key] ?? DEFAULT_TIME_LIMITS[key];
-    const choices = TIME_LIMIT_CHOICES.includes(current)
-      ? TIME_LIMIT_CHOICES
-      : [...TIME_LIMIT_CHOICES, current].sort((a, b) => a - b);
+    const offered = noLimit ? [0, ...TIME_LIMIT_CHOICES] : TIME_LIMIT_CHOICES;
+    const choices = offered.includes(current)
+      ? offered
+      : [...offered, current].sort((a, b) => a - b);
     return (
       <SettingRow
         label={label}
@@ -2489,7 +2505,7 @@ function TimeLimitRows() {
         >
           {choices.map((minutes) => (
             <option key={minutes} value={minutes}>
-              {minutes} min
+              {minutes === 0 ? "No limit" : `${minutes} min`}
             </option>
           ))}
         </select>
@@ -2509,6 +2525,13 @@ function TimeLimitRows() {
         "run-time-limit",
         "Fix time limit",
         "How long a fix or a question to a review's agent may run before it stops. Feature builds save progress between separately bounded steps.",
+      )}
+      {row(
+        "session_time_limit_minutes",
+        "session-time-limit",
+        "Session time limit",
+        "How long one answer in the session panel may run before it stops. With no limit, it runs until it finishes or you stop it.",
+        true,
       )}
     </>
   );

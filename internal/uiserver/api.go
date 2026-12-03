@@ -369,9 +369,11 @@ func (a LocalAPI) Handler() *LocalHandler {
 			FixNetwork     bool              `json:"fix_network"`
 			FixBots        fixBotsBody       `json:"fix_bots"`
 			JobConcurrency int               `json:"job_concurrency"`
-			// The time limits in force, in whole minutes.
-			ReviewTimeLimit int `json:"review_time_limit_minutes"`
-			RunTimeLimit    int `json:"run_time_limit_minutes"`
+			// The time limits in force, in whole minutes; a session time
+			// limit of 0 is no limit.
+			ReviewTimeLimit  int `json:"review_time_limit_minutes"`
+			RunTimeLimit     int `json:"run_time_limit_minutes"`
+			SessionTimeLimit int `json:"session_time_limit_minutes"`
 			// The Claude Code configuration directories chosen for reviews
 			// and fixes, empty for the environment's; the one the
 			// environment gives, and every one baum knows, to choose from.
@@ -392,15 +394,18 @@ func (a LocalAPI) Handler() *LocalHandler {
 			// once they can be read again.
 			PreferencesUnavailable bool `json:"preferences_unavailable,omitempty"`
 		}{cfg.Backend, cfg.Model, cfg.Budgets, cfg.Caps, cfg.AgentEnv, source, fixBackend, fixModel, cfg.Effort, fixEffort, fixNetwork, fixBots, concurrency,
-			minutes(cfg.Budgets.ReviewTimeout), minutes(cfg.Budgets.RunTimeout),
+			minutes(cfg.Budgets.ReviewTimeout), minutes(cfg.Budgets.RunTimeout), minutes(cfg.Budgets.SessionTimeout),
 			cfg.ClaudeConfigDir, fixClaudeDir, defaultAgentDir(cfg, agentdirs.Claude), agentdirs.Claude.All(""),
 			cfg.CodexHome, fixCodexHome, defaultAgentDir(cfg, agentdirs.Codex), agentdirs.Codex.All(""), userHome(), prefsErr != nil})
 	})
-	// The time limits apply to runs that start after the change.
+	// The time limits apply to runs that start after the change. The
+	// session time limit is optional: left out, it keeps the saved one; 0 is
+	// no limit.
 	mux.HandleFunc("PUT /api/settings/time-limits", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			ReviewTimeLimit int `json:"review_time_limit_minutes"`
-			RunTimeLimit    int `json:"run_time_limit_minutes"`
+			ReviewTimeLimit  int  `json:"review_time_limit_minutes"`
+			RunTimeLimit     int  `json:"run_time_limit_minutes"`
+			SessionTimeLimit *int `json:"session_time_limit_minutes"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 		d := json.NewDecoder(r.Body)
@@ -409,19 +414,20 @@ func (a LocalAPI) Handler() *LocalHandler {
 			http.Error(w, "invalid JSON request", http.StatusBadRequest)
 			return
 		}
-		if err := checkTimeLimits(input.ReviewTimeLimit, input.RunTimeLimit); err != nil {
+		if err := checkTimeLimits(input.ReviewTimeLimit, input.RunTimeLimit, input.SessionTimeLimit); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		prefs, err := a.updatePreferences(r.Context(), nil, func(p repos.Preferences) repos.Preferences {
-			return setTimeLimits(p, input.ReviewTimeLimit, input.RunTimeLimit)
+			return setTimeLimits(p, input.ReviewTimeLimit, input.RunTimeLimit, input.SessionTimeLimit)
 		})
 		if err != nil {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
 		budgets := prefs.Resolve(a.Config).Budgets
-		writeJSON(w, map[string]int{"review_time_limit_minutes": minutes(budgets.ReviewTimeout), "run_time_limit_minutes": minutes(budgets.RunTimeout)})
+		writeJSON(w, map[string]int{"review_time_limit_minutes": minutes(budgets.ReviewTimeout), "run_time_limit_minutes": minutes(budgets.RunTimeout),
+			"session_time_limit_minutes": minutes(budgets.SessionTimeout)})
 	})
 	mux.HandleFunc("GET /api/settings/panel", a.getPanel)
 	mux.HandleFunc("PUT /api/settings/panel", a.putPanel)

@@ -259,6 +259,10 @@ type Preferences struct {
 	// review, and any other agent run, may take.
 	ReviewTimeLimit int `json:"review_time_limit_minutes,omitempty"`
 	RunTimeLimit    int `json:"run_time_limit_minutes,omitempty"`
+	// SessionTimeLimit, in minutes, when set replaces the config file's
+	// session_timeout (Resolve): how long a turn of the session panel may
+	// take. Zero is no limit, the default; nil keeps the file's.
+	SessionTimeLimit *int `json:"session_time_limit_minutes,omitempty"`
 	// Panel is what the session panel opens a conversation with
 	// (ResolvePanel).
 	Panel PanelPreferences `json:"panel,omitzero"`
@@ -574,6 +578,9 @@ func (p Preferences) Resolve(global config.Config) config.Config {
 	}
 	if ValidateTimeLimit(p.RunTimeLimit) == nil && p.RunTimeLimit > 0 {
 		global.Budgets.RunTimeout = config.Duration(time.Duration(p.RunTimeLimit) * time.Minute)
+	}
+	if p.SessionTimeLimit != nil && ValidateTimeLimit(*p.SessionTimeLimit) == nil {
+		global.Budgets.SessionTimeout = config.Duration(time.Duration(*p.SessionTimeLimit) * time.Minute)
 	}
 	if p.Backend != nil {
 		global.Backend = *p.Backend

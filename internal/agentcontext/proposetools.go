@@ -431,16 +431,18 @@ func proposeTools() []Tool {
 		},
 	}, {
 		Name:        "propose_time_limits",
-		Description: "Proposes new time limits, in minutes, on the Settings page's This computer section: how long a review, and any other agent run, may take. One left out keeps its current limit. The person must have Settings open at This computer. Nothing changes until the person saves the proposal.",
+		Description: "Proposes new time limits, in minutes, on the Settings page's This computer section: how long a review, a fix or other agent run, and a turn of the session panel may take. The session time limit may be 0, no limit, its default. One left out keeps its current limit. The person must have Settings open at This computer. Nothing changes until the person saves the proposal.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"review_time_limit_minutes":{"type":"integer","description":"1 to 240."},` +
-			`"run_time_limit_minutes":{"type":"integer","description":"1 to 240."}},` +
+			`"run_time_limit_minutes":{"type":"integer","description":"1 to 240."},` +
+			`"session_time_limit_minutes":{"type":"integer","description":"0 (no limit) to 240."}},` +
 			`"minProperties":1,"additionalProperties":false}`),
 		Proposes: true,
 		Call: func(ctx context.Context, c CallContext, args json.RawMessage) (string, error) {
 			var a struct {
-				Review *int `json:"review_time_limit_minutes,omitempty"`
-				Run    *int `json:"run_time_limit_minutes,omitempty"`
+				Review  *int `json:"review_time_limit_minutes,omitempty"`
+				Run     *int `json:"run_time_limit_minutes,omitempty"`
+				Session *int `json:"session_time_limit_minutes,omitempty"`
 			}
 			if err := strictArgs(args, &a); err != nil {
 				return "", err

@@ -29,16 +29,25 @@ func (a LocalAPI) updatePreferences(ctx context.Context, check func(repos.Prefer
 }
 
 // checkTimeLimits refuses what PUT /api/settings/time-limits refuses (400).
-func checkTimeLimits(review, run int) error {
+// A session time limit, when given, may also be zero: no limit.
+func checkTimeLimits(review, run int, session *int) error {
 	if review < 1 || run < 1 || repos.ValidateTimeLimit(review) != nil || repos.ValidateTimeLimit(run) != nil {
 		return fmt.Errorf("time limits must be between 1 and %d minutes", repos.MaxTimeLimit)
+	}
+	if session != nil && repos.ValidateTimeLimit(*session) != nil {
+		return fmt.Errorf("the session time limit must be 0 (no limit) or between 1 and %d minutes", repos.MaxTimeLimit)
 	}
 	return nil
 }
 
-// setTimeLimits is PUT /api/settings/time-limits' change.
-func setTimeLimits(p repos.Preferences, review, run int) repos.Preferences {
+// setTimeLimits is PUT /api/settings/time-limits' change. A session time
+// limit left out keeps the saved one.
+func setTimeLimits(p repos.Preferences, review, run int, session *int) repos.Preferences {
 	p.ReviewTimeLimit, p.RunTimeLimit = review, run
+	if session != nil {
+		p.SessionTimeLimit = new(int)
+		*p.SessionTimeLimit = *session
+	}
 	return p
 }
 

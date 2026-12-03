@@ -2042,9 +2042,12 @@ finish), **Review time limit** (10 minutes by default; a review group gets half
 as much again per member after the first, and a single pull request half as
 much again per 5,000 changed lines over 5,000, each up to three times it) and **Fix time limit**
 (how long a fix or a question to a review's agent may run, 30
-minutes by default), each chosen from 5 to 240 minutes, saved together with
-`PUT api/settings/time-limits` as `review_time_limit_minutes` and
-`run_time_limit_minutes`, reported by `GET api/settings` and applied to runs
+minutes by default), each chosen from 5 to 240 minutes, and **Session time
+limit** (how long one answer in the session panel may run; no limit by
+default, or 5 to 240 minutes), saved together with
+`PUT api/settings/time-limits` as `review_time_limit_minutes`,
+`run_time_limit_minutes` and `session_time_limit_minutes` (0 is no limit; left
+out, the saved one is kept), reported by `GET api/settings` and applied to runs
 that start after the change (runs have no call or token limit unless the
 config file sets one), in the desktop app the Command line card (inline CLI install,
 update and removal) and Zoom, and the environment for agents. Home paths are
