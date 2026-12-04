@@ -1,6 +1,7 @@
 package reviewgroups
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,10 @@ type API struct {
 	// Facts reads a unit's members' states, as UnitsAPI.Facts; a reviewed
 	// member that closed unmerged outdates the unit's review. Nil reads none.
 	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
+	// Rescope runs the named scopers of the repository and chooses again,
+	// after "Use this grouping" replaced their units, so the work only those
+	// units held has a unit at once; nil leaves it to their next run.
+	Rescope func(ctx context.Context, repository string, scopers []string)
 
 	patches chan struct{}
 	// patcher is the Patcher Handler made when Patch was nil; Close closes it.
@@ -136,6 +141,7 @@ func (h *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/groups/{id}", h.remove)
 	mux.HandleFunc("POST /api/groups/{id}/combine", h.combine)
 	mux.HandleFunc("POST /api/groups/{id}/split", h.split)
+	mux.HandleFunc("POST /api/groups/{id}/use", h.use)
 	mux.HandleFunc("GET /api/groups/{id}/versions", h.versions)
 	mux.HandleFunc("GET /api/groups/{id}/document", h.document)
 	mux.HandleFunc("GET /api/groups/{id}/patch", h.patch)
@@ -531,6 +537,32 @@ func (h *API) split(w http.ResponseWriter, r *http.Request) {
 		h.changed()
 	}
 	h.answer(w, r, http.StatusCreated, g, err)
+}
+
+// use serves POST /api/groups/{id}/use {"from"}: Store.UseUnit, "Use
+// this grouping" on the page of unit from, which shares id's work. The
+// scopers of the units it replaced run again (Rescope) before it answers.
+func (h *API) use(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		From string `json:"from"`
+	}
+	if !decode(w, r, &request) {
+		return
+	}
+	g, replaced, err := h.Store.UseUnit(r.Context(), r.PathValue("id"), request.From)
+	if err == nil {
+		var scopers []string
+		for _, u := range replaced {
+			if name := cmp.Or(u.TakenFrom, u.Scoper); !slices.Contains(scopers, name) {
+				scopers = append(scopers, name)
+			}
+		}
+		if h.Rescope != nil && len(scopers) > 0 {
+			h.Rescope(r.Context(), g.Repository, scopers)
+		}
+		h.changed()
+	}
+	h.answer(w, r, http.StatusOK, g, err)
 }
 
 func (h *API) remove(w http.ResponseWriter, r *http.Request) {

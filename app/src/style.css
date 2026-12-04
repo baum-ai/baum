@@ -5370,6 +5370,29 @@ dialog.local-message-reader[open] {
   align-items: center;
   gap: 0.5rem;
 }
+/* Another grouping of the unit's work, with the button that switches to it;
+   narrow, the button goes under it. */
+.local-unit-alternative {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 0.75rem 0.65rem 1rem;
+}
+.local-unit-alternative + .local-unit-alternative {
+  border-top: 1px solid var(--border-subtle);
+}
+/* The scoper's badge and the title wrap rather than cut the title short. */
+.local-unit-alternative .local-unit-this {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+}
+@media (max-width: 600px) {
+  .local-unit-alternative {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
 .local-unit-name {
   min-width: 0;
   overflow: hidden;

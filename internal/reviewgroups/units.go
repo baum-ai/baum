@@ -415,7 +415,7 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 // over from any scoper, which no scoper's unit holds.
 func heldMembers(ctx context.Context, tx *sql.Tx, repository string) (map[Ref]bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT m.type, m.ref FROM unit_members m JOIN units u ON u.id=m.unit_id
-WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0`, repository, ScoperManual)
+WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0 AND u.chosen=1`, repository, ScoperManual)
 	if err != nil {
 		return nil, err
 	}
