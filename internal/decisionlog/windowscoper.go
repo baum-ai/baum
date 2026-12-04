@@ -19,7 +19,7 @@ import (
 )
 
 // WindowScoperName names the time-window scoper on its units, as a
-// repository's settings pick it (repos.Settings.UnitScoper).
+// repository's settings turn it on (repos.Settings.UnitScopers).
 const WindowScoperName = "time_window"
 
 // The methods a time-window scoper member records.

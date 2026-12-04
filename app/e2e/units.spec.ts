@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import type { Entry, Job, ReviewGroup, Snapshot } from "../src/api";
 import type { Unit } from "../src/units";
 import { launchURL } from "./inbox-helpers";
@@ -190,10 +190,12 @@ async function go(page: Page, search: string) {
   await page.goto(`${new URL(page.url()).pathname}?${search}`);
 }
 
-async function shoot(page: Page, name: string) {
+/** `focus`, when given, is scrolled into view at each width. */
+async function shoot(page: Page, name: string, focus?: Locator) {
   if (!SHOTS) return;
   for (const width of [1280, 420]) {
     await page.setViewportSize({ width, height: 900 });
+    await focus?.scrollIntoViewIfNeeded();
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await page.screenshot({
@@ -242,6 +244,88 @@ test("the lists show a unit as one row holding its pull requests", async ({ page
   await expect(page.getByText(INTENT)).toBeVisible();
 });
 
+test("a unit counts what is left to review and lists its done work apart", async ({ page }) => {
+  const group = {
+    ...unitGroup({ versions: 1 }, [7, 11, 20, 21]),
+    unit: {
+      kind: "feature",
+      intent: INTENT,
+      scoper: "session",
+      merged: [20, 21],
+      closed: [],
+      approved: [11],
+    },
+  };
+  const unit = unitView([
+    ...OPEN,
+    { number: 20, title: "Store review units", state: "merged" },
+    { number: 21, title: "Scope a session's work into units", state: "merged" },
+  ]);
+  const answers: Answers = { groups: [group], unit };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, "page=pulls");
+  const row = page.locator(`[data-row-id="group:${ID}"]`);
+  await expect(row.getByText("Unit of 1", { exact: true })).toBeVisible();
+  await expect(
+    row.getByText("acme/demo · 1 approved · 2 merged · #7, #11, #20, #21"),
+  ).toBeVisible();
+  await shoot(page, "unit-done-row");
+
+  // The inbox's row counts what is left to review too.
+  answers.groups = [
+    { ...group, members: [8, 10, 11, 20, 21], unit: { ...group.unit, approved: [] } },
+  ];
+  await go(page, "page=inbox");
+  await expect(page.locator(".upnext-row", { hasText: "Unit of 3 · 2 merged" })).toBeVisible();
+  await shoot(page, "unit-done-inbox");
+
+  answers.groups = [group];
+
+  await go(page, `page=pulls&group=${ID}`);
+  await page
+    .getByRole("button", { name: "1 to review · 1 approved · 2 merged · 1 issue · 1 session" })
+    .click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  const list = (label: string) => members.locator(".local-unit-list", { hasText: label });
+  await expect(
+    list("To review").getByRole("link", { name: "Reuse the existing PR page" }),
+  ).toBeVisible();
+  await expect(list("Done").getByRole("link", { name: "A branch behind its base" })).toBeVisible();
+  await expect(list("Done").getByText("Approved by you")).toBeVisible();
+  await expect(list("Done").getByText("Merged")).toHaveCount(2);
+  await shoot(page, "unit-done-page");
+
+  // A section of the review covering only merged work is muted and says so.
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/document`),
+    async (route) => {
+      const base = route
+        .request()
+        .url()
+        .replace(/api\/.*$/, "");
+      const index = (await (await route.fetch({ url: `${base}api/index` })).json()) as {
+        entries: { clone_id?: string; historical: boolean; pull_request: { number: number } }[];
+      };
+      const seven = index.entries.find((e) => e.pull_request.number === 7 && !e.historical);
+      const doc = (await (
+        await route.fetch({
+          url: `${base}api/document?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
+        })
+      ).json()) as { sections: { pull_requests?: number[] }[] };
+      doc.sections.forEach((section, i) => {
+        section.pull_requests = i === 0 ? [20, 21] : [7];
+      });
+      await route.fulfill({ json: doc });
+    },
+  );
+  await go(page, `page=pulls&group=${ID}&pane=changes`);
+  const merged = page.locator("#review-section li", { hasText: "Merged" });
+  await expect(merged).toHaveCount(1);
+  await expect(merged).toHaveClass(/opacity-60/);
+  await shoot(page, "unit-done-changes");
+});
+
 test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
   test.slow();
   const answers: Answers = { groups: [unitGroup({ versions: 0 })], unit: unitView(OPEN) };
@@ -269,6 +353,8 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(members.getByText("Opened by session live-e2e.").first()).toBeVisible();
   await expect(members.getByRole("link", { name: "Improve review navigation" })).toBeVisible();
   await expect(members.getByRole("link", { name: "Reuse the hosted PR page" })).toBeVisible();
+  // No other unit holds its work: no list of other groupings.
+  await expect(members.getByText("Also grouped as")).toHaveCount(0);
   await shoot(page, "unit-members");
   await fold.click();
 
@@ -482,10 +568,150 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
   await expect(
     page.getByText("Serve saved reviews with the hosted review viewer, so the local"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "3 pull requests · 2 issues · 1 session" }).click();
-  await expect(
-    page.getByRole("region", { name: "Unit members" }).getByText("Opened by session live-e2e."),
-  ).toHaveCount(2);
+  await page.getByRole("button", { name: "2 to review · 1 merged · 2 issues · 1 session" }).click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  await expect(members.getByText("Opened by session live-e2e.")).toHaveCount(2);
+  // The fixture's sprint unit holds #3 and #7 too, and lost the choice.
+  const sprint = members.locator(".local-unit-alternative");
+  await expect(members.getByText("Also grouped as")).toBeVisible();
+  await expect(sprint).toHaveCount(1);
+  await expect(sprint.getByText("Sprint", { exact: true })).toBeVisible();
+  await expect(sprint.getByText("Sprint 48")).toBeVisible();
+  await expect(sprint.getByRole("link", { name: "#7" })).toHaveAttribute(
+    "href",
+    /repository=acme%2Fdemo&pr=7$/,
+  );
+  await expect(sprint.getByText("#3", { exact: true })).toBeVisible();
+  await expect(sprint.getByText("baum chose this page's unit instead.")).toBeVisible();
+  await expect(sprint.getByRole("button", { name: "Use this grouping" })).toBeEnabled();
+});
+
+test("a unit's page lists the other groupings of its work and switches to one", async ({
+  page,
+}) => {
+  test.slow();
+  const SPRINT = "unit-e2e-sprint";
+  const sprintView = (scoper: string, choice: string, more: Partial<Unit> = {}): Unit => ({
+    ...unitView(OPEN),
+    id: SPRINT,
+    scoper,
+    kind: "chore",
+    title: "Sprint 48",
+    intent: "The work of sprint 48.",
+    reasons: ["Pull requests open or merged in sprint 48."],
+    issues: [],
+    sessions: [],
+    choice,
+    ...more,
+  });
+  const project: Unit = {
+    ...unitView(OPEN.slice(0, 1)),
+    id: "unit-e2e-project",
+    scoper: "linear_project",
+    title: "Review navigation: Header and 2 more",
+    // It lost to another unit than this page's.
+    choice: '"Improve review navigation" (Linear issue) was chosen over it.',
+  };
+  const answers: Answers = {
+    groups: [unitGroup({ versions: 1 })],
+    unit: {
+      ...unitView(OPEN),
+      scoper: "session",
+      alternatives: [
+        sprintView(
+          "time_window",
+          '"Review the pull requests of a session together" (agent session) was chosen over it.',
+          { chosen_over: true },
+        ),
+        project,
+      ],
+    },
+  };
+  await routeUnit(page, answers);
+  // Using the sprint makes it the person's chosen unit: the lists hold it in
+  // place of the session's, which is now one of its alternatives.
+  const used = {
+    ...unitGroup({ versions: 0 }),
+    id: SPRINT,
+    name: "Sprint 48",
+    updated_at: "2026-11-28T10:00:00Z",
+    unit: { kind: "chore", intent: "The work of sprint 48.", scoper: "manual" },
+  } satisfies ReviewGroup;
+  const usedView: Unit = {
+    ...sprintView(
+      "manual",
+      'A person changed it. Chosen over "Review the pull requests of a session together" (agent session).',
+      { taken_from: "time_window" },
+    ),
+    alternatives: [
+      // The unit left is kept by the person, so no scoper changes it.
+      {
+        ...unitView(OPEN),
+        scoper: "manual",
+        taken_from: "session",
+        choice: '"Sprint 48" (sprint, yours) was chosen over it.',
+        chosen_over: true,
+      },
+    ],
+  };
+  const sent: unknown[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${SPRINT}/use`),
+    async (route) => {
+      sent.push(route.request().postDataJSON());
+      answers.groups = [used];
+      await route.fulfill({ json: used });
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/units/${SPRINT}`),
+    (route) => route.fulfill({ json: { unit: usedView } }),
+  );
+  await signIn(page);
+  await go(page, "page=pulls");
+  await expect(page.locator(`[data-row-id="group:${ID}"]`)).toBeVisible();
+
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "2 pull requests · 1 issue · 1 session" }).click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  const others = members.locator(".local-unit-alternative");
+  await expect(members.getByText("Also grouped as")).toBeVisible();
+  await expect(others).toHaveCount(2);
+  await expect(others.first()).toContainText("Sprint");
+  await expect(others.first()).toContainText("Sprint 48");
+  await expect(others.first()).toContainText("baum chose this page's unit instead.");
+  await expect(others.nth(1)).toContainText("Linear project");
+  await expect(others.nth(1)).toContainText(
+    '"Improve review navigation" (Linear issue) was chosen over it.',
+  );
+  await expect(others.first().getByRole("link", { name: "#11" })).toHaveAttribute(
+    "href",
+    /repository=acme%2Fdemo&pr=11$/,
+  );
+  await shoot(page, "unit-alternatives", others.last());
+
+  await others.first().getByRole("button", { name: "Use this grouping" }).click();
+  // The person goes on to the unit they chose, now theirs.
+  await expect(page).toHaveURL(new RegExp(`[?&]group=${SPRINT}(&|$)`));
+  expect(sent).toEqual([{ from: ID }]);
+  await expect(page.getByRole("heading", { level: 1, name: "Sprint 48" })).toBeVisible();
+  await expect(page.getByText("Edited by you")).toBeVisible();
+  await page.getByRole("button", { name: "2 pull requests" }).click();
+  const left = page
+    .getByRole("region", { name: "Unit members" })
+    .locator(".local-unit-alternative");
+  await expect(left).toContainText("Agent session · kept by you");
+  await expect(left).toContainText("You chose this page's unit instead.");
+  await shoot(
+    page,
+    "unit-alternatives-used",
+    page.getByRole("region", { name: "Unit members" }).locator(".local-unit-alternative"),
+  );
+
+  // The list's row is the chosen unit's.
+  await go(page, "page=pulls");
+  await expect(page.locator(`[data-row-id="group:${SPRINT}"]`)).toBeVisible();
+  await expect(page.locator(`[data-row-id="group:${ID}"]`)).toHaveCount(0);
 });
 
 test("approving a unit approves its pull requests, skipping and naming the rest", async ({
@@ -968,12 +1194,17 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   // Narrow, a member's title takes the row's width: Remove shows over its
   // end on hover rather than keeping a column.
   await page.setViewportSize({ width: 420, height: 900 });
+  // Both measured in one frame, once the resize has settled: two separate
+  // reads can straddle the narrowing layout.
   const row = members.locator(".local-group-member").first();
-  const [rowBox, titleBox] = await Promise.all([
-    row.boundingBox(),
-    row.locator(".local-group-member-title").boundingBox(),
-  ]);
-  expect(rowBox!.x + rowBox!.width - (titleBox!.x + titleBox!.width)).toBeLessThan(24);
+  await expect
+    .poll(() =>
+      row.evaluate((el) => {
+        const title = el.querySelector(".local-group-member-title")!;
+        return el.getBoundingClientRect().right - title.getBoundingClientRect().right;
+      }),
+    )
+    .toBeLessThan(24);
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(members.getByRole("link", { name: "Change how units are made" })).toHaveAttribute(
     "href",

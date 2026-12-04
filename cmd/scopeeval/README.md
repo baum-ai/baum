@@ -89,9 +89,10 @@ token:
 
 - each member's latest saved review from the clone's review store, and its
   code from the clone at the head and base that review read;
-- each member's title, description, author and branches from the app's
-  database, opened read-only; checks, comments and review threads are left
-  out;
+- each member's title, description, author, branches and whether it merged
+  from the app's database, opened read-only (a merged member is done work,
+  read as context, as the app marks it; approvals are not read); checks,
+  comments and review threads are left out;
 - the unit's kind and intent from the set, its sessions' prompts and
   decisions through the session unit source, and its commits' messages and
   patches from the clone (`assemble.CommitSource`).

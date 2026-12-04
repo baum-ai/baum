@@ -19,7 +19,7 @@ import (
 )
 
 // The names of the Linear scopers on the units they make, as a repository's
-// settings pick them (repos.Settings.UnitScoper).
+// settings turn them on (repos.Settings.UnitScopers).
 const (
 	LinearIssueScoperName   = "linear_issue"
 	LinearProjectScoperName = "linear_project"

@@ -53,9 +53,8 @@ func TestUnitsCLIRunsALinearScoperOnlyThroughLinear(t *testing.T) {
 	}
 }
 
-// --run saves the scoper's units as picking it would: the other pickable
-// scopers' units are removed, a stack's stay.
-func TestUnitsCLIRunRemovesTheOtherScopersUnits(t *testing.T) {
+// --run saves the scoper's units beside the other scopers' units, which stay.
+func TestUnitsCLIRunKeepsTheOtherScopersUnits(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	path, err := appdb.Path()
 	if err != nil {
@@ -77,7 +76,7 @@ func TestUnitsCLIRunRemovesTheOtherScopersUnits(t *testing.T) {
 	if err := Run([]string{"internal", "units", "o/r", "--run", "feature"}, nil, &out, &errOut); err != nil {
 		t.Fatal(err, errOut.String())
 	}
-	for scoper, want := range map[string]int{"": 0, reviewgroups.ScoperStack: 1} {
+	for scoper, want := range map[string]int{"session": 1, "linear_issue": 1, reviewgroups.ScoperStack: 1} {
 		if units, err := store.Units(ctx, "o/r", scoper); err != nil || len(units) != want {
 			t.Fatalf("%q units %+v %v", scoper, units, err)
 		}

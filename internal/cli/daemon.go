@@ -519,7 +519,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		// The Linear connection, which the integrations routes manage and a
 		// review unit's review reads its Linear issues through.
 		linearProvider := linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
-		executor := &jobs.Local{Registry: registry, Groups: groups, UnitSources: []reviewgroups.Source{linear.NewSource(linearProvider)}, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
+		executor := &jobs.Local{Registry: registry, Groups: groups, Reviews: &uistate.Store{Path: database}, UnitSources: []reviewgroups.Source{linear.NewSource(linearProvider)}, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
 			Attributions: &commitattribution.Store{}}
 		// The tiles a person added that a version has no data for are
 		// filled beside the queue.
@@ -579,9 +579,9 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		var unitScopers *decisionlog.UnitScopers
 		settingsChanged := func() {
 			changed()
-			// A repository may just have picked another unit scoper.
+			// A repository may just have turned a unit scoper on or off.
 			if unitScopers != nil {
-				go refreshUnits(ctx, registry, unitScopers)
+				go refreshUnits(ctx, registry, unitScopers, true)
 			}
 			// A repository's decisions may just have been turned on or off.
 			timelineChanged()
@@ -648,8 +648,8 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				decisionStore.Changed = func() { _ = server.Publish("decisions", struct{}{}) }
 				decisionRelevance = &decisionlog.Relevance{Store: decisionStore, Registry: registry, Config: cfg, Patch: decisionlog.LocalRelevancePatch(registry), Log: log}
 				scopes := &decisionlog.Scopes{Store: decisionStore, Registry: registry, Config: cfg, Log: log}
-				// A repository's units come from the scoper its settings pick:
-				// the session scoper unless a Linear one is.
+				// A repository's units come from the scopers its settings turn
+				// on, side by side.
 				unitScopers = &decisionlog.UnitScopers{Registry: registry, Store: decisionStore, Units: groups, Log: log,
 					Session: &decisionlog.SessionScoper{Scopes: scopes, Units: groups},
 					Others: map[string]decisionlog.UnitRunner{
@@ -659,13 +659,15 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 							Mainline: decisionlog.LocalMainline(registry)},
 						decisionlog.FeatureScoperName: &decisionlog.FeatureScoper{Store: decisionStore, Units: groups},
 					}}
-				// A repository on a Linear scoper gets its Linear units once
-				// Linear connects.
+				// A repository with a Linear scoper on gets its Linear units
+				// once Linear connects.
 				scopers := unitScopers
-				linearProvider.Connected = func() { refreshUnits(ctx, registry, scopers) }
-				// A time window moves on with time, and commits land on the
-				// default branch without a session: its units are scoped again
-				// every unitRefresh.
+				linearProvider.Connected = func() {
+					refreshUnits(ctx, registry, scopers, true, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
+				}
+				// Sprints move on with time, features with the feature log and
+				// Linear units with the pull requests naming their issues:
+				// their scopers run again every unitRefresh.
 				go func() {
 					ticker := time.NewTicker(unitRefresh)
 					defer ticker.Stop()
@@ -674,7 +676,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 						case <-ctx.Done():
 							return
 						case <-ticker.C:
-							refreshUnits(ctx, registry, scopers)
+							refreshUnits(ctx, registry, scopers, false, decisionlog.RefreshScopers...)
 						}
 					}
 				}()
@@ -851,6 +853,12 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		groupsAPI := &reviewgroups.API{Store: groups, Registry: registry, Index: index.Snapshot, Changed: changed, Reviews: uiState, Reviewer: githubClient}
 		if decisionStore != nil {
 			groupsAPI.Facts = decisionStore.UnitFacts
+		}
+		if unitScopers != nil {
+			scopers := unitScopers
+			groupsAPI.Rescope = func(ctx context.Context, repository string, names []string) {
+				scopers.Refresh(ctx, repository, false, names...)
+			}
 		}
 		savedInboxes := inboxes.Open(database)
 		// The app's Inbox, and which saved inboxes hold each pull request;
@@ -1534,19 +1542,19 @@ func reviewUnitContext(units *reviewgroups.Store, scoper unitEnsurer, index func
 	return out
 }
 
-// unitRefresh is how often the review units of the repositories on the
-// time-window scoper are scoped again.
+// unitRefresh is how often the time-window, feature and Linear scopers
+// that are on run again (decisionlog.RefreshScopers).
 const unitRefresh = 15 * time.Minute
 
-// refreshUnits has each picked repository's units follow the scoper its
-// settings pick.
-func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisionlog.UnitScopers) {
+// refreshUnits has each picked repository's units follow the scopers its
+// settings turn on (decisionlog.UnitScopers.Refresh).
+func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisionlog.UnitScopers, changed bool, always ...string) {
 	rows, err := registry.RepositoryRows(ctx)
 	if err != nil {
 		return
 	}
 	for _, r := range rows {
-		scopers.Refresh(ctx, r.Repository)
+		scopers.Refresh(ctx, r.Repository, changed, always...)
 	}
 }
 

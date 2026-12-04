@@ -63,6 +63,9 @@ import {
   reviewJob,
   groupRows,
   groupKind,
+  doneSection,
+  unitLabel,
+  unitSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -385,9 +388,22 @@ export function upNext(
   const others: Entry[] = [];
   const fixing: { entry: Entry; job: Job }[] = [];
   const stackedOn = stackBases([...best.values()], groups);
+  // A unit whose open pull requests the reader all approved asks for no
+  // review of them.
+  const settled = new Set(
+    groups
+      .filter(unitSettled)
+      .flatMap((group) =>
+        group.members.map((number) => upNextKey({ repository: group.repository, number })),
+      ),
+  );
   for (const [key, entry] of best) {
     const own = kindOf(entry, jobs);
-    const kind = own === "merge" && stackedOn.has(key) ? null : own;
+    const kind =
+      (own === "merge" && stackedOn.has(key)) ||
+      ((own === "review" || own === "clone") && settled.has(key))
+        ? null
+        : own;
     if (!kind) {
       if (!isOpen(entry)) continue;
       if (entry.pull_request.authored_by_me) {
@@ -2229,6 +2245,8 @@ function UnreadBadge({ activity }: { activity?: Activity }) {
 
 /** A group's kind in words: "Stack of 3", "Unit of 3" or "Group of 2". */
 function groupName(group: ReviewGroup) {
+  // A unit counts what is left to review; its done work follows.
+  if (group.unit) return unitLabel(group);
   // A stack's merged and closed members still count: it is the stack it was.
   const size = group.members.length + (group.landed?.length ?? 0);
   return `${groupKind(group)} of ${formatCount(size)}`;
@@ -2331,6 +2349,8 @@ type PanelRow = {
   detail?: "threads" | "checks" | "conflicts";
   /** It starts open. */
   open?: boolean;
+  /** A unit review's section of done work: what it is ("Merged"). */
+  done?: string;
 };
 type PanelBlock = { title: string; lead?: string; rows: PanelRow[]; more?: string };
 
@@ -2381,11 +2401,15 @@ const SECTIONS_SHOWN = 6;
 
 /** What a review says changed: its summary, then its sections in
  *  review order with their scores and lines; none without a review. */
-function whatChanged(doc: ReviewDocument | null): PanelBlock[] {
+function whatChanged(
+  doc: ReviewDocument | null,
+  done: (section: ReviewDocument["sections"][number]) => string | null = () => null,
+): PanelBlock[] {
   if (!doc) return [];
-  const sections = sectionsInReviewOrder(doc.sections).filter(
-    (section) => section.derived.state !== "stale",
-  );
+  // A unit's done work comes after the work to review.
+  const sections = sectionsInReviewOrder(doc.sections)
+    .filter((section) => section.derived.state !== "stale")
+    .sort((a, b) => Number(!!done(a)) - Number(!!done(b)));
   return [
     {
       title: "What changed",
@@ -2395,6 +2419,7 @@ function whatChanged(doc: ReviewDocument | null): PanelBlock[] {
           section.derived.review_score != null ? String(section.derived.review_score) : undefined,
         main: section.title,
         lines: section.derived,
+        done: done(section) ?? undefined,
       })),
       more:
         sections.length > SECTIONS_SHOWN
@@ -3300,7 +3325,7 @@ function GroupPanel({
           ) : null}
         </RiskCard>
       ) : null}
-      {whatChanged(doc).map((block) => (
+      {whatChanged(doc, (section) => doneSection(group, section.pull_requests)).map((block) => (
         <section key={block.title} className="upnext-block" aria-label={block.title}>
           <h3 className="upnext-label">{block.title}</h3>
           {block.lead ? (
@@ -3310,12 +3335,13 @@ function GroupPanel({
           ) : null}
           <ul>
             {block.rows.map((row) => (
-              <li key={row.main}>
+              <li key={row.main} className={row.done ? "upnext-block-done" : undefined}>
                 {row.badge ? (
                   <span className={`upnext-badge upnext-badge-${row.badge}`}>{row.badge}</span>
                 ) : null}
                 <span className="upnext-block-text">
                   <InlineMarkdown>{row.main}</InlineMarkdown>
+                  {row.done ? <span className="upnext-block-done-label">{row.done}</span> : null}
                 </span>
                 {row.lines ? (
                   <Lines

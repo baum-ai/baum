@@ -198,11 +198,11 @@ the same keys (`useSettingsKeys`: Shift+J/K between sections, 1 to 3, j/k
 through the section's controls, Esc back to the list). Esc on the list, `u`, or the back link return to Repositories. The
 sections are **Reviews** (automatic reviews for this repository, decision
 capture and **Review units**, setting rows saved as they change with "Saved" by
-the heading, as Settings' sections are; Review units picks the unit scoper,
-`unit_scoper`: agent sessions, Linear issues, Linear projects, sprints or
-features, with **Sprint length** (`unit_window_days`, one to four weeks) for
-sprints, and for a
-Linear one while Linear is not connected a notice offers **Connect Linear**,
+the heading, as Settings' sections are; Review units is a switch per unit scoper
+the repository runs side by side, `unit_scopers` (all on when absent): agent
+sessions, features, Linear issues, Linear projects and sprints, with **Sprint
+length** (`unit_window_days`, one to four weeks) while sprints are on, and
+while a Linear one is on and Linear is not connected a notice offers **Connect Linear**,
 which starts the same sign-in as Settings › Integrations), **Prompts** (below; its line counts the custom ones and
 shows an attention dot as Settings › Prompts does) and **Registration** (the local
 clone, and **Remove registration**, which returns to the list). A repository not
@@ -1585,7 +1585,13 @@ before its name instead of the badge, its riskiest pull request's risk, and
 neither the dot nor that line. A [review unit](../internal/reviewgroups/README.md#review-units)
 is listed the same way, with a "Unit of N" badge and "No unit review yet",
 and so is it in the Inbox ("Unit of N" under its name; its panel adds the
-unit's intent). A pull request is held by one row only (`groupRows`,
+unit's intent). A unit's N is what is left to review: its open pull requests
+the reader has not approved (`unitProgress`, from `unit.merged`, `closed` and
+`approved`); its done work follows ("Unit of 3 · 4 merged", on the Pull
+requests list at the start of the line under the name). A unit whose open
+pull requests the reader all approved does not ask for their review: the
+Inbox leaves them out of Review and the Pull requests list out of Review
+requested (`unitSettled`). A pull request is held by one row only (`groupRows`,
 `src/api.ts`): a group the person made first, then a unit, the oldest first,
 then a stack. A unit takes a row only for two or more shown pull requests no
 other row holds, so a pull request in several units shows under the first of
@@ -1630,13 +1636,20 @@ unit's title as heading and its kind as a badge ("Feature unit"); the review's
 change kind is left out when it is the unit's kind. Under the title are its
 intent and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
-formed, then each pull request, commit without a pull request, Linear issue
+formed, then each pull request (with done work, merged, closed or "Approved by
+you", listed under Done apart from those To review, and the line counting
+them: "1 to review · 2 merged · …"), commit without a pull request, Linear issue
 and session with why it is in the unit; a failed read says so with Retry. A
 commit without a pull request (a sprint unit's) shows its short SHA, subject
 linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
 approval approved it, and its author, and the folded line counts them
 ("2 pull requests · 3 commits"). Approving the unit says those commits are
 approved in baum only, and its result lists each one approved or skipped.
+A section of the unit's review whose pull requests are all done work
+(`doneSection`) is muted and marked "Merged" or "Approved by you" in the
+rail and the Changes overview (`sectionDone`), and in the Inbox panel's What
+changed, where it comes after the work to review. A pull request's "Part
+of" line counts approvals as the unit's page does.
 The person changes a unit in that panel (`src/unit-edit.tsx`): **Add…** (an
 open pull request of the repository, up to 8), Remove on each member (while
 the unit holds more than one; an issue key a pull request only names is no
@@ -1650,7 +1663,17 @@ buttons until a change goes through. They go through
 `POST api/groups/{id}/combine` and `/split`. A changed unit is the person's
 (scoper `manual`): its head adds an "Edited by you" badge and the scoper no
 longer changes it. **Change how units are made** links to the repository's
-Review units setting. It has no Delete, and the chat's `propose_group` and
+Review units setting. Under the members, **Also grouped as** lists the
+unit's `alternatives` from `api/units/{id}`, the other scopers' units of the
+same work that were not chosen, each with its scoper (one the person keeps
+as "Agent session · kept by you"), title, pull requests and why it was not
+chosen: "baum chose this page's unit instead.", "You chose this page's unit
+instead." once this unit is the person's, or the choice naming another
+unit; with none, the list is not drawn. **Use this grouping** on one
+(`POST api/groups/{id}/use` with this unit as `from`) makes it the person's
+chosen unit, reads the lists again so their rows and "Part of" lines hold
+it, and goes on to its page, where the unit left is one of its
+alternatives. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
 "Generating the unit review"); an outdated unit says pull requests joined or

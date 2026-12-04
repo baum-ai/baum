@@ -398,9 +398,13 @@ func TestScopeSignalsTitleKeysNeedAKnownPrefix(t *testing.T) {
 	}
 }
 
-// The repository's prefixes are read whatever the spelling of its name.
+// The repository's prefixes are read whatever the spelling of its name, as
+// the feature log activated it.
 func TestIssuePrefixesIgnoreTheRepositorysCase(t *testing.T) {
 	s := openStore(t, &clock{t0})
+	if _, err := s.Activate(context.Background(), scopeRepo); err != nil {
+		t.Fatal(err)
+	}
 	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
 (?,3,'Older work','merged','paul/wid-3-older','h3','b',0,0)`, scopeRepo)
 	got, err := s.issuePrefixes(context.Background(), strings.ToUpper(scopeRepo))

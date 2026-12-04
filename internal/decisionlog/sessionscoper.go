@@ -40,18 +40,15 @@ const StageSessionUnit = "session_unit"
 
 // Bounds of the session scoper.
 const (
-	// maxUnitSessions and reviewgroups.MaxUnitPullRequests stop pull requests joining
-	// sessions into a unit past this size; a pull request shared by units
-	// that stay apart is in each. A unit of one session's work that would
-	// hold more pull requests is cut into parts (cutDraft).
+	// maxUnitSessions and reviewgroups.MaxUnitPullRequests, of open pull
+	// requests, stop pull requests joining sessions into a unit past this
+	// size; a pull request shared by units that stay apart is in each. A
+	// unit of one session's work that would hold more open pull requests is
+	// cut into parts (cutDraft).
 	maxUnitSessions = 8
 	// maxUnitReplyUnits is the most units one call may split work into.
 	maxUnitReplyUnits   = 8
 	maxUnitOutputTokens = 4096
-	// branchJoinWindow bounds how far from a session's activity a closed
-	// pull request opened from its branch may have changed for the session
-	// to join its unit, so a reused branch does not join old work.
-	branchJoinWindow = 14 * 24 * time.Hour
 )
 
 // The methods a session scoper member records.
@@ -128,12 +125,24 @@ func (x *SessionScoper) Run(ctx context.Context, repository string) error {
 
 // EnsureUnits readies the units of a pull request's linked root sessions for
 // its review: a session whose scope was never extracted gets one now
-// (Scopes.Ensure), and when any has a scope, the repository's units are
+// (EnsureScopes), and when any has a scope, the repository's units are
 // scoped again, so a pull request linked to a session after its scope was
 // extracted (its commits re-linked) joins its unit. Stored scopes and
 // unchanged units cost no model call. It never fails: what it cannot do it
 // logs, and the review reads the units as they are.
 func (x *SessionScoper) EnsureUnits(ctx context.Context, repository string, sessions []Target) {
+	if !x.EnsureScopes(ctx, repository, sessions) {
+		return
+	}
+	if err := x.Run(ctx, repository); err != nil {
+		x.Scopes.logger().Warn("review units for a review not scoped", "repository", repository, "error", err)
+	}
+}
+
+// EnsureScopes extracts the scope of each of sessions never scoped
+// (Scopes.Ensure) and reports whether any has a scope, so its units are
+// worth scoping again. What fails it logs.
+func (x *SessionScoper) EnsureScopes(ctx context.Context, repository string, sessions []Target) bool {
 	scoped := false
 	for _, t := range sessions {
 		t.Repository = repository
@@ -144,12 +153,7 @@ func (x *SessionScoper) EnsureUnits(ctx context.Context, repository string, sess
 		}
 		scoped = scoped || report.Outcome == OutcomeExtracted || report.Outcome == OutcomeHit
 	}
-	if !scoped {
-		return
-	}
-	if err := x.Run(ctx, repository); err != nil {
-		x.Scopes.logger().Warn("review units for a review not scoped", "repository", repository, "error", err)
-	}
+	return scoped
 }
 
 // sameUnits reports whether a and b, as the store reads them, hold the same
@@ -200,14 +204,15 @@ type unitSession struct {
 }
 
 // unitPull is a pull request a session opened (Created) or made Commits of,
-// linked with Method and Confidence. Head is its head branch, Open whether
-// it is open and Updated when it last changed.
+// linked with Method and Confidence. Done: it merged or closed (Merged: it
+// merged); one the repository's pull requests do not list counts as open.
+// Head is its head branch.
 type unitPull struct {
 	Number     int
 	Title      string
 	Head       string
-	Open       bool
-	Updated    time.Time
+	Done       bool
+	Merged     bool
 	Created    bool
 	Commits    int
 	Method     string
@@ -254,22 +259,23 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 	if err != nil {
 		return nil, err
 	}
-	// One read of the pull requests: the spelling of the repository may
-	// differ, so no key finds them.
-	described := map[int]unitPull{}
-	rows, err := s.db.QueryContext(ctx, `SELECT number, title, head_ref, state='open', updated_at FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
+	// One read of the titles, head branches and states: the spelling of the
+	// repository may differ, so no key finds them.
+	titles, heads := map[int]string{}, map[int]string{}
+	done, merged := map[int]bool{}, map[int]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT number, title, head_ref, state<>'open', merged_at IS NOT NULL FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var p unitPull
-		var updated int64
-		if err := rows.Scan(&p.Number, &p.Title, &p.Head, &p.Open, &updated); err != nil {
+		var number int
+		var title, head string
+		var closed, wasMerged bool
+		if err := rows.Scan(&number, &title, &head, &closed, &wasMerged); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		p.Updated = time.UnixMilli(updated)
-		described[p.Number] = p
+		titles[number], heads[number], done[number], merged[number] = title, head, closed, wasMerged
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
@@ -299,8 +305,8 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 		}
 		slices.SortFunc(u.pulls, func(a, b unitPull) int { return a.Number - b.Number })
 		for i := range u.pulls {
-			d := described[u.pulls[i].Number]
-			u.pulls[i].Title, u.pulls[i].Head, u.pulls[i].Open, u.pulls[i].Updated = d.Title, d.Head, d.Open, d.Updated
+			n := u.pulls[i].Number
+			u.pulls[i].Title, u.pulls[i].Head, u.pulls[i].Done, u.pulls[i].Merged = titles[n], heads[n], done[n], merged[n]
 		}
 		out = append(out, u)
 	}
@@ -309,21 +315,23 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 
 // components groups sessions joined through the pull requests they share,
 // in the order of their first session. A session with no pull request joins
-// the group whose pull request is opened from its branch, when that pull
-// request is open or changed within branchJoinWindow of the session's
-// activity and no other group's pull requests or sessions are on the branch,
-// as on a long-lived one (the default branch is none of a session's). A join
-// that would pass maxUnitSessions or reviewgroups.MaxUnitPullRequests is not
-// made.
+// the group whose open pull request is opened from its branch, unless other
+// groups' pull requests or sessions are on that branch too, as on a
+// long-lived one (the default branch is none of a session's). A join that
+// would pass maxUnitSessions, or reviewgroups.MaxUnitPullRequests open pull
+// requests, is not made: done ones are context and count toward neither.
 func components(sessions []unitSession) [][]int {
 	root := make([]int, len(sessions))
 	members := make([][]int, len(sessions))
+	// pulls are each root's open pull requests.
 	pulls := make([]map[int]bool, len(sessions))
 	byPull := map[int][]int{}
 	for i, s := range sessions {
 		root[i], members[i], pulls[i] = i, []int{i}, map[int]bool{}
 		for _, p := range s.pulls {
-			pulls[i][p.Number] = true
+			if !p.Done {
+				pulls[i][p.Number] = true
+			}
 			byPull[p.Number] = append(byPull[p.Number], i)
 		}
 	}
@@ -359,20 +367,19 @@ func components(sessions []unitSession) [][]int {
 			join(byPull[n][0], other)
 		}
 	}
-	// Each branch's pull requests (by head) and the sessions with pull
-	// requests that worked on it, before any branch join.
-	type head struct {
-		session int
-		pull    unitPull
-	}
-	heads, on := map[string][]head{}, map[string][]int{}
+	// Each branch's pull requests by head, with whether one is open, and the
+	// sessions with pull requests that worked on it, before branch joins.
+	heads, open, on := map[string][]int{}, map[string]int{}, map[string][]int{}
 	for j, s := range sessions {
 		if len(s.pulls) == 0 {
 			continue
 		}
 		for _, p := range s.pulls {
 			if p.Head != "" {
-				heads[p.Head] = append(heads[p.Head], head{j, p})
+				heads[p.Head] = append(heads[p.Head], j)
+				if !p.Done {
+					open[p.Head] = j + 1
+				}
 			}
 		}
 		for _, b := range s.scope.Branches {
@@ -383,19 +390,16 @@ func components(sessions []unitSession) [][]int {
 		if len(s.pulls) > 0 {
 			continue
 		}
-		active := cmp.Or(s.scope.ActiveAt, s.scope.ExtractedAt)
 		to, groups := -1, map[int]bool{}
 		for _, b := range s.scope.Branches {
-			for _, h := range heads[b] {
-				groups[find(h.session)] = true
-				if h.pull.Open || h.pull.Updated.Sub(active).Abs() <= branchJoinWindow {
-					to = h.session
-				}
+			if len(heads[b]) == 0 {
+				continue
 			}
-			for _, j := range on[b] {
-				if len(heads[b]) > 0 {
-					groups[find(j)] = true
-				}
+			for _, j := range append(heads[b], on[b]...) {
+				groups[find(j)] = true
+			}
+			if open[b] > 0 {
+				to = open[b] - 1
 			}
 		}
 		if to >= 0 && len(groups) == 1 {
@@ -433,13 +437,19 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 	// byBranch counts, per issue key, the components whose sessions' branches
 	// name it.
 	byBranch := map[string]int{}
+	pulls := map[int]unitPull{}
+	for _, s := range sessions {
+		for _, p := range s.pulls {
+			pulls[p.Number] = p
+		}
+	}
 	for _, component := range components(sessions) {
 		drafts, err := x.drafts(ctx, repository, sessions, component)
 		if err != nil {
 			return nil, err
 		}
 		for _, d := range drafts {
-			parts = append(parts, cutDraft(d)...)
+			parts = append(parts, cutDraft(d, pulls)...)
 		}
 		seen := map[string]bool{}
 		for _, i := range component {
@@ -514,21 +524,43 @@ func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions 
 	return drafts, nil
 }
 
-// cutDraft cuts a draft of more than reviewgroups.MaxUnitPullRequests pull requests, which
-// only one session's work can make (joins stop below it), into the fewest
-// parts of consecutive pull request numbers that fit, as even as they come.
-func cutDraft(d unitDraft) []unitDraft {
-	n := (len(d.pulls) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
+// cutDraft makes the parts of a draft by its open pull requests, as the
+// Linear scoper does; merged ones are context, and closed ones, which a
+// review leaves out, are dropped. A draft of pull requests none of which is
+// open makes none. One of at most reviewgroups.MaxUnitPullRequests open ones
+// is one part, with as many merged ones, the latest first, as fit beside
+// them. More, which only one session's work can make (joins stop below it),
+// are cut into the fewest parts of consecutive open numbers that fit, as
+// even as they come, without merged ones. pulls are the pull requests'
+// states by number.
+func cutDraft(d unitDraft, pulls map[int]unitPull) []unitDraft {
+	var open, merged []int
+	for _, n := range d.pulls {
+		switch p := pulls[n]; {
+		case !p.Done:
+			open = append(open, n)
+		case p.Merged:
+			merged = append(merged, n)
+		}
+	}
+	if len(d.pulls) > 0 && len(open) == 0 {
+		return nil
+	}
+	slices.Sort(open)
+	slices.Sort(merged)
+	n := (len(open) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
 	if n <= 1 {
+		d.pulls = append(open, merged[max(0, len(merged)-(reviewgroups.MaxUnitPullRequests-len(open))):]...)
+		slices.Sort(d.pulls)
 		return []unitDraft{d}
 	}
 	parts := make([]unitDraft, n)
 	for i := range parts {
 		part := d
-		part.pulls, part.cut = d.pulls[i*len(d.pulls)/n:(i+1)*len(d.pulls)/n], true
+		part.pulls, part.cut = open[i*len(open)/n:(i+1)*len(open)/n], true
 		part.title = fmt.Sprintf("%s (%d of %d)", d.title, i+1, n)
-		part.reasons = append(slices.Clone(d.reasons), fmt.Sprintf("Its %d pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
-			len(d.pulls), reviewgroups.MaxUnitPullRequests, i+1, n))
+		part.reasons = append(slices.Clone(d.reasons), fmt.Sprintf("Its %d open pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
+			len(open), reviewgroups.MaxUnitPullRequests, i+1, n))
 		parts[i] = part
 	}
 	return parts
@@ -563,7 +595,7 @@ func joinReason(sessions []unitSession, component []int) string {
 	for _, i := range component {
 		for _, p := range sessions[i].pulls {
 			shared[p.Number] = append(shared[p.Number], sessions[i].name())
-			if p.Head != "" {
+			if p.Head != "" && !p.Done {
 				heads[p.Head] = p.Number
 			}
 		}

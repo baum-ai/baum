@@ -376,7 +376,7 @@ func (s *Store) List(ctx context.Context) ([]Group, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	units, err := readUnits(ctx, tx, "deleted=0", groupWhere)
+	units, err := readUnits(ctx, tx, liveUnits, groupWhere)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +416,7 @@ func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (nam
 		return Group{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	units, err := readUnits(ctx, tx, "deleted=0", `id=?`, id)
+	units, err := readUnits(ctx, tx, liveUnits, `id=?`, id)
 	if err != nil {
 		return Group{}, err
 	}
@@ -635,8 +635,10 @@ func (s *Store) Put(ctx context.Context, id string, previous int, v store.Versio
 }
 
 // put is Put recording the commits without a pull request the version read.
+// It reads live units, chosen or not, so a review that finishes after its
+// unit lost the choice is still kept.
 func (s *Store) put(ctx context.Context, id string, previous int, v store.Version, commits []string) error {
-	g, _, err := s.Reviewable(ctx, id)
+	g, _, err := s.reviewable(ctx, liveUnits, id)
 	if err != nil {
 		return err
 	}

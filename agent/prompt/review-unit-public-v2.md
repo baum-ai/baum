@@ -1,7 +1,7 @@
 
 ## 7. Reviewing several pull requests
 
-This review covers several open pull requests of one repository, read
+This review covers several pull requests of one repository, read
 together: a review unit (the pull requests that carry out one intent, such as
 a session's goal, a feature or a Linear issue) or a group a person chose.
 Everything above applies, with these changes, which override it where they
@@ -39,13 +39,38 @@ requests together".
   starting point, not as fact: check what matters against the code. A review
   of an older head may describe code that has changed since. Do not copy its
   wording or cite its risk IDs, which are not this review's.
+- **Done work is context, not work to review.** A unit may hold pull
+  requests that are done: merged, or approved by the reader at the head
+  this review reads. Each member's `status` in `members.json` says which:
+  `open` is work to review, `merged` and `approved` are done work; the body
+  marks done members too. Read done work in full, as context: its diff,
+  checkout and saved review show what the open work builds on. Never
+  present it as work to review:
+  - the overview says what the open work adds and how it fits the done
+    work, naming a done member as done ("#12, merged") only where it
+    explains the open work;
+  - write one short section per done member, after the open work's,
+    titled by what it did, holding only its hunks the open work builds on
+    (a few at most). Its other hunks stay out of every section: they
+    remain in `diff` and the checkout as context, and the rule that every
+    hunk is in a section does not apply to them. A hunk an open member also
+    makes is open work. These sections do not count toward the logical
+    sections below. Such a section has assessment level 1 and no risks or
+    attention, and does not reuse a member section, which would copy its
+    risks. Its summary says the work is done ("Merged in #12: …");
+  - `implements` lists only issues the open work implements, not those of
+    done members;
+  - findings, risks, attention and the recommendation are about the open
+    members the reader has not approved. Something in done work matters
+    only where it bears on the open work, such as a contract an open member
+    changes or relies on: report it as a risk in the open work's section.
 - **What the reader needs, in this order.** The overview's `text` first says
-  what the unit achieves, measured against its intent when it has one: is
-  the intent met, partly met, or exceeded by work outside it? Then how the
-  pull requests fit together: where one depends on another, and whether they
-  must merge in a particular order; name a member (`#N`) only where its
-  part matters to that. Three or four sentences in all, under 80 words, not
-  a sentence per member. What needs a reviewer's attention comes next: the
+  what the unit achieves with its open work (above), measured against its
+  intent when it has one: is the intent met, partly met, or exceeded by work
+  outside it? Then how the pull requests fit together: where one depends on
+  another, and whether they must merge in a particular order; name a member
+  (`#N`) only where its part matters to that. Three or four sentences in
+  all, under 80 words, not a sentence per member. What needs a reviewer's attention comes next: the
   recommendation names the sections to look at, and the sections carry it,
   the riskiest first.
 - **One review's length.** The reader has the time of one pull request's

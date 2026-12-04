@@ -56,6 +56,31 @@ type GroupMember struct {
 	// ReviewVersion is the member's saved review version the run reads,
 	// recorded in the document's stack; at least 1.
 	ReviewVersion int
+	// Done, for a unit's member that is done work, says why: merged, or
+	// approved by the reader (assemble.GroupMember.Done).
+	Done string
+}
+
+// openHunks are the hunks of diff a group's members to review make, those of
+// a member that is not done work (GroupMember.Done), in diff order: nil when
+// no member is done, so every hunk follows the outline's own rules.
+func openHunks(members []GroupMember, hunkMembers map[string][]int, diff []bundle.Hunk) []string {
+	open := map[int]bool{}
+	for _, m := range members {
+		if m.Done == "" {
+			open[m.Number] = true
+		}
+	}
+	if len(open) == len(members) {
+		return nil
+	}
+	out := []string{}
+	for _, hunk := range diff {
+		if slices.ContainsFunc(hunkMembers[hunk.ID], func(n int) bool { return open[n] }) {
+			out = append(out, hunk.ID)
+		}
+	}
+	return out
 }
 
 // MaxGroupMembers bounds a group; internal/reviewgroups enforces it on
@@ -108,7 +133,7 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 		if member.Head != "" && assembled.Head != member.Head {
 			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w; start it again", member.Number, ErrHeadChanged))
 		}
-		members = append(members, assemble.GroupMember{Number: member.Number, Result: assembled})
+		members = append(members, assemble.GroupMember{Number: member.Number, Result: assembled, Done: member.Done})
 		paths = append(paths, path)
 	}
 	merged, err := assemble.MergeGroup(ctx, assemble.GroupText{Name: group.Name, About: group.About, Evidence: group.Evidence, Commits: group.Commits}, members, request.Previous, limits.Caps, o.Redactor)

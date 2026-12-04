@@ -263,13 +263,21 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 			return fmt.Errorf("#%d has no saved review: %w", number, err)
 		}
 		local.pulls[number] = latest.Metadata
-		group.Members = append(group.Members, generate.GroupMember{Number: number, Head: latest.Metadata.Head, ReviewVersion: latest.Metadata.Version})
-		reviews = append(reviews, reviewgroups.MemberReview{Number: number, Head: latest.Metadata.Head, Version: latest.Metadata.Version, Document: latest.Document})
+		var head string
+		var merged bool
+		err = u.db.QueryRowContext(ctx, `SELECT head_sha, merged_at IS NOT NULL FROM pull_request WHERE repository=? AND number=?`, repository, number).Scan(&head, &merged)
+		// A merged member is done work, read as context, as the app's
+		// review marks it.
+		done := ""
+		if err == nil && merged {
+			done = reviewgroups.StateMerged
+		}
+		group.Members = append(group.Members, generate.GroupMember{Number: number, Head: latest.Metadata.Head, ReviewVersion: latest.Metadata.Version, Done: done})
+		reviews = append(reviews, reviewgroups.MemberReview{Number: number, Head: latest.Metadata.Head, Version: latest.Metadata.Version, Document: latest.Document, Status: done})
 		unit.Members = append(unit.Members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(number)})
 		size := sizeOf(latest.Document)
 		member := memberResult{Number: number, reviewSize: size, Schema: latest.Metadata.Schema, Model: latest.Metadata.Model, PromptVersion: latest.Metadata.PromptVersion}
-		var head string
-		if err := u.db.QueryRowContext(ctx, `SELECT head_sha FROM pull_request WHERE repository=? AND number=?`, repository, number).Scan(&head); err == nil && head != latest.Metadata.Head {
+		if err == nil && head != latest.Metadata.Head {
 			member.Stale = true
 			stale = append(stale, "#"+strconv.Itoa(number))
 		}

@@ -40,7 +40,7 @@
 // the stage returns), and names its schema file (agent.TaskSchemaFile).
 //
 // A review of several pull requests, a review unit's or a review group's, is
-// staged too (UnitPrompts): review-unit-public-v1.md, what changes when the
+// staged too (UnitPrompts): review-unit-public-v2.md, what changes when the
 // review covers several pull requests, follows the shared text.
 //
 // # Custom prompts
@@ -226,15 +226,15 @@ func stagedDigest(staged agent.StagedPrompt) string {
 
 // UnitVersion is the prompt version of a staged review of several pull
 // requests: a review unit's or a review group's. Change it with the text of
-// review-unit-public-v1.md or of any file of the staged review.
-const UnitVersion = "unit-review-public-v1"
+// review-unit-public-v2.md or of any file of the staged review.
+const UnitVersion = "unit-review-public-v2"
 
-//go:embed review-unit-public-v1.md
+//go:embed review-unit-public-v2.md
 var unitPublic string
 
 // UnitPrompts implements agent.StagedPrompts for a review of several pull
 // requests: the staged review prompts (StagedPrompts) with the unit text
-// (review-unit-public-v1.md, prompt review-group) appended to the shared
+// (review-unit-public-v2.md, prompt review-group) appended to the shared
 // text, which every stage starts with.
 type UnitPrompts struct {
 	// Overrides replaces built-in texts: the review-staged-* entries as for

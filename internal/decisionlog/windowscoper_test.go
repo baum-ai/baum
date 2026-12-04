@@ -65,7 +65,7 @@ func (c *fakeCycles) Cycles(_ context.Context, team string, _, _ time.Time) ([]l
 func newWindowFixture(t *testing.T) (*fixture, *WindowScoper, *fakeMainline) {
 	t.Helper()
 	f, session := newScoperFixture(t)
-	f.registry.settings = repos.Settings{UnitScoper: WindowScoperName}
+	f.registry.settings = repos.Settings{UnitScopers: []string{WindowScoperName}}
 	now := f.clock.now // Tuesday 2026-10-20: the current two-week window began on Monday Oct 19.
 	day := 24 * time.Hour
 	windowPullRow(t, f, 20, "closed", false, false, now.Add(-20*time.Hour), time.Time{}, "m20")

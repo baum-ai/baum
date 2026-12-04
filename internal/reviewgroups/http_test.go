@@ -25,7 +25,9 @@ type apiFixture struct {
 	store   *Store
 	server  *httptest.Server
 	changed int
-	heads   map[int]string
+	// rescoped are the scopers each Rescope ran.
+	rescoped [][]string
+	heads    map[int]string
 	// closed are the pull requests Facts reads as closed unmerged.
 	closed  map[int]bool
 	patches []locallink.PatchRequest
@@ -46,6 +48,7 @@ func newAPI(t *testing.T) *apiFixture {
 			return reviewindex.Snapshot{Entries: entries}, nil
 		},
 		Changed: func() { f.changed++ },
+		Rescope: func(_ context.Context, _ string, scopers []string) { f.rescoped = append(f.rescoped, scopers) },
 		Facts: func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
 			out := MemberFacts{Pulls: map[int]PullFacts{}}
 			for _, n := range pulls {

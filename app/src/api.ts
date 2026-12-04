@@ -18,17 +18,57 @@ export type Clone = {
      *  always fill (Settings › Tile library sets them); absent when none
      *  are. */
     tiles?: TileSettings | null;
-    /** The review unit scoper this repository's units come from; absent is
-     *  the session scoper. */
-    unit_scoper?: UnitScoper;
+    /** The review unit scopers this repository runs side by side; absent
+     *  or null is every one. */
+    unit_scopers?: UnitScoper[] | null;
     /** The time-window scoper's window in days, without Linear cycles;
      *  absent is two weeks. */
     unit_window_days?: number;
   };
 };
-/** What a repository's review units are: an agent session's goal, a Linear
- *  issue, a Linear project or a sprint (a time window). */
+/** What a repository's review units are made at: an agent session's goal,
+ *  a Linear issue, a Linear project, a sprint (a time window) or a feature. */
 export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window" | "feature";
+
+/** The review unit scopers, in the order the setting lists them: what
+ *  each groups a repository's work by, named as the setting lists them and,
+ *  `one`, as a unit's badge names its scoper. */
+export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: string }[] = [
+  {
+    id: "session",
+    one: "Agent session",
+    name: "Agent sessions",
+    detail: "Group work by the goal of each agent session and the pull requests it opened.",
+  },
+  {
+    id: "feature",
+    one: "Feature",
+    name: "Features",
+    detail:
+      "Group work by feature of the feature log: its open pull requests, with its merged ones as context.",
+  },
+  {
+    id: "linear_issue",
+    one: "Linear issue",
+    name: "Linear issues",
+    detail:
+      "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
+  },
+  {
+    id: "linear_project",
+    one: "Linear project",
+    name: "Linear projects",
+    detail:
+      "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
+  },
+  {
+    id: "time_window",
+    one: "Sprint",
+    name: "Sprints",
+    detail:
+      "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
+  },
+];
 /** A repository's tile settings: the library types pinned to it. */
 export type TileSettings = { types?: string[] };
 export type Repository = {
@@ -207,6 +247,12 @@ export type ReviewGroup = {
     /** How many commits without a pull request it holds; absent from an
      *  older daemon. */
     commits?: number;
+    /** Its pull requests that merged or closed unmerged, and its open ones
+     *  the reader approved at their current head; absent from an older
+     *  daemon. */
+    merged?: number[];
+    closed?: number[];
+    approved?: number[];
   };
 };
 /** What a stack's page shows beside its pull requests, from their saved
@@ -234,6 +280,78 @@ export function parseGroups(body: unknown): ReviewGroup[] {
     ? (list as ReviewGroup[])
     : [];
 }
+/** A unit's pull requests by what is left: those still to review (open and
+ *  not approved by the reader), and its done work, approved or merged. */
+export function unitProgress(group: Pick<ReviewGroup, "members" | "unit">) {
+  const merged = group.unit?.merged ?? [];
+  const closed = group.unit?.closed ?? [];
+  return splitDone(
+    group.members.map((number) => ({
+      number,
+      state: merged.includes(number) ? "merged" : closed.includes(number) ? "closed" : "open",
+    })),
+    group.unit?.approved ?? [],
+  );
+}
+
+/** Pull requests by what is left: `toReview` (open, not in `approved`, the
+ *  reader's approvals) and the done ones, `approved`, `merged` and `closed`;
+ *  `open` is to review and approved. A state other than merged or closed is
+ *  open. */
+export function splitDone<P extends { number: number; state: string }>(
+  pulls: P[],
+  approved: number[],
+) {
+  const open = pulls.filter((p) => p.state !== "merged" && p.state !== "closed");
+  return {
+    open,
+    toReview: open.filter((p) => !approved.includes(p.number)),
+    approved: open.filter((p) => approved.includes(p.number)),
+    merged: pulls.filter((p) => p.state === "merged"),
+    closed: pulls.filter((p) => p.state === "closed"),
+  };
+}
+
+/** The label of a section of a unit's review that covers only done work:
+ *  "Merged" when every pull request it covers merged, "Closed" when they all
+ *  closed unmerged, else "Approved by you" when each is merged, closed or
+ *  approved. Null when one is to review or no longer in the unit. */
+export function doneSection(
+  group: Pick<ReviewGroup, "unit">,
+  pulls: number[] | undefined,
+): "Merged" | "Closed" | "Approved by you" | null {
+  const { merged = [], closed = [], approved = [] } = group.unit ?? {};
+  if (!pulls?.length) return null;
+  if (pulls.every((n) => merged.includes(n))) return "Merged";
+  if (pulls.every((n) => closed.includes(n))) return "Closed";
+  return pulls.every((n) => merged.includes(n) || closed.includes(n) || approved.includes(n))
+    ? "Approved by you"
+    : null;
+}
+
+/** A unit that asks the reader for no review: it has open pull requests and
+ *  the reader approved them all. */
+export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
+  const { open, toReview } = unitProgress(group);
+  return !!group.unit && open.length > 0 && toReview.length === 0;
+}
+
+/** A unit's label by what is left to review, then its done work:
+ *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left. */
+export function unitLabelParts(group: Pick<ReviewGroup, "members" | "unit">) {
+  const { toReview, approved, merged } = unitProgress(group);
+  return [
+    toReview.length > 0 ? `Unit of ${toReview.length}` : "Unit",
+    approved.length > 0 ? `${approved.length} approved` : "",
+    merged.length > 0 ? `${merged.length} merged` : "",
+  ].filter(Boolean);
+}
+
+/** A unit's label: "Unit of 3 · 4 merged". */
+export function unitLabel(group: Pick<ReviewGroup, "members" | "unit">) {
+  return unitLabelParts(group).join(" · ");
+}
+
 /** "Stack", "Unit" or "Group": what a review group is, in a word. */
 export function groupKind(group: Pick<ReviewGroup, "stack" | "unit">) {
   return group.stack ? "Stack" : group.unit ? "Unit" : "Group";

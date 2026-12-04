@@ -179,7 +179,7 @@ it("saves its review settings without the tile types pinned to it, which the dae
   expect(puts).toEqual([{ automatic: null, decisions: false }]);
 });
 
-it("picks the review unit scoper and offers to connect Linear for a Linear one", async () => {
+it("turns review unit scopers on and off and offers to connect Linear while a Linear one is on", async () => {
   const puts: unknown[] = [];
   const connects: string[] = [];
   vi.stubGlobal(
@@ -196,18 +196,28 @@ it("picks the review unit scoper and offers to connect Linear for a Linear one",
     }),
   );
   await renderPage([repository("acme/api")]);
-  const select = node.querySelector<HTMLSelectElement>("#repository-unit-scoper")!;
-  expect(select.value).toBe("session");
-  expect(node.textContent).not.toContain("Connect Linear");
-  await act(async () => {
-    select.value = "linear_project";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(puts).toEqual([{ automatic: null, decisions: null, unit_scoper: "linear_project" }]);
-  expect(node.textContent).toContain("Group work by Linear project");
+  const toggle = (scoper: string) =>
+    node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!;
+  // Every scoper is on by default.
+  for (const scoper of ["session", "feature", "linear_issue", "linear_project", "time_window"])
+    expect(toggle(scoper).checked).toBe(true);
+  expect(node.querySelector("#repository-unit-window")).not.toBeNull();
+  await act(async () => toggle("time_window").click());
+  await act(async () => toggle("linear_issue").click());
+  expect(puts).toEqual([
+    {
+      automatic: null,
+      decisions: null,
+      unit_scopers: ["session", "feature", "linear_issue", "linear_project"],
+    },
+    { automatic: null, decisions: null, unit_scopers: ["session", "feature", "linear_project"] },
+  ]);
+  expect(node.querySelector("#repository-unit-window")).toBeNull();
   const connect = [...node.querySelectorAll("button")].find(
     (b) => b.textContent === "Connect Linear",
   );
   await act(async () => connect!.click());
   expect(connects).toHaveLength(1);
+  await act(async () => toggle("linear_project").click());
+  expect(node.textContent).not.toContain("Connect Linear");
 });

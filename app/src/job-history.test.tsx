@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewViewerProps } from "@baum/viewer/components/review-viewer";
 import { App } from "./app";
+// The job page is lazy; loaded here, it renders within a test's act.
+import "./job-transcript";
 import { forgetLastRows } from "./shortcuts";
 import { usePullRequestJobs } from "./job-history";
 import { GeneratedBy } from "./review";

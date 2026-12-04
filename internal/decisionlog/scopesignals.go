@@ -249,8 +249,18 @@ ORDER BY updated_at DESC LIMIT 1`, repository).Scan(&branch)
 // recent pull requests' branches open with, as Linear names them. Titles are
 // left out: they name DNS-01 or ISO-8601 as readily as issues.
 func (s *Store) issuePrefixes(ctx context.Context, repository string) ([]string, error) {
+	// The feature log's spelling of the repository, read from its small sync
+	// table, lets the query use pull_request's key.
+	var stored string
+	err := s.db.QueryRowContext(ctx, `SELECT repository FROM pull_sync WHERE repository=? COLLATE NOCASE LIMIT 1`, repository).Scan(&stored)
+	switch {
+	case err == nil:
+		repository = stored
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
 	var prefixes []string
-	rows, err := s.db.QueryContext(ctx, `SELECT head_ref FROM pull_request WHERE repository=? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 500`, repository)
+	rows, err := s.db.QueryContext(ctx, `SELECT head_ref FROM pull_request WHERE repository=? ORDER BY updated_at DESC LIMIT 500`, repository)
 	if err != nil {
 		return nil, err
 	}

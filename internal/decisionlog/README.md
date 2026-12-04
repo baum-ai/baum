@@ -964,7 +964,11 @@ the cost of a scan of the first record of every rollout in the store.
   like keys (`UTF-8`, `SHA-256`, `GPT-6`, `DNS-01`), so a key found only in
   prompts or pull request titles is kept when its prefix is one the
   session's branches or its pull requests' branches use, or one the branches
-  of the repository's 500 most recent pull requests open with.
+  of the repository's 500 most recent pull requests open with (read under
+  the spelling the feature log activated it with). A team that writes keys
+  only in pull request titles, never in branches, gets no title keys here;
+  with Linear connected, the units API still lists them as `named_by`
+  (`reviewgroups` README).
 - **Decisions:** the session's current decisions.
 
 A signal that could not be read is null and named in `missing` with why:
@@ -1030,7 +1034,7 @@ leaves the signals the store holds (pull requests, commits, decisions).
   fails.
 - **Stored.** `session_scope` keeps, per session, the latest scope (kind,
   title, intent, other work, the numbers of the pull requests the session
-  created, the signals' issue keys, branches and latest prompt time, fingerprint, prompt version, model and
+  created, the signals' issue keys and branches, fingerprint, prompt version, model and
   time)
   and, for the latest fingerprint that gave none, the skip reason or the
   failures. `Store.SessionScope` reads it.
@@ -1046,24 +1050,23 @@ requests they opened or made commits in form a unit.
   one they created (read from the transcript when the scope was extracted)
   or one holding a commit linked to them by more than a heuristic (Session
   scope signals, above). A session with no pull request joins the unit
-  holding the pull request opened from one of its branches (the signals'
-  branches, kept with the scope), when that pull request is open or changed
-  within 14 days of the session's latest prompt (else of its extraction),
-  and only when that unit alone has pull requests or sessions on the branch:
-  a branch several units are on is a long-lived one and joins nothing. Joins
-  stop at 8 sessions or 8 pull requests
-  (`reviewgroups.MaxUnitPullRequests`, the most one review reads); a
-  pull request shared by units kept apart is in each. A unit of one
-  session's work with more than 8 pull requests is cut into the fewest
-  even parts of consecutive numbers that fit, titled "(1 of 2)" and so on.
+  holding the open pull request opened from one of its branches (the
+  signals' branches, kept with the scope), only when that unit alone has
+  pull requests or sessions on the branch: a branch several units are on is
+  a long-lived one and joins nothing. Units are built around open work, as
+  the Linear scopers' are: joins stop at 8 sessions or 8 open pull requests
+  (`reviewgroups.MaxUnitPullRequests`, the most one review reads), and
+  merged or closed ones count toward neither; a pull request shared by
+  units kept apart is in each. A unit of one session's work with more than
+  8 open pull requests is cut into the fewest even parts of consecutive
+  open numbers that fit, titled "(1 of 2)" and so on, without done ones; a
+  unit of up to 8 keeps as many merged ones, the latest first, as fit beside
+  them, as context, and drops closed ones, which its review leaves out. A
+  part of pull requests none of which is open is not made.
   A pull request no session is linked to is in no unit, and a session of no
   work (`no_work`) has no scope and so no unit. The issue keys of the unit's
   sessions' signals (Session scope signals, "Issue keys", so a prompt's
-  UTF-8 is none) are its Linear issue members. The units API
-  (`reviewgroups.UnitsAPI`) and the review's Linear source
-  (`integrations/linear.Source`) leave out such a member Linear answered it
-  does not know, so a branch's `utf-8` never shows while Linear is
-  connected.
+  UTF-8 is none) are its Linear issue members.
 - **Why.** Each session member is `root_session` (confidence 1), or
   `unit_call` (0.8) when the unit call split its work, with what it opened
   or made commits in; each pull request is `pr_created` (1) when a member
@@ -1103,11 +1106,11 @@ requests they opened or made commits in form a unit.
   their IDs. `reviewgroups.Store.ReplaceUnits` saves the result, and the
   store's `Changed` sends the app's decisions event, so an open pull request
   page reads its units again.
-- **Keys of older scopes.** A scope stored before its issue keys, branches
-  or latest prompt time were kept gets them on the next extraction pass that
-  finds its session unchanged, without a call.
-- **When.** The decision log's scheduler runs it, when the repository picks
-  it (Picking the scoper, below), for a session's
+- **Keys of older scopes.** A scope stored before its issue keys or
+  branches were kept gets them on the next extraction pass that finds its
+  session unchanged, without a call.
+- **When.** The decision log's scheduler runs it, when the repository turns
+  it on (Turning scopers on, below), for a session's
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
   scheduler runs one thing at a time, and `Run` holds a lock, so one run
@@ -1272,37 +1275,46 @@ no model call.
 - `baum internal units <owner/name> --run feature` runs it once and saves
   its units.
 
-## Picking the scoper
+## Turning scopers on
 
-A repository's settings pick its scoper (`repos.Settings.UnitScoper`: the
-session scoper unless `linear_issue`, `linear_project`, `time_window` or
-`feature`). Stacks and a person's groups are units of their own scopers,
-which no setting picks: they run beside the picked one and stay whichever
-is picked (`reviewgroups`, "Group scopers"). So does a unit a person changed
+A repository's settings turn on the scopers it runs, side by side
+(`repos.Settings.Scopers`: by default every one of `session`,
+`linear_issue`, `linear_project`, `time_window` and `feature`). Each keeps
+its own units, so the same work can be in a unit of each; after every run
+the chooser picks one unit per piece of open work, and only the chosen ones
+are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
+and a person's groups are units of their own scopers, which no setting
+turns off (`reviewgroups`, "Group scopers"). So is a unit a person changed
 on its page: it is the person's, and no scoper makes a unit holding any of
 its members again (`reviewgroups`, "Review units"). `UnitScopers` is the
 scheduler's units worker and readies a review's units:
 
-- **Run.** It runs the picked scoper and then removes the units of the other
-  scopers a repository can pick, so a repository's units are one scoper's.
-  Picking one again brings its units back under their IDs. A Linear scoper
-  while Linear is not connected (`linear.ErrNotConnected`) gives way to the
-  session scoper, so the units stay current; any other failed run, such as
-  a failed Linear request, changes nothing.
-- **When.** The scheduler runs it where it ran the session scoper (after a
-  session's scope). A tile review's `EnsureUnits` goes to the session
-  scoper's when it is picked; otherwise it runs the picked scoper, whose
-  Linear reads the cache mostly answers. A settings change, and Linear
-  connecting, has every picked repository whose units are not all the
-  picked scoper's (or that has none of a Linear scoper's) run it. The
-  daemon does the same every 15 minutes, and a repository on the
-  time-window or feature scoper then always runs it: its sprints move on
-  with time and commits land without a session, and features change as the
-  feature log places pull requests.
-- **By hand.** `baum internal units <owner/name> --run <scoper>` runs one
-  of the Linear, time-window or feature scopers as if picked, whatever the
-  settings pick: it saves its units and removes the other pickable
-  scopers' units. The next scheduled run goes back to the picked scoper.
+- **Run.** It runs every scoper that is on, then removes the units of the
+  ones that are off, then chooses among the units (`Store.ChooseUnits`,
+  with the repository's open pull requests). Turning one on again brings
+  its units back under their IDs. A Linear scoper while Linear is not
+  connected (`linear.ErrNotConnected`) is skipped and keeps its units; a
+  scoper whose run fails otherwise, such as on a failed Linear request,
+  keeps its units, and the others still run.
+- **When.** The scheduler runs the session scoper, when it is on, after a
+  session's scope. A tile review's `EnsureUnits` extracts the missing
+  scopes of its pull request's sessions and runs the session scoper when
+  any has one, and the other scopers that are on, whose Linear reads the
+  cache mostly answers. A settings change runs the scopers turned on since
+  a repository's last run that have no units, and the time-window scoper
+  when the sprint length changed (or the change is the first since the
+  daemon started); Linear connecting runs the
+  Linear and time-window scopers too. Every 15 minutes the daemon runs the
+  time-window, feature and Linear scopers that are on (`RefreshScopers`):
+  sprints move on with time and commits land without a session, features
+  change as the feature log places pull requests, and new pull requests
+  name Linear issues. Each removes the units of the scopers that are off
+  and chooses among the units.
+  Every run reads the settings and units under one lock (`run`), so a
+  setting turned off and on again while a run waits removes nothing.
+- **By hand.** `baum internal units <owner/name> --run <scoper>` runs any
+  one scoper whatever the settings turn on, saves its units beside the
+  other scopers' and chooses among them.
 
 ## Review unit sources
 

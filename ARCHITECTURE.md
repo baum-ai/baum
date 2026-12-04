@@ -2598,8 +2598,8 @@ hosted service does, with its private prompts. `StaticPrompts` is a fixed
 implementation for tests and simple hosts. The prompt is per backend because
 each backend submits its result differently. `UnitPrompts` is the staged
 prompt of a review of several pull requests, a review group's or a review
-unit's (`unit-review-public-v1`): the staged review's prompts with
-`review-unit-public-v1.md` after the shared text, which says how its bundle,
+unit's (`unit-review-public-v2`): the staged review's prompts with
+`review-unit-public-v2.md` after the shared text, which says how its bundle,
 per-member checkout and `members.json` differ, what the review leads with,
 that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
 

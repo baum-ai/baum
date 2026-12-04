@@ -292,6 +292,40 @@ func TestSessionScoperCutsALargeSessionUnit(t *testing.T) {
 	}
 }
 
+// Only open pull requests cut a session's work: merged ones join beside
+// them as far as there is room, the latest first, closed ones are left out,
+// and a session whose pull requests all merged makes no unit.
+func TestSessionScoperCutsByOpenWork(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	var created []int
+	for n := 1; n <= 12; n++ {
+		state := "open"
+		if n <= 9 {
+			state = "closed"
+		}
+		pull(t, f, n, state, "PR "+strconv.Itoa(n), "", "b", f.clock.now)
+		created = append(created, n)
+	}
+	pull(t, f, 20, "closed", "Done", "", "c", f.clock.now)
+	// All closed ones merged but #8, which closed unmerged.
+	if _, err := f.store.db.Exec(`UPDATE pull_request SET merged_at=1 WHERE state='closed' AND number<>8`); err != nil {
+		t.Fatal(err)
+	}
+	scoped(t, f, "a", created)
+	scoped(t, f, "b", []int{20})
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	if len(units) != 1 || units[0].Title != "Work of a" {
+		t.Fatalf("%+v", units)
+	}
+	if got := units[0].PullRequests(); !slices.Equal(got, []int{4, 5, 6, 7, 9, 10, 11, 12}) {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestSessionScoperLeavesARepositoryTurnedOff(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
@@ -312,6 +346,15 @@ func TestComponentsStopGrowingAtTheCap(t *testing.T) {
 	}
 	got := components(sessions)
 	if len(got) != 3 || len(got[0]) != maxUnitSessions || len(got[1]) != 1 {
+		t.Fatalf("%v", got)
+	}
+	// Done pull requests do not count toward the cap of open ones.
+	a := unitSession{scope: SessionScope{SessionID: "a"}, pulls: []unitPull{{Number: 1}}}
+	b := unitSession{scope: SessionScope{SessionID: "b"}, pulls: []unitPull{{Number: 1}}}
+	for n := 2; n <= reviewgroups.MaxUnitPullRequests+4; n++ {
+		b.pulls = append(b.pulls, unitPull{Number: n, Done: n > 2})
+	}
+	if got := components([]unitSession{a, b}); len(got) != 1 {
 		t.Fatalf("%v", got)
 	}
 }
@@ -426,15 +469,15 @@ func TestSessionScoperReportsSavedUnits(t *testing.T) {
 	}
 }
 
-// pulled stores pull request number as opened from branch head, open, or
-// closed when it last changed at updated.
-func pulled(t *testing.T, f *fixture, number int, head string, updated ...time.Time) {
+// pulled stores pull request number as opened from branch head, open or
+// merged.
+func pulled(t *testing.T, f *fixture, number int, head string, merged bool) {
 	t.Helper()
-	state, at := "open", int64(0)
-	if len(updated) > 0 {
-		state, at = "closed", updated[0].UnixMilli()
+	state, at := "open", any(nil)
+	if merged {
+		state, at = "closed", 1
 	}
-	if _, err := f.store.db.Exec(`INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES ('o/r',?,'t',?,?,'h','b',0,?)`,
+	if _, err := f.store.db.Exec(`INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at,merged_at) VALUES ('o/r',?,'t',?,?,'h','b',0,0,?)`,
 		number, state, head, at); err != nil {
 		t.Fatal(err)
 	}
@@ -452,33 +495,30 @@ func branched(t *testing.T, f *fixture, id string, created []int, branches ...st
 
 // A session with no pull request joins the unit of the pull request opened
 // from its branch, unless other units' pull requests or sessions are on that
-// branch too, or that pull request is closed and changed long before or
-// after the session.
+// branch too, or that pull request is done: a unit of merged work only is
+// not made, and the session would be in no unit.
 func TestSessionScoperJoinsASessionOnAUnitsBranch(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
-	pulled(t, f, 10, "paul/context")
+	pulled(t, f, 10, "paul/context", false)
 	branched(t, f, "a", []int{10}, "paul/context")
 	branched(t, f, "b", nil, "paul/context")
 	// dev is the branch of #11 and #12, which are not one unit's.
-	pulled(t, f, 11, "dev")
-	pulled(t, f, 12, "dev")
+	pulled(t, f, 11, "dev", false)
+	pulled(t, f, 12, "dev", false)
 	branched(t, f, "c", []int{11})
 	branched(t, f, "d", []int{12})
 	branched(t, f, "e", nil, "dev")
 	// #13's session also worked on f's branch, the branch of #14.
-	pulled(t, f, 13, "sam/thirteen")
-	pulled(t, f, 14, "sam/shared")
+	pulled(t, f, 13, "sam/thirteen", false)
+	pulled(t, f, 14, "sam/shared", false)
 	branched(t, f, "g", []int{13}, "sam/thirteen", "sam/shared")
 	branched(t, f, "h", []int{14}, "sam/shared")
 	branched(t, f, "i", nil, "sam/shared")
-	// #15 was closed a month before j; #16 a week before k.
-	pulled(t, f, 15, "paul/wip", f.clock.now.Add(-30*24*time.Hour))
+	// #15 on j's branch is merged.
+	pulled(t, f, 15, "paul/wip", true)
 	branched(t, f, "m", []int{15}, "paul/wip")
 	branched(t, f, "j", nil, "paul/wip")
-	pulled(t, f, 16, "paul/recent", f.clock.now.Add(-7*24*time.Hour))
-	branched(t, f, "n", []int{16}, "paul/recent")
-	branched(t, f, "k", nil, "paul/recent")
 	f.backend.document = `{"units":[{"title":"Review context","intent":"Give reviews the connector context.","kind":"feature","sessions":["s1","s2"],"pull_requests":[10]}]}`
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
@@ -489,7 +529,7 @@ func TestSessionScoperJoinsASessionOnAUnitsBranch(t *testing.T) {
 		byMembers[strings.Join(unitMembers(u), " ")] = u
 	}
 	joined, ok := byMembers["p10 sa sb"]
-	if _, recent := byMembers["p16 sk sn"]; !ok || !recent || len(units) != 10 {
+	if !ok {
 		t.Fatalf("%+v", slices.Collect(maps.Keys(byMembers)))
 	}
 	if want := `Session “Work of b” worked on paul/context, the branch of #10.`; joined.Reasons[0] != want {
