@@ -450,20 +450,86 @@ func TestSessionScoperEnsureUnitsExtractsOnlyWhatIsMissing(t *testing.T) {
 	}
 }
 
-// Saving units tells the app, so an open pull request page reads them again.
+// A scoper's run tells the app nothing; the choice after the scopers ran
+// does, once, so an open pull request page reads its units again only when
+// no two of them hold the same work.
 func TestSessionScoperReportsSavedUnits(t *testing.T) {
+	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
 	scoped(t, f, "a", []int{10})
+	pull(t, f, 10, "open", "Ten", "", "ten", f.clock.now)
+	pull(t, f, 11, "open", "Eleven", "", "eleven", f.clock.now)
+	// Another scoper's unit holds #10 too: one of the two is chosen.
+	other := &savingRunner{units: scoper.Units, scoper: LinearProjectScoperName, pulls: []int{10, 11}}
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: scoper.Units, Session: scoper,
+		Others: map[string]UnitRunner{LinearProjectScoperName: other}}
 	changed := 0
-	f.store.Changed = func() { changed++ }
-	if err := scoper.Run(context.Background(), "o/r"); err != nil {
-		t.Fatal(err)
+	f.store.Changed = func() {
+		changed++
+		// The app reads the units only once they were chosen among: no two
+		// shown units hold #10.
+		if shown, _ := scoper.Units.UnitsOfPullRequest(ctx, "o/r", 10); len(shown) != 1 {
+			t.Errorf("the app was told while %d units hold #10", len(shown))
+		}
 	}
-	if changed != 1 || f.backend.calls != 0 {
-		t.Errorf("changed %d times with %d calls, want once without a call", changed, f.backend.calls)
+	// A scoper's run alone tells the app nothing: the choice does.
+	if err := scoper.Run(ctx, "o/r"); err != nil || changed != 0 || f.backend.calls != 0 {
+		t.Fatalf("a scoper's run told the app %d times with %d calls: %v", changed, f.backend.calls, err)
+	}
+	scopers.Refresh(ctx, "o/r", true, LinearProjectScoperName)
+	if changed != 1 {
+		t.Errorf("changed %d times, want once", changed)
 	}
 	// The same units again change nothing.
-	if err := scoper.Run(context.Background(), "o/r"); err != nil || changed != 1 {
+	scopers.Refresh(ctx, "o/r", false, LinearProjectScoperName)
+	if err := scopers.Run(ctx, "o/r"); err != nil || changed != 1 {
 		t.Errorf("an unchanged run sent a change (%d), err %v", changed, err)
+	}
+}
+
+// savingRunner is a scoper that saves one unit of pulls, under the ID of the
+// one it saved before.
+type savingRunner struct {
+	units  *reviewgroups.Store
+	scoper string
+	pulls  []int
+	// err fails the run after it saved its unit.
+	err error
+}
+
+func (r *savingRunner) Run(ctx context.Context, repository string) error {
+	unit := reviewgroups.Unit{Title: r.scoper}
+	for _, n := range r.pulls {
+		unit.Members = append(unit.Members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n)})
+	}
+	if own, _ := r.units.Units(ctx, repository, r.scoper); len(own) > 0 {
+		unit.ID = own[0].ID
+	}
+	if _, err := r.units.ReplaceUnits(ctx, repository, r.scoper, []reviewgroups.Unit{unit}); err != nil {
+		return err
+	}
+	return r.err
+}
+
+// A scoper run by hand that fails after saving its units still has them
+// chosen among, and the app told.
+func TestRunScoperChoosesAfterAFailedRun(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	pull(t, f, 10, "open", "Ten", "", "ten", f.clock.now)
+	first := &savingRunner{units: scoper.Units, scoper: LinearIssueScoperName, pulls: []int{10}}
+	failing := &savingRunner{units: scoper.Units, scoper: LinearProjectScoperName, pulls: []int{10}, err: errors.New("Linear went away")}
+	scopers := &UnitScopers{Store: f.store, Units: scoper.Units,
+		Others: map[string]UnitRunner{LinearIssueScoperName: first, LinearProjectScoperName: failing}}
+	if err := scopers.RunScoper(ctx, "o/r", LinearIssueScoperName); err != nil {
+		t.Fatal(err)
+	}
+	changed := 0
+	f.store.Changed = func() { changed++ }
+	if err := scopers.RunScoper(ctx, "o/r", LinearProjectScoperName); err == nil || changed != 1 {
+		t.Fatalf("failed run: %v, told the app %d times", err, changed)
+	}
+	if shown, _ := scoper.Units.UnitsOfPullRequest(ctx, "o/r", 10); len(shown) != 1 || shown[0].Scoper != LinearIssueScoperName {
+		t.Fatalf("units of #10 after a failed run: %+v", shown)
 	}
 }

@@ -89,7 +89,8 @@ func (u *UnitScopers) Run(ctx context.Context, repository string) error {
 }
 
 // RunScoper runs the scoper name of Others alone, whatever the repository's
-// settings turn on, removes no units and chooses among them.
+// settings turn on, removes no units and chooses among them, also when the
+// run failed.
 func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) error {
 	runner := u.Others[name]
 	if runner == nil {
@@ -97,10 +98,12 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if err := runner.Run(ctx, repository); err != nil {
+	before, err := u.Units.Candidates(ctx, repository)
+	if err != nil {
 		return err
 	}
-	return u.choose(ctx, repository, false)
+	// A run that failed after saving its units still has them chosen among.
+	return errors.Join(runner.Run(ctx, repository), u.choose(ctx, repository, before))
 }
 
 // run reads, under the lock, the scopers the repository turns on, runs
@@ -147,33 +150,52 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 	}
 	// A run changes only its own scoper's units, so those of the scopers
 	// turned off are as read.
-	removed := false
 	for _, other := range repos.UnitScopers {
 		if slices.Contains(state.enabled, other) || !state.has(other) {
 			continue
 		}
 		if _, err := u.Units.ReplaceUnits(ctx, repository, other, nil); err != nil {
-			return errors.Join(append(errs, err)...)
+			errs = append(errs, fmt.Errorf("removing %s: %w", other, err))
 		}
-		removed = true
 	}
-	return errors.Join(append(errs, u.choose(ctx, repository, removed))...)
+	return errors.Join(append(errs, u.choose(ctx, repository, units))...)
 }
 
 // choose chooses among the repository's units (reviewgroups.Choose), with
-// its open pull requests, and tells the app when units were removed
-// (removed) or a choice changed.
-func (u *UnitScopers) choose(ctx context.Context, repository string, removed bool) error {
+// its open pull requests, and tells the app when they changed from before,
+// as read before the scopers ran. The scopers save their units without
+// telling the app, so it is not sent to read the units between a scoper's
+// run and the choice, while two of them may hold the same work.
+func (u *UnitScopers) choose(ctx context.Context, repository string, before []reviewgroups.Unit) error {
 	open, err := u.Store.openPulls(ctx, repository)
 	if err == nil {
-		var changed bool
-		changed, err = u.Units.ChooseUnits(ctx, repository, open)
-		removed = removed || changed
+		_, err = u.Units.ChooseUnits(ctx, repository, open)
 	}
-	if removed {
+	if err != nil {
+		// Without a choice the units may overlap: the app reads them after
+		// the next one.
+		return err
+	}
+	after, err := u.Units.Candidates(ctx, repository)
+	if err == nil && (!sameUnits(before, after) || !sameChoices(before, after)) {
 		_ = u.Store.changed(nil)
 	}
 	return err
+}
+
+// sameChoices reports whether the units of a and b by ID have the same
+// choice.
+func sameChoices(a, b []reviewgroups.Unit) bool {
+	choices := make(map[string]string, len(a))
+	for _, u := range a {
+		choices[u.ID] = fmt.Sprint(u.Chosen, u.Choice)
+	}
+	for _, u := range b {
+		if choices[u.ID] != fmt.Sprint(u.Chosen, u.Choice) {
+			return false
+		}
+	}
+	return len(a) == len(b)
 }
 
 // openPulls are the numbers of the repository's open pull requests.

@@ -109,14 +109,9 @@ func (x *SessionScoper) Run(ctx context.Context, repository string) error {
 	if err != nil {
 		return err
 	}
-	saved, err := x.Units.ReplaceUnits(ctx, repository, SessionScoperName, units)
+	_, err = x.Units.ReplaceUnits(ctx, repository, SessionScoperName, units)
 	if err != nil {
 		return err
-	}
-	// The app's decisions event has an open pull request page read its
-	// units again.
-	if !sameUnits(current, saved) {
-		_ = x.Scopes.Store.changed(nil)
 	}
 	// Replies no unit asked for again are of member sets that moved on.
 	_, err = x.Scopes.Store.db.ExecContext(ctx, `DELETE FROM session_unit_call WHERE repository=? AND used_at<?`, strings.ToLower(repository), started)
