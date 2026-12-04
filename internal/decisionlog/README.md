@@ -1234,7 +1234,7 @@ earlier, however far back that is. It makes no model call.
   this is part 17."). Its kind is the one most of its pull requests'
   sessions give, else `feature`.
 - **Titles and intents.** Each part is named from its own pull requests,
-  leading with the work, then the sprint's days, then its part: "ENG-2342
+  leading with the work, then the sprint's days, then its part: "WID-9
   Sync the timeline · Nov 30 – Dec 13 (2 of 5)". The part ends the title, as
   the chooser reads a split there (`reviewgroups.Choose`). A linked part is
   named by the key of the issue most of its pull requests name, which the
