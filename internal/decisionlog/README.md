@@ -1051,9 +1051,11 @@ requests they opened or made commits in form a unit.
   or one holding a commit linked to them by more than a heuristic (Session
   scope signals, above). A session with no pull request joins the unit
   holding the open pull request opened from one of its branches (the
-  signals' branches, kept with the scope), only when that unit alone has
-  pull requests or sessions on the branch: a branch several units are on is
-  a long-lived one and joins nothing. Units are built around open work, as
+  signals' branches, kept with the scope), only when no other unit's pull
+  requests, or sessions with pull requests, are on the branch: a branch
+  several units are on is a long-lived one and joins nothing. Such a
+  session's member reason says which branch and pull request it joined on
+  (confidence 0.8). Units are built around open work, as
   the Linear scopers' are: joins stop at 8 sessions or 8 open pull requests
   (`reviewgroups.MaxUnitPullRequests`, the most one review reads), and
   merged or closed ones count toward neither; a pull request shared by

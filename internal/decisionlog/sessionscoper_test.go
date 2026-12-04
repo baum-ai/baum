@@ -469,12 +469,12 @@ func TestSessionScoperReportsSavedUnits(t *testing.T) {
 	}
 }
 
-// pulled stores pull request number as opened from branch head, open or
-// merged.
-func pulled(t *testing.T, f *fixture, number int, head string, merged bool) {
+// pulled stores pull request number as opened from branch head, open,
+// merged or closed.
+func pulled(t *testing.T, f *fixture, number int, head, state string) {
 	t.Helper()
-	state, at := "open", any(nil)
-	if merged {
+	var at any
+	if state == "merged" {
 		state, at = "closed", 1
 	}
 	if _, err := f.store.db.Exec(`INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at,merged_at) VALUES ('o/r',?,'t',?,?,'h','b',0,0,?)`,
@@ -500,26 +500,31 @@ func branched(t *testing.T, f *fixture, id string, created []int, branches ...st
 func TestSessionScoperJoinsASessionOnAUnitsBranch(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
-	pulled(t, f, 10, "paul/context", false)
+	pulled(t, f, 10, "paul/context", "open")
 	branched(t, f, "a", []int{10}, "paul/context")
 	branched(t, f, "b", nil, "paul/context")
+	branched(t, f, "b2", nil, "paul/context")
 	// dev is the branch of #11 and #12, which are not one unit's.
-	pulled(t, f, 11, "dev", false)
-	pulled(t, f, 12, "dev", false)
+	pulled(t, f, 11, "dev", "open")
+	pulled(t, f, 12, "dev", "open")
 	branched(t, f, "c", []int{11})
 	branched(t, f, "d", []int{12})
 	branched(t, f, "e", nil, "dev")
 	// #13's session also worked on f's branch, the branch of #14.
-	pulled(t, f, 13, "sam/thirteen", false)
-	pulled(t, f, 14, "sam/shared", false)
+	pulled(t, f, 13, "sam/thirteen", "open")
+	pulled(t, f, 14, "sam/shared", "open")
 	branched(t, f, "g", []int{13}, "sam/thirteen", "sam/shared")
 	branched(t, f, "h", []int{14}, "sam/shared")
 	branched(t, f, "i", nil, "sam/shared")
 	// #15 on j's branch is merged.
-	pulled(t, f, 15, "paul/wip", true)
+	pulled(t, f, 15, "paul/wip", "merged")
 	branched(t, f, "m", []int{15}, "paul/wip")
 	branched(t, f, "j", nil, "paul/wip")
-	f.backend.document = `{"units":[{"title":"Review context","intent":"Give reviews the connector context.","kind":"feature","sessions":["s1","s2"],"pull_requests":[10]}]}`
+	// #16 on k's branch was closed without merging.
+	pulled(t, f, 16, "paul/dropped", "closed")
+	branched(t, f, "n", []int{16}, "paul/dropped")
+	branched(t, f, "k", nil, "paul/dropped")
+	f.backend.document = `{"units":[{"title":"Review context","intent":"Give reviews the connector context.","kind":"feature","sessions":["s1","s2","s3"],"pull_requests":[10]}]}`
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
@@ -528,14 +533,19 @@ func TestSessionScoperJoinsASessionOnAUnitsBranch(t *testing.T) {
 	for _, u := range units {
 		byMembers[strings.Join(unitMembers(u), " ")] = u
 	}
-	joined, ok := byMembers["p10 sa sb"]
+	joined, ok := byMembers["p10 sa sb sb2"]
 	if !ok {
 		t.Fatalf("%+v", slices.Collect(maps.Keys(byMembers)))
 	}
-	if want := `Session “Work of b” worked on paul/context, the branch of #10.`; joined.Reasons[0] != want {
+	if want := `Session “Work of b” worked on paul/context, the branch of #10. Session “Work of b2” worked on paul/context, the branch of #10.`; joined.Reasons[0] != want {
 		t.Fatal(joined.Reasons)
 	}
-	for _, alone := range []string{"se", "si", "sj"} {
+	for _, m := range joined.Members {
+		if m.ID == "b" && (m.Confidence != 0.8 || m.Reason != "Worked on paul/context, the branch of #10.") {
+			t.Fatalf("%+v", m)
+		}
+	}
+	for _, alone := range []string{"se", "si", "sj", "sk"} {
 		if _, ok := byMembers[alone]; !ok {
 			t.Fatalf("%s joined: %+v", alone, slices.Collect(maps.Keys(byMembers)))
 		}

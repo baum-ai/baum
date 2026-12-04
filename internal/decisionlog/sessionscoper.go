@@ -316,7 +316,8 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 // components groups sessions joined through the pull requests they share,
 // in the order of their first session. A session with no pull request joins
 // the group whose open pull request is opened from its branch, unless other
-// groups' pull requests or sessions are on that branch too, as on a
+// groups' pull requests, or sessions with pull requests, are on that branch
+// too, as on a
 // long-lived one (the default branch is none of a session's). A join that
 // would pass maxUnitSessions, or reviewgroups.MaxUnitPullRequests open pull
 // requests, is not made: done ones are context and count toward neither.
@@ -395,7 +396,10 @@ func components(sessions []unitSession) [][]int {
 			if len(heads[b]) == 0 {
 				continue
 			}
-			for _, j := range append(heads[b], on[b]...) {
+			for _, j := range heads[b] {
+				groups[find(j)] = true
+			}
+			for _, j := range on[b] {
 				groups[find(j)] = true
 			}
 			if open[b] > 0 {
@@ -591,13 +595,9 @@ func joinReason(sessions []unitSession, component []int) string {
 		return fmt.Sprintf("Session %s and the pull requests it opened or made commits in.", s.name())
 	}
 	shared := map[int][]string{}
-	heads := map[string]int{}
 	for _, i := range component {
 		for _, p := range sessions[i].pulls {
 			shared[p.Number] = append(shared[p.Number], sessions[i].name())
-			if p.Head != "" && !p.Done {
-				heads[p.Head] = p.Number
-			}
 		}
 	}
 	var parts []string
@@ -611,17 +611,30 @@ func joinReason(sessions []unitSession, component []int) string {
 		out = append(out, "Sessions joined through the pull requests they share: "+strings.Join(parts, "; ")+".")
 	}
 	for _, i := range component {
-		if len(sessions[i].pulls) > 0 {
-			continue
-		}
-		for _, b := range sessions[i].scope.Branches {
-			if n, ok := heads[b]; ok {
-				out = append(out, fmt.Sprintf("Session %s worked on %s, the branch of #%d.", sessions[i].name(), b, n))
-				break
-			}
+		if b, n := joinedBranch(sessions, component, i); n > 0 {
+			out = append(out, fmt.Sprintf("Session %s worked on %s, the branch of #%d.", sessions[i].name(), b, n))
 		}
 	}
 	return strings.Join(out, " ")
+}
+
+// joinedBranch is the branch session i, which has no pull request, joined
+// members on (components) and the number of the open pull request opened
+// from it, 0 when it joined on none.
+func joinedBranch(sessions []unitSession, members []int, i int) (string, int) {
+	if len(sessions[i].pulls) > 0 {
+		return "", 0
+	}
+	for _, b := range sessions[i].scope.Branches {
+		for _, j := range members {
+			for _, p := range sessions[j].pulls {
+				if p.Head == b && !p.Done {
+					return b, p.Number
+				}
+			}
+		}
+	}
+	return "", 0
 }
 
 // unit makes the draft a unit, each member with why it belongs.
@@ -631,6 +644,9 @@ func (d unitDraft) unit(repository string, sessions []unitSession, byBranch map[
 		s := sessions[i]
 		m := reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberSession, ID: s.scope.SessionID},
 			Method: MethodRootSession, Confidence: 1, Reason: sessionReason(s, d.pulls)}
+		if b, n := joinedBranch(sessions, d.sessions, i); n > 0 && slices.Contains(d.pulls, n) {
+			m.Confidence, m.Reason = 0.8, fmt.Sprintf("Worked on %s, the branch of #%d.", b, n)
+		}
 		if d.split {
 			m.Method, m.Confidence = MethodUnitCall, 0.8
 			m.Reason += " The unit call put this part of its work here."
