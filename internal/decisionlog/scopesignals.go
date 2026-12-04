@@ -245,11 +245,14 @@ ORDER BY updated_at DESC LIMIT 1`, repository).Scan(&branch)
 	return []string{branch}, err
 }
 
-// issuePrefixes are the issue key prefixes (WID of WID-12) the repository's
-// recent pull requests' branches open with, as Linear names them. Titles are
-// left out: they name DNS-01 or ISO-8601 as readily as issues.
+// issuePrefixes are the repository's own issue key prefixes (WID of WID-12):
+// those its recent pull requests' branches open two or more keys with, as
+// Linear names branches, most recent first. Titles are left out: they name
+// DNS-01 or ISO-8601 as readily as issues. A prefix one key alone uses is no
+// team's either (UTF of paul/utf-8-filenames).
 func (s *Store) issuePrefixes(ctx context.Context, repository string) ([]string, error) {
 	var prefixes []string
+	keys := map[string]map[string]bool{}
 	rows, err := s.db.QueryContext(ctx, `SELECT head_ref FROM pull_request WHERE repository=? ORDER BY updated_at DESC LIMIT 500`, repository)
 	if err != nil {
 		return nil, err
@@ -261,12 +264,24 @@ func (s *Store) issuePrefixes(ctx context.Context, repository string) ([]string,
 			return nil, err
 		}
 		for _, ref := range bundle.ExtractReferences(bundle.BranchKeyText(head), "") {
-			if prefix := keyPrefix(ref.Value); ref.Kind == bundle.ReferenceIssueKey && !slices.Contains(prefixes, prefix) {
-				prefixes = append(prefixes, prefix)
+			if ref.Kind != bundle.ReferenceIssueKey {
+				continue
 			}
+			prefix := keyPrefix(ref.Value)
+			if keys[prefix] == nil {
+				prefixes, keys[prefix] = append(prefixes, prefix), map[string]bool{}
+			}
+			keys[prefix][ref.Value] = true
 		}
 	}
-	return prefixes, rows.Err()
+	return slices.DeleteFunc(prefixes, func(p string) bool { return len(keys[p]) < 2 }), rows.Err()
+}
+
+// ownKeys are keys whose prefix is one of prefixes, the repository's own:
+// prompts, titles and branches name many things shaped like keys (UTF-8,
+// SHA-256, GPT-6, DNS-01).
+func ownKeys(keys []ScopeIssueKey, prefixes []string) []ScopeIssueKey {
+	return slices.DeleteFunc(keys, func(k ScopeIssueKey) bool { return !slices.Contains(prefixes, keyPrefix(k.Key)) })
 }
 
 func keyPrefix(key string) string {
@@ -511,10 +526,8 @@ func mergePulls(a, b []ScopePull) []ScopePull {
 }
 
 // scopeIssueKeys are the issue keys in the prompts, the branches and the
-// pull requests' titles and branches, in the order first seen. Prompts name
-// many things shaped like keys (UTF-8, SHA-256, GPT-4), so a key read only
-// from a prompt is kept when the session's branches or pull requests, or
-// prefixes, the repository's, use its prefix.
+// pull requests' titles and branches, in the order first seen, whose prefix
+// is one of prefixes, the repository's (ownKeys).
 func scopeIssueKeys(sig ScopeSignals, prefixes []string) []ScopeIssueKey {
 	keys := []ScopeIssueKey{}
 	add := func(text, source string) {
@@ -542,13 +555,5 @@ func scopeIssueKeys(sig ScopeSignals, prefixes []string) []ScopeIssueKey {
 		add(p.Title, "pull_request")
 		add(bundle.BranchKeyText(p.HeadRef), "pull_request")
 	}
-	known := slices.Clone(prefixes)
-	for _, k := range keys {
-		if !slices.Equal(k.Sources, []string{"prompt"}) {
-			known = append(known, keyPrefix(k.Key))
-		}
-	}
-	return slices.DeleteFunc(keys, func(k ScopeIssueKey) bool {
-		return !slices.Contains(known, keyPrefix(k.Key))
-	})
+	return ownKeys(keys, prefixes)
 }

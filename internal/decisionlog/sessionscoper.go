@@ -179,6 +179,15 @@ func (x *SessionScoper) Scope(ctx context.Context, repository string, current []
 	if x.Filter != nil {
 		sessions = slices.DeleteFunc(sessions, func(s unitSession) bool { return !x.Filter(s.scope.Agent, s.scope.SessionID) })
 	}
+	// Scopes stored before a key's prefix was found not to be the
+	// repository's still hold it.
+	prefixes, err := x.Scopes.Store.issuePrefixes(ctx, repository)
+	if err != nil {
+		return nil, err
+	}
+	for i := range sessions {
+		sessions[i].scope.IssueKeys = ownKeys(sessions[i].scope.IssueKeys, prefixes)
+	}
 	var removed []reviewgroups.Unit
 	if x.Units != nil {
 		if removed, err = x.Units.RemovedUnits(ctx, repository, SessionScoperName); err != nil {
@@ -196,10 +205,11 @@ type unitSession struct {
 }
 
 // unitPull is a pull request a session opened (Created) or made Commits of,
-// linked with Method and Confidence.
+// linked with Method and Confidence. Head is its head branch.
 type unitPull struct {
 	Number     int
 	Title      string
+	Head       string
 	Created    bool
 	Commits    int
 	Method     string
@@ -214,7 +224,12 @@ func (s unitSession) pull(number int) (unitPull, bool) {
 	return s.pulls[i], true
 }
 
-func (s unitSession) short() string {
+// name is how reasons name the session: its scope's title, as the unit's
+// member list does, else the start of its ID.
+func (s unitSession) name() string {
+	if s.scope.Title != "" {
+		return strconv.Quote(s.scope.Title)
+	}
 	return s.scope.SessionID[:min(8, len(s.scope.SessionID))]
 }
 
@@ -241,21 +256,21 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 	if err != nil {
 		return nil, err
 	}
-	// One read of the titles: the spelling of the repository may differ, so
-	// no key finds them.
-	titles := map[int]string{}
-	rows, err := s.db.QueryContext(ctx, `SELECT number, title FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
+	// One read of the titles and head branches: the spelling of the
+	// repository may differ, so no key finds them.
+	titles, heads := map[int]string{}, map[int]string{}
+	rows, err := s.db.QueryContext(ctx, `SELECT number, title, head_ref FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var number int
-		var title string
-		if err := rows.Scan(&number, &title); err != nil {
+		var title, head string
+		if err := rows.Scan(&number, &title, &head); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		titles[number] = title
+		titles[number], heads[number] = title, head
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
@@ -285,7 +300,7 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 		}
 		slices.SortFunc(u.pulls, func(a, b unitPull) int { return a.Number - b.Number })
 		for i := range u.pulls {
-			u.pulls[i].Title = titles[u.pulls[i].Number]
+			u.pulls[i].Title, u.pulls[i].Head = titles[u.pulls[i].Number], heads[u.pulls[i].Number]
 		}
 		out = append(out, u)
 	}
@@ -293,8 +308,10 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 }
 
 // components groups sessions joined through the pull requests they share,
-// in the order of their first session. A join that would pass
-// maxUnitSessions or reviewgroups.MaxUnitPullRequests is not made.
+// in the order of their first session. A session with no pull request joins
+// the group whose pull request is opened from its branch (headBranch). A join
+// that would pass maxUnitSessions or reviewgroups.MaxUnitPullRequests is not
+// made.
 func components(sessions []unitSession) [][]int {
 	root := make([]int, len(sessions))
 	members := make([][]int, len(sessions))
@@ -313,33 +330,35 @@ func components(sessions []unitSession) [][]int {
 		}
 		return i
 	}
-	numbers := make([]int, 0, len(byPull))
-	for n := range byPull {
-		numbers = append(numbers, n)
+	join := func(a, b int) {
+		a, b = find(a), find(b)
+		if a == b {
+			return
+		}
+		joined := len(pulls[a])
+		for p := range pulls[b] {
+			if !pulls[a][p] {
+				joined++
+			}
+		}
+		if len(members[a])+len(members[b]) > maxUnitSessions || joined > reviewgroups.MaxUnitPullRequests {
+			return
+		}
+		a, b = min(a, b), max(a, b)
+		root[b] = a
+		members[a] = append(members[a], members[b]...)
+		for p := range pulls[b] {
+			pulls[a][p] = true
+		}
 	}
-	slices.Sort(numbers)
-	for _, n := range numbers {
-		on := byPull[n]
-		for _, other := range on[1:] {
-			a, b := find(on[0]), find(other)
-			if a == b {
-				continue
-			}
-			joined := len(pulls[a])
-			for p := range pulls[b] {
-				if !pulls[a][p] {
-					joined++
-				}
-			}
-			if len(members[a])+len(members[b]) > maxUnitSessions || joined > reviewgroups.MaxUnitPullRequests {
-				continue
-			}
-			a, b = min(a, b), max(a, b)
-			root[b] = a
-			members[a] = append(members[a], members[b]...)
-			for p := range pulls[b] {
-				pulls[a][p] = true
-			}
+	for _, n := range slices.Sorted(maps.Keys(byPull)) {
+		for _, other := range byPull[n][1:] {
+			join(byPull[n][0], other)
+		}
+	}
+	for i := range sessions {
+		if to := headBranch(sessions, i, find); to >= 0 {
+			join(to, i)
 		}
 	}
 	var out [][]int
@@ -350,6 +369,41 @@ func components(sessions []unitSession) [][]int {
 		}
 	}
 	return out
+}
+
+// headBranch is a session of the group (find) that session i, which has no
+// pull request, joins because one of the group's pull requests is opened
+// from i's branch, else -1. A branch other groups' sessions or pull requests
+// are on too is a long-lived one and joins nothing; the default branch is
+// none of a session's (ScopeSignals.Branches).
+func headBranch(sessions []unitSession, i int, find func(int) int) int {
+	if len(sessions[i].pulls) > 0 {
+		return -1
+	}
+	to := -1
+	for _, b := range sessions[i].scope.Branches {
+		groups := map[int]bool{}
+		head := -1
+		for j, s := range sessions {
+			if len(s.pulls) == 0 {
+				continue
+			}
+			if slices.Contains(s.scope.Branches, b) {
+				groups[find(j)] = true
+			}
+			if slices.ContainsFunc(s.pulls, func(p unitPull) bool { return p.Head == b }) {
+				groups[find(j)], head = true, j
+			}
+		}
+		switch {
+		case head < 0:
+		case len(groups) > 1 || to >= 0 && find(to) != find(head):
+			return -1
+		default:
+			to = head
+		}
+	}
+	return to
 }
 
 // unitDraft is a unit before it has members: its text and which of the
@@ -441,13 +495,13 @@ func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions 
 		if !errors.Is(err, errUnitBackoff) {
 			x.Scopes.logger().Warn("session unit call failed", "repository", repository, "error", err)
 		}
-		whole.reasons = append(whole.reasons, fmt.Sprintf("The unit call could not be made; title and intent are session %s's scope.", sessions[lead].short()))
+		whole.reasons = append(whole.reasons, fmt.Sprintf("The unit call could not be made; title and intent are the scope of session %s.", sessions[lead].name()))
 		return []unitDraft{whole}, nil
 	}
 	for i := range drafts {
 		join := whole.reasons[0]
 		if len(component) == 1 && len(drafts[i].pulls) == 0 && len(pulls) > 0 {
-			join = fmt.Sprintf("Session %s; this part of its work has no pull request.", sessions[lead].short())
+			join = fmt.Sprintf("Session %s; this part of its work has no pull request.", sessions[lead].name())
 		}
 		drafts[i].reasons = append([]string{join}, drafts[i].reasons...)
 	}
@@ -494,14 +548,18 @@ func joinReason(sessions []unitSession, component []int) string {
 	if len(component) == 1 {
 		s := sessions[component[0]]
 		if len(s.pulls) == 0 {
-			return fmt.Sprintf("Session %s, which opened no pull request.", s.short())
+			return fmt.Sprintf("Session %s, which opened no pull request.", s.name())
 		}
-		return fmt.Sprintf("Session %s and the pull requests it opened or made commits in.", s.short())
+		return fmt.Sprintf("Session %s and the pull requests it opened or made commits in.", s.name())
 	}
 	shared := map[int][]string{}
+	heads := map[string]int{}
 	for _, i := range component {
 		for _, p := range sessions[i].pulls {
-			shared[p.Number] = append(shared[p.Number], sessions[i].short())
+			shared[p.Number] = append(shared[p.Number], sessions[i].name())
+			if p.Head != "" {
+				heads[p.Head] = p.Number
+			}
 		}
 	}
 	var parts []string
@@ -510,7 +568,22 @@ func joinReason(sessions []unitSession, component []int) string {
 			parts = append(parts, fmt.Sprintf("#%d (%s)", n, strings.Join(shared[n], ", ")))
 		}
 	}
-	return "Sessions joined through the pull requests they share: " + strings.Join(parts, "; ") + "."
+	var out []string
+	if len(parts) > 0 {
+		out = append(out, "Sessions joined through the pull requests they share: "+strings.Join(parts, "; ")+".")
+	}
+	for _, i := range component {
+		if len(sessions[i].pulls) > 0 {
+			continue
+		}
+		for _, b := range sessions[i].scope.Branches {
+			if n, ok := heads[b]; ok {
+				out = append(out, fmt.Sprintf("Session %s worked on %s, the branch of #%d.", sessions[i].name(), b, n))
+				break
+			}
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 // unit makes the draft a unit, each member with why it belongs.
@@ -534,9 +607,9 @@ func (d unitDraft) unit(repository string, sessions []unitSession, byBranch map[
 			switch {
 			case !ok:
 			case p.Created:
-				opened = append(opened, sessions[i].short())
+				opened = append(opened, sessions[i].name())
 			default:
-				committed = append(committed, fmt.Sprintf("%s (%d)", sessions[i].short(), p.Commits))
+				committed = append(committed, fmt.Sprintf("%s (%d)", sessions[i].name(), p.Commits))
 				if p.Confidence > m.Confidence {
 					m.Method, m.Confidence = p.Method, p.Confidence
 				}
@@ -574,7 +647,7 @@ func (d unitDraft) issues(u reviewgroups.Unit, sessions []unitSession, byBranch 
 			if from[k.Key] == nil {
 				keys, from[k.Key] = append(keys, k.Key), map[string]bool{}
 			}
-			named[k.Key] = append(named[k.Key], sessions[i].short())
+			named[k.Key] = append(named[k.Key], sessions[i].name())
 			for _, source := range k.Sources {
 				from[k.Key][source] = true
 			}
