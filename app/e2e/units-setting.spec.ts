@@ -81,11 +81,7 @@ test("the groupings are switches under a heading that persist, and all off says 
   await open(page);
   // Each grouping says what it groups; the heading explains how they overlap.
   for (const name of GROUPINGS) await expect(grouping(page, name)).toBeChecked();
-  await expect(page.getByText("baum shows one unit per piece of work")).toBeVisible();
-  await expect(units(page)).toContainText("features baum found in the repository's history", {
-    ignoreCase: true,
-  });
-  await expect(units(page)).not.toContainText("feature log");
+  await expect(units(page)).toHaveAccessibleDescription(/baum shows one per piece of work/);
   await expect(page.getByText("Connect Linear")).toHaveCount(0);
   await shoot(page, "units-connected");
 
@@ -99,73 +95,60 @@ test("the groupings are switches under a heading that persist, and all off says 
 
   // Every grouping off is allowed, with a line saying what it means.
   const none = page.locator("#repository-units-none");
-  await expect(none).toHaveCount(0);
+  await expect(none).toHaveText("");
   for (const name of GROUPINGS.filter((n) => n !== "Features")) await grouping(page, name).click();
   await expect.poll(() => stored.unit_scopers).toEqual([]);
-  await expect(none).toHaveText(/no units for this repository.*Stacks and groups you make/);
+  await expect(none).toHaveText(
+    "With every grouping off, only stacks and groups you make are units.",
+  );
   await expect(page.getByLabel("Sprint length")).toHaveCount(0);
   await shoot(page, "units-all-off");
   await page.reload();
   for (const name of GROUPINGS) await expect(grouping(page, name)).not.toBeChecked();
-  await expect(none).toBeVisible();
+  await expect(none).not.toHaveText("");
 
   await grouping(page, "Sprints").click();
-  await expect(none).toHaveCount(0);
+  await expect(none).toHaveText("");
   await expect.poll(() => stored.unit_scopers).toEqual(["time_window"]);
 });
 
-const linearStates: {
-  state: string;
-  message?: string;
-  text: RegExp;
-  button: string | null;
-}[] = [
-  {
-    state: "disconnected",
-    text: /^Linear issues and Linear projects make no units until Linear is connected\.$/,
-    button: "Connect Linear",
-  },
-  {
-    state: "reconnect",
-    text: /^Linear needs you to sign in again\. Linear issues/,
-    button: "Reconnect Linear",
-  },
-  { state: "pending", text: /^Finish signing in to Linear in your browser\.$/, button: null },
-  {
-    state: "unconfigured",
-    message: "Configure the Linear OAuth application to connect.",
-    text: /^Configure the Linear OAuth application to connect\. Linear issues/,
-    button: null,
-  },
-  {
+// The notice's text and button per Linear state are pinned in
+// settings-repositories.test.tsx; here, where it sits and that Try again
+// reads the connection again.
+test("the Linear notice sits under the Linear rows and goes once neither is on", async ({
+  page,
+}) => {
+  await serve(page, {}, { state: "disconnected" });
+  await open(page);
+  const notice = units(page).getByRole("status");
+  await expect(notice.getByRole("button", { name: "Connect Linear" })).toBeVisible();
+  const order = await units(page)
+    .locator(".settings-row-label, .local-notice")
+    .evaluateAll((els) =>
+      els.map((el) => (el.classList.contains("local-notice") ? "notice" : el.textContent)),
+    );
+  expect(order.slice(3, 6)).toEqual(["Linear projects", "notice", "Sprints"]);
+  await shoot(page, "units-disconnected");
+  await grouping(page, "Linear issues").click();
+  await expect(notice).toBeVisible();
+  await grouping(page, "Linear projects").click();
+  await expect(notice).toHaveCount(0);
+});
+
+test("Try again reads Linear's connection again once the credential store is unlocked", async ({
+  page,
+}) => {
+  const linear: { state: string; message?: string } = {
     state: "unavailable",
     message: "Unlock your operating system credential store and try again.",
-    text: /^Unlock your operating system credential store and try again\. Linear issues/,
-    button: "Try again",
-  },
-];
-
-for (const { state, message, text, button } of linearStates) {
-  test(`with Linear ${state}, the Linear groupings say what they need`, async ({ page }) => {
-    await serve(page, {}, { state, message });
-    await open(page);
-    // The notice sits with the Linear rows, inside the groupings' panel.
-    const notice = units(page).getByRole("status");
-    await expect(notice.locator("p")).toHaveText(text);
-    await expect(notice.getByRole("button")).toHaveText(button ? [button] : []);
-    const order = await units(page)
-      .locator(".settings-row-label, .local-notice")
-      .evaluateAll((els) =>
-        els.map((el) => (el.classList.contains("local-notice") ? "notice" : el.textContent)),
-      );
-    expect(order.slice(3, 6)).toEqual(["Linear projects", "notice", "Sprints"]);
-    if (state === "disconnected") {
-      await shoot(page, "units-disconnected");
-      // Gone once neither Linear grouping is on.
-      await grouping(page, "Linear issues").click();
-      await expect(notice).toBeVisible();
-      await grouping(page, "Linear projects").click();
-      await expect(notice).toHaveCount(0);
-    }
-  });
-}
+  };
+  await serve(page, {}, linear);
+  await open(page);
+  const notice = units(page).getByRole("status");
+  await expect(notice).toContainText("Unlock your operating system credential store");
+  await expect(notice.getByRole("button", { name: "Connect Linear" })).toHaveCount(0);
+  linear.state = "connected";
+  delete linear.message;
+  await notice.getByRole("button", { name: "Try again" }).click();
+  await expect(notice).toHaveCount(0);
+});

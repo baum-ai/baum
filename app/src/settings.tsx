@@ -3208,21 +3208,29 @@ function RepositoryReviews({
         <h3 id="repository-units-heading" className="settings-subhead">
           Review units
         </h3>
-        <p className="settings-row-detail">
-          Each grouping that is on gathers related work into units reviewed together. Where they
-          overlap, baum shows one unit per piece of work, preferring the firmest link and a whole
-          unit over a part; a unit's page lists the others. Stacks and groups you make are always
-          units.
+        <p id="repository-units-detail" className="settings-row-detail">
+          Each grouping on makes its own units. Where they overlap, baum shows one per piece of
+          work, preferring the firmest link and whole units over parts; a unit's page lists the
+          others. Stacks and groups you make are always units.
         </p>
       </div>
       <div
         role="group"
         aria-labelledby="repository-units-heading"
+        aria-describedby="repository-units-detail"
         className="local-panel settings-list"
       >
         {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
           <Fragment key={scoper}>
-            <SettingRow label={name} htmlFor={`repository-unit-scoper-${scoper}`} detail={detail}>
+            <SettingRow
+              label={name}
+              htmlFor={`repository-unit-scoper-${scoper}`}
+              detail={
+                !draft.decisions && (scoper === "session" || scoper === "feature")
+                  ? `${detail} Needs Capture decisions.`
+                  : detail
+              }
+            >
               <input
                 id={`repository-unit-scoper-${scoper}`}
                 type="checkbox"
@@ -3267,16 +3275,15 @@ function RepositoryReviews({
           </SettingRow>
         ) : null}
       </div>
-      {draft.scopers.length === 0 ? (
-        <p
-          id="repository-units-none"
-          role="status"
-          className="settings-row-detail settings-caution"
-        >
-          With every grouping off, baum makes no units for this repository. Stacks and groups you
-          make are still reviewed together.
-        </p>
-      ) : null}
+      <p
+        id="repository-units-none"
+        role="status"
+        className="settings-row-detail settings-caution settings-live"
+      >
+        {draft.scopers.length === 0
+          ? "With every grouping off, only stacks and groups you make are units."
+          : null}
+      </p>
     </section>
   );
 }

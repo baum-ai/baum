@@ -44,15 +44,14 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
     id: "feature",
     one: "Feature",
     name: "Features",
-    detail:
-      "Features baum found in the repository's history: each one's open pull requests, with its merged ones as context.",
+    detail: "Features from the feature log: each one's open pull requests, merged ones as context.",
   },
   {
     id: "linear_issue",
     one: "Linear issue",
     name: "Linear issues",
     detail:
-      "Pull requests and sessions of the last 30 days that name an issue, around its open work.",
+      "Issues with open pull requests: the pull requests and sessions of the last 30 days that name them.",
   },
   {
     id: "linear_project",

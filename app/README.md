@@ -202,7 +202,9 @@ the heading, as Settings' sections are; **Review units**, under its own
 subheading that says how baum picks one unit per piece of work where groupings
 overlap, is a switch per unit scoper the repository runs side by side,
 `unit_scopers` (all on when absent), each saying what it groups: agent
-sessions, features, Linear issues, Linear projects and sprints, with **Sprint
+sessions, features, Linear issues, Linear projects and sprints (agent sessions
+and features say "Needs Capture decisions." while decision capture is off for
+the repository, as both are made from it), with **Sprint
 length** (`unit_window_days`, one to four weeks) while sprints are on. While a
 Linear one is on and Linear is not connected, a notice under the Linear rows
 says they make no units until it is, with **Connect Linear** (which starts the

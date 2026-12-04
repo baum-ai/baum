@@ -2617,7 +2617,7 @@ dialog.local-dialog-wide {
   font-size: var(--text-base);
   font-weight: 600;
 }
-/* A subheading with a line under it, over the panel it names. */
+/* A subheading and its line of detail, over the panel it introduces. */
 .settings-subhead-block {
   display: grid;
   gap: 0.25rem;
@@ -2629,6 +2629,11 @@ dialog.local-dialog-wide {
 /* A notice that belongs to the rows above it, inside their panel. */
 .settings-row-notice {
   padding: 0 1.25rem 0.875rem;
+}
+/* A live region kept mounted for its next message: while empty it takes
+   back the section's gap so it leaves no space. */
+.settings-live:empty {
+  margin-top: -1rem;
 }
 .settings-row-notice:empty {
   display: none;
