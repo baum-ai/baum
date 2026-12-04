@@ -235,7 +235,7 @@ func (h *API) memberStates(ctx context.Context, repository string, pulls []int) 
 	}
 	facts, err := h.Facts(ctx, repository, pulls, nil, nil)
 	if err != nil {
-		slog.Warn("review groups: read unit members' states", "repository", repository, "error", err)
+		slog.Debug("review groups: read unit members' states", "repository", repository, "error", err)
 		return nil
 	}
 	out := map[int]string{}

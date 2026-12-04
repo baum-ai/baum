@@ -1588,16 +1588,18 @@ stacked pull requests, shows the hosted list's stack icon and member count
 before its name instead of the badge, its riskiest pull request's risk, and
 neither the dot nor that line. A [review unit](../internal/reviewgroups/README.md#review-units)
 is listed the same way, with a "Unit of N" badge and "No unit review yet",
-and so is it in the Inbox (the badge under its name, then what its pull
-requests wait on, its repository and its done work; its panel adds the
+and so is it in the Inbox (a "Unit" badge under its name, then what its pull
+requests wait on, which counts them, its repository, any of its pull requests
+to review that another row holds ("#7 in another row") and its done work; its
+panel adds the
 unit's intent, says what is left to review and lists its pull requests that
 way round, the done ones marked "Approved by you", "Merged" or "Closed"). A
 unit's N is what its row holds left to review: its open pull requests the
 reader has not approved (`unitProgress`, from `unit.merged`, `closed` and
-`approved`), among those the row holds; those another row holds, or the list
-leaves out, follow as "+N elsewhere", then its done work ("Unit of 3 · +1
-elsewhere · 4 merged", on the Pull requests list at the start of the line
-under the name, before the pull requests the row holds). A unit whose open
+`approved`), among those the row holds; those another row of the list holds
+follow by number ("#7 in another row"), then its done work ("Unit of 3 · #7
+in another row · 4 merged", on the Pull requests list at the start of the
+line under the name, before the pull requests the row holds). A unit whose open
 pull requests the reader all approved does not ask for their review: the
 Inbox leaves them out of Review and the Pull requests list out of Review
 requested (`unitSettled`). A pull request is held by one row only (`groupRows`,

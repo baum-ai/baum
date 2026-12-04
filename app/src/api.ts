@@ -339,15 +339,21 @@ export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
 /** A unit's label by what is left to review, then its done work:
  *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left.
  *  `held`, the pull requests a list's row of it holds, narrows the count to
- *  them: those left to review that another row holds, or the list leaves
- *  out, follow as ["Unit of 2", "+1 elsewhere"]. */
-export function unitLabelParts(group: Pick<ReviewGroup, "members" | "unit">, held?: number[]) {
+ *  them; `elsewhere`, those of its pull requests other rows of the list hold,
+ *  names those left to review: ["Unit of 2", "#7 in another row"]. */
+export function unitLabelParts(
+  group: Pick<ReviewGroup, "members" | "unit">,
+  held?: number[],
+  elsewhere: number[] = [],
+) {
   const { toReview, approved, merged } = unitProgress(group);
   const here = held ? toReview.filter((p) => held.includes(p.number)) : toReview;
-  const elsewhere = toReview.length - here.length;
+  const away = toReview.filter((p) => elsewhere.includes(p.number)).map((p) => `#${p.number}`);
   return [
     here.length > 0 ? `Unit of ${here.length}` : "Unit",
-    elsewhere > 0 ? `+${elsewhere} elsewhere` : "",
+    away.length > 0
+      ? `${away.join(", ")} in ${away.length > 1 ? "other rows" : "another row"}`
+      : "",
     approved.length > 0 ? `${approved.length} approved` : "",
     merged.length > 0 ? `${merged.length} merged` : "",
   ].filter(Boolean);
@@ -374,11 +380,11 @@ export function groupRows<R>(
   groups: ReviewGroup[],
   rows: R[],
   pullOf: (row: R) => { repository: string; number: number },
-): { group: ReviewGroup; members: R[] }[] {
+): { group: ReviewGroup; members: R[]; elsewhere: number[] }[] {
   const rank = (group: ReviewGroup) => (group.stack ? 2 : group.unit ? 1 : 0);
   const created = (group: ReviewGroup) => (group.unit ? Date.parse(group.created_at) || 0 : 0);
   const held = new Set<R>();
-  const out: { group: ReviewGroup; members: R[] }[] = [];
+  const out: { group: ReviewGroup; members: R[]; elsewhere: number[] }[] = [];
   for (const group of [...groups].sort((a, b) => rank(a) - rank(b) || created(a) - created(b))) {
     const members = rows
       .filter((row) => {
@@ -404,8 +410,19 @@ export function groupRows<R>(
     )
       continue;
     for (const member of members) held.add(member);
-    out.push({ group, members });
+    out.push({ group, members, elsewhere: [] });
   }
+  // What each row's group has in the other rows.
+  for (const line of out)
+    line.elsewhere = out
+      .filter((other) => other !== line)
+      .flatMap((other) => other.members.map(pullOf))
+      .filter(
+        (pr) =>
+          sameRepository(pr.repository, line.group.repository) &&
+          line.group.members.includes(pr.number),
+      )
+      .map((pr) => pr.number);
   return out;
 }
 export function sameRepository(a: string, b: string) {

@@ -240,7 +240,8 @@ test("the lists show a unit as one row holding its pull requests", async ({ page
   const line = page.locator(".upnext-row", {
     hasText: "Review the pull requests of a session together",
   });
-  await expect(line.getByText("Unit of 3", { exact: true })).toBeVisible();
+  // Its badge names the kind; what its pull requests wait on counts them.
+  await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
   await line.click();
   await expect(page.getByRole("link", { name: "Open the unit" })).toBeVisible();
   await expect(page.getByText(INTENT)).toBeVisible();
@@ -273,14 +274,13 @@ test("a unit counts what is left to review and lists its done work apart", async
   await expect(row.getByText("acme/demo · 1 approved · 2 merged · #7, #11")).toBeVisible();
   await shoot(page, "unit-done-row");
 
-  // The inbox's row counts what is left to review too, in a badge, and
-  // what its pull requests wait on leads the line under it.
+  // The inbox's row says what its pull requests wait on, then the done work.
   answers.groups = [
     { ...group, members: [8, 10, 11, 20, 21], unit: { ...group.unit, approved: [11] } },
   ];
   await go(page, "page=inbox");
   const line = page.locator(".upnext-row", { hasText: group.name });
-  await expect(line.getByText("Unit of 2", { exact: true })).toBeVisible();
+  await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
   await expect(line.locator(".upnext-row-sub")).toHaveText(
     /^\d.* · acme\/demo · 1 approved · 2 merged$/,
   );

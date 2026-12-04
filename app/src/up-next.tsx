@@ -902,7 +902,7 @@ type Row = {
 };
 /** A review group or stack listed as one row, with those of its members the
  *  list shows, in the group's order. */
-type GroupRow = { key: string; group: ReviewGroup; members: Row[] };
+type GroupRow = { key: string; group: ReviewGroup; members: Row[]; elsewhere: number[] };
 type Line = Row | GroupRow;
 const isGroup = (line: Line | undefined): line is GroupRow => !!line && "group" in line;
 
@@ -920,8 +920,12 @@ export function withGroups<S extends { rows: Row[] }>(
 ): (Omit<S, "rows"> & { lines: Line[] })[] {
   const owner = new Map<Row, GroupRow>();
   const rows = sections.flatMap((section) => section.rows);
-  for (const { group, members } of groupRows(groups, rows, (row) => row.entry.pull_request)) {
-    const line: GroupRow = { key: groupKey(group), group, members };
+  for (const { group, members, elsewhere } of groupRows(
+    groups,
+    rows,
+    (row) => row.entry.pull_request,
+  )) {
+    const line: GroupRow = { key: groupKey(group), group, members, elsewhere };
     for (const member of members) owner.set(member, line);
   }
   const placed = new Set<GroupRow>();
@@ -2244,15 +2248,18 @@ function UnreadBadge({ activity }: { activity?: Activity }) {
   );
 }
 
-/** A group's kind and size, then more about it: ["Stack of 3"], ["Group of
- *  2"], or a unit's ["Unit of 2", "1 merged"]. */
-function groupName(group: ReviewGroup, members: Row[]) {
-  // A unit counts what its row holds left to review; its done work follows.
-  if (group.unit)
-    return unitLabelParts(
+/** A group's kind, with its size but for a unit, whose row counts its pull
+ *  requests by what they wait on; then more about it: ["Stack of 3"],
+ *  ["Group of 2"], or a unit's ["Unit", "#7 in another row", "1 merged"]. */
+function groupName({ group, members, elsewhere }: GroupRow) {
+  if (group.unit) {
+    const [, ...more] = unitLabelParts(
       group,
       members.map((member) => member.entry.pull_request.number),
+      elsewhere,
     );
+    return ["Unit", ...more];
+  }
   // A stack's merged and closed members still count: it is the stack it was.
   const size = group.members.length + (group.landed?.length ?? 0);
   return [`${groupKind(group)} of ${formatCount(size)}`];
@@ -2297,9 +2304,9 @@ function GroupListRow({
   const { group, members } = line;
   const hot = members.some((member) => (member.entry.risk_score?.score ?? 0) >= 5);
   const groupDot = groupDotState(group, review?.state);
-  // The count leads as a badge, as in the Pull requests list; what the
+  // The kind leads as a badge, as in the Pull requests list; what the
   // members wait on follows it, before what is cut first.
-  const [label, ...more] = groupName(group, members);
+  const [label, ...more] = groupName(line);
   const sub = [memberKinds(members), group.repository, ...more].join(" · ");
   return (
     <div className="upnext-group-line">
@@ -2330,6 +2337,7 @@ function GroupListRow({
             <ReviewDot state={groupDot} labelled={false} compact />
             <Badge size="compact" className="flex-none">
               {label}
+              <span className="sr-only">, </span>
             </Badge>
             <span className="upnext-row-sub" title={sub}>
               {sub}

@@ -360,12 +360,14 @@ it("counts a unit's row by the pull requests it holds", () => {
     },
   });
   // #7 is held by another row: the row holds #9 and the approved #10.
-  expect(unitLabelParts(unit, [9, 10])).toEqual([
+  expect(unitLabelParts(unit, [9, 10], [7])).toEqual([
     "Unit of 1",
-    "+1 elsewhere",
+    "#7 in another row",
     "1 approved",
     "1 merged",
   ]);
+  // A pull request the list leaves out is not named.
+  expect(unitLabelParts(unit, [9, 10])).toEqual(["Unit of 1", "1 approved", "1 merged"]);
   expect(unitLabelParts(unit, [7, 9, 10])).toEqual(["Unit of 2", "1 approved", "1 merged"]);
   expect(unitLabelParts(unit)).toEqual(["Unit of 2", "1 approved", "1 merged"]);
 });
@@ -388,10 +390,10 @@ it("shows a unit's row with the pull requests it holds, their worst state and hi
   await act(async () => root.render(<App />));
   const row = node.querySelector<HTMLElement>('[data-row-id="group:u1"]')!;
   expect(row.textContent).toContain("Unit of 2");
-  expect(row.textContent).toContain("acme/demo · +2 elsewhere · #9, #10");
+  expect(row.textContent).toContain("acme/demo · #7, #8 in other rows · #9, #10");
   expect(row.textContent).toContain("~8 min");
   expect(row.textContent).toContain("Approved");
-  expect(row.textContent).toContain("Ready");
+  expect(row.querySelector('[title^="Ready"]')?.getAttribute("title")).toBe("Ready: #9, #10");
   expect(row.querySelector('[aria-label^="Risk"]')?.getAttribute("aria-label")).toBe("Risk 2 of 5");
   // The person's group holds #7 and #8: its row shows their conflict, the
   // requested changes and the higher risk.
@@ -401,6 +403,44 @@ it("shows a unit's row with the pull requests it holds, their worst state and hi
   expect(mine.querySelector('[aria-label^="Risk"]')?.getAttribute("aria-label")).toBe(
     "Risk 4 of 5",
   );
+});
+
+it("shows on a stack's row what most stands in the way of its pull requests", async () => {
+  entries = [
+    { ...entry(11), merge: "blocked", pull_request: { ...entry(11).pull_request, behind: true } },
+    { ...entry(12), checks: "running", merge: "ready", review_minutes: 4 },
+    {
+      ...entry(13),
+      merge: "blocked",
+      review: "commented",
+      risk_score: { score: 3, status: "assessed" },
+    },
+  ];
+  // Behind base stands before Checks running and Blocked, whatever the order.
+  groups = [group([12, 11, 13], { id: "st", name: "Stacked", stack: true })];
+  await act(async () => root.render(<App />));
+  const row = node.querySelector<HTMLElement>('[data-row-id="group:st"]')!;
+  expect(row.querySelector('[title^="Behind base"]')?.getAttribute("title")).toBe(
+    "Behind base: #11",
+  );
+  expect(row.textContent).toContain("Commented");
+  expect(row.textContent).toContain("~4 min");
+  expect(row.querySelector('[aria-label^="Risk"]')?.getAttribute("aria-label")).toBe("Risk 3 of 5");
+});
+
+it("sorts a group's row by the review time it shows", () => {
+  const rows = [
+    { ...entry(5), review_minutes: 6 },
+    { ...entry(6), review_minutes: 4 },
+    { ...entry(7), review_minutes: 4 },
+  ];
+  const other = inboxGroups(rows, [group([6, 7])], [{ field: "time", reversed: false }]).find(
+    (bucket) => bucket.id === "other",
+  )!;
+  // The group shows 8 minutes, so it follows #5's 6.
+  expect(
+    other.lines.map((line) => line.entry?.pull_request.number ?? line.group!.group.id),
+  ).toEqual([5, "g1"]);
 });
 
 it("renders a group as one row with its members nested when expanded", async () => {

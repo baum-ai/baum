@@ -78,7 +78,7 @@ import { sortBy, type SortKey } from "./pr-sort";
 /** One row the keyboard can reach: a pull request or a review group. */
 type Item = { id: string; entry?: Entry; group?: ReviewGroup };
 /** A review group as one inbox row, with those of its members the inbox shows. */
-export type GroupEntry = { group: ReviewGroup; members: Entry[] };
+export type GroupEntry = { group: ReviewGroup; members: Entry[]; elsewhere: number[] };
 /** A bucket's line: a review group, or a pull request not shown under one. */
 type Line = { group: GroupEntry; entry?: undefined } | { entry: Entry; group?: undefined };
 const lineId = (line: Line) =>
@@ -100,7 +100,8 @@ type Group = {
  *  needs their changes, what GitHub would merge now and the rest. A review group with a shown member is one row in the bucket of its
  *  highest-priority shown member, and its shown members leave the loose rows.
  *  A sort (`sort`) orders each bucket's lines, a group by its first-ranked
- *  member, the bucket's own order settling any tie. */
+ *  member with the review time and risk its row shows, the bucket's own order
+ *  settling any tie. */
 export function inboxGroups(
   rows: Entry[],
   reviewGroups: ReviewGroup[] = [],
@@ -173,19 +174,26 @@ export function inboxGroups(
           ? own(row)
           : 4;
   const grouped = new Set<Entry>();
-  for (const { group, members } of groupRows(reviewGroups, rows, (row) => row.pull_request)) {
+  for (const line of groupRows(reviewGroups, rows, (row) => row.pull_request)) {
+    const { group, members } = line;
     for (const member of members) grouped.add(member);
     // Saved history is the lowest bucket, so the highest-priority member
     // puts the group there only when every shown member is historical.
     const asked = !unitSettled(group);
-    groups[Math.min(...members.map((row) => bucket(row, asked)))]!.groups.push({ group, members });
+    groups[Math.min(...members.map((row) => bucket(row, asked)))]!.groups.push(line);
   }
   for (const row of rows) if (!grouped.has(row)) groups[bucket(row)]!.rows.push(row);
   // Saved history reads most recently reviewed first; a review without a
   // generation time goes last.
   const reviewed = (row: Entry) => Date.parse(row.latest?.generated_at ?? "") || 0;
   groups[5]!.rows.sort((a, b) => reviewed(b) - reviewed(a));
-  const firstRanked = ({ members }: GroupEntry) => sortBy(members, sort, (entry) => entry)[0]!;
+  // A group sorts by its first-ranked member, with the review time and risk
+  // its row shows.
+  const firstRanked = ({ group, members }: GroupEntry): Entry => ({
+    ...sortBy(members, sort, (entry) => entry)[0]!,
+    review_minutes: groupMinutes(members),
+    risk_score: groupRisk(group, members),
+  });
   return groups
     .filter((group) => group.rows.length + group.groups.length > 0)
     .map((group) => {
@@ -573,6 +581,7 @@ export function Inbox({
                 focused={focusedKey === lineId(line)}
                 job={groupJob(line.group.group, jobs)}
                 members={line.group.members}
+                elsewhere={line.group.elsewhere}
                 expanded={expanded.has(line.group.group.id)}
                 onToggle={() => toggleGroup(line.group.group.id)}
                 Link={Link}
@@ -706,6 +715,21 @@ const CHECKS: Record<string, StateStyle> = {
 };
 const CONFLICT: StateStyle = { label: "Conflict", tone: CRITICAL, icon: WarningIcon };
 const DRAFT: StateStyle = { label: "Draft", tone: MUTED, icon: CircleDashedIcon };
+const READY: StateStyle = { label: "Ready", tone: POSITIVE, icon: MergeIcon };
+const BEHIND: StateStyle = { label: "Behind base", tone: CAUTION, icon: WarningIcon };
+const BLOCKED: StateStyle = { label: "Blocked", tone: MUTED, icon: CircleCrossIcon };
+/** The statuses by how much they stand between a pull request and merging,
+ *  most first: a group's row shows its members' first. */
+const STATUS_ORDER = [
+  CONFLICT,
+  CHECKS.failing,
+  BEHIND,
+  CHECKS.running,
+  BLOCKED,
+  DRAFT,
+  CHECKS.passing,
+  READY,
+];
 /** Checks and merge state answer one question, what stands between the pull
  *  request and merging, so the row shows the state that answers it first. */
 function mergeStatus(entry: Entry): StateStyle | undefined {
@@ -719,11 +743,11 @@ function mergeStatus(entry: Entry): StateStyle | undefined {
 function mergeState(entry: Entry): StateStyle | undefined {
   if (entry.merge === "conflict") return CONFLICT;
   if (entry.merge === "draft") return DRAFT;
-  if (entry.merge === "ready") return { label: "Ready", tone: POSITIVE, icon: MergeIcon };
+  if (entry.merge === "ready") return READY;
   // GitHub blocks a branch behind its base when protection requires it up to
   // date; the PR page offers Update branch for it.
-  if (entry.pull_request.behind) return { label: "Behind base", tone: CAUTION, icon: WarningIcon };
-  if (entry.merge === "blocked") return { label: "Blocked", tone: MUTED, icon: CircleCrossIcon };
+  if (entry.pull_request.behind) return BEHIND;
+  if (entry.merge === "blocked") return BLOCKED;
   return undefined;
 }
 /** One of the status columns: an icon and a word, or nothing when there is
@@ -786,13 +810,24 @@ function StatusColumns({ entry }: { entry: Entry }) {
     />
   );
 }
-/** How much a state stands in the way, most first: a group's row shows its
- *  members' first. */
-const TONE_ORDER = [CRITICAL, CAUTION, MUTED, POSITIVE];
+/** Review decisions by how much they stand in the way, most first. */
 const REVIEW_ORDER = ["changes_requested", "commented", "approved"];
 /** A group's status columns, over the pull requests its row holds: their
  *  review times added up, the review decision and the merge status that most
  *  stand in the way, and their unresolved threads. */
+/** A group row's review time: its members' added up, null when none has one. */
+function groupMinutes(members: Entry[]) {
+  const timed = members.filter((entry) => entry.review_minutes != null);
+  return timed.length > 0 ? timed.reduce((total, entry) => total + entry.review_minutes!, 0) : null;
+}
+/** A group row's risk: its own review's, else its riskiest member's. */
+function groupRisk(group: ReviewGroup, members: Entry[]): Entry["risk_score"] {
+  if (group.risk_score?.score != null) return group.risk_score;
+  return (
+    [...members].sort((a, b) => (b.risk_score?.score ?? -1) - (a.risk_score?.score ?? -1))[0]
+      ?.risk_score ?? null
+  );
+}
 function GroupStatusColumns({ members }: { members: Entry[] }) {
   const reviewRank = (entry: Entry) => {
     const rank = REVIEW_ORDER.indexOf(entry.review);
@@ -801,10 +836,11 @@ function GroupStatusColumns({ members }: { members: Entry[] }) {
     return rank < 0 ? 2 : rank > 1 ? 3 : rank;
   };
   const review = [...members].sort((a, b) => reviewRank(a) - reviewRank(b))[0]?.review;
-  const statusRank = (style: StateStyle | undefined) =>
-    style ? TONE_ORDER.indexOf(style.tone) : TONE_ORDER.length;
+  const statusRank = (style: StateStyle | undefined) => {
+    const rank = style ? STATUS_ORDER.indexOf(style) : -1;
+    return rank < 0 ? STATUS_ORDER.length : rank;
+  };
   const status = members.map(mergeStatus).sort((a, b) => statusRank(a) - statusRank(b))[0];
-  const minutes = members.filter((entry) => entry.review_minutes != null);
   const unresolved = members.reduce((total, entry) => total + (entry.unresolved ?? 0), 0);
   const numbers = (pick: (entry: Entry) => boolean) =>
     members
@@ -813,11 +849,7 @@ function GroupStatusColumns({ members }: { members: Entry[] }) {
       .join(", ");
   return (
     <StatusCells
-      minutes={
-        minutes.length > 0
-          ? minutes.reduce((total, entry) => total + entry.review_minutes!, 0)
-          : null
-      }
+      minutes={groupMinutes(members)}
       review={review ?? "unknown"}
       unresolved={unresolved}
       capped={members.some((entry) => entry.unresolved_capped)}
@@ -1028,6 +1060,7 @@ export function PullRequestState({ entry, separate }: { entry: Entry; separate?:
 function GroupRow({
   group,
   members,
+  elsewhere,
   focused,
   job,
   expanded,
@@ -1038,6 +1071,8 @@ function GroupRow({
   group: ReviewGroup;
   /** The pull requests the row holds. */
   members: Entry[];
+  /** The group's pull requests other rows hold. */
+  elsewhere: number[];
   /** The row the keyboard is on. */
   focused: boolean;
   job: Job | undefined;
@@ -1053,19 +1088,14 @@ function GroupRow({
   // row may hold the rest.
   const held = members.map((entry) => entry.pull_request.number);
   const [label, ...done] = group.unit
-    ? unitLabelParts(group, held)
+    ? unitLabelParts(group, held, elsewhere)
     : [`${groupKind(group)} of ${group.members.length}`];
   const metadata = [
     group.repository,
     ...done,
     (group.unit ? held : group.members).map((n) => `#${n}`).join(", "),
   ].join(" · ");
-  // Without a review of its own, the row shows its riskiest pull request's.
-  const risk =
-    group.risk_score?.score != null
-      ? group.risk_score
-      : ([...members].sort((a, b) => (b.risk_score?.score ?? -1) - (a.risk_score?.score ?? -1))[0]
-          ?.risk_score ?? null);
+  const risk = groupRisk(group, members);
   return (
     <li>
       <div
