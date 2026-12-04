@@ -3364,7 +3364,22 @@ builds the rail's model (the sections and the file list) from it.
   cases) has no tints, since the colours would read as good and bad. A
   row with a changed cell has the Changed pill and bar on its first cell,
   with the same "Show only changes" switch, which also unfolds a long
-  table. A code
+  table. Three more native types: a `path` is one thing's path as a line
+  with a dot for each step (a `new` step has a filled dot and a New mark), a
+  dashed drop under a step for each way it can end (`exits`, in the colour of
+  their tone), a dashed bracket under the line for a `skip` that rejoins
+  later and a thicker stretch of the line for the `band` of steps that share
+  something; a step with `more` opens its detail under the path as a flow's
+  does, and a narrow tile is a numbered list with the exits and skips under
+  their step and the band a shaded block. A `graph` is boxes and labelled
+  arrows in layers (`graph-layout.ts`: back edges found by a depth-first
+  search and drawn round the outside, layers by longest path, nodes ordered
+  by their predecessors), left to right when the tile has the room and top
+  to bottom otherwise; boxes are sized from their text and the picture from
+  its boxes, so nothing is clipped or scaled. A `decision` is a table of the
+  conditions in the order they are checked, numbered, each with its outcome
+  (`new` marked New, `bad` and `good` coloured, `muted` quiet); the first
+  that holds wins. A code
   tile (`{hunk, lines, focus}`) draws its excerpt as Files changed draws a
   hunk (`CodeDiff`): under its file's path, which opens the file in Files
   changed, with old and new line numbers and the lines it removed among and
@@ -3515,7 +3530,7 @@ their bullets and numbers.
 
 A dev page (`gallery/`, served by `vite.gallery.config.ts`, never part of the
 app's build) draws the review page's native diagrams (flow, columns, sequence,
-table) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
+table, path, graph, decision) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
 overview and in "Where this fits", bare in a section, and a failed, pending or
 unreadable tile as the page shows it. Editing `native-tiles.tsx`, `flow.css`,
 the palette or a sample redraws it in place. From the repository root:

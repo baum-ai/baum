@@ -650,8 +650,8 @@ has two parts.
   `context`, `media`, `everything_else`, `prose`, `table`, `diagram` and
   `code` (`tiles.Builtins` gives each a title, a use-when line and whether a
   document has at most one). These are the v1 composition types; the types
-  the review page draws and chat's `add_tile` takes are `flow`, `columns`,
-  `sequence`, `table`, `code` and `images`. A custom type may have none of
+  the review page draws and chat's `add_tile` takes are `path`, `graph`,
+  `decision`, `sequence`, `table`, `columns`, `flow`, `code` and `images`. A custom type may have none of
   these names, nor a library type's, nor `custom` (`tilelibrary.ReservedNames`, which the tile
   guide lists, kept equal by a test). A single tile's ID is its
   type, and a change tile's ID is its change's, which is its section's, so
@@ -1101,8 +1101,8 @@ label: the served definition is marked by its digest (`library.IsBuiltin`),
 never by data.
 
 **Built-in added tiles.** A `native` added tile is a type the review page
-draws with its own components: `flow`, `columns`, `sequence`, `table`,
-`code` and `images` (`uiserver.NativeAddTypes`, the same list as
+draws with its own components: `path`, `graph`, `decision`, `sequence`,
+`table`, `columns`, `flow`, `code` and `images` (`uiserver.NativeAddTypes`, the same list as
 `agentcontext.BuiltinTypes`). Its ID is `added_<type>_<10 hex>`, so a page
 may have several of one type, and its digest is `native`. It always has
 the data the session panel's agent wrote, for the latest version, and
@@ -2102,10 +2102,10 @@ review header, index, stats, risk score, section derived facts, anchors and
 IDs, merged into its `$defs` (`schema.CompileReview2`,
 `ValidateReview2`); its revision is `$defs/v2SchemaRevision/const`
 (`Review2Revision`), recorded in `review.generator.schema_revision`. Native
-tile types have their data shape: `flow`, `columns`, `sequence` and `table`
-are `tiles/view`'s shapes without `caption` and `source`, which a tile
-carries beside its data as `caption` and `cites` (a test keeps the two
-equal), and `code` is `{hunk, lines?, focus?, text?}`. Any other type (a library,
+tile types have their data shape: `path`, `graph`, `decision`, `flow`,
+`columns`, `sequence` and `table` are `tiles/view`'s shapes without `caption`
+and `source`, which a tile carries beside its data as `caption` and `cites`
+(a test keeps the last four equal to the composition's), and `code` is `{hunk, lines?, focus?, text?}`. Any other type (a library,
 saved or dedicated type drawn in a frame from `definition`, or a converted
 `v1_table`, `v1_code` or `v1_prose` exhibit) has an open object. The schema
 holds no text limits beyond generous bounds: converted `baum.review/1` versions
@@ -2131,7 +2131,24 @@ summary (a prose block) and behaviour steps (a points block, each point
 `**Title.** Text` with the step's cites). `Complete`, `Read`, `FromV1` and the
 tile routes (`/api/tiles`) all apply `EnsureBodies`.
 
-A flow step has an optional `more` (at most 300 characters: the detail shown
+A `path` (`view.PathData`) is what happens to one thing: 2 to 7 `steps`
+(a title of at most 40 characters, an optional `more` and a tone), up to 5
+`exits` (the step it leaves `after`, counted from 1, a `label`, an optional
+`why`, an `outcome` and a tone), up to 2 `skips` (`from` a step `to` one at
+least two later, with a `label` and an optional `note`) and an optional
+`band` that names what a run of steps shares. A `graph` (`view.GraphData`)
+is 2 to 10 `nodes` (title, optional note, tone) and 1 to 14 `edges` between
+them by index from 0, each with an optional `label`, a tone and `dashed`;
+edges may point back, and every node has an edge. A `decision`
+(`view.DecisionData`) is an optional `subject` and 2 to 8 `rows` in the order
+checked, each a `when` and a `then` with optional notes and a tone for the
+outcome. An exit, skip, band or edge that names a step or node the tile does
+not have is dropped and counted (`view.FixNativeItem`). The map chooses
+between the types from each one's use line (`view.NativeUseWhen`) and the
+"Choosing a tile's type" part of its prompt; `flow` is offered last, for
+what no other type fits.
+
+A flow or path step has an optional `more` (at most 300 characters: the detail shown
 when the step is opened) and a table cell is either a string or
 `{"text", "was"}` (each at most 120 characters; `was` is the value before the
 change). `view.Cell` encodes as a plain string when it has no `was`, so data
@@ -2609,8 +2626,8 @@ group's bundle, per-member checkout and `members.json` differ and what a
 combined review covers (see "Review groups").
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
-`prompt.V2Prompts` (`review-v2-public-v4`) embeds the shared text and one
-text per level (`review-map-v2.md`, `review-section-v3.md`,
+`prompt.V2Prompts` (`review-v2-public-v5`) embeds the shared text and one
+text per level (`review-map-v3.md`, `review-section-v4.md`,
 `review-context-v3.md`, `review-tile-v2.md` with a part per native type, and
 `review-overview-v3.md`). The shared text asks for a review whose length
 follows the size and risk of the change: a brief's (one section of at most

@@ -57,18 +57,6 @@ type Registry struct {
 	types []TileType
 }
 
-// The use-when lines of the native types.
-var nativeUseWhen = map[string]string{
-	view.TypeFlow:     "how a request, a job or a person moves through the parts, step by step, with lanes for who or what each path follows",
-	view.TypeColumns:  "two or three lists side by side the reader compares: allowed and refused, kept and removed; or, with rows, before and after compared item by item",
-	view.TypeSequence: "messages between two to four parties in order: a protocol, a handshake, a request across processes",
-	view.TypeTable:    "values a reader compares: limits, codes, states, who may do what",
-}
-
-var nativeTitles = map[string]string{
-	view.TypeFlow: "Flow", view.TypeColumns: "Columns", view.TypeSequence: "Sequence", view.TypeTable: "Table",
-}
-
 // codeSchema is the code tile's data: one hunk and the lines to show.
 const codeSchema = `{"type":"object","additionalProperties":false,"required":["hunk","lines"],"properties":{"hunk":{"type":"string"},"lines":{"anyOf":[{"type":"null"},{"type":"array","items":{"type":"integer","minimum":1},"minItems":2,"maxItems":2}]}}}`
 
@@ -79,7 +67,7 @@ const codeSchema = `{"type":"object","additionalProperties":false,"required":["h
 func NewRegistry(dedicated []library.Entry) *Registry {
 	r := &Registry{}
 	for _, kind := range view.NativeTypes {
-		r.types = append(r.types, TileType{Name: kind, Title: nativeTitles[kind], UseWhen: nativeUseWhen[kind], Schema: view.DiagramSchema(kind)})
+		r.types = append(r.types, TileType{Name: kind, Title: view.NativeTitles[kind], UseWhen: view.NativeUseWhen[kind], Schema: view.DiagramSchema(kind)})
 	}
 	r.types = append(r.types, TileType{Name: TypeCode, Title: "Code", Host: true, Schema: json.RawMessage(codeSchema),
 		UseWhen: "the few lines of one hunk the reader must see to judge the section; the host shows them"})

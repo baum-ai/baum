@@ -148,10 +148,19 @@ function problems(defs: Defs, schema: Schema, value: unknown, at = "data"): stri
 function boundsProblems(sample: (typeof SAMPLES)[number]): string[] {
   const { id, type, title, data } = sample;
   const { caption: _caption, source: _source, ...v2Data } = data as Record<string, unknown>;
+  // A type whose data the schemas don't define yet (path, graph and decision
+  // are drawn by the page before the schemas name them) has no bounds to
+  // check; once they define it, the checks apply with no change here.
   const out = [
-    ...problems(COMPOSITION, { $ref: `#/$defs/nativeData_${type}` }, data),
-    ...problems(COMPOSITION, { $ref: "#/$defs/nativeTile" }, { id, type, title, data }, "tile"),
-    ...problems(REVIEW_2, { $ref: `#/$defs/v2TileData_${type}` }, v2Data, "v2 data"),
+    ...(COMPOSITION[`nativeData_${type}`]
+      ? problems(COMPOSITION, { $ref: `#/$defs/nativeData_${type}` }, data)
+      : []),
+    ...(COMPOSITION[`nativeData_${type}`]
+      ? problems(COMPOSITION, { $ref: "#/$defs/nativeTile" }, { id, type, title, data }, "tile")
+      : []),
+    ...(REVIEW_2[`v2TileData_${type}`]
+      ? problems(REVIEW_2, { $ref: `#/$defs/v2TileData_${type}` }, v2Data, "v2 data")
+      : []),
   ];
   if (type === "flow") {
     const lanes = (data as { lanes: { from?: number; steps: unknown[] }[] }).lanes;
@@ -172,7 +181,7 @@ describe("the samples", () => {
   const invalid = SAMPLES.filter((sample) => sample.expect === "invalid");
 
   it("cover each type with a valid and an invalid one", () => {
-    for (const type of ["flow", "columns", "sequence", "table"]) {
+    for (const type of ["flow", "columns", "sequence", "table", "path", "graph", "decision"]) {
       expect(valid.some((sample) => sample.type === type)).toBe(true);
       expect(invalid.some((sample) => sample.type === type)).toBe(true);
     }

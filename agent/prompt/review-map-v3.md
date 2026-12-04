@@ -98,16 +98,56 @@ would list what the section's text already says in the same order.
   and how a request, a job or a person goes through them), planned when the
   change has more than one moving part; or `context` for a diagram of
   where the change fits.
-- `type`: one of the offered types. Use a dedicated type only when its use
-  line fits the change; its tile agent knows its format. A `code` tile is an
-  excerpt of one hunk the reader must see to judge the section; the host
-  fills its text.
+- `type`: one of the offered types, chosen as the next part says. Use a
+  dedicated type only when its use line fits the change; its tile agent
+  knows its format. A `code` tile is an excerpt of one hunk the reader must
+  see to judge the section; the host fills its text.
 - `shows`: one or two sentences, at most 240 characters, that tell the tile
   agent what to show and why it helps ("The path of a failed job: retried
-  with a growing wait, then moved to the dead letters."). The page does
-  not show it.
+  with a growing wait, then moved to the dead letters."). Write it in the
+  shape of the type you chose, so the tile agent can draw it as it stands:
+  the steps and ways out of a path, the boxes and arrows of a graph, the
+  conditions of a decision. The page does not show it.
 - `hunks`: the hunks the tile rests on, at least one for a section's tile.
 - `id`: `tl_` and a short slug.
+
+### Choosing a tile's type
+
+Decide first what kind of thing the tile is to show, then take the type
+made for it. No type is the default: a diagram in the wrong shape is
+harder to read than the text it stands beside.
+
+| What the tile is to show | Type |
+| --- | --- |
+| What happens to one thing, start to end, and where it stops early: a request handled, a job run, a file saved, a click followed | `path` |
+| Which outcome applies in which case: where something lands, what an action does depending on state, a chain of fallbacks. The interest is in the cases, not in an order of events | `decision` |
+| The same thing under several settings, modes or callers, or values to compare | `table` |
+| Two to four parties sending each other messages, above all when something sits between them (a relay, a server, a daemon) | `sequence` |
+| States something moves between, a retry or a loop that comes back | `graph` |
+| Several sources that end in one result, one job that starts several, which parts feed which | `graph` |
+| Two or three lists to compare, or before and after item by item | `columns` |
+
+Tell them apart with these checks:
+
+- Does it follow one thing through time? If its "steps" are parts or
+  systems (the app, the daemon, the server) rather than things that
+  happen, it is not a path: draw who talks to whom as a `sequence`, or
+  what feeds what as a `graph`.
+- Would most of its steps be checks ("is it a file", "is the section
+  wide") with one outcome each? That is a `decision`, not a path with
+  many ways out.
+- Does something come back to where it was (retry after a wait, repeat
+  until done)? Only a `graph` can draw the arrow back.
+- Would two or more of its rows repeat the same steps with one
+  difference (one row per setting)? That is a `table`: settings down the
+  side, stages across.
+- Does `shows` need "and" to join two stories (how the list is built and
+  how one item opens; how it is paired and how each request travels)?
+  Plan two tiles, or one `graph` when the stories meet at one box. Never
+  one path with a second story under it.
+
+`flow` is the older type with lanes. Plan it only when none of the others
+fits.
 
 ## Final checklist
 
