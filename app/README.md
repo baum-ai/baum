@@ -1592,12 +1592,12 @@ and so is it in the Inbox (a "Unit" badge under its name, then what its pull
 requests wait on, which counts them, its repository, any of its pull requests
 to review that another row holds ("#7 in another row") and its done work; its
 panel adds the
-unit's intent, says what is left to review and lists its pull requests that
+unit's intent, says how many are not yet approved and lists its pull requests that
 way round, the done ones marked "Approved by you", "Merged" or "Closed"). A
 unit's N is what its row holds left to review: its open pull requests the
 reader has not approved (`unitProgress`, from `unit.merged`, `closed` and
 `approved`), among those the row holds; those another row of the list holds
-follow by number ("#7 in another row"), then its done work ("Unit of 3 · #7
+follow by number, and its approved ones count only those the row holds ("#7 in another row"), then its done work ("Unit of 3 · #7
 in another row · 4 merged", on the Pull requests list at the start of the
 line under the name, before the pull requests the row holds). A unit whose open
 pull requests the reader all approved does not ask for their review: the

@@ -810,11 +810,9 @@ function StatusColumns({ entry }: { entry: Entry }) {
     />
   );
 }
-/** Review decisions by how much they stand in the way, most first. */
-const REVIEW_ORDER = ["changes_requested", "commented", "approved"];
-/** A group's status columns, over the pull requests its row holds: their
- *  review times added up, the review decision and the merge status that most
- *  stand in the way, and their unresolved threads. */
+/** Review decisions by how much they stand in the way, most first; a state
+ *  not listed ranks with "". */
+const REVIEW_ORDER = ["changes_requested", "commented", "unreviewed", "", "approved"];
 /** A group row's review time: its members' added up, null when none has one. */
 function groupMinutes(members: Entry[]) {
   const timed = members.filter((entry) => entry.review_minutes != null);
@@ -828,12 +826,13 @@ function groupRisk(group: ReviewGroup, members: Entry[]): Entry["risk_score"] {
       ?.risk_score ?? null
   );
 }
+/** A group's status columns, over the pull requests its row holds: their
+ *  review times added up, the review decision and the merge status that most
+ *  stand in the way, and their unresolved threads. */
 function GroupStatusColumns({ members }: { members: Entry[] }) {
   const reviewRank = (entry: Entry) => {
     const rank = REVIEW_ORDER.indexOf(entry.review);
-    // A pull request without a decision is further from merging than an
-    // approved one.
-    return rank < 0 ? 2 : rank > 1 ? 3 : rank;
+    return rank < 0 ? REVIEW_ORDER.indexOf("") : rank;
   };
   const review = [...members].sort((a, b) => reviewRank(a) - reviewRank(b))[0]?.review;
   const statusRank = (style: StateStyle | undefined) => {
@@ -1082,10 +1081,9 @@ function GroupRow({
   children: ReactNode;
 }) {
   const id = useId();
-  // A unit's badge counts what is left to review; its done work leads the
-  // line under the title, which has room for it.
-  // A unit's row counts and lists only the pull requests it holds; another
-  // row may hold the rest.
+  // A unit's badge counts what its row holds left to review; what other rows
+  // hold and its done work lead the line under the title, then the pull
+  // requests it holds.
   const held = members.map((entry) => entry.pull_request.number);
   const [label, ...done] = group.unit
     ? unitLabelParts(group, held, elsewhere)

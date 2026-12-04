@@ -3305,7 +3305,7 @@ function GroupPanel({
           {group.repository} ·{" "}
           {group.unit
             ? [
-                `${formatCount(progress.toReview.length)} to review`,
+                `${formatCount(progress.toReview.length)} not yet approved`,
                 progress.approved.length ? `${formatCount(progress.approved.length)} approved` : "",
                 merged ? `${formatCount(merged)} merged` : "",
                 progress.closed.length ? `${formatCount(progress.closed.length)} closed` : "",

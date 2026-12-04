@@ -275,20 +275,28 @@ test("a unit counts what is left to review and lists its done work apart", async
   await shoot(page, "unit-done-row");
 
   // The inbox's row says what its pull requests wait on, then the done work.
+  // A person's group holds #10, which the unit's row names.
+  const mine = {
+    ...unitGroup({ versions: 0 }, [10]),
+    id: "mine-e2e",
+    name: "My group",
+    unit: undefined,
+  };
   answers.groups = [
     { ...group, members: [8, 10, 11, 20, 21], unit: { ...group.unit, approved: [11] } },
+    mine,
   ];
   await go(page, "page=inbox");
   const line = page.locator(".upnext-row", { hasText: group.name });
   await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
   await expect(line.locator(".upnext-row-sub")).toHaveText(
-    /^\d.* · acme\/demo · 1 approved · 2 merged$/,
+    /^\d.* · acme\/demo · #10 in another row · 1 approved · 2 merged$/,
   );
   await shoot(page, "unit-done-inbox");
   // Its panel leads with what is left to review and marks the done work.
   await line.click();
   await expect(page.locator(".upnext-panel-where")).toHaveText(
-    "acme/demo · 2 to review · 1 approved · 2 merged",
+    "acme/demo · 2 not yet approved · 1 approved · 2 merged",
   );
   const listed = page.locator(".upnext-members > li");
   await expect(listed).toHaveCount(5);

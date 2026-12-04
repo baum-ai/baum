@@ -338,8 +338,8 @@ export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
 
 /** A unit's label by what is left to review, then its done work:
  *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left.
- *  `held`, the pull requests a list's row of it holds, narrows the count to
- *  them; `elsewhere`, those of its pull requests other rows of the list hold,
+ *  `held`, the pull requests a list's row of it holds, narrows the count and
+ *  the approved ones to them (merged ones are in no list's row); `elsewhere`, those of its pull requests other rows of the list hold,
  *  names those left to review: ["Unit of 2", "#7 in another row"]. */
 export function unitLabelParts(
   group: Pick<ReviewGroup, "members" | "unit">,
@@ -347,14 +347,17 @@ export function unitLabelParts(
   elsewhere: number[] = [],
 ) {
   const { toReview, approved, merged } = unitProgress(group);
-  const here = held ? toReview.filter((p) => held.includes(p.number)) : toReview;
+  const mine = <P extends { number: number }>(pulls: P[]) =>
+    held ? pulls.filter((p) => held.includes(p.number)) : pulls;
+  const here = mine(toReview);
+  const done = mine(approved);
   const away = toReview.filter((p) => elsewhere.includes(p.number)).map((p) => `#${p.number}`);
   return [
     here.length > 0 ? `Unit of ${here.length}` : "Unit",
     away.length > 0
       ? `${away.join(", ")} in ${away.length > 1 ? "other rows" : "another row"}`
       : "",
-    approved.length > 0 ? `${approved.length} approved` : "",
+    done.length > 0 ? `${done.length} approved` : "",
     merged.length > 0 ? `${merged.length} merged` : "",
   ].filter(Boolean);
 }

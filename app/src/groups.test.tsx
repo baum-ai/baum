@@ -369,6 +369,8 @@ it("counts a unit's row by the pull requests it holds", () => {
   // A pull request the list leaves out is not named.
   expect(unitLabelParts(unit, [9, 10])).toEqual(["Unit of 1", "1 approved", "1 merged"]);
   expect(unitLabelParts(unit, [7, 9, 10])).toEqual(["Unit of 2", "1 approved", "1 merged"]);
+  // An approved pull request another row holds is not this row's.
+  expect(unitLabelParts(unit, [7, 9])).toEqual(["Unit of 2", "1 merged"]);
   expect(unitLabelParts(unit)).toEqual(["Unit of 2", "1 approved", "1 merged"]);
 });
 
