@@ -125,9 +125,12 @@ type Summary struct {
 // Store keeps group definitions and versions in the application database.
 type Store struct {
 	db *sql.DB
-	// Facts reads the states of a repository's pull requests, as
-	// UnitsAPI.Facts does, so a unit's changes and alternatives count only
-	// open work (doneWork). Nil reads none: every pull request counts as open.
+	// Facts reads the titles, states and issue keys of a repository's pull
+	// requests and what is known of its sessions and commits: the units'
+	// views (UnitsAPI, API) show them, and a unit's changes and alternatives
+	// count only open work (doneWork); a reviewed member that closed
+	// unmerged outdates a unit's review. Nil reads none: every pull request
+	// counts as open.
 	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
 }
 
@@ -420,9 +423,10 @@ func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (nam
 	return g, err
 }
 
-// update is UpdateWith that also says whether id is a unit, not a group,
-// and returns the units its change took open work from (writeMembers),
-// whose scopers run again (API.Rescope).
+// update is UpdateWith that also says whether the change of a unit, not a
+// group, calls for choosing again (rescope: it took work out of the unit or
+// from other units) and returns the units it took open work from
+// (writeMembers), whose scopers run again (API.Rescope).
 func (s *Store) update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, bool, []Unit, error) {
 	done, err := s.doneOf(ctx, id)
 	if err != nil {
@@ -442,8 +446,8 @@ func (s *Store) update(ctx context.Context, id string, edit func(Group) (name *s
 		return Group{}, false, nil, ErrNotFound
 	}
 	if !units[0].isGroup() {
-		g, displaced, err := editUnit(ctx, tx, units[0], edit, remove, done)
-		return g, true, displaced, err
+		g, displaced, freed, err := editUnit(ctx, tx, units[0], edit, remove, done)
+		return g, freed || len(displaced) > 0, displaced, err
 	}
 	if len(remove) > 0 {
 		return Group{}, false, nil, invalid("A review group's members are its pull requests.")

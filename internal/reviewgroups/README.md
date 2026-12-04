@@ -269,7 +269,7 @@ feature, a Linear issue), with pull requests as members.
   review version it read, and the commit members it read
   (`Summary.ReviewedCommits`). `UnitOutdated` is a unit review's outdated
   state: a member left, a reviewed member closed unmerged (by the members'
-  states `API.Facts` reads, as the unit page shows them), an open member
+  states `Store.Facts` reads, as the unit page shows them), an open member
   joined, or an open member's head moved; a member that merged changes
   nothing until the unit is reviewed again. A commit member that joined or left outdates it too.
 
@@ -284,15 +284,20 @@ group of the person's.
 A change takes the choice (Choosing among scopers) only over the open work it
 adds: its open pull requests and commits the unit did not hold as the chosen
 one. Every chosen unit of a scoper holding some of that work is chosen no
-more; another unit of the person's gives that work up and keeps the rest.
-After answering, the route runs those units' scopers and chooses again
-(`API.Rescope`, the daemon's `UnitScopers.Refresh`; with no such unit it
-only chooses), then tells the app, so the rest of their work, and work a
-removal or split freed, soon has a unit. A rename, a removal or a split adds
-no work, and a unit sharing only merged or closed pull requests with the
-changed one keeps its choice. Which pull requests are done comes from
-`Store.Facts` (the decision log's `UnitFacts`, as `GET /api/units` reads
-them), read before the change's transaction; without it every pull request
+more; another unit of the person's gives that work up and keeps the rest,
+and a change that would leave it no open work is refused (`invalid_group`,
+naming it: the person combines it instead). After answering, when the change
+took work from such units or out of the unit, the route runs those units'
+scopers and chooses again (`API.Rescope`, the daemon's `UnitScopers.Refresh`;
+with no such unit it only chooses), then tells the app, so the rest of their
+work, and work a removal or split freed, soon has a unit; `API.Close` stops
+and waits for these runs. A rename, a removal or a split adds no work, and a
+unit sharing only merged or closed pull requests with the changed one keeps
+its choice. A candidate the person keeps (one of theirs another was chosen
+over with `use`) stays one when changed: it stays not chosen, takes no work,
+and a unit split from it is a candidate too. Which pull requests are done comes from
+`Store.Facts` (the decision log's `UnitFacts`, which the units' views read
+too), read before the change's transaction; without it every pull request
 counts as open, as does one a change adds that it does not know. A unit keeps at least one open pull request or
 commit: a change leaving it only merged or closed pull requests is refused
 (`invalid_group`), since such a unit is no unit (it is not chosen) and a merged
@@ -701,7 +706,7 @@ latest saved review. Its `versions` route answers `[]` and its `document`,
 A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
 members) adds `unit`: `{kind, intent, scoper, commits, merged, closed,
 approved}`, `commits` counting its commits without a pull request, `merged`
-and `closed` its pull requests that merged or closed unmerged (as `Facts`
+and `closed` its pull requests that merged or closed unmerged (as `Store.Facts`
 reads them), and `approved` its other ones the reader approved from the app
 at their current head (their review records' standing verdict): the app
 counts what is left to review from these. It adds `reviewed_commits`, those

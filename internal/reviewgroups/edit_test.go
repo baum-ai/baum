@@ -266,9 +266,9 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || !slices.Equal(v.Members, []int{1, 2, 7}) {
 		t.Fatalf("add an open pull request %d %s", status, raw)
 	}
-	// Each change but the use chose again after answering; none took work
-	// from another unit, so no scoper ran.
-	if changed, named := f.settle(); changed != 9 || len(named) != 0 {
+	// The split, which took work out of the unit, chose again after
+	// answering; no change took work from another unit, so no scoper ran.
+	if changed, named := f.settle(); changed != 6 || len(named) != 0 {
 		t.Fatalf("changed %d times, rescoped %v", changed, named)
 	}
 }
@@ -484,5 +484,67 @@ func TestAPersonsUnitGivesUpWhatAnotherOfTheirsTakes(t *testing.T) {
 	}
 	if other, err := s.Unit(ctx, second.ID); err != nil || !slices.Equal(other.PullRequests(), []int{3}) {
 		t.Fatalf("the other unit %+v %v", other, err)
+	}
+}
+
+// A change that would leave another of the person's units no open work is
+// refused, naming it: the person combines that unit instead.
+func TestAChangeKeepsAnotherOfThePersonsUnitsOpenWork(t *testing.T) {
+	ctx := context.Background()
+	for name, second := range map[string][]int{"only merged work left": {3, 4}, "nothing left": {4}} {
+		s := openStore(t)
+		s.Facts = doneFacts(3)
+		_, first, other := scopedUnits(t, s)
+		if _, err := s.UpdateWith(ctx, other.ID, func(Group) (*string, []int, error) { return nil, second, nil }); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var refused *InvalidError
+		if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{1, 2, 4}, nil }); !errors.As(err, &refused) || !strings.Contains(refused.Message, "combine") {
+			t.Fatalf("%s: took the other unit's last open work: %v", name, err)
+		}
+		if kept, err := s.Unit(ctx, other.ID); err != nil || !slices.Equal(kept.PullRequests(), second) {
+			t.Fatalf("%s: the other unit %+v %v", name, kept, err)
+		}
+		if g, _, err := s.Combine(ctx, first.ID, other.ID); err != nil || !slices.Contains(g.Members, 4) {
+			t.Fatalf("%s: combine %+v %v", name, g, err)
+		}
+	}
+}
+
+// A candidate the person keeps after "Use this grouping" stays one when
+// they change it: it takes no work from the unit they chose.
+func TestChangingAKeptCandidateKeepsTheChoice(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	feature, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Sync", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	week, err := s.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: pullMembers(1, 5)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/demo", openPulls(1, 2, 5)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.UseUnit(ctx, week[0].ID, feature[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	name := "Sync, kept"
+	if _, err := s.UpdateWith(ctx, feature[0].ID, func(Group) (*string, []int, error) { return &name, []int{1}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Split(ctx, week[0].ID, "Five", []Ref{PullRequestRef(5)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", 1); !slices.Equal(unitIDs(got), []string{week[0].ID}) {
+		t.Fatalf("#1 is in %v", unitIDs(got))
+	}
+	if chosen, err := s.Unit(ctx, week[0].ID); err != nil || !slices.Equal(chosen.PullRequests(), []int{1}) {
+		t.Fatalf("the chosen unit %+v %v", chosen, err)
+	}
+	candidates, _ := s.Candidates(ctx, "acme/demo")
+	if !slices.ContainsFunc(candidates, func(u Unit) bool { return u.ID == feature[0].ID && !u.Chosen && u.Title == name }) {
+		t.Fatalf("candidates %+v", candidates)
 	}
 }

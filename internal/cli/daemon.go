@@ -822,7 +822,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				return plainIssues(linearProvider.ReadIssues(ctx, keys))
 			}}
 		if decisionStore != nil {
-			unitsAPI.Facts = decisionStore.UnitFacts
 			insights.Captures = decisionStore.Ledger
 			insights.Pulls = decisionStore.PullFlow
 			insights.Login = func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }
@@ -853,9 +852,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		}
 		uiState := &uistate.Store{Path: database}
 		groupsAPI := &reviewgroups.API{Store: groups, Registry: registry, Index: index.Snapshot, Changed: changed, Reviews: uiState, Reviewer: githubClient}
-		if decisionStore != nil {
-			groupsAPI.Facts = decisionStore.UnitFacts
-		}
 		if unitScopers != nil {
 			scopers := unitScopers
 			groupsAPI.Rescope = func(ctx context.Context, repository string, names []string) {

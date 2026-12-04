@@ -42,6 +42,15 @@ type apiFixture struct {
 func newAPI(t *testing.T) *apiFixture {
 	t.Helper()
 	f := &apiFixture{store: openStore(t), heads: map[int]string{}}
+	f.store.Facts = func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
+		out := MemberFacts{Pulls: map[int]PullFacts{}}
+		for _, n := range pulls {
+			if f.closed[n] {
+				out.Pulls[n] = PullFacts{State: "closed"}
+			}
+		}
+		return out, nil
+	}
 	api := &API{
 		Store:    f.store,
 		Registry: fakeRegistry{{Repository: "acme/demo", Clones: []repos.Clone{{ID: "c1", Path: "/clone", Repository: "acme/demo", Available: true}}}, {Repository: "acme/other"}},
@@ -58,15 +67,6 @@ func newAPI(t *testing.T) *apiFixture {
 			f.rescoped = append(f.rescoped, scopers)
 			f.mu.Unlock()
 		},
-		Facts: func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
-			out := MemberFacts{Pulls: map[int]PullFacts{}}
-			for _, n := range pulls {
-				if f.closed[n] {
-					out.Pulls[n] = PullFacts{State: "closed"}
-				}
-			}
-			return out, nil
-		},
 		Patch: func(_ context.Context, request locallink.PatchRequest) (locallink.PatchResult, error) {
 			f.patches = append(f.patches, request)
 			if request.Head == "bbbbbbb" {
@@ -80,6 +80,7 @@ func newAPI(t *testing.T) *apiFixture {
 		},
 	}
 	f.api = api
+	t.Cleanup(api.Close)
 	f.server = httptest.NewServer(api.Handler())
 	t.Cleanup(f.server.Close)
 	return f

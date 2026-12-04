@@ -32,18 +32,18 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	s.Facts = func(_ context.Context, repository string, pulls []int, sessions, _ []string) (MemberFacts, error) {
+		if repository != "acme/demo" || !reflect.DeepEqual(pulls, []int{3, 7}) || !reflect.DeepEqual(sessions, []string{"s1"}) {
+			t.Errorf("facts asked for %s %v %v", repository, pulls, sessions)
+		}
+		return MemberFacts{Pulls: map[int]PullFacts{3: {Title: "Extract the header", State: "merged", IssueKeys: []string{"DEMO-41", "UTF-8"}}},
+			Sessions: map[string]SessionFacts{"s1": {Agent: "claude-code", Title: "Reuse"}}}, nil
+	}
 	api := &UnitsAPI{Store: s,
 		Index: func(context.Context) (reviewindex.Snapshot, error) {
 			return reviewindex.Snapshot{Entries: []reviewindex.Entry{
 				{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 7, Title: "Reuse the PR page", State: "OPEN", URL: "https://github.com/acme/demo/pull/7"}},
 			}}, nil
-		},
-		Facts: func(_ context.Context, repository string, pulls []int, sessions, _ []string) (MemberFacts, error) {
-			if repository != "acme/demo" || !reflect.DeepEqual(pulls, []int{3, 7}) || !reflect.DeepEqual(sessions, []string{"s1"}) {
-				t.Errorf("facts asked for %s %v %v", repository, pulls, sessions)
-			}
-			return MemberFacts{Pulls: map[int]PullFacts{3: {Title: "Extract the header", State: "merged", IssueKeys: []string{"DEMO-41", "UTF-8"}}},
-				Sessions: map[string]SessionFacts{"s1": {Agent: "claude-code", Title: "Reuse"}}}, nil
 		},
 		// DEMO-42 was read lately, Linear did not find UTF-8, and DEMO-99 and
 		// DEMO-41 were not read lately.

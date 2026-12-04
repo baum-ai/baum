@@ -49,17 +49,18 @@ type API struct {
 	// Reviewer posts a unit's approvals to GitHub when asked; nil refuses
 	// posting them.
 	Reviewer Reviewer
-	// Facts reads a unit's members' states, as UnitsAPI.Facts; a reviewed
-	// member that closed unmerged outdates the unit's review. Nil reads none.
-	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
 	// Rescope runs the named scopers of the repository and chooses again,
 	// after a person's change of a unit: at once for "Use this grouping",
 	// after the answer for the other changes (rescope). nil leaves it to the
 	// scopers' next run.
 	Rescope func(ctx context.Context, repository string, scopers []string)
 
-	// rescoping counts the Rescope runs a change started and has not ended.
+	// rescoping counts the Rescope runs a change started and has not ended;
+	// they run in life, which Close cancels.
 	rescoping sync.WaitGroup
+	lifeOnce  sync.Once
+	life      context.Context
+	stop      context.CancelFunc
 
 	patches chan struct{}
 	// patcher is the Patcher Handler made when Patch was nil; Close closes it.
@@ -72,6 +73,18 @@ func (h *API) Close() {
 	if h.patcher != nil {
 		h.patcher.Close()
 	}
+	// Rescope runs still going stop and are waited for, before the stores
+	// they write close.
+	h.lifetime()
+	h.stop()
+	h.rescoping.Wait()
+}
+
+// lifetime is the context of the API's own work after an answer, which
+// Close cancels.
+func (h *API) lifetime() context.Context {
+	h.lifeOnce.Do(func() { h.life, h.stop = context.WithCancel(context.Background()) })
+	return h.life
 }
 
 // View is a group as the API answers it. A stack group has no combined
@@ -234,10 +247,10 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 // or "closed"), as Facts reads them; none without Facts or when it fails,
 // since they only mark a unit review outdated and count a unit's done work.
 func (h *API) memberStates(ctx context.Context, repository string, pulls []int) map[int]string {
-	if h.Facts == nil || len(pulls) == 0 {
+	if h.Store.Facts == nil || len(pulls) == 0 {
 		return nil
 	}
-	facts, err := h.Facts(ctx, repository, pulls, nil, nil)
+	facts, err := h.Store.Facts(ctx, repository, pulls, nil, nil)
 	if err != nil {
 		return nil
 	}
@@ -503,12 +516,12 @@ func (h *API) answer(w http.ResponseWriter, r *http.Request, status int, g Group
 // Update is what PATCH /api/groups/{id} does: Store.UpdateWith, then
 // Changed after a save. A proposal's save goes through it too.
 func (h *API) Update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, error) {
-	g, unit, displaced, err := h.Store.update(ctx, id, edit, remove...)
+	g, rescope, displaced, err := h.Store.update(ctx, id, edit, remove...)
 	if err != nil {
 		return Group{}, err
 	}
-	if unit {
-		h.rescope(ctx, g.Repository, scopersOf(displaced))
+	if rescope {
+		h.rescope(g.Repository, scopersOf(displaced))
 	}
 	h.changed()
 	return g, nil
@@ -528,16 +541,19 @@ func scopersOf(units []Unit) []string {
 // rescope runs after a unit's change, without holding up its answer, the
 // scopers of the units the change took open work from and chooses again
 // (Rescope; with no scopers, it only chooses), so work a unit gave up has a
-// unit soon, then tells the app (Changed).
-func (h *API) rescope(ctx context.Context, repository string, scopers []string) {
+// unit soon, then tells the app (Changed). It runs until Close.
+func (h *API) rescope(repository string, scopers []string) {
 	if h.Rescope == nil {
 		return
 	}
+	life := h.lifetime()
 	h.rescoping.Add(1)
 	go func() {
 		defer h.rescoping.Done()
-		h.Rescope(context.WithoutCancel(ctx), repository, scopers)
-		h.changed()
+		h.Rescope(life, repository, scopers)
+		if life.Err() == nil {
+			h.changed()
+		}
 	}()
 }
 
@@ -552,7 +568,9 @@ func (h *API) combine(w http.ResponseWriter, r *http.Request) {
 	}
 	g, displaced, err := h.Store.Combine(r.Context(), r.PathValue("id"), request.Unit)
 	if err == nil {
-		h.rescope(r.Context(), g.Repository, scopersOf(displaced))
+		if len(displaced) > 0 {
+			h.rescope(g.Repository, scopersOf(displaced))
+		}
 		h.changed()
 	}
 	h.answer(w, r, http.StatusOK, g, err)
@@ -571,7 +589,7 @@ func (h *API) split(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := h.Store.Split(r.Context(), r.PathValue("id"), request.Name, request.Members)
 	if err == nil {
-		h.rescope(r.Context(), g.Repository, nil)
+		h.rescope(g.Repository, nil)
 		h.changed()
 	}
 	h.answer(w, r, http.StatusCreated, g, err)
