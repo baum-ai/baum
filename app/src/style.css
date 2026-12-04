@@ -5447,6 +5447,40 @@ dialog.local-message-reader[open] {
   padding: 0.4rem 0.5rem;
   border-top: 1px solid var(--border-subtle);
 }
+/* A unit's own controls, at the head of its members: the pull request
+   picker, labelled, then Rename, Combine and Split. */
+.local-unit-about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.local-unit-add {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.local-unit-add-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.local-unit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+.local-field[aria-invalid="true"] {
+  border-color: var(--status-critical);
+}
+.local-field-error {
+  color: var(--status-critical);
+  font-weight: 400;
+}
 .local-group-add {
   max-width: 11rem;
   padding-top: 0.2rem;
@@ -5530,6 +5564,7 @@ dialog.local-message-reader[open] {
     background: linear-gradient(var(--surface-hover), var(--surface-hover)), var(--surface-card);
   }
   .local-group-member:hover .local-group-remove,
+  .local-group-member:focus-within .local-group-remove,
   .local-group-remove:focus-visible {
     opacity: 1;
   }

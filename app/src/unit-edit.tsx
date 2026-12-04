@@ -11,7 +11,8 @@ import {
   type Entry,
   type ReviewGroup,
 } from "./api";
-import { FormDialog, NameDialog } from "./group-dialogs";
+import { MergeIcon } from "@baum/viewer/components/icons";
+import { FormDialog, NameDialog, NameField, nameFits } from "./group-dialogs";
 import type { MemberRef, Unit } from "./units";
 
 const errorText = (error: unknown) =>
@@ -20,13 +21,15 @@ const errorText = (error: unknown) =>
 /** Whether a person changed the unit: it is theirs, and no scoper changes it. */
 export const isPersons = (scoper: string | undefined) => scoper === "manual";
 
-/** A unit's members as the split dialog lists them, each with its label;
- *  their count also decides whether one can be removed or split off. */
-function memberChoices(unit: Unit): { ref: MemberRef; label: string }[] {
+/** A unit's members as the split dialog lists them, each with its label
+ *  and, for a pull request that is done, its state; their count also
+ *  decides whether one can be removed or split off. */
+function memberChoices(unit: Unit): { ref: MemberRef; label: string; done?: string }[] {
   return [
     ...unit.pull_requests.map((p) => ({
       ref: { type: "pull_request" as const, id: String(p.number) },
       label: `#${p.number} ${p.title}`,
+      done: p.state === "merged" ? "Merged" : p.state === "closed" ? "Closed" : undefined,
     })),
     ...(unit.commits ?? []).map((c) => ({
       ref: { type: "commit" as const, id: c.sha },
@@ -49,9 +52,9 @@ function memberChoices(unit: Unit): { ref: MemberRef; label: string }[] {
 /** A unit's changes by a person: rename it, add and remove its members,
  *  combine another unit into it and split some of its members off. Each goes
  *  through the group routes and makes the unit the person's, so the scoper
- *  leaves it as it is. `add` is the pull request picker for the members'
- *  head, `actions` the buttons for their foot, `remove` takes one member out
- *  and `dialogs` are drawn beside the page. */
+ *  leaves it as it is. `add` is the pull request picker and `actions` the
+ *  buttons for the members' head, `settings` the link for their foot,
+ *  `remove` takes one member out and `dialogs` are drawn beside the page. */
 export function useUnitEdit({
   group,
   unit,
@@ -130,40 +133,71 @@ export function useUnitEdit({
         .map((e) => [e.pull_request.number, e]),
     ).values(),
   ];
-  const add =
-    unit && addable.length > 0 && group.members.length < MAX_GROUP_MEMBERS ? (
-      <select
-        aria-label="Add pull request"
-        className="local-field local-group-add"
-        value=""
-        disabled={busy !== null}
-        onChange={(event) => {
-          const number = Number(event.target.value);
-          if (number)
-            void run("add", () => request(path, { members: [...group.members, number] }, "PATCH"));
-        }}
-      >
-        <option value="">{busy === "add" ? "Adding…" : "Add…"}</option>
-        {addable.map((e) => (
-          <option key={e.pull_request.number} value={e.pull_request.number}>
-            #{e.pull_request.number} {e.pull_request.title}
-          </option>
-        ))}
-      </select>
-    ) : null;
   const combinable = others.filter(
     (g) => g.unit && g.id !== group.id && sameRepository(g.repository, group.repository),
   );
+  // A pull request in another unit moves here from it; one that is the
+  // last open work of a unit of the person's cannot: they combine instead.
+  const holder = (number: number) => combinable.find((g) => g.members.includes(number));
+  const lastOpenWork = (g: ReviewGroup, number: number) =>
+    isPersons(g.unit?.scoper) &&
+    !g.unit?.commits &&
+    g.members.every(
+      (n) => n === number || g.unit?.merged?.includes(n) || g.unit?.closed?.includes(n),
+    );
+  const add =
+    unit && addable.length > 0 && group.members.length < MAX_GROUP_MEMBERS ? (
+      <div className="local-unit-add">
+        <label className="local-unit-add-label">
+          Add pull request
+          <select
+            className="local-field local-group-add"
+            value=""
+            disabled={busy !== null}
+            onChange={(event) => {
+              const number = Number(event.target.value);
+              if (number)
+                void run("add", () =>
+                  request(path, { members: [...group.members, number] }, "PATCH"),
+                );
+            }}
+          >
+            <option value="">{busy === "add" ? "Adding…" : "Pick one…"}</option>
+            {addable.map(({ pull_request: p }) => {
+              const from = holder(p.number);
+              const kept = from ? lastOpenWork(from, p.number) : false;
+              return (
+                <option key={p.number} value={p.number} disabled={kept}>
+                  #{p.number} {p.title}
+                  {from
+                    ? kept
+                      ? ` (the last open work of ${from.name}: combine it instead)`
+                      : ` (in ${from.name})`
+                    : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        {addable.some(({ pull_request: p }) => holder(p.number)) ? (
+          <span className="text-xs text-tertiary">
+            Adding one that is in another unit moves it here.
+          </span>
+        ) : null}
+      </div>
+    ) : null;
+  const settings = unit ? (
+    <ViewerLink
+      href={appURL(
+        `?page=repositories&repository=${encodeURIComponent(group.repository)}&section=reviews`,
+      )}
+      className="mr-auto self-center px-2 text-xs text-secondary"
+    >
+      Change how units are made
+    </ViewerLink>
+  ) : null;
   const actions = unit ? (
     <>
-      <ViewerLink
-        href={appURL(
-          `?page=repositories&repository=${encodeURIComponent(group.repository)}&section=reviews`,
-        )}
-        className="mr-auto self-center px-2 text-xs text-secondary"
-      >
-        Change how units are made
-      </ViewerLink>
       <Button
         variant="secondary"
         size="tiny"
@@ -243,11 +277,12 @@ export function useUnitEdit({
   return {
     add,
     actions,
+    settings,
     remove,
     removable,
     use,
     removing: busy,
-    error: error ? <Alert>{error}</Alert> : null,
+    error: error ? <Alert className="mx-3 my-2">{error}</Alert> : null,
     dialogs,
   };
 }
@@ -311,9 +346,9 @@ function SplitDialog({
     <FormDialog
       id="unit-split-title"
       title="Split unit"
-      detail="The members you pick move to a new unit with this one's intent. This unit keeps the rest and its review history. Both become yours: the scoper no longer changes them."
+      detail="The members you pick move to a new unit. This unit keeps the rest and its review history. Both become yours: the scoper no longer changes them."
       action="Split"
-      ready={name.trim() !== "" && picked.size > 0 && picked.size < choices.length}
+      ready={nameFits(name) && picked.size > 0 && picked.size < choices.length}
       send={() =>
         submit(
           name.trim(),
@@ -322,19 +357,9 @@ function SplitDialog({
       }
       close={close}
     >
-      <label className="local-field-label">
-        New unit's name
-        <input
-          type="text"
-          className="local-field"
-          autoFocus
-          value={name}
-          maxLength={80}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </label>
+      <NameField label="New unit's name" name={name} setName={setName} />
       <ul className="upnext-merges" aria-label="Members to move">
-        {choices.map(({ ref, label }) => (
+        {choices.map(({ ref, label, done }) => (
           <li key={key(ref)}>
             <label className="unit-merge-pick">
               <input
@@ -350,6 +375,16 @@ function SplitDialog({
                 }
               />
               <span className="block min-w-0 truncate">{label}</span>
+              {done ? (
+                <span
+                  className={
+                    done === "Merged" ? "local-merged flex-none" : "flex-none text-tertiary"
+                  }
+                >
+                  {done === "Merged" ? <MergeIcon size={13} className="flex-none" /> : null}
+                  {done}
+                </span>
+              ) : null}
             </label>
           </li>
         ))}

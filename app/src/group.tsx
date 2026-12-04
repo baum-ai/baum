@@ -31,6 +31,7 @@ import {
   isActiveJob,
   request,
   sameRepository,
+  UNIT_SCOPERS,
   type Clone,
   type Entry,
   type Job,
@@ -693,7 +694,7 @@ function GroupReviewPage({
                 title={
                   isPersons(group.unit.scoper)
                     ? "You changed this unit"
-                    : `Found by the ${group.unit.scoper} scoper`
+                    : `Grouped by ${UNIT_SCOPERS.find((s) => s.id === group.unit?.scoper)?.one ?? "baum"}`
                 }
               >
                 {kindLabel[group.unit.kind] ? `${kindLabel[group.unit.kind]} unit` : "Review unit"}

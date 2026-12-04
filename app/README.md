@@ -1650,16 +1650,26 @@ A section of the unit's review whose pull requests are all done work
 rail and the Changes overview (`sectionDone`), and in the Inbox panel's What
 changed, where it comes after the work to review. A pull request's "Part
 of" line counts approvals as the unit's page does.
-The person changes a unit in that panel (`src/unit-edit.tsx`): **Add…** (an
-open pull request of the repository, up to 8), Remove on each member (while
+The person changes a unit in that panel (`src/unit-edit.tsx`); **Edit unit**
+beside the folded line opens it with the focus on its controls, which head
+the members: **Add pull request** (an open pull request of the repository, up
+to 8; one in another unit is marked "(in <unit>)" and moves here, and one
+that is the last open work of a unit of the person's is marked and cannot
+be picked: they combine that unit instead), **Rename**, **Combine…** (pick
+another unit of the repository from the lists; its members join this one,
+which keeps its name and review history, and it goes away) and **Split…**
+(name a new unit and pick the members that move to it, merged and closed
+pull requests marked, then go on to its page). Remove on each member (while
 the unit holds more than one; an issue key a pull request only names is no
-member), **Rename**, **Combine…** (pick another unit of the repository from
-the lists; its members join this one, which keeps its name and review
-history, and it goes away) and **Split…** (name a new unit and pick the
-members that move to it, then go on to its page). Each unit keeps at least
+member) shows on hover or when its row has the focus. A name longer than
+80 characters is kept as typed and refused with how much it is over. The
+head's kind badge names the scoper that grouped the unit ("Grouped by Agent
+session"). The address of a unit combined into another says "This unit was
+combined into …" and links to it (`api/units/{id}` answers `combined_into`),
+also from an approval's "via unit" link. Each unit keeps at least
 one open pull request or commit: Remove on the last one is disabled, its
 title saying so, and the daemon refuses such a change; a refused change says
-why under the panel's buttons until a change goes through. They go through
+why under the panel until a change goes through. They go through
 `PATCH api/groups/{id}` (`members`, `name`, `remove`) and
 `POST api/groups/{id}/combine` and `/split`. A changed unit is the person's
 (scoper `manual`): its head adds an "Edited by you" badge and the scoper no

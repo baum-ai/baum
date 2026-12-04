@@ -1246,9 +1246,16 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   );
   await shoot(page, "unit-edit-error");
 
-  // Rename: the unit is marked as the person's.
+  // Rename: the unit is marked as the person's. A name over the limit is
+  // kept as typed and refused with how much it is over, not cut.
   await members.getByRole("button", { name: "Rename" }).click();
   const rename = page.getByRole("dialog", { name: "Rename unit" });
+  await rename.getByLabel("Unit name").fill("n".repeat(85));
+  await expect(rename.getByLabel("Unit name")).toHaveValue("n".repeat(85));
+  await expect(rename.getByRole("status")).toHaveText(
+    "A name has at most 80 characters: this one has 5 too many.",
+  );
+  await expect(rename.getByRole("button", { name: "Rename" })).toBeDisabled();
   await rename.getByLabel("Unit name").fill("Notes for reviewers");
   await rename.getByRole("button", { name: "Rename" }).click();
   await expect(rename).toBeHidden();
@@ -1303,4 +1310,98 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   // The person goes on to the new unit.
   await expect(page).toHaveURL(/[?&]group=unit-e2e-split(&|$)/);
   await expect(page.getByRole("heading", { name: "Navigation" })).toBeVisible();
+});
+
+test("Edit unit opens the members at their controls, and Add says which unit a pull request is in", async ({
+  page,
+}) => {
+  // #9 is in a scoper's unit, which it would leave; #10 is the only open
+  // work of a unit of the person's, which cannot give it up.
+  const scopers = {
+    ...unitGroup({ versions: 0 }, [9]),
+    id: "unit-e2e-scopers",
+    name: "Forks",
+  };
+  const persons = {
+    ...unitGroup({ versions: 0 }, [10, 3]),
+    id: "unit-e2e-persons",
+    name: "Automatic reviews",
+    unit: { kind: "feature", intent: "", scoper: "manual", merged: [3] },
+  };
+  const answers: Answers = {
+    groups: [unitGroup({ versions: 1 }, [7, 11, 3]), scopers, persons],
+    unit: unitView([...OPEN, { number: 3, title: "Extract the review header", state: "merged" }]),
+  };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  // The head names the scoper in words.
+  await expect(page.getByText("Feature unit", { exact: true })).toHaveAttribute(
+    "title",
+    "Grouped by Agent session",
+  );
+  await page.getByRole("button", { name: "Edit unit" }).click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  await expect(members.getByRole("button", { name: "Rename" })).toBeFocused();
+
+  const add = members.getByLabel("Add pull request");
+  await expect(add.locator("option", { hasText: "#9 " })).toHaveText(/\(in Forks\)$/);
+  const kept = add.locator("option", { hasText: "#10 " });
+  await expect(kept).toHaveText(/\(the last open work of Automatic reviews: combine it instead\)$/);
+  await expect(kept).toHaveAttribute("disabled", "");
+  await expect(add.locator("option", { hasText: "#8 " })).not.toHaveText(/\(in /);
+  await expect(
+    members.getByText("Adding one that is in another unit moves it here."),
+  ).toBeVisible();
+
+  // Remove shows once its row holds the keyboard's focus.
+  const remove = members.getByRole("button", { name: "Remove #11" });
+  await remove.focus();
+  await expect(remove).toHaveCSS("opacity", "1");
+  await shoot(page, "unit-edit-head", members);
+
+  // The split dialog marks the merged pull request.
+  await members.getByRole("button", { name: "Split…" }).click();
+  const split = page.getByRole("dialog", { name: "Split unit" });
+  await expect(
+    split.getByRole("checkbox", { name: /#3 Extract the review header/ }),
+  ).toHaveAccessibleName(/Merged$/);
+  await expect(split.getByRole("checkbox", { name: /#7 Reuse/ })).not.toHaveAccessibleName(
+    /Merged/,
+  );
+});
+
+test("a unit combined into another says so and leads to it", async ({ page }) => {
+  const answers: Answers = { groups: [unitGroup({ versions: 1 })], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  await page.route(
+    (url) => url.pathname.endsWith("/api/units/unit-e2e-gone"),
+    (route) =>
+      route.fulfill({
+        json: {
+          combined_into: { id: ID, title: "Review the pull requests of a session together" },
+        },
+      }),
+  );
+  await signIn(page);
+  // As a "via unit" link of an approval leads there, with no page named.
+  await go(page, "group=unit-e2e-gone");
+  await expect(
+    page.getByText(
+      "This unit was combined into \u201cReview the pull requests of a session together\u201d",
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("Review group not found")).toHaveCount(0);
+  await shoot(page, "unit-combined-away");
+  await page
+    .getByRole("link", { name: "Open Review the pull requests of a session together" })
+    .click();
+  await expect(page).toHaveURL(/[?&]group=unit-e2e(&|$)/);
+  await expect(
+    page.getByRole("heading", { name: "Review the pull requests of a session together" }),
+  ).toBeVisible();
+
+  // A group that is gone otherwise says so.
+  await go(page, "page=pulls&group=unit-e2e-missing");
+  await expect(page.getByText("This review group no longer exists")).toBeVisible();
 });

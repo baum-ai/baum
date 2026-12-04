@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useEffect, useId, useState } from "react";
+import { type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import {
   ChevronRightIcon,
   CircleCheckIcon,
@@ -97,8 +97,8 @@ export type MemberRef = {
 
 /** A person's controls over a unit's members, on its page: `remove` takes
  *  one out (`removing` is the change going, as `type:id`, or `use:id`),
- *  `use` switches to one of its alternatives, `add` heads the members,
- *  `actions` end them and `error` says why a change failed. */
+ *  `use` switches to one of its alternatives, `add` and `actions` head the
+ *  members, `settings` ends them and `error` says why a change failed. */
 export type MemberEdit = {
   remove?: (ref: MemberRef) => void;
   /** Whether a member can be removed: the unit's last open work cannot. */
@@ -107,6 +107,7 @@ export type MemberEdit = {
   use?: (id: string) => void;
   add?: ReactNode;
   actions?: ReactNode;
+  settings?: ReactNode;
   error?: ReactNode;
 };
 
@@ -526,7 +527,14 @@ export function UnitMembers({
           ))}
         </header>
       ) : null}
-      {edit?.add ? <div className="local-group-head">{edit.add}</div> : null}
+      {edit?.add || edit?.actions ? (
+        <div className="local-group-head local-unit-edit">
+          {edit.add}
+          {edit.actions ? <div className="local-unit-actions">{edit.actions}</div> : null}
+        </div>
+      ) : null}
+      {/* Under the controls that made the change. */}
+      {edit?.error}
       {done.length === 0 ? (
         <UnitList label="Pull requests">{open.map(pullRow)}</UnitList>
       ) : (
@@ -685,8 +693,7 @@ export function UnitMembers({
           ))}
         </UnitList>
       ) : null}
-      {edit?.actions ? <footer className="local-group-foot">{edit.actions}</footer> : null}
-      {edit?.error}
+      {edit?.settings ? <footer className="local-group-foot">{edit.settings}</footer> : null}
     </>
   );
 }
@@ -714,31 +721,61 @@ export function UnitAbout({
   approved?: number[];
 }) {
   const [open, setOpen] = useState(false);
+  // "Edit unit" opens the members and moves to their controls once drawn.
+  const [editing, setEditing] = useState(false);
+  const panel = useRef<HTMLElement>(null);
   const id = useId();
   const { issues, count: issueCount } = useUnitIssues(unit, open);
+  useEffect(() => {
+    if (!editing || !unit) return;
+    const controls = panel.current?.querySelector<HTMLElement>(".local-unit-edit");
+    controls?.scrollIntoView({ block: "nearest" });
+    controls?.querySelector<HTMLElement>(".local-unit-actions button")?.focus();
+    setEditing(false);
+  }, [editing, unit]);
   return (
     <div className="local-group-fold">
       {intent ? <p className="text-base text-secondary">{intent}</p> : null}
-      <button
-        type="button"
-        className="local-group-toggle"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
-        <span>
-          {unit
-            ? `${unitCounts(unit, issueCount, approved)}${
-                unit.sessions.length > 0
-                  ? ` · ${count(unit.sessions.length, "session", "sessions")}`
-                  : ""
-              }`
-            : count(members, "pull request", "pull requests")}
-        </span>
-      </button>
+      <div className="local-unit-about">
+        <button
+          type="button"
+          className="local-group-toggle"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
+          <span>
+            {unit
+              ? `${unitCounts(unit, issueCount, approved)}${
+                  unit.sessions.length > 0
+                    ? ` · ${count(unit.sessions.length, "session", "sessions")}`
+                    : ""
+                }`
+              : count(members, "pull request", "pull requests")}
+          </span>
+        </button>
+        {edit?.actions ? (
+          <Button
+            variant="secondary"
+            size="tiny"
+            title="Rename it, add or remove members, combine or split it"
+            onClick={() => {
+              setOpen(true);
+              setEditing(true);
+            }}
+          >
+            Edit unit
+          </Button>
+        ) : null}
+      </div>
       {open ? (
-        <section id={id} aria-label="Unit members" className="local-group-panel local-unit-panel">
+        <section
+          ref={panel}
+          id={id}
+          aria-label="Unit members"
+          className="local-group-panel local-unit-panel"
+        >
           {unit ? (
             <UnitMembers
               unit={unit}
