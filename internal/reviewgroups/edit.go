@@ -242,10 +242,10 @@ func checkPulls(u Unit, done map[Ref]bool) error {
 // members keeps at least one open pull request or commit and at most
 // MaxUnitPullRequests pull requests. A rename alone changes no members and
 // takes no work from another unit, unless the unit was not chosen: then it
-// takes all its open work. It returns the units the change took open work
-// from (writeMembers), and whether it took work out of the unit (freed).
-// A candidate the person keeps stays one (keptCandidate). done is doneOf
-// the unit.
+// takes all its open work. It returns the units whose scopers run again
+// (API.Rescope): those the change took open work from (writeMembers) and,
+// when it took work out of the unit (freed), the unit itself. A candidate
+// the person keeps stays one (keptCandidate). done is doneOf the unit.
 func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string, []int, error), remove []Ref, done map[Ref]bool) (g Group, displaced []Unit, freed bool, err error) {
 	name, pulls, err := edit(u.Group())
 	if err != nil {
@@ -355,8 +355,8 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, e
 	// A chosen unit combined into a candidate the person keeps makes it
 	// chosen: its work stays in a chosen unit.
 	kept := keptCandidate(into) && !from.Chosen
+	before := slices.Concat(chosenWork(into), chosenWork(from))
 	into.Chosen = into.Chosen || from.Chosen
-	before := append(chosenWork(into), chosenWork(from)...)
 	for _, m := range from.Members {
 		if !slices.ContainsFunc(into.Members, func(n Member) bool { return n.Ref == m.Ref }) {
 			into.Members = append(into.Members, m)

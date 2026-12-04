@@ -623,3 +623,67 @@ func TestSplittingAUnitNotChosenTakesItsWork(t *testing.T) {
 		}
 	}
 }
+
+// Combining a chosen unit into one not chosen makes it chosen and takes its
+// open work: a scoper's unit holding it is chosen no more, and the person's
+// unit holding it gives it up.
+func TestCombiningIntoAUnitNotChosenTakesItsWork(t *testing.T) {
+	ctx := context.Background()
+	shown := func(s *Store, n int) []string {
+		got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", n)
+		return unitIDs(got)
+	}
+	// A: a scoper's unit not chosen.
+	s := openStore(t)
+	if _, err := s.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "Issue", Members: pullMembers(1, 2)}}); err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.ReplaceUnits(ctx, "acme/demo", "linear_project", []Unit{{Title: "Project", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Session", Members: pullMembers(7)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/demo", openPulls(1, 2, 7)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Combine(ctx, project[0].ID, session[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 2, 7} {
+		if !slices.Equal(shown(s, n), []string{project[0].ID}) {
+			t.Fatalf("A: #%d is in %v", n, shown(s, n))
+		}
+	}
+
+	// B: a candidate the person keeps, beside the unit they chose.
+	s = openStore(t)
+	feature, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Sync", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	week, err := s.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: pullMembers(1, 5)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err = s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Session", Members: pullMembers(7)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/demo", openPulls(1, 2, 5, 7)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.UseUnit(ctx, week[0].ID, feature[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Combine(ctx, feature[0].ID, session[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[int]string{1: feature[0].ID, 2: feature[0].ID, 7: feature[0].ID, 5: week[0].ID} {
+		if !slices.Equal(shown(s, n), []string{want}) {
+			t.Fatalf("B: #%d is in %v, want %s", n, shown(s, n), want)
+		}
+	}
+}
