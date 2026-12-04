@@ -3354,7 +3354,11 @@ builds the rail's model (the sections and the file list) from it.
   a column whose every cell is a number (`65,535 bytes`, `$2.00`) is
   right-aligned in tabular figures (a dash or "n/a" among them is allowed),
   and a column of two to four short values that repeat tints each value
-  with its own data colour (caramel and sage among them on dark paper). A
+  with its own data colour (caramel and sage among them on dark paper).
+  The table's columns share its four tints, so a value has one colour and
+  no two values have the same one; a column with no tints left stays
+  plain, and a table whose columns share a value (outcomes compared across
+  cases) has no tints, since the colours would read as good and bad. A
   row with a changed cell has the Changed pill and bar on its first cell,
   with the same "Show only changes" switch, which also unfolds a long
   table. A code

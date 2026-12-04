@@ -1510,27 +1510,63 @@ const PLACEHOLDER = /^(?:[-–—−]|n\/?a|tbd|none)$/i;
  *  row), `quantity` (every cell a number, right-aligned in tabular figures),
  *  `chips` (a few short values repeated down the column, each tinted with
  *  its own colour) or plain text. */
-type ColumnKind = { kind: "label" | "quantity" | "text" } | { kind: "chips"; values: string[] };
+type ColumnKind =
+  | { kind: "label" | "quantity" | "text" }
+  | { kind: "chips"; tints: Map<string, number> };
 
-/** How many tints a column has, given in order of each value's first row. */
+/** How many tints a table has. Its columns share them, so no two values in
+ *  one table have the same colour. */
 const CHIP_TINTS = 4;
 
-function kindOf(data: TableData, position: number): ColumnKind {
-  if (position === 0 && data.columns.length > 1) return { kind: "label" };
-  const texts = data.rows.map((row) => cellText(row[position]).trim()).filter(Boolean);
-  if (texts.length === 0) return { kind: "text" };
-  const numbers = texts.filter((text) => !PLACEHOLDER.test(text));
-  if (numbers.length > 0 && numbers.every(isQuantity)) return { kind: "quantity" };
+/** A column's distinct values, in order of first row, when they are a few
+ *  short values repeated down it; otherwise null. */
+function repeatedValues(texts: string[]): string[] | null {
   const values = [...new Set(texts)];
-  if (
-    texts.length >= 4 &&
+  return texts.length >= 4 &&
     values.length >= 2 &&
     values.length <= CHIP_TINTS &&
     values.length < texts.length &&
     values.every((value) => value.length <= 32)
-  )
-    return { kind: "chips", values };
-  return { kind: "text" };
+    ? values
+    : null;
+}
+
+/** How each column draws its cells. Tints are given across the table, in
+ *  column order, so a value has one colour wherever it is. A table whose
+ *  columns share a value (outcomes compared across cases) has no tints: the
+ *  colours mean nothing there but would read as good and bad. */
+function kindsOf(data: TableData): ColumnKind[] {
+  const texts = data.columns.map((_, position) =>
+    data.rows.map((row) => cellText(row[position]).trim()).filter(Boolean),
+  );
+  const kinds: (ColumnKind | { kind: "repeated"; values: string[] })[] = texts.map(
+    (column, position) => {
+      if (position === 0 && data.columns.length > 1) return { kind: "label" };
+      if (column.length === 0) return { kind: "text" };
+      const numbers = column.filter((text) => !PLACEHOLDER.test(text));
+      if (numbers.length > 0 && numbers.every(isQuantity)) return { kind: "quantity" };
+      const values = repeatedValues(column);
+      return values ? { kind: "repeated", values } : { kind: "text" };
+    },
+  );
+  // The column each value was first seen in, to spot one in two columns.
+  const columnOf = new Map<string, number>();
+  let shared = false;
+  texts.forEach((column, position) => {
+    if (kinds[position]?.kind === "label") return;
+    for (const text of column) {
+      const first = columnOf.get(text);
+      if (first === undefined) columnOf.set(text, position);
+      else if (first !== position) shared = true;
+    }
+  });
+  const tints = new Map<string, number>();
+  return kinds.map((kind) => {
+    if (kind.kind !== "repeated") return kind;
+    if (shared || tints.size + kind.values.length > CHIP_TINTS) return { kind: "text" };
+    for (const value of kind.values) tints.set(value, tints.size);
+    return { kind: "chips", tints };
+  });
 }
 
 /** A repeated value, tinted so it reads apart from the column's other
@@ -1553,7 +1589,7 @@ export function TableDiagram({ data }: { data: TableData }) {
   const [all, setAll] = useState(false);
   // Rows the pull request didn't change are faded while this is on.
   const [focused, setFocused] = useState(false);
-  const kinds = data.columns.map((_, position) => kindOf(data, position));
+  const kinds = kindsOf(data);
   const changed = data.rows.map(rowChanged);
   const toggle = changed.some(Boolean) && changed.some((each) => !each);
   const columns: Column<Row>[] = data.columns.map((column, position) => {
@@ -1571,7 +1607,7 @@ export function TableDiagram({ data }: { data: TableData }) {
         const text = cellText(cell).trim();
         const body =
           kind.kind === "chips" && text && (typeof cell === "string" || !cell.was) ? (
-            <Chip text={text} tint={Math.max(0, kind.values.indexOf(text))} />
+            <Chip text={text} tint={kind.tints.get(text) ?? 0} />
           ) : kind.kind === "quantity" ? (
             <span className="font-medium text-primary">
               <Cell cell={cell} />
