@@ -64,7 +64,8 @@ import {
   groupRows,
   groupKind,
   doneSection,
-  unitLabel,
+  unitLabelParts,
+  unitProgress,
   unitSettled,
   sameRepository,
   watchableFix,
@@ -2243,13 +2244,18 @@ function UnreadBadge({ activity }: { activity?: Activity }) {
   );
 }
 
-/** A group's kind in words: "Stack of 3", "Unit of 3" or "Group of 2". */
-function groupName(group: ReviewGroup) {
-  // A unit counts what is left to review; its done work follows.
-  if (group.unit) return unitLabel(group);
+/** A group's kind and size, then more about it: ["Stack of 3"], ["Group of
+ *  2"], or a unit's ["Unit of 2", "1 merged"]. */
+function groupName(group: ReviewGroup, members: Row[]) {
+  // A unit counts what its row holds left to review; its done work follows.
+  if (group.unit)
+    return unitLabelParts(
+      group,
+      members.map((member) => member.entry.pull_request.number),
+    );
   // A stack's merged and closed members still count: it is the stack it was.
   const size = group.members.length + (group.landed?.length ?? 0);
-  return `${groupKind(group)} of ${formatCount(size)}`;
+  return [`${groupKind(group)} of ${formatCount(size)}`];
 }
 
 /** What a group's shown members wait on, in words: "1 to merge and 2 to fix". */
@@ -2291,6 +2297,10 @@ function GroupListRow({
   const { group, members } = line;
   const hot = members.some((member) => (member.entry.risk_score?.score ?? 0) >= 5);
   const groupDot = groupDotState(group, review?.state);
+  // The count leads as a badge, as in the Pull requests list; what the
+  // members wait on follows it, before what is cut first.
+  const [label, ...more] = groupName(group, members);
+  const sub = [memberKinds(members), group.repository, ...more].join(" · ");
   return (
     <div className="upnext-group-line">
       <button
@@ -2318,8 +2328,11 @@ function GroupListRow({
           </span>
           <span className="upnext-row-line">
             <ReviewDot state={groupDot} labelled={false} compact />
-            <span className="upnext-row-sub">
-              {[groupName(group), group.repository, memberKinds(members)].join(" · ")}
+            <Badge size="compact" className="flex-none">
+              {label}
+            </Badge>
+            <span className="upnext-row-sub" title={sub}>
+              {sub}
             </span>
           </span>
         </span>
@@ -3179,7 +3192,20 @@ function GroupPanel({
     );
   const landed = group.landed ?? [];
   const total = group.members.length + landed.length;
-  const merged = landed.filter((member) => member.state === "merged").length;
+  const progress = unitProgress(group);
+  const merged = group.unit
+    ? progress.merged.length
+    : landed.filter((member) => member.state === "merged").length;
+  const unitDone = (number: number) =>
+    !group.unit
+      ? null
+      : progress.merged.some((p) => p.number === number)
+        ? { text: "Merged", tone: "merged" }
+        : progress.closed.some((p) => p.number === number)
+          ? { text: "Closed", tone: "waiting" }
+          : progress.approved.some((p) => p.number === number)
+            ? { text: "Approved by you", tone: "merge" }
+            : null;
   const rows: {
     number: number;
     row?: Row;
@@ -3198,13 +3224,21 @@ function GroupPanel({
     })),
     ...group.members.flatMap((number) => {
       const row = members.find((member) => member.entry.pull_request.number === number);
-      if (row) return [{ number, row, entry: row.entry, state: memberState(row) }];
+      // A unit's done work shows as done, read or not.
+      const done = unitDone(number);
+      if (row) return [{ number, row, entry: row.entry, state: done ?? memberState(row) }];
       const entry = read(number);
+      if (done) return [{ number, entry, state: done }];
       return entry
         ? [{ number, entry, state: { text: "Nothing to do now", tone: "waiting" } }]
         : [];
     }),
   ];
+  // A unit leads with what is left to review, its done work after.
+  if (group.unit) {
+    const rank = (number: number) => (unitDone(number) ? 1 : 0);
+    rows.sort((a, b) => rank(a.number) - rank(b.number));
+  }
   const unread = total - rows.length;
   // A stack has no combined review: its panel is its overview.
   if (group.stack)
@@ -3260,7 +3294,17 @@ function GroupPanel({
       <div className="upnext-panel-meta">
         <span className="upnext-chip upnext-chip-waiting">{groupKind(group)}</span>
         <span className="upnext-panel-where">
-          {group.repository} · {plural(total, "pull request")}
+          {group.repository} ·{" "}
+          {group.unit
+            ? [
+                `${formatCount(progress.toReview.length)} to review`,
+                progress.approved.length ? `${formatCount(progress.approved.length)} approved` : "",
+                merged ? `${formatCount(merged)} merged` : "",
+                progress.closed.length ? `${formatCount(progress.closed.length)} closed` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : plural(total, "pull request")}
         </span>
       </div>
       <h2 id="upnext-title" className="upnext-title">

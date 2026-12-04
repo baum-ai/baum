@@ -2626,7 +2626,11 @@ function Jobs({
     const target = jobTarget(job);
     if (target)
       items.push({
-        label: job.group ? "Open review group" : "Open pull request",
+        label: job.group
+          ? job.unit
+            ? "Open review unit"
+            : "Open review group"
+          : "Open pull request",
         onSelect: () => navigate(target),
       });
     items.push({
@@ -2778,7 +2782,8 @@ function jobPRTitle(entries: Entry[], job: Job | undefined) {
 /** How a job is named to assistive technology and in its menu. */
 function jobLabel(job: Job) {
   if (job.kind === "feature_build") return `Feature build of ${job.repository}`;
-  if (job.group) return `Review group ${job.group_name || job.group}`;
+  if (job.group)
+    return `${job.unit ? "Review unit" : "Review group"} ${job.group_name || job.group}`;
   return `${jobName(job)} of ${job.repository} #${job.pr}`;
 }
 function JobRow({

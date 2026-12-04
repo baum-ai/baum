@@ -14,7 +14,9 @@ import {
   type Job,
   type ReviewGroup,
   doneSection,
+  groupRows,
   unitLabel,
+  unitLabelParts,
 } from "./api";
 import { inboxGroups } from "./inbox";
 import { forgetLastRows } from "./shortcuts";
@@ -323,6 +325,82 @@ it("asks for no review of a unit whose open pull requests the reader all approve
       [8],
     ),
   ).toBe("Closed");
+});
+
+it("gives a pull request in two units to the older one, whatever order they are listed in", () => {
+  const unit = (id: string, members: number[], created_at: string) =>
+    group(members, {
+      id,
+      created_at,
+      unit: { kind: "feature", intent: "", scoper: "session" },
+    });
+  const older = unit("older", [7, 11], "2026-11-27T10:00:00Z");
+  const newer = unit("newer", [9, 11, 12], "2026-11-28T10:00:00Z");
+  const held = (groups: ReviewGroup[]) =>
+    groupRows(groups, [entry(7), entry(9), entry(11), entry(12)], (row) => row.pull_request).map(
+      ({ group, members }) => [group.id, members.map((m) => m.pull_request.number)],
+    );
+  const expected = [
+    ["older", [7, 11]],
+    ["newer", [9, 12]],
+  ];
+  expect(held([newer, older])).toEqual(expected);
+  expect(held([older, newer])).toEqual(expected);
+});
+
+it("counts a unit's row by the pull requests it holds", () => {
+  const unit = group([7, 9, 10, 3], {
+    unit: {
+      kind: "feature",
+      intent: "",
+      scoper: "session",
+      merged: [3],
+      closed: [],
+      approved: [10],
+    },
+  });
+  // #7 is held by another row: the row holds #9 and the approved #10.
+  expect(unitLabelParts(unit, [9, 10])).toEqual([
+    "Unit of 1",
+    "+1 elsewhere",
+    "1 approved",
+    "1 merged",
+  ]);
+  expect(unitLabelParts(unit, [7, 9, 10])).toEqual(["Unit of 2", "1 approved", "1 merged"]);
+  expect(unitLabelParts(unit)).toEqual(["Unit of 2", "1 approved", "1 merged"]);
+});
+
+it("shows a unit's row with the pull requests it holds, their worst state and highest risk", async () => {
+  entries = [
+    { ...entry(7), risk_score: { score: 4, status: "assessed" } },
+    { ...entry(8), review: "changes_requested", merge: "conflict" },
+    { ...entry(9), review: "approved", checks: "passing", merge: "ready", review_minutes: 5 },
+    { ...entry(10), review: "approved", merge: "ready", review_minutes: 3 },
+  ];
+  groups = [
+    group([7, 8], { id: "mine", name: "Mine" }),
+    group([7, 8, 9, 10], {
+      id: "u1",
+      name: "Session work",
+      unit: { kind: "feature", intent: "", scoper: "session" },
+    }),
+  ];
+  await act(async () => root.render(<App />));
+  const row = node.querySelector<HTMLElement>('[data-row-id="group:u1"]')!;
+  expect(row.textContent).toContain("Unit of 2");
+  expect(row.textContent).toContain("acme/demo · +2 elsewhere · #9, #10");
+  expect(row.textContent).toContain("~8 min");
+  expect(row.textContent).toContain("Approved");
+  expect(row.textContent).toContain("Ready");
+  expect(row.querySelector('[aria-label^="Risk"]')?.getAttribute("aria-label")).toBe("Risk 2 of 5");
+  // The person's group holds #7 and #8: its row shows their conflict, the
+  // requested changes and the higher risk.
+  const mine = node.querySelector<HTMLElement>('[data-row-id="group:mine"]')!;
+  expect(mine.textContent).toContain("Changes requested");
+  expect(mine.textContent).toContain("Conflict");
+  expect(mine.querySelector('[aria-label^="Risk"]')?.getAttribute("aria-label")).toBe(
+    "Risk 4 of 5",
+  );
 });
 
 it("renders a group as one row with its members nested when expanded", async () => {

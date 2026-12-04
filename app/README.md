@@ -1576,19 +1576,28 @@ requests, then Other pull requests; Saved history only when every shown member i
 historical). Its shown members leave the loose rows and nest under the group
 row, which is collapsed by default; members the current filter hides are not
 shown, bucket counts count the group once, and Select all covers loose rows and
-the members of expanded groups. The group row shows the group's risk, its name
+the members of expanded groups. The group row shows the group's risk (its
+riskiest shown member's while it has no review of its own), its name
 with a "Group of N" badge, "repository · #n, …", the group review's dot before
 its name (as a pull request row's: generating, ready or outdated) and "No
-group review yet" when there is none. A stack group, which baum made for
+group review yet" when there is none. Its Review time, Review and Status
+columns cover its shown members: their review times added up, and the review
+decision and status that most stand in the way ("Changes requested",
+"Conflict"), with their unresolved threads. A stack group, which baum made for
 stacked pull requests, shows the hosted list's stack icon and member count
 before its name instead of the badge, its riskiest pull request's risk, and
 neither the dot nor that line. A [review unit](../internal/reviewgroups/README.md#review-units)
 is listed the same way, with a "Unit of N" badge and "No unit review yet",
-and so is it in the Inbox ("Unit of N" under its name; its panel adds the
-unit's intent). A unit's N is what is left to review: its open pull requests
-the reader has not approved (`unitProgress`, from `unit.merged`, `closed` and
-`approved`); its done work follows ("Unit of 3 · 4 merged", on the Pull
-requests list at the start of the line under the name). A unit whose open
+and so is it in the Inbox (the badge under its name, then what its pull
+requests wait on, its repository and its done work; its panel adds the
+unit's intent, says what is left to review and lists its pull requests that
+way round, the done ones marked "Approved by you", "Merged" or "Closed"). A
+unit's N is what its row holds left to review: its open pull requests the
+reader has not approved (`unitProgress`, from `unit.merged`, `closed` and
+`approved`), among those the row holds; those another row holds, or the list
+leaves out, follow as "+N elsewhere", then its done work ("Unit of 3 · +1
+elsewhere · 4 merged", on the Pull requests list at the start of the line
+under the name, before the pull requests the row holds). A unit whose open
 pull requests the reader all approved does not ask for their review: the
 Inbox leaves them out of Review and the Pull requests list out of Review
 requested (`unitSettled`). A pull request is held by one row only (`groupRows`,

@@ -237,8 +237,10 @@ test("the lists show a unit as one row holding its pull requests", async ({ page
   // inbox keeps for you.
   answers.groups = [unitGroup({ versions: 1 }, [8, 10, 11])];
   await go(page, "page=inbox");
-  const line = page.locator(".upnext-row", { hasText: "Unit of 3" });
-  await expect(line).toContainText("Review the pull requests of a session together");
+  const line = page.locator(".upnext-row", {
+    hasText: "Review the pull requests of a session together",
+  });
+  await expect(line.getByText("Unit of 3", { exact: true })).toBeVisible();
   await line.click();
   await expect(page.getByRole("link", { name: "Open the unit" })).toBeVisible();
   await expect(page.getByText(INTENT)).toBeVisible();
@@ -267,18 +269,34 @@ test("a unit counts what is left to review and lists its done work apart", async
   await go(page, "page=pulls");
   const row = page.locator(`[data-row-id="group:${ID}"]`);
   await expect(row.getByText("Unit of 1", { exact: true })).toBeVisible();
-  await expect(
-    row.getByText("acme/demo · 1 approved · 2 merged · #7, #11, #20, #21"),
-  ).toBeVisible();
+  // It lists the pull requests it holds; the merged ones are counted.
+  await expect(row.getByText("acme/demo · 1 approved · 2 merged · #7, #11")).toBeVisible();
   await shoot(page, "unit-done-row");
 
-  // The inbox's row counts what is left to review too.
+  // The inbox's row counts what is left to review too, in a badge, and
+  // what its pull requests wait on leads the line under it.
   answers.groups = [
-    { ...group, members: [8, 10, 11, 20, 21], unit: { ...group.unit, approved: [] } },
+    { ...group, members: [8, 10, 11, 20, 21], unit: { ...group.unit, approved: [11] } },
   ];
   await go(page, "page=inbox");
-  await expect(page.locator(".upnext-row", { hasText: "Unit of 3 · 2 merged" })).toBeVisible();
+  const line = page.locator(".upnext-row", { hasText: group.name });
+  await expect(line.getByText("Unit of 2", { exact: true })).toBeVisible();
+  await expect(line.locator(".upnext-row-sub")).toHaveText(
+    /^\d.* · acme\/demo · 1 approved · 2 merged$/,
+  );
   await shoot(page, "unit-done-inbox");
+  // Its panel leads with what is left to review and marks the done work.
+  await line.click();
+  await expect(page.locator(".upnext-panel-where")).toHaveText(
+    "acme/demo · 2 to review · 1 approved · 2 merged",
+  );
+  const listed = page.locator(".upnext-members > li");
+  await expect(listed).toHaveCount(5);
+  await expect(listed.nth(3)).toContainText("#20 · Merged");
+  await expect(listed.nth(4)).toContainText("#21 · Merged");
+  await expect(listed.nth(2)).toContainText("#11 · Approved by you");
+  await expect(page.getByText(/baum has not read/)).toHaveCount(0);
+  await shoot(page, "unit-done-panel");
 
   answers.groups = [group];
 
