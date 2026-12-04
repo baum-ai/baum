@@ -500,9 +500,13 @@ test("a unit with nothing to review of its own says why, without Generate", asyn
 
   // Its one pull request left is merged: that review stands in.
   await expect(page.getByRole("heading", { name: "One merged pull request" })).toBeVisible();
-  await expect(page.getByText(/one pull request left, #7, is merged/)).toBeVisible();
+  await expect(
+    page.getByText(/only open or merged pull request is #7, which is merged/),
+  ).toBeVisible();
   await expect(generate).toHaveCount(0);
-  await expect(page.getByText("This pane fills in once the unit has a review.")).toBeVisible();
+  await expect(
+    page.getByText("This unit has no review of its own: #7's review stands in for it."),
+  ).toBeVisible();
 
   // Every pull request closed unmerged: nothing is left to review.
   answers.unit = unitView(OPEN.map((p) => ({ ...p, state: "closed" })));

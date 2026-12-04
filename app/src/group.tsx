@@ -295,7 +295,7 @@ function GroupReviewPage({
       ? single.state === "merged"
         ? {
             title: "One merged pull request",
-            text: `This unit's one pull request left, #${single.number}, is merged, so the unit has no review of its own: #${single.number}'s review stands in for it.`,
+            text: `This unit's only open or merged pull request is #${single.number}, which is merged, so the unit has no review of its own: #${single.number}'s review stands in for it.`,
           }
         : {
             title: "One pull request",
@@ -1065,7 +1065,14 @@ function GroupReviewPage({
           )
         }
         asidePlaceholder={
-          <Empty title="Nothing here yet">This pane fills in once the {noun} has a review.</Empty>
+          noReview ? (
+            <Empty title="Nothing here">
+              This unit has no review of its own
+              {single ? `: #${single.number}'s review stands in for it` : ""}.
+            </Empty>
+          ) : (
+            <Empty title="Nothing here yet">This pane fills in once the {noun} has a review.</Empty>
+          )
         }
         detailsFooter={() =>
           saved ? <p className="local-generated-by">Generated with {saved.model}</p> : null

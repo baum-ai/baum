@@ -107,8 +107,10 @@ export function HistoryMenu({
         {versions.map((version) => (
           // A version's note runs the row's whole width under it, rather
           // than in the narrow column beside Compare.
-          <div key={version} className="rounded-sm hover:bg-surface-hover">
-            <div className="flex items-center">
+          // Only the row its controls are on highlights: the note under it
+          // is no control.
+          <div key={version}>
+            <div className="flex items-center rounded-sm hover:bg-surface-hover">
               <button
                 type="button"
                 aria-label={`View v${version}`}
@@ -138,7 +140,7 @@ export function HistoryMenu({
             {notes?.[version] ? (
               <span
                 id={`${id}-note-${version}`}
-                className="-mt-1.5 block pr-2 pb-2 pl-[1.875rem] text-xs text-tertiary"
+                className="block pr-2 pb-2 pl-[1.875rem] text-xs text-tertiary"
               >
                 {notes[version]}
               </span>

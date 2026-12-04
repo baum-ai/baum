@@ -29,6 +29,18 @@ describe("review details", () => {
     expect(html).toContain("octocat · bot");
     expect(html).not.toContain("· None");
   });
+
+  it("cites the pull request's description for its authorship, not a group's", () => {
+    const document = fixture();
+    document.summary.authorship.anchors = [{ type: "pr_body", section: null }];
+    expect(renderToStaticMarkup(<ReviewDetails document={document} />)).toContain(
+      "From the PR description",
+    );
+    document.stack = { members: [] } as unknown as ReviewDocument["stack"];
+    expect(renderToStaticMarkup(<ReviewDetails document={document} />)).not.toContain(
+      "From the PR description",
+    );
+  });
 });
 
 describe("author agents", () => {
