@@ -300,6 +300,11 @@ export function layoutGraph(
           Math.abs(layer[edges[b]!.from]! - layer[edges[b]!.to]!) || a - b,
     );
 
+  // Where a node's layer ends: a line that turns to run round the outside
+  // turns past it, so it clears a longer box beside the one it leaves.
+  const layerEnd = (node: number) =>
+    Math.max(...layers[layer[node]!]!.map((each) => box[each]!.u + box[each]!.a));
+
   type Line = { uv: [number, number][]; label: [number, number] };
   const lines = new Map<number, Line>();
   edges.forEach((edge, at) => {
@@ -311,7 +316,7 @@ export function layoutGraph(
     if (back[at]) {
       const rank = backs.indexOf(at);
       const channel = maxV + 24 + 22 * rank;
-      const leave = start[0] + 14 + 8 * rank;
+      const leave = layerEnd(edge.from) + 14 + 8 * rank;
       const enter = end[0] - 14 - 8 * rank;
       lines.set(at, {
         uv: [start, [leave, start[1]], [leave, channel], [enter, channel], [enter, end[1]], end],
@@ -349,7 +354,7 @@ export function layoutGraph(
           Math.abs((start[1] + end[1]) / 2 - top) <= Math.abs(bottom - (start[1] + end[1]) / 2)
             ? top
             : bottom;
-        const leave = start[0] + 16;
+        const leave = layerEnd(edge.from) + 16;
         const enter = end[0] - 16;
         lines.set(at, {
           uv: [start, [leave, start[1]], [leave, channel], [enter, channel], [enter, end[1]], end],

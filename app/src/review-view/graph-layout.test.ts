@@ -113,6 +113,24 @@ describe("layoutGraph", () => {
     expect(placed.points.at(-1)!.x).toBeLessThan(geometry.nodes[0]!.x + geometry.nodes[0]!.w + 1);
   });
 
+  it("turns a back edge past a taller box beside the one it leaves", () => {
+    // Top to bottom: 1 and 2 share a layer, 2 is taller, and 1 points back.
+    const sizes = [same, same, { w: 100, h: 120 }];
+    const geometry = layoutGraph(3, [edge(0, 1), edge(0, 2), edge(1, 0)], sizes, false);
+    const placed = geometry.edges[2]!;
+    expect(placed.back).toBe(true);
+    const tall = geometry.nodes[2]!;
+    for (const [i, a] of placed.points.slice(0, -1).entries()) {
+      const b = placed.points[i + 1]!;
+      const hits =
+        Math.max(a.x, b.x) > tall.x &&
+        Math.min(a.x, b.x) < tall.x + tall.w &&
+        Math.max(a.y, b.y) > tall.y &&
+        Math.min(a.y, b.y) < tall.y + tall.h;
+      expect(hits).toBe(false);
+    }
+  });
+
   it("goes round a box an edge skipping a layer would cross", () => {
     // 0 -> 1 -> 2, and 0 -> 2 straight through the box of 1.
     const geometry = layoutGraph(
