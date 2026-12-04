@@ -45,6 +45,8 @@ import {
   rowKey,
   groupRows,
   groupKind,
+  unitLabelParts,
+  unitSettled,
   watchableFix,
   type Entry,
   type Job,
@@ -160,10 +162,12 @@ export function inboxGroups(
       : readyToMerge(row)
         ? 2
         : 3;
-  const bucket = (row: Entry) =>
+  // `asked`: the reader's review is asked for; a unit whose open pull
+  // requests they all approved asks for none.
+  const bucket = (row: Entry, asked = true) =>
     row.historical
       ? 5
-      : row.pull_request.review_requested_from_me
+      : asked && row.pull_request.review_requested_from_me
         ? 0
         : row.pull_request.authored_by_me
           ? own(row)
@@ -173,7 +177,8 @@ export function inboxGroups(
     for (const member of members) grouped.add(member);
     // Saved history is the lowest bucket, so the highest-priority member
     // puts the group there only when every shown member is historical.
-    groups[Math.min(...members.map(bucket))]!.groups.push({ group, members });
+    const asked = !unitSettled(group);
+    groups[Math.min(...members.map((row) => bucket(row, asked)))]!.groups.push({ group, members });
   }
   for (const row of rows) if (!grouped.has(row)) groups[bucket(row)]!.rows.push(row);
   // Saved history reads most recently reviewed first; a review without a
@@ -980,7 +985,14 @@ function GroupRow({
   children: ReactNode;
 }) {
   const id = useId();
-  const metadata = [group.repository, group.members.map((n) => `#${n}`).join(", ")].join(" · ");
+  // A unit's badge counts what is left to review; its done work leads the
+  // line under the title, which has room for it.
+  const [label, ...done] = group.unit
+    ? unitLabelParts(group)
+    : [`${groupKind(group)} of ${group.members.length}`];
+  const metadata = [group.repository, ...done, group.members.map((n) => `#${n}`).join(", ")].join(
+    " · ",
+  );
   return (
     <li>
       <div
@@ -1026,11 +1038,7 @@ function GroupRow({
             >
               {group.name}
             </Link>
-            {group.stack ? null : (
-              <Badge size="compact">
-                {groupKind(group)} of {group.members.length}
-              </Badge>
-            )}
+            {group.stack ? null : <Badge size="compact">{label}</Badge>}
           </div>
           <p title={metadata} className="inbox-meta text-xs text-tertiary">
             {metadata}

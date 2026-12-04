@@ -2082,6 +2082,9 @@ function Workspace({ url }: { url: UrlState }) {
                     sameRepository(g.repository, selectedEntry.pull_request.repository) &&
                     g.members.includes(selectedEntry.pull_request.number),
                 )}
+                unitApprovals={Object.fromEntries(
+                  groups.flatMap((g) => (g.unit?.approved ? [[g.id, g.unit.approved]] : [])),
+                )}
                 generate={() => void generate([selectedEntry], "single")}
                 starting={starting.has(rowKey(selectedEntry))}
                 fix={cloneFor(selectedEntry) ? () => void fix(selectedEntry) : undefined}

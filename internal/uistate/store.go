@@ -131,6 +131,26 @@ func (s *Store) Read(kind, key string) (Record, error) {
 	}
 	return decode(raw, kind, key)
 }
+
+// Records reads every record of a keyed kind, by key: none when there are
+// none.
+func (s *Store) Records(kind string) (map[string]Record, error) {
+	if keep(kind) == 0 {
+		return nil, ErrInvalid
+	}
+	raw, err := appdb.Read(s.Path, "ui", kind)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(raw) == 0) {
+		return map[string]Record{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var records map[string]Record
+	if json.Unmarshal(raw, &records) != nil {
+		return nil, ErrUnreadable
+	}
+	return records, nil
+}
 func validRecord(kind string, record Record) error {
 	if record.Revision < 1 || record.Clients == nil || validate(kind, record.Value) != nil {
 		return ErrUnreadable

@@ -1045,11 +1045,16 @@ requests they opened or made commits in form a unit.
   (above) is in a unit. Sessions join through the pull requests they share:
   one they created (read from the transcript when the scope was extracted)
   or one holding a commit linked to them by more than a heuristic (Session
-  scope signals, above). Joins stop at 8 sessions or 8 pull requests
-  (`reviewgroups.MaxUnitPullRequests`, the most one review reads); a
-  pull request shared by units kept apart is in each. A unit of one
-  session's work with more than 8 pull requests is cut into the fewest
-  even parts of consecutive numbers that fit, titled "(1 of 2)" and so on.
+  scope signals, above). Units are built around open work, as the Linear
+  scopers' are: joins stop at 8 sessions or 8 open pull requests
+  (`reviewgroups.MaxUnitPullRequests`, the most one review reads), and
+  merged or closed ones count toward neither; a pull request shared by
+  units kept apart is in each. A unit of one session's work with more than
+  8 open pull requests is cut into the fewest even parts of consecutive
+  open numbers that fit, titled "(1 of 2)" and so on, without done ones; a
+  unit of up to 8 keeps as many merged ones, the latest first, as fit beside
+  them, as context, and drops closed ones, which its review leaves out. A
+  part of pull requests none of which is open is not made.
   A pull request no session is linked to is in no unit, and a session of no
   work (`no_work`) has no scope and so no unit. The issue keys of the unit's
   sessions' signals (Session scope signals, "Issue keys", so a prompt's
@@ -1094,8 +1099,8 @@ requests they opened or made commits in form a unit.
 - **Keys of older scopes.** A scope stored before its issue keys were kept
   gets them on the next extraction pass that finds its session unchanged,
   without a call.
-- **When.** The decision log's scheduler runs it, when the repository picks
-  it (Picking the scoper, below), for a session's
+- **When.** The decision log's scheduler runs it, when the repository turns
+  it on (Turning scopers on, below), for a session's
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
   scheduler runs one thing at a time, and `Run` holds a lock, so one run
@@ -1260,37 +1265,46 @@ no model call.
 - `baum internal units <owner/name> --run feature` runs it once and saves
   its units.
 
-## Picking the scoper
+## Turning scopers on
 
-A repository's settings pick its scoper (`repos.Settings.UnitScoper`: the
-session scoper unless `linear_issue`, `linear_project`, `time_window` or
-`feature`). Stacks and a person's groups are units of their own scopers,
-which no setting picks: they run beside the picked one and stay whichever
-is picked (`reviewgroups`, "Group scopers"). So does a unit a person changed
+A repository's settings turn on the scopers it runs, side by side
+(`repos.Settings.Scopers`: by default every one of `session`,
+`linear_issue`, `linear_project`, `time_window` and `feature`). Each keeps
+its own units, so the same work can be in a unit of each; after every run
+the chooser picks one unit per piece of open work, and only the chosen ones
+are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
+and a person's groups are units of their own scopers, which no setting
+turns off (`reviewgroups`, "Group scopers"). So is a unit a person changed
 on its page: it is the person's, and no scoper makes a unit holding any of
 its members again (`reviewgroups`, "Review units"). `UnitScopers` is the
 scheduler's units worker and readies a review's units:
 
-- **Run.** It runs the picked scoper and then removes the units of the other
-  scopers a repository can pick, so a repository's units are one scoper's.
-  Picking one again brings its units back under their IDs. A Linear scoper
-  while Linear is not connected (`linear.ErrNotConnected`) gives way to the
-  session scoper, so the units stay current; any other failed run, such as
-  a failed Linear request, changes nothing.
-- **When.** The scheduler runs it where it ran the session scoper (after a
-  session's scope). A tile review's `EnsureUnits` goes to the session
-  scoper's when it is picked; otherwise it runs the picked scoper, whose
-  Linear reads the cache mostly answers. A settings change, and Linear
-  connecting, has every picked repository whose units are not all the
-  picked scoper's (or that has none of a Linear scoper's) run it. The
-  daemon does the same every 15 minutes, and a repository on the
-  time-window or feature scoper then always runs it: its sprints move on
-  with time and commits land without a session, and features change as the
-  feature log places pull requests.
-- **By hand.** `baum internal units <owner/name> --run <scoper>` runs one
-  of the Linear, time-window or feature scopers as if picked, whatever the
-  settings pick: it saves its units and removes the other pickable
-  scopers' units. The next scheduled run goes back to the picked scoper.
+- **Run.** It runs every scoper that is on, then removes the units of the
+  ones that are off, then chooses among the units (`Store.ChooseUnits`,
+  with the repository's open pull requests). Turning one on again brings
+  its units back under their IDs. A Linear scoper while Linear is not
+  connected (`linear.ErrNotConnected`) is skipped and keeps its units; a
+  scoper whose run fails otherwise, such as on a failed Linear request,
+  keeps its units, and the others still run.
+- **When.** The scheduler runs the session scoper, when it is on, after a
+  session's scope. A tile review's `EnsureUnits` extracts the missing
+  scopes of its pull request's sessions and runs the session scoper when
+  any has one, and the other scopers that are on, whose Linear reads the
+  cache mostly answers. A settings change runs the scopers turned on since
+  a repository's last run that have no units, and the time-window scoper
+  when the sprint length changed (or the change is the first since the
+  daemon started); Linear connecting runs the
+  Linear and time-window scopers too. Every 15 minutes the daemon runs the
+  time-window, feature and Linear scopers that are on (`RefreshScopers`):
+  sprints move on with time and commits land without a session, features
+  change as the feature log places pull requests, and new pull requests
+  name Linear issues. Each removes the units of the scopers that are off
+  and chooses among the units.
+  Every run reads the settings and units under one lock (`run`), so a
+  setting turned off and on again while a run waits removes nothing.
+- **By hand.** `baum internal units <owner/name> --run <scoper>` runs any
+  one scoper whatever the settings turn on, saves its units beside the
+  other scopers' and chooses among them.
 
 ## Review unit sources
 

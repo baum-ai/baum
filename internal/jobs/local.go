@@ -35,6 +35,7 @@ import (
 	"github.com/baum-ai/baum/internal/reviewrefs"
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/tilelibrary"
+	"github.com/baum-ai/baum/internal/uistate"
 	"github.com/baum-ai/baum/review"
 	"github.com/baum-ai/baum/reviewv2"
 )
@@ -78,6 +79,10 @@ type Local struct {
 	// unit's intent, Linear issues and sibling pull requests; nil gives
 	// none.
 	UnitContext *assemble.UnitContext
+	// Reviews keeps each pull request's review record: a unit's member the
+	// reader approved at its head is done work in the unit's review. Nil
+	// reads none.
+	Reviews *uistate.Store
 }
 
 type identityVersions struct {
@@ -169,7 +174,7 @@ func (l *Local) Prepare(ctx context.Context, item Item) (Prepared, string, error
 	}{cfg.Budgets, cfg.Caps, selected.Version, reader.CacheIdentity()})
 	digest := sha256.Sum256(fingerprint)
 	list := pricing.Active()
-	p := Prepared{account: accountOf(reader), MaxTokens: cfg.Budgets.MaxTokens, MaxCalls: cfg.Budgets.MaxCalls, ConfigDigest: hex.EncodeToString(digest[:]), PriceVersion: list.Version(), Item: item, Repository: c.Repository, HeadSHA: pr.Head, BaseSHA: pr.Base, Backend: selected.Backend.Name(), Model: selected.Model, RequiresIsolationConfirmation: pr.Untrusted, Draft: pr.Draft, Closed: pr.Closed, GroupName: group.name, Members: group.members, Commits: group.commits, Unit: group.unit, Awaiting: group.awaiting}
+	p := Prepared{account: accountOf(reader), MaxTokens: cfg.Budgets.MaxTokens, MaxCalls: cfg.Budgets.MaxCalls, ConfigDigest: hex.EncodeToString(digest[:]), PriceVersion: list.Version(), Item: item, Repository: c.Repository, HeadSHA: pr.Head, BaseSHA: pr.Base, Backend: selected.Backend.Name(), Model: selected.Model, RequiresIsolationConfirmation: pr.Untrusted, Draft: pr.Draft, Closed: pr.Closed, GroupName: group.name, Members: group.members, Commits: group.commits, Unit: group.unit, Done: group.done, Awaiting: group.awaiting}
 	return p, list.Version(), nil
 }
 

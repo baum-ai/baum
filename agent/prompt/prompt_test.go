@@ -82,7 +82,7 @@ func TestUnknownBackendIsAnError(t *testing.T) {
 }
 
 func TestUnitInstructionsFollowTheSharedText(t *testing.T) {
-	unit := readFile(t, "review-unit-public-v1.md")
+	unit := readFile(t, "review-unit-public-v2.md")
 	for _, phrase := range []string{"members/<number>/head/", "members.json", "what the unit achieves", "pull requests fit together", "give it that section's `id`", "Do not write a section's\n  `pull_requests` or the document's `stack`"} {
 		if !strings.Contains(unit, phrase) {
 			t.Errorf("the unit text does not say %q", phrase)

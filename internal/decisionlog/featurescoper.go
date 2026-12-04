@@ -11,7 +11,7 @@ import (
 )
 
 // FeatureScoperName names the feature scoper on its units, as a
-// repository's settings pick it (repos.Settings.UnitScoper).
+// repository's settings turn it on (repos.Settings.UnitScopers).
 const FeatureScoperName = "feature"
 
 // MethodInFeature is a feature unit's open pull request: the feature log

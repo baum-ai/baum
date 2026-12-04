@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -57,6 +58,11 @@ type StagedRun struct {
 	// text has at most UnitOverviewWords words, it has at most
 	// UnitMaxSections sections, and its context keeps only its area.
 	Unit bool
+	// OpenHunks, for a unit with done members (merged or approved, read as
+	// context), are the hunks of its members to review: each must be in a
+	// section, and only sections holding one count toward UnitMaxSections.
+	// Nil holds every hunk to the outline's own rules.
+	OpenHunks []string
 	// UnitContext is the review units the pull request is in, as the
 	// outline reads them (assemble.UnitContext.Text), masked; empty when it
 	// is in none, and then the outline's prompt is as without units. Only the
@@ -445,7 +451,7 @@ func (s *stagedReview) outlineStage(ctx context.Context) error {
 		// The bound is asked while repairs remain; the last pass is taken
 		// as it is rather than failing the whole review over its length.
 		if s.run.Unit && pass.Number <= pass.Repairs {
-			findings = strings.Trim(findings+"\n"+unitOutlineFindings(prepared), "\n")
+			findings = strings.Trim(findings+"\n"+unitOutlineFindings(prepared, s.run.OpenHunks), "\n")
 		}
 		outline = prepared
 		s.log(ctx, StageOutline, pass.Number, findings, prepared)
@@ -828,13 +834,17 @@ func (o *Outcome) add(stage Outcome) {
 
 // unitOutlineFindings are the findings of a unit's outline longer than one
 // review: an overview text over UnitOverviewWords words, or more than
-// UnitMaxSections sections; "" when there are none.
-func unitOutlineFindings(outline []byte) string {
+// UnitMaxSections sections; and, with open (StagedRun.OpenHunks), hunks of
+// work to review in no section, where only sections holding one count; ""
+// when there are none.
+func unitOutlineFindings(outline []byte, open []string) string {
 	var document struct {
 		Summary struct {
 			Text string `json:"text"`
 		} `json:"summary"`
-		Sections []json.RawMessage `json:"sections"`
+		Sections []struct {
+			Hunks []string `json:"hunks"`
+		} `json:"sections"`
 	}
 	if json.Unmarshal(outline, &document) != nil {
 		return ""
@@ -843,8 +853,26 @@ func unitOutlineFindings(outline []byte) string {
 	if n := len(strings.Fields(document.Summary.Text)); n > UnitOverviewWords {
 		findings = append(findings, fmt.Sprintf("summary text has %d words; the overview of several pull requests has at most %d: say what the unit achieves and how its pull requests fit together, and leave each part's specifics to its section", n, UnitOverviewWords))
 	}
-	if n := len(document.Sections); n > UnitMaxSections {
+	n, placed := 0, map[string]bool{}
+	for _, section := range document.Sections {
+		for _, id := range section.Hunks {
+			placed[id] = true
+		}
+		if open == nil || slices.ContainsFunc(section.Hunks, func(id string) bool { return slices.Contains(open, id) }) {
+			n++
+		}
+	}
+	if n > UnitMaxSections {
 		findings = append(findings, fmt.Sprintf("sections: %d sections; a review of several pull requests has at most %d: merge the sections that make one change together, keeping every hunk in a section", n, UnitMaxSections))
+	}
+	var missing []string
+	for _, id := range open {
+		if !placed[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		findings = append(findings, fmt.Sprintf("sections: %d hunks of pull requests to review are in no section (%s): put each in the section of the change it makes; only done members' hunks may stay out", len(missing), strings.Join(missing, ", ")))
 	}
 	return strings.Join(findings, "\n")
 }

@@ -57,6 +57,8 @@ type groupInputs struct {
 	name, members, commits string
 	// unit: the group is a review unit.
 	unit bool
+	// done is Prepared.Done.
+	done string
 	// awaiting, with Item.AwaitMembers, are the members without a saved
 	// review of their current head.
 	awaiting []int
@@ -90,6 +92,7 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 	}
 	out := groupInputs{name: group.Name, unit: unit != nil}
 	parts := make([]string, 0, len(group.Members))
+	var done []string
 	var missing []int
 	for _, number := range group.Members {
 		pr, err := readPull(ctx, reader, repository, number)
@@ -116,7 +119,11 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 			if err != nil {
 				continue
 			}
+			done = append(done, strconv.Itoa(number)+":"+reviewgroups.StateMerged)
 		} else {
+			if unit != nil && reviewgroups.ApprovedAt(l.Reviews, c.Repository, number, pr.Head) {
+				done = append(done, strconv.Itoa(number)+":"+reviewgroups.StatusApproved)
+			}
 			switch {
 			case err != nil:
 				missing = append(missing, number)
@@ -144,7 +151,7 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 	if !await {
 		out.awaiting = nil
 	}
-	out.members = strings.Join(parts, ",")
+	out.members, out.done = strings.Join(parts, ","), strings.Join(done, ",")
 	if unit != nil {
 		out.commits = strings.Join(unit.Commits(), ",")
 	}
@@ -182,9 +189,20 @@ func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.St
 	if err != nil {
 		return nil, nil, err
 	}
+	// The members that are done work, and why (Prepared.Done).
+	done := map[int]string{}
+	if p.Done != "" {
+		for part := range strings.SplitSeq(p.Done, ",") {
+			number, status, _ := strings.Cut(part, ":")
+			if n, err := strconv.Atoi(number); err == nil {
+				done[n] = status
+			}
+		}
+	}
 	reviews := make([]reviewgroups.MemberReview, 0, len(members))
 	var missing []int
 	for i, member := range members {
+		members[i].Done = done[member.Number]
 		latest, err := versions.Latest(ctx, store.Key{Repository: p.Repository, Number: member.Number})
 		if errors.Is(err, store.ErrNotFound) {
 			missing = append(missing, member.Number)
@@ -194,7 +212,7 @@ func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.St
 			return nil, nil, err
 		}
 		members[i].ReviewVersion = latest.Metadata.Version
-		reviews = append(reviews, reviewgroups.MemberReview{Number: member.Number, Head: member.Head, Version: latest.Metadata.Version, Document: latest.Document})
+		reviews = append(reviews, reviewgroups.MemberReview{Number: member.Number, Head: member.Head, Version: latest.Metadata.Version, Document: latest.Document, Status: done[member.Number]})
 	}
 	if len(missing) > 0 {
 		return nil, nil, &MembersNeedReviewsError{Numbers: missing}

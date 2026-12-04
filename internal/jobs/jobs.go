@@ -202,6 +202,10 @@ type Prepared struct {
 	Commits string `json:"commits,omitempty"`
 	// Unit: the group is a review unit, as the app names its job.
 	Unit bool `json:"unit,omitempty"`
+	// Done are a unit's members that are done work, read as context and not
+	// reviewed again, each with why ("7:merged,9:approved"): merged, or
+	// approved by the reader at the head prepared.
+	Done string `json:"done,omitempty"`
 	// Awaiting are the members a group job found without a saved review of
 	// their current head (only with Item.AwaitMembers): their reviews were
 	// queued with it.

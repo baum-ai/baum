@@ -24,6 +24,7 @@ import {
   appURL,
   backTo,
   automaticLabel,
+  doneSection,
   generateGroup,
   groupKind,
   groupDocumentRequest,
@@ -768,6 +769,7 @@ function GroupReviewPage({
               repository={group.repository}
               linkPrefix={back.prefix}
               edit={editing}
+              approved={group.unit.approved}
             />
           ) : (
             <div className="local-group-fold">
@@ -1137,6 +1139,9 @@ function GroupReviewPage({
           </>
         }
         renderSectionLabels={sectionLabels}
+        // A unit review's section of only merged or approved work is done
+        // work, read as context.
+        sectionDone={(section) => doneSection(group, section.pull_requests)}
         // A draft is no saved version: the daemon has no patches of it.
         hunkPatches={showingDraft ? undefined : patches}
         {...rail}

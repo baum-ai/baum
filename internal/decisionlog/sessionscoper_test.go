@@ -291,6 +291,40 @@ func TestSessionScoperCutsALargeSessionUnit(t *testing.T) {
 	}
 }
 
+// Only open pull requests cut a session's work: merged ones join beside
+// them as far as there is room, the latest first, closed ones are left out,
+// and a session whose pull requests all merged makes no unit.
+func TestSessionScoperCutsByOpenWork(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	var created []int
+	for n := 1; n <= 12; n++ {
+		state := "open"
+		if n <= 9 {
+			state = "closed"
+		}
+		pull(t, f, n, state, "PR "+strconv.Itoa(n), "", "b", f.clock.now)
+		created = append(created, n)
+	}
+	pull(t, f, 20, "closed", "Done", "", "c", f.clock.now)
+	// All closed ones merged but #8, which closed unmerged.
+	if _, err := f.store.db.Exec(`UPDATE pull_request SET merged_at=1 WHERE state='closed' AND number<>8`); err != nil {
+		t.Fatal(err)
+	}
+	scoped(t, f, "a", created)
+	scoped(t, f, "b", []int{20})
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	if len(units) != 1 || units[0].Title != "Work of a" {
+		t.Fatalf("%+v", units)
+	}
+	if got := units[0].PullRequests(); !slices.Equal(got, []int{4, 5, 6, 7, 9, 10, 11, 12}) {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestSessionScoperLeavesARepositoryTurnedOff(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
@@ -311,6 +345,15 @@ func TestComponentsStopGrowingAtTheCap(t *testing.T) {
 	}
 	got := components(sessions)
 	if len(got) != 3 || len(got[0]) != maxUnitSessions || len(got[1]) != 1 {
+		t.Fatalf("%v", got)
+	}
+	// Done pull requests do not count toward the cap of open ones.
+	a := unitSession{scope: SessionScope{SessionID: "a"}, pulls: []unitPull{{Number: 1}}}
+	b := unitSession{scope: SessionScope{SessionID: "b"}, pulls: []unitPull{{Number: 1}}}
+	for n := 2; n <= reviewgroups.MaxUnitPullRequests+4; n++ {
+		b.pulls = append(b.pulls, unitPull{Number: n, Done: n > 2})
+	}
+	if got := components([]unitSession{a, b}); len(got) != 1 {
 		t.Fatalf("%v", got)
 	}
 }

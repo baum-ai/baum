@@ -431,6 +431,9 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 			continued.UnitContext = unitContext(runCtx, read, &b, redactor)(wait)
 			stop()
 		}
+		if o.Group != nil {
+			continued.OpenHunks = openHunks(o.Group.Members, hunkMembers, b.Diff)
+		}
 		if o.Group != nil && len(o.Group.MemberSections) > 0 {
 			if continued.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff, hunkMembers); err != nil {
 				return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))

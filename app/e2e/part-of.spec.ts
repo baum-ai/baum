@@ -28,7 +28,7 @@ test("a pull request in a unit shows it, with each member and why it is there", 
   await expect(toggle).toHaveText(
     // DEMO-42 was read from Linear lately and DEMO-99 is a member; DEMO-41,
     // which #3's branch names, counts once Linear has read it.
-    /Feature\s*Reuse the hosted review viewer\s*3 pull requests · 2 issues/,
+    /Feature\s*Reuse the hosted review viewer\s*2 to review · 1 merged · 2 issues/,
   );
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
@@ -58,7 +58,7 @@ test("a pull request in a unit shows it, with each member and why it is there", 
   );
   // Opening the unit reads the issues not read lately: DEMO-41 joins and
   // Linear does not find DEMO-99, which keeps its key.
-  await expect(toggle).toHaveText(/3 pull requests · 3 issues/);
+  await expect(toggle).toHaveText(/2 to review · 1 merged · 3 issues/);
   await expect(unit.getByRole("link", { name: "Extract the review header" })).toHaveCount(2);
   await expect(unit.getByText("DEMO-99")).toBeVisible();
   await expect(unit.getByText("Not read from Linear")).toBeVisible();
@@ -91,7 +91,9 @@ test("a pull request in several units lists each, and one in none shows no strip
   await expect(unitToggles(page)).toHaveCount(2);
   // Units made together have no order between them.
   const fix = unitToggles(page).filter({ hasText: "Keep the review head readable when narrow" });
-  await expect(fix).toHaveText(/Fix\s*Keep the review head readable when narrow\s*2 pull requests/);
+  await expect(fix).toHaveText(
+    /Fix\s*Keep the review head readable when narrow\s*1 to review · 1 merged/,
+  );
   await fix.click();
   const unit = page.getByRole("region", { name: "Unit Keep the review head readable when narrow" });
   await expect(unit.getByText("Holds commits made by session needs-e2e (1).")).toBeVisible();

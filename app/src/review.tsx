@@ -323,6 +323,7 @@ export function LocalReview({
   refresh,
   live = [],
   groups = [],
+  unitApprovals,
   fix,
   fixState = { starting: false, error: "" },
   fixJob,
@@ -344,6 +345,8 @@ export function LocalReview({
   live?: LiveSession[];
   /** The review groups this pull request belongs to. */
   groups?: { id: string; name: string; stack?: boolean }[];
+  /** Each review unit's open pull requests the reader approved, by unit ID. */
+  unitApprovals?: Record<string, number[]>;
   /** Starts the fix at once; absent when the pull request has no clone. */
   fix?: () => void;
   /** The fix asked for here: starting, or why it did not start. */
@@ -1178,6 +1181,7 @@ export function LocalReview({
                         number={pr.number}
                         linkPrefix={back.prefix}
                         approvedVia={approvedVia}
+                        approvals={unitApprovals}
                       />
                     ) : undefined,
                   // Generating the review again is about the review, so it sits

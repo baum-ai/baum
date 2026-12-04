@@ -3,6 +3,7 @@ package decisionlog
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -336,63 +337,214 @@ func TestBriefCutsLongDescriptionsAtALine(t *testing.T) {
 	}
 }
 
-func TestUnitScopersRunThePickedScoper(t *testing.T) {
+func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	ctx := context.Background()
 	f, units, issues := newLinearFixture(t)
 	f.registry.prefs.Automatic = true
 	session := &SessionScoper{Scopes: &Scopes{Store: f.store, Registry: f.registry}, Units: units}
 	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Session: session,
 		Others: map[string]UnitRunner{LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues}}}
-	// The default is the session scoper: the session's scope makes a unit.
+	count := func() map[string]int {
+		got, _ := units.Units(ctx, "o/r", "")
+		n := map[string]int{}
+		for _, u := range got {
+			n[u.Scoper]++
+		}
+		return n
+	}
+	// The session scoper alone: the session's scope makes a unit.
+	f.registry.settings.UnitScopers = []string{SessionScoperName}
 	if err := scopers.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := units.Units(ctx, "o/r", ""); len(got) != 1 || got[0].Scoper != SessionScoperName {
-		t.Fatalf("%+v", got)
+	if got := count(); !maps.Equal(got, map[string]int{SessionScoperName: 1}) {
+		t.Fatal(got)
 	}
-	// Picking the Linear issue scoper: nothing changes while Linear cannot
-	// be read, then its units replace the session scoper's.
-	f.registry.settings.UnitScoper = LinearIssueScoperName
+	// Turning the Linear issue scoper on too: the settings change runs it,
+	// and nothing changes while Linear cannot be read; the next 15-minute
+	// refresh brings its units beside the session scoper's.
+	f.registry.settings.UnitScopers = []string{SessionScoperName, LinearIssueScoperName}
 	issues.err = linear.ErrUnavailable
-	scopers.Refresh(ctx, "o/r")
-	if got, _ := units.Units(ctx, "o/r", ""); len(got) != 1 || got[0].Scoper != SessionScoperName {
-		t.Fatalf("%+v", got)
+	scopers.Refresh(ctx, "o/r", true)
+	if got := count(); !maps.Equal(got, map[string]int{SessionScoperName: 1}) {
+		t.Fatal(got)
 	}
 	issues.err = nil
-	scopers.Refresh(ctx, "o/r")
-	got, _ := units.Units(ctx, "o/r", "")
-	if len(got) != 2 || slices.ContainsFunc(got, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {
-		t.Fatalf("%+v", got)
+	scopers.Refresh(ctx, "o/r", false, RefreshScopers...)
+	both := map[string]int{SessionScoperName: 1, LinearIssueScoperName: 2}
+	if got := count(); !maps.Equal(got, both) {
+		t.Fatal(got)
 	}
-	// Linear disconnected: the session scoper keeps the units current.
-	sessionID := ""
-	if removed, _ := units.RemovedUnits(ctx, "o/r", SessionScoperName); len(removed) == 1 {
-		sessionID = removed[0].ID
-	}
+	before, _ := units.Units(ctx, "o/r", "")
+	// Linear disconnected: its scoper is skipped on a review, and nothing
+	// fails; a session's scope runs the session scoper alone.
 	issues.err = linear.ErrNotConnected
+	scopers.EnsureUnits(ctx, "o/r", nil)
 	if err := scopers.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := units.Units(ctx, "o/r", ""); len(got) != 1 || got[0].ID != sessionID {
-		t.Fatalf("%+v", got)
+	if got := count(); !maps.Equal(got, both) {
+		t.Fatal(got)
 	}
-	// Linear connects again: its units come back under their IDs.
+	// Turning the session scoper off removes only its unit; on again (the
+	// default, every scoper), it comes back under its ID.
 	issues.err = nil
-	scopers.Refresh(ctx, "o/r")
-	if back, _ := units.Units(ctx, "o/r", ""); len(back) != 2 || !slices.ContainsFunc(back, func(u reviewgroups.Unit) bool { return u.ID == got[0].ID }) ||
-		slices.ContainsFunc(back, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {
-		t.Fatalf("%+v %+v", back, got)
+	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	if got := count(); !maps.Equal(got, map[string]int{LinearIssueScoperName: 2}) {
+		t.Fatal(got)
 	}
-	// Back to the session scoper: its unit returns under its ID.
-	removed, _ := units.RemovedUnits(ctx, "o/r", SessionScoperName)
-	f.registry.settings.UnitScoper = ""
-	scopers.Refresh(ctx, "o/r")
-	got, _ = units.Units(ctx, "o/r", "")
-	if len(got) != 1 || got[0].ID != removed[0].ID {
-		t.Fatalf("%+v %+v", got, removed)
+	f.registry.settings.UnitScopers = nil
+	scopers.Refresh(ctx, "o/r", true)
+	after, _ := units.Units(ctx, "o/r", "")
+	ids := func(us []reviewgroups.Unit) []string {
+		out := []string{}
+		for _, u := range us {
+			out = append(out, u.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if !slices.Equal(ids(before), ids(after)) {
+		t.Fatalf("%+v\n%+v", before, after)
 	}
 	if !slices.Contains(repos.UnitScopers, LinearIssueScoperName) || !slices.Contains(repos.UnitScopers, LinearProjectScoperName) ||
 		!slices.Contains(repos.UnitScopers, SessionScoperName) {
 		t.Fatal("the scopers' names are the setting's")
+	}
+}
+
+// A run between a settings save and its refresh leaves the scoper the save
+// turned on to that refresh.
+func TestUnitScopersRefreshRunsAScoperTurnedOnAfterAnotherRun(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	f.registry.prefs.Automatic = true
+	session := &SessionScoper{Scopes: &Scopes{Store: f.store, Registry: f.registry}, Units: units}
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Session: session,
+		Others: map[string]UnitRunner{LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues}}}
+	f.registry.settings.UnitScopers = []string{SessionScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	f.registry.settings.UnitScopers = []string{SessionScoperName, LinearIssueScoperName}
+	if err := scopers.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	scopers.Refresh(ctx, "o/r", true)
+	if got, _ := units.Units(ctx, "o/r", LinearIssueScoperName); len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A refresh waiting on another run reads the settings once it runs: a
+// scoper turned off and on again meanwhile keeps its units.
+func TestUnitScopersRefreshReadsTheSettingsItActsOn(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units,
+		Others: map[string]UnitRunner{LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues}}}
+	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	if got, _ := units.Units(ctx, "o/r", LinearIssueScoperName); len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	// Off, and a refresh waits on the lock; on again before it runs.
+	f.registry.settings.UnitScopers = []string{}
+	scopers.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		scopers.Refresh(ctx, "o/r", true)
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
+	scopers.mu.Unlock()
+	<-done
+	if got, _ := units.Units(ctx, "o/r", LinearIssueScoperName); len(got) != 2 {
+		t.Fatalf("a stale read removed the units: %+v", got)
+	}
+}
+
+// fixedRunner saves one unit of scoper holding pull requests, under the ID
+// it had.
+type fixedRunner struct {
+	units  *reviewgroups.Store
+	scoper string
+	pulls  []int
+}
+
+func (r fixedRunner) Run(ctx context.Context, repository string) error {
+	current, err := r.units.Units(ctx, repository, r.scoper)
+	if err != nil {
+		return err
+	}
+	u := reviewgroups.Unit{Title: "Login and caching"}
+	if len(current) > 0 {
+		u.ID = current[0].ID
+	}
+	for _, n := range r.pulls {
+		u.Members = append(u.Members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1})
+	}
+	_, err = r.units.ReplaceUnits(ctx, repository, r.scoper, []reviewgroups.Unit{u})
+	return err
+}
+
+func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Others: map[string]UnitRunner{
+		LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues},
+		FeatureScoperName:     fixedRunner{units: units, scoper: FeatureScoperName, pulls: []int{10, 12}},
+	}}
+	f.registry.settings.UnitScopers = []string{LinearIssueScoperName, FeatureScoperName}
+	run := func() (chosen, all []reviewgroups.Unit) {
+		t.Helper()
+		scopers.Refresh(ctx, "o/r", false, RefreshScopers...)
+		chosen, _ = units.Units(ctx, "o/r", "")
+		all, _ = units.Candidates(ctx, "o/r")
+		return chosen, all
+	}
+	// The feature unit holds both open pull requests, each of which an
+	// issue unit holds alone: the whole work wins.
+	chosen, all := run()
+	if len(all) != 3 || len(chosen) != 1 || chosen[0].Scoper != FeatureScoperName {
+		t.Fatalf("chosen %+v of %+v", chosen, all)
+	}
+	again, allAgain := run()
+	if !slices.EqualFunc(again, chosen, func(a, b reviewgroups.Unit) bool { return a.ID == b.ID && a.Choice == b.Choice }) || len(allAgain) != 3 {
+		t.Fatalf("a second run chose %+v, then %+v", chosen, again)
+	}
+}
+
+// countingRunner counts its runs.
+type countingRunner struct{ runs int }
+
+func (c *countingRunner) Run(context.Context, string) error {
+	c.runs++
+	return nil
+}
+
+// A settings change that changes the sprint length scopes the sprints
+// again; one that changes something else does not.
+func TestUnitScopersRefreshRescopesSprintsOfANewLength(t *testing.T) {
+	ctx := context.Background()
+	f, units, _ := newLinearFixture(t)
+	window := &countingRunner{}
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Others: map[string]UnitRunner{WindowScoperName: window}}
+	f.registry.settings.UnitScopers = []string{WindowScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	if window.runs != 1 {
+		t.Fatalf("first refresh ran the sprints %d times", window.runs)
+	}
+	if _, err := units.ReplaceUnits(ctx, "o/r", WindowScoperName, []reviewgroups.Unit{{Title: "Week", Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(1)}}}}); err != nil {
+		t.Fatal(err)
+	}
+	scopers.Refresh(ctx, "o/r", true)
+	if window.runs != 1 {
+		t.Fatalf("an unchanged length ran the sprints again: %d", window.runs)
+	}
+	f.registry.settings.UnitWindowDays = 7
+	scopers.Refresh(ctx, "o/r", true)
+	if window.runs != 2 {
+		t.Fatalf("a new length ran the sprints %d times, want 2", window.runs)
 	}
 }

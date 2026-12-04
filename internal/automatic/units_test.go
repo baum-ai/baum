@@ -127,6 +127,34 @@ func TestUnitReviewFollowsItsMembers(t *testing.T) {
 	h.want(first, joined, member, pushed, left)
 }
 
+// Only chosen units are reviewed: a feature unit holding the same pull
+// requests as the session's loses to it and queues nothing.
+func TestOnlyChosenUnitsAreReviewed(t *testing.T) {
+	h := newHarness(t)
+	unit, groups := withUnits(t, h)
+	open := h.authored("a1", "b1")
+	h.observe(open...)
+	h.reviewed[1], h.reviewed[2] = "a1", "b1"
+	ids := unit([]int{1, 2})
+	ctx := context.Background()
+	if _, err := groups.ReplaceUnits(ctx, "org/repo", "feature", []reviewgroups.Unit{{Title: "Notes", Members: []reviewgroups.Member{
+		{Ref: reviewgroups.PullRequestRef(1)}, {Ref: reviewgroups.PullRequestRef(2)}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := groups.ChooseUnits(ctx, "org/repo", map[int]bool{1: true, 2: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.pass()
+	h.waitIdle()
+	h.pass()
+	h.want("org/repo#group@1@a1,2@b1:unit_changed")
+	for _, j := range h.queue.List() {
+		if j.Group != "" && j.Group != ids[0] {
+			t.Fatalf("a unit not chosen was reviewed: %+v", j)
+		}
+	}
+}
+
 // A member GitHub shows at a newer head than discovery did is reviewed
 // before the unit, which never reads its older review at the new head.
 func TestUnitReviewWaitsForAPushDiscoveryHasNotSeen(t *testing.T) {

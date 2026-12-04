@@ -1,6 +1,7 @@
 package reviewgroups
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -21,12 +22,18 @@ type MemberReview struct {
 	// Version and Document are the member's latest saved review.
 	Version  int
 	Document []byte
+	// Status is StateMerged or StatusApproved for a member that is done
+	// work, read as context; empty for one to review.
+	Status string
 }
 
 // memberContext is one entry of members.json.
 type memberContext struct {
-	Number        int    `json:"number"`
-	Title         string `json:"title"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	// Status is "open", to review, or the done work's StateMerged or
+	// StatusApproved.
+	Status        string `json:"status"`
 	Head          string `json:"head"`
 	ReviewVersion int    `json:"review_version"`
 	// ReviewedHead is the head the saved review read; it differs from Head
@@ -64,7 +71,8 @@ const maxMemberContextBytes = 24 << 10
 const missingDetailsNote = "Details for this section are unavailable."
 
 // MembersFile is members.json, the members' saved reviews in brief for the
-// group run: each member's title, the head the run reviews, and its review's
+// group run: each member's title, whether it is to review or done work, the
+// head the run reviews, and its review's
 // summary, current sections (with their MemberSectionID and hunks) and active
 // risks. Stale sections and mitigated risks are left out, and so is what does
 // not fit a member's share.
@@ -109,7 +117,7 @@ func MembersFile(members []MemberReview) ([]byte, error) {
 			return nil, fmt.Errorf("the saved review of #%d: %w", member.Number, err)
 		}
 		entry := memberContext{
-			Number: member.Number, Title: doc.Summary.Title, Head: member.Head, ReviewVersion: member.Version,
+			Number: member.Number, Title: doc.Summary.Title, Status: cmp.Or(member.Status, "open"), Head: member.Head, ReviewVersion: member.Version,
 			ReviewedHead: doc.Review.Head, Summary: doc.Summary.Text, ChangeKind: doc.Summary.ChangeKind, Sections: []memberSection{},
 		}
 		if doc.Summary.RiskScore != nil {
