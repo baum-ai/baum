@@ -198,12 +198,18 @@ the same keys (`useSettingsKeys`: Shift+J/K between sections, 1 to 3, j/k
 through the section's controls, Esc back to the list). Esc on the list, `u`, or the back link return to Repositories. The
 sections are **Reviews** (automatic reviews for this repository, decision
 capture and **Review units**, setting rows saved as they change with "Saved" by
-the heading, as Settings' sections are; Review units is a switch per unit scoper
-the repository runs side by side, `unit_scopers` (all on when absent): agent
+the heading, as Settings' sections are; **Review units**, under its own
+subheading that says how baum picks one unit per piece of work where groupings
+overlap, is a switch per unit scoper the repository runs side by side,
+`unit_scopers` (all on when absent), each saying what it groups: agent
 sessions, features, Linear issues, Linear projects and sprints, with **Sprint
-length** (`unit_window_days`, one to four weeks) while sprints are on, and
-while a Linear one is on and Linear is not connected a notice offers **Connect Linear**,
-which starts the same sign-in as Settings › Integrations), **Prompts** (below; its line counts the custom ones and
+length** (`unit_window_days`, one to four weeks) while sprints are on. While a
+Linear one is on and Linear is not connected, a notice under the Linear rows
+says they make no units until it is, with **Connect Linear** (which starts the
+same sign-in as Settings › Integrations) or **Reconnect Linear**; where
+connecting cannot help it shows the daemon's message instead, with **Try
+again** while the credential store is locked. With every switch off, a line
+says the repository gets no units beyond stacks and the person's groups), **Prompts** (below; its line counts the custom ones and
 shows an attention dot as Settings › Prompts does) and **Registration** (the local
 clone, and **Remove registration**, which returns to the list). A repository not
 registered, or no longer, shows "This repository is not registered" with a link

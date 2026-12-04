@@ -38,35 +38,35 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
     id: "session",
     one: "Agent session",
     name: "Agent sessions",
-    detail: "Group work by the goal of each agent session and the pull requests it opened.",
+    detail: "A session's goal and the pull requests it opened or committed to.",
   },
   {
     id: "feature",
     one: "Feature",
     name: "Features",
     detail:
-      "Group work by feature of the feature log: its open pull requests, with its merged ones as context.",
+      "Features baum found in the repository's history: each one's open pull requests, with its merged ones as context.",
   },
   {
     id: "linear_issue",
     one: "Linear issue",
     name: "Linear issues",
     detail:
-      "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
+      "Pull requests and sessions of the last 30 days that name an issue, around its open work.",
   },
   {
     id: "linear_project",
     one: "Linear project",
     name: "Linear projects",
     detail:
-      "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
+      "The same work across a project's issues, with the project's description as the intent.",
   },
   {
     id: "time_window",
     one: "Sprint",
     name: "Sprints",
     detail:
-      "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
+      "Work merged in a Linear cycle or a 1–4 week window, including commits without a pull request.",
   },
 ];
 /** A repository's tile settings: the library types pinned to it. */

@@ -2617,6 +2617,25 @@ dialog.local-dialog-wide {
   font-size: var(--text-base);
   font-weight: 600;
 }
+/* A subheading with a line under it, over the panel it names. */
+.settings-subhead-block {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.75rem;
+}
+.settings-subhead-block > * {
+  margin: 0;
+}
+/* A notice that belongs to the rows above it, inside their panel. */
+.settings-row-notice {
+  padding: 0 1.25rem 0.875rem;
+}
+.settings-row-notice:empty {
+  display: none;
+}
+.settings-row-notice + .settings-row {
+  border-top: 1px solid var(--border-subtle);
+}
 .settings-saved {
   margin: 0;
   font-size: var(--text-xs);

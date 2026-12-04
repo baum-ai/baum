@@ -7,6 +7,7 @@ import { ListRow } from "@baum/viewer/components/list-row";
 import { usePreferences, type HowItWorksChoice, type PageModifier } from "./preferences";
 import { PlanUsageSettings } from "./plan-usage-settings";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -3202,32 +3203,48 @@ function RepositoryReviews({
             onChange={(event) => change({ decisions: event.target.checked })}
           />
         </SettingRow>
-        <SettingRow
-          label="Review units"
-          detail="Each grouping that is on makes its own units. Stacks and groups you make are always on."
-        />
+      </div>
+      <div className="settings-subhead-block">
+        <h3 id="repository-units-heading" className="settings-subhead">
+          Review units
+        </h3>
+        <p className="settings-row-detail">
+          Each grouping that is on gathers related work into units reviewed together. Where they
+          overlap, baum shows one unit per piece of work, preferring the firmest link and a whole
+          unit over a part; a unit's page lists the others. Stacks and groups you make are always
+          units.
+        </p>
+      </div>
+      <div
+        role="group"
+        aria-labelledby="repository-units-heading"
+        className="local-panel settings-list"
+      >
         {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
-          <SettingRow
-            key={scoper}
-            label={name}
-            htmlFor={`repository-unit-scoper-${scoper}`}
-            detail={detail}
-          >
-            <input
-              id={`repository-unit-scoper-${scoper}`}
-              type="checkbox"
-              role="switch"
-              className="local-switch"
-              checked={draft.scopers.includes(scoper)}
-              onChange={(event) =>
-                change({
-                  scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
-                    id === scoper ? event.target.checked : latest.current.scopers.includes(id),
-                  ),
-                })
-              }
-            />
-          </SettingRow>
+          <Fragment key={scoper}>
+            <SettingRow label={name} htmlFor={`repository-unit-scoper-${scoper}`} detail={detail}>
+              <input
+                id={`repository-unit-scoper-${scoper}`}
+                type="checkbox"
+                role="switch"
+                className="local-switch"
+                checked={draft.scopers.includes(scoper)}
+                onChange={(event) =>
+                  change({
+                    scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
+                      id === scoper ? event.target.checked : latest.current.scopers.includes(id),
+                    ),
+                  })
+                }
+              />
+            </SettingRow>
+            {scoper === "linear_project" &&
+            (draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project")) ? (
+              <div className="settings-row-notice">
+                <LinearConnectPrompt needed="Linear issues and Linear projects make no units until Linear is connected." />
+              </div>
+            ) : null}
+          </Fragment>
         ))}
         {draft.scopers.includes("time_window") ? (
           <SettingRow
@@ -3250,8 +3267,15 @@ function RepositoryReviews({
           </SettingRow>
         ) : null}
       </div>
-      {draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project") ? (
-        <LinearConnectPrompt needed="this repository's Linear issue and project units need it." />
+      {draft.scopers.length === 0 ? (
+        <p
+          id="repository-units-none"
+          role="status"
+          className="settings-row-detail settings-caution"
+        >
+          With every grouping off, baum makes no units for this repository. Stacks and groups you
+          make are still reviewed together.
+        </p>
       ) : null}
     </section>
   );
