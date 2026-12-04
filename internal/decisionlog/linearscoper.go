@@ -112,6 +112,9 @@ type linearMention struct {
 	// open is a pull request that is open; kind is a session scope's kind.
 	open bool
 	kind reviewgroups.Kind
+	// workspace is the Linear workspace of the link a pull request names
+	// the key in alone, "" for none.
+	workspace string
 }
 
 // Scope returns a unit per Linear issue (or project) an open pull request
@@ -136,6 +139,11 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 	if err != nil {
 		return nil, err
 	}
+	// A link to another workspace's issue names none of the connected one's.
+	mentions = slices.DeleteFunc(mentions, func(m linearMention) bool {
+		issue, ok := issues[m.key]
+		return ok && m.workspace != "" && !strings.EqualFold(m.workspace, workspaceOf(issue.URL))
+	})
 	// Work that names an issue and one of its sub-issues is the sub-issue's.
 	named := map[reviewgroups.Ref][]string{}
 	for _, m := range mentions {
@@ -646,74 +654,15 @@ func compareKeys(a, b string) int {
 	return cmp.Or(strings.Compare(ta, tb), x-y)
 }
 
-// brief is the start of a description as a unit's intent, as plain text:
-// its first prose paragraphs, up to the next heading or list, without
-// Markdown's heading marks, emphasis and link targets; a description of
-// lists alone gives its first list's items, a line each. It is cut at a line
-// or a space within maxLinearIntent bytes, marked as cut.
+// brief is the start of a description as a unit's intent: all of it when
+// short, else its lines up to maxLinearIntent bytes, marked as cut.
 func brief(text string) string {
-	var paras, items, lines []string
-	flush := func() {
-		if len(lines) > 0 {
-			paras, lines = append(paras, strings.Join(lines, " ")), nil
-		}
-	}
-	for line := range strings.Lines(strings.ReplaceAll(text, "\r\n", "\n")) {
-		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "> "))
-		heading := markdownHeading.MatchString(line) || markdownStrong.MatchString(line)
-		item := markdownItem.FindStringIndex(line)
-		switch {
-		case (heading || item != nil) && (len(paras) > 0 || len(lines) > 0):
-			// A heading or list after prose ends the intent.
-			flush()
-			return cutIntent(strings.Join(paras, "\n\n"))
-		case heading:
-		case item != nil:
-			if len(items) == 0 || len(items) > 0 && items[len(items)-1] != "" {
-				items = append(items, plainMarkdown(line[item[1]:]))
-			}
-		case line == "":
-			flush()
-			// A blank line ends the first list.
-			if len(items) > 0 && items[len(items)-1] != "" {
-				items = append(items, "")
-			}
-		default:
-			lines = append(lines, plainMarkdown(line))
-		}
-	}
-	flush()
-	if len(paras) == 0 {
-		return cutIntent(strings.TrimSpace(strings.Join(items, "\n")))
-	}
-	return cutIntent(strings.Join(paras, "\n\n"))
-}
-
-var (
-	markdownHeading = regexp.MustCompile(`^#{1,6}(\s|$)`)
-	// markdownStrong is a line in bold alone, written as a heading.
-	markdownStrong = regexp.MustCompile(`^(\*\*|__)[^*_]+(\*\*|__):?$`)
-	// markdownItem is a list item's marker, and a task's box.
-	markdownItem = regexp.MustCompile(`^(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?`)
-	markdownLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
-)
-
-// plainMarkdown is a line without Markdown's emphasis and link targets.
-func plainMarkdown(line string) string {
-	line = markdownLink.ReplaceAllString(line, "$1")
-	return strings.NewReplacer("**", "", "__", "").Replace(line)
-}
-
-// cutIntent is text cut at a line, else a space, within maxLinearIntent
-// bytes and marked as cut, or all of it when short.
-func cutIntent(text string) string {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	if len(text) <= maxLinearIntent {
 		return text
 	}
 	cut := maxLinearIntent
 	if i := strings.LastIndexByte(text[:cut], '\n'); i > maxLinearIntent/3 {
-		cut = i
-	} else if i := strings.LastIndexByte(text[:cut], ' '); i > maxLinearIntent/3 {
 		cut = i
 	}
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
@@ -784,7 +733,13 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=? AND merged_
 		add(bundle.BranchKeyText(head), "branch", -1)
 		add(title, "title", -1)
 		add(closingKeys(body), "closes", maxBodyKeys)
-		add(linearReferenceKeys(body), "link", maxBodyKeys)
+		refs := linearReferences(body)
+		add(linearReferenceKeys(refs), "link", maxBodyKeys)
+		for key, i := range named {
+			if slices.Equal(out[i].where, []string{"link"}) {
+				out[i].workspace = refs[key]
+			}
+		}
 		// A description's other keys (a stack's dependencies, related work)
 		// count only for a pull request that names no issue firmly.
 		if len(named) == 0 {
@@ -838,25 +793,70 @@ func closingKeys(text string) string {
 	return strings.Join(keys, "\n")
 }
 
-// linearReference matches a "Linear: KEY" or "Linear issue: KEY" line's
-// keys, and linearLink a Linear issue link's.
+// A Linear reference is a description line that is only issues: Linear
+// issue links, "[KEY](link)" or, after a label such as "Linear:",
+// "Issue:", "Ticket:" or "Tracking:", issue keys, each list separated by
+// commas, "and" or "&", optionally after a list bullet. A link in prose
+// ("Blocked by …", "See … for the plan") is none.
 var (
-	linearReference = regexp.MustCompile(`(?i)\blinear(?:\s+issues?)?\s*:\s*(` + closingItem + `(?:\s*(?:,|&|\band\b)\s*` + closingItem + `)*)`)
-	linearLink      = regexp.MustCompile(`(?i)https://linear\.app/[\w-]+/issue/([a-z][a-z0-9]*-[0-9]+)\b`)
+	referenceLine = regexp.MustCompile(`(?i)^(?:[-*+]\s+)?(?:(linear(?:\s+issues?)?|issues?|tickets?|tracking)\s*:\s*)?(.+?)[.\s]*$`)
+	referenceItem = regexp.MustCompile(`(?i)^(?:\[[^\]]*\]\(` + linearLink + `\)|` + linearLink + `|([a-z][a-z0-9]*-[0-9]+))$`)
+	referenceSep  = regexp.MustCompile(`(?i)\s*(?:,|&|\s+and\s+)\s*`)
 )
 
-// linearReferenceKeys is the keys a description names as its Linear issues,
-// in a "Linear: KEY" line or a Linear issue link, upper-cased and one to a
-// line, for bundle.ExtractReferences to read.
-func linearReferenceKeys(text string) string {
-	var keys []string
-	for _, m := range linearReference.FindAllStringSubmatch(text, -1) {
-		for _, k := range closingKey.FindAllStringSubmatch(m[1], -1) {
-			keys = append(keys, strings.ToUpper(k[1]))
+// linearLink is a Linear issue link, its workspace and key captured.
+const linearLink = `https://linear\.app/([\w-]+)/issue/([a-z][a-z0-9]*-[0-9]+)(?:/[\w-]*)?/?`
+
+var issueURL = regexp.MustCompile(`(?i)^` + linearLink)
+
+// linearReferences are the keys a description's Linear references name,
+// upper-cased, each with the workspace of its link ("" for a key after a
+// label).
+func linearReferences(text string) map[string]string {
+	out := map[string]string{}
+	for line := range strings.Lines(text) {
+		m := referenceLine.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		found := map[string]string{}
+		for _, item := range referenceSep.Split(m[2], -1) {
+			i := referenceItem.FindStringSubmatch(item)
+			switch {
+			case i == nil, i[5] != "" && m[1] == "":
+				// Not an issue, or a bare key without a label.
+				found = nil
+			case i[2] != "":
+				found[strings.ToUpper(i[2])] = i[1]
+			case i[4] != "":
+				found[strings.ToUpper(i[4])] = i[3]
+			default:
+				found[strings.ToUpper(i[5])] = ""
+			}
+			if found == nil {
+				break
+			}
+		}
+		for k, ws := range found {
+			if _, ok := out[k]; !ok || ws == "" {
+				out[k] = ws
+			}
 		}
 	}
-	for _, m := range linearLink.FindAllStringSubmatch(text, -1) {
-		keys = append(keys, strings.ToUpper(m[1]))
+	return out
+}
+
+// linearReferenceKeys is linearReferences' keys one to a line, in order,
+// for bundle.ExtractReferences to read.
+func linearReferenceKeys(refs map[string]string) string {
+	return strings.Join(slices.Sorted(maps.Keys(refs)), "\n")
+}
+
+// workspaceOf is the workspace of a Linear issue's link, "" when it is not
+// one.
+func workspaceOf(url string) string {
+	if m := issueURL.FindStringSubmatch(url); m != nil {
+		return strings.ToLower(m[1])
 	}
-	return strings.Join(keys, "\n")
+	return ""
 }

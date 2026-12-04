@@ -669,6 +669,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				linearProvider.Disconnected = func() {
 					rows, err := registry.RepositoryRows(ctx)
 					if err != nil {
+						log.Warn("Linear units not removed: repositories not read", "error", err)
 						return
 					}
 					for _, r := range rows {

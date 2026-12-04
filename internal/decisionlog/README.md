@@ -1128,8 +1128,11 @@ requests they opened or made commits in form a unit.
   its title, its description's keys after Linear's closing words
   (close, fix, resolve, complete in any form) or "Part of", each a list
   separated by commas, "and" or "&", and its description's Linear
-  references: the keys after "Linear:" or "Linear issue:" and those of
-  Linear issue links (8 keys at most each); its description's other keys (a
+  references: a line that is only issues (8 keys at most each), optionally
+  after a list bullet, as Linear issue links (`[KEY](link)` too) or, after
+  a label "Linear:", "Linear issue:", "Issue:", "Ticket:" or "Tracking:",
+  keys; a link in prose ("Blocked by …") is none, and a link to another
+  workspace than the issue Linear answers is left out. Its description's other keys (a
   stack's dependencies, related work) count only when it names none of
   those. A session names its scope's issue keys (Session scope signals,
   "Issue keys"), its prompts' only when its branches and pull requests name
@@ -1178,12 +1181,9 @@ requests they opened or made commits in form a unit.
   Cleanup a `refactor`; Chore, Maintenance, Docs or Documentation a `chore`;
   Investigation, Spike or Research an `investigation`), else `feature`.
 - **Text.** The title is the issue's title (else its key) or the project's
-  name. The intent is the issue's or project's description as plain text:
-  its first prose paragraphs up to the next heading or list, without
-  Markdown's heading marks, emphasis and link targets (a description of
-  lists alone gives its first list's items), cut at a line or space within
-  600 bytes (" …" marks the cut), else the issue's title or "The work
-  on the Linear project …". Both are text people wrote: a review quotes them.
+  name. The intent is the issue's or project's description, Markdown that
+  the app renders, cut at a line within 600 bytes (" …" marks the cut),
+  else the issue's title or "The work on the Linear project …". Both are text people wrote: a review quotes them.
   The reasons name the window and the issues, the first 3 and how many
   more.
 - **Identity.** A unit keeps the ID of the current unit, else of the removed

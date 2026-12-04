@@ -390,8 +390,15 @@ func TestLinearScoperCountsLinearReferencesInADescriptionAsFirm(t *testing.T) {
 	f, units, issues := newLinearFixture(t)
 	issues.issues["WID-4"] = linearIssue("WID-4", "Cursor reviews", "", "", "")
 	issues.issues["WID-5"] = linearIssue("WID-5", "Linked issues", "", "", "")
+	issues.issues["WID-6"] = linearIssue("WID-6", "Another workspace", "", "", "")
 	pull(t, f, 40, "open", "Let Cursor review", "## Summary\n\nStuff.\n\nLinear: WID-4", "cursor", f.clock.now)
-	pull(t, f, 41, "open", "Read linked issues", "See https://linear.app/acme/issue/WID-5/linked-issues for the plan.", "issues", f.clock.now)
+	pull(t, f, 41, "open", "Read linked issues", "- [Linked issues](https://linear.app/w/issue/WID-5/linked-issues)", "issues", f.clock.now)
+	// In prose a link is in passing; a pull request naming its own issue
+	// is not moved to the one it is blocked by.
+	pull(t, f, 42, "open", "More linked issues", "See https://linear.app/w/issue/WID-5/linked-issues for the plan.", "more", f.clock.now)
+	pull(t, f, 43, "open", "Cache more", "Blocked by https://linear.app/w/issue/WID-5", "sam/wid-1-more", f.clock.now)
+	// A link to another workspace's WID-6 is not the connected one's.
+	pull(t, f, 44, "open", "Elsewhere", "https://linear.app/other/issue/WID-6", "elsewhere", f.clock.now)
 	scoper := &LinearScoper{Store: f.store, Units: units, Linear: issues}
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
@@ -402,24 +409,36 @@ func TestLinearScoperCountsLinearReferencesInADescriptionAsFirm(t *testing.T) {
 		byTitle[u.Title] = u
 	}
 	cursor, linked := byTitle["Cursor reviews"], byTitle["Linked issues"]
-	if len(got) != 4 || !slices.Equal(unitMembers(cursor), []string{"lWID-4", "p40"}) || !slices.Equal(unitMembers(linked), []string{"lWID-5", "p41"}) {
+	if len(got) != 4 || !slices.Equal(unitMembers(cursor), []string{"lWID-4", "p40"}) || !slices.Equal(unitMembers(linked), []string{"lWID-5", "p41", "p42"}) ||
+		!slices.Equal(unitMembers(byTitle["Cache sessions"]), []string{"lWID-1", "p10", "p43", "ss1"}) {
 		t.Fatalf("%+v", got)
 	}
 	if m := cursor.Members[1]; m.Confidence != 0.9 || m.Reason != "Names WID-4 in its description's Linear reference." {
 		t.Fatalf("%+v", m)
 	}
+	if m := linked.Members[2]; m.Confidence != 0.7 || m.Reason != "Names WID-5 in its description." {
+		t.Fatalf("%+v", m)
+	}
 }
 
-func TestLinearReferenceKeysReadLinearLinesAndLinks(t *testing.T) {
-	for text, want := range map[string]string{
-		"Linear: WID-1719":           "WID-1719",
-		"Linear issue: wid-1, WID-2": "WID-1\nWID-2",
-		"Linear issue: [WID-3](https://linear.app/acme/issue/WID-3)": "WID-3",
-		"Plan: https://linear.app/acme/issue/WID-4/a-title":          "WID-4",
-		"Linear is great. Depends on WID-5.":                         "",
+func TestLinearReferencesReadLinesOfIssuesAlone(t *testing.T) {
+	for text, want := range map[string]map[string]string{
+		"Linear: WID-1719":                                           {"WID-1719": ""},
+		"Linear issue: wid-1, WID-2.":                                {"WID-1": "", "WID-2": ""},
+		"Tracking: [WID-3](https://linear.app/acme/issue/WID-3)":     {"WID-3": "acme"},
+		"* https://linear.app/Acme/issue/WID-4/a-title":              {"WID-4": "Acme"},
+		"Notes\nIssue: WID-5 & https://linear.app/acme/issue/WID-6/": {"WID-5": "", "WID-6": "acme"},
+		// Prose, bare keys and labels mid-line are not references.
+		"Plan: https://linear.app/acme/issue/WID-7/a-title":           {},
+		"Blocked by https://linear.app/acme/issue/WID-8":              {},
+		"See also https://linear.app/acme/issue/WID-9":                {},
+		"Follow-up to [WID-10](https://linear.app/acme/issue/WID-10)": {},
+		"WID-11":                              {},
+		"Non-linear: utf-8":                   {},
+		"Linear is great. Depends on WID-12.": {},
 	} {
-		if got := linearReferenceKeys(text); got != want {
-			t.Errorf("%q: %q, want %q", text, got, want)
+		if got := linearReferences(text); !maps.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", text, got, want)
 		}
 	}
 }
@@ -503,22 +522,6 @@ func TestBriefCutsLongDescriptionsAtALine(t *testing.T) {
 	}
 	if brief("  short  ") != "short" {
 		t.Fatal("short text is kept")
-	}
-}
-
-func TestBriefReadsMarkdownAsPlainText(t *testing.T) {
-	for text, want := range map[string]string{
-		// Headings go; the first section's prose is kept, its lines joined.
-		"## Goal\n\nKeep sessions in **SQLite**\nso reads are fast.\n\nSee [the plan](https://x.test/p).\n\n## Plan\n\n* add a table": "Keep sessions in SQLite so reads are fast.\n\nSee the plan.",
-		// Prose up to a list.
-		"Teams sync their history.\n* daemon\n* server": "Teams sync their history.",
-		// Lists alone: the first list's items, a line each.
-		"**Steps**\n\n1. Open Safari\n2. Sign in\n\n- [ ] tests": "Open Safari\nSign in",
-		"> Quoted goal.": "Quoted goal.",
-	} {
-		if got := brief(text); got != want {
-			t.Errorf("%q: %q, want %q", text, got, want)
-		}
 	}
 }
 

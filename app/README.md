@@ -1634,7 +1634,8 @@ A review unit's page (`?group=<unit id>`; `api/groups` lists units after the
 groups, with `unit`: kind, intent and scoper) is a group's page with the
 unit's title as heading and its kind as a badge ("Feature unit"); the review's
 change kind is left out when it is the unit's kind. Under the title are its
-intent and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
+intent (Markdown, as a Linear description is, rendered without raw HTML
+here, in "Part of" and in the Inbox panel) and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
 formed, then each pull request (with done work, merged, closed or "Approved by
 you", listed under Done apart from those To review, and the line counting
