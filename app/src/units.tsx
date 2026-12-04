@@ -101,6 +101,8 @@ export type MemberRef = {
  *  `actions` end them and `error` says why a change failed. */
 export type MemberEdit = {
   remove?: (ref: MemberRef) => void;
+  /** Whether a member can be removed: the unit's last open work cannot. */
+  removable?: (ref: MemberRef) => boolean;
   removing?: string | null;
   use?: (id: string) => void;
   add?: ReactNode;
@@ -108,7 +110,26 @@ export type MemberEdit = {
   error?: ReactNode;
 };
 
-/** A member row's Remove button, when the page can change the unit. */
+/** "#12" in a list of pull request numbers, marked merged or approved as a
+ *  member row marks its done work. */
+function PullNumber({ pull, approved }: { pull: UnitPullRequest; approved: number[] }) {
+  if (pull.state === "merged")
+    return (
+      <span className="local-merged" title="Merged">
+        <MergeIcon size={12} className="flex-none" />#{pull.number}
+      </span>
+    );
+  if (approved.includes(pull.number) && pull.state !== "closed")
+    return (
+      <span className="local-unit-approved" title="Approved by you">
+        <CircleCheckIcon size={12} className="flex-none" />#{pull.number}
+      </span>
+    );
+  return <>#{pull.number}</>;
+}
+
+/** A member row's Remove button, when the page can change the unit; one
+ *  the unit must keep (`removable`) is disabled. */
 function RemoveMember({
   edit,
   member,
@@ -120,13 +141,16 @@ function RemoveMember({
 }) {
   if (!edit?.remove) return null;
   const going = edit.removing === `${member.type}:${member.id}`;
+  const kept = edit.removable?.(member) === false;
   return (
     <button
       type="button"
       className="local-group-remove"
       aria-label={`Remove ${label}`}
-      title="Remove from the unit"
-      disabled={Boolean(edit.removing)}
+      title={
+        kept ? "A unit keeps at least one open pull request or commit" : "Remove from the unit"
+      }
+      disabled={Boolean(edit.removing) || kept}
       onClick={() => edit.remove?.(member)}
     >
       {going ? "Removing…" : "Remove"}
@@ -628,11 +652,11 @@ export function UnitMembers({
                           `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
                         )}
                       >
-                        #{p.number}
+                        <PullNumber pull={p} approved={approved} />
                       </ViewerLink>
                     ) : (
                       <span key={p.number} title={p.title}>
-                        #{p.number}
+                        <PullNumber pull={p} approved={approved} />
                       </span>
                     ),
                   )}

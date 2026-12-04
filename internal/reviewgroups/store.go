@@ -123,7 +123,13 @@ type Summary struct {
 }
 
 // Store keeps group definitions and versions in the application database.
-type Store struct{ db *sql.DB }
+type Store struct {
+	db *sql.DB
+	// Facts reads the states of a repository's pull requests, as
+	// UnitsAPI.Facts does, so a unit's changes and alternatives count only
+	// open work (doneWork). Nil reads none: every pull request counts as open.
+	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
+}
 
 // Open creates or opens a private store at path.
 func Open(path string) (*Store, error) {
@@ -410,65 +416,72 @@ func (s *Store) Update(ctx context.Context, id string, name *string, members []i
 // group, and becomes the person's (editUnit); remove names members of any
 // type to take out of it.
 func (s *Store) UpdateWith(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, error) {
+	g, _, err := s.update(ctx, id, edit, remove...)
+	return g, err
+}
+
+// update is UpdateWith that also returns the units a unit's change took
+// open work from (writeMembers), whose scopers run again (API.Rescope).
+func (s *Store) update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, []Unit, error) {
 	// One transaction, so a concurrent SyncStacks cannot be written over.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	units, err := readUnits(ctx, tx, liveUnits, `id=?`, id)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	if len(units) == 0 {
-		return Group{}, ErrNotFound
+		return Group{}, nil, ErrNotFound
 	}
 	if !units[0].isGroup() {
-		return editUnit(ctx, tx, units[0], edit, remove)
+		return s.editUnit(ctx, tx, units[0], edit, remove)
 	}
 	if len(remove) > 0 {
-		return Group{}, invalid("A review group's members are its pull requests.")
+		return Group{}, nil, invalid("A review group's members are its pull requests.")
 	}
 	groups, err := groupsOf(ctx, tx, units)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	g := groups[0]
 	name, members, err := edit(g)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	if name != nil {
 		if g.Name, err = cleanName(*name); err != nil {
-			return Group{}, err
+			return Group{}, nil, err
 		}
 	}
 	if members != nil {
 		if g.Members, err = cleanMembers(members); err != nil {
-			return Group{}, err
+			return Group{}, nil, err
 		}
 	} else if name != nil && g.Stack {
 		// Taking over a stack group keeps its members, which must fit a
 		// person's group, whose combined review reads at most MaxMembers.
 		if g.Members, err = cleanMembers(g.Members); err != nil {
-			return Group{}, err
+			return Group{}, nil, err
 		}
 	}
 	if name == nil && members == nil {
-		return g, nil
+		return g, nil, nil
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	if g.Stack {
 		// The stack scoper lets go of it, as when a stack dissolves.
 		if _, err := tx.ExecContext(ctx, `UPDATE groups SET stack=0, deleted=? WHERE id=?`, now.UnixMilli(), id); err != nil {
-			return Group{}, err
+			return Group{}, nil, err
 		}
 	}
 	if err := savePicked(ctx, tx, id, g.Repository, g.Name, g.Members, now); err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	g.Stack, g.Landed, g.chain, g.UpdatedAt = false, []LandedMember{}, nil, now
-	return g, tx.Commit()
+	return g, nil, tx.Commit()
 }
 
 // Delete removes the group from every list. Its versions stay in the store,

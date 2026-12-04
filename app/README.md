@@ -1657,24 +1657,26 @@ member), **Rename**, **Combine…** (pick another unit of the repository from
 the lists; its members join this one, which keeps its name and review
 history, and it goes away) and **Split…** (name a new unit and pick the
 members that move to it, then go on to its page). Each unit keeps at least
-one pull request or commit; a refused change says why under the panel's
-buttons until a change goes through. They go through
+one open pull request or commit: Remove on the last one is disabled, its
+title saying so, and the daemon refuses such a change; a refused change says
+why under the panel's buttons until a change goes through. They go through
 `PATCH api/groups/{id}` (`members`, `name`, `remove`) and
 `POST api/groups/{id}/combine` and `/split`. A changed unit is the person's
 (scoper `manual`): its head adds an "Edited by you" badge and the scoper no
 longer changes it. **Change how units are made** links to the repository's
 Review units setting. Under the members, **Also grouped as** lists the
 unit's `alternatives` from `api/units/{id}`, the other scopers' units of the
-same work that were not chosen, each with its scoper (one the person keeps
-as "Agent session · kept by you"), title, pull requests and why it was not
-chosen: "baum chose this page's unit instead.", "You chose this page's unit
+same open work that were not chosen, each with its scoper (one the person
+keeps as "Agent session · kept by you"), title, pull requests (a merged one
+with the merge icon, one the reader approved with the check, as the member
+rows mark them) and why it was not chosen: "baum chose this page's unit instead.", "You chose this page's unit
 instead." once this unit is the person's, or the choice naming another
 unit; with none, the list is not drawn. **Use this grouping** on one
 (`POST api/groups/{id}/use` with this unit as `from`) makes it the person's
 chosen unit, reads the lists again so their rows and "Part of" lines hold
 it, and goes on to its page, where the unit left is one of its
 alternatives. It has no Delete, and the chat's `propose_group` and
-`delete_group` refuse a unit. Its review, versions, Generate and Regenerate,
+`delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
 "Generating the unit review"); an outdated unit says pull requests joined or
 left it or got new commits. Its version menu says under each version which

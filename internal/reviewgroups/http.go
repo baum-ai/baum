@@ -52,8 +52,9 @@ type API struct {
 	// member that closed unmerged outdates the unit's review. Nil reads none.
 	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
 	// Rescope runs the named scopers of the repository and chooses again,
-	// after "Use this grouping" replaced their units, so the work only those
-	// units held has a unit at once; nil leaves it to their next run.
+	// after a person's change took open work from their units (displaced),
+	// so the work only those units held has a unit at once; nil leaves it to
+	// their next run.
 	Rescope func(ctx context.Context, repository string, scopers []string)
 
 	patches chan struct{}
@@ -498,12 +499,28 @@ func (h *API) answer(w http.ResponseWriter, r *http.Request, status int, g Group
 // Update is what PATCH /api/groups/{id} does: Store.UpdateWith, then
 // Changed after a save. A proposal's save goes through it too.
 func (h *API) Update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, error) {
-	g, err := h.Store.UpdateWith(ctx, id, edit, remove...)
+	g, displaced, err := h.Store.update(ctx, id, edit, remove...)
 	if err != nil {
 		return Group{}, err
 	}
+	h.displaced(ctx, g.Repository, displaced)
 	h.changed()
 	return g, nil
+}
+
+// displaced runs again the scopers of the units a person's change took open
+// work from (Rescope), before the change answers, so the rest of their work
+// has a unit at once.
+func (h *API) displaced(ctx context.Context, repository string, units []Unit) {
+	var scopers []string
+	for _, u := range units {
+		if name := cmp.Or(u.TakenFrom, u.Scoper); !slices.Contains(scopers, name) {
+			scopers = append(scopers, name)
+		}
+	}
+	if h.Rescope != nil && len(scopers) > 0 {
+		h.Rescope(ctx, repository, scopers)
+	}
 }
 
 // combine serves POST /api/groups/{id}/combine {"unit"}: Store.Combine of
@@ -515,15 +532,17 @@ func (h *API) combine(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &request) {
 		return
 	}
-	g, err := h.Store.Combine(r.Context(), r.PathValue("id"), request.Unit)
+	g, displaced, err := h.Store.Combine(r.Context(), r.PathValue("id"), request.Unit)
 	if err == nil {
+		h.displaced(r.Context(), g.Repository, displaced)
 		h.changed()
 	}
 	h.answer(w, r, http.StatusOK, g, err)
 }
 
 // split serves POST /api/groups/{id}/split {"name","members":[Ref]}:
-// Store.Split, answering the new unit (201).
+// Store.Split, answering the new unit (201). A split takes no work from
+// another unit, so no scoper runs again.
 func (h *API) split(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name    string `json:"name"`
@@ -551,15 +570,7 @@ func (h *API) use(w http.ResponseWriter, r *http.Request) {
 	}
 	g, replaced, err := h.Store.UseUnit(r.Context(), r.PathValue("id"), request.From)
 	if err == nil {
-		var scopers []string
-		for _, u := range replaced {
-			if name := cmp.Or(u.TakenFrom, u.Scoper); !slices.Contains(scopers, name) {
-				scopers = append(scopers, name)
-			}
-		}
-		if h.Rescope != nil && len(scopers) > 0 {
-			h.Rescope(r.Context(), g.Repository, scopers)
-		}
+		h.displaced(r.Context(), g.Repository, replaced)
 		h.changed()
 	}
 	h.answer(w, r, http.StatusOK, g, err)

@@ -645,8 +645,8 @@ func proposeTools() []Tool {
 			if !validSegment(c.Page.Group) {
 				return "", ErrNotCurrentPage
 			}
-			if body, _, err := c.get(ctx, "/api/groups/"+c.Page.Group, nil); err == nil && isUnit(body) {
-				return "", errUnitFixed
+			if err := refuseUnit(ctx, c, c.Page.Group); err != nil {
+				return "", err
 			}
 			return propose(ctx, c, PageGroup, TargetGroup+c.Page.Group, a)
 		},

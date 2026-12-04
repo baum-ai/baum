@@ -718,6 +718,7 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 			_ = events.Close()
 			return daemon.App{}, err
 		}
+		groups.Facts = fixtureUnitFacts(decided)
 		if err := seedUnits(groups, decided); err != nil {
 			_ = events.Close()
 			return daemon.App{}, err

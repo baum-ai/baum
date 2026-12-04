@@ -281,12 +281,26 @@ saying a person changed it. Its kind and intent stay. It is still a unit,
 looked up, reviewed, generated automatically and approved as before, unlike a
 group of the person's.
 
+A change takes the choice (Choosing among scopers) only over the open work it
+adds: its open pull requests and commits the unit did not hold as the chosen
+one. Every chosen unit of a scoper holding some of that work is chosen no
+more, and before the route answers it runs those units' scopers and chooses
+again (`API.Rescope`, the daemon's `UnitScopers.Refresh`), so the rest of
+their work has a unit at once. A rename, a removal or a split adds no work,
+and a unit sharing only merged or closed pull requests with the changed one
+keeps its choice. Which pull requests are done comes from `Store.Facts` (the
+decision log's `UnitFacts`, as `GET /api/units` reads them); without it every
+pull request counts as open. A unit keeps at least one open pull request or
+commit: a change leaving it only merged or closed pull requests is refused
+(`invalid_group`), since such a unit is no unit (it is not chosen) and a merged
+pull request cannot be added back.
+
 - `PATCH /api/groups/{id}` (`Store.UpdateWith`) renames it (`name`, as a
   group's name), sets its pull requests (`members`; one that joins has
   method `manual`, "Added by a person.") and takes out members of any type
   (`remove`, `[{type, id}]`). A pull request that joins must be open in the
   repository by the review index (none is refused without one). It keeps at
-  least one pull request or commit and at most 8 pull requests
+  least one open pull request or commit and at most 8 pull requests
   (`MaxUnitPullRequests`).
 - `POST /api/groups/{id}/combine` `{"unit"}` (`Store.Combine`) adds every
   member of the other unit to this one and removes the other (marked
@@ -296,20 +310,19 @@ group of the person's.
 - `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}`
   (`Store.Split`) moves the members named into a new unit (201) with this
   one's kind, intent and reasons, a new ID and no review. Each keeps at least
-  one pull request or commit; this one keeps its ID and versions, outdated by
-  those that left.
+  one open pull request or commit; this one keeps its ID and versions,
+  outdated by those that left.
 - `POST /api/groups/{id}/use` `{"from"}` (`Store.UseUnit`, "Use this
   grouping" on unit `from`'s page) makes a unit, chosen or not, the chosen
-  one of its work: it is taken over like any change, and every chosen unit
-  sharing a pull request or commit with it is chosen no more. `from`, when
-  it is one of those, is taken over too: it keeps all its members, its ID
-  and its versions as the person's candidate (`GET /api/units/{id}` lists
-  it among the `alternatives`), so the person can switch back. The others
-  are left to their scopers, as after any change. Before answering, the
-  route runs the scopers of the units it replaced and chooses again
-  (`API.Rescope`, the daemon's `UnitScopers.Refresh`), so their work the
-  used unit does not hold has a unit at once: a unit of the person's that
-  is not chosen holds no members.
+  one of its work: it is taken over like any change and takes all its open
+  work, so every chosen unit sharing an open pull request or a commit with
+  it, the person's too, is chosen no more. `from`, when it is one of those,
+  is taken over too: it keeps all its members, its ID and its versions as
+  the person's candidate (`GET /api/units/{id}` lists it among the
+  `alternatives`, the units not chosen sharing open work with a unit), so
+  the person can switch back. The others are left to their scopers, which
+  run again as after any change: a unit of the person's that is not chosen
+  holds no members.
 
 The person's choice wins over every scoper: `ReplaceUnits` leaves the members
 of the live units the person took over, from any scoper, out of a scoper's
@@ -436,9 +449,10 @@ they are always shown, as before.
 - Two units compete when they share open work (an open pull request, or a
   commit), or when one of them holds no open work and they share a merged
   or closed pull request.
-- A unit a person changed is always chosen, and a unit sharing any of its
-  work, done work too, never is: from the change itself, which takes the
-  choice from the units it now shares work with. A unit of the person's
+- A unit a person changed is always chosen, before the others, so a unit
+  competing with it (sharing its open work, or holding no open work and
+  sharing its done work) never is: from the change itself, which takes the
+  choice from the units holding the open work it added. A unit of the person's
   that another was chosen over with `use` stays not chosen.
 - The other units are taken best score first; each is chosen unless it
   competes with one chosen before it. So every open pull request is in one

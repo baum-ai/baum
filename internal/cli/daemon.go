@@ -646,6 +646,8 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				log.Warn("decision capture is off: its store did not open", "error", err)
 			} else {
 				decisionStore.Changed = func() { _ = server.Publish("decisions", struct{}{}) }
+				// A unit's changes and alternatives count only its open work.
+				groups.Facts = decisionStore.UnitFacts
 				decisionRelevance = &decisionlog.Relevance{Store: decisionStore, Registry: registry, Config: cfg, Patch: decisionlog.LocalRelevancePatch(registry), Log: log}
 				scopes := &decisionlog.Scopes{Store: decisionStore, Registry: registry, Config: cfg, Log: log}
 				// A repository's units come from the scopers its settings turn

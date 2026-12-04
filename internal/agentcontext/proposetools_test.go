@@ -269,3 +269,20 @@ func TestProposeGroupRefusesAUnit(t *testing.T) {
 		t.Error("a refused proposal was recorded")
 	}
 }
+
+// A group that cannot be read might be a unit: the chat's change is refused
+// rather than made blind.
+func TestProposeGroupRefusesAGroupItCannotRead(t *testing.T) {
+	rec := &takeAll{}
+	s := New(Options{API: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "database is locked", http.StatusInternalServerError)
+	}), Proposers: map[string]Proposer{PageGroup: rec}})
+	token, id := chat(t, s)
+	setPage(t, s, id, PageContext{Page: PageGroup, Repository: "acme/web", Group: "u1"})
+	if text, failed := data(t, s, token, "propose_group", map[string]any{"name": "Renamed"}); !failed || !strings.Contains(text, "could not be read") {
+		t.Errorf("propose_group on a group it cannot read: %v %s", failed, text)
+	}
+	if len(s.Proposals.List(id)) != 0 {
+		t.Error("a refused proposal was recorded")
+	}
+}

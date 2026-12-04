@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -38,21 +39,35 @@ func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time) error {
 
 // writeMembers replaces the members of the person's unit u with its
 // members, each keeping why it is in the unit. The person's choice wins at
-// once (Choose): a scoper's chosen unit sharing any of its work is chosen
-// no more, and so is a unit the person changed before when people is set.
-func writeMembers(ctx context.Context, tx *sql.Tx, u Unit, people bool) error {
+// once (Choose) over the open work the change took (taken): a scoper's
+// chosen unit holding any of it is chosen no more, and so is a unit the
+// person changed before when people is set. A unit that shares only other
+// or done work with u stays chosen. It returns the units no longer chosen.
+func writeMembers(ctx context.Context, tx *sql.Tx, u Unit, taken []Ref, people bool) ([]Unit, error) {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM unit_members WHERE unit_id=?`, u.ID); err != nil {
-		return err
+		return nil, err
 	}
 	for _, m := range u.Members {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO unit_members(unit_id,type,ref,method,confidence,reason,added_by) VALUES(?,?,?,?,?,?,?)`,
 			u.ID, string(m.Type), m.ID, m.Method, m.Confidence, m.Reason, ScoperManual); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE repository=? AND chosen=1 AND `+scoperUnits+` AND (taken_from='' OR ?) AND id<>? AND `+sharesWork,
-		describe(u)+" was chosen over it.", u.Repository, people, u.ID, u.ID, string(MemberPullRequest), string(MemberCommit))
-	return err
+	if len(taken) == 0 {
+		return nil, nil
+	}
+	held, args := holding(taken)
+	displaced, err := readUnits(ctx, tx, shownUnits, `repository=? AND id<>? AND `+scoperUnits+` AND (taken_from='' OR ?) AND `+held,
+		append([]any{u.Repository, u.ID, people}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range displaced {
+		if _, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE id=?`, describe(u)+" was chosen over it.", d.ID); err != nil {
+			return nil, err
+		}
+	}
+	return displaced, nil
 }
 
 // sharesWork is the condition that reads the units sharing a pull request
@@ -60,17 +75,90 @@ func writeMembers(ctx context.Context, tx *sql.Tx, u Unit, people bool) error {
 // arguments are unitID, MemberPullRequest, MemberCommit).
 const sharesWork = `id IN (SELECT unit_id FROM unit_members WHERE (type,ref) IN (SELECT type,ref FROM unit_members WHERE unit_id=? AND type IN (?,?)))`
 
+// holding is the condition that reads the units holding any of refs, with
+// its arguments.
+func holding(refs []Ref) (string, []any) {
+	conditions := make([]string, len(refs))
+	args := make([]any, 0, 2*len(refs))
+	for i, ref := range refs {
+		conditions[i] = `(type=? AND ref=?)`
+		args = append(args, string(ref.Type), ref.ID)
+	}
+	return `id IN (SELECT unit_id FROM unit_members WHERE ` + strings.Join(conditions, " OR ") + `)`, args
+}
+
 // holdsWork reports whether members hold work to review: a pull request or
 // a commit.
 func holdsWork(members []Member) bool {
 	return slices.ContainsFunc(members, func(m Member) bool { return m.Type == MemberPullRequest || m.Type == MemberCommit })
 }
 
-// checkPulls refuses a unit with no work to review, or holding more pull
-// requests than one review reads.
-func checkPulls(u Unit) error {
-	if !holdsWork(u.Members) {
-		return invalid("A review unit keeps at least one pull request or commit.")
+// doneWork reads which pull requests of members are merged or closed
+// (Store.Facts). Without Facts none is: every pull request counts as open.
+func (s *Store) doneWork(ctx context.Context, repository string, members ...[]Member) (map[Ref]bool, error) {
+	done := map[Ref]bool{}
+	var pulls []int
+	for _, ms := range members {
+		for _, m := range ms {
+			if m.Type == MemberPullRequest {
+				pulls = append(pulls, pullNumber(m.Ref))
+			}
+		}
+	}
+	if s.Facts == nil || len(pulls) == 0 {
+		return done, nil
+	}
+	facts, err := s.Facts(ctx, repository, pulls, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	for n, f := range facts.Pulls {
+		if f.State == "merged" || f.State == "closed" {
+			done[PullRequestRef(n)] = true
+		}
+	}
+	return done, nil
+}
+
+// openWork is the open work of members: their commits, and their pull
+// requests that are not done.
+func openWork(members []Member, done map[Ref]bool) []Ref {
+	var out []Ref
+	for _, m := range members {
+		if m.Type == MemberCommit || m.Type == MemberPullRequest && !done[m.Ref] {
+			out = append(out, m.Ref)
+		}
+	}
+	return out
+}
+
+// chosenWork is the work u holds as the choice: its members when it is chosen,
+// none when it is not, so making it the choice takes all its open work.
+func chosenWork(u Unit) []Member {
+	if !u.Chosen {
+		return nil
+	}
+	return u.Members
+}
+
+// newWork is the open work of members that before does not hold: what a
+// change takes from other units.
+func newWork(members, before []Member, done map[Ref]bool) []Ref {
+	return slices.DeleteFunc(openWork(members, done), func(ref Ref) bool {
+		return slices.ContainsFunc(before, func(m Member) bool { return m.Ref == ref })
+	})
+}
+
+// keepsOpenWork is the refusal of a unit left with no open work: one of
+// merged or closed pull requests alone is no unit (Choose), so it would go
+// away, and a merged pull request cannot be added back.
+const keepsOpenWork = "A review unit keeps at least one open pull request or commit."
+
+// checkPulls refuses a unit with no open work to review, or holding more
+// pull requests than one review reads.
+func checkPulls(u Unit, done map[Ref]bool) error {
+	if len(openWork(u.Members, done)) == 0 {
+		return invalid(keepsOpenWork)
 	}
 	if len(u.PullRequests()) > MaxUnitPullRequests {
 		return invalid("A review unit holds at most %d pull requests.", MaxUnitPullRequests)
@@ -81,29 +169,33 @@ func checkPulls(u Unit) error {
 // editUnit is UpdateWith for a unit that is not a group, read in tx: edit
 // chooses its title and pull requests from it read as a group, and remove
 // takes out members of any type. A pull request that joins is the person's
-// (methodAdded); the members that stay keep why they are in it. The unit
-// keeps at least one pull request or commit and at most MaxUnitPullRequests
-// pull requests.
-func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string, []int, error), remove []Ref) (Group, error) {
+// (methodAdded); the members that stay keep why they are in it. A change of
+// members keeps at least one open pull request or commit and at most
+// MaxUnitPullRequests pull requests. A rename alone changes no members and
+// takes no work from another unit, unless the unit was not chosen: then it
+// takes all its open work. It returns the units the change took open work
+// from (writeMembers).
+func (s *Store) editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string, []int, error), remove []Ref) (Group, []Unit, error) {
 	name, pulls, err := edit(u.Group())
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	if name == nil && pulls == nil && len(remove) == 0 {
-		return u.Group(), nil
+		return u.Group(), nil, nil
 	}
 	if name != nil {
 		if u.Title, err = cleanName(*name); err != nil {
-			return Group{}, err
+			return Group{}, nil, err
 		}
 	}
+	before := chosenWork(u)
 	members := slices.Clone(u.Members)
 	if pulls != nil {
 		keep := map[string]bool{}
 		for _, n := range pulls {
 			ref := PullRequestRef(n)
 			if n <= 0 || keep[ref.ID] {
-				return Group{}, invalid("Pull request numbers are positive, each once.")
+				return Group{}, nil, invalid("Pull request numbers are positive, each once.")
 			}
 			keep[ref.ID] = true
 			if !slices.ContainsFunc(members, func(m Member) bool { return m.Ref == ref }) {
@@ -114,21 +206,30 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 	}
 	for _, ref := range remove {
 		if !slices.ContainsFunc(members, func(m Member) bool { return m.Ref == ref }) {
-			return Group{}, invalid("%s %s is not in the unit.", ref.Type, ref.ID)
+			return Group{}, nil, invalid("%s %s is not in the unit.", ref.Type, ref.ID)
 		}
 		members = slices.DeleteFunc(members, func(m Member) bool { return m.Ref == ref })
 	}
 	u.Members = members
-	if err := checkPulls(u); err != nil {
-		return Group{}, err
+	var taken []Ref
+	if changed := pulls != nil || len(remove) > 0; changed || !u.Chosen {
+		done, err := s.doneWork(ctx, u.Repository, u.Members)
+		if err != nil {
+			return Group{}, nil, err
+		}
+		if err := checkPulls(u, done); changed && err != nil {
+			return Group{}, nil, err
+		}
+		taken = newWork(u.Members, before, done)
 	}
 	if err := takeOver(ctx, tx, &u, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
-	if err := writeMembers(ctx, tx, u, false); err != nil {
-		return Group{}, err
+	displaced, err := writeMembers(ctx, tx, u, taken, false)
+	if err != nil {
+		return Group{}, nil, err
 	}
-	return u.Group(), tx.Commit()
+	return u.Group(), displaced, tx.Commit()
 }
 
 // editable reads two live units of one repository by ID in tx, neither a
@@ -155,50 +256,58 @@ func editable(ctx context.Context, tx *sql.Tx, ids ...string) ([]Unit, error) {
 // keeps its ID, title, kind and intent, so its review versions stay with it
 // (a review read before is outdated by the members that joined), and other
 // is marked deleted. Both become the person's. Neither may be a group, and
-// together they hold at most MaxUnitPullRequests pull requests.
-func (s *Store) Combine(ctx context.Context, id, other string) (Group, error) {
+// together they hold at most MaxUnitPullRequests pull requests. It returns
+// the units the other unit's open work was taken from (writeMembers).
+func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, error) {
 	if id == other {
-		return Group{}, invalid("Pick another unit to combine with.")
+		return Group{}, nil, invalid("Pick another unit to combine with.")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	units, err := editable(ctx, tx, id, other)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	into, from := units[0], units[1]
+	before := chosenWork(into)
 	for _, m := range from.Members {
 		if !slices.ContainsFunc(into.Members, func(n Member) bool { return n.Ref == m.Ref }) {
 			into.Members = append(into.Members, m)
 		}
 	}
-	if err := checkPulls(into); err != nil {
-		return Group{}, err
+	done, err := s.doneWork(ctx, into.Repository, into.Members)
+	if err != nil {
+		return Group{}, nil, err
+	}
+	if err := checkPulls(into, done); err != nil {
+		return Group{}, nil, err
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	// The other unit is taken over too, so its scoper does not make it again.
 	for _, u := range []*Unit{&into, &from} {
 		if err := takeOver(ctx, tx, u, now); err != nil {
-			return Group{}, err
+			return Group{}, nil, err
 		}
 	}
-	if err := writeMembers(ctx, tx, into, false); err != nil {
-		return Group{}, err
-	}
 	if _, err := tx.ExecContext(ctx, `UPDATE units SET deleted=? WHERE id=?`, now.UnixMilli(), from.ID); err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
-	return into.Group(), tx.Commit()
+	displaced, err := writeMembers(ctx, tx, into, newWork(into.Members, before, done), false)
+	if err != nil {
+		return Group{}, nil, err
+	}
+	return into.Group(), displaced, tx.Commit()
 }
 
 // Split moves members (of any type) of unit id into a new unit named name,
 // with id's kind, intent and reasons, and returns the new unit read as a
 // group. id keeps its ID and versions, which the members that left outdate;
 // the new unit has a new ID and no review yet. Both are the person's. Each
-// keeps at least one pull request or commit.
+// keeps at least one open pull request or commit. A split takes no work
+// from another unit.
 func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Group, error) {
 	name, err := cleanName(name)
 	if err != nil {
@@ -223,14 +332,18 @@ func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Grou
 		moved = append(moved, u.Members[i])
 		u.Members = slices.Delete(u.Members, i, i+1)
 	}
-	if !holdsWork(moved) || !holdsWork(u.Members) {
-		return Group{}, invalid("Each unit keeps at least one pull request or commit: pick some of them, not all.")
+	done, err := s.doneWork(ctx, u.Repository, moved, u.Members)
+	if err != nil {
+		return Group{}, err
+	}
+	if len(openWork(moved, done)) == 0 || len(openWork(u.Members, done)) == 0 {
+		return Group{}, invalid("Each unit keeps at least one open pull request or commit: pick some of them, not all.")
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	if err := takeOver(ctx, tx, &u, now); err != nil {
 		return Group{}, err
 	}
-	if err := writeMembers(ctx, tx, u, false); err != nil {
+	if _, err := writeMembers(ctx, tx, u, nil, false); err != nil {
 		return Group{}, err
 	}
 	split := Unit{ID: newID(), Repository: u.Repository, Scoper: ScoperManual, TakenFrom: u.TakenFrom, Kind: u.Kind, Title: name,
@@ -241,7 +354,7 @@ func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Grou
 		split.ID, split.Repository, split.Scoper, split.TakenFrom, string(split.Kind), split.Title, split.Intent, string(reasons), now.UnixMilli(), now.UnixMilli()); err != nil {
 		return Group{}, err
 	}
-	if err := writeMembers(ctx, tx, split, false); err != nil {
+	if _, err := writeMembers(ctx, tx, split, nil, false); err != nil {
 		return Group{}, err
 	}
 	return split.Group(), tx.Commit()
@@ -249,12 +362,13 @@ func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Grou
 
 // UseUnit makes unit id the chosen one of its work, as "Use this grouping"
 // on the page of unit from does: id becomes the person's (takeOver), so no
-// scoper's run or choice changes it, and every chosen unit sharing its work
-// is chosen no more. from, when it is one of those, is taken over too, so
-// it keeps its members, ID and reviews as the person's candidate to switch
-// back to; the others are left to their scopers, as after any change. It
-// returns the units id replaced: their scopers' next run gives a unit to
-// their work id does not hold. id may be a unit not chosen, but not a group.
+// scoper's run or choice changes it, and every chosen unit sharing its open
+// work is chosen no more. from, when it is one of those, is taken over too,
+// so it keeps its members, ID and reviews as the person's candidate to
+// switch back to; the others are left to their scopers, as after any
+// change. It returns the units id replaced: their scopers' next run gives a
+// unit to their work id does not hold. id may be a unit not chosen, but not
+// a group.
 func (s *Store) UseUnit(ctx context.Context, id, from string) (Group, []Unit, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -266,24 +380,30 @@ func (s *Store) UseUnit(ctx context.Context, id, from string) (Group, []Unit, er
 		return Group{}, nil, err
 	}
 	u := units[0]
-	replaced, err := readUnits(ctx, tx, shownUnits, `repository=? AND id<>? AND `+scoperUnits+` AND `+sharesWork,
-		u.Repository, u.ID, u.ID, string(MemberPullRequest), string(MemberCommit))
+	done, err := s.doneWork(ctx, u.Repository, u.Members)
 	if err != nil {
 		return Group{}, nil, err
 	}
+	taken := openWork(u.Members, done)
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	for i := range replaced {
-		if replaced[i].ID != from {
-			continue
-		}
-		if err := takeOver(ctx, tx, &replaced[i], now); err != nil {
+	if from != u.ID && len(taken) > 0 {
+		// from is the person's before id takes the choice from it.
+		held, args := holding(taken)
+		kept, err := readUnits(ctx, tx, shownUnits, `id=? AND `+scoperUnits+` AND `+held, append([]any{from}, args...)...)
+		if err != nil {
 			return Group{}, nil, err
+		}
+		for i := range kept {
+			if err := takeOver(ctx, tx, &kept[i], now); err != nil {
+				return Group{}, nil, err
+			}
 		}
 	}
 	if err := takeOver(ctx, tx, &u, now); err != nil {
 		return Group{}, nil, err
 	}
-	if err := writeMembers(ctx, tx, u, true); err != nil {
+	replaced, err := writeMembers(ctx, tx, u, taken, true)
+	if err != nil {
 		return Group{}, nil, err
 	}
 	return u.Group(), replaced, tx.Commit()

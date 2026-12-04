@@ -581,7 +581,8 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
     "href",
     /repository=acme%2Fdemo&pr=7$/,
   );
-  await expect(sprint.getByText("#3", { exact: true })).toBeVisible();
+  // #3 merged: marked as the member rows mark done work.
+  await expect(sprint.locator(".local-merged", { hasText: "#3" })).toBeVisible();
   await expect(sprint.getByText("baum chose this page's unit instead.")).toBeVisible();
   await expect(sprint.getByRole("button", { name: "Use this grouping" })).toBeEnabled();
 });
@@ -1125,6 +1126,32 @@ test("a person's group is approved and merged as a unit is", async ({ page }) =>
   await expect(page.getByRole("dialog", { name: "Merge group" })).toBeVisible();
 });
 
+test("a unit's last open pull request cannot be removed", async ({ page }) => {
+  const answers: Answers = {
+    groups: [unitGroup({ versions: 1 }, [7, 3])],
+    unit: unitView([
+      { number: 7, title: "Reuse the existing PR page", state: "open" },
+      { number: 3, title: "Extract the review header", state: "merged" },
+    ]),
+  };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "1 to review · 1 merged · 1 issue · 1 session" }).click();
+  const members = page.getByRole("region", { name: "Unit members" });
+  // Merged work alone would be no unit, and #3 cannot be added back.
+  const last = members.getByRole("button", { name: "Remove #7" });
+  await expect(last).toBeDisabled();
+  await expect(last).toHaveAttribute(
+    "title",
+    "A unit keeps at least one open pull request or commit",
+  );
+  await expect(members.getByRole("button", { name: "Remove #3" })).toBeEnabled();
+  await expect(
+    members.getByRole("button", { name: "Remove session Reuse the hosted PR page" }),
+  ).toBeEnabled();
+});
+
 test("a person renames a unit, changes its members, combines it and splits it", async ({
   page,
 }) => {
@@ -1212,9 +1239,11 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   );
 
   // A refused change says why under the members, until a change goes through.
-  refuse = "A review unit keeps at least one pull request or commit.";
+  refuse = "A review unit keeps at least one open pull request or commit.";
   await members.getByRole("button", { name: "Remove session Reuse the hosted PR page" }).click();
-  await expect(members.getByRole("alert")).toContainText("at least one pull request or commit");
+  await expect(members.getByRole("alert")).toContainText(
+    "at least one open pull request or commit",
+  );
   await shoot(page, "unit-edit-error");
 
   // Rename: the unit is marked as the person's.

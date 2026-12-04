@@ -53,8 +53,8 @@ var catchAllTitle = regexp.MustCompile(` and \d+ more$`)
 // closed pull request: work that is done stays in one unit too, without
 // keeping open work out of every unit.
 //
-//   - A unit a person took over is always chosen, and a unit sharing any of
-//     its work, done work too, never is; unless the person chose another
+//   - A unit a person took over is always chosen, before the others, so a
+//     unit competing with it never is; unless the person chose another
 //     unit over it (Store.UseUnit), which leaves it as it is.
 //   - The others are taken best score first, and a unit is chosen unless it
 //     competes with one chosen before it. Ties go to the firmer scoper, then
@@ -126,7 +126,6 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	// takenLive and takenAll name the chosen unit holding each piece of
 	// work, of its open work and of all of it.
 	takenLive, takenAll := map[Ref]int{}, map[Ref]int{}
-	held := map[Ref]int{}
 	winner := make([]int, len(out))
 	for i := range winner {
 		winner[i] = -1
@@ -143,11 +142,6 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 					break
 				}
 			}
-			for _, ref := range all[i] {
-				if j, ok := held[ref]; ok && winner[i] < 0 {
-					winner[i] = j
-				}
-			}
 		}
 		out[i].Chosen = winner[i] < 0
 		if !out[i].Chosen {
@@ -162,12 +156,6 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 		for _, ref := range live[i] {
 			if _, ok := takenLive[ref]; !ok {
 				takenLive[ref] = i
-			}
-		}
-		// A person's unit keeps all its work, done work too, from the rest.
-		if out[i].TakenFrom != "" {
-			for _, ref := range all[i] {
-				held[ref] = i
 			}
 		}
 	}
@@ -264,15 +252,25 @@ func describe(u Unit) string {
 	return fmt.Sprintf("%q (%s)", cmp.Or(strings.TrimSpace(u.Title), "Review unit"), by)
 }
 
-// Alternatives returns the live units not chosen that share a pull request
-// or a commit with unit u, oldest first: the other ways its work was
-// grouped, each with its Choice. A group has none.
+// Alternatives returns the live units not chosen that share open work (an
+// open pull request or a commit) with unit u, oldest first: the other ways
+// its work was grouped, each with its Choice. One sharing only merged or
+// closed pull requests is about other work. A group has none.
 func (s *Store) Alternatives(ctx context.Context, u Unit) ([]Unit, error) {
 	if u.isGroup() {
 		return []Unit{}, nil
 	}
-	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+` AND `+sharesWork,
-		u.Repository, u.ID, u.ID, string(MemberPullRequest), string(MemberCommit))
+	done, err := s.doneWork(ctx, u.Repository, u.Members)
+	if err != nil {
+		return nil, err
+	}
+	open := openWork(u.Members, done)
+	if len(open) == 0 {
+		return []Unit{}, nil
+	}
+	held, args := holding(open)
+	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+` AND `+held,
+		append([]any{u.Repository, u.ID}, args...)...)
 }
 
 // Candidates returns the repository's live units but the groups', chosen or
