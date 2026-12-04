@@ -63,9 +63,7 @@ is its scoper's call (the session scoper adds those its sessions name).
 
 - A Linear issue member Linear cannot read (not connected, authorization
   expired, not found or a failed request) keeps its key only: its evidence
-  lists `title`, `description`, `state` and `project` as missing. A member
-  the unit's sessions named (method `session_named`) that Linear answered it
-  does not know gets no evidence: it is text such as a branch's `utf-8`.
+  lists `title`, `description`, `state` and `project` as missing.
 - A key the title or intent names gets evidence only when Linear reads it, so
   text like `UTF-8` never does.
 - Evidence is keyed by the issue's current identifier, once: an old key that

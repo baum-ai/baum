@@ -269,9 +269,8 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 // issues completes a unit's Linear issue members from what Linear answered
 // lately and adds the issues its pull requests' branches and titles name,
 // without asking Linear, so the units never wait on it. A member keeps its
-// key when Linear did not find it, unless its sessions named it
-// (MethodSessionNamed), as a named key is listed only when Linear found it:
-// a title or branch naming UTF-8 lists nothing. A key not read lately is
+// key when Linear did not find it; a named key is listed when Linear found
+// it, so a title naming UTF-8 lists nothing. A key not read lately is
 // pending, for the page to read when the unit is opened.
 func (h *UnitsAPI) issues(members []UnitIssue, pulls []UnitPullRequest, facts MemberFacts) []UnitIssue {
 	keys := []string{}
@@ -294,10 +293,7 @@ func (h *UnitsAPI) issues(members []UnitIssue, pulls []UnitPullRequest, facts Me
 		return members
 	}
 	found, unread := h.Cached(keys)
-	out := slices.DeleteFunc(slices.Clone(members), func(m UnitIssue) bool {
-		_, ok := found[m.Key]
-		return m.Method == MethodSessionNamed && !ok && !slices.Contains(unread, m.Key)
-	})
+	out := slices.Clone(members)
 	for i, m := range out {
 		if issue, ok := found[m.Key]; ok {
 			out[i].Key, out[i].Title, out[i].State, out[i].URL = issue.Key, issue.Title, issue.State, issue.URL

@@ -65,7 +65,7 @@ const (
 	MethodPullCreated = "pr_created"
 	// MethodSessionNamed is a Linear issue a member session's prompts,
 	// branches or pull requests name (ScopeSignals.IssueKeys).
-	MethodSessionNamed = reviewgroups.MethodSessionNamed
+	MethodSessionNamed = "session_named"
 )
 
 const unitCallSchema = `

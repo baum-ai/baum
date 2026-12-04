@@ -282,28 +282,3 @@ func TestLookupIssuesDoesNotHoldTheProviderDuringARequest(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-// A key the unit's sessions named that Linear answers it does not know, such
-// as a branch's UTF-8, is no issue and gets no evidence; while Linear cannot
-// be read it keeps its key, and a member of another method always does.
-func TestSourceLeavesOutSessionNamedKeysLinearDoesNotKnow(t *testing.T) {
-	u := unit("Decode names", "")
-	u.Members = append(u.Members,
-		reviewgroups.Member{Ref: ref("UTF-8"), Method: reviewgroups.MethodSessionNamed},
-		reviewgroups.Member{Ref: ref("WID-2"), Method: "linear_issue"})
-	missing := []string{"title", "description", "state", "project"}
-
-	p := connected(t)
-	fakeLinear(t, p, 0, nil)
-	got, err := NewSource(p).Gather(t.Context(), u)
-	if want := []reviewgroups.Evidence{{Member: ref("WID-2"), Missing: missing}}; err != nil || !reflect.DeepEqual(got.Evidence, want) {
-		t.Fatalf("%+v %v", got, err)
-	}
-
-	off := New(t.Context(), "public")
-	off.store = &memoryStore{}
-	got, err = NewSource(off).Gather(t.Context(), u)
-	if want := []reviewgroups.Evidence{{Member: ref("UTF-8"), Missing: missing}, {Member: ref("WID-2"), Missing: missing}}; err != nil || !reflect.DeepEqual(got.Evidence, want) {
-		t.Fatalf("not connected: %+v %v", got, err)
-	}
-}

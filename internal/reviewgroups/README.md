@@ -618,9 +618,7 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
 - `issues`: the unit's Linear issue members, completed from what Linear
   answered in the last five minutes (`key`, `title`, `state`, `url`), never
   asking Linear, so the units never wait on it. A member Linear did not find
-  keeps its key with the rest empty, except one with method `session_named`
-  (`MethodSessionNamed`, text a session's prompts, branches or pull requests
-  name), which is left out. An issue key a member pull request's
+  keeps its key with the rest empty. An issue key a member pull request's
   branch or title names is added when Linear found it, with method
   `named_by` and a reason naming the pull requests, so text like `UTF-8`
   adds nothing. A key not read lately is `pending`, with its key only.

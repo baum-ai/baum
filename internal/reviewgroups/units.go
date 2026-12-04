@@ -37,12 +37,6 @@ const (
 	MemberLinearIssue MemberType = "linear_issue"
 )
 
-// MethodSessionNamed is the method of a Linear issue member a member
-// session's prompts, branches or pull requests name: text, not a link
-// Linear confirmed, so a key Linear does not know is left out where the
-// unit is shown or reviewed.
-const MethodSessionNamed = "session_named"
-
 // RefFeature names a feature of the feature log, by its ID, in evidence about
 // the feature a member is in. A feature is not a member.
 const RefFeature MemberType = "feature"
