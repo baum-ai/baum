@@ -1255,6 +1255,9 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await expect(rename.getByRole("status")).toHaveText(
     "A name has at most 80 characters: this one has 5 too many.",
   );
+  await expect(rename.getByLabel("Unit name")).toHaveAccessibleDescription(
+    "A name has at most 80 characters: this one has 5 too many.",
+  );
   await expect(rename.getByRole("button", { name: "Rename" })).toBeDisabled();
   await rename.getByLabel("Unit name").fill("Notes for reviewers");
   await rename.getByRole("button", { name: "Rename" }).click();
@@ -1345,6 +1348,9 @@ test("Edit unit opens the members at their controls, and Add says which unit a p
   await expect(members.getByRole("button", { name: "Rename" })).toBeFocused();
 
   const add = members.getByLabel("Add pull request");
+  await expect(add).toHaveAccessibleDescription(
+    "Adding one that is in another unit moves it here.",
+  );
   await expect(add.locator("option", { hasText: "#9 " })).toHaveText(/\(in Forks\)$/);
   const kept = add.locator("option", { hasText: "#10 " });
   await expect(kept).toHaveText(/\(the last open work of Automatic reviews: combine it instead\)$/);

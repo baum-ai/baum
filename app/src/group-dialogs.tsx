@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { ViewerLink, useUrlState } from "@baum/viewer/navigation";
 import { Alert, Button } from "@baum/viewer/components/ui";
 import { Empty } from "@baum/viewer/components/states";
@@ -127,23 +127,26 @@ export function NameField({
   setName: (name: string) => void;
 }) {
   const over = nameLength(name) - MAX_NAME;
+  const id = useId();
   return (
-    <label className="local-field-label">
-      {label}
+    <div className="local-field-label">
+      <label htmlFor={`${id}-name`}>{label}</label>
       <input
+        id={`${id}-name`}
         type="text"
         className="local-field"
         autoFocus
         value={name}
         aria-invalid={over > 0 || undefined}
+        aria-describedby={over > 0 ? `${id}-over` : undefined}
         onChange={(event) => setName(event.target.value)}
       />
       {over > 0 ? (
-        <span className="local-field-error" role="status">
+        <span id={`${id}-over`} className="local-field-error" role="status">
           A name has at most {MAX_NAME} characters: this one has {over} too many.
         </span>
       ) : null}
-    </label>
+    </div>
   );
 }
 /** Asks before an action that cannot simply be taken back. */

@@ -27,8 +27,9 @@ const methodAdded = "manual"
 // kind and intent stay. A caller that changed u's members clears its
 // reasons first: the scoper's reasons were about the members it had. A
 // unit's choice that named u as the one chosen over it names it as it is
-// now, renamed or the person's.
-func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time) error {
+// now, renamed or the person's; done is which of u's pull requests are
+// done (doneOf).
+func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time, done map[Ref]bool) error {
 	var was Unit
 	if err := tx.QueryRowContext(ctx, `SELECT title, scoper, taken_from FROM units WHERE id=?`, u.ID).Scan(&was.Title, &was.Scoper, &was.TakenFrom); err != nil {
 		return err
@@ -46,11 +47,17 @@ func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time) error {
 		u.Scoper, u.TakenFrom, u.Title, string(reasons), now.UnixMilli(), u.Chosen, u.ID); err != nil {
 		return err
 	}
-	if before, after := chosenOver(was), chosenOver(*u); before != after {
-		_, err := tx.ExecContext(ctx, `UPDATE units SET choice=? WHERE repository=? AND choice=?`, after, u.Repository, before)
-		return err
+	before, after := chosenOver(was), chosenOver(*u)
+	open := openWork(u.Members, done)
+	if before == after || len(open) == 0 {
+		return nil
 	}
-	return nil
+	// Only the units not chosen that share its open work (Alternatives)
+	// name it; a choice keeps what follows the name.
+	held, args := holding(open)
+	_, err := tx.ExecContext(ctx, `UPDATE units SET choice=?||substr(choice,length(?)+1) WHERE repository=? AND id<>? AND chosen=0 AND substr(choice,1,length(?))=? AND `+held,
+		append([]any{after, before, u.Repository, u.ID, before, before}, args...)...)
+	return err
 }
 
 // chosenOver is the choice of a unit u was chosen over.
@@ -315,7 +322,7 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 	freed = slices.ContainsFunc(original, func(m Member) bool {
 		return (m.Type == MemberPullRequest || m.Type == MemberCommit) && !slices.ContainsFunc(u.Members, func(n Member) bool { return n.Ref == m.Ref })
 	})
-	if err := takeOver(ctx, tx, &u, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+	if err := takeOver(ctx, tx, &u, time.Now().UTC().Truncate(time.Millisecond), done); err != nil {
 		return Group{}, nil, false, err
 	}
 	if displaced, err = writeMembers(ctx, tx, u, taken, false, done); err != nil {
@@ -390,7 +397,7 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, e
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	// The other unit is taken over too, so its scoper does not make it again.
 	for _, u := range []*Unit{&into, &from} {
-		if err := takeOver(ctx, tx, u, now); err != nil {
+		if err := takeOver(ctx, tx, u, now, done); err != nil {
 			return Group{}, nil, err
 		}
 	}
@@ -461,7 +468,7 @@ func (s *Store) split(ctx context.Context, id, name string, members []Ref) (Grou
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	parent := cmp.Or(strings.TrimSpace(u.Title), "Review unit")
 	u.Reasons = nil
-	if err := takeOver(ctx, tx, &u, now); err != nil {
+	if err := takeOver(ctx, tx, &u, now, done); err != nil {
 		return Group{}, nil, err
 	}
 	rescope, err := writeMembers(ctx, tx, u, takenU, false, done)
@@ -518,13 +525,13 @@ func (s *Store) UseUnit(ctx context.Context, id, from string) (Group, []Unit, er
 			return Group{}, nil, err
 		}
 		for i := range kept {
-			if err := takeOver(ctx, tx, &kept[i], now); err != nil {
+			if err := takeOver(ctx, tx, &kept[i], now, done); err != nil {
 				return Group{}, nil, err
 			}
 		}
 	}
 	u.Chosen = true
-	if err := takeOver(ctx, tx, &u, now); err != nil {
+	if err := takeOver(ctx, tx, &u, now, done); err != nil {
 		return Group{}, nil, err
 	}
 	replaced, err := writeMembers(ctx, tx, u, taken, true, done)

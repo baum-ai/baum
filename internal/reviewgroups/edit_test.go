@@ -781,3 +781,45 @@ func TestACombinedUnitLeadsToTheUnitItWentInto(t *testing.T) {
 		t.Fatalf("a missing unit led somewhere: %v", err)
 	}
 }
+
+// A rename rewrites only the choices of the units not chosen that share the
+// unit's open work, and keeps what follows the name.
+func TestARenameRewritesOnlyItsAlternativesChoices(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	session, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Retry", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	week, err := s.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: pullMembers(1, 5)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Other", Members: pullMembers(9)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := `"Retry" (agent session) was chosen over it.`
+	for _, id := range []string{week[0].ID, other[0].ID} {
+		if _, err := s.db.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE id=?`, old+" It covers more.", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := "Retry uploads"
+	if _, err := s.UpdateWith(ctx, session[0].ID, func(Group) (*string, []int, error) { return &name, nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	choice := func(id string) string {
+		var c string
+		if err := s.db.QueryRowContext(ctx, `SELECT choice FROM units WHERE id=?`, id).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if got := choice(week[0].ID); got != `"Retry uploads" (agent session, yours) was chosen over it. It covers more.` {
+		t.Errorf("the alternative's choice = %q", got)
+	}
+	if got := choice(other[0].ID); got != old+" It covers more." {
+		t.Errorf("a unit sharing no work had its choice rewritten: %q", got)
+	}
+}

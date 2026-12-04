@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Alert, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
 import {
@@ -70,6 +70,7 @@ export function useUnitEdit({
   changed: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const addId = useId();
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<"rename" | "combine" | "split" | null>(null);
   const path = `api/groups/${encodeURIComponent(group.id)}`;
@@ -145,12 +146,15 @@ export function useUnitEdit({
     g.members.every(
       (n) => n === number || g.unit?.merged?.includes(n) || g.unit?.closed?.includes(n),
     );
+  const moves = addable.some(({ pull_request: p }) => holder(p.number));
   const add =
     unit && addable.length > 0 && group.members.length < MAX_GROUP_MEMBERS ? (
       <div className="local-unit-add">
-        <label className="local-unit-add-label">
-          Add pull request
+        <div className="local-unit-add-label">
+          <label htmlFor={`${addId}-select`}>Add pull request</label>
           <select
+            id={`${addId}-select`}
+            aria-describedby={moves ? `${addId}-moves` : undefined}
             className="local-field local-group-add"
             value=""
             disabled={busy !== null}
@@ -178,9 +182,9 @@ export function useUnitEdit({
               );
             })}
           </select>
-        </label>
-        {addable.some(({ pull_request: p }) => holder(p.number)) ? (
-          <span className="text-xs text-tertiary">
+        </div>
+        {moves ? (
+          <span id={`${addId}-moves`} className="text-xs text-tertiary">
             Adding one that is in another unit moves it here.
           </span>
         ) : null}
