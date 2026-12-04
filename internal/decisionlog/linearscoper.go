@@ -217,8 +217,10 @@ type linearDraft struct {
 	// an issue.
 	firm bool
 	// trees are the root issue keys of a project's part when the project
-	// makes several; nil for a whole project or an issue.
-	trees []string
+	// makes several; nil for a whole project or an issue. branched is
+	// whether they have sub-issues.
+	trees    []string
+	branched bool
 	// part and of number a part cut from a draft with too many open pull
 	// requests (cut); of is 0 for a whole draft. open counts them.
 	part, of, open int
@@ -226,10 +228,11 @@ type linearDraft struct {
 
 // parts are the units a draft makes: none without an open pull request.
 // A project's pull requests go to the sub-issue tree of their first issue;
-// whole trees with open work, in key order, are packed into units of up to
-// reviewgroups.MaxUnitPullRequests open pull requests, and only a tree with more is cut
-// (cut). Each part holds the issues its pull requests name and the
-// sessions naming any of them.
+// whole trees with open work, those with sub-issues first and then single
+// issues, each in key order, are packed into units of up to
+// reviewgroups.MaxUnitPullRequests open pull requests, never a single issue
+// with a tree, and only a tree with more is cut (cut). Each part holds the
+// issues its pull requests name and the sessions naming any of them.
 func (d *linearDraft) parts(project bool) []*linearDraft {
 	var trees []string
 	pieces := map[string][]reviewgroups.Ref{}
@@ -250,7 +253,22 @@ func (d *linearDraft) parts(project bool) []*linearDraft {
 			open[tree]++
 		}
 	}
-	slices.SortFunc(trees, compareKeys)
+	// A tree has sub-issues when an issue read has its root as an ancestor.
+	branched := map[string]bool{}
+	for key, issue := range d.all {
+		if issue.Parent != "" {
+			branched[rootOf(d.all, key)] = true
+		}
+	}
+	slices.SortFunc(trees, func(a, b string) int {
+		if branched[a] != branched[b] {
+			if branched[a] {
+				return -1
+			}
+			return 1
+		}
+		return compareKeys(a, b)
+	})
 	type bin struct {
 		trees []string
 		pulls []reviewgroups.Ref
@@ -264,7 +282,8 @@ func (d *linearDraft) parts(project bool) []*linearDraft {
 		switch n := open[tree]; {
 		case n == 0:
 			spare = append(spare, pieces[tree]...)
-		case len(bins) == 0 || bins[len(bins)-1].open+n > reviewgroups.MaxUnitPullRequests:
+		case len(bins) == 0 || bins[len(bins)-1].open+n > reviewgroups.MaxUnitPullRequests ||
+			branched[bins[len(bins)-1].trees[0]] != branched[tree]:
 			bins = append(bins, bin{trees: []string{tree}, pulls: pieces[tree], open: n})
 		default:
 			b := &bins[len(bins)-1]
@@ -278,7 +297,7 @@ func (d *linearDraft) parts(project bool) []*linearDraft {
 	for _, b := range bins {
 		for _, part := range d.cut(b.pulls) {
 			if len(bins) > 1 {
-				part.trees = b.trees
+				part.trees, part.branched = b.trees, branched[b.trees[0]]
 			}
 			out = append(out, part)
 		}
@@ -371,11 +390,12 @@ func (d *linearDraft) add(m linearMention, key string) {
 }
 
 // linearPlaces name where work named an issue, in reason order, and whether
-// that place names it firmly (a branch, title, closing words such as "Fixes"
-// or a pull request) rather than in passing (a description or prompt).
+// that place names it firmly (a branch, title, closing words such as "Fixes",
+// a "Linear: KEY" line or issue link in a description, or a pull request)
+// rather than in passing (a description or prompt).
 var linearPlaces = []linearPlace{
 	{"branch", "branch", true}, {"title", "title", true}, {"closes", "description's closing words", true}, {"pull_request", "pull requests", true},
-	{"description", "description", false}, {"prompt", "prompts", false},
+	{"link", "description's Linear reference", true}, {"description", "description", false}, {"prompt", "prompts", false},
 }
 
 type linearPlace struct {
@@ -404,17 +424,32 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 			u.Intent = "The work on the Linear project " + u.Title + "."
 		}
 		u.Reasons = []string{
-			fmt.Sprintf("Open pull requests, with pull requests and sessions of the last %d days, that name issues of the Linear project: %s.", days, strings.Join(keys, ", ")),
+			fmt.Sprintf("Open pull requests, with pull requests and sessions of the last %d days, that name issues of the Linear project: %s.", days, someOf(keys)),
 			"The title and intent are the Linear project's.",
 		}
 		if len(d.trees) > 0 {
+			// The project, then its first tree: "Launch – Site: pages".
 			root := d.trees[0]
-			u.Title = name + ": " + cmp.Or(strings.TrimSpace(d.all[root].Title), root)
+			u.Title = name + " – " + cmp.Or(strings.TrimSpace(d.all[root].Title), root)
 			if len(d.trees) > 1 {
 				u.Title += fmt.Sprintf(" and %d more", len(d.trees)-1)
 			}
-			u.Reasons = append(u.Reasons, fmt.Sprintf("The project has more open pull requests than a unit holds (%d); this is the work on %s and their sub-issues.",
-				reviewgroups.MaxUnitPullRequests, joinAnd(d.trees)))
+			// A tree's root is named by key when it is the unit's, else
+			// by title.
+			var trees []string
+			for _, root := range d.trees {
+				if _, ok := d.issues[root]; ok {
+					trees = append(trees, root)
+				} else {
+					trees = append(trees, strconv.Quote(cmp.Or(strings.TrimSpace(d.all[root].Title), root)))
+				}
+			}
+			work := "the issues " + someOf(trees)
+			if d.branched {
+				work = "the sub-issue trees of " + someOf(trees)
+			}
+			u.Reasons = append(u.Reasons, fmt.Sprintf("The project has more open pull requests than a unit holds (%d); this is the work on %s.",
+				reviewgroups.MaxUnitPullRequests, work))
 		}
 	} else {
 		u.Title = cmp.Or(strings.TrimSpace(first.Title), first.Key)
@@ -444,7 +479,9 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 		if ref.Type == reviewgroups.MemberPullRequest {
 			m.Method = MethodPullNamed
 		}
-		var parts []string
+		// Keys named in the same places are listed together, a few each.
+		var places []string
+		named := map[string][]string{}
 		for _, k := range n.keys {
 			var words []string
 			for _, p := range linearPlaces {
@@ -455,7 +492,15 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 					}
 				}
 			}
-			parts = append(parts, k+" in its "+strings.Join(words, " and "))
+			w := strings.Join(words, " and ")
+			if named[w] == nil {
+				places = append(places, w)
+			}
+			named[w] = append(named[w], k)
+		}
+		var parts []string
+		for _, w := range places {
+			parts = append(parts, someOf(named[w])+" in its "+w)
 		}
 		m.Reason = "Names " + strings.Join(parts, "; ") + "."
 		u.Members = append(u.Members, m)
@@ -463,7 +508,8 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 	return u
 }
 
-// kind is the kind most of the draft's sessions' scopes give (mostKind).
+// kind is the kind most of the draft's sessions' scopes give (mostKind),
+// else the one most of its issues' labels give (labelKind).
 func (d *linearDraft) kind() reviewgroups.Kind {
 	var kinds []reviewgroups.Kind
 	for _, ref := range d.refs {
@@ -471,7 +517,35 @@ func (d *linearDraft) kind() reviewgroups.Kind {
 			kinds = append(kinds, k)
 		}
 	}
+	if len(kinds) == 0 {
+		keys := slices.SortedFunc(maps.Keys(d.issues), compareKeys)
+		for _, k := range keys {
+			if kind := labelKind(d.issues[k].Labels); kind != "" {
+				kinds = append(kinds, kind)
+			}
+		}
+	}
 	return mostKind(kinds)
+}
+
+// labelKinds are the unit kinds of common Linear label names, lower-case.
+var labelKinds = map[string]reviewgroups.Kind{
+	"bug": reviewgroups.KindFix, "defect": reviewgroups.KindFix, "fix": reviewgroups.KindFix, "regression": reviewgroups.KindFix, "incident": reviewgroups.KindFix,
+	"feature": reviewgroups.KindFeature, "improvement": reviewgroups.KindFeature, "enhancement": reviewgroups.KindFeature,
+	"refactor": reviewgroups.KindRefactor, "tech debt": reviewgroups.KindRefactor, "cleanup": reviewgroups.KindRefactor,
+	"chore": reviewgroups.KindChore, "maintenance": reviewgroups.KindChore, "documentation": reviewgroups.KindChore, "docs": reviewgroups.KindChore,
+	"investigation": reviewgroups.KindInvestigation, "spike": reviewgroups.KindInvestigation, "research": reviewgroups.KindInvestigation,
+}
+
+// labelKind is the kind of an issue's first label that names one, "" for
+// none.
+func labelKind(labels []string) reviewgroups.Kind {
+	for _, l := range labels {
+		if kind, ok := labelKinds[strings.ToLower(strings.TrimSpace(l))]; ok {
+			return kind
+		}
+	}
+	return ""
 }
 
 // mostKind is the kind most often in kinds, the one that got there first
@@ -543,6 +617,18 @@ func lookupWithAncestors(ctx context.Context, lookup IssueLookup, keys []string)
 	return issues, nil
 }
 
+// maxListed bounds the items a reason lists (someOf).
+const maxListed = 3
+
+// someOf joins the first maxListed items as joinAnd does, and says how many
+// more there are: "a, b, c and 25 more".
+func someOf(items []string) string {
+	if len(items) <= maxListed {
+		return joinAnd(items)
+	}
+	return strings.Join(items[:maxListed], ", ") + fmt.Sprintf(" and %d more", len(items)-maxListed)
+}
+
 // joinAnd joins items as "a, b and c".
 func joinAnd(items []string) string {
 	if len(items) < 2 {
@@ -560,15 +646,74 @@ func compareKeys(a, b string) int {
 	return cmp.Or(strings.Compare(ta, tb), x-y)
 }
 
-// brief is the start of a description as a unit's intent: all of it when
-// short, else its lines up to maxLinearIntent bytes, marked as cut.
+// brief is the start of a description as a unit's intent, as plain text:
+// its first prose paragraphs, up to the next heading or list, without
+// Markdown's heading marks, emphasis and link targets; a description of
+// lists alone gives its first list's items, a line each. It is cut at a line
+// or a space within maxLinearIntent bytes, marked as cut.
 func brief(text string) string {
-	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	var paras, items, lines []string
+	flush := func() {
+		if len(lines) > 0 {
+			paras, lines = append(paras, strings.Join(lines, " ")), nil
+		}
+	}
+	for line := range strings.Lines(strings.ReplaceAll(text, "\r\n", "\n")) {
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "> "))
+		heading := markdownHeading.MatchString(line) || markdownStrong.MatchString(line)
+		item := markdownItem.FindStringIndex(line)
+		switch {
+		case (heading || item != nil) && (len(paras) > 0 || len(lines) > 0):
+			// A heading or list after prose ends the intent.
+			flush()
+			return cutIntent(strings.Join(paras, "\n\n"))
+		case heading:
+		case item != nil:
+			if len(items) == 0 || len(items) > 0 && items[len(items)-1] != "" {
+				items = append(items, plainMarkdown(line[item[1]:]))
+			}
+		case line == "":
+			flush()
+			// A blank line ends the first list.
+			if len(items) > 0 && items[len(items)-1] != "" {
+				items = append(items, "")
+			}
+		default:
+			lines = append(lines, plainMarkdown(line))
+		}
+	}
+	flush()
+	if len(paras) == 0 {
+		return cutIntent(strings.TrimSpace(strings.Join(items, "\n")))
+	}
+	return cutIntent(strings.Join(paras, "\n\n"))
+}
+
+var (
+	markdownHeading = regexp.MustCompile(`^#{1,6}(\s|$)`)
+	// markdownStrong is a line in bold alone, written as a heading.
+	markdownStrong = regexp.MustCompile(`^(\*\*|__)[^*_]+(\*\*|__):?$`)
+	// markdownItem is a list item's marker, and a task's box.
+	markdownItem = regexp.MustCompile(`^(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?`)
+	markdownLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+)
+
+// plainMarkdown is a line without Markdown's emphasis and link targets.
+func plainMarkdown(line string) string {
+	line = markdownLink.ReplaceAllString(line, "$1")
+	return strings.NewReplacer("**", "", "__", "").Replace(line)
+}
+
+// cutIntent is text cut at a line, else a space, within maxLinearIntent
+// bytes and marked as cut, or all of it when short.
+func cutIntent(text string) string {
 	if len(text) <= maxLinearIntent {
 		return text
 	}
 	cut := maxLinearIntent
 	if i := strings.LastIndexByte(text[:cut], '\n'); i > maxLinearIntent/3 {
+		cut = i
+	} else if i := strings.LastIndexByte(text[:cut], ' '); i > maxLinearIntent/3 {
 		cut = i
 	}
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
@@ -595,10 +740,12 @@ func (s *Store) linearMentions(ctx context.Context, repository string, since int
 	return append(out, sessionMentions(sessions, since)...), nil
 }
 
-// pullMentions are linearMentions' pull request mentions.
+// pullMentions are linearMentions' pull request mentions: of open and
+// merged pull requests, as a pull request closed unmerged is no work of
+// the issue.
 func (s *Store) pullMentions(ctx context.Context, repository string, since int64) ([]linearMention, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT number, title, body, head_ref, updated_at, state='open' FROM pull_request
-WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY number`, repository, since)
+WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=? AND merged_at IS NOT NULL) ORDER BY number`, repository, since)
 	if err != nil {
 		return nil, err
 	}
@@ -637,6 +784,7 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY n
 		add(bundle.BranchKeyText(head), "branch", -1)
 		add(title, "title", -1)
 		add(closingKeys(body), "closes", maxBodyKeys)
+		add(linearReferenceKeys(body), "link", maxBodyKeys)
 		// A description's other keys (a stack's dependencies, related work)
 		// count only for a pull request that names no issue firmly.
 		if len(named) == 0 {
@@ -686,6 +834,29 @@ func closingKeys(text string) string {
 		for _, k := range closingKey.FindAllStringSubmatch(m[1], -1) {
 			keys = append(keys, strings.ToUpper(k[1]))
 		}
+	}
+	return strings.Join(keys, "\n")
+}
+
+// linearReference matches a "Linear: KEY" or "Linear issue: KEY" line's
+// keys, and linearLink a Linear issue link's.
+var (
+	linearReference = regexp.MustCompile(`(?i)\blinear(?:\s+issues?)?\s*:\s*(` + closingItem + `(?:\s*(?:,|&|\band\b)\s*` + closingItem + `)*)`)
+	linearLink      = regexp.MustCompile(`(?i)https://linear\.app/[\w-]+/issue/([a-z][a-z0-9]*-[0-9]+)\b`)
+)
+
+// linearReferenceKeys is the keys a description names as its Linear issues,
+// in a "Linear: KEY" line or a Linear issue link, upper-cased and one to a
+// line, for bundle.ExtractReferences to read.
+func linearReferenceKeys(text string) string {
+	var keys []string
+	for _, m := range linearReference.FindAllStringSubmatch(text, -1) {
+		for _, k := range closingKey.FindAllStringSubmatch(m[1], -1) {
+			keys = append(keys, strings.ToUpper(k[1]))
+		}
+	}
+	for _, m := range linearLink.FindAllStringSubmatch(text, -1) {
+		keys = append(keys, strings.ToUpper(m[1]))
 	}
 	return strings.Join(keys, "\n")
 }
