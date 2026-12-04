@@ -1715,7 +1715,7 @@ GitHub's `mergeable` from that read: a conflict, or, while GitHub is still
 working it out, a reason with **Retry**, as a failed read has. Those
 `readyToMerge` start picked when they are stacked on no open pull request or
 on one that starts picked; a picked one stacked on another says it merges
-after it, once GitHub moves it onto that one's base. Nothing is sent until
+after it, once GitHub moves it off that one's branch. Nothing is sent until
 **Merge N pull requests**. The picked ones go one at a
 time through `POST /api/prs/merge` with `defaultMergeMethod` and the head the
 page showed (`sendMerge`, as the Inbox's Merge all and the PR page's Merge
@@ -1727,7 +1727,8 @@ until `base_ref` has left that one's branch; otherwise it stops there rather
 than merge into a merged branch. The dialog stays open while it runs, then
 names what merged, out of how many, and where it stopped. Leaving the page
 does not stop the merges: a toast then says what merged, which failed and
-why, and which were not tried.
+why, and which were not tried, and Merge… reads Merging… (disabled) until
+they end. A dialog the reader closed gets no toast.
 
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line

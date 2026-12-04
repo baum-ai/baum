@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatCount } from "@baum/viewer/components/format";
 import { MergeIcon } from "@baum/viewer/components/icons";
 import { Alert, Button, CloseButton } from "@baum/viewer/components/ui";
@@ -112,6 +112,22 @@ const numbered = (rows: Row[]) => rows.map((row) => `#${row.member.number}`).joi
 const RETARGET_TRIES = 5;
 const RETARGET_PAUSE_MS = 1500;
 
+/** The units whose merges are running, by ID, whether or not their dialog
+ *  is still open: a page left and opened again shows Merging… until they end. */
+const merging = new Set<string>();
+const watchers = new Set<() => void>();
+function setMerging(id: string, on: boolean) {
+  if (on) merging.add(id);
+  else merging.delete(id);
+  for (const watcher of watchers) watcher();
+}
+function watchMerging(watcher: () => void) {
+  watchers.add(watcher);
+  return () => {
+    watchers.delete(watcher);
+  };
+}
+
 /** A unit's Merge… button, while it has an open pull request, and its
  *  dialog. The dialog stays open while the unit's pull requests merge, even
  *  once none is left open, so its host keeps this mounted whatever the unit's
@@ -129,9 +145,14 @@ export function UnitMergeButton({
   noun?: ApprovalNoun;
 }) {
   const [open, setOpen] = useState(false);
+  const busy = useSyncExternalStore(watchMerging, () => merging.has(unit.id));
   return (
     <>
-      {unit.pull_requests.some((p) => p.state === "open") ? (
+      {busy && !open ? (
+        <button type="button" className={SECONDARY} disabled>
+          Merging…
+        </button>
+      ) : unit.pull_requests.some((p) => p.state === "open") ? (
         <button type="button" className={SECONDARY} onClick={() => setOpen(true)}>
           Merge…
         </button>
@@ -191,6 +212,12 @@ function UnitMergeDialog({
   // Whether the dialog was left, as by leaving the page: the merges go on,
   // and a toast says how they went.
   const gone = useRef(false);
+  // Whether the reader closed it: the outcome was then seen, with no toast.
+  const seen = useRef(false);
+  const dismiss = () => {
+    seen.current = true;
+    close();
+  };
   useLayoutEffect(() => {
     gone.current = false;
     return () => {
@@ -345,6 +372,7 @@ function UnitMergeDialog({
   // but leaving): its rows then update nothing, and the outcome is kept here.
   const mergePicked = async () => {
     setRunning(true);
+    setMerging(unit.id, true);
     const merged: Entry[] = [];
     let failed: { row: Row; error: string } | undefined;
     let untried: Row[] = [];
@@ -372,6 +400,7 @@ function UnitMergeDialog({
     }
     setRunning(false);
     setFinished(true);
+    setMerging(unit.id, false);
     // The dialog lists each; a toast only for a dialog that is gone, where it
     // would otherwise cover the dialog on a narrow window. Re-reading the
     // unit can take the dialog with it, so that is asked again after.
@@ -393,10 +422,12 @@ function UnitMergeDialog({
         error: Boolean(failed),
         sticky: Boolean(failed),
       });
-    const left = gone.current;
+    // Only for a dialog that went on its own, not one the reader closed.
+    const unseen = () => gone.current && !seen.current;
+    const left = unseen();
     if (left) report();
     await changed();
-    if (!left && gone.current) report();
+    if (!left && unseen()) report();
   };
 
   const stopped = rows.find((row) => row.state === "failed");
@@ -407,7 +438,7 @@ function UnitMergeDialog({
       ref={dialog}
       onCancel={(event) => {
         if (running) event.preventDefault();
-        else close();
+        else dismiss();
       }}
       onClose={close}
       aria-labelledby="unit-merge-title"
@@ -416,7 +447,7 @@ function UnitMergeDialog({
         <h2 id="unit-merge-title" className="text-lg font-semibold">
           Merge {noun}
         </h2>
-        {finished ? <CloseButton ref={closeButton} onClick={close} /> : null}
+        {finished ? <CloseButton ref={closeButton} onClick={dismiss} /> : null}
       </div>
       <p className="my-3 text-secondary">{unit.title}</p>
       <p className="mb-3 text-base text-secondary">
@@ -462,8 +493,8 @@ function UnitMergeDialog({
                     <span className="block text-xs text-secondary">{reason}</span>
                   ) : lower && !row.state ? (
                     <span className="block text-xs text-secondary">
-                      Merges after #{lower.member.number}, once GitHub moves it onto{" "}
-                      {lower.options?.base_ref || lower.entry?.pull_request.base_ref || "its base"}.
+                      Merges after #{lower.member.number}, once GitHub moves it off #
+                      {lower.member.number}'s branch.
                     </span>
                   ) : null}
                   {row.error ? (
@@ -506,7 +537,7 @@ function UnitMergeDialog({
       ) : null}
       {finished ? null : (
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" size="compact" disabled={running} onClick={close}>
+          <Button variant="ghost" size="compact" disabled={running} onClick={dismiss}>
             Cancel
           </Button>
           <Button

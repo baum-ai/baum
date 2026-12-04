@@ -1222,9 +1222,11 @@ for (const stack of [true, false])
     const row = (n: number) => dialog.locator(`[data-unit-merge="${n}"]`);
     // Bottom up, each stacked one picked with the one under it, saying so.
     await expect(row(301)).toContainText(
-      "Merges after #302, once GitHub moves it onto stack-bottom.",
+      "Merges after #302, once GitHub moves it off #302's branch.",
     );
-    await expect(row(302)).toContainText("Merges after #303, once GitHub moves it onto main.");
+    await expect(row(302)).toContainText(
+      "Merges after #303, once GitHub moves it off #303's branch.",
+    );
     expect(await mergeRows(dialog)).toEqual([303, 302, 301]);
     for (const n of [301, 302, 303]) await expect(row(n).getByRole("checkbox")).toBeChecked();
     await shoot(page, `${stack ? "stack" : "unit"}-merge-picked`);
@@ -1291,7 +1293,9 @@ test("the merge dialog orders a unit by the bases GitHub answers", async ({ page
   await page.getByRole("button", { name: "Merge…" }).click();
   const dialog = page.getByRole("dialog", { name: "Merge unit" });
   const row = (n: number) => dialog.locator(`[data-unit-merge="${n}"]`);
-  await expect(row(321)).toContainText("Merges after #322, once GitHub moves it onto main.");
+  await expect(row(321)).toContainText(
+    "Merges after #322, once GitHub moves it off #322's branch.",
+  );
   expect(await mergeRows(dialog)).toEqual([322, 321]);
   await expect(row(321).getByRole("checkbox")).toBeChecked();
   await dialog.getByRole("button", { name: "Merge 2 pull requests" }).click();

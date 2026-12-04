@@ -266,6 +266,38 @@ it("keeps merging once the page is left, and a toast says what merged, what fail
   expect(changed).toHaveBeenCalledOnce();
 });
 
+it("shows Merging… while a left run goes on, and no toast for a dialog the reader closed", async () => {
+  let release!: () => void;
+  gate[1] = new Promise((resolve) => (release = resolve));
+  const members = unit([{ number: 1 }, { number: 2 }]);
+  const entries = [entry(1), entry(2)];
+  await open(members, entries);
+  await act(async () => button("Merge 2 pull requests").click());
+  // Left and opened again while #1 merges: no second run can start.
+  await render(members, entries, false);
+  await render(members, entries);
+  expect(button("Merging…").disabled).toBe(true);
+  expect(button("Merge…")).toBeUndefined();
+  await act(async () => release());
+  expect(merges.map((m) => m.pr)).toEqual([1, 2]);
+  expect(button("Merge…")).toBeDefined();
+  // A run whose dialog the reader closed before the page read the unit
+  // again tells nothing more.
+  await act(async () =>
+    node
+      .querySelector(".local-toast-close")
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+  );
+  let reread!: () => void;
+  changed.mockImplementationOnce(() => new Promise<void>((resolve) => (reread = resolve)));
+  await act(async () => button("Merge…").click());
+  await act(async () => button("Merge 2 pull requests").click());
+  await act(async () => close().click());
+  await render(members, entries, false);
+  await act(async () => reread());
+  expect(node.querySelector(".local-toast")).toBeNull();
+});
+
 it("keeps the dialog and its outcome once the last open pull request merged", async () => {
   const entries = [entry(1), entry(2)];
   await open(unit([{ number: 1 }, { number: 2 }]), entries);
@@ -348,8 +380,8 @@ it("picks a stacked pull request only with the one under it, and merges it once 
   expect(box(1).checked).toBe(true);
   expect(box(2).checked).toBe(true);
   expect(box(3).checked).toBe(true);
-  expect(row(2)).toContain("Merges after #1, once GitHub moves it onto main.");
-  expect(row(3)).toContain("Merges after #2, once GitHub moves it onto branch-1.");
+  expect(row(2)).toContain("Merges after #1, once GitHub moves it off #1's branch.");
+  expect(row(3)).toContain("Merges after #2, once GitHub moves it off #2's branch.");
   await act(async () => box(1).click());
   expect(box(2).checked).toBe(false);
   expect(box(2).disabled).toBe(true);
@@ -386,7 +418,7 @@ it("orders the rows by the base GitHub answers once it is in", async () => {
   expect(order).toEqual([2, 1]);
   expect(box(1).checked).toBe(true);
   expect(box(1).disabled).toBe(false);
-  expect(row(1)).toContain("Merges after #2, once GitHub moves it onto main.");
+  expect(row(1)).toContain("Merges after #2, once GitHub moves it off #2's branch.");
   // GitHub moves #1 onto main once #2 merged.
   bases[1] = "main";
   await act(async () => button("Merge 2 pull requests").click());
