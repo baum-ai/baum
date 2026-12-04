@@ -827,6 +827,7 @@ var (
 	referenceLine = regexp.MustCompile(`(?i)^(?:(?:[-*+]\s+)?(linear(?:\s+issues?)?|issues?|tickets?|tracking)\s*:\s*)?(.+?)[.\s]*$`)
 	referenceItem = regexp.MustCompile(`(?i)^(?:\[[^\]]*\]\(` + linearLink + `\)|` + linearLink + `|([a-z][a-z0-9]*-[0-9]+))$`)
 	referenceSep  = regexp.MustCompile(`(?i)\s*(?:,|&|\s+and\s+)\s*`)
+	linkText      = regexp.MustCompile(`\[[^\]]*\]\(`)
 )
 
 // linearLink is a Linear issue link, its workspace and key captured.
@@ -844,7 +845,8 @@ func linearReferences(text string) []issueRef {
 			continue
 		}
 		var found []issueRef
-		for _, item := range referenceSep.Split(m[2], -1) {
+		// A link's text (often the issue's title) may hold commas or "and".
+		for _, item := range referenceSep.Split(linkText.ReplaceAllString(m[2], "[]("), -1) {
 			i := referenceItem.FindStringSubmatch(item)
 			if i == nil || i[5] != "" && m[1] == "" {
 				// Not an issue, or a bare key without a label.

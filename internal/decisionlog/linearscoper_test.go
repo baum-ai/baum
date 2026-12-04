@@ -428,6 +428,7 @@ func TestLinearReferencesReadLinesOfIssuesAlone(t *testing.T) {
 	cases["Linear issue: wid-2, WID-1."] = []issueRef{{"WID-2", ""}, {"WID-1", ""}}
 	cases["- Tracking: [WID-3](https://linear.app/acme/issue/WID-3)"] = []issueRef{{"WID-3", "acme"}}
 	cases["https://linear.app/Acme/issue/WID-4/a-title"] = []issueRef{{"WID-4", "Acme"}}
+	cases["[Auth, roles and permissions](https://linear.app/acme/issue/WID-16)"] = []issueRef{{"WID-16", "acme"}}
 	cases["Notes\nIssue: WID-5 & https://linear.app/acme/issue/WID-6/"] = []issueRef{{"WID-5", ""}, {"WID-6", "acme"}}
 	// Prose, lists, bare keys and labels mid-line are not references.
 	for _, text := range []string{
