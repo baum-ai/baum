@@ -1065,7 +1065,11 @@ function GroupReviewPage({
           )
         }
         asidePlaceholder={
-          noReview ? (
+          noReview && !single && !unit?.pull_requests.length ? (
+            <Empty title="No unit review yet">
+              This pane fills in once a pull request joins the unit and it has a review.
+            </Empty>
+          ) : noReview ? (
             <Empty title="Nothing here">
               This unit has no review of its own
               {single ? `: #${single.number}'s review stands in for it` : ""}.

@@ -32,14 +32,17 @@ describe("review details", () => {
 
   it("cites the pull request's description for its authorship, not a group's", () => {
     const document = fixture();
-    document.summary.authorship.anchors = [{ type: "pr_body", section: null }];
+    document.summary.authorship.anchors = [
+      { type: "pr_body", section: null },
+      { type: "commit", sha: "1aea84f3b51b247ce29a82c1559b12f69cc4e46d" },
+    ];
     expect(renderToStaticMarkup(<ReviewDetails document={document} />)).toContain(
       "From the PR description",
     );
     document.stack = { members: [] } as unknown as ReviewDocument["stack"];
-    expect(renderToStaticMarkup(<ReviewDetails document={document} />)).not.toContain(
-      "From the PR description",
-    );
+    const html = renderToStaticMarkup(<ReviewDetails document={document} />);
+    expect(html).not.toContain("From the PR description");
+    expect(html).toContain("From commit 1aea84f");
   });
 });
 

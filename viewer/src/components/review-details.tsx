@@ -74,9 +74,15 @@ export function ReviewDetails({
         />
         {/* A group's or unit's review covers several pull requests: one
             pull request's description is no source for its authorship. */}
-        {document.stack ? null : (
-          <AnchorChips document={document} anchors={summary.authorship.anchors} className="mt-2" />
-        )}
+        <AnchorChips
+          document={document}
+          anchors={
+            document.stack
+              ? summary.authorship.anchors.filter((anchor) => anchor.type !== "pr_body")
+              : summary.authorship.anchors
+          }
+          className="mt-2"
+        />
       </Part>
 
       {implemented.length > 0 && (

@@ -526,8 +526,10 @@ test("a unit with nothing to review of its own says why, without Generate", asyn
   answers.groups = [unitGroup({ versions: 0 }, [])];
   answers.unit = { ...unitView([]), commits: COMMITS };
   await page.reload();
-  await expect(page.getByRole("heading", { name: "No unit review yet" })).toBeVisible();
   await expect(page.getByText(/A review needs at least one pull request/)).toBeVisible();
+  await expect(
+    page.getByText("This pane fills in once a pull request joins the unit and it has a review."),
+  ).toBeVisible();
   await expect(generate).toHaveCount(0);
   await shoot(page, "unit-commits-only");
 });
