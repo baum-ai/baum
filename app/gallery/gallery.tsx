@@ -57,7 +57,7 @@ const SOURCES: { id: Source; title: string; hint: string }[] = [
   { id: "file", title: "Files", hint: "loose JSON in oss/app/gallery-data" },
 ];
 
-const TYPES = ["flow", "columns", "sequence", "table", "code"];
+const TYPES = ["flow", "columns", "sequence", "table", "path", "graph", "decision", "code"];
 
 /** The tiles the gallery draws: the native diagrams and code excerpts. */
 const drawn = (type: string) => Boolean(NATIVE[type]) || type === "code";
@@ -193,6 +193,10 @@ export function verdict(type: string, data: unknown): { valid: boolean; reason?:
     sequence:
       "actors: two or more strings; steps of { from, to, text } with from and to an actor's index",
     table: "columns: strings; rows: arrays of a string or { text, was? }",
+    path: "steps: two or more of { title }; exits, skips and band name steps from 1 that exist",
+    graph:
+      "nodes: two or more of { title }; edges: one or more of { from, to } between different nodes, by index from 0",
+    decision: "rows: two or more of { when, then } strings",
   };
   return { valid: false, reason: `Fails the page's check of a ${type}: ${shape[type]}` };
 }

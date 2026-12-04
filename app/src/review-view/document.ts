@@ -152,7 +152,17 @@ export type V2Section = {
   derived: Section["derived"];
 };
 
-type ViewTileType = "flow" | "columns" | "sequence" | "table" | "code" | "prose" | "custom";
+type ViewTileType =
+  | "flow"
+  | "columns"
+  | "sequence"
+  | "table"
+  | "path"
+  | "graph"
+  | "decision"
+  | "code"
+  | "prose"
+  | "custom";
 export type ViewTileState = "ready" | "pending" | "failed" | "unavailable";
 
 /** A tile of the document, placed by its owner: `overview` (the main
@@ -198,7 +208,15 @@ const DECISIONS = new Set<string>(["approve", "look_first", "request_changes"]);
 
 /** The native tile types: their caption and citations are drawn from their
  *  data (`caption`, `source`), which the tile's own fill when absent. */
-export const NATIVE_TYPES = new Set(["flow", "columns", "sequence", "table"]);
+export const NATIVE_TYPES = new Set([
+  "flow",
+  "columns",
+  "sequence",
+  "table",
+  "path",
+  "graph",
+  "decision",
+]);
 
 /** A light structural check of a served baum.review/2 document: what the
  *  page reads without looking twice. A malformed item (a section, a step, a

@@ -73,6 +73,38 @@ export type SequenceData = Captioned & {
 export type TableCell = string | { text: string; was?: string };
 export type TableData = Captioned & { columns: string[]; rows: TableCell[][] };
 
+/** One thing's path: a step is a station on a line, and an exit leaves the
+ *  path after step `after` (from 1) and ends it. A skip leaves after step
+ *  `from` and rejoins at step `to` (`to > from + 1`); the band marks the
+ *  steps `from` to `to` (inclusive) that share something. */
+export type PathStep = { title: string; more?: string; tone?: Tone };
+export type PathExit = { after: number; label: string; why?: string; outcome: string; tone?: Tone };
+export type PathSkip = { from: number; to: number; label: string; note?: string };
+export type PathBand = { from: number; to: number; label: string };
+export type PathData = Captioned & {
+  steps: PathStep[];
+  exits?: PathExit[];
+  skips?: PathSkip[];
+  band?: PathBand;
+};
+
+/** Boxes and arrows between them, which may fan in, fan out or point back.
+ *  Edges name nodes by their index from 0. */
+export type GraphNode = { title: string; note?: string; tone?: Tone };
+export type GraphEdge = { from: number; to: number; label?: string; tone?: Tone; dashed?: boolean };
+export type GraphData = Captioned & { nodes: GraphNode[]; edges: GraphEdge[] };
+
+/** Which outcome a condition picks: the rows in the order they are checked,
+ *  the first match winning. */
+export type DecisionRow = {
+  when: string;
+  when_note?: string;
+  then: string;
+  then_note?: string;
+  tone?: Tone;
+};
+export type DecisionData = Captioned & { subject?: string; rows: DecisionRow[] };
+
 /** "Where this fits": the review's context, listed before its sections. */
 export const CONTEXT_ID = "context";
 

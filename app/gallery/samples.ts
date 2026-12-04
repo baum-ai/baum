@@ -1,3 +1,4 @@
+/* oxlint-disable unicorn/no-thenable -- a decision tile row has a field named then */
 import { HUNKS } from "../src/review-view/fixture-1303-hunks";
 
 /** Hand-written diagrams for the gallery: per type the smallest one, the
@@ -427,6 +428,244 @@ const tableInvalid: Sample = {
   expect: "invalid",
 };
 
+// ---------- path ----------
+
+const pathMinimal: Sample = {
+  id: "dg_path_min",
+  type: "path",
+  title: "A",
+  placement: SECTION,
+  data: { source: [], steps: [{ title: "A" }, { title: "B" }] },
+  expect: "valid",
+};
+
+const pathImport: Sample = {
+  id: "dg_path_import",
+  type: "path",
+  title: "How an import is checked and saved",
+  placement: SECTION,
+  data: {
+    caption: "Three checks can stop an import; once past them it writes under one lock.",
+    source: [],
+    steps: [
+      { title: "Check the arrival" },
+      { title: "Look up the global ID" },
+      { title: "Compare with the latest" },
+      {
+        title: "Rewrite the document",
+        tone: "new",
+        more: "The document is rewritten with its origin before it is saved, so a later import can tell where it came from.",
+      },
+      { title: "Save with its origin" },
+    ],
+    exits: [
+      { after: 1, label: "Invalid input", outcome: "error, nothing written", tone: "bad" },
+      { after: 2, label: "Held by this pull request", outcome: "returns its existing number" },
+      { after: 2, label: "Held by another", outcome: "refused with an error", tone: "bad" },
+      {
+        after: 3,
+        label: "Older or equal",
+        outcome: "refused, the local latest stays",
+        tone: "bad",
+      },
+    ],
+    band: { from: 2, to: 5, label: "one writer lock" },
+  },
+  expect: "valid",
+};
+
+const pathArchive: Sample = {
+  id: "dg_path_archive",
+  type: "path",
+  title: "Archiving a session",
+  placement: SECTION,
+  data: {
+    source: [],
+    steps: [
+      { title: "Archive chosen" },
+      { title: "Close if running" },
+      { title: "Check for work", tone: "new" },
+      { title: "Close and check again" },
+      { title: "Remove what baum made", tone: "new" },
+      { title: "Hide from the list" },
+    ],
+    exits: [
+      {
+        after: 3,
+        label: "Work at stake",
+        why: "refused with a conflict",
+        outcome: "person may discard and archive",
+        tone: "bad",
+      },
+    ],
+    skips: [
+      {
+        from: 4,
+        to: 6,
+        label: "Not baum's to remove",
+        note: "own or shared worktree: only hidden",
+      },
+    ],
+  },
+  expect: "valid",
+};
+
+const pathInvalid: Sample = {
+  id: "dg_path_invalid",
+  type: "path",
+  title: "An exit after a step that isn't there",
+  placement: SECTION,
+  data: {
+    source: [],
+    steps: [{ title: "A" }, { title: "B" }],
+    exits: [{ after: 3, label: "Stop", outcome: "ends" }],
+  },
+  expect: "invalid",
+};
+
+// ---------- graph ----------
+
+const graphMinimal: Sample = {
+  id: "dg_graph_min",
+  type: "graph",
+  title: "A",
+  placement: SECTION,
+  data: { source: [], nodes: [{ title: "A" }, { title: "B" }], edges: [{ from: 0, to: 1 }] },
+  expect: "valid",
+};
+
+const graphLifecycle: Sample = {
+  id: "dg_graph_lifecycle",
+  type: "graph",
+  title: "A refused session, tried again",
+  placement: SECTION,
+  data: {
+    caption: "The wait is a label on the arrow it delays; a second refusal loops back.",
+    source: [],
+    nodes: [
+      { title: "Stopped", note: "problem on the session" },
+      { title: "Made again", note: "one new record sent" },
+      { title: "Cleared", note: "problem and failed row cleared", tone: "good" },
+      { title: "Stop ends", note: "usual retry wait applies" },
+    ],
+    edges: [
+      { from: 0, to: 1, label: "after 22 to 26 h", tone: "new" },
+      { from: 1, to: 2, label: "accepted" },
+      { from: 1, to: 3, label: "other refusal" },
+      { from: 1, to: 0, label: "refused as not_owner again", tone: "bad" },
+    ],
+  },
+  expect: "valid",
+};
+
+const graphJobs: Sample = {
+  id: "dg_graph_jobs",
+  type: "graph",
+  title: "What feeds what in CI",
+  placement: SECTION,
+  data: {
+    source: [],
+    nodes: [
+      { title: "Change detection", note: "do the app jobs run?" },
+      { title: "Build once", note: "bundle, pages, fixture", tone: "new" },
+      { title: "Pack and upload", note: "one tar, kept one day", tone: "new" },
+      { title: "Main suite 1/3" },
+      { title: "Main suite 2/3" },
+      { title: "Main suite 3/3" },
+      { title: "Other suites", note: "each unpacks the tar and starts its own daemon" },
+      { title: "Checks job", note: "nothing waits on it", tone: "new" },
+    ],
+    edges: [
+      { from: 0, to: 1 },
+      { from: 1, to: 2 },
+      { from: 2, to: 3 },
+      { from: 2, to: 4 },
+      { from: 2, to: 5 },
+      { from: 2, to: 6 },
+      { from: 0, to: 7, label: "in parallel", dashed: true },
+    ],
+  },
+  expect: "valid",
+};
+
+const graphInvalid: Sample = {
+  id: "dg_graph_invalid",
+  type: "graph",
+  title: "An arrow to a box that isn't there",
+  placement: SECTION,
+  data: { source: [], nodes: [{ title: "A" }, { title: "B" }], edges: [{ from: 0, to: 5 }] },
+  expect: "invalid",
+};
+
+// ---------- decision ----------
+
+const decisionMinimal: Sample = {
+  id: "dg_decision_min",
+  type: "decision",
+  title: "A",
+  placement: SECTION,
+  data: {
+    source: [],
+    rows: [
+      { when: "A", then: "B" },
+      { when: "otherwise", then: "C" },
+    ],
+  },
+  expect: "valid",
+};
+
+const decisionChip: Sample = {
+  id: "dg_decision_chip",
+  type: "decision",
+  title: "Where a file chip opens",
+  placement: SECTION,
+  data: {
+    caption: "Checks run top to bottom and the first match wins.",
+    source: [],
+    subject: "When a chip is clicked and…",
+    rows: [
+      {
+        when: "it names a directory",
+        when_note: "directories never open in the app",
+        then: "Opens on GitHub",
+        then_note: "as before",
+        tone: "muted",
+      },
+      {
+        when: "the review is a draft",
+        when_note: "the page has no way to read files",
+        then: "Code tab or dialog",
+        then_note: "as before: a changed file shows its diff",
+        tone: "muted",
+      },
+      {
+        when: "the section is narrow",
+        when_note: "no room for two columns",
+        then: "File dialog opens",
+        then_note: "same whole-file view",
+        tone: "new",
+      },
+      {
+        when: "otherwise",
+        when_note: "a saved review on a wide section",
+        then: "Column shows the file",
+        then_note: "whole file at the head; the column unfolds if it was folded",
+        tone: "new",
+      },
+    ],
+  },
+  expect: "valid",
+};
+
+const decisionInvalid: Sample = {
+  id: "dg_decision_invalid",
+  type: "decision",
+  title: "A single row decides nothing",
+  placement: SECTION,
+  data: { source: [], rows: [{ when: "A", then: "B" }] },
+  expect: "invalid",
+};
+
 // ---------- not a native type ----------
 
 const unknownType: Sample = {
@@ -502,5 +741,16 @@ export const SAMPLES: Sample[] = [
   tableMaximal,
   tableRealistic,
   tableInvalid,
+  pathMinimal,
+  pathImport,
+  pathArchive,
+  pathInvalid,
+  graphMinimal,
+  graphLifecycle,
+  graphJobs,
+  graphInvalid,
+  decisionMinimal,
+  decisionChip,
+  decisionInvalid,
   unknownType,
 ];

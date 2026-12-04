@@ -21,8 +21,65 @@ type ReplyDiagram struct {
 	Lanes   []replyLane     `json:"lanes,omitempty"`
 	Columns json.RawMessage `json:"columns,omitempty"`
 	Actors  []string        `json:"actors,omitempty"`
-	Steps   []replySeqStep  `json:"steps,omitempty"`
+	// Steps is a sequence's messages or a path's steps; Rows a columns
+	// tile's compared items, a table's cells or a decision's rows.
+	Steps   json.RawMessage `json:"steps,omitempty"`
 	Rows    json.RawMessage `json:"rows,omitempty"`
+	Exits   []replyExit     `json:"exits,omitempty"`
+	Skips   []replySkip     `json:"skips,omitempty"`
+	Band    *replyBand      `json:"band,omitempty"`
+	Nodes   []replyNode     `json:"nodes,omitempty"`
+	Edges   []replyEdge     `json:"edges,omitempty"`
+	Subject *string         `json:"subject,omitempty"`
+}
+
+type replyPathStep struct {
+	Title string  `json:"title"`
+	More  *string `json:"more"`
+	Tone  *string `json:"tone"`
+}
+
+type replyExit struct {
+	After   int     `json:"after"`
+	Label   string  `json:"label"`
+	Why     *string `json:"why"`
+	Outcome string  `json:"outcome"`
+	Tone    *string `json:"tone"`
+}
+
+type replySkip struct {
+	From  int     `json:"from"`
+	To    int     `json:"to"`
+	Label string  `json:"label"`
+	Note  *string `json:"note"`
+}
+
+type replyBand struct {
+	From  int    `json:"from"`
+	To    int    `json:"to"`
+	Label string `json:"label"`
+}
+
+type replyNode struct {
+	Title string  `json:"title"`
+	Note  *string `json:"note"`
+	Tone  *string `json:"tone"`
+}
+
+type replyEdge struct {
+	From   int     `json:"from"`
+	To     int     `json:"to"`
+	Label  *string `json:"label"`
+	Tone   *string `json:"tone"`
+	Dashed *bool   `json:"dashed"`
+}
+
+type replyDecisionRow struct {
+	When     string  `json:"when"`
+	WhenNote *string `json:"when_note"`
+	Then     string  `json:"then"`
+	ThenNote *string `json:"then_note"`
+	Tone     *string `json:"tone"`
 }
 
 type replyLane struct {
@@ -67,8 +124,8 @@ func str(s *string) string {
 	return *s
 }
 
-// DiagramSchema is the JSON Schema of one native tile of a type (flow,
-// columns, sequence or table) as a tile agent writes it, without its id:
+// DiagramSchema is the JSON Schema of one native tile of a type (one of
+// NativeTypes) as a tile agent writes it, without its id:
 // its title, caption, source hunk IDs and its type's own fields, every
 // property required and absent values null, so it serves providers' strict
 // structured outputs. Nil for any other type.
@@ -138,6 +195,46 @@ func diagramSchema(kind string) string {
               "properties": {"from": {"type": "integer", "minimum": 0, "maximum": %d}, "to": {"type": "integer", "minimum": 0, "maximum": %d}, "text": %s, "tone": %s, "reply": {"type": ["boolean", "null"]},
                 "change": {"type": ["string", "null"], "enum": ["added", "changed", null]}, "was": %s}
             }}`, MinActors, MaxActors, text(MaxActor), MaxSequence, MaxActors-1, MaxActors-1, text(MaxSequenceText), tone, nullable(MaxSequenceText)), `"actors", "steps"`)
+	case TypePath:
+		step := fmt.Sprintf(`{"type": "integer", "minimum": 1, "maximum": %d}`, MaxPathSteps)
+		return diagram(fmt.Sprintf(`"steps": {"type": "array", "minItems": %d, "maxItems": %d, "items": {
+              "type": "object", "additionalProperties": false, "required": ["title", "more", "tone"],
+              "properties": {"title": %s, "more": %s, "tone": %s}
+            }},
+            "exits": {"type": "array", "maxItems": %d, "description": "The ways the path ends early; empty when it has none.", "items": {
+              "type": "object", "additionalProperties": false, "required": ["after", "label", "why", "outcome", "tone"],
+              "properties": {"after": %s, "label": %s, "why": %s, "outcome": %s, "tone": %s}
+            }},
+            "skips": {"type": "array", "maxItems": %d, "description": "The cases that pass over steps and join the path again; empty when it has none.", "items": {
+              "type": "object", "additionalProperties": false, "required": ["from", "to", "label", "note"],
+              "properties": {"from": %s, "to": %s, "label": %s, "note": %s}
+            }},
+            "band": {"anyOf": [{"type": "null"}, {
+              "type": "object", "additionalProperties": false, "required": ["from", "to", "label"],
+              "properties": {"from": %s, "to": %s, "label": %s}
+            }]}`,
+			MinPathSteps, MaxPathSteps, text(MaxPathTitle), nullable(MaxMore), tone,
+			MaxPathExits, step, text(MaxPathLabel), nullable(MaxPathText), text(MaxPathText), tone,
+			MaxPathSkips, step, step, text(MaxPathLabel), nullable(MaxPathText),
+			step, step, text(MaxPathLabel)), `"steps", "exits", "skips", "band"`)
+	case TypeGraph:
+		index := fmt.Sprintf(`{"type": "integer", "minimum": 0, "maximum": %d}`, MaxGraphNodes-1)
+		return diagram(fmt.Sprintf(`"nodes": {"type": "array", "minItems": %d, "maxItems": %d, "items": {
+              "type": "object", "additionalProperties": false, "required": ["title", "note", "tone"],
+              "properties": {"title": %s, "note": %s, "tone": %s}
+            }},
+            "edges": {"type": "array", "minItems": 1, "maxItems": %d, "items": {
+              "type": "object", "additionalProperties": false, "required": ["from", "to", "label", "tone", "dashed"],
+              "properties": {"from": %s, "to": %s, "label": %s, "tone": %s, "dashed": {"type": ["boolean", "null"]}}
+            }}`, MinGraphNodes, MaxGraphNodes, text(MaxNodeTitle), nullable(MaxNodeNote), tone,
+			MaxGraphEdges, index, index, nullable(MaxEdgeLabel), tone), `"nodes", "edges"`)
+	case TypeDecision:
+		return diagram(fmt.Sprintf(`"subject": %s,
+            "rows": {"type": "array", "minItems": %d, "maxItems": %d, "items": {
+              "type": "object", "additionalProperties": false, "required": ["when", "when_note", "then", "then_note", "tone"],
+              "properties": {"when": %s, "when_note": %s, "then": %s, "then_note": %s, "tone": %s}
+            }}`, nullable(MaxSubject), MinDecisionRows, MaxDecisionRows,
+			text(MaxDecisionText), nullable(MaxDecisionText), text(MaxDecisionText), nullable(MaxDecisionText), tone), `"subject", "rows"`)
 	case TypeTable:
 		return diagram(fmt.Sprintf(`"columns": {"type": "array", "minItems": %d, "maxItems": %d, "items": %s},
             "rows": {"type": "array", "minItems": 1, "maxItems": %d, "items": {"type": "array", "minItems": %d, "maxItems": %d, "items": {"anyOf": [{"type": "string", "maxLength": %d}, {
@@ -152,8 +249,8 @@ func diagramSchema(kind string) string {
 // CheckDiagram checks one native tile as a tile agent writes it (a
 // ReplyDiagram, its ID ignored) against the hunks of the pull request, as
 // Normalize checks a composition's diagrams: it returns the tile's title and
-// its data in its type's stored shape (FlowData, ColumnsData, SequenceData
-// or TableData), cleaned and cut, with its anchors kept to hunks hasHunk
+// its data in its type's stored shape (PathData, FlowData and the others),
+// cleaned and cut, with its anchors kept to hunks hasHunk
 // knows, and the fixes made; or the problem that drops it, in the host's
 // words.
 func CheckDiagram(d ReplyDiagram, hasHunk func(string) bool) (title string, data json.RawMessage, report Report, problem string) {
@@ -233,11 +330,12 @@ func diagramData(d ReplyDiagram) (any, bool) {
 		}
 		return out, true
 	case TypeSequence:
-		if len(d.Actors) == 0 || len(d.Steps) == 0 {
+		var steps []replySeqStep
+		if len(d.Actors) == 0 || json.Unmarshal(d.Steps, &steps) != nil || len(steps) == 0 {
 			return nil, false
 		}
 		out := SequenceData{Caption: caption, Source: source, Actors: d.Actors}
-		for _, s := range d.Steps {
+		for _, s := range steps {
 			out.Steps = append(out.Steps, SequenceStep{From: s.From, To: s.To, Text: s.Text, Tone: str(s.Tone), Reply: s.Reply != nil && *s.Reply, Change: str(s.Change), Was: str(s.Was)})
 		}
 		return out, true
@@ -249,6 +347,47 @@ func diagramData(d ReplyDiagram) (any, bool) {
 			return nil, false
 		}
 		return TableData{Caption: caption, Source: source, Columns: headings, Rows: rows}, true
+	case TypePath:
+		var steps []replyPathStep
+		if json.Unmarshal(d.Steps, &steps) != nil || len(steps) == 0 {
+			return nil, false
+		}
+		out := PathData{Caption: caption, Source: source}
+		for _, s := range steps {
+			out.Steps = append(out.Steps, PathStep{Title: s.Title, More: str(s.More), Tone: str(s.Tone)})
+		}
+		for _, e := range d.Exits {
+			out.Exits = append(out.Exits, PathExit{After: e.After, Label: e.Label, Why: str(e.Why), Outcome: e.Outcome, Tone: str(e.Tone)})
+		}
+		for _, s := range d.Skips {
+			out.Skips = append(out.Skips, PathSkip{From: s.From, To: s.To, Label: s.Label, Note: str(s.Note)})
+		}
+		if b := d.Band; b != nil {
+			out.Band = &PathBand{From: b.From, To: b.To, Label: b.Label}
+		}
+		return out, true
+	case TypeGraph:
+		if len(d.Nodes) == 0 || len(d.Edges) == 0 {
+			return nil, false
+		}
+		out := GraphData{Caption: caption, Source: source}
+		for _, node := range d.Nodes {
+			out.Nodes = append(out.Nodes, GraphNode{Title: node.Title, Note: str(node.Note), Tone: str(node.Tone)})
+		}
+		for _, e := range d.Edges {
+			out.Edges = append(out.Edges, GraphEdge{From: e.From, To: e.To, Label: str(e.Label), Tone: str(e.Tone), Dashed: e.Dashed != nil && *e.Dashed})
+		}
+		return out, true
+	case TypeDecision:
+		var rows []replyDecisionRow
+		if json.Unmarshal(d.Rows, &rows) != nil || len(rows) == 0 {
+			return nil, false
+		}
+		out := DecisionData{Caption: caption, Source: source, Subject: str(d.Subject)}
+		for _, r := range rows {
+			out.Rows = append(out.Rows, DecisionRow{When: r.When, WhenNote: str(r.WhenNote), Then: r.Then, ThenNote: str(r.ThenNote), Tone: str(r.Tone)})
+		}
+		return out, true
 	}
 	return nil, true
 }
