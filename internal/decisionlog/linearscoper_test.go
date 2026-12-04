@@ -423,23 +423,27 @@ func TestLinearScoperCountsLinearReferencesInADescriptionAsFirm(t *testing.T) {
 }
 
 func TestLinearReferencesReadLinesOfIssuesAlone(t *testing.T) {
-	for text, want := range map[string][]issueRef{
-		"Linear: WID-1719":            {{"WID-1719", ""}},
-		"Linear issue: wid-2, WID-1.": {{"WID-2", ""}, {"WID-1", ""}},
-		"- Tracking: [WID-3](https://linear.app/acme/issue/WID-3)":   {{"WID-3", "acme"}},
-		"https://linear.app/Acme/issue/WID-4/a-title":                {{"WID-4", "Acme"}},
-		"Notes\nIssue: WID-5 & https://linear.app/acme/issue/WID-6/": {{"WID-5", ""}, {"WID-6", "acme"}},
-		// Prose, lists, bare keys and labels mid-line are not references.
-		"Plan: https://linear.app/acme/issue/WID-7/a-title":                                                      nil,
-		"Blocked by https://linear.app/acme/issue/WID-8":                                                         nil,
-		"See also https://linear.app/acme/issue/WID-9":                                                           nil,
-		"Follow-up to [WID-10](https://linear.app/acme/issue/WID-10)":                                            nil,
-		"## Related\n\n- https://linear.app/acme/issue/WID-13\n* [WID-14](https://linear.app/acme/issue/WID-14)": nil,
-		"Depends on:\n- https://linear.app/acme/issue/WID-15":                                                    nil,
-		"WID-11":                              nil,
-		"Non-linear: utf-8":                   nil,
-		"Linear is great. Depends on WID-12.": nil,
+	cases := map[string][]issueRef{}
+	cases["Linear: WID-1719"] = []issueRef{{"WID-1719", ""}}
+	cases["Linear issue: wid-2, WID-1."] = []issueRef{{"WID-2", ""}, {"WID-1", ""}}
+	cases["- Tracking: [WID-3](https://linear.app/acme/issue/WID-3)"] = []issueRef{{"WID-3", "acme"}}
+	cases["https://linear.app/Acme/issue/WID-4/a-title"] = []issueRef{{"WID-4", "Acme"}}
+	cases["Notes\nIssue: WID-5 & https://linear.app/acme/issue/WID-6/"] = []issueRef{{"WID-5", ""}, {"WID-6", "acme"}}
+	// Prose, lists, bare keys and labels mid-line are not references.
+	for _, text := range []string{
+		"Plan: https://linear.app/acme/issue/WID-7/a-title",
+		"Blocked by https://linear.app/acme/issue/WID-8",
+		"See also https://linear.app/acme/issue/WID-9",
+		"Follow-up to [WID-10](https://linear.app/acme/issue/WID-10)",
+		"## Related\n\n- https://linear.app/acme/issue/WID-13\n* [WID-14](https://linear.app/acme/issue/WID-14)",
+		"Depends on:\n- https://linear.app/acme/issue/WID-15",
+		"WID-11",
+		"Non-linear: utf-8",
+		"Linear is great. Depends on WID-12.",
 	} {
+		cases[text] = nil
+	}
+	for text, want := range cases {
 		if got := linearReferences(text); !slices.Equal(got, want) {
 			t.Errorf("%q: %v, want %v", text, got, want)
 		}
