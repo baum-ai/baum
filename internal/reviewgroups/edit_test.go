@@ -687,3 +687,30 @@ func TestCombiningIntoAUnitNotChosenTakesItsWork(t *testing.T) {
 		}
 	}
 }
+
+// A change of a candidate the person keeps answers its view, though it
+// stays not chosen.
+func TestChangingAKeptCandidateOverHTTP(t *testing.T) {
+	f := newAPI(t)
+	ctx := context.Background()
+	feature, err := f.store.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Sync", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	week, err := f.store.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: pullMembers(1)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.UseUnit(ctx, week[0].ID, feature[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := f.do(t, http.MethodPatch, "/api/groups/"+feature[0].ID, `{"name":"Sync, kept"}`); status != http.StatusOK {
+		t.Fatalf("rename %d %s", status, raw)
+	}
+	status, raw := f.do(t, http.MethodPost, "/api/groups/"+feature[0].ID+"/split", `{"name":"Two","members":[{"type":"pull_request","id":"2"}]}`)
+	var v View
+	if err := json.Unmarshal(raw, &v); status != http.StatusCreated || err != nil || v.ID == "" || !slices.Equal(v.Members, []int{2}) {
+		t.Fatalf("split %d %s", status, raw)
+	}
+	f.settle()
+}

@@ -494,12 +494,13 @@ func openJoining(snapshot reviewindex.Snapshot, g Group, members []int) error {
 	return nil
 }
 
-// answer responds with the view of g, read again as Reviewable reads it so
-// a unit has its unit, or with err.
+// answer responds with the view of g after a change, read again as
+// Reviewable reads it so a unit has its unit, or with err. A candidate the
+// person keeps, which a change leaves not chosen, is read too.
 func (h *API) answer(w http.ResponseWriter, r *http.Request, status int, g Group, err error) {
 	var unit *Unit
 	if err == nil {
-		g, unit, err = h.Store.Reviewable(r.Context(), g.ID)
+		g, unit, err = h.Store.reviewable(r.Context(), liveUnits, g.ID)
 	}
 	if err != nil {
 		fail(w, err)
