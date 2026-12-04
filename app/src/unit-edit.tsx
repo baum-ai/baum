@@ -11,7 +11,7 @@ import {
   type Entry,
   type ReviewGroup,
 } from "./api";
-import { FormDialog, NameDialog } from "./group-dialogs";
+import { ConfirmDialog, FormDialog, NameDialog } from "./group-dialogs";
 import type { MemberRef, Unit } from "./units";
 
 const errorText = (error: unknown) =>
@@ -69,6 +69,8 @@ export function useUnitEdit({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<"rename" | "combine" | "split" | null>(null);
+  // The other grouping "Use this grouping" asks about.
+  const [using, setUsing] = useState<Unit | null>(null);
   const path = `api/groups/${encodeURIComponent(group.id)}`;
   const run = async (key: string, send: () => Promise<unknown>, then?: () => void) => {
     setBusy(key);
@@ -108,14 +110,20 @@ export function useUnitEdit({
           )
       : undefined;
   // Another grouping of the unit's work becomes the person's chosen unit,
-  // and this one a candidate: the person goes on to its page.
+  // and this one a candidate: they go on to its page. One that breaks up
+  // other units asks first, naming them.
+  const switchTo = (id: string) =>
+    void run(
+      `use:${id}`,
+      () => request(`api/groups/${encodeURIComponent(id)}/use`, { from: group.id }, "POST"),
+      () => navigate(appURL(`?page=pulls&group=${encodeURIComponent(id)}`)),
+    );
   const use = unit
-    ? (id: string) =>
-        void run(
-          `use:${id}`,
-          () => request(`api/groups/${encodeURIComponent(id)}/use`, { from: group.id }, "POST"),
-          () => navigate(appURL(`?page=pulls&group=${encodeURIComponent(id)}`)),
-        )
+    ? (id: string) => {
+        const other = unit.alternatives?.find((a) => a.id === id);
+        if (other && brokenUp(group, other, others).length > 0) setUsing(other);
+        else switchTo(id);
+      }
     : undefined;
   const addable = [
     ...new Map(
@@ -201,45 +209,53 @@ export function useUnitEdit({
     await changed();
     close();
   };
-  const dialogs =
-    dialog === "rename" ? (
-      <NameDialog
-        title="Rename unit"
-        label="Unit name"
-        detail="The unit becomes yours: the scoper no longer changes it."
-        initial={group.name}
-        action="Rename"
-        close={close}
-        submit={async (name) => {
-          await request(path, { name }, "PATCH");
-          await done();
-        }}
-      />
-    ) : dialog === "combine" ? (
-      <CombineDialog
-        units={combinable}
-        close={close}
-        submit={async (other) => {
-          await request(`${path}/combine`, { unit: other }, "POST");
-          await done();
-        }}
-      />
-    ) : dialog === "split" && unit ? (
-      <SplitDialog
-        unit={unit}
-        close={close}
-        submit={async (name, picked) => {
-          const made = await request<ReviewGroup>(
-            `${path}/split`,
-            { name, members: picked },
-            "POST",
-          );
-          await done();
-          // The new unit is where the person goes on.
-          navigate(appURL(`?page=pulls&group=${encodeURIComponent(made.id)}`));
-        }}
-      />
-    ) : null;
+  const dialogs = using ? (
+    <ConfirmDialog
+      title="Use this grouping?"
+      action="Use this grouping"
+      pending={busy !== null}
+      close={() => setUsing(null)}
+      confirm={() => {
+        setUsing(null);
+        switchTo(using.id);
+      }}
+    >
+      {switchQuestion(group, using, others)}
+    </ConfirmDialog>
+  ) : dialog === "rename" ? (
+    <NameDialog
+      title="Rename unit"
+      label="Unit name"
+      detail="The unit becomes yours: the scoper no longer changes it."
+      initial={group.name}
+      action="Rename"
+      close={close}
+      submit={async (name) => {
+        await request(path, { name }, "PATCH");
+        await done();
+      }}
+    />
+  ) : dialog === "combine" ? (
+    <CombineDialog
+      units={combinable}
+      close={close}
+      submit={async (other) => {
+        await request(`${path}/combine`, { unit: other }, "POST");
+        await done();
+      }}
+    />
+  ) : dialog === "split" && unit ? (
+    <SplitDialog
+      unit={unit}
+      close={close}
+      submit={async (name, picked) => {
+        const made = await request<ReviewGroup>(`${path}/split`, { name, members: picked }, "POST");
+        await done();
+        // The new unit is where the person goes on.
+        navigate(appURL(`?page=pulls&group=${encodeURIComponent(made.id)}`));
+      }}
+    />
+  ) : null;
   return {
     add,
     actions,
@@ -250,6 +266,33 @@ export function useUnitEdit({
     error: error ? <Alert>{error}</Alert> : null,
     dialogs,
   };
+}
+
+/** The other units holding any of `other`'s open pull requests, which
+ *  switching to it from `group`'s unit breaks up, by name. It goes by pull
+ *  request number: commits are not compared. */
+function brokenUp(group: ReviewGroup, other: Unit, others: ReviewGroup[]) {
+  const open = splitDone(other.pull_requests, []).open.map((p) => p.number);
+  return others
+    .filter(
+      (g) =>
+        g.unit &&
+        g.id !== group.id &&
+        g.id !== other.id &&
+        sameRepository(g.repository, group.repository) &&
+        g.members.some((n) => open.includes(n)),
+    )
+    .map((g) => `\u201c${g.name || "Review unit"}\u201d`);
+}
+
+/** What "Use this grouping" asks before `other` takes the work of `group`'s
+ *  unit: the person keeps that unit to switch back to, and the units it
+ *  breaks up are named. */
+function switchQuestion(group: ReviewGroup, other: Unit, others: ReviewGroup[]) {
+  const broken = brokenUp(group, other, others);
+  const list =
+    broken.length === 1 ? broken[0] : `${broken.slice(0, -1).join(", ")} and ${broken.at(-1)}`;
+  return `\u201c${other.title || "Review unit"}\u201d becomes your unit for its work, and \u201c${group.name}\u201d stays yours to switch back to. It breaks up ${list}, which share its pull requests: baum groups the rest of their work again.`;
 }
 
 /** Picks another unit of the repository to add to this one. */

@@ -1669,9 +1669,13 @@ unit's `alternatives` from `api/units/{id}`, the other scopers' units of the
 same open work that were not chosen, each with its scoper (one the person
 keeps as "Agent session · kept by you"), title, pull requests (a merged one
 with the merge icon, one the reader approved with the check, as the member
-rows mark them) and why it was not chosen: "baum chose this page's unit instead.", "You chose this page's unit
-instead." once this unit is the person's, or the choice naming another
-unit; with none, the list is not drawn. **Use this grouping** on one
+rows mark them; one this unit holds too drawn in bold with a dotted underline,
+titled and read out "also in this unit") and why it was not chosen: "baum chose this page's
+unit instead." with the rule that decided (`chosen_why`), "You chose this
+page's unit instead." once this unit is the person's, or the choice naming
+another unit; with none, the list is not drawn. **Use this grouping** on one
+asks first when it breaks up other units, naming them (the units listed that
+hold any of its open pull requests, by number), then
 (`POST api/groups/{id}/use` with this unit as `from`) makes it the person's
 chosen unit, reads the lists again so their rows and "Part of" lines hold
 it, and goes on to its page, where the unit left is one of its
@@ -1687,7 +1691,7 @@ request's review, in a notice over a unit review saved before. Until the unit
 is read the page offers neither Generate nor Regenerate, so it never offers
 them for such a unit; a failed read says so with Retry in their place. The
 units, in the lists and on their page, are read again on the decisions event,
-which the session scoper sends when it saves units. A pull request's page
+which the daemon sends once it chose among new or changed units. A pull request's page
 leaves its units out of the stacks and groups it links on its subtitle line;
 they are on its "Part of" line instead. Go to lists them as "Review unit", and
 Jobs tags a unit's job "Review unit".
@@ -1738,7 +1742,7 @@ meanwhile), so the line never waits on Linear; an issue a pull request's
 branch or title only names is counted and listed once Linear finds it. A
 session opens its transcript. Each line starts
 closed. The units are read again when the pull request changes and on the
-decisions event, which the session scoper sends when it saves units.
+decisions event, which the daemon sends once it chose among new or changed units.
 
 The sidebar keeps plan usage in view above Jobs and Settings: per provider,
 each window (for example 5-hour and weekly) with the share left, when it
