@@ -1234,17 +1234,19 @@ earlier, however far back that is. It makes no model call.
   this is part 17."). Its kind is the one most of its pull requests'
   sessions give, else `feature`.
 - **Titles and intents.** Each part is named from its own pull requests,
-  leading with the work, its part, then the sprint's days: "Sync the
-  timeline (2 of 5) · Nov 30 – Dec 13". A linked part is named by the issue
-  most of its pull requests name, by the issue's title (without Linear, the
-  title of its first pull request naming it), else the target branch, else
-  its first pull request's title; a project's unit by the project; the other
-  unit by the cycle's name, else "Other work" beside other units, else the
-  sprint's dates alone ("Nov 16 – Nov 29, 2026"). The work is cut to 60
-  characters so the part and dates stay in sight. The intent is the issue's
-  description, the project's, or for the other unit the cycle's; else what
-  the unit holds, naming its first three members ("2 pull requests merged
-  and 3 commits that landed on main without a pull request. Among them:
+  leading with the work, then the sprint's days, then its part: "ENG-2342
+  Sync the timeline · Nov 30 – Dec 13 (2 of 5)". The part ends the title, as
+  the chooser reads a split there (`reviewgroups.Choose`). A linked part is
+  named by the key of the issue most of its pull requests name, which the
+  Linear source reads, with the issue's title (without Linear, the title of
+  its first pull request naming it), else the target branch, else its first
+  pull request's title; a project's unit by the project; the other unit by
+  the cycle's name, else "Other work" beside other units, else the sprint's
+  dates alone ("Nov 16 – Nov 29, 2026"). The work is cut to 60 characters so
+  the dates and part stay in sight. The intent is the issue's description,
+  the project's, or for the other unit the cycle's; else what the unit
+  holds, naming its first three members ("2 pull requests merged and 3
+  commits that landed on main without a pull request. Among them:
   “Cache sessions”, “Fix the typo” and 3 more.").
 - **Identity.** A unit keeps the ID of the current unit, else of the removed
   one, sharing most of its members.

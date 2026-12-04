@@ -58,9 +58,17 @@ type fakeCycles struct {
 	asked  []string
 }
 
-func (c *fakeCycles) Cycles(_ context.Context, team string, _, _ time.Time) ([]linear.Cycle, error) {
+// Cycles answers the team's cycles overlapping since to until, as Linear
+// does.
+func (c *fakeCycles) Cycles(_ context.Context, team string, since, until time.Time) ([]linear.Cycle, error) {
 	c.asked = append(c.asked, team)
-	return c.cycles[team], c.err
+	var out []linear.Cycle
+	for _, cy := range c.cycles[team] {
+		if cy.EndsAt.After(since) && cy.StartsAt.Before(until) {
+			out = append(out, cy)
+		}
+	}
+	return out, c.err
 }
 
 func newWindowFixture(t *testing.T) (*fixture, *WindowScoper, *fakeMainline) {
@@ -276,7 +284,7 @@ UPDATE pull_request SET head_ref='sam/wid-12-search' WHERE number=52`); err != n
 	last := func(u reviewgroups.Unit) string { return u.Reasons[len(u.Reasons)-1] }
 	issue, session, target, project := byMembers["p40 p41 p42"], byMembers["p43 p44"], byMembers["p45 p46"], byMembers["p51 p52"]
 	rest := byMembers["cc1 cw1 p20 p22 p28 p47 p48 p49 p50"]
-	if len(got) != 6 || issue.Title != "Cache sessions · Oct 19 – Nov 1" || session.Kind != reviewgroups.KindFix || rest.Kind != reviewgroups.KindFeature ||
+	if len(got) != 6 || issue.Title != "WID-9 Cache sessions · Oct 19 – Nov 1" || session.Kind != reviewgroups.KindFix || rest.Kind != reviewgroups.KindFeature ||
 		session.Title != "PR 43 · Oct 19 – Nov 1" || rest.Title != "Other work · Oct 19 – Nov 1" ||
 		last(issue) != "Its pull requests belong together: they name the Linear issue WID-9 or its sub-issues and are stacked on each other's branches." ||
 		last(session) != "Its pull requests belong together: they came from the same agent session." ||
@@ -306,7 +314,7 @@ func unitsByTitle(t *testing.T, scoper *WindowScoper) map[string]reviewgroups.Un
 // Open pull requests are cut into parts in the order they were opened, so
 // an update to one (a comment, a push) leaves every part as it was. Without
 // Linear a part is named by its first pull request naming the issue, its
-// part near the front.
+// key first and the part last.
 func TestWindowScoperKeepsPartsWhenAnOpenPullRequestIsUpdated(t *testing.T) {
 	f, scoper, _ := newWindowFixture(t)
 	now := f.clock.now
@@ -317,7 +325,7 @@ func TestWindowScoperKeepsPartsWhenAnOpenPullRequestIsUpdated(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := unitsByTitle(t, scoper)
-	first := before["PR 60 (1 of 3) · Oct 19 – Nov 1"]
+	first := before["WID-9 PR 60 · Oct 19 – Nov 1 (1 of 3)"]
 	if !slices.Equal(first.PullRequests(), []int{60, 61, 62, 63, 64, 65}) {
 		t.Fatalf("%v", slices.Collect(maps.Keys(before)))
 	}
@@ -367,7 +375,7 @@ func TestWindowScoperTakesIntentsFromIssuesProjectsAndTheCycle(t *testing.T) {
 		}
 	}
 	units := unitsByTitle(t, scoper)
-	issue, project, other := units["Cache sessions · Oct 17 – Oct 31"], units["Speed · Oct 17 – Oct 31"], units["Sprint 7 · Oct 17 – Oct 31"]
+	issue, project, other := units["WID-9 Cache sessions · Oct 17 – Oct 31"], units["Speed · Oct 17 – Oct 31"], units["Sprint 7 · Oct 17 – Oct 31"]
 	if issue.Intent != "Keep sessions in a cache." || project.Intent != "Make Speed work." || other.Intent != "Ship the cache." {
 		t.Fatalf("%+v", units)
 	}
@@ -394,15 +402,15 @@ func TestWindowScoperNamesEachPartFromItsOwnPullRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	units := unitsByTitle(t, scoper)
-	first, second := units["Cache sessions (1 of 2) · Oct 19 – Nov 1"], units["PR 65 (2 of 2) · Oct 19 – Nov 1"]
+	first, second := units["WID-9 Cache sessions · Oct 19 – Nov 1 (1 of 2)"], units["PR 65 · Oct 19 – Nov 1 (2 of 2)"]
 	if !slices.Equal(first.PullRequests(), []int{60, 61, 62, 63, 64}) || !slices.Equal(second.PullRequests(), []int{65, 66, 67, 68}) ||
 		second.Reasons[len(second.Reasons)-1] != "The linked work (9 pull requests) is cut into 2 parts; this is part 2." {
 		t.Fatalf("%+v", units)
 	}
 }
 
-// A title leads with the work and ends with the sprint's dates; a long
-// name is cut so the dates stay in sight.
+// A title leads with the work, the issue's key first, then the sprint's
+// dates; a long name is cut so the dates and part stay in sight.
 func TestWindowScoperCutsLongTitles(t *testing.T) {
 	f, scoper, _ := newWindowFixture(t)
 	now := f.clock.now
@@ -414,7 +422,7 @@ func TestWindowScoperCutsLongTitles(t *testing.T) {
 		}
 	}
 	units := unitsByTitle(t, scoper)
-	if _, ok := units["Cache the sessions in SQLite so the timeline loads without… · Oct 19 – Nov 1"]; !ok {
+	if _, ok := units["WID-9 Cache the sessions in SQLite so the timeline loads wi… · Oct 19 – Nov 1"]; !ok {
 		t.Fatalf("%v", slices.Collect(maps.Keys(units)))
 	}
 }
@@ -434,9 +442,112 @@ func TestWindowScoperSaysHowTheOtherWorkIsCut(t *testing.T) {
 		}
 	}
 	units := unitsByTitle(t, scoper)
-	u, ok := units["Other work (2 of 2) · Oct 19 – Nov 1"]
+	u, ok := units["Other work · Oct 19 – Nov 1 (2 of 2)"]
 	if !ok || !slices.Equal(u.Reasons[1:], []string{"Its pull requests share no Linear issue, project, session or branch with others of the window.",
 		"The sprint's other work (3 pull requests and 27 commits) is cut into 2 parts; this is part 2."}) {
 		t.Fatalf("%+v", units)
 	}
+}
+
+// cycleScoper is the window fixture's scoper reading the team WID's cycles,
+// each named and running from start up to end days from now.
+func cycleScoper(t *testing.T, spans ...[2]int) (*fixture, *WindowScoper, *fakeMainline) {
+	t.Helper()
+	f, scoper, mainline := newWindowFixture(t)
+	day := 24 * time.Hour
+	var cycles []linear.Cycle
+	for i, s := range spans {
+		cycles = append(cycles, linear.Cycle{ID: fmt.Sprint(i), Team: "WID", Number: i + 1, Name: fmt.Sprintf("C%d", i+1),
+			StartsAt: f.clock.now.Add(time.Duration(s[0]) * day), EndsAt: f.clock.now.Add(time.Duration(s[1]) * day)})
+	}
+	scoper.Cycles = &fakeCycles{cycles: map[string][]linear.Cycle{"WID": cycles}}
+	return f, scoper, mainline
+}
+
+// A team whose last cycle ended more than LinearWindow ago has stopped
+// using cycles: the sprints are date windows.
+func TestWindowScoperFallsBackWhenCyclesStopped(t *testing.T) {
+	_, scoper, _ := cycleScoper(t, [2]int{-60, -46}, [2]int{-46, -32})
+	units := unitsByTitle(t, scoper)
+	if _, ok := units["Oct 19 – Nov 1, 2026"]; !ok || len(units) != 2 {
+		t.Fatalf("%v", slices.Collect(maps.Keys(units)))
+	}
+}
+
+// Of the cycles found, only the one under way and the one before it make
+// units.
+func TestWindowScoperTakesTheLastTwoCycles(t *testing.T) {
+	_, scoper, _ := cycleScoper(t, [2]int{-17, -10}, [2]int{-10, -3}, [2]int{-3, 4})
+	units := unitsByTitle(t, scoper)
+	// c2, 11 days ago, is in C1.
+	if len(units) != 2 || units["C2 · Oct 10 – Oct 17"].ID == "" || units["C3 · Oct 17 – Oct 24"].ID == "" {
+		t.Fatalf("%v", slices.Collect(maps.Keys(units)))
+	}
+}
+
+// An eight-week cycle before the one under way, which started and ended
+// more than LinearWindow ago, is found and read whole.
+func TestWindowScoperReadsALongCycleBefore(t *testing.T) {
+	f, scoper, mainline := cycleScoper(t, [2]int{-96, -40}, [2]int{-40, 16})
+	mainline.commits = append(mainline.commits, mainCommit("e1", "Early fix", f.clock.now.Add(-50*24*time.Hour)))
+	units := unitsByTitle(t, scoper)
+	if m := unitMembers(units["C1 · Jul 16 – Sep 10"]); !slices.Equal(m, []string{"ce1"}) {
+		t.Fatalf("%v %v", m, slices.Collect(maps.Keys(units)))
+	}
+	if !slices.Contains(unitMembers(units["C2 · Sep 10 – Nov 5"]), "p26") {
+		t.Fatalf("%v", slices.Collect(maps.Keys(units)))
+	}
+}
+
+// A sprint part ends its title with its part, so the chooser weighs it as a
+// split: a feature's part holding the same work wins, by firmness.
+func TestWindowScoperPartsAreSplitsToTheChooser(t *testing.T) {
+	f, scoper, _ := newWindowFixture(t)
+	now := f.clock.now
+	for n := 60; n < 69; n++ {
+		windowPullRow(t, f, n, "open", false, false, time.Time{}, now.Add(-time.Hour), "")
+		if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref=?, created_at=? WHERE number=?`, fmt.Sprintf("sam/wid-9-%d", n), now.Add(-time.Duration(70-n)*time.Hour).UnixMilli(), n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	units := unitsByTitle(t, scoper)
+	part, ok := units["WID-9 PR 60 · Oct 19 – Nov 1 (1 of 2)"]
+	if !ok {
+		t.Fatalf("%v", slices.Collect(maps.Keys(units)))
+	}
+	feature := reviewgroups.Unit{ID: "f", Scoper: FeatureScoperName, Title: "Sync (1 of 2)", Members: part.Members}
+	open := map[int]bool{}
+	for _, n := range part.PullRequests() {
+		open[n] = true
+	}
+	got := reviewgroups.Choose([]reviewgroups.Unit{part, feature}, open)
+	if got[0].Chosen || !got[1].Chosen {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A linked part's title keeps its issue's key, which the Linear source reads
+// as the unit's issue.
+func TestWindowScoperTitlesKeepTheIssueKey(t *testing.T) {
+	f, scoper, _ := newWindowFixture(t)
+	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": linearIssue("WID-9", "Cache sessions", "", "", "")}}
+	for _, n := range []int{40, 41} {
+		windowPullRow(t, f, n, "closed", false, false, f.clock.now.Add(-time.Hour), time.Time{}, fmt.Sprintf("m%d", n))
+		if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref=? WHERE number=?`, fmt.Sprintf("sam/wid-9-%d", n), n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := unitsByTitle(t, scoper)["WID-9 Cache sessions · Oct 19 – Nov 1"]
+	var read keyReader
+	if _, err := linear.NewSource(&read).Gather(context.Background(), u); err != nil || !slices.Equal(read, []string{"WID-9"}) {
+		t.Fatalf("%v %q %v", err, u.Title, read)
+	}
+}
+
+// keyReader records the issue keys the Linear source reads.
+type keyReader []string
+
+func (r *keyReader) ReadIssues(_ context.Context, keys []string) map[string]linear.Issue {
+	*r = append(*r, keys...)
+	return nil
 }

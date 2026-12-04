@@ -658,30 +658,33 @@ func (w window) units(repository, branch string, links windowLinks) []reviewgrou
 // dates stay in sight.
 const maxTitleWork = 60
 
-// title titles a part of the window's work, the part near the front:
-// "Sync the timeline (2 of 5) · Nov 30 – Dec 13"; with no work named, the
-// window's dates: "Nov 30 – Dec 13, 2026 (2 of 5)".
+// title titles a part of the window's work, leading with the work, then the
+// window's days and the part: "WID-9 Sync the timeline · Nov 30 – Dec 13 (2
+// of 5)"; with no work named, the window's dates: "Nov 30 – Dec 13, 2026 (2
+// of 5)". The part ends the title, as the chooser reads a split there
+// (reviewgroups.Choose).
 func (w window) title(work string, part, parts int) string {
 	title := strings.TrimSpace(work)
 	if r := []rune(title); len(r) > maxTitleWork {
 		title = strings.TrimSpace(string(r[:maxTitleWork-1])) + "…"
 	}
-	lead := cmp.Or(title, w.span())
-	if parts > 1 {
-		lead += fmt.Sprintf(" (%d of %d)", part+1, parts)
-	}
 	if title == "" {
-		return lead
+		title = w.span()
+	} else {
+		last := w.end.Add(-time.Nanosecond).UTC()
+		title += " · " + w.start.UTC().Format("Jan 2") + " – " + last.Format("Jan 2")
 	}
-	last := w.end.Add(-time.Nanosecond).UTC()
-	return lead + " · " + w.start.UTC().Format("Jan 2") + " – " + last.Format("Jan 2")
+	if parts > 1 {
+		title += fmt.Sprintf(" (%d of %d)", part+1, parts)
+	}
+	return title
 }
 
 // partName names a part of linked pull requests from the keys its own pull
 // requests name, with an intent: the Linear issue most of them name, by its
-// title (else the title of its first pull request naming it) with its
-// description; else the target branch they share; else its first pull
-// request's title.
+// key and title (else the title of its first pull request naming it) with
+// its description, the key kept for the Linear source to read; else the
+// target branch they share; else its first pull request's title.
 func partName(part []windowPull, keysOf map[int][]string, count map[string]int, issues map[string]linear.Issue) (string, string) {
 	named := map[string]int{}
 	best := ""
@@ -711,9 +714,9 @@ func partName(part []windowPull, keysOf map[int][]string, count map[string]int, 
 	switch kind {
 	case "issue":
 		if t := strings.TrimSpace(issues[value].Title); t != "" {
-			return t, brief(issues[value].Description)
+			return value + " " + t, brief(issues[value].Description)
 		}
-		return first(func(p windowPull) bool { return slices.Contains(keysOf[p.number], best) }), ""
+		return value + " " + first(func(p windowPull) bool { return slices.Contains(keysOf[p.number], best) }), ""
 	case "base":
 		return "branch " + value, ""
 	}
