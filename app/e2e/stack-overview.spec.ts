@@ -90,7 +90,7 @@ const stack: ReviewGroup = {
   },
 };
 
-async function routeStack(page: Page) {
+async function routeStack(page: Page, own = true) {
   await page.route(
     (url) => url.pathname.endsWith("/api/index"),
     async (route) => {
@@ -124,7 +124,7 @@ async function routeStack(page: Page) {
             additions,
             deletions,
             changed_files: files,
-            authored_by_me: true,
+            authored_by_me: own,
             review_requested_from_me: false,
             draft: false,
             state: done ? "MERGED" : "OPEN",
@@ -243,7 +243,8 @@ test("a stack's page is its overview, each pull request opening its own review",
 });
 
 test("approving a stack approves each open pull request at its own review", async ({ page }) => {
-  await routeStack(page);
+  // Another's pull requests: a stack of the reader's own offers Approve off.
+  await routeStack(page, false);
   const asked: { version: number }[] = [];
   await page.route(
     (url) => url.pathname.endsWith(`/api/groups/${stack.id}/approve`),
@@ -282,7 +283,11 @@ test("approving a stack approves each open pull request at its own review", asyn
       "Skipped #1289 Render a review's tiles in a grid on its Overview tab: changed since its review",
     ),
   ).toBeVisible();
-  expect(asked.map((a) => a.version)).toEqual([0]);
+  // The preview, then the approval.
+  expect(asked).toEqual([
+    { version: 0, message: "", github: false, dry_run: true },
+    { version: 0, message: "", github: false },
+  ]);
   await shoot("approved-stack");
   await dialog.getByRole("button", { name: "Done" }).click();
   // Merge… lists the stack's pull requests bottom first.

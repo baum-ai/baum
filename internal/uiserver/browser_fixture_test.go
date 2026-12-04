@@ -521,7 +521,11 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}
 		var body any
 		status := 200
-		if r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/pulls/11/update-branch") {
+		if r.Method == "POST" && strings.Contains(r.URL.Path, "/pulls/") && strings.HasSuffix(r.URL.Path, "/reviews") {
+			// A review posted from the app, such as a unit's approvals: GitHub
+			// takes it.
+			status, body = http.StatusOK, map[string]any{"html_url": "https://github.com" + strings.Replace(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos"), "/reviews"), "/pulls/", "/pull/", 1) + "#pullrequestreview-1"}
+		} else if r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/pulls/11/update-branch") {
 			_ = os.WriteFile(updatedMarker, nil, 0o600)
 			status, body = http.StatusAccepted, map[string]any{"message": "Updating pull request branch."}
 		} else if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/actions/runs/55/rerun-failed-jobs") {
@@ -722,6 +726,10 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 			_ = events.Close()
 			return daemon.App{}, err
 		}
+		if err := seedApprovalUnit(groups, decided, versions, repo.Head); err != nil {
+			_ = events.Close()
+			return daemon.App{}, err
+		}
 		runner, err := jobs.Open(filepath.Join(home, "app.sqlite"), &jobs.Local{Registry: registry, Groups: groups, Config: cfg, Client: client, FixDirectory: filepath.Join(home, "fixes"), Features: fixtureBuilder{}, Backends: generate.Backends{Claude: func(string) generate.CheckedBackend { return fixtureFixer{backend} }}}, 1, func(job jobs.Job) {
 			_ = server.PublishProgress(job)
 			_ = server.Publish("index", map[string]any{})
@@ -795,7 +803,7 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}, PlanUsage: browserPlanUsage, Analytics: insights.Handler(), Timeline: timeline.Handler(),
 			UIState:   uiState.Handler(),
 			Inboxes:   (&inboxes.API{Store: inboxes.Open(filepath.Join(home, "app.sqlite"))}).Handler(),
-			Groups:    (&reviewgroups.API{Store: groups, Registry: registry, Index: index.Build, Changed: func() { _ = server.Publish("index", struct{}{}) }}).Handler(),
+			Groups:    (&reviewgroups.API{Store: groups, Registry: registry, Index: index.Build, Reviews: uiState, Reviewer: client, Facts: fixtureUnitFacts(decided), Changed: func() { _ = server.Publish("index", struct{}{}) }}).Handler(),
 			Units:     (&reviewgroups.UnitsAPI{Store: groups, Index: index.Build, Facts: fixtureUnitFacts(decided), Cached: fixtureCachedIssues, Issues: fixtureUnitIssues}).Handler(),
 			Decisions: browserDecisionsAPI(decided, registry, live),
 			DecisionModel: func(ctx context.Context, prefs repos.Preferences) uiserver.DecisionModel {

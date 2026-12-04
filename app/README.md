@@ -1690,6 +1690,23 @@ leaves its units out of the stacks and groups it links on its subtitle line;
 they are on its "Part of" line instead. Go to lists them as "Review unit", and
 Jobs tags a unit's job "Review unit".
 
+**Approve unit…** (`src/unit-approval.tsx`) opens a dialog that first asks
+the daemon what approving would do (`dry_run`), again when "Also approve
+each pull request on GitHub" is turned on or off, and lists it before the
+Approve button: "Will approve" each pull request and commit, "Will skip" each
+other one with why (changed since this review, not in this review, merged,
+closed, its current state not known, the reader's own, changes requested,
+already approved). It says when nothing can be approved, which turns Approve
+off, when some of the pull requests are the reader's own, which GitHub never
+lets them approve, and when the review is out of date for some. Approving
+replaces the list with what was done: "Approved", "Skipped", "Not approved"
+with why for one baum could not record, and, under a pull request GitHub
+refused or could not be reached for, "Approved in baum only — GitHub refused:
+…". On a unit whose open pull requests are all the reader's own, with no
+commit left to approve, the button is off and its tooltip says why. A pull
+request's page names an approval given this way "via unit", "via group" or
+"via stack", as it was given.
+
 A unit with an open pull request offers **Merge…** beside Regenerate and
 Approve unit, and on its own while the unit has no review yet: merging does
 not depend on the unit review (`src/unit-merge.tsx`). A person's group and a
