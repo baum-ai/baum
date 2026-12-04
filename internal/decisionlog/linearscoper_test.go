@@ -392,13 +392,14 @@ func TestLinearScoperCountsLinearReferencesInADescriptionAsFirm(t *testing.T) {
 	issues.issues["WID-5"] = linearIssue("WID-5", "Linked issues", "", "", "")
 	issues.issues["WID-6"] = linearIssue("WID-6", "Another workspace", "", "", "")
 	pull(t, f, 40, "open", "Let Cursor review", "## Summary\n\nStuff.\n\nLinear: WID-4", "cursor", f.clock.now)
-	pull(t, f, 41, "open", "Read linked issues", "- [Linked issues](https://linear.app/w/issue/WID-5/linked-issues)", "issues", f.clock.now)
+	pull(t, f, 41, "open", "Read linked issues", "[Linked issues](https://linear.app/w/issue/WID-5/linked-issues)", "issues", f.clock.now)
 	// In prose a link is in passing; a pull request naming its own issue
 	// is not moved to the one it is blocked by.
 	pull(t, f, 42, "open", "More linked issues", "See https://linear.app/w/issue/WID-5/linked-issues for the plan.", "more", f.clock.now)
 	pull(t, f, 43, "open", "Cache more", "Blocked by https://linear.app/w/issue/WID-5", "sam/wid-1-more", f.clock.now)
 	// A link to another workspace's WID-6 is not the connected one's.
 	pull(t, f, 44, "open", "Elsewhere", "https://linear.app/other/issue/WID-6", "elsewhere", f.clock.now)
+	pull(t, f, 45, "open", "Elsewhere too", "Fixes https://linear.app/other/issue/WID-6", "elsewhere-too", f.clock.now)
 	scoper := &LinearScoper{Store: f.store, Units: units, Linear: issues}
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
@@ -422,22 +423,24 @@ func TestLinearScoperCountsLinearReferencesInADescriptionAsFirm(t *testing.T) {
 }
 
 func TestLinearReferencesReadLinesOfIssuesAlone(t *testing.T) {
-	for text, want := range map[string]map[string]string{
-		"Linear: WID-1719":                                           {"WID-1719": ""},
-		"Linear issue: wid-1, WID-2.":                                {"WID-1": "", "WID-2": ""},
-		"Tracking: [WID-3](https://linear.app/acme/issue/WID-3)":     {"WID-3": "acme"},
-		"* https://linear.app/Acme/issue/WID-4/a-title":              {"WID-4": "Acme"},
-		"Notes\nIssue: WID-5 & https://linear.app/acme/issue/WID-6/": {"WID-5": "", "WID-6": "acme"},
-		// Prose, bare keys and labels mid-line are not references.
-		"Plan: https://linear.app/acme/issue/WID-7/a-title":           {},
-		"Blocked by https://linear.app/acme/issue/WID-8":              {},
-		"See also https://linear.app/acme/issue/WID-9":                {},
-		"Follow-up to [WID-10](https://linear.app/acme/issue/WID-10)": {},
-		"WID-11":                              {},
-		"Non-linear: utf-8":                   {},
-		"Linear is great. Depends on WID-12.": {},
+	for text, want := range map[string][]issueRef{
+		"Linear: WID-1719":            {{"WID-1719", ""}},
+		"Linear issue: wid-2, WID-1.": {{"WID-2", ""}, {"WID-1", ""}},
+		"- Tracking: [WID-3](https://linear.app/acme/issue/WID-3)":   {{"WID-3", "acme"}},
+		"https://linear.app/Acme/issue/WID-4/a-title":                {{"WID-4", "Acme"}},
+		"Notes\nIssue: WID-5 & https://linear.app/acme/issue/WID-6/": {{"WID-5", ""}, {"WID-6", "acme"}},
+		// Prose, lists, bare keys and labels mid-line are not references.
+		"Plan: https://linear.app/acme/issue/WID-7/a-title":                                                      nil,
+		"Blocked by https://linear.app/acme/issue/WID-8":                                                         nil,
+		"See also https://linear.app/acme/issue/WID-9":                                                           nil,
+		"Follow-up to [WID-10](https://linear.app/acme/issue/WID-10)":                                            nil,
+		"## Related\n\n- https://linear.app/acme/issue/WID-13\n* [WID-14](https://linear.app/acme/issue/WID-14)": nil,
+		"Depends on:\n- https://linear.app/acme/issue/WID-15":                                                    nil,
+		"WID-11":                              nil,
+		"Non-linear: utf-8":                   nil,
+		"Linear is great. Depends on WID-12.": nil,
 	} {
-		if got := linearReferences(text); !maps.Equal(got, want) {
+		if got := linearReferences(text); !slices.Equal(got, want) {
 			t.Errorf("%q: %v, want %v", text, got, want)
 		}
 	}

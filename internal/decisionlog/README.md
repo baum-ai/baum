@@ -1128,10 +1128,12 @@ requests they opened or made commits in form a unit.
   its title, its description's keys after Linear's closing words
   (close, fix, resolve, complete in any form) or "Part of", each a list
   separated by commas, "and" or "&", and its description's Linear
-  references: a line that is only issues (8 keys at most each), optionally
-  after a list bullet, as Linear issue links (`[KEY](link)` too) or, after
-  a label "Linear:", "Linear issue:", "Issue:", "Ticket:" or "Tracking:",
-  keys; a link in prose ("Blocked by …") is none, and a link to another
+  references: a line that is only issues, as Linear issue links
+  (`[KEY](link)` too) or, after a label "Linear:", "Linear issue:",
+  "Issue:", "Ticket:" or "Tracking:" (which a list bullet may lead), keys
+  too (8 keys at most each, the first in the description). A link in prose
+  ("Blocked by …") or in a list ("## Related") is none, and a key named
+  only by links, after closing words or as a reference, to another
   workspace than the issue Linear answers is left out. Its description's other keys (a
   stack's dependencies, related work) count only when it names none of
   those. A session names its scope's issue keys (Session scope signals,

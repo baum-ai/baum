@@ -112,7 +112,7 @@ type linearMention struct {
 	// open is a pull request that is open; kind is a session scope's kind.
 	open bool
 	kind reviewgroups.Kind
-	// workspace is the Linear workspace of the link a pull request names
+	// workspace is the Linear workspace of the links a pull request names
 	// the key in alone, "" for none.
 	workspace string
 }
@@ -732,12 +732,20 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=? AND merged_
 		}
 		add(bundle.BranchKeyText(head), "branch", -1)
 		add(title, "title", -1)
-		add(closingKeys(body), "closes", maxBodyKeys)
-		refs := linearReferences(body)
-		add(linearReferenceKeys(refs), "link", maxBodyKeys)
+		closes, links := closingRefs(body), linearReferences(body)
+		add(refKeys(closes), "closes", maxBodyKeys)
+		add(refKeys(links), "link", maxBodyKeys)
+		// A key a description names only by links keeps their workspace;
+		// one it writes out, or a branch or title names, keeps none.
+		linked := map[string]string{}
+		for _, r := range append(closes, links...) {
+			if ws, ok := linked[r.key]; !ok || ws != "" {
+				linked[r.key] = r.workspace
+			}
+		}
 		for key, i := range named {
-			if slices.Equal(out[i].where, []string{"link"}) {
-				out[i].workspace = refs[key]
+			if !slices.ContainsFunc(out[i].where, func(w string) bool { return w != "closes" && w != "link" }) {
+				out[i].workspace = linked[key]
 			}
 		}
 		// A description's other keys (a stack's dependencies, related work)
@@ -779,27 +787,44 @@ var closing = regexp.MustCompile(`(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|
 // closingItem is one issue key or Linear issue link, with the link's title.
 const closingItem = `(?:https://linear\.app/[\w-]+/issue/)?[a-z][a-z0-9]*-[0-9]+\b(?:/[\w-]*)?`
 
-var closingKey = regexp.MustCompile(`(?i)(?:https://linear\.app/[\w-]+/issue/)?([a-z][a-z0-9]*-[0-9]+)\b(?:/[\w-]*)?`)
+var closingKey = regexp.MustCompile(`(?i)(?:https://linear\.app/([\w-]+)/issue/)?([a-z][a-z0-9]*-[0-9]+)\b(?:/[\w-]*)?`)
 
-// closingKeys is the keys of text that follow closing words, upper-cased and
-// one to a line, for bundle.ExtractReferences to read.
-func closingKeys(text string) string {
-	var keys []string
+// issueRef is an issue key a description names, upper-cased, with the
+// workspace of the link naming it ("" for a key written out).
+type issueRef struct{ key, workspace string }
+
+// closingRefs are the keys of text that follow closing words, in order.
+func closingRefs(text string) []issueRef {
+	var refs []issueRef
 	for _, m := range closing.FindAllStringSubmatch(text, -1) {
 		for _, k := range closingKey.FindAllStringSubmatch(m[1], -1) {
-			keys = append(keys, strings.ToUpper(k[1]))
+			refs = append(refs, issueRef{strings.ToUpper(k[2]), k[1]})
 		}
+	}
+	return refs
+}
+
+// closingKeys is closingRefs' keys one to a line.
+func closingKeys(text string) string { return refKeys(closingRefs(text)) }
+
+// refKeys is refs' keys one to a line, in order, for
+// bundle.ExtractReferences to read.
+func refKeys(refs []issueRef) string {
+	keys := make([]string, 0, len(refs))
+	for _, r := range refs {
+		keys = append(keys, r.key)
 	}
 	return strings.Join(keys, "\n")
 }
 
 // A Linear reference is a description line that is only issues: Linear
-// issue links, "[KEY](link)" or, after a label such as "Linear:",
-// "Issue:", "Ticket:" or "Tracking:", issue keys, each list separated by
-// commas, "and" or "&", optionally after a list bullet. A link in prose
-// ("Blocked by …", "See … for the plan") is none.
+// issue links or "[KEY](link)", or, after a label such as "Linear:",
+// "Issue:", "Ticket:" or "Tracking:" (which a list bullet may lead), those
+// and issue keys, each list separated by commas, "and" or "&". A link in
+// prose ("Blocked by …", "See … for the plan") or in a list ("## Related",
+// "Depends on:") is none.
 var (
-	referenceLine = regexp.MustCompile(`(?i)^(?:[-*+]\s+)?(?:(linear(?:\s+issues?)?|issues?|tickets?|tracking)\s*:\s*)?(.+?)[.\s]*$`)
+	referenceLine = regexp.MustCompile(`(?i)^(?:(?:[-*+]\s+)?(linear(?:\s+issues?)?|issues?|tickets?|tracking)\s*:\s*)?(.+?)[.\s]*$`)
 	referenceItem = regexp.MustCompile(`(?i)^(?:\[[^\]]*\]\(` + linearLink + `\)|` + linearLink + `|([a-z][a-z0-9]*-[0-9]+))$`)
 	referenceSep  = regexp.MustCompile(`(?i)\s*(?:,|&|\s+and\s+)\s*`)
 )
@@ -810,46 +835,34 @@ const linearLink = `https://linear\.app/([\w-]+)/issue/([a-z][a-z0-9]*-[0-9]+)(?
 var issueURL = regexp.MustCompile(`(?i)^` + linearLink)
 
 // linearReferences are the keys a description's Linear references name,
-// upper-cased, each with the workspace of its link ("" for a key after a
-// label).
-func linearReferences(text string) map[string]string {
-	out := map[string]string{}
+// in order.
+func linearReferences(text string) []issueRef {
+	var out []issueRef
 	for line := range strings.Lines(text) {
 		m := referenceLine.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
 		}
-		found := map[string]string{}
+		var found []issueRef
 		for _, item := range referenceSep.Split(m[2], -1) {
 			i := referenceItem.FindStringSubmatch(item)
-			switch {
-			case i == nil, i[5] != "" && m[1] == "":
+			if i == nil || i[5] != "" && m[1] == "" {
 				// Not an issue, or a bare key without a label.
 				found = nil
-			case i[2] != "":
-				found[strings.ToUpper(i[2])] = i[1]
-			case i[4] != "":
-				found[strings.ToUpper(i[4])] = i[3]
-			default:
-				found[strings.ToUpper(i[5])] = ""
-			}
-			if found == nil {
 				break
 			}
-		}
-		for k, ws := range found {
-			if _, ok := out[k]; !ok || ws == "" {
-				out[k] = ws
+			switch {
+			case i[2] != "":
+				found = append(found, issueRef{strings.ToUpper(i[2]), i[1]})
+			case i[4] != "":
+				found = append(found, issueRef{strings.ToUpper(i[4]), i[3]})
+			default:
+				found = append(found, issueRef{strings.ToUpper(i[5]), ""})
 			}
 		}
+		out = append(out, found...)
 	}
 	return out
-}
-
-// linearReferenceKeys is linearReferences' keys one to a line, in order,
-// for bundle.ExtractReferences to read.
-func linearReferenceKeys(refs map[string]string) string {
-	return strings.Join(slices.Sorted(maps.Keys(refs)), "\n")
 }
 
 // workspaceOf is the workspace of a Linear issue's link, "" when it is not
