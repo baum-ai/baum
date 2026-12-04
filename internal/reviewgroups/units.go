@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -299,20 +300,25 @@ func checkUnit(u Unit, repository, scoper string) (Unit, error) {
 // removed: marked deleted and left out of every lookup, so the scoper can
 // bring one back, with the members sources added, by returning its ID again.
 // The scoper's members of a unit are replaced; those a source added stay.
-// A member of a unit a person took over, from any scoper, is left out of
-// the scoper's units: the person's choice wins. A unit that loses members so
+// An open pull request or commit of a unit a person took over, from any
+// scoper, is left out of the scoper's units: the person's choice wins. A
+// merged or closed one stays, as context. A unit that loses members so
 // and keeps no pull request or commit is not made.
 func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, units []Unit) ([]Unit, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
 	if repository == "" || scoper == "" {
 		return nil, invalid("Units need a repository and a scoper.")
 	}
+	done, err := s.heldDone(ctx, repository)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	ids, err := replaceUnits(ctx, tx, repository, scoper, units)
+	ids, err := replaceUnits(ctx, tx, repository, scoper, units, done)
 	if err != nil {
 		return nil, err
 	}
@@ -332,8 +338,9 @@ func (s *Store) ReplaceUnits(ctx context.Context, repository, scoper string, uni
 }
 
 // replaceUnits is ReplaceUnits in tx, for a repository already normalised. It
-// returns the units' IDs in order.
-func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, units []Unit) ([]string, error) {
+// returns the units' IDs in order. The person's members in done (merged or
+// closed pull requests) stay in the scoper's units as context.
+func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, units []Unit, done map[Ref]bool) ([]string, error) {
 	// existing holds the scoper's units of the repository, removed ones
 	// too, and whether each is live.
 	existing := map[string]bool{}
@@ -357,6 +364,7 @@ func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, un
 	if err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(held, func(ref Ref, _ bool) bool { return done[ref] })
 	now := time.Now().UTC().Truncate(time.Millisecond).UnixMilli()
 	ids := make([]string, 0, len(units))
 	kept := map[string]bool{}
@@ -413,7 +421,7 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 
 // heldMembers are the members of the units in repository a person took
 // over from any scoper, which no scoper's unit holds.
-func heldMembers(ctx context.Context, tx *sql.Tx, repository string) (map[Ref]bool, error) {
+func heldMembers(ctx context.Context, tx querier, repository string) (map[Ref]bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT m.type, m.ref FROM unit_members m JOIN units u ON u.id=m.unit_id
 WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0 AND u.chosen=1`, repository, ScoperManual)
 	if err != nil {
@@ -429,6 +437,23 @@ WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0 AND u.c
 		out[ref] = true
 	}
 	return out, rows.Err()
+}
+
+// heldDone reads which members of the person's units are merged or closed
+// pull requests (doneWork), before ReplaceUnits' transaction.
+func (s *Store) heldDone(ctx context.Context, repository string) (map[Ref]bool, error) {
+	if s.Facts == nil {
+		return map[Ref]bool{}, nil
+	}
+	held, err := heldMembers(ctx, s.db, repository)
+	if err != nil {
+		return nil, err
+	}
+	members := make([]Member, 0, len(held))
+	for ref := range held {
+		members = append(members, Member{Ref: ref})
+	}
+	return s.doneWork(ctx, repository, members)
 }
 
 // AddMembers adds the members source found for a unit. A member already in
@@ -530,8 +555,13 @@ func (s *Store) queryUnitsIn(ctx context.Context, state, where string, args ...a
 	return readUnits(ctx, tx, state, where, args...)
 }
 
+// querier reads in a transaction or, before one, from the database.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // readUnits reads the units in state matching where, in tx.
-func readUnits(ctx context.Context, tx *sql.Tx, state, where string, args ...any) ([]Unit, error) {
+func readUnits(ctx context.Context, tx querier, state, where string, args ...any) ([]Unit, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,repository,scoper,kind,title,intent,reasons,created,updated,taken_from,chosen,choice FROM units WHERE `+state+` AND `+where+` ORDER BY created, id`, args...)
 	if err != nil {
 		return nil, err

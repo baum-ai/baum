@@ -286,3 +286,29 @@ func TestProposeGroupRefusesAGroupItCannotRead(t *testing.T) {
 		t.Error("a refused proposal was recorded")
 	}
 }
+
+// delete_group refuses a review unit, and a group it cannot read to tell.
+func TestDeleteGroupRefusesAUnit(t *testing.T) {
+	ctx := context.Background()
+	for answer, want := range map[string]string{
+		`{"id":"u1","repository":"acme/web","name":"Unit","members":[1,2],"unit":{"kind":"fix","intent":"","scoper":"session"}}`: "review unit",
+		"": "could not be read",
+	} {
+		s := New(Options{API: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if answer == "" {
+				http.Error(w, "database is locked", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(answer))
+		})})
+		_, id := chat(t, s)
+		setPage(t, s, id, PageContext{Page: PageGroup, Repository: "acme/web", Group: "u1"})
+		if _, err := s.Proposals.ProposeOperation(ctx, id, "delete_group", json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("delete_group on %q: %v", answer, err)
+		}
+		if len(s.Proposals.List(id)) != 0 {
+			t.Error("a refused deletion was recorded")
+		}
+	}
+}

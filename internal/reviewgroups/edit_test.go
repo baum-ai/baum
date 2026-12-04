@@ -251,8 +251,8 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 		t.Fatalf("use a missing unit %d %s", status, raw)
 	}
 	status, raw = f.do(t, http.MethodPost, "/api/groups/"+v.ID+"/use", `{}`)
-	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.Unit == nil || v.Unit.Scoper != ScoperManual || len(f.rescoped) != 0 {
-		t.Fatalf("use %d %s, rescoped %v", status, raw, f.rescoped)
+	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.Unit == nil || v.Unit.Scoper != ScoperManual {
+		t.Fatalf("use %d %s", status, raw)
 	}
 	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+first.ID+"/combine", `{"unit":"missing"}`); status != http.StatusNotFound {
 		t.Fatalf("combine a missing unit %d %s", status, raw)
@@ -266,8 +266,10 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || !slices.Equal(v.Members, []int{1, 2, 7}) {
 		t.Fatalf("add an open pull request %d %s", status, raw)
 	}
-	if f.changed != 5 {
-		t.Fatalf("changed %d times", f.changed)
+	// Each change but the use chose again after answering; none took work
+	// from another unit, so no scoper ran.
+	if changed, named := f.settle(); changed != 9 || len(named) != 0 {
+		t.Fatalf("changed %d times, rescoped %v", changed, named)
 	}
 }
 
@@ -292,8 +294,8 @@ func TestUsingAGroupingOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.ID != week[0].ID || v.Unit == nil || v.Unit.Scoper != ScoperManual {
 		t.Fatalf("use %d %s", status, raw)
 	}
-	if len(f.rescoped) != 1 || !slices.Equal(f.rescoped[0], []string{"feature"}) || f.changed != 1 {
-		t.Fatalf("rescoped %v, changed %d", f.rescoped, f.changed)
+	if changed, named := f.settle(); len(named) != 1 || !slices.Equal(named[0], []string{"feature"}) || changed != 1 {
+		t.Fatalf("rescoped %v, changed %d", named, changed)
 	}
 	// The unit left is the person's candidate.
 	if left, _ := f.store.Candidates(ctx, "acme/demo"); !slices.ContainsFunc(left, func(u Unit) bool {
@@ -367,8 +369,8 @@ func TestAChangeTakesOnlyTheOpenWorkItAdds(t *testing.T) {
 			t.Fatalf("after the rename #%d is in %v", n, shown(n))
 		}
 	}
-	if len(f.rescoped) != 0 {
-		t.Fatalf("a rename ran scopers %v", f.rescoped)
+	if _, named := f.settle(); len(named) != 0 {
+		t.Fatalf("a rename ran scopers %v", named)
 	}
 	if _, err := f.store.ChooseUnits(ctx, "acme/demo", open); err != nil {
 		t.Fatal(err)
@@ -381,8 +383,8 @@ func TestAChangeTakesOnlyTheOpenWorkItAdds(t *testing.T) {
 	if status, raw := f.do(t, http.MethodPatch, "/api/groups/"+a, `{"members":[1,9,5]}`); status != http.StatusOK {
 		t.Fatalf("add %d %s", status, raw)
 	}
-	if !slices.Equal(shown(5), []string{a}) || len(f.rescoped) != 1 || !slices.Equal(f.rescoped[0], []string{"time_window"}) {
-		t.Fatalf("after adding #5 it is in %v, rescoped %v", shown(5), f.rescoped)
+	if _, named := f.settle(); !slices.Equal(shown(5), []string{a}) || len(named) != 1 || !slices.Equal(named[0], []string{"time_window"}) {
+		t.Fatalf("after adding #5 it is in %v, rescoped %v", shown(5), named)
 	}
 	// The sprint scoper's run, as Rescope runs it, leaves out the person's
 	// work: the rest of the sprint is a unit again.
@@ -394,6 +396,10 @@ func TestAChangeTakesOnlyTheOpenWorkItAdds(t *testing.T) {
 	}
 	if !slices.Equal(shown(6), []string{sprint.ID}) || !slices.Equal(shown(5), []string{a}) {
 		t.Fatalf("after the sprint's run #6 is in %v, #5 in %v", shown(6), shown(5))
+	}
+	// Merged #9 stays in the sprint as context: only open work is the person's.
+	if rest, err := f.store.Unit(ctx, sprint.ID); err != nil || !slices.Equal(rest.PullRequests(), []int{6, 9}) {
+		t.Fatalf("the sprint after its run %+v %v", rest, err)
 	}
 }
 
@@ -418,8 +424,11 @@ func TestCombiningTakesTheOtherUnitsOpenWork(t *testing.T) {
 	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+units[0].ID+"/combine", `{"unit":"`+units[1].ID+`"}`); status != http.StatusOK {
 		t.Fatalf("combine %d %s", status, raw)
 	}
-	if got, _ := f.store.UnitsOfPullRequest(ctx, "acme/demo", 6); len(got) != 1 || got[0].Title != "Sprint" || len(f.rescoped) != 0 {
-		t.Fatalf("units of #6 %+v, rescoped %v", got, f.rescoped)
+	if _, named := f.settle(); len(named) != 0 {
+		t.Fatalf("rescoped %v", named)
+	}
+	if got, _ := f.store.UnitsOfPullRequest(ctx, "acme/demo", 6); len(got) != 1 || got[0].Title != "Sprint" {
+		t.Fatalf("units of #6 %+v", got)
 	}
 }
 
@@ -454,5 +463,26 @@ func TestAUnitKeepsOpenWork(t *testing.T) {
 	// Removing the merged one, or anything but the open work, goes through.
 	if g, err := s.UpdateWith(ctx, id, func(Group) (*string, []int, error) { return nil, []int{1}, nil }, SessionRef("s1")); err != nil || !slices.Equal(g.Members, []int{1}) {
 		t.Fatalf("removed merged work %+v %v", g, err)
+	}
+}
+
+// One of the person's units taking an open pull request from another of
+// theirs: the other gives it up and keeps the rest, so no pull request is in
+// two chosen units.
+func TestAPersonsUnitGivesUpWhatAnotherOfTheirsTakes(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	_, first, second := scopedUnits(t, s)
+	if _, err := s.UpdateWith(ctx, second.ID, func(Group) (*string, []int, error) { return nil, []int{3, 4}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{1, 2, 4}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", 4); !slices.Equal(unitIDs(got), []string{first.ID}) {
+		t.Fatalf("#4 is in %v", unitIDs(got))
+	}
+	if other, err := s.Unit(ctx, second.ID); err != nil || !slices.Equal(other.PullRequests(), []int{3}) {
+		t.Fatalf("the other unit %+v %v", other, err)
 	}
 }

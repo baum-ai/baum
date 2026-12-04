@@ -284,13 +284,16 @@ group of the person's.
 A change takes the choice (Choosing among scopers) only over the open work it
 adds: its open pull requests and commits the unit did not hold as the chosen
 one. Every chosen unit of a scoper holding some of that work is chosen no
-more, and before the route answers it runs those units' scopers and chooses
-again (`API.Rescope`, the daemon's `UnitScopers.Refresh`), so the rest of
-their work has a unit at once. A rename, a removal or a split adds no work,
-and a unit sharing only merged or closed pull requests with the changed one
-keeps its choice. Which pull requests are done comes from `Store.Facts` (the
-decision log's `UnitFacts`, as `GET /api/units` reads them); without it every
-pull request counts as open. A unit keeps at least one open pull request or
+more; another unit of the person's gives that work up and keeps the rest.
+After answering, the route runs those units' scopers and chooses again
+(`API.Rescope`, the daemon's `UnitScopers.Refresh`; with no such unit it
+only chooses), then tells the app, so the rest of their work, and work a
+removal or split freed, soon has a unit. A rename, a removal or a split adds
+no work, and a unit sharing only merged or closed pull requests with the
+changed one keeps its choice. Which pull requests are done comes from
+`Store.Facts` (the decision log's `UnitFacts`, as `GET /api/units` reads
+them), read before the change's transaction; without it every pull request
+counts as open, as does one a change adds that it does not know. A unit keeps at least one open pull request or
 commit: a change leaving it only merged or closed pull requests is refused
 (`invalid_group`), since such a unit is no unit (it is not chosen) and a merged
 pull request cannot be added back.
@@ -324,9 +327,11 @@ pull request cannot be added back.
   run again as after any change: a unit of the person's that is not chosen
   holds no members.
 
-The person's choice wins over every scoper: `ReplaceUnits` leaves the members
-of the live units the person took over, from any scoper, out of a scoper's
-units (`heldMembers`, of the chosen ones), and does not make a unit that so
+The person's choice wins over every scoper: `ReplaceUnits` leaves the open
+work (open pull requests and commits, by `Store.Facts`) of the live units the
+person took over, from any scoper, out of a scoper's units (`heldMembers`, of
+the chosen ones; merged and closed pull requests stay as context), and does
+not make a unit that so
 loses members and keeps no pull request or commit. So a run neither changes
 the person's unit nor puts its members in a second unit, while the rest of the scoper's work
 keeps its unit: a pull request a session opens later, or a member the person

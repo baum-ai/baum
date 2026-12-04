@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/discovery"
@@ -22,8 +23,12 @@ type fakeRegistry []repos.Repository
 func (r fakeRegistry) Repositories(context.Context) ([]repos.Repository, error) { return r, nil }
 
 type apiFixture struct {
-	store   *Store
-	server  *httptest.Server
+	store  *Store
+	api    *API
+	server *httptest.Server
+	// mu guards changed and rescoped, which Rescope's runs after a change's
+	// answer write too.
+	mu      sync.Mutex
 	changed int
 	// rescoped are the scopers each Rescope ran.
 	rescoped [][]string
@@ -47,8 +52,12 @@ func newAPI(t *testing.T) *apiFixture {
 			}
 			return reviewindex.Snapshot{Entries: entries}, nil
 		},
-		Changed: func() { f.changed++ },
-		Rescope: func(_ context.Context, _ string, scopers []string) { f.rescoped = append(f.rescoped, scopers) },
+		Changed: func() { f.mu.Lock(); f.changed++; f.mu.Unlock() },
+		Rescope: func(_ context.Context, _ string, scopers []string) {
+			f.mu.Lock()
+			f.rescoped = append(f.rescoped, scopers)
+			f.mu.Unlock()
+		},
 		Facts: func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
 			out := MemberFacts{Pulls: map[int]PullFacts{}}
 			for _, n := range pulls {
@@ -70,9 +79,26 @@ func newAPI(t *testing.T) *apiFixture {
 			return locallink.FileResult{Available: true, Content: "package a\n"}, nil
 		},
 	}
+	f.api = api
 	f.server = httptest.NewServer(api.Handler())
 	t.Cleanup(f.server.Close)
 	return f
+}
+
+// settle waits for the Rescope runs changes started after answering, and
+// returns how often the app was told of a change and the scopers each run
+// that named some ran (a run naming none only chooses again).
+func (f *apiFixture) settle() (int, [][]string) {
+	f.api.rescoping.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	named := [][]string{}
+	for _, scopers := range f.rescoped {
+		if len(scopers) > 0 {
+			named = append(named, scopers)
+		}
+	}
+	return f.changed, named
 }
 
 func (f *apiFixture) do(t *testing.T, method, path, body string) (int, []byte) {

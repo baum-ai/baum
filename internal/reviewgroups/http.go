@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baum-ai/baum/internal/locallink"
@@ -52,10 +53,13 @@ type API struct {
 	// member that closed unmerged outdates the unit's review. Nil reads none.
 	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
 	// Rescope runs the named scopers of the repository and chooses again,
-	// after a person's change took open work from their units (displaced),
-	// so the work only those units held has a unit at once; nil leaves it to
-	// their next run.
+	// after a person's change of a unit: at once for "Use this grouping",
+	// after the answer for the other changes (rescope). nil leaves it to the
+	// scopers' next run.
 	Rescope func(ctx context.Context, repository string, scopers []string)
+
+	// rescoping counts the Rescope runs a change started and has not ended.
+	rescoping sync.WaitGroup
 
 	patches chan struct{}
 	// patcher is the Patcher Handler made when Patch was nil; Close closes it.
@@ -499,28 +503,42 @@ func (h *API) answer(w http.ResponseWriter, r *http.Request, status int, g Group
 // Update is what PATCH /api/groups/{id} does: Store.UpdateWith, then
 // Changed after a save. A proposal's save goes through it too.
 func (h *API) Update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, error) {
-	g, displaced, err := h.Store.update(ctx, id, edit, remove...)
+	g, unit, displaced, err := h.Store.update(ctx, id, edit, remove...)
 	if err != nil {
 		return Group{}, err
 	}
-	h.displaced(ctx, g.Repository, displaced)
+	if unit {
+		h.rescope(ctx, g.Repository, scopersOf(displaced))
+	}
 	h.changed()
 	return g, nil
 }
 
-// displaced runs again the scopers of the units a person's change took open
-// work from (Rescope), before the change answers, so the rest of their work
-// has a unit at once.
-func (h *API) displaced(ctx context.Context, repository string, units []Unit) {
+// scopersOf names the scopers of units, each once.
+func scopersOf(units []Unit) []string {
 	var scopers []string
 	for _, u := range units {
 		if name := cmp.Or(u.TakenFrom, u.Scoper); !slices.Contains(scopers, name) {
 			scopers = append(scopers, name)
 		}
 	}
-	if h.Rescope != nil && len(scopers) > 0 {
-		h.Rescope(ctx, repository, scopers)
+	return scopers
+}
+
+// rescope runs after a unit's change, without holding up its answer, the
+// scopers of the units the change took open work from and chooses again
+// (Rescope; with no scopers, it only chooses), so work a unit gave up has a
+// unit soon, then tells the app (Changed).
+func (h *API) rescope(ctx context.Context, repository string, scopers []string) {
+	if h.Rescope == nil {
+		return
 	}
+	h.rescoping.Add(1)
+	go func() {
+		defer h.rescoping.Done()
+		h.Rescope(context.WithoutCancel(ctx), repository, scopers)
+		h.changed()
+	}()
 }
 
 // combine serves POST /api/groups/{id}/combine {"unit"}: Store.Combine of
@@ -534,7 +552,7 @@ func (h *API) combine(w http.ResponseWriter, r *http.Request) {
 	}
 	g, displaced, err := h.Store.Combine(r.Context(), r.PathValue("id"), request.Unit)
 	if err == nil {
-		h.displaced(r.Context(), g.Repository, displaced)
+		h.rescope(r.Context(), g.Repository, scopersOf(displaced))
 		h.changed()
 	}
 	h.answer(w, r, http.StatusOK, g, err)
@@ -542,7 +560,7 @@ func (h *API) combine(w http.ResponseWriter, r *http.Request) {
 
 // split serves POST /api/groups/{id}/split {"name","members":[Ref]}:
 // Store.Split, answering the new unit (201). A split takes no work from
-// another unit, so no scoper runs again.
+// another unit, so no scoper runs again; the units are chosen again.
 func (h *API) split(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name    string `json:"name"`
@@ -553,6 +571,7 @@ func (h *API) split(w http.ResponseWriter, r *http.Request) {
 	}
 	g, err := h.Store.Split(r.Context(), r.PathValue("id"), request.Name, request.Members)
 	if err == nil {
+		h.rescope(r.Context(), g.Repository, nil)
 		h.changed()
 	}
 	h.answer(w, r, http.StatusCreated, g, err)
@@ -569,8 +588,10 @@ func (h *API) use(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, replaced, err := h.Store.UseUnit(r.Context(), r.PathValue("id"), request.From)
+	if scopers := scopersOf(replaced); err == nil && h.Rescope != nil && len(scopers) > 0 {
+		h.Rescope(r.Context(), g.Repository, scopers)
+	}
 	if err == nil {
-		h.displaced(r.Context(), g.Repository, replaced)
 		h.changed()
 	}
 	h.answer(w, r, http.StatusOK, g, err)
