@@ -272,7 +272,13 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 				}
 				// On GitHub either way: a link not recorded would have
 				// approving again post it again, so it says so.
-				if h.editSent(key, link) != nil && h.editSent(key, link) != nil {
+				var err error
+				for range 2 {
+					if err = h.editSent(key, link); err == nil {
+						break
+					}
+				}
+				if err != nil {
 					approved.Note = "Approved on GitHub, but baum could not record its link."
 				}
 			case errors.As(err, &refusal) && refusal.Code == github.ReviewFailed:
