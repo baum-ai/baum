@@ -2113,6 +2113,68 @@ describe("a section's body", () => {
     expect(tints.map((each) => each.dataset.tint)).toEqual(["0", "0", "1", "0"]);
   });
 
+  it("gives a table's columns their own tints, so no two values share a colour", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["phone", "Open", "Closed"],
+          ["daemon", "Open", "Closed"],
+          ["hello", "Shut", "Rejected"],
+          ["budget", "Open", "Closed"],
+        ],
+      },
+    });
+    const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
+    expect(tints.map((each) => `${each.textContent} ${each.dataset.tint}`)).toEqual([
+      "Open 0",
+      "Closed 2",
+      "Open 0",
+      "Closed 2",
+      "Shut 1",
+      "Rejected 3",
+      "Open 0",
+      "Closed 2",
+    ]);
+  });
+
+  it("doesn't tint a table whose columns share a value", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["Unset", "No limit", "The file's limit"],
+          ["0", "No limit", "No limit"],
+          ["1 to 240 minutes", "Its minutes", "Its minutes"],
+          ["Out of range", "No limit", "The file's limit"],
+        ],
+      },
+    });
+    expect(container.querySelectorAll(".table-tint")).toHaveLength(0);
+  });
+
+  it("leaves a column untinted when the table has no tints left for it", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["a", "One", "Four"],
+          ["b", "Two", "Five"],
+          ["c", "Three", "Four"],
+          ["d", "One", "Five"],
+        ],
+      },
+    });
+    const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
+    expect(tints.map((each) => each.textContent)).toEqual(["One", "Two", "Three", "One"]);
+  });
+
   it("makes a flow's steps with a detail clickable and shows the clicked step's detail", async () => {
     const flow = tileOf("dg_pairing");
     const container = await card({
