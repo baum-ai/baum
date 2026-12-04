@@ -75,7 +75,7 @@ func writeMembers(ctx context.Context, tx *sql.Tx, u Unit, taken []Ref, people b
 		return nil, err
 	}
 	for _, d := range displaced {
-		if _, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE id=?`, describe(u)+" was chosen over it.", d.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE id=?`, chosenOver(u)+" "+personWins, d.ID); err != nil {
 			return nil, err
 		}
 	}

@@ -59,7 +59,8 @@ var catchAllTitle = regexp.MustCompile(` and \d+ more$`)
 //   - The others are taken best score first, and a unit is chosen unless it
 //     competes with one chosen before it. Ties go to the firmer scoper, then
 //     the older unit, then the lower ID, so the choice is the same every
-//     run.
+//     run. A unit not chosen records which unit was chosen over it and the
+//     rule that decided it (why).
 //   - A unit without a pull request or commit competes with none: chosen.
 func Choose(units []Unit, open map[int]bool) []Unit {
 	out := slices.Clone(units)
@@ -85,6 +86,7 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 		}
 	}
 	scores := make([]float64, len(out))
+	covers := make([]float64, len(out))
 	var people, rest []int
 	for i, u := range out {
 		// A unit of the person's that another of theirs was chosen over
@@ -96,7 +98,8 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 			people = append(people, i)
 			continue
 		}
-		scores[i] = score(u, coverage(u, live[i], firmest))
+		covers[i] = coverage(u, live[i], firmest)
+		scores[i] = score(u, covers[i])
 		rest = append(rest, i)
 	}
 	// A whole unit (not a sprint, a split or a catch-all) with two or more
@@ -145,7 +148,7 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 		}
 		out[i].Chosen = winner[i] < 0
 		if !out[i].Chosen {
-			out[i].Choice = describe(out[winner[i]]) + " was chosen over it."
+			out[i].Choice = chosenOver(out[winner[i]]) + " " + why(units, winner[i], i, live, covers)
 			continue
 		}
 		for _, ref := range all[i] {
@@ -182,6 +185,44 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 		out[i].Choice = strings.Join(why, " ")
 	}
 	return out
+}
+
+// chosenOver is how a unit not chosen begins its Choice: which unit u was
+// chosen over it. The rule that decided follows it (why), so a change to u
+// can find the choices naming it by this prefix.
+func chosenOver(u Unit) string { return describe(u) + " was chosen over it." }
+
+// personWins is the rule by which a unit a person changed is chosen.
+const personWins = "A unit a person changed wins."
+
+// why names the rule by which units[w] was chosen over units[l], from the
+// part of their scores that decided it, as Choose ranks them; covers are
+// the units' coverage.
+func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
+	won, lost := units[w], units[l]
+	firmer := firmness[won.Scoper] - firmness[lost.Scoper]
+	more := coverageWeight * (covers[w] - covers[l])
+	switch {
+	case won.TakenFrom != "":
+		return personWins
+	case whole(won) && len(live[w]) >= 2 && len(live[l]) > 0 && len(live[l]) < len(live[w]) && holdsAll(live[w], live[l]):
+		return "A unit holding all of another's open work and more wins."
+	case isSplit(lost) && whole(won):
+		return "A unit cut by count or time loses to a whole unit."
+	case isCatchAll(lost) && !isCatchAll(won):
+		return "A Linear project packing several issues loses to a narrower unit."
+	// Coverage or firmness decided only when it outweighs the other: else
+	// the bonus of the unit chosen before did.
+	case more > 0 && more+firmer > 0 && more >= firmer:
+		return "The unit grouping more of the work wins."
+	case firmer > 0 && firmer+more > 0:
+		return "The firmer link wins: " + cmp.Or(scoperNames[won.Scoper], won.Scoper) + "."
+	case won.Chosen && won.Choice != "":
+		return "The unit chosen before stays."
+	case won.CreatedAt.Before(lost.CreatedAt):
+		return "The unit made first wins."
+	}
+	return "Both rank the same; the choice keeps to one."
 }
 
 // coverage is how much open work u holds (live), as a share of the most a

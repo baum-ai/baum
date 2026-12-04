@@ -84,9 +84,11 @@ type UnitView struct {
 	Commits []UnitCommit `json:"commits"`
 	// Alternatives are, on GET /api/units/{id}, the units not chosen that
 	// share its work (Store.Alternatives), each with the Choice that says
-	// which unit was chosen over it; ChosenOver marks those it is this one.
+	// which unit was chosen over it and by which rule; ChosenOver marks
+	// those it is this one, and ChosenWhy is then the rule.
 	Alternatives []UnitView `json:"alternatives,omitempty"`
 	ChosenOver   bool       `json:"chosen_over,omitempty"`
+	ChosenWhy    string     `json:"chosen_why,omitempty"`
 }
 
 // Why is why a member is in its unit, as the member records it. A Linear
@@ -197,7 +199,12 @@ func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 	}
 	views[0].Alternatives = views[1:]
 	for i := range views[0].Alternatives {
-		views[0].Alternatives[i].ChosenOver = alternatives[i].Choice == describe(u)+" was chosen over it."
+		why, over := strings.CutPrefix(alternatives[i].Choice, chosenOver(u))
+		// The person's own change needs no rule: the page says they chose it.
+		if why = strings.TrimSpace(why); why == personWins {
+			why = ""
+		}
+		views[0].Alternatives[i].ChosenOver, views[0].Alternatives[i].ChosenWhy = over, why
 	}
 	respond(w, http.StatusOK, map[string]any{"unit": views[0]})
 }
