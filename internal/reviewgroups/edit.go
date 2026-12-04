@@ -333,7 +333,7 @@ func editable(ctx context.Context, tx *sql.Tx, ids ...string) ([]Unit, error) {
 // (a review read before is outdated by the members that joined), and other
 // is marked deleted. Both become the person's. Neither may be a group, and
 // together they hold at most MaxUnitPullRequests pull requests. It returns
-// the units the other unit's open work was taken from (writeMembers).
+// the units the combine took open work from (writeMembers).
 func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, error) {
 	if id == other {
 		return Group{}, nil, invalid("Pick another unit to combine with.")
