@@ -288,14 +288,16 @@ more; another unit of the person's gives that work up and keeps the rest,
 and a change that would leave it no open work is refused (`invalid_group`,
 naming it: the person combines it instead). After answering, when the change
 took work from such units or out of the unit, the route runs those units'
-scopers and chooses again (`API.Rescope`, the daemon's `UnitScopers.Refresh`;
+scopers, and the changed unit's own when it left work, and chooses again (`API.Rescope`, the daemon's `UnitScopers.Refresh`;
 with no such unit it only chooses), then tells the app, so the rest of their
 work, and work a removal or split freed, soon has a unit; `API.Close` stops
 and waits for these runs. A rename, a removal or a split adds no work, and a
 unit sharing only merged or closed pull requests with the changed one keeps
-its choice. A candidate the person keeps (one of theirs another was chosen
-over with `use`) stays one when changed: it stays not chosen, takes no work,
-and a unit split from it is a candidate too. Which pull requests are done comes from
+its choice. A change to a scoper's unit that was not chosen, a split too,
+takes all its open work. A candidate the person keeps (one of theirs another
+was chosen over with `use`) stays one when changed: it stays not chosen,
+takes no work, and a unit split from it is a candidate too; combining a
+chosen unit into it makes it chosen. Which pull requests are done comes from
 `Store.Facts` (the decision log's `UnitFacts`, which the units' views read
 too), read before the change's transaction; without it every pull request
 counts as open, as does one a change adds that it does not know. A unit keeps at least one open pull request or

@@ -577,8 +577,8 @@ func (h *API) combine(w http.ResponseWriter, r *http.Request) {
 }
 
 // split serves POST /api/groups/{id}/split {"name","members":[Ref]}:
-// Store.Split, answering the new unit (201). A split takes no work from
-// another unit, so no scoper runs again; the units are chosen again.
+// Store.Split, answering the new unit (201). The scoper of the unit split
+// runs again after the answer, so work it left has a unit.
 func (h *API) split(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name    string `json:"name"`
@@ -587,9 +587,9 @@ func (h *API) split(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &request) {
 		return
 	}
-	g, err := h.Store.Split(r.Context(), r.PathValue("id"), request.Name, request.Members)
+	g, rescope, err := h.Store.split(r.Context(), r.PathValue("id"), request.Name, request.Members)
 	if err == nil {
-		h.rescope(g.Repository, nil)
+		h.rescope(g.Repository, scopersOf(rescope))
 		h.changed()
 	}
 	h.answer(w, r, http.StatusCreated, g, err)

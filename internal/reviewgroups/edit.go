@@ -301,6 +301,10 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 	if displaced, err = writeMembers(ctx, tx, u, taken, false, done); err != nil {
 		return Group{}, nil, false, err
 	}
+	if freed {
+		// Its own scoper's run gives the work it left a unit.
+		displaced = append(displaced, u)
+	}
 	return u.Group(), displaced, freed, tx.Commit()
 }
 
@@ -348,8 +352,11 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, e
 		return Group{}, nil, err
 	}
 	into, from := units[0], units[1]
-	kept := keptCandidate(into)
-	before := chosenWork(into)
+	// A chosen unit combined into a candidate the person keeps makes it
+	// chosen: its work stays in a chosen unit.
+	kept := keptCandidate(into) && !from.Chosen
+	into.Chosen = into.Chosen || from.Chosen
+	before := append(chosenWork(into), chosenWork(from)...)
 	for _, m := range from.Members {
 		if !slices.ContainsFunc(into.Members, func(n Member) bool { return n.Ref == m.Ref }) {
 			into.Members = append(into.Members, m)
@@ -384,44 +391,57 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, e
 // group. id keeps its ID and versions, which the members that left outdate;
 // the new unit has a new ID and no review yet. Both are the person's. Each
 // keeps at least one open pull request or commit. A split takes no work
-// from another unit.
+// from another unit, unless id was a scoper's unit not chosen: then both
+// take their open work, as a change of such a unit does.
 func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Group, error) {
+	g, _, err := s.split(ctx, id, name, members)
+	return g, err
+}
+
+// split is Split that also returns the units whose scopers run again
+// (API.Rescope): those it took open work from, and id, whose work it freed.
+func (s *Store) split(ctx context.Context, id, name string, members []Ref) (Group, []Unit, error) {
 	name, err := cleanName(name)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	done, err := s.doneOf(ctx, id)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	units, err := editable(ctx, tx, id)
 	if err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
 	u := units[0]
 	var moved []Member
 	for _, ref := range members {
 		i := slices.IndexFunc(u.Members, func(m Member) bool { return m.Ref == ref })
 		if i < 0 {
-			return Group{}, invalid("%s %s is not in the unit.", ref.Type, ref.ID)
+			return Group{}, nil, invalid("%s %s is not in the unit.", ref.Type, ref.ID)
 		}
 		moved = append(moved, u.Members[i])
 		u.Members = slices.Delete(u.Members, i, i+1)
 	}
 	if len(openWork(moved, done)) == 0 || len(openWork(u.Members, done)) == 0 {
-		return Group{}, invalid("Each unit keeps at least one open pull request or commit: pick some of them, not all.")
+		return Group{}, nil, invalid("Each unit keeps at least one open pull request or commit: pick some of them, not all.")
+	}
+	var takenU, takenSplit []Ref
+	if !u.Chosen && u.TakenFrom == "" {
+		takenU, takenSplit = openWork(u.Members, done), openWork(moved, done)
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	if err := takeOver(ctx, tx, &u, now); err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
-	if _, err := writeMembers(ctx, tx, u, nil, false, done); err != nil {
-		return Group{}, err
+	rescope, err := writeMembers(ctx, tx, u, takenU, false, done)
+	if err != nil {
+		return Group{}, nil, err
 	}
 	// The new unit is chosen as u is: a part of a candidate the person keeps
 	// is one too.
@@ -431,12 +451,13 @@ func (s *Store) Split(ctx context.Context, id, name string, members []Ref) (Grou
 	reasons, _ := json.Marshal(split.Reasons)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO units(id,repository,scoper,taken_from,kind,title,intent,reasons,created,updated,chosen) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		split.ID, split.Repository, split.Scoper, split.TakenFrom, string(split.Kind), split.Title, split.Intent, string(reasons), now.UnixMilli(), now.UnixMilli(), split.Chosen); err != nil {
-		return Group{}, err
+		return Group{}, nil, err
 	}
-	if _, err := writeMembers(ctx, tx, split, nil, false, done); err != nil {
-		return Group{}, err
+	displaced, err := writeMembers(ctx, tx, split, takenSplit, false, done)
+	if err != nil {
+		return Group{}, nil, err
 	}
-	return split.Group(), tx.Commit()
+	return split.Group(), append(append(rescope, displaced...), u), tx.Commit()
 }
 
 // UseUnit makes unit id the chosen one of its work, as "Use this grouping"

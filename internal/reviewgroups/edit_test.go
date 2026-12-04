@@ -266,9 +266,9 @@ func TestEditingUnitsOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || !slices.Equal(v.Members, []int{1, 2, 7}) {
 		t.Fatalf("add an open pull request %d %s", status, raw)
 	}
-	// The split, which took work out of the unit, chose again after
-	// answering; no change took work from another unit, so no scoper ran.
-	if changed, named := f.settle(); changed != 6 || len(named) != 0 {
+	// The split took work out of the unit: its scoper ran again after the
+	// answer. No change took work from another unit.
+	if changed, named := f.settle(); changed != 6 || len(named) != 1 || !slices.Equal(named[0], []string{"test_session"}) {
 		t.Fatalf("changed %d times, rescoped %v", changed, named)
 	}
 }
@@ -546,5 +546,80 @@ func TestChangingAKeptCandidateKeepsTheChoice(t *testing.T) {
 	candidates, _ := s.Candidates(ctx, "acme/demo")
 	if !slices.ContainsFunc(candidates, func(u Unit) bool { return u.ID == feature[0].ID && !u.Chosen && u.Title == name }) {
 		t.Fatalf("candidates %+v", candidates)
+	}
+}
+
+// A candidate the person keeps stays one when split, and becomes the chosen
+// unit when a chosen unit is combined into it, so that unit's work stays in
+// a chosen unit.
+func TestSplittingAndCombiningIntoAKeptCandidate(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	feature, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Sync", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	week, err := s.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: pullMembers(1, 5)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Session", Members: pullMembers(7, 8)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/demo", openPulls(1, 2, 5, 7, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.UseUnit(ctx, week[0].ID, feature[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	shown := func(n int) []string {
+		got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", n)
+		return unitIDs(got)
+	}
+	part, err := s.Split(ctx, feature[0].ID, "Two", []Ref{PullRequestRef(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(shown(1), []string{week[0].ID}) || len(shown(2)) != 0 {
+		t.Fatalf("after splitting the candidate #1 is in %v, #2 in %v", shown(1), shown(2))
+	}
+	if _, _, err := s.Combine(ctx, part.ID, session[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{2, 7, 8} {
+		if !slices.Equal(shown(n), []string{part.ID}) {
+			t.Fatalf("after combining #%d is in %v", n, shown(n))
+		}
+	}
+	if !slices.Equal(shown(1), []string{week[0].ID}) {
+		t.Fatalf("#1 is in %v", shown(1))
+	}
+}
+
+// Splitting a scoper's unit not chosen takes the open work of both parts,
+// as any change of such a unit does.
+func TestSplittingAUnitNotChosenTakesItsWork(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	issue, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_issue", []Unit{{Title: "Issue", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_project", []Unit{{Title: "Project", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2)); err != nil {
+		t.Fatal(err)
+	}
+	part, err := s.Split(ctx, project[0].ID, "Two", []Ref{PullRequestRef(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[int]string{1: project[0].ID, 2: part.ID} {
+		if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", n); !slices.Equal(unitIDs(got), []string{want}) {
+			t.Fatalf("#%d is in %v, want %s (the issue was %s)", n, unitIDs(got), want, issue[0].ID)
+		}
 	}
 }
