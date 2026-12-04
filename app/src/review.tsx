@@ -460,7 +460,7 @@ export function LocalReview({
   // The unit the reader's approval on the current head came through, which
   // its "Part of" line names.
   const standing = reviewState(pr, pending.value);
-  const approvedVia = standing?.kind === "approved" ? standing.review.unit?.id : undefined;
+  const approvedVia = standing?.kind === "approved" ? standing.review.unit : undefined;
   const canReview = reviewable(entry);
   const [rerunning, setRerunning] = useState(false);
   const [updating, setUpdating] = useState(false);

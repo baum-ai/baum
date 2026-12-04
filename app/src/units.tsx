@@ -212,8 +212,9 @@ export function PartOf({
   number: number;
   /** Carried into a sibling's address, so its page leads back to the same place. */
   linkPrefix: string;
-  /** The unit the reader's approval on the current head came through. */
-  approvedVia?: string;
+  /** The unit the reader's approval on the current head came through, and
+   *  what it was approved as. */
+  approvedVia?: { id: string; kind?: string };
   /** Each unit's open pull requests the reader approved, by unit ID, as
    *  `api/groups` lists them. */
   approvals?: Record<string, number[]>;
@@ -227,7 +228,7 @@ export function PartOf({
           repository={repository}
           number={number}
           linkPrefix={linkPrefix}
-          approved={unit.id === approvedVia}
+          approved={unit.id === approvedVia?.id ? (approvedVia.kind ?? "unit") : undefined}
           approvedPulls={approvals[unit.id]}
         />
       ))}
@@ -341,7 +342,9 @@ function UnitFold({
   repository: string;
   number: number;
   linkPrefix: string;
-  approved: boolean;
+  /** What the reader's approval came through it as ("unit", "group" or
+   *  "stack"), when it did. */
+  approved?: string;
   /** Its open pull requests the reader approved. */
   approvedPulls?: number[];
 }) {
@@ -374,9 +377,9 @@ function UnitFold({
           </span>
         </button>
         {approved ? (
-          <span className="local-unit-approved" title="Approved via unit">
+          <span className="local-unit-approved" title={`Approved via ${approved}`}>
             <CircleCheckIcon size={13} className="flex-none" />
-            <span className="local-unit-approved-text">Approved via unit</span>
+            <span className="local-unit-approved-text">Approved via {approved}</span>
           </span>
         ) : null}
         <ViewerLink
@@ -527,7 +530,7 @@ export function UnitMembers({
                 <MemberWhy why={c}>
                   <Badge size="compact">No pull request</Badge>
                   {c.approved ? (
-                    <span className="local-unit-approved" title="Approved via unit, in baum">
+                    <span className="local-unit-approved" title="Approved in baum">
                       <CircleCheckIcon size={13} className="flex-none" />
                       <span className="local-unit-approved-text">Approved in baum</span>
                     </span>

@@ -172,6 +172,10 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 	if !req.DryRun {
 		approving.Lock()
 		defer approving.Unlock()
+		// The reader may have left while another approval ran.
+		if r.Context().Err() != nil {
+			return
+		}
 	}
 	unit, err := h.Store.Unit(r.Context(), r.PathValue("id"))
 	if errors.Is(err, ErrUnitNotFound) {
@@ -261,11 +265,14 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case err == nil:
 				approved.URL = result.URL
-				// The approval is on GitHub either way; a link not recorded
-				// only means approving again posts it again.
-				_ = h.editSent(key, func(list []json.RawMessage) ([]json.RawMessage, error) {
+				link := func(list []json.RawMessage) ([]json.RawMessage, error) {
 					return linkApproval(list, p.head, result.URL)
-				})
+				}
+				// On GitHub either way: a link not recorded would have
+				// approving again post it again, so it is named.
+				if h.editSent(key, link) != nil && h.editSent(key, link) != nil {
+					out.Failed = append(out.Failed, Failed{Number: p.number, Error: "Approved on GitHub, but baum could not record its link."})
+				}
 			case errors.As(err, &refusal) && refusal.Code == github.ReviewFailed:
 				// Unreachable or limiting requests: not a refusal.
 				approved.Error = refusal.Message

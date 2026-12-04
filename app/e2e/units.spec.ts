@@ -1390,3 +1390,35 @@ test("approving a unit through the daemon previews, approves and links the unit"
     await reset();
   }
 });
+
+test("a preview that could not be read is tried again", async ({ page }) => {
+  await routeUnit(page, { groups: [unitGroup({ versions: 2 })], unit: unitView(OPEN) });
+  let fail = true;
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/approve`),
+    (route) =>
+      fail
+        ? route.fulfill({
+            status: 503,
+            json: {
+              code: "unavailable",
+              message: "The pull requests' current state could not be read. Try again.",
+            },
+          })
+        : route.fulfill({
+            json: { version: 2, approved: [{ number: 7, head_sha: "abc1234" }], skipped: [] },
+          }),
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "Approve unit…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve unit" });
+  await expect(
+    dialog.getByText("The pull requests' current state could not be read.", { exact: false }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Approve" })).toBeDisabled();
+  fail = false;
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect(dialog.getByText("Will approve #7 Reuse the existing PR page")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Approve" })).toBeEnabled();
+});

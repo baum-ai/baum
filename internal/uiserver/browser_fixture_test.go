@@ -521,11 +521,7 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}
 		var body any
 		status := 200
-		if r.Method == "POST" && strings.Contains(r.URL.Path, "/pulls/") && strings.HasSuffix(r.URL.Path, "/reviews") {
-			// A review posted from the app, such as a unit's approvals: GitHub
-			// takes it.
-			status, body = http.StatusOK, map[string]any{"html_url": "https://github.com" + strings.Replace(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos"), "/reviews"), "/pulls/", "/pull/", 1) + "#pullrequestreview-1"}
-		} else if r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/pulls/11/update-branch") {
+		if r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/pulls/11/update-branch") {
 			_ = os.WriteFile(updatedMarker, nil, 0o600)
 			status, body = http.StatusAccepted, map[string]any{"message": "Updating pull request branch."}
 		} else if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/actions/runs/55/rerun-failed-jobs") {

@@ -263,6 +263,8 @@ function UnitApprovalDialog({
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<UnitApprovalResult | null>(null);
   const [previewError, setPreviewError] = useState("");
+  // Bumped by Retry to ask for the preview again.
+  const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<UnitApprovalResult | null>(null);
   const titles = new Map(unit.pull_requests.map((p) => [p.number, p.title]));
   const named = (number: number) =>
@@ -290,7 +292,7 @@ function UnitApprovalDialog({
       },
     );
     return () => abort.abort();
-  }, [path, version, github, noun]);
+  }, [path, version, github, noun, attempt]);
   const nothing =
     preview !== null && preview.approved.length + (preview.approved_commits?.length ?? 0) === 0;
   const ready = preview !== null && !nothing && !busy;
@@ -357,7 +359,12 @@ function UnitApprovalDialog({
               </ul>
             </>
           ) : previewError ? (
-            <Alert className="mt-3">{previewError}</Alert>
+            <Alert className="mt-3 flex items-center justify-between gap-2">
+              <span>{previewError}</span>
+              <Button variant="ghost" size="compact" onClick={() => setAttempt((n) => n + 1)}>
+                Retry
+              </Button>
+            </Alert>
           ) : (
             <p className="mt-3 flex items-center gap-2 text-secondary">
               <NineDots tone="text" />

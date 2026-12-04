@@ -535,6 +535,21 @@ func TestApprovePartly(t *testing.T) {
 		t.Fatalf("#7 recorded %+v", got)
 	}
 
+	// A post GitHub takes whose link baum cannot record is named.
+	linkless := &fakeReviewer{}
+	_, f, reviews, id = approvalFixture(t, linkless)
+	linkless.before = func(number int) {
+		if number == 8 {
+			if err := os.WriteFile(reviews.Path, []byte("not a database"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	out = approveBody(t, f, id, `{"version":1,"github":true}`)
+	if len(out.Approved) != 2 || out.Approved[1].URL == "" || !reflect.DeepEqual(out.Failed, []Failed{{Number: 8, Error: "Approved on GitHub, but baum could not record its link."}}) {
+		t.Fatalf("unlinked %+v", out)
+	}
+
 	_, f, reviews, id = approvalFixture(t, &fakeReviewer{})
 	if err := os.WriteFile(reviews.Path, []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
