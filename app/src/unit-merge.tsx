@@ -6,11 +6,11 @@ import { SECONDARY } from "./action-classes";
 import { request, sameRepository, type Entry } from "./api";
 import { PullRequestState } from "./inbox";
 import {
-  canMerge,
   defaultMergeMethod,
   mergeMethodLabel,
   mergeRefusal,
   readyToMerge,
+  sendMerge,
   type MergeOptions,
 } from "./merge";
 import { useModal } from "./modal";
@@ -37,8 +37,13 @@ function stackedOn(entry: Entry, open: Entry[], base = entry.pull_request.base_r
 }
 
 /** The order a unit's pull requests merge in: stack order (a pull request
- *  after the one it is stacked on), then the oldest first. */
-export function mergeOrder(entries: Entry[]): Entry[] {
+ *  after the one it is stacked on), then the oldest first. `baseOf` names
+ *  the branch each merges into: GitHub's answer once it is in, else the
+ *  listed one. */
+export function mergeOrder(
+  entries: Entry[],
+  baseOf: (entry: Entry) => string | undefined = (entry) => entry.pull_request.base_ref,
+): Entry[] {
   const byAge = [...entries].sort(
     (a, b) =>
       (a.pull_request.created_at ?? "").localeCompare(b.pull_request.created_at ?? "") ||
@@ -48,7 +53,7 @@ export function mergeOrder(entries: Entry[]): Entry[] {
   const left = [...byAge];
   while (left.length > 0) {
     // The oldest not stacked on one still to place; a cycle takes the oldest.
-    const next = left.find((entry) => !stackedOn(entry, left)) ?? left[0]!;
+    const next = left.find((entry) => !stackedOn(entry, left, baseOf(entry))) ?? left[0]!;
     out.push(next);
     left.splice(left.indexOf(next), 1);
   }
@@ -61,6 +66,8 @@ type Row = {
   options?: MergeOptions;
   /** Why it cannot be picked, whatever else is picked. */
   why?: string;
+  /** Reading GitHub's answer failed or left it unsure: it can be read again. */
+  retry?: boolean;
   checking?: boolean;
   state?: "merging" | "merged" | "failed" | "stopped";
   error?: string;
@@ -75,17 +82,40 @@ function staticRefusal(member: Member, entry: Entry | undefined) {
   if (entry.pull_request.draft || entry.merge === "draft") return "It is a draft.";
   if (entry.pull_request.viewer_can_push === false)
     return "You can't merge in this repository: its maintainers do.";
-  if (!canMerge(entry)) return "GitHub hasn't said whether it can merge. Refresh and try again.";
+  if (entry.pull_request.state.toUpperCase() !== "OPEN") return "It is no longer open.";
+  // Whether one the list has no merge state for can merge is GitHub's
+  // answer to the dialog's read.
   return "";
 }
+
+/** The rows in merge order, by the base GitHub answered for each once it is
+ *  in, those that cannot merge after the rest. */
+function arrange(rows: Row[]): Row[] {
+  const baseOf = (entry: Entry) =>
+    rows.find((row) => row.entry === entry)?.options?.base_ref || entry.pull_request.base_ref;
+  const ordered = mergeOrder(
+    rows.flatMap((row) => (row.entry && row.member.state === "open" ? [row.entry] : [])),
+    baseOf,
+  ).map((e) => e.pull_request.number);
+  const rank = (row: Row) => {
+    const at = ordered.indexOf(row.member.number);
+    return (row.why ? ordered.length : 0) + (at < 0 ? ordered.length : at);
+  };
+  return [...rows].sort((a, b) => rank(a) - rank(b));
+}
+
+/** The pull requests, as "#3, #4". */
+const numbered = (rows: Row[]) => rows.map((row) => `#${row.member.number}`).join(", ");
 
 /** How long to wait for GitHub to move a stacked pull request onto its
  *  merged base's own base: tries, each after the pause. */
 const RETARGET_TRIES = 5;
 const RETARGET_PAUSE_MS = 1500;
 
-/** A unit's Merge… button and its dialog. The dialog stays open while the
- *  unit's pull requests merge, even once none is left open. */
+/** A unit's Merge… button, while it has an open pull request, and its
+ *  dialog. The dialog stays open while the unit's pull requests merge, even
+ *  once none is left open, so its host keeps this mounted whatever the unit's
+ *  state. */
 export function UnitMergeButton({
   unit,
   entries,
@@ -121,10 +151,11 @@ export function UnitMergeButton({
 
 /** Lists each of the unit's pull requests with its GitHub review and merge
  *  state; those that can merge can be picked, those GitHub reports ready are
- *  picked to start with. Nothing merges until the reviewer confirms. Picked
- *  ones merge from the top down, in `mergeOrder`, each with GitHub's default
- *  method for the reader and at the commit shown; the first refusal stops the
- *  rest. */
+ *  picked to start with, a stacked one when the one under it is. Nothing
+ *  merges until the reviewer confirms. Picked ones merge from the top down,
+ *  in `mergeOrder`, each with GitHub's default method for the reader and at
+ *  the head baum listed; the first refusal stops the rest. Leaving the dialog
+ *  does not stop them: a toast then says how it went. */
 function UnitMergeDialog({
   unit,
   entries,
@@ -146,29 +177,19 @@ function UnitMergeDialog({
       const same = entries.filter((e) => e.pull_request.number === number);
       return same.find((e) => !e.historical) ?? same[0];
     };
-    const ordered = mergeOrder(
-      unit.pull_requests.flatMap((m) => {
-        const entry = entryOf(m.number);
-        return entry && m.state === "open" ? [entry] : [];
+    return arrange(
+      unit.pull_requests.map((member) => {
+        const entry = entryOf(member.number);
+        const why = staticRefusal(member, entry);
+        return { member, entry, why, checking: !why };
       }),
-    ).map((e) => e.pull_request.number);
-    const rows: Row[] = unit.pull_requests.map((member) => {
-      const entry = entryOf(member.number);
-      const why = staticRefusal(member, entry);
-      return { member, entry, why, checking: !why };
-    });
-    // In merge order, those that cannot merge after the rest.
-    const rank = (row: Row) => {
-      const at = ordered.indexOf(row.member.number);
-      return (row.why ? ordered.length : 0) + (at < 0 ? ordered.length : at);
-    };
-    return rows.sort((a, b) => rank(a) - rank(b));
+    );
   });
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
-  // Leaving the page or the dialog stops the merges not yet started; one
-  // already sent to GitHub finishes there.
+  // Whether the dialog was left, as by leaving the page: the merges go on,
+  // and a toast says how they went.
   const gone = useRef(false);
   useLayoutEffect(() => {
     gone.current = false;
@@ -210,38 +231,49 @@ function UnitMergeDialog({
     }
     return heads;
   });
-  const refusal = (options: MergeOptions, entry: Entry) => {
+  const refusal = (options: MergeOptions, entry: Entry): Pick<Row, "why" | "retry"> => {
     const under = options.base_ref ? landed.get(options.base_ref) : undefined;
-    return (
+    const why =
       mergeRefusal(options, entry) ||
       (under != null
         ? `Its base is #${under}'s branch, which merged. Change its base on GitHub first.`
-        : "")
-    );
+        : "");
+    if (why || entry.merge !== "") return { why };
+    // The list had no merge state for it: GitHub's answer says.
+    if (options.mergeable === "CONFLICTING")
+      return { why: "It has a merge conflict. Resolve it first." };
+    if (options.mergeable !== "MERGEABLE")
+      return { why: "GitHub is still working out whether it can merge.", retry: true };
+    return { why: "" };
   };
 
+  // Reads GitHub's answer for one pull request; Retry reads it again.
+  const reads = useRef<AbortController | null>(null);
+  const read = (entry: Entry) => {
+    const pr = entry.pull_request;
+    const signal = reads.current?.signal;
+    set(pr.number, { checking: true, why: "", retry: false });
+    request<MergeOptions>(
+      `api/prs/merge-options?repository=${encodeURIComponent(pr.repository)}&pr=${pr.number}`,
+      undefined,
+      "GET",
+      signal,
+    ).then(
+      (options) => set(pr.number, { options, checking: false, ...refusal(options, entry) }),
+      (e) => {
+        if (!signal?.aborted)
+          set(pr.number, {
+            checking: false,
+            retry: true,
+            why: e instanceof Error ? e.message : "Local request failed.",
+          });
+      },
+    );
+  };
   useEffect(() => {
     const abort = new AbortController();
-    for (const row of rows) {
-      if (!row.checking || !row.entry) continue;
-      const entry = row.entry;
-      const pr = entry.pull_request;
-      request<MergeOptions>(
-        `api/prs/merge-options?repository=${encodeURIComponent(pr.repository)}&pr=${pr.number}`,
-        undefined,
-        "GET",
-        abort.signal,
-      ).then(
-        (options) => set(pr.number, { options, why: refusal(options, entry), checking: false }),
-        (e) => {
-          if (!abort.signal.aborted)
-            set(pr.number, {
-              checking: false,
-              why: e instanceof Error ? e.message : "Local request failed.",
-            });
-        },
-      );
-    }
+    reads.current = abort;
+    for (const row of rows) if (row.checking && row.entry) read(row.entry);
     return () => abort.abort();
     // The rows' pull requests are fixed for the dialog's life.
   }, []);
@@ -249,21 +281,27 @@ function UnitMergeDialog({
   const checking = rows.some((row) => row.checking);
   // Where each now merges into, as GitHub answered when the dialog opened.
   const under = (row: Row) => stackedOn(row.entry!, open, row.options?.base_ref || undefined);
-  // Those GitHub reports ready start picked, once every answer is in; not a
-  // stacked one, whose state GitHub reads again once the one under it merged.
+  // Once every answer is in, the rows follow the bases GitHub answered, and
+  // the first time, those GitHub reports ready start picked: a stacked one
+  // when the one under it is, to merge once GitHub has moved it off that
+  // one's branch.
   useEffect(() => {
-    if (checking || picked) return;
-    setPicked(
-      new Set(
-        rows
-          .filter((row) => row.entry && !row.why && readyToMerge(row.entry) && !under(row))
-          .map((row) => row.member.number),
-      ),
-    );
+    if (checking || running || finished) return;
+    const sorted = arrange(rows);
+    setRows(sorted);
+    if (picked) return;
+    const start = new Set<number>();
+    for (const row of sorted) {
+      if (!row.entry || row.why || !readyToMerge(row.entry)) continue;
+      const n = under(row)?.pull_request.number;
+      if (n == null || start.has(n)) start.add(row.member.number);
+    }
+    setPicked(start);
   }, [checking]);
   // A pull request stacked on another can be picked only with the one under
   // it: the rows run from the bottom of each stack up, so one pass settles it.
   const blocked = new Map<number, string>();
+  const after = new Map<number, Row>();
   const chosen = new Set<number>();
   for (const row of rows) {
     if (!row.entry || row.why || row.checking) continue;
@@ -277,7 +315,11 @@ function UnitMergeDialog({
       );
       continue;
     }
-    if (picked?.has(row.member.number)) chosen.add(row.member.number);
+    if (picked?.has(row.member.number)) {
+      chosen.add(row.member.number);
+      const lower = n != null ? rows.find((r) => r.member.number === n) : undefined;
+      if (lower) after.set(row.member.number, lower);
+    }
   }
   const queue = rows.filter((row) => chosen.has(row.member.number));
 
@@ -299,12 +341,14 @@ function UnitMergeDialog({
     );
   };
 
+  // The merges go on when the dialog is left (it has no way to stop them
+  // but leaving): its rows then update nothing, and the outcome is kept here.
   const mergePicked = async () => {
     setRunning(true);
     const merged: Entry[] = [];
-    let failed: Row | undefined;
+    let failed: { row: Row; error: string } | undefined;
+    let untried: Row[] = [];
     for (const [index, row] of queue.entries()) {
-      if (gone.current) break;
       const entry = row.entry!;
       const pr = entry.pull_request;
       set(pr.number, { state: "merging" });
@@ -313,46 +357,51 @@ function UnitMergeDialog({
         // picking rules use, else the listed one.
         const base = row.options?.base_ref || pr.base_ref;
         const lower = base ? merged.find((m) => m.pull_request.head_ref === base) : undefined;
-        if (lower) {
-          await retargeted(entry, lower);
-          if (gone.current) break;
-        }
-        await request("api/prs/merge", {
-          repository: pr.repository,
-          pr: pr.number,
-          method: defaultMergeMethod(row.options!),
-          head_sha: pr.head_sha,
-        });
+        if (lower) await retargeted(entry, lower);
+        await sendMerge(entry, defaultMergeMethod(row.options!));
         merged.push(entry);
         set(pr.number, { state: "merged" });
       } catch (e) {
-        failed = row;
-        set(pr.number, {
-          state: "failed",
-          error: e instanceof Error ? e.message : "Local request failed.",
-        });
-        for (const rest of queue.slice(index + 1)) set(rest.member.number, { state: "stopped" });
+        const error = e instanceof Error ? e.message : "Local request failed.";
+        failed = { row, error };
+        set(pr.number, { state: "failed", error });
+        untried = queue.slice(index + 1);
+        for (const rest of untried) set(rest.member.number, { state: "stopped" });
         break;
       }
     }
     setRunning(false);
     setFinished(true);
-    // The dialog lists each; a toast only for a dialog left while merging,
-    // where it would otherwise cover the dialog on a narrow window.
-    if (gone.current)
+    // The dialog lists each; a toast only for a dialog that is gone, where it
+    // would otherwise cover the dialog on a narrow window. Re-reading the
+    // unit can take the dialog with it, so that is asked again after.
+    const report = () =>
       toast({
-        title: merged.length
-          ? `Merged ${formatCount(merged.length)} pull request${merged.length === 1 ? "" : "s"} on GitHub`
-          : "Nothing was merged",
+        title: !merged.length
+          ? "Nothing was merged"
+          : failed
+            ? `Merged ${formatCount(merged.length)} of ${formatCount(queue.length)} pull requests on GitHub`
+            : `Merged ${formatCount(merged.length)} pull request${merged.length === 1 ? "" : "s"} on GitHub`,
         detail: failed
-          ? `Merging stopped at #${failed.member.number}; the dialog says why.`
+          ? // The numbers first: a long reason is cut short.
+            `#${failed.row.member.number} was not merged${
+              untried.length
+                ? `, so ${numbered(untried)} ${untried.length === 1 ? "was" : "were"} not tried`
+                : ""
+            }: ${failed.error}`
           : undefined,
-        error: merged.length === 0 && Boolean(failed),
+        error: Boolean(failed),
+        sticky: Boolean(failed),
       });
+    const left = gone.current;
+    if (left) report();
     await changed();
+    if (!left && gone.current) report();
   };
 
   const stopped = rows.find((row) => row.state === "failed");
+  const mergedNow = rows.filter((row) => row.state === "merged").length;
+  const tried = rows.filter((row) => row.state).length;
   return (
     <dialog
       ref={dialog}
@@ -372,13 +421,15 @@ function UnitMergeDialog({
       <p className="my-3 text-secondary">{unit.title}</p>
       <p className="mb-3 text-base text-secondary">
         Pick the pull requests to merge. They merge from the top down, each with GitHub's default
-        method for you and only at the commit shown here. Merging stops at the first that fails.
+        method for you, and only if nothing was pushed to it since baum last refreshed. Merging
+        stops at the first that fails.
       </p>
       <ul className="upnext-merges" aria-label="Pull requests" aria-live="polite">
         {rows.map((row) => {
           const { member, entry } = row;
           const reason = row.why || blocked.get(member.number);
           const pickable = !reason && !row.checking;
+          const lower = after.get(member.number);
           return (
             <li key={member.number} data-unit-merge={member.number}>
               <label className="unit-merge-pick">
@@ -396,19 +447,24 @@ function UnitMergeDialog({
                   }
                 />
                 <span className="min-w-0">
-                  <span className="block truncate font-medium">
+                  <span className="block truncate font-medium" title={member.title}>
                     #{member.number} {member.title}
                   </span>
                   {entry && member.state === "open" ? (
                     <span className="flex flex-wrap items-center gap-x-3 text-xs text-tertiary">
                       <PullRequestState entry={entry} separate />
-                      {row.options && !row.why ? (
+                      {row.options && pickable ? (
                         <span>{mergeMethodLabel(defaultMergeMethod(row.options))}</span>
                       ) : null}
                     </span>
                   ) : null}
                   {reason && !row.state ? (
                     <span className="block text-xs text-secondary">{reason}</span>
+                  ) : lower && !row.state ? (
+                    <span className="block text-xs text-secondary">
+                      Merges after #{lower.member.number}, once GitHub moves it onto{" "}
+                      {lower.options?.base_ref || lower.entry?.pull_request.base_ref || "its base"}.
+                    </span>
                   ) : null}
                   {row.error ? (
                     <span className="block text-xs text-status-critical">{row.error}</span>
@@ -427,6 +483,10 @@ function UnitMergeDialog({
                   <span className="text-status-critical">Not merged</span>
                 ) : row.state === "stopped" ? (
                   <span className="text-tertiary">Not tried</span>
+                ) : row.retry && row.entry && !running && !finished ? (
+                  <Button variant="ghost" size="compact" onClick={() => read(row.entry!)}>
+                    Retry
+                  </Button>
                 ) : null}
               </span>
             </li>
@@ -435,6 +495,9 @@ function UnitMergeDialog({
       </ul>
       {stopped ? (
         <Alert>
+          {mergedNow
+            ? `Merged ${formatCount(mergedNow)} of ${formatCount(tried)}.`
+            : "Nothing merged."}{" "}
           Merging stopped at #{stopped.member.number}
           {rows.some((row) => row.state === "stopped")
             ? "; the pull requests after it were not tried."

@@ -101,6 +101,7 @@ import {
   mergeMethodLabel,
   mergeRefusal,
   MergeDialog,
+  sendMerge,
   type MergeOptions,
 } from "./merge";
 import { useModal } from "./modal";
@@ -3549,12 +3550,7 @@ export function MergeReadyDialog({
       if (merge.state !== "ready" || !merge.options) continue;
       set(index, { state: "merging" });
       try {
-        await request("api/prs/merge", {
-          repository: merge.entry.pull_request.repository,
-          pr: merge.entry.pull_request.number,
-          method: defaultMergeMethod(merge.options),
-          head_sha: merge.entry.pull_request.head_sha,
-        });
+        await sendMerge(merge.entry, defaultMergeMethod(merge.options));
         set(index, { state: "merged" });
         done++;
       } catch (e) {

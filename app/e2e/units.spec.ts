@@ -1046,7 +1046,7 @@ test("merging a unit merges the picked pull requests in order and stops at a fai
   await expect(row(7)).toContainText("Required checks have not passed.");
   await expect(row(7)).toContainText("Not merged");
   await expect(row(11)).toContainText("Not tried");
-  await expect(dialog.getByText("Merging stopped at #7")).toBeVisible();
+  await expect(dialog.getByText("Nothing merged. Merging stopped at #7")).toBeVisible();
   expect(merged).toEqual([7]);
   await shoot(page, "unit-merge-stopped");
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -1073,6 +1073,230 @@ test("a unit without a review of its own still offers Merge…", async ({ page }
   await shoot(page, "unit-merge-no-review");
   await page.getByRole("button", { name: "Merge…" }).click();
   await expect(page.getByRole("dialog", { name: "Merge unit" })).toBeVisible();
+});
+
+/** Pull requests of their own for the merge dialog's tests, each `head` on
+ *  `base`, all open, approved and ready unless a test says. */
+type MergePR = { number: number; head: string; base: string; created: string };
+type MergeWorld = {
+  prs: (MergePR & { merged?: boolean })[];
+  /** Where GitHub says each merges into before any merge, when not `base`. */
+  answered?: Record<number, string>;
+  /** Refusals by pull request, in GitHub's words. */
+  refuse?: Record<number, string>;
+  /** How long each merge takes, in milliseconds. */
+  delay?: number;
+  merged: number[];
+};
+
+/** Routes a unit (or, with `stack`, a stack) of `w.prs` with no review: the
+ *  list and the unit read show each merge, and GitHub moves a stacked one
+ *  onto main once the one under it merged. Nothing reaches GitHub. */
+async function routeMerges(page: Page, w: MergeWorld, stack = false) {
+  const view = () =>
+    unitView(
+      w.prs.map((p) => ({
+        number: p.number,
+        title: `Merge test ${p.number}`,
+        state: p.merged ? "merged" : "open",
+      })),
+    );
+  await routeUnit(page, {
+    groups: [
+      {
+        ...unitGroup(
+          { versions: 0 },
+          w.prs.map((p) => p.number),
+        ),
+        stack,
+        ...(stack ? { unit: undefined } : {}),
+      } as ReturnType<typeof unitGroup>,
+    ],
+    unit: view(),
+  });
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/units/${ID}`),
+    (route) => route.fulfill({ json: { unit: view() } }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/api/index"),
+    async (route) => {
+      const response = await route.fetch();
+      const snapshot = (await response.json()) as Snapshot;
+      const template = snapshot.entries.find((e) => !e.historical)!;
+      const ours = new Set(w.prs.map((p) => p.number));
+      const entries: Entry[] = w.prs.map((p) => ({
+        ...template,
+        review: "approved",
+        checks: "passing",
+        merge: "ready",
+        historical: false,
+        pull_request: {
+          ...template.pull_request,
+          number: p.number,
+          title: `Merge test ${p.number}`,
+          url: `https://github.com/acme/demo/pull/${p.number}`,
+          repository: "acme/demo",
+          head_ref: p.head,
+          base_ref: p.base,
+          created_at: p.created,
+          head_sha: `merge-head-${p.number}`,
+          state: p.merged ? "MERGED" : "OPEN",
+          draft: false,
+          fork: false,
+          viewer_can_push: true,
+          review: "approved",
+          checks: "passing",
+          merge: "ready",
+        },
+      }));
+      await route.fulfill({
+        response,
+        json: {
+          ...snapshot,
+          entries: [
+            ...snapshot.entries.filter((e) => !ours.has(e.pull_request.number)),
+            ...entries,
+          ],
+        },
+      });
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/api/prs/merge-options"),
+    (route) => {
+      const n = Number(new URL(route.request().url()).searchParams.get("pr"));
+      const pr = w.prs.find((p) => p.number === n)!;
+      const base = w.answered?.[n] ?? pr.base;
+      const lower = w.prs.find((p) => p.head === base);
+      return route.fulfill({
+        json: {
+          methods: ["MERGE", "SQUASH"],
+          default: "SQUASH",
+          state: pr.merged ? "MERGED" : "OPEN",
+          draft: false,
+          head_sha: `merge-head-${n}`,
+          base_ref: lower?.merged ? "main" : base,
+          mergeable: "MERGEABLE",
+          merge_state_status: "CLEAN",
+        },
+      });
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/api/prs/merge"),
+    async (route) => {
+      const { pr } = route.request().postDataJSON() as { pr: number };
+      if (w.delay) await new Promise((resolve) => setTimeout(resolve, w.delay));
+      const refusal = w.refuse?.[pr];
+      if (refusal)
+        return route.fulfill({ status: 422, json: { code: "blocked", message: refusal } });
+      w.merged.push(pr);
+      w.prs.find((p) => p.number === pr)!.merged = true;
+      return route.fulfill({ json: { merged: true } });
+    },
+  );
+}
+
+/** Three pull requests stacked on each other, #303 at the bottom. */
+const STACK: MergePR[] = [
+  { number: 301, head: "stack-top", base: "stack-middle", created: "2026-11-01T10:00:00Z" },
+  { number: 302, head: "stack-middle", base: "stack-bottom", created: "2026-11-02T10:00:00Z" },
+  { number: 303, head: "stack-bottom", base: "main", created: "2026-11-03T10:00:00Z" },
+];
+const mergeRows = (dialog: Locator) =>
+  dialog
+    .locator("[data-unit-merge]")
+    .evaluateAll((rows) => rows.map((r) => Number(r.getAttribute("data-unit-merge"))));
+
+for (const stack of [true, false])
+  test(`merging a whole ${stack ? "stack" : "unit without a review"} keeps the dialog through the last merge`, async ({
+    page,
+  }) => {
+    const w: MergeWorld = { prs: STACK.map((p) => ({ ...p })), merged: [], delay: 200 };
+    await routeMerges(page, w, stack);
+    await signIn(page);
+    await go(page, `page=pulls&group=${ID}`);
+    await page.getByRole("button", { name: "Merge…" }).click();
+    const dialog = page.getByRole("dialog", { name: stack ? "Merge stack" : "Merge unit" });
+    const row = (n: number) => dialog.locator(`[data-unit-merge="${n}"]`);
+    // Bottom up, each stacked one picked with the one under it, saying so.
+    await expect(row(301)).toContainText(
+      "Merges after #302, once GitHub moves it onto stack-bottom.",
+    );
+    await expect(row(302)).toContainText("Merges after #303, once GitHub moves it onto main.");
+    expect(await mergeRows(dialog)).toEqual([303, 302, 301]);
+    for (const n of [301, 302, 303]) await expect(row(n).getByRole("checkbox")).toBeChecked();
+    await shoot(page, `${stack ? "stack" : "unit"}-merge-picked`);
+    await dialog.getByRole("button", { name: "Merge 3 pull requests" }).click();
+    for (const n of [303, 302, 301]) await expect(row(n)).toContainText("Merged");
+    expect(w.merged).toEqual([303, 302, 301]);
+    // The page has read the unit again, with nothing open: Merge… is gone,
+    // its dialog stays with the outcome.
+    await expect(page.getByRole("button", { name: "Merge…" })).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await shoot(page, `${stack ? "stack" : "unit"}-merged-all`);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+  });
+
+test("leaving the page while a unit merges keeps merging, and a toast says how it went", async ({
+  page,
+}) => {
+  const w: MergeWorld = {
+    prs: [
+      { number: 311, head: "leave-a", base: "main", created: "2026-11-01T10:00:00Z" },
+      { number: 312, head: "leave-b", base: "main", created: "2026-11-02T10:00:00Z" },
+      { number: 313, head: "leave-c", base: "main", created: "2026-11-03T10:00:00Z" },
+      { number: 314, head: "leave-d", base: "main", created: "2026-11-04T10:00:00Z" },
+    ],
+    refuse: { 313: "Required checks have not passed yet. Wait for them, then try again." },
+    delay: 700,
+    merged: [],
+  };
+  await routeMerges(page, w);
+  await signIn(page);
+  await go(page, "page=pulls");
+  await page.locator(`[data-row-id="group:${ID}"]`).getByRole("link").first().click();
+  await page.getByRole("button", { name: "Merge…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Merge unit" });
+  const merging = page.waitForRequest((request) => request.url().endsWith("/api/prs/merge"));
+  await dialog.getByRole("button", { name: "Merge 4 pull requests" }).click();
+  await merging;
+  // Back to the list in the app while #311 merges.
+  await page.evaluate(() => history.back());
+  await expect(dialog).toBeHidden();
+  const toast = page.locator(".local-toast");
+  await expect(toast).toContainText("Merged 2 of 4 pull requests on GitHub", { timeout: 10_000 });
+  await expect(toast).toContainText(
+    "#313 was not merged, so #314 was not tried: Required checks have not passed yet.",
+  );
+  expect(w.merged).toEqual([311, 312]);
+  await shoot(page, "unit-merge-left");
+});
+
+test("the merge dialog orders a unit by the bases GitHub answers", async ({ page }) => {
+  // Listed on main, GitHub says #321 is stacked on #322's branch.
+  const w: MergeWorld = {
+    prs: [
+      { number: 321, head: "answered-top", base: "main", created: "2026-11-01T10:00:00Z" },
+      { number: 322, head: "answered-bottom", base: "main", created: "2026-11-02T10:00:00Z" },
+    ],
+    answered: { 321: "answered-bottom" },
+    merged: [],
+  };
+  await routeMerges(page, w);
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "Merge…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Merge unit" });
+  const row = (n: number) => dialog.locator(`[data-unit-merge="${n}"]`);
+  await expect(row(321)).toContainText("Merges after #322, once GitHub moves it onto main.");
+  expect(await mergeRows(dialog)).toEqual([322, 321]);
+  await expect(row(321).getByRole("checkbox")).toBeChecked();
+  await dialog.getByRole("button", { name: "Merge 2 pull requests" }).click();
+  await expect(row(321)).toContainText("Merged");
+  expect(w.merged).toEqual([322, 321]);
 });
 
 test("a unit's version menu says what each version covered", async ({ page }) => {

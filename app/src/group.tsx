@@ -212,23 +212,25 @@ function StackPage({ group, entries, cloneFor, refresh, revision, changed }: Gro
         actions={
           <div className="flex items-center gap-2">
             {unit?.pull_requests.some((p) => p.state === "open") ? (
-              <>
-                <UnitApproveButton
-                  id={group.id}
-                  repository={group.repository}
-                  version={0}
-                  unit={unit}
-                  noun="stack"
-                />
-                <UnitMergeButton
-                  unit={unit}
-                  entries={entries.filter((e) =>
-                    sameRepository(e.pull_request.repository, group.repository),
-                  )}
-                  changed={changed}
-                  noun="stack"
-                />
-              </>
+              <UnitApproveButton
+                id={group.id}
+                repository={group.repository}
+                version={0}
+                unit={unit}
+                noun="stack"
+              />
+            ) : null}
+            {/* Mounted whatever the stack's state, so its dialog outlives the
+                last merge; the button shows while one is open. */}
+            {unit ? (
+              <UnitMergeButton
+                unit={unit}
+                entries={entries.filter((e) =>
+                  sameRepository(e.pull_request.repository, group.repository),
+                )}
+                changed={changed}
+                noun="stack"
+              />
             ) : null}
             {refresh ? <RefreshButton refresh={refresh} label="Refresh from GitHub" /> : null}
           </div>
@@ -878,10 +880,10 @@ function GroupReviewPage({
           // has a review of its own.
           // A unit with open pull requests is approved as a whole beside it,
           // and its pull requests merged, with or without a review.
+          // Merge… stays mounted once nothing is open, so its dialog outlives
+          // the last merge.
           beside:
-            (doc || unit?.pull_requests.some((p) => p.state === "open")) &&
-            !single &&
-            !(group.unit && !unit) ? (
+            (doc || unit) && !single && !(group.unit && !unit) ? (
               <div className="flex flex-wrap items-center gap-2">
                 {doc ? regenerate : null}
                 {/* Only the latest review, on screen, is approved. */}

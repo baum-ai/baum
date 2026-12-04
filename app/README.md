@@ -1697,26 +1697,37 @@ stack are units too (read by their ID from `api/units/<id>`) and take the same
 dialogs, named for them: a group's page offers **Approve group…** at its
 latest combined review and **Merge…**; a stack's page bar offers **Approve
 stack…**, sent with version 0 (each open member at the head its own latest
-review covered), and **Merge…**. Its dialog lists the unit's pull
+review covered), and **Merge…**. The page keeps Merge… mounted once nothing
+is open, so its dialog stays through the last merge. Its dialog lists the unit's pull
 requests in merge order (`mergeOrder`: after the one it is stacked on, its
-base branch being that one's head, then the oldest first), those that cannot
+base branch being that one's head, then the oldest first; once GitHub's
+answers are in, by the base branch each names), those that cannot
 merge last, each with its GitHub approval, its checks and its merge state
 (conflict, draft, ready, behind or blocked) as separate parts
-(`PullRequestState` with `separate`) and the method it merges with. It reads `GET /api/prs/merge-options` for each open
+(`PullRequestState` with `separate`) and, on one that can be picked, the
+method it merges with; a long title is whole on hover. It reads `GET /api/prs/merge-options` for each open
 one, and its stack follows the base branch GitHub answers (`base_ref`); a
 merged, closed or unlisted pull request, a conflict, a draft, one
 `mergeRefusal` rules out, one still based on the branch of a pull request that
 already merged, and one stacked on an open pull request that is not picked
-cannot be picked and say why. Those `readyToMerge` and stacked on no open pull
-request start picked; nothing is sent until **Merge N pull requests**. The picked ones go one at a
+cannot be picked and say why. One the list has no merge state for takes
+GitHub's `mergeable` from that read: a conflict, or, while GitHub is still
+working it out, a reason with **Retry**, as a failed read has. Those
+`readyToMerge` start picked when they are stacked on no open pull request or
+on one that starts picked; a picked one stacked on another says it merges
+after it, once GitHub moves it onto that one's base. Nothing is sent until
+**Merge N pull requests**. The picked ones go one at a
 time through `POST /api/prs/merge` with `defaultMergeMethod` and the head the
-page showed, as the Inbox's Merge all does, and the first refusal stops the
+page showed (`sendMerge`, as the Inbox's Merge all and the PR page's Merge
+do, which tries once more two seconds after GitHub answers that the base
+branch moved, `base_moved`), and the first refusal stops the
 rest ("Not tried"). Before a pull request stacked on one that just merged, it
 reads the merge options again, up to five times a second and a half apart,
 until `base_ref` has left that one's branch; otherwise it stops there rather
 than merge into a merged branch. The dialog stays open while it runs, then
-names what merged and where it stopped; a toast says so only when the dialog
-was left while merging.
+names what merged, out of how many, and where it stopped. Leaving the page
+does not stop the merges: a toast then says what merged, which failed and
+why, and which were not tried.
 
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line

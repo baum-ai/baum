@@ -2,7 +2,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Entry } from "./api";
-import type { MergeOptions } from "./merge";
+import { BASE_MOVED_PAUSE_MS, type MergeOptions } from "./merge";
+import { ToastProvider } from "./toast";
 import { mergeOrder, UnitMergeButton } from "./unit-merge";
 import type { Unit } from "./units";
 
@@ -69,6 +70,11 @@ it("merges in stack order, then the oldest first", () => {
   expect(
     numbers(mergeOrder([entry(3, { base: "branch-1" }), entry(1, { base: "branch-3" })])),
   ).toEqual([1, 3]);
+  // The base GitHub answered stands over the listed one.
+  const listedOnMain = [entry(1), entry(2)];
+  expect(
+    numbers(mergeOrder(listedOnMain, (e) => (e.pull_request.number === 1 ? "branch-2" : "main"))),
+  ).toEqual([2, 1]);
 });
 
 const unit = (members: { number: number; state?: string }[]): Unit => ({
@@ -90,22 +96,25 @@ const unit = (members: { number: number; state?: string }[]): Unit => ({
   issues: [],
   sessions: [],
 });
-const options = (number: number, base = "main"): MergeOptions => ({
+const options = (number: number, base = "main", mergeable = "MERGEABLE"): MergeOptions => ({
   methods: ["MERGE", "SQUASH"],
   default: "SQUASH",
   state: "OPEN",
   draft: false,
   head_sha: `head-${number}`,
   base_ref: base,
-  mergeable: "MERGEABLE",
+  mergeable,
   merge_state_status: "CLEAN",
 });
 
 let root: Root;
 let node: HTMLDivElement;
 let merges: { pr: number; method: string; head_sha: string }[];
-let refuse: Record<number, string>;
+let refuse: Record<number, string | { code: string; message: string; times: number }>;
 let bases: Record<number, string>;
+let mergeable: Record<number, string>;
+let unreadable: Set<number>;
+let gate: Record<number, Promise<void>>;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   node = document.createElement("div");
@@ -114,6 +123,9 @@ beforeEach(() => {
   merges = [];
   refuse = {};
   bases = {};
+  mergeable = {};
+  unreadable = new Set();
+  gate = {};
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,
     value() {
@@ -124,12 +136,21 @@ beforeEach(() => {
     const url = new URL(String(input), "http://app/");
     if (url.pathname.endsWith("api/prs/merge-options")) {
       const pr = Number(url.searchParams.get("pr"));
-      return Response.json(options(pr, bases[pr]));
+      if (unreadable.has(pr))
+        return Response.json(
+          { code: "failed", message: "GitHub is unreachable." },
+          { status: 502 },
+        );
+      return Response.json(options(pr, bases[pr], mergeable[pr]));
     }
     const body = JSON.parse(String(init?.body));
     merges.push({ pr: body.pr, method: body.method, head_sha: body.head_sha });
-    if (refuse[body.pr])
-      return Response.json({ code: "blocked", message: refuse[body.pr] }, { status: 422 });
+    await gate[body.pr];
+    const refusal = refuse[body.pr];
+    if (typeof refusal === "string")
+      return Response.json({ code: "blocked", message: refusal }, { status: 422 });
+    if (refusal && refusal.times-- > 0)
+      return Response.json({ code: refusal.code, message: refusal.message }, { status: 409 });
     return Response.json({ merged: true });
   });
 });
@@ -144,14 +165,24 @@ const button = (text: string) =>
   Array.from(node.querySelectorAll("button")).find((b) => b.textContent?.startsWith(text))!;
 const box = (number: number) =>
   node.querySelector<HTMLInputElement>(`[data-unit-merge="${number}"] input`)!;
+const close = () => node.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
 const row = (number: number) => node.querySelector(`[data-unit-merge="${number}"]`)!.textContent;
+const changed = vi.fn(async () => {});
+/** Renders the button as a page does, or nothing once `shown` is false (the
+ *  page was left). */
+const render = (members: Unit, entries: Entry[], shown = true) =>
+  act(async () =>
+    root.render(
+      <ToastProvider>
+        {shown ? <UnitMergeButton unit={members} entries={entries} changed={changed} /> : null}
+      </ToastProvider>,
+    ),
+  );
 const open = async (members: Unit, entries: Entry[]) => {
   // GitHub answers each with the base the list shows, unless a test says.
   for (const e of entries) bases[e.pull_request.number] ??= e.pull_request.base_ref!;
-  const changed = vi.fn(async () => {});
-  await act(async () =>
-    root.render(<UnitMergeButton unit={members} entries={entries} changed={changed} />),
-  );
+  changed.mockClear();
+  await render(members, entries);
   await act(async () => button("Merge…").click());
   return changed;
 };
@@ -206,35 +237,173 @@ it("stops at the first failure and says what merged and what was not tried", asy
   expect(row(2)).toContain("Not merged");
   expect(row(3)).toContain("Not tried");
   expect(node.textContent).toContain(
-    "Merging stopped at #2; the pull requests after it were not tried.",
+    "Merged 1 of 3. Merging stopped at #2; the pull requests after it were not tried.",
+  );
+  expect(changed).toHaveBeenCalledOnce();
+  // The dialog says it all: no toast covers it.
+  expect(node.querySelector(".local-toast")).toBeNull();
+});
+
+it("keeps merging once the page is left, and a toast says what merged, what failed and what was not tried", async () => {
+  refuse[2] = "Required checks have not passed yet.";
+  let release!: () => void;
+  gate[1] = new Promise((resolve) => (release = resolve));
+  const members = unit([{ number: 1 }, { number: 2 }, { number: 3 }, { number: 4 }]);
+  const entries = [entry(1), entry(2), entry(3), entry(4)];
+  await open(members, entries);
+  await act(async () => button("Merge 4 pull requests").click());
+  expect(merges.map((m) => m.pr)).toEqual([1]);
+  // The page is left while #1 is merging.
+  await render(members, entries, false);
+  expect(node.querySelector("dialog")).toBeNull();
+  await act(async () => release());
+  expect(merges.map((m) => m.pr)).toEqual([1, 2]);
+  const toast = node.querySelector(".local-toast")!;
+  expect(toast.textContent).toContain("Merged 1 of 4 pull requests on GitHub");
+  expect(toast.textContent).toContain(
+    "#2 was not merged, so #3, #4 were not tried: Required checks have not passed yet.",
   );
   expect(changed).toHaveBeenCalledOnce();
 });
 
-it("picks a stacked pull request only with the one under it, and merges it once GitHub moved it", async () => {
-  await open(unit([{ number: 2 }, { number: 1 }]), [entry(2, { base: "branch-1" }), entry(1)]);
-  // Ready, but GitHub reads it again once #1 merged: it starts unpicked.
-  expect(box(1).checked).toBe(true);
-  expect(box(2).checked).toBe(false);
+it("keeps the dialog and its outcome once the last open pull request merged", async () => {
+  const entries = [entry(1), entry(2)];
+  await open(unit([{ number: 1 }, { number: 2 }]), entries);
+  await act(async () => button("Merge 2 pull requests").click());
+  // The page reads the unit again: nothing is open, so no Merge… button.
+  await render(
+    unit([
+      { number: 1, state: "merged" },
+      { number: 2, state: "merged" },
+    ]),
+    entries,
+  );
+  expect(button("Merge…")).toBeUndefined();
+  expect(node.querySelector("dialog")).not.toBeNull();
+  expect(row(1)).toContain("Merged");
+  expect(row(2)).toContain("Merged");
+  await act(async () => close().click());
+  expect(node.querySelector("dialog")).toBeNull();
+});
+
+it("tries a merge once more when GitHub says the base branch moved under it", async () => {
+  vi.useFakeTimers();
+  refuse[2] = {
+    code: "base_moved",
+    message: "Its base branch changed while it was merging.",
+    times: 1,
+  };
+  await open(unit([{ number: 1 }, { number: 2 }]), [entry(1), entry(2)]);
+  await act(async () => button("Merge 2 pull requests").click());
+  await act(async () => vi.advanceTimersByTimeAsync(BASE_MOVED_PAUSE_MS));
+  expect(merges.map((m) => m.pr)).toEqual([1, 2, 2]);
+  expect(row(2)).toContain("Merged");
+  // Twice is GitHub's answer.
+  refuse[1] = {
+    code: "base_moved",
+    message: "Its base branch changed while it was merging.",
+    times: 2,
+  };
+  merges = [];
+  await act(async () => close().click());
+  await open(unit([{ number: 1 }]), [entry(1)]);
+  await act(async () => button("Merge 1 pull request").click());
+  await act(async () => vi.advanceTimersByTimeAsync(BASE_MOVED_PAUSE_MS));
+  expect(merges.map((m) => m.pr)).toEqual([1, 1]);
+  expect(row(1)).toContain("Its base branch changed while it was merging.");
+});
+
+it("offers Retry where GitHub's answer could not be read or is not in yet", async () => {
+  unreadable.add(1);
+  mergeable[2] = "UNKNOWN";
+  await open(unit([{ number: 1 }, { number: 2 }]), [entry(1), entry(2, { merge: "" })]);
+  expect(row(1)).toContain("GitHub is unreachable.");
+  expect(row(2)).toContain("GitHub is still working out whether it can merge.");
+  expect(row(2)).not.toContain("Refresh");
+  // Neither names the method it cannot merge with.
+  expect(row(1)).not.toContain("Squash and merge");
+  expect(row(2)).not.toContain("Squash and merge");
+  expect(box(1).disabled).toBe(true);
+  unreadable.clear();
+  mergeable[2] = "MERGEABLE";
+  for (const n of [1, 2])
+    await act(async () =>
+      node.querySelector<HTMLButtonElement>(`[data-unit-merge="${n}"] button`)!.click(),
+    );
+  expect(box(1).disabled).toBe(false);
+  expect(row(1)).toContain("Squash and merge");
+  // GitHub has no merge state listed for #2 but says it can merge.
   expect(box(2).disabled).toBe(false);
+  expect(row(2)).not.toContain("still working out");
+});
+
+it("picks a stacked pull request only with the one under it, and merges it once GitHub moved it", async () => {
+  await open(unit([{ number: 3 }, { number: 2 }, { number: 1 }]), [
+    entry(3, { base: "branch-2" }),
+    entry(2, { base: "branch-1" }),
+    entry(1),
+  ]);
+  // Ready on a ready one that starts picked, each starts picked and says
+  // when it merges.
+  expect(box(1).checked).toBe(true);
+  expect(box(2).checked).toBe(true);
+  expect(box(3).checked).toBe(true);
+  expect(row(2)).toContain("Merges after #1, once GitHub moves it onto main.");
+  expect(row(3)).toContain("Merges after #2, once GitHub moves it onto branch-1.");
   await act(async () => box(1).click());
   expect(box(2).checked).toBe(false);
   expect(box(2).disabled).toBe(true);
   expect(row(2)).toContain("Stacked on #1, which must merge first: pick it too.");
+  expect(row(2)).not.toContain("Squash and merge");
+  expect(row(3)).toContain("Stacked on #2, which must merge first: pick it too.");
   await act(async () => box(1).click());
-  await act(async () => box(2).click());
+  await act(async () => box(3).click());
   expect(box(2).checked).toBe(true);
+  expect(box(3).checked).toBe(false);
   // GitHub has moved #2 onto main by the time #1 merged.
   bases[2] = "main";
   await act(async () => button("Merge 2 pull requests").click());
   expect(merges.map((m) => m.pr)).toEqual([1, 2]);
 });
 
+it("does not start a stacked pull request picked when the one under it is not ready", async () => {
+  await open(unit([{ number: 1 }, { number: 2 }]), [
+    entry(1, { merge: "blocked" }),
+    entry(2, { base: "branch-1" }),
+  ]);
+  expect(box(1).checked).toBe(false);
+  expect(box(2).checked).toBe(false);
+  expect(row(2)).toContain("Stacked on #1, which must merge first: pick it too.");
+});
+
+it("orders the rows by the base GitHub answers once it is in", async () => {
+  // Listed on main, GitHub says #1 is stacked on #2's branch.
+  bases[1] = "branch-2";
+  await open(unit([{ number: 1 }, { number: 2 }]), [entry(1), entry(2)]);
+  const order = Array.from(node.querySelectorAll("[data-unit-merge]")).map((r) =>
+    Number(r.getAttribute("data-unit-merge")),
+  );
+  expect(order).toEqual([2, 1]);
+  expect(box(1).checked).toBe(true);
+  expect(box(1).disabled).toBe(false);
+  expect(row(1)).toContain("Merges after #2, once GitHub moves it onto main.");
+  // GitHub moves #1 onto main once #2 merged.
+  bases[1] = "main";
+  await act(async () => button("Merge 2 pull requests").click());
+  expect(merges.map((m) => m.pr)).toEqual([2, 1]);
+});
+
+it("names the whole title on hover", async () => {
+  await open(unit([{ number: 1 }]), [entry(1)]);
+  expect(node.querySelector(`[data-unit-merge="1"] .truncate`)!.getAttribute("title")).toBe(
+    "Change 1",
+  );
+});
+
 it("stops before a stacked pull request GitHub leaves on its merged base's branch", async () => {
   vi.useFakeTimers();
   bases[2] = "branch-1";
   await open(unit([{ number: 1 }, { number: 2 }]), [entry(1), entry(2, { base: "branch-1" })]);
-  await act(async () => box(2).click());
   await act(async () => button("Merge 2 pull requests").click());
   await act(async () => vi.runAllTimersAsync());
   expect(merges.map((m) => m.pr)).toEqual([1]);

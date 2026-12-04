@@ -35,6 +35,10 @@ type MergeOptions struct {
 // Merge failure codes, stable for the app to branch on.
 const (
 	MergeHeadMoved = "head_moved"
+	// MergeBaseMoved is GitHub's "Base branch was modified": the base moved
+	// under the merge, as when the pull request under a stacked one just
+	// merged. The same merge usually succeeds when tried again.
+	MergeBaseMoved = "base_moved"
 	MergeConflict  = "conflict"
 	MergeBlocked   = "blocked"
 	MergeForbidden = "forbidden"
@@ -174,6 +178,8 @@ func mergeError(kind, message string) error {
 		return &MergeError{MergeForbidden, "This pull request changes GitHub Actions workflows, which needs workflow access that baum's GitHub connection does not have. Merge it on GitHub, or choose Reconnect with workflow access in Settings. GitHub says: " + message}
 	case strings.Contains(lower, "head branch was modified") || strings.Contains(lower, "expected head"):
 		return &MergeError{MergeHeadMoved, "The pull request changed since you opened it. Review the new commits and try again."}
+	case strings.Contains(lower, "base branch was modified"):
+		return &MergeError{MergeBaseMoved, "Its base branch changed while it was merging. Try again."}
 	case strings.Contains(lower, "conflict") || strings.Contains(lower, "not mergeable"):
 		return &MergeError{MergeConflict, "This pull request has conflicts with its base branch. Resolve them before merging."}
 	case strings.Contains(lower, "status check") || strings.Contains(lower, "checks"):
