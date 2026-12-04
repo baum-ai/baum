@@ -27,6 +27,8 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 			{Ref: SessionRef("s1"), Method: "root_session", Confidence: 1, Reason: "The root session."},
 			{Ref: Ref{Type: MemberLinearIssue, ID: "DEMO-42"}, Method: "prompt", Confidence: 0.9, Reason: "Named."},
 			{Ref: Ref{Type: MemberLinearIssue, ID: "DEMO-99"}, Method: "prompt", Confidence: 0.9, Reason: "Named."},
+			// A session's branch named utf-16, which Linear does not know.
+			{Ref: Ref{Type: MemberLinearIssue, ID: "UTF-16"}, Method: MethodSessionNamed, Confidence: 0.9, Reason: "Named in the branch."},
 		}},
 		{Kind: KindFix, Title: "Other", Intent: "Fix it.", Members: []Member{pull(9, "commit_ref", 0.95, "Commits.")}},
 	}); err != nil {
@@ -45,10 +47,10 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 			return MemberFacts{Pulls: map[int]PullFacts{3: {Title: "Extract the header", State: "merged", IssueKeys: []string{"DEMO-41", "UTF-8"}}},
 				Sessions: map[string]SessionFacts{"s1": {Agent: "claude-code", Title: "Reuse"}}}, nil
 		},
-		// DEMO-42 was read lately, Linear did not find UTF-8, and DEMO-99 and
-		// DEMO-41 were not read lately.
+		// DEMO-42 was read lately, Linear did not find UTF-8 or UTF-16, and
+		// DEMO-99 and DEMO-41 were not read lately.
 		Cached: func(keys []string) (map[string]integrations.Issue, []string) {
-			if !reflect.DeepEqual(keys, []string{"DEMO-42", "DEMO-99", "DEMO-41", "UTF-8"}) {
+			if !reflect.DeepEqual(keys, []string{"DEMO-42", "DEMO-99", "UTF-16", "DEMO-41", "UTF-8"}) {
 				t.Errorf("cached issues asked for %v", keys)
 			}
 			return map[string]integrations.Issue{

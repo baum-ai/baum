@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,8 +74,7 @@ func TestScopeSignalsClaudeCodeWithSubagentAndStore(t *testing.T) {
 	linkedRepository(t, s)
 	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
 (?,42,'Session scope signals','open','paul/wid-2318-session-scope-signals','h42','b',0,0),
-(?,44,'Scoper for WID-2320','open','paul/scoper','h44','b',0,0),
-(?,45,'Older work','merged','paul/wid-3-older','h45','b',0,0)`, scopeRepo, scopeRepo, scopeRepo)
+(?,44,'Scoper for WID-2320','open','paul/scoper','h44','b',0,0)`, scopeRepo, scopeRepo)
 	execScope(t, s, `INSERT INTO pull_commit(repository,number,sha,committed_at) VALUES (?,42,'c1',0),(?,44,'c2',0),(?,44,'c3',0)`, scopeRepo, scopeRepo, scopeRepo)
 	execScope(t, s, `INSERT INTO session_commit(agent,session_id,repository,sha,method,confidence) VALUES
 ('claude-code',?,?,'c1','commit_ref',1),('claude-code',?,?,'c2','reflog',0.9),('codex','other',?,'c3','commit_ref',1)`,
@@ -159,7 +159,6 @@ func TestScopeSignalsCodexMarksUnlinkedAndUncapturedMissing(t *testing.T) {
 	if _, err := s.Activate(ctx, scopeRepo); err != nil {
 		t.Fatal(err)
 	}
-	widBranches(t, s)
 
 	got, err := s.ScopeSignals(ctx, "codex", codexScope, scopeRepo, g)
 	if err != nil {
@@ -219,7 +218,8 @@ func TestScopeSignalsCursorWithoutBranch(t *testing.T) {
 	}
 	// The repository's pull requests use WID keys, so the prompt's WID-9
 	// counts; UTF-8 and SHA-256 do not.
-	widBranches(t, s)
+	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
+(?,3,'Older work','merged','paul/wid-3-older','h3','b',0,0)`, scopeRepo)
 	got, err := s.ScopeSignals(ctx, "cursor", "cur1", scopeRepo, g)
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func TestBranchKeysReadLinearBranchesOnly(t *testing.T) {
 		"daniel/wid-2056-review-tabs": {"WID-2056"},
 	} {
 		var got []string
-		for _, k := range scopeIssueKeys(ScopeSignals{Branches: []string{branch}}, []string{"WID", "UTF", "GO"}) {
+		for _, k := range scopeIssueKeys(ScopeSignals{Branches: []string{branch}}, nil) {
 			got = append(got, k.Key)
 		}
 		if !reflect.DeepEqual(got, want) {
@@ -283,49 +283,13 @@ func TestFailedExitReadsEachAgentsFailure(t *testing.T) {
 	}
 }
 
-// widBranches gives the repository pull requests whose branches open with
-// two WID keys, making WID its own prefix (issuePrefixes).
-func widBranches(t *testing.T, s *Store) {
-	t.Helper()
-	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
-(?,3,'Older work','merged','paul/wid-3-older','h3','b',0,0),(?,4,'Old work','merged','paul/wid-4-old','h4','b',0,0)`, scopeRepo, scopeRepo)
-}
-
-// Only a prefix the repository's branches open two keys with is its own:
-// one branch naming UTF-8, or titles naming GPT-6 or DNS-01, make none.
-func TestIssuePrefixesAreTheRepositorysBranchKeys(t *testing.T) {
-	s := openStore(t, &clock{t0})
-	widBranches(t, s)
-	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
-(?,5,'Decode UTF-8 paths and SHA-256 digests','open','paul/utf-8-filenames','h5','b',0,0),
-(?,6,'GPT-6 support','open','paul/gpt-6-support','h6','b',0,0),
-(?,7,'Renew DNS-01 certificates','open','paul/utf-8-names','h7','b',0,0)`, scopeRepo, scopeRepo, scopeRepo)
-	got, err := s.issuePrefixes(context.Background(), scopeRepo)
-	if err != nil || !reflect.DeepEqual(got, []string{"WID"}) {
-		t.Fatalf("prefixes = %v, %v", got, err)
+func TestScopeSignalsPromptKeysNeedAKnownPrefix(t *testing.T) {
+	sig := ScopeSignals{Prompts: []ScopePrompt{{Text: "Fix UTF-8 for WID-4 per CVE-2024-1, see OPS-9"}}, Branches: []string{"paul/ops-2-x"}}
+	var got []string
+	for _, k := range scopeIssueKeys(sig, []string{"WID"}) {
+		got = append(got, k.Key)
 	}
-}
-
-// Keys whose prefix is not the repository's are left out, wherever they
-// are named: prompts, the session's branches, pull request titles and
-// branches.
-func TestScopeSignalsKeepOnlyTheRepositorysKeys(t *testing.T) {
-	sig := ScopeSignals{
-		Prompts:      []ScopePrompt{{Text: "Fix UTF-8 for WID-4 per CVE-2024-1, see OPS-9 and GPT-6"}},
-		Branches:     []string{"paul/ops-2-x", "paul/utf-8-filenames"},
-		PullRequests: []ScopePull{{Number: 1, Title: "Decode UTF-8 paths and SHA-256 digests", HeadRef: "paul/wid-5-decode"}, {Number: 2, Title: "Renew DNS-01 certificates"}},
-	}
-	keys := func(prefixes ...string) []string {
-		var got []string
-		for _, k := range scopeIssueKeys(sig, prefixes) {
-			got = append(got, k.Key)
-		}
-		return got
-	}
-	if got, want := keys("WID"), []string{"WID-4", "WID-5"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("keys = %v", got)
-	}
-	if got, want := keys("WID", "OPS"), []string{"WID-4", "OPS-9", "OPS-2", "WID-5"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"WID-4", "OPS-9", "OPS-2"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("keys = %v", got)
 	}
 }
@@ -404,5 +368,43 @@ func TestCreatedPullsReadsRealCommandForms(t *testing.T) {
 		if pulls := createdPulls(g); len(pulls) != 0 {
 			t.Errorf("%s: %+v", name, pulls)
 		}
+	}
+}
+
+// Titles name keys as loosely as prompts (UTF-8, SHA-256, GPT-6): a key only
+// titles or prompts name is kept when a branch, the session's, its pull
+// requests' or the repository's, uses its prefix.
+func TestScopeSignalsTitleKeysNeedAKnownPrefix(t *testing.T) {
+	keys := func(sig ScopeSignals, prefixes ...string) []string {
+		var got []string
+		for _, k := range scopeIssueKeys(sig, prefixes) {
+			got = append(got, k.Key)
+		}
+		return got
+	}
+	titled := ScopeSignals{PullRequests: []ScopePull{{Number: 1, Title: "Decode UTF-8 paths and SHA-256 digests for WID-3", HeadRef: "paul/decode"}}}
+	if got := keys(titled); got != nil {
+		t.Fatalf("no known prefix: %v", got)
+	}
+	// The repository's branches use WID: the title's WID-3 is kept.
+	if got, want := keys(titled, "WID"), []string{"WID-3"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("keys = %v", got)
+	}
+	// A new repository: the pull request's own branch names WID-4, so the
+	// title's WID-3 shares its prefix and stays; GPT-6 does not.
+	titled.PullRequests = append(titled.PullRequests, ScopePull{Number: 2, Title: "GPT-6 support", HeadRef: "paul/wid-4-models"})
+	if got, want := keys(titled), []string{"WID-3", "WID-4"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("keys = %v", got)
+	}
+}
+
+// The repository's prefixes are read whatever the spelling of its name.
+func TestIssuePrefixesIgnoreTheRepositorysCase(t *testing.T) {
+	s := openStore(t, &clock{t0})
+	execScope(t, s, `INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at) VALUES
+(?,3,'Older work','merged','paul/wid-3-older','h3','b',0,0)`, scopeRepo)
+	got, err := s.issuePrefixes(context.Background(), strings.ToUpper(scopeRepo))
+	if err != nil || !reflect.DeepEqual(got, []string{"WID"}) {
+		t.Fatalf("prefixes = %v, %v", got, err)
 	}
 }

@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS session_scope(
   agent TEXT NOT NULL, session_id TEXT NOT NULL, repository TEXT NOT NULL DEFAULT '',
   fingerprint TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
   kind TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', intent TEXT NOT NULL DEFAULT '', other_work TEXT NOT NULL DEFAULT '[]',
-  created_pulls TEXT NOT NULL DEFAULT '[]', issue_keys TEXT, branches TEXT, extracted_at INTEGER,
+  created_pulls TEXT NOT NULL DEFAULT '[]', issue_keys TEXT, branches TEXT, active_at INTEGER, extracted_at INTEGER,
   tried_fingerprint TEXT NOT NULL DEFAULT '', skip_reason TEXT NOT NULL DEFAULT '', failures INTEGER NOT NULL DEFAULT 0, failed_at INTEGER,
   PRIMARY KEY(agent, session_id));`
 
@@ -110,6 +110,9 @@ type SessionScope struct {
 	// opened from its branch; nil for a scope stored before they were kept,
 	// until the next extraction pass.
 	Branches []string `json:"branches"`
+	// ActiveAt is when the session last prompted (the signals' latest
+	// prompt time), zero when no prompt has a time.
+	ActiveAt time.Time `json:"active_at"`
 	// Fingerprint is the signals' fingerprint it was extracted from: a
 	// session whose signals moved on keeps it until it is extracted again.
 	Fingerprint string    `json:"fingerprint"`
@@ -141,9 +144,10 @@ func (s *Store) scopeRow(ctx context.Context, agent, id string) (scopeRow, error
 	var extracted, failed sql.NullInt64
 	var other, created string
 	var keys, branches sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT repository, fingerprint, prompt, model, kind, title, intent, other_work, created_pulls, issue_keys, branches, extracted_at,
+	var active sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT repository, fingerprint, prompt, model, kind, title, intent, other_work, created_pulls, issue_keys, branches, active_at, extracted_at,
 tried_fingerprint, skip_reason, failures, failed_at FROM session_scope WHERE agent=? AND session_id=?`, agent, id).
-		Scan(&scope.Repository, &scope.Fingerprint, &scope.Prompt, &scope.Model, &scope.Kind, &scope.Title, &scope.Intent, &other, &created, &keys, &branches, &extracted,
+		Scan(&scope.Repository, &scope.Fingerprint, &scope.Prompt, &scope.Model, &scope.Kind, &scope.Title, &scope.Intent, &other, &created, &keys, &branches, &active, &extracted,
 			&row.triedFingerprint, &row.skipReason, &row.failures, &failed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, nil
@@ -163,6 +167,9 @@ tried_fingerprint, skip_reason, failures, failed_at FROM session_scope WHERE age
 		if err := json.Unmarshal([]byte(branches.String), &scope.Branches); err != nil {
 			return row, err
 		}
+	}
+	if active.Valid && active.Int64 > 0 {
+		scope.ActiveAt = time.UnixMilli(active.Int64).UTC()
 	}
 	if extracted.Valid {
 		scope.ExtractedAt = time.UnixMilli(extracted.Int64).UTC()
@@ -199,12 +206,12 @@ func (s *Store) putScope(ctx context.Context, scope SessionScope) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO session_scope(agent, session_id, repository, fingerprint, prompt, model, kind, title, intent, other_work, created_pulls, issue_keys, branches, extracted_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent, session_id) DO UPDATE SET repository=excluded.repository, fingerprint=excluded.fingerprint,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO session_scope(agent, session_id, repository, fingerprint, prompt, model, kind, title, intent, other_work, created_pulls, issue_keys, branches, active_at, extracted_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent, session_id) DO UPDATE SET repository=excluded.repository, fingerprint=excluded.fingerprint,
 prompt=excluded.prompt, model=excluded.model, kind=excluded.kind, title=excluded.title, intent=excluded.intent, other_work=excluded.other_work,
-created_pulls=excluded.created_pulls, issue_keys=excluded.issue_keys, branches=excluded.branches, extracted_at=excluded.extracted_at, tried_fingerprint='', skip_reason='', failures=0, failed_at=NULL`,
+created_pulls=excluded.created_pulls, issue_keys=excluded.issue_keys, branches=excluded.branches, active_at=excluded.active_at, extracted_at=excluded.extracted_at, tried_fingerprint='', skip_reason='', failures=0, failed_at=NULL`,
 		scope.Agent, scope.SessionID, scope.Repository, scope.Fingerprint, scope.Prompt, scope.Model, scope.Kind, scope.Title, scope.Intent,
-		string(other), string(created), keys, branches, scope.ExtractedAt.UnixMilli())
+		string(other), string(created), keys, branches, unixMilli(scope.ActiveAt), scope.ExtractedAt.UnixMilli())
 	return err
 }
 
@@ -224,11 +231,30 @@ func branchesJSON(branches []string) (string, error) {
 	return string(data), err
 }
 
-// addScopeColumns adds session_scope.issue_keys and branches to a store
-// created before they existed; its scopes get them on the next extraction
-// pass.
+// unixMilli is t in milliseconds, 0 for the zero time.
+func unixMilli(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+// activeAt is the time of the signals' latest prompt, zero when none has one.
+func activeAt(signals ScopeSignals) time.Time {
+	var at time.Time
+	for _, p := range signals.Prompts {
+		if p.At != nil && p.At.After(at) {
+			at = p.At.UTC()
+		}
+	}
+	return at
+}
+
+// addScopeColumns adds session_scope.issue_keys, branches and active_at to
+// a store created before they existed; its scopes get them on the next
+// extraction pass.
 func addScopeColumns(db *sql.DB) error {
-	for _, column := range []string{"issue_keys", "branches"} {
+	for column, kind := range map[string]string{"issue_keys": "TEXT", "branches": "TEXT", "active_at": "INTEGER"} {
 		var found int
 		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('session_scope') WHERE name=?`, column).Scan(&found); err != nil {
 			return err
@@ -236,7 +262,7 @@ func addScopeColumns(db *sql.DB) error {
 		if found > 0 {
 			continue
 		}
-		if _, err := db.Exec(`ALTER TABLE session_scope ADD COLUMN ` + column + ` TEXT`); err != nil {
+		if _, err := db.Exec(`ALTER TABLE session_scope ADD COLUMN ` + column + ` ` + kind); err != nil {
 			return err
 		}
 	}
@@ -552,13 +578,14 @@ func (x *Scopes) extract(ctx context.Context, t Target) (Report, error) {
 	}
 	switch {
 	case row.scope != nil && row.scope.Fingerprint == signals.Fingerprint:
-		// A scope stored before its issue keys and branches were kept gets
-		// them now, without a call: the same fingerprint read the same ones.
+		// A scope stored before its issue keys, branches and activity were
+		// kept gets them now, without a call: the same fingerprint read the
+		// same ones.
 		if row.scope.IssueKeys == nil || row.scope.Branches == nil {
 			keys, err := issueKeysJSON(signals.IssueKeys)
 			branches, berr := branchesJSON(signals.Branches)
 			if err = errors.Join(err, berr); err == nil {
-				_, err = x.Store.db.ExecContext(ctx, `UPDATE session_scope SET issue_keys=?, branches=? WHERE agent=? AND session_id=?`, keys, branches, t.Agent, t.ID)
+				_, err = x.Store.db.ExecContext(ctx, `UPDATE session_scope SET issue_keys=?, branches=?, active_at=? WHERE agent=? AND session_id=?`, keys, branches, unixMilli(activeAt(signals)), t.Agent, t.ID)
 			}
 			return Report{Outcome: OutcomeUnchanged}, err
 		}
@@ -607,7 +634,7 @@ func (x *Scopes) extract(ctx context.Context, t Target) (Report, error) {
 	report.Outcome = OutcomeExtracted
 	return report, x.Store.putScope(context.WithoutCancel(ctx), SessionScope{Agent: t.Agent, SessionID: t.ID, Repository: t.Repository,
 		Kind: reply.Kind, Title: reply.Title, Intent: reply.Intent, OtherWork: reply.OtherWork, CreatedPullRequests: createdNumbers(signals),
-		IssueKeys: signals.IssueKeys, Branches: signals.Branches,
+		IssueKeys: signals.IssueKeys, Branches: signals.Branches, ActiveAt: activeAt(signals),
 		Fingerprint: signals.Fingerprint, Prompt: ScopePromptVersion, Model: result.Model, ExtractedAt: x.Store.now().UTC().Truncate(time.Millisecond)})
 }
 

@@ -48,6 +48,10 @@ const (
 	// maxUnitReplyUnits is the most units one call may split work into.
 	maxUnitReplyUnits   = 8
 	maxUnitOutputTokens = 4096
+	// branchJoinWindow bounds how far from a session's activity a closed
+	// pull request opened from its branch may have changed for the session
+	// to join its unit, so a reused branch does not join old work.
+	branchJoinWindow = 14 * 24 * time.Hour
 )
 
 // The methods a session scoper member records.
@@ -61,7 +65,7 @@ const (
 	MethodPullCreated = "pr_created"
 	// MethodSessionNamed is a Linear issue a member session's prompts,
 	// branches or pull requests name (ScopeSignals.IssueKeys).
-	MethodSessionNamed = "session_named"
+	MethodSessionNamed = reviewgroups.MethodSessionNamed
 )
 
 const unitCallSchema = `
@@ -179,15 +183,6 @@ func (x *SessionScoper) Scope(ctx context.Context, repository string, current []
 	if x.Filter != nil {
 		sessions = slices.DeleteFunc(sessions, func(s unitSession) bool { return !x.Filter(s.scope.Agent, s.scope.SessionID) })
 	}
-	// Scopes stored before a key's prefix was found not to be the
-	// repository's still hold it.
-	prefixes, err := x.Scopes.Store.issuePrefixes(ctx, repository)
-	if err != nil {
-		return nil, err
-	}
-	for i := range sessions {
-		sessions[i].scope.IssueKeys = ownKeys(sessions[i].scope.IssueKeys, prefixes)
-	}
 	var removed []reviewgroups.Unit
 	if x.Units != nil {
 		if removed, err = x.Units.RemovedUnits(ctx, repository, SessionScoperName); err != nil {
@@ -205,11 +200,14 @@ type unitSession struct {
 }
 
 // unitPull is a pull request a session opened (Created) or made Commits of,
-// linked with Method and Confidence. Head is its head branch.
+// linked with Method and Confidence. Head is its head branch, Open whether
+// it is open and Updated when it last changed.
 type unitPull struct {
 	Number     int
 	Title      string
 	Head       string
+	Open       bool
+	Updated    time.Time
 	Created    bool
 	Commits    int
 	Method     string
@@ -228,7 +226,7 @@ func (s unitSession) pull(number int) (unitPull, bool) {
 // member list does, else the start of its ID.
 func (s unitSession) name() string {
 	if s.scope.Title != "" {
-		return strconv.Quote(s.scope.Title)
+		return "“" + s.scope.Title + "”"
 	}
 	return s.scope.SessionID[:min(8, len(s.scope.SessionID))]
 }
@@ -256,21 +254,22 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 	if err != nil {
 		return nil, err
 	}
-	// One read of the titles and head branches: the spelling of the
-	// repository may differ, so no key finds them.
-	titles, heads := map[int]string{}, map[int]string{}
-	rows, err := s.db.QueryContext(ctx, `SELECT number, title, head_ref FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
+	// One read of the pull requests: the spelling of the repository may
+	// differ, so no key finds them.
+	described := map[int]unitPull{}
+	rows, err := s.db.QueryContext(ctx, `SELECT number, title, head_ref, state='open', updated_at FROM pull_request WHERE repository=? COLLATE NOCASE`, repository)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var number int
-		var title, head string
-		if err := rows.Scan(&number, &title, &head); err != nil {
+		var p unitPull
+		var updated int64
+		if err := rows.Scan(&p.Number, &p.Title, &p.Head, &p.Open, &updated); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		titles[number], heads[number] = title, head
+		p.Updated = time.UnixMilli(updated)
+		described[p.Number] = p
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
@@ -300,7 +299,8 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 		}
 		slices.SortFunc(u.pulls, func(a, b unitPull) int { return a.Number - b.Number })
 		for i := range u.pulls {
-			u.pulls[i].Title, u.pulls[i].Head = titles[u.pulls[i].Number], heads[u.pulls[i].Number]
+			d := described[u.pulls[i].Number]
+			u.pulls[i].Title, u.pulls[i].Head, u.pulls[i].Open, u.pulls[i].Updated = d.Title, d.Head, d.Open, d.Updated
 		}
 		out = append(out, u)
 	}
@@ -309,7 +309,10 @@ WHERE sc.repository=? COLLATE NOCASE AND sc.`+pullLinkMethods+` GROUP BY sc.agen
 
 // components groups sessions joined through the pull requests they share,
 // in the order of their first session. A session with no pull request joins
-// the group whose pull request is opened from its branch (headBranch). A join
+// the group whose pull request is opened from its branch, when that pull
+// request is open or changed within branchJoinWindow of the session's
+// activity and no other group's pull requests or sessions are on the branch,
+// as on a long-lived one (the default branch is none of a session's). A join
 // that would pass maxUnitSessions or reviewgroups.MaxUnitPullRequests is not
 // made.
 func components(sessions []unitSession) [][]int {
@@ -356,8 +359,46 @@ func components(sessions []unitSession) [][]int {
 			join(byPull[n][0], other)
 		}
 	}
-	for i := range sessions {
-		if to := headBranch(sessions, i, find); to >= 0 {
+	// Each branch's pull requests (by head) and the sessions with pull
+	// requests that worked on it, before any branch join.
+	type head struct {
+		session int
+		pull    unitPull
+	}
+	heads, on := map[string][]head{}, map[string][]int{}
+	for j, s := range sessions {
+		if len(s.pulls) == 0 {
+			continue
+		}
+		for _, p := range s.pulls {
+			if p.Head != "" {
+				heads[p.Head] = append(heads[p.Head], head{j, p})
+			}
+		}
+		for _, b := range s.scope.Branches {
+			on[b] = append(on[b], j)
+		}
+	}
+	for i, s := range sessions {
+		if len(s.pulls) > 0 {
+			continue
+		}
+		active := cmp.Or(s.scope.ActiveAt, s.scope.ExtractedAt)
+		to, groups := -1, map[int]bool{}
+		for _, b := range s.scope.Branches {
+			for _, h := range heads[b] {
+				groups[find(h.session)] = true
+				if h.pull.Open || h.pull.Updated.Sub(active).Abs() <= branchJoinWindow {
+					to = h.session
+				}
+			}
+			for _, j := range on[b] {
+				if len(heads[b]) > 0 {
+					groups[find(j)] = true
+				}
+			}
+		}
+		if to >= 0 && len(groups) == 1 {
 			join(to, i)
 		}
 	}
@@ -369,41 +410,6 @@ func components(sessions []unitSession) [][]int {
 		}
 	}
 	return out
-}
-
-// headBranch is a session of the group (find) that session i, which has no
-// pull request, joins because one of the group's pull requests is opened
-// from i's branch, else -1. A branch other groups' sessions or pull requests
-// are on too is a long-lived one and joins nothing; the default branch is
-// none of a session's (ScopeSignals.Branches).
-func headBranch(sessions []unitSession, i int, find func(int) int) int {
-	if len(sessions[i].pulls) > 0 {
-		return -1
-	}
-	to := -1
-	for _, b := range sessions[i].scope.Branches {
-		groups := map[int]bool{}
-		head := -1
-		for j, s := range sessions {
-			if len(s.pulls) == 0 {
-				continue
-			}
-			if slices.Contains(s.scope.Branches, b) {
-				groups[find(j)] = true
-			}
-			if slices.ContainsFunc(s.pulls, func(p unitPull) bool { return p.Head == b }) {
-				groups[find(j)], head = true, j
-			}
-		}
-		switch {
-		case head < 0:
-		case len(groups) > 1 || to >= 0 && find(to) != find(head):
-			return -1
-		default:
-			to = head
-		}
-	}
-	return to
 }
 
 // unitDraft is a unit before it has members: its text and which of the
