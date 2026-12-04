@@ -592,8 +592,9 @@ test("a unit's page lists the other groupings of its work and switches to one", 
 }) => {
   test.slow();
   const SPRINT = "unit-e2e-sprint";
+  // The sprint holds #9 too, which another unit holds: switching breaks it up.
   const sprintView = (scoper: string, choice: string, more: Partial<Unit> = {}): Unit => ({
-    ...unitView(OPEN),
+    ...unitView([...OPEN, { number: 9, title: "Tidy the review header", state: "open" }]),
     id: SPRINT,
     scoper,
     kind: "chore",
@@ -621,18 +622,23 @@ test("a unit's page lists the other groupings of its work and switches to one", 
       alternatives: [
         sprintView(
           "time_window",
-          '"Review the pull requests of a session together" (agent session) was chosen over it.',
-          { chosen_over: true },
+          '"Review the pull requests of a session together" (agent session) was chosen over it. The firmer link wins: agent session.',
+          { chosen_over: true, chosen_why: "The firmer link wins: agent session." },
         ),
         project,
       ],
     },
   };
+  answers.groups.push({
+    ...unitGroup({ versions: 0 }, [9]),
+    id: "unit-e2e-head",
+    name: "Tidy the review header",
+  });
   await routeUnit(page, answers);
   // Using the sprint makes it the person's chosen unit: the lists hold it in
   // place of the session's, which is now one of its alternatives.
   const used = {
-    ...unitGroup({ versions: 0 }),
+    ...unitGroup({ versions: 0 }, [7, 9, 11]),
     id: SPRINT,
     name: "Sprint 48",
     updated_at: "2026-11-28T10:00:00Z",
@@ -680,7 +686,20 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   await expect(others).toHaveCount(2);
   await expect(others.first()).toContainText("Sprint");
   await expect(others.first()).toContainText("Sprint 48");
-  await expect(others.first()).toContainText("baum chose this page's unit instead.");
+  await expect(others.first()).toContainText(
+    "baum chose this page's unit instead. The firmer link wins: agent session.",
+  );
+  // The pull requests this page's unit holds too are marked in each row.
+  const shared = (row: Locator) => row.locator(".local-unit-shared");
+  await expect(shared(others.first())).toHaveText([
+    "#7 (also in this unit)",
+    "#11 (also in this unit)",
+  ]);
+  await expect(shared(others.first()).first()).toHaveAttribute("title", /also in this unit$/);
+  await expect(others.first().getByRole("link", { name: "#9" })).not.toHaveClass(
+    /local-unit-shared/,
+  );
+  await expect(shared(others.nth(1))).toHaveText(["#7 (also in this unit)"]);
   await expect(others.nth(1)).toContainText("Linear project");
   await expect(others.nth(1)).toContainText(
     '"Improve review navigation" (Linear issue) was chosen over it.',
@@ -692,12 +711,24 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   await shoot(page, "unit-alternatives", others.last());
 
   await others.first().getByRole("button", { name: "Use this grouping" }).click();
+  // The person confirms, told which units switching breaks up.
+  const confirm = page.getByRole("dialog", { name: "Use this grouping?" });
+  await expect(confirm).toContainText(
+    "\u201cSprint 48\u201d becomes your unit for its work, and \u201cReview the pull requests of a session together\u201d stays yours to switch back to.",
+  );
+  await expect(confirm).toContainText(
+    // The fixture's unit holds #7 too.
+    "It breaks up \u201cReuse the hosted review viewer\u201d and \u201cTidy the review header\u201d, which share its pull requests",
+  );
+  await shoot(page, "unit-use-confirm", confirm);
+  expect(sent).toEqual([]);
+  await confirm.getByRole("button", { name: "Use this grouping" }).click();
   // The person goes on to the unit they chose, now theirs.
   await expect(page).toHaveURL(new RegExp(`[?&]group=${SPRINT}(&|$)`));
   expect(sent).toEqual([{ from: ID }]);
   await expect(page.getByRole("heading", { level: 1, name: "Sprint 48" })).toBeVisible();
   await expect(page.getByText("Edited by you")).toBeVisible();
-  await page.getByRole("button", { name: "2 pull requests" }).click();
+  await page.getByRole("button", { name: "3 pull requests" }).click();
   const left = page
     .getByRole("region", { name: "Unit members" })
     .locator(".local-unit-alternative");

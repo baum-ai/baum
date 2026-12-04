@@ -56,14 +56,15 @@ export type Unit = {
   choice?: string;
   /** On its own page (`api/units/<id>`): the units not chosen that share
    *  its work, the other ways it was grouped; `chosen_over` marks those the
-   *  page's unit was chosen over. */
+   *  page's unit was chosen over, and `chosen_why` the rule that decided. */
   alternatives?: Unit[];
   chosen_over?: boolean;
+  chosen_why?: string;
 };
 
 /** The review units a pull request is in, none until read or when the daemon
  *  has none to give. They are read again on the decisions event, which the
- *  session scoper sends when it saves units. */
+ *  daemon sends once it chose among new or changed units. */
 export function useUnits({ repository, number, updated_at }: PR) {
   const [units, setUnits] = useState<Unit[]>([]);
   const events = useContext(DecisionsRevision);
@@ -651,30 +652,36 @@ export function UnitMembers({
                   </span>
                 </span>
                 <span className="local-group-member-state">
-                  {other.pull_requests.map((p) =>
-                    p.review_page ? (
+                  {other.pull_requests.map((p) => {
+                    // A pull request this page's unit holds too.
+                    const shared = unit.pull_requests.some((q) => q.number === p.number);
+                    const mark = {
+                      title: shared ? `${p.title} · also in this unit` : p.title,
+                      className: shared ? "local-unit-shared" : undefined,
+                    };
+                    return p.review_page ? (
                       <ViewerLink
                         key={p.number}
-                        title={p.title}
+                        {...mark}
                         href={appURL(
                           `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
                         )}
                       >
                         <PullNumber pull={p} approved={approved} />
+                        {shared ? <span className="sr-only"> (also in this unit)</span> : null}
                       </ViewerLink>
                     ) : (
-                      <span key={p.number} title={p.title}>
+                      <span key={p.number} {...mark}>
                         <PullNumber pull={p} approved={approved} />
+                        {shared ? <span className="sr-only"> (also in this unit)</span> : null}
                       </span>
-                    ),
-                  )}
+                    );
+                  })}
                   {other.chosen_over || other.choice ? (
                     <span className="text-secondary">
                       {!other.chosen_over
                         ? other.choice
-                        : unit.scoper === "manual"
-                          ? "You chose this page's unit instead."
-                          : "baum chose this page's unit instead."}
+                        : `${unit.scoper === "manual" ? "You" : "baum"} chose this page's unit instead.${other.chosen_why ? ` ${other.chosen_why}` : ""}`}
                     </span>
                   ) : null}
                 </span>

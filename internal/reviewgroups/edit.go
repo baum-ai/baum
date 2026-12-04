@@ -60,9 +60,6 @@ func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time, done map[
 	return err
 }
 
-// chosenOver is the choice of a unit u was chosen over.
-func chosenOver(u Unit) string { return describe(u) + " was chosen over it." }
-
 // keptCandidate reports whether u is a unit the person keeps as a
 // candidate: theirs, with another chosen over it ("Use this grouping"). A
 // change keeps it one: it stays not chosen and takes no work.
@@ -98,7 +95,7 @@ func writeMembers(ctx context.Context, tx *sql.Tx, u Unit, taken []Ref, people b
 		return nil, err
 	}
 	for _, d := range displaced {
-		if _, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE id=?`, chosenOver(u), d.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE id=?`, chosenOver(u)+" "+personWins, d.ID); err != nil {
 			return nil, err
 		}
 	}

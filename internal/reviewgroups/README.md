@@ -454,7 +454,11 @@ When several scopers give the same work a unit, one of them is **chosen**
 (`Choose`, saved by `Store.ChooseUnits` after the scopers run), so a person
 sees and reviews each piece of open work once. Each unit records whether it
 was chosen and why (`chosen`, `choice`: "Chosen over …", or which unit was
-chosen over it). Units that were not chosen are kept, with their IDs, and
+chosen over it and the rule that decided, such as "The firmer link wins:
+Linear issue.", "A unit holding all of another's open work and more wins.",
+"A unit cut by count or time loses to a whole unit." or "The unit
+grouping more of the work wins."; `chosenOver` builds its first sentence,
+so a change to the winning unit can find these choices by it). Units that were not chosen are kept, with their IDs, and
 read only by their scoper and the chooser: every read that lists, shows,
 reviews, approves or merges units (`Units` with no scoper, `AllUnits`,
 `UnitsOfPullRequest`, `UnitsOfSession`, `Unit`, `Reviewable`) reads chosen
@@ -473,8 +477,9 @@ they are always shown, as before.
   that another was chosen over with `use` stays not chosen.
 - The other units are taken best score first; each is chosen unless it
   competes with one chosen before it. So every open pull request is in one
-  chosen unit or in none. Ties go to the firmer scoper, then the older unit,
-  then the lower ID, so a run with no change chooses the same units.
+  chosen unit or in none: one in none keeps its own row and review. Ties go
+  to the firmer scoper, then the older unit, then the lower ID, so a run
+  with no change chooses the same units.
 - The **score** adds:
   - how firm the scoper's links are: Linear issue 5, agent session 4,
     feature 3, Linear project 2, sprint (time window) 1;
@@ -752,7 +757,7 @@ person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answe
 shown, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
 live units not chosen that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,
-with `chosen_over` when that is this one.
+with `chosen_over` when that is this one and `chosen_why` the rule that decided (none when a person's change decided).
 `POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
 answers `{"issues":{KEY: {key, title, state, url}}}` with those it read. The
 daemon mounts both beside `/api/groups`.

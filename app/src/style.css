@@ -5382,6 +5382,13 @@ dialog.local-message-reader[open] {
 .local-unit-alternative + .local-unit-alternative {
   border-top: 1px solid var(--border-subtle);
 }
+/* A pull request of another grouping that this page's unit holds too. */
+.local-unit-alternative .local-unit-shared {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
 /* The scoper's badge and the title wrap rather than cut the title short. */
 .local-unit-alternative .local-unit-this {
   flex-wrap: wrap;

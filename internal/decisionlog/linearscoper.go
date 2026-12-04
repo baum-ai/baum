@@ -90,12 +90,9 @@ func (x *LinearScoper) Run(ctx context.Context, repository string) error {
 	if err != nil {
 		return err
 	}
-	saved, err := x.Units.ReplaceUnits(ctx, repository, x.Name(), units)
+	_, err = x.Units.ReplaceUnits(ctx, repository, x.Name(), units)
 	if err != nil {
 		return err
-	}
-	if !sameUnits(current, saved) {
-		_ = x.Store.changed(nil)
 	}
 	return nil
 }

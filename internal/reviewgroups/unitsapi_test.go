@@ -154,7 +154,8 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 		t.Fatalf("unit %d %s", rec.Code, rec.Body)
 	}
 	if alts := body.Unit.Alternatives; len(alts) != 1 || alts[0].ID != other[0].ID || alts[0].Scoper != "time_window" || alts[0].Title != "Week 12" ||
-		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (agent session) was chosen over it.` || !alts[0].ChosenOver || len(alts[0].Alternatives) != 0 {
+		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (agent session) was chosen over it. The firmer link wins: agent session.` || !alts[0].ChosenOver ||
+		alts[0].ChosenWhy != "The firmer link wins: agent session." || len(alts[0].Alternatives) != 0 {
 		t.Errorf("alternatives = %+v", alts)
 	}
 	// Renamed, the unit is named as it is now in the choice of the unit it
@@ -169,7 +170,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("unit %d %s", rec.Code, rec.Body)
 	}
-	if alts := body.Unit.Alternatives; len(alts) != 1 || alts[0].Choice != `"Retry uploads" (agent session, yours) was chosen over it.` || !alts[0].ChosenOver {
+	if alts := body.Unit.Alternatives; len(alts) != 1 || !strings.HasPrefix(alts[0].Choice, `"Retry uploads" (agent session, yours) was chosen over it.`) || !alts[0].ChosenOver {
 		t.Errorf("alternatives after a rename = %+v", alts)
 	}
 	// A unit combined into another names it.

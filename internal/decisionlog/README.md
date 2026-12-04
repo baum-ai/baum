@@ -1093,9 +1093,9 @@ requests they opened or made commits in form a unit.
   members with, each ID going to one unit; a unit no current one claims
   takes the ID of the removed unit (`reviewgroups.Store.RemovedUnits`) it
   shares most with, so units merged by a failed call come apart again under
-  their IDs. `reviewgroups.Store.ReplaceUnits` saves the result, and the
-  store's `Changed` sends the app's decisions event, so an open pull request
-  page reads its units again.
+  their IDs. `reviewgroups.Store.ReplaceUnits` saves the result; once
+  `UnitScopers` chose among the units, the store's `Changed` sends the app's
+  decisions event, so an open pull request page reads its units again.
 - **Keys of older scopes.** A scope stored before its issue keys were kept
   gets them on the next extraction pass that finds its session unchanged,
   without a call.
@@ -1281,7 +1281,11 @@ scheduler's units worker and readies a review's units:
 
 - **Run.** It runs every scoper that is on, then removes the units of the
   ones that are off, then chooses among the units (`Store.ChooseUnits`,
-  with the repository's open pull requests). Turning one on again brings
+  with the repository's open pull requests). The scopers save their units
+  without telling the app; the run tells it once, after the choice, when a
+  unit or a choice changed, so the app is not sent to read the units while
+  two of them may hold the same work before the choice. `RunScoper` chooses
+  among the units also when its scoper failed after saving some. Turning one on again brings
   its units back under their IDs. A Linear scoper while Linear is not
   connected (`linear.ErrNotConnected`) is skipped and keeps its units; a
   scoper whose run fails otherwise, such as on a failed Linear request,

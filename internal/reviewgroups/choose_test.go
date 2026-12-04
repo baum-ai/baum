@@ -127,7 +127,7 @@ func TestChooseScoring(t *testing.T) {
 
 func TestChooseRecordsWhy(t *testing.T) {
 	got := Choose([]Unit{candidate("p", "linear_project", "Project", 1, 2), candidate("i", "linear_issue", "Issue", 1, 2)}, openPulls(1, 2))
-	if got[1].Choice != `Chosen over "Project" (Linear project).` || got[0].Choice != `"Issue" (Linear issue) was chosen over it.` {
+	if got[1].Choice != `Chosen over "Project" (Linear project).` || got[0].Choice != `"Issue" (Linear issue) was chosen over it. The firmer link wins: Linear issue.` {
 		t.Fatalf("choices %q, %q", got[0].Choice, got[1].Choice)
 	}
 	if again := Choose(got, openPulls(1, 2)); !slices.Equal(chosenIDs(again), []string{"i"}) || again[1].Choice != got[1].Choice {
@@ -274,7 +274,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 		t.Fatal(err)
 	}
 	chosen, _ := s.Unit(ctx, issue.ID)
-	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (Linear issue) was chosen over it.` {
+	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (Linear issue) was chosen over it. The firmer link wins: Linear issue.` {
 		t.Fatalf("alternatives %+v %v", alts, err)
 	}
 
@@ -461,5 +461,48 @@ func TestAlternativesShareOpenWork(t *testing.T) {
 		if got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", n); !slices.Equal(unitIDs(got), []string{want}) {
 			t.Fatalf("after using the sprint #%d is in %v, want %s", n, unitIDs(got), want)
 		}
+	}
+}
+
+// A unit not chosen records the rule that decided it.
+func TestChooseNamesTheDecidingRule(t *testing.T) {
+	sticky := candidate("b", "feature", "Before", 1, 2)
+	sticky.Choice = "No other unit holds its work."
+	stickyFeature := candidate("w", "feature", "W", 1, 2, 9)
+	stickyFeature.Choice = "No other unit holds its work."
+	stickySession := candidate("w", "session", "W", 1, 4)
+	stickySession.Choice = "No other unit holds its work."
+	later := candidate("l", "feature", "Later", 1, 3)
+	later.CreatedAt = time.Unix(60, 0)
+	for _, tc := range []struct {
+		name  string
+		units []Unit
+		lost  string
+		rule  string
+	}{
+		{"firmer", []Unit{candidate("p", "linear_project", "P", 1, 2), candidate("i", "linear_issue", "I", 1, 2)}, "p", "The firmer link wins: Linear issue."},
+		{"holds all", []Unit{candidate("i", "linear_issue", "I", 1), candidate("f", "feature", "F", 1, 2)}, "i", "A unit holding all of another's open work and more wins."},
+		{"cut", []Unit{candidate("s", "feature", "F (1 of 2)", 1, 2), candidate("p", "linear_project", "P", 1, 3)}, "s", "A unit cut by count or time loses to a whole unit."},
+		{"catch-all", []Unit{candidate("c", "linear_project", "P and 2 more", 1, 2), candidate("f", "feature", "F", 1, 3)}, "c", "A Linear project packing several issues loses to a narrower unit."},
+		{"more work", []Unit{candidate("i", "linear_issue", "I", 1, 2), candidate("f", "feature", "F", 2, 3, 4, 5)}, "i", "The unit grouping more of the work wins."},
+		{"chosen before", []Unit{candidate("a", "feature", "After", 1, 2), sticky}, "a", "The unit chosen before stays."},
+		// The bonus outweighs more work of a firmer unit, and a firmer link
+		// with less work. (A feature holding all of the session's work would
+		// win by holding it all.)
+		{"chosen before over more work", []Unit{stickyFeature, candidate("l", "linear_issue", "L", 1, 5)}, "l", "The unit chosen before stays."},
+		{"chosen before over a firmer link", []Unit{stickySession, candidate("l", "feature", "L", 1, 3, 6)}, "l", "The unit chosen before stays."},
+		{"made first", []Unit{later, candidate("e", "feature", "Earlier", 1, 2)}, "l", "The unit made first wins."},
+		{"same rank", []Unit{candidate("y", "feature", "Y", 1, 2), candidate("x", "feature", "X", 1, 3)}, "y", "Both rank the same; the choice keeps to one."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, u := range Choose(tc.units, openPulls(1, 2, 3, 4, 5, 6, 9)) {
+				if u.ID == tc.lost && u.Chosen {
+					t.Fatalf("%s won: %+v", u.ID, u)
+				}
+				if u.ID == tc.lost && !strings.HasSuffix(u.Choice, " was chosen over it. "+tc.rule) {
+					t.Fatalf("choice %q, want the rule %q", u.Choice, tc.rule)
+				}
+			}
+		})
 	}
 }
