@@ -3,6 +3,7 @@ package decisionlog
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -129,8 +130,10 @@ func TestWindowScoperMakesAUnitPerWindow(t *testing.T) {
 	if !slices.Equal(mainline.asked, []string{"main"}) {
 		t.Fatalf("%v", mainline.asked)
 	}
-	if current.Intent != "The work of Oct 19 – Nov 1, 2026: 2 pull requests merged, 1 open pull request and 2 commits that landed on main without a pull request." ||
-		!strings.Contains(current.Reasons[0], "14-day window") {
+	// The intent says what the unit holds, naming its first members; the
+	// reasons hold no note on how windows start.
+	if current.Intent != "The work of Oct 19 – Nov 1, 2026: 2 pull requests merged, 1 open pull request and 2 commits that landed on main without a pull request. Among them: “Edit README.md in the browser”, “PR 28”, “PR 20” and 2 more." ||
+		!strings.Contains(current.Reasons[0], "14-day window") || len(current.Reasons) != 1 {
 		t.Fatalf("%+v", current)
 	}
 	for _, m := range current.Members {
@@ -210,7 +213,7 @@ func TestWindowScoperTakesLinearCycles(t *testing.T) {
 		t.Fatalf("%v %+v", err, got)
 	}
 	u := got[0]
-	if u.Title != "Sprint 7 · Oct 17 – Oct 31, 2026" || u.Intent != "Ship the cache." || !strings.Contains(u.Reasons[0], "Linear cycle Sprint 7 of team WID") ||
+	if u.Title != "Sprint 7 · Oct 17 – Oct 31" || u.Intent != "Ship the cache." || !strings.Contains(u.Reasons[0], "Linear cycle Sprint 7 of team WID") ||
 		!slices.Equal(unitMembers(u), []string{"cc1", "cw1", "p20", "p22", "p28"}) {
 		t.Fatalf("%+v %v", u, unitMembers(u))
 	}
@@ -233,7 +236,7 @@ func TestWindowScoperGroupsLinkedWorkBeforeCuttingByTime(t *testing.T) {
 	ctx := context.Background()
 	f, scoper, _ := newWindowFixture(t)
 	now := f.clock.now
-	cache := linearIssue("WID-9", "Cache sessions", "", "p1", "Speed")
+	cache := linearIssue("WID-9", "Cache sessions", "Keep sessions in a cache.", "p1", "Speed")
 	more := linearIssue("WID-10", "More cache", "", "p1", "Speed")
 	more.Parent = "WID-9"
 	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": cache, "WID-10": more,
@@ -273,11 +276,167 @@ UPDATE pull_request SET head_ref='sam/wid-12-search' WHERE number=52`); err != n
 	last := func(u reviewgroups.Unit) string { return u.Reasons[len(u.Reasons)-1] }
 	issue, session, target, project := byMembers["p40 p41 p42"], byMembers["p43 p44"], byMembers["p45 p46"], byMembers["p51 p52"]
 	rest := byMembers["cc1 cw1 p20 p22 p28 p47 p48 p49 p50"]
-	if len(got) != 6 || issue.Title != "Oct 19 – Nov 1, 2026 · WID-9 Cache sessions" || session.Kind != reviewgroups.KindFix || rest.Kind != reviewgroups.KindFeature ||
+	if len(got) != 6 || issue.Title != "Cache sessions · Oct 19 – Nov 1" || session.Kind != reviewgroups.KindFix || rest.Kind != reviewgroups.KindFeature ||
+		session.Title != "PR 43 · Oct 19 – Nov 1" || rest.Title != "Other work · Oct 19 – Nov 1" ||
 		last(issue) != "Its pull requests belong together: they name the Linear issue WID-9 or its sub-issues and are stacked on each other's branches." ||
 		last(session) != "Its pull requests belong together: they came from the same agent session." ||
-		target.Title != "Oct 19 – Nov 1, 2026 · branch units" || last(target) != "Its pull requests belong together: they target the branch units." ||
-		project.Title != "Oct 19 – Nov 1, 2026 · Speed" || issue.Intent != "The work of Oct 19 – Nov 1, 2026: 3 pull requests merged." {
+		target.Title != "branch units · Oct 19 – Nov 1" || last(target) != "Its pull requests belong together: they target the branch units." ||
+		project.Title != "Speed · Oct 19 – Nov 1" || issue.Intent != "Keep sessions in a cache." || project.Intent != "Make Speed work." {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// unitsByTitle runs the scoper and returns its units by title.
+func unitsByTitle(t *testing.T, scoper *WindowScoper) map[string]reviewgroups.Unit {
+	t.Helper()
+	if err := scoper.Run(context.Background(), "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scoper.Units.Units(context.Background(), "o/r", WindowScoperName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		out[u.Title] = u
+	}
+	return out
+}
+
+// Open pull requests are cut into parts in the order they were opened, so
+// an update to one (a comment, a push) leaves every part as it was. Without
+// Linear a part is named by its first pull request naming the issue, its
+// part near the front.
+func TestWindowScoperKeepsPartsWhenAnOpenPullRequestIsUpdated(t *testing.T) {
+	f, scoper, _ := newWindowFixture(t)
+	now := f.clock.now
+	for n := 60; n < 78; n++ {
+		windowPullRow(t, f, n, "open", false, false, time.Time{}, now.Add(-time.Duration((n*7)%18)*time.Hour), "")
+	}
+	if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref='sam/wid-9-'||number, created_at=?-(78-number)*3600000 WHERE number BETWEEN 60 AND 77`, now.Add(-20*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	before := unitsByTitle(t, scoper)
+	first := before["PR 60 (1 of 3) · Oct 19 – Nov 1"]
+	if !slices.Equal(first.PullRequests(), []int{60, 61, 62, 63, 64, 65}) {
+		t.Fatalf("%v", slices.Collect(maps.Keys(before)))
+	}
+	if _, err := f.store.db.Exec(`UPDATE pull_request SET updated_at=? WHERE number=70`, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	after := unitsByTitle(t, scoper)
+	for title, u := range before {
+		if a := after[title]; a.ID != u.ID || !slices.Equal(unitMembers(a), unitMembers(u)) {
+			t.Fatalf("%s: %v, was %v", title, unitMembers(a), unitMembers(u))
+		}
+	}
+}
+
+// The sprint before the one under way is read whole, however far back it
+// starts: with 28-day windows, from up to eight weeks back.
+func TestWindowScoperReadsAllOfTheSprintBefore(t *testing.T) {
+	f, scoper, mainline := newWindowFixture(t)
+	f.registry.settings.UnitWindowDays = 28
+	now := f.clock.now
+	mainline.commits = append(mainline.commits, mainCommit("e1", "Early fix", now.Add(-41*24*time.Hour)))
+	units := unitsByTitle(t, scoper)
+	// #26 merged and e1 landed 40 and 41 days ago, more than LinearWindow.
+	if m := unitMembers(units["Sep 7 – Oct 4, 2026"]); !slices.Equal(m, []string{"ce1", "p26"}) {
+		t.Fatalf("%v %v", m, slices.Collect(maps.Keys(units)))
+	}
+	if _, ok := units["Oct 5 – Nov 1, 2026"]; !ok {
+		t.Fatalf("%v", slices.Collect(maps.Keys(units)))
+	}
+}
+
+// In a cycle a unit of an issue takes the issue's description as its
+// intent, a project's unit the project's, and only the sprint's other unit
+// the cycle's.
+func TestWindowScoperTakesIntentsFromIssuesProjectsAndTheCycle(t *testing.T) {
+	f, scoper, _ := newWindowFixture(t)
+	now := f.clock.now
+	start := now.Add(-3 * 24 * time.Hour)
+	scoper.Cycles = &fakeCycles{cycles: map[string][]linear.Cycle{"WID": {{ID: "cy", Team: "WID", Number: 7, Name: "Sprint 7", Description: "Ship the cache.",
+		StartsAt: start, EndsAt: start.Add(14 * 24 * time.Hour)}}}}
+	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": linearIssue("WID-9", "Cache sessions", "Keep sessions in a cache.", "", ""),
+		"WID-11": linearIssue("WID-11", "Index", "", "p1", "Speed"), "WID-12": linearIssue("WID-12", "Search", "", "p1", "Speed")}}
+	for n, head := range map[int]string{40: "sam/wid-9-a", 41: "sam/wid-9-b", 51: "sam/wid-11-index", 52: "sam/wid-12-search"} {
+		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Hour), time.Time{}, fmt.Sprintf("m%d", n))
+		if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref=? WHERE number=?`, head, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	units := unitsByTitle(t, scoper)
+	issue, project, other := units["Cache sessions · Oct 17 – Oct 31"], units["Speed · Oct 17 – Oct 31"], units["Sprint 7 · Oct 17 – Oct 31"]
+	if issue.Intent != "Keep sessions in a cache." || project.Intent != "Make Speed work." || other.Intent != "Ship the cache." {
+		t.Fatalf("%+v", units)
+	}
+}
+
+// Each part of linked work is named from its own pull requests: a part
+// none of whose pull requests name the group's issue is not named by it.
+func TestWindowScoperNamesEachPartFromItsOwnPullRequests(t *testing.T) {
+	f, scoper, _ := newWindowFixture(t)
+	now := f.clock.now
+	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": linearIssue("WID-9", "Cache sessions", "", "", "")}}
+	for n := 60; n <= 68; n++ {
+		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Duration(70-n)*time.Minute), time.Time{}, fmt.Sprintf("m%d", n))
+		head := fmt.Sprintf("sam/cache-%c", 'a'+n-60)
+		if n < 62 {
+			head = fmt.Sprintf("sam/wid-9-%d", n)
+		}
+		if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref=? WHERE number=?`, head, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.store.putScope(context.Background(), SessionScope{Agent: "claude-code", SessionID: "s9", Repository: "o/r", Kind: reviewgroups.KindFix,
+		Title: "t", Intent: "i", CreatedPullRequests: []int{60, 61, 62, 63, 64, 65, 66, 67, 68}, ExtractedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	units := unitsByTitle(t, scoper)
+	first, second := units["Cache sessions (1 of 2) · Oct 19 – Nov 1"], units["PR 65 (2 of 2) · Oct 19 – Nov 1"]
+	if !slices.Equal(first.PullRequests(), []int{60, 61, 62, 63, 64}) || !slices.Equal(second.PullRequests(), []int{65, 66, 67, 68}) ||
+		second.Reasons[len(second.Reasons)-1] != "The linked work (9 pull requests) is cut into 2 parts; this is part 2." {
+		t.Fatalf("%+v", units)
+	}
+}
+
+// A title leads with the work and ends with the sprint's dates; a long
+// name is cut so the dates stay in sight.
+func TestWindowScoperCutsLongTitles(t *testing.T) {
+	f, scoper, _ := newWindowFixture(t)
+	now := f.clock.now
+	long := "Cache the sessions in SQLite so the timeline loads without waiting for the daemon"
+	for _, n := range []int{40, 41} {
+		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Hour), time.Time{}, fmt.Sprintf("m%d", n))
+		if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref=?, title=? WHERE number=?`, fmt.Sprintf("sam/wid-9-%d", n), long, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	units := unitsByTitle(t, scoper)
+	if _, ok := units["Cache the sessions in SQLite so the timeline loads without… · Oct 19 – Nov 1"]; !ok {
+		t.Fatalf("%v", slices.Collect(maps.Keys(units)))
+	}
+}
+
+// The sprint's other unit, cut into parts, says how: no note on how
+// windows start, and nothing on what a unit holds.
+func TestWindowScoperSaysHowTheOtherWorkIsCut(t *testing.T) {
+	f, scoper, mainline := newWindowFixture(t)
+	now := f.clock.now
+	for n := range 25 {
+		mainline.commits = append(mainline.commits, mainCommit(fmt.Sprintf("x%02d", n), "Direct work", now.Add(-time.Duration(n+1)*time.Minute)))
+	}
+	for _, n := range []int{40, 41} {
+		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Hour), time.Time{}, fmt.Sprintf("m%d", n))
+		if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref=? WHERE number=?`, fmt.Sprintf("sam/wid-9-%d", n), n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	units := unitsByTitle(t, scoper)
+	u, ok := units["Other work (2 of 2) · Oct 19 – Nov 1"]
+	if !ok || !slices.Equal(u.Reasons[1:], []string{"Its pull requests share no Linear issue, project, session or branch with others of the window.",
+		"The sprint's other work (3 pull requests and 27 commits) is cut into 2 parts; this is part 2."}) {
+		t.Fatalf("%+v", units)
 	}
 }
