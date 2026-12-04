@@ -129,11 +129,6 @@ type Answers = {
 /** Adds `answers` to the fixture's: the unit joins its groups, and its own
  *  routes answer from it. A version is the fixture's saved review of #7. */
 async function routeUnit(page: Page, answers: Answers) {
-  const base = (route: Route) =>
-    route
-      .request()
-      .url()
-      .replace(/api\/.*$/, "");
   await page.route(
     (url) => url.pathname.endsWith("/api/groups"),
     async (route) => {
@@ -168,17 +163,24 @@ async function routeUnit(page: Page, answers: Answers) {
   );
   await page.route(
     (url) => url.pathname.endsWith(`/api/groups/${ID}/document`),
-    async (route) => {
-      const index = (await (await route.fetch({ url: `${base(route)}api/index` })).json()) as {
-        entries: { clone_id?: string; historical: boolean; pull_request: { number: number } }[];
-      };
-      const seven = index.entries.find((e) => e.pull_request.number === 7 && !e.historical);
-      const doc = await route.fetch({
-        url: `${base(route)}api/document?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
-      });
-      await route.fulfill({ json: await doc.json() });
-    },
+    async (route) => route.fulfill({ json: await savedReview(route) }),
   );
+}
+
+/** The fixture's saved review of #7, which the unit's routes answer with. */
+async function savedReview(route: Route) {
+  const base = route
+    .request()
+    .url()
+    .replace(/api\/.*$/, "");
+  const index = (await (await route.fetch({ url: `${base}api/index` })).json()) as {
+    entries: { clone_id?: string; historical: boolean; pull_request: { number: number } }[];
+  };
+  const seven = index.entries.find((e) => e.pull_request.number === 7 && !e.historical);
+  const doc = await route.fetch({
+    url: `${base}api/document?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
+  });
+  return doc.json();
 }
 
 async function signIn(page: Page) {
@@ -350,6 +352,122 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);
   await page.getByRole("link", { name: "Open #7's review" }).click();
   await expect(page).toHaveURL(/pr=7$/);
+});
+
+test("a unit's first review shows its draft as each stage is written", async ({ page }) => {
+  const answers: Answers = {
+    groups: [unitGroup({ versions: 0 })],
+    unit: unitView(OPEN),
+    jobs: [
+      {
+        id: "unit-job",
+        clone: "",
+        repository: "acme/demo",
+        pr: 0,
+        state: "running",
+        phase: "review",
+        calls: 2,
+        tokens: 1000,
+        repairs: 0,
+        actual_cost_usd: null,
+        group: ID,
+        draft: 1,
+      },
+    ],
+  };
+  await routeUnit(page, answers);
+  // The draft is the fixture's saved review, as the daemon serves a staged
+  // draft: never a version.
+  let drafts = 0;
+  await page.route(
+    (url) => url.pathname.endsWith("/api/jobs/unit-job/draft"),
+    async (route) => {
+      drafts++;
+      await route.fulfill({ json: { draft: 1, document: await savedReview(route) } });
+    },
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await expect(page.getByText("Draft — the review is still being written.")).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Generating a new version" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Generating the unit review" })).toHaveCount(0);
+  // A draft is no version: there is nothing to generate again yet.
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
+  expect(drafts).toBeGreaterThan(0);
+  await shoot(page, "unit-draft");
+});
+
+test("a unit with nothing to review of its own says why, without Generate", async ({ page }) => {
+  const answers: Answers = {
+    groups: [unitGroup({ versions: 0 })],
+    unit: unitView([
+      { number: 7, title: "Reuse the existing PR page", state: "merged" },
+      { number: 11, title: "A branch behind its base", state: "closed" },
+    ]),
+  };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  const generate = page.getByRole("button", { name: "Generate review" });
+
+  // Its one pull request left is merged: that review stands in.
+  await expect(page.getByRole("heading", { name: "One merged pull request" })).toBeVisible();
+  await expect(page.getByText(/one pull request left, #7, is merged/)).toBeVisible();
+  await expect(generate).toHaveCount(0);
+  await expect(page.getByText("This pane fills in once the unit has a review.")).toBeVisible();
+
+  // Every pull request closed unmerged: nothing is left to review.
+  answers.unit = unitView(OPEN.map((p) => ({ ...p, state: "closed" })));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Nothing left to review" })).toBeVisible();
+  await expect(page.getByText(/review stands in/)).toHaveCount(0);
+  await expect(generate).toHaveCount(0);
+  await shoot(page, "unit-all-closed");
+
+  // Over a saved review it says so, and the review stays.
+  answers.groups = [unitGroup({ versions: 1 })];
+  await page.reload();
+  await expect(page.getByText(/so it has nothing left to review/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
+
+  // Commits without a pull request have no review yet.
+  answers.groups = [unitGroup({ versions: 0 }, [])];
+  answers.unit = { ...unitView([]), commits: COMMITS };
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "No unit review yet" })).toBeVisible();
+  await expect(page.getByText(/A review needs at least one pull request/)).toBeVisible();
+  await expect(generate).toHaveCount(0);
+  await shoot(page, "unit-commits-only");
+});
+
+test("a unit's long intent folds to three lines and a long title wraps", async ({ page }) => {
+  const intent = "Write the feature text of several features at once. ".repeat(30);
+  const group = {
+    ...unitGroup({ versions: 1 }),
+    name: `Keep the head readable ${"x".repeat(80)}`,
+    unit: { kind: "feature", intent, scoper: "session" },
+  };
+  await routeUnit(page, { groups: [group], unit: unitView(OPEN) });
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  const text = page.getByText(intent.trim());
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await expect(more).toBeVisible();
+  const folded = (await text.boundingBox())!.height;
+  await more.click();
+  await expect(page.getByRole("button", { name: "Less", exact: true })).toBeVisible();
+  expect((await text.boundingBox())!.height).toBeGreaterThan(folded * 2);
+  await page.getByRole("button", { name: "Less", exact: true }).click();
+  await expect(more).toBeVisible();
+
+  // At a narrow width the title wraps inside the page.
+  await page.setViewportSize({ width: 420, height: 900 });
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toBeVisible();
+  expect(await title.evaluate((h) => h.scrollWidth <= h.clientWidth)).toBe(true);
+  await shoot(page, "unit-long");
 });
 
 test("a sprint unit marks its commits without a pull request", async ({ page }) => {
@@ -881,7 +999,10 @@ test("a unit's version menu says what each version covered", async ({ page }) =>
   await page.getByRole("button", { name: "Review version" }).click();
   const menu = page.getByRole("group", { name: "Review version options" });
   await expect(menu).toContainText("#7 at c0ffee1, #11 at beadfee · commits 1aea84f, 73f2411");
-  await expect(menu.getByRole("button", { name: "View v1" })).toContainText("#7 at abcdef0");
+  // Each note has the row's width under it, and describes its version.
+  await expect(menu.getByRole("button", { name: "View v1" })).toHaveAccessibleDescription(
+    "#7 at abcdef0",
+  );
   await shoot(page, "unit-versions");
 });
 

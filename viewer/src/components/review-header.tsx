@@ -339,7 +339,7 @@ export function ReviewHeader({
                 <ChevronLeftIcon size={14} />
               </ViewerLink>
             ) : null}
-            <h1 className="text-2xl font-medium tracking-[-0.015em]">
+            <h1 className="min-w-0 text-2xl font-medium tracking-[-0.015em] [overflow-wrap:anywhere]">
               {heading !== undefined ? (
                 heading
               ) : number !== undefined ? (

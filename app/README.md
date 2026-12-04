@@ -1627,8 +1627,10 @@ repositories are not supported yet.
 A review unit's page (`?group=<unit id>`; `api/groups` lists units after the
 groups, with `unit`: kind, intent and scoper) is a group's page with the
 unit's title as heading and its kind as a badge ("Feature unit"); the review's
-change kind is left out when it is the unit's kind. Under the title are its
-intent and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
+change kind is left out when it is the unit's kind; a long title wraps
+anywhere. Under the title are its intent, held to three lines with **More**
+and **Less** when it runs longer (a Linear unit's intent is its issue's or
+project's description), and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
 formed, then each pull request, commit without a pull request, Linear issue
 and session with why it is in the unit; a failed read says so with Retry. A
@@ -1653,12 +1655,20 @@ longer changes it. **Change how units are made** links to the repository's
 Review units setting. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
-"Generating the unit review"); an outdated unit says pull requests joined or
+"Generating the unit review"). A first review shows its draft as each stage
+is written (`useJobDraft`, `api/jobs/{id}/draft`), as a pull request's page
+does; a saved version stays on screen while a new one is written. An
+outdated unit says pull requests joined or
 left it or got new commits. Its version menu says under each version which
 pull requests it covered, at which head, and the commits without a pull
-request it read (`versionNote`, from `api/groups/{id}/versions`). A unit with fewer than two open or merged pull
-requests (one, beside commits without a pull request) has no review of its own: the page says so and links to that pull
-request's review, in a notice over a unit review saved before. Until the unit
+request it read (`versionNote`, from `api/groups/{id}/versions`), on a line
+of its own under the version's row. A unit with fewer than two open or merged pull
+requests (one, beside commits without a pull request) has no review of its own
+and offers no Generate: with one left, open or merged, the page says so and
+links to that pull request's review; with every pull request closed unmerged
+it says nothing is left to review; with only commits it says a review needs
+at least one pull request. Over a unit review saved before, a notice says the
+same. Until the unit
 is read the page offers neither Generate nor Regenerate, so it never offers
 them for such a unit; a failed read says so with Retry in their place. The
 units, in the lists and on their page, are read again on the decisions event,
