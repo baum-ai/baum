@@ -535,7 +535,8 @@ func TestApprovePartly(t *testing.T) {
 		t.Fatalf("#7 recorded %+v", got)
 	}
 
-	// A post GitHub takes whose link baum cannot record is named.
+	// A post GitHub takes whose link baum cannot record says so on its
+	// approval, not as a failure.
 	linkless := &fakeReviewer{}
 	_, f, reviews, id = approvalFixture(t, linkless)
 	linkless.before = func(number int) {
@@ -546,7 +547,7 @@ func TestApprovePartly(t *testing.T) {
 		}
 	}
 	out = approveBody(t, f, id, `{"version":1,"github":true}`)
-	if len(out.Approved) != 2 || out.Approved[1].URL == "" || !reflect.DeepEqual(out.Failed, []Failed{{Number: 8, Error: "Approved on GitHub, but baum could not record its link."}}) {
+	if len(out.Approved) != 2 || out.Approved[1].URL == "" || out.Approved[1].Note != "Approved on GitHub, but baum could not record its link." || len(out.Failed) != 0 {
 		t.Fatalf("unlinked %+v", out)
 	}
 

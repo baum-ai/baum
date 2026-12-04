@@ -71,12 +71,14 @@ func ApprovedAt(reviews *uistate.Store, repository string, number int, head stri
 const unitApprovalClient = "daemon-unit-approval"
 
 // Approved is a pull request a unit approval approved: URL is its review on
-// GitHub when one was posted, and Error why posting it failed.
+// GitHub when one was posted, Error why posting it failed, and Note what
+// went wrong after GitHub took it.
 type Approved struct {
 	Number int    `json:"number"`
 	Head   string `json:"head_sha"`
 	URL    string `json:"url,omitempty"`
 	Error  string `json:"error,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 // Skipped is a pull request a unit approval left alone, and why.
@@ -269,12 +271,14 @@ func (h *API) approve(w http.ResponseWriter, r *http.Request) {
 					return linkApproval(list, p.head, result.URL)
 				}
 				// On GitHub either way: a link not recorded would have
-				// approving again post it again, so it is named.
+				// approving again post it again, so it says so.
 				if h.editSent(key, link) != nil && h.editSent(key, link) != nil {
-					out.Failed = append(out.Failed, Failed{Number: p.number, Error: "Approved on GitHub, but baum could not record its link."})
+					approved.Note = "Approved on GitHub, but baum could not record its link."
 				}
 			case errors.As(err, &refusal) && refusal.Code == github.ReviewFailed:
-				// Unreachable or limiting requests: not a refusal.
+				// Its messages already say what happened (GitHub could not be
+				// reached, is limiting requests, or "GitHub refused the
+				// review: …"), so they are shown as they are.
 				approved.Error = refusal.Message
 			case errors.As(err, &refusal):
 				approved.Error = "GitHub refused: " + refusal.Message

@@ -21,7 +21,8 @@ import type { Unit } from "./units";
 export type UnitApprovalResult = {
   version: number;
   dry_run?: boolean;
-  approved: { number: number; head_sha: string; url?: string; error?: string }[];
+  /** `note`: what went wrong after GitHub took it. */
+  approved: { number: number; head_sha: string; url?: string; error?: string; note?: string }[];
   skipped: { number: number; reason: string }[];
   /** Commits without a pull request, approved in baum only; absent from an
    *  older daemon. */
@@ -126,7 +127,7 @@ export function UnitApproveButton({
 
 /** One approval's lines: each pull request and commit approved (or, on a
  *  preview, to be), skipped with why, or not approved with why. */
-function ApprovalLines({
+export function ApprovalLines({
   approval,
   noun,
   named,
@@ -151,6 +152,7 @@ function ApprovalLines({
             {a.error ? (
               <span className="block text-status-critical">Approved in baum only — {a.error}</span>
             ) : null}
+            {a.note ? <span className="block text-status-caution">{a.note}</span> : null}
           </span>
           {a.url ? (
             <a href={a.url} target="_blank" rel="noreferrer" className="review-standing-link">

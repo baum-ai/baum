@@ -353,9 +353,11 @@ stack. Every grouping takes this route, a person's group and a stack too:
   `unit`, how the app names it) and the covered head. It is written before
   anything goes to GitHub, and stays in baum (`url` empty) unless `github`
   asks to post it: then it is posted to GitHub at the covered head with the
-  message, one pull request after another, and its `url` set on that record.
-  A refusal is reported on its member (`error`, "GitHub refused: …", or
-  GitHub's unreachable or rate-limit message as it is), which
+  message, one pull request after another, and its `url` set on that record
+  (tried twice; when it still cannot be set, the member's `note` says so). A
+  refusal is reported on its member (`error`: "GitHub refused: …", or the
+  client's own wording when it already says what happened, such as
+  unreachable, rate-limited or "GitHub refused the review: …"), which
   stays approved in baum; approving again posts it and links the same
   record rather than adding one. The record is read again and written over a
   window's concurrent save. One approval runs at a time in the daemon, so
