@@ -24,8 +24,15 @@ const methodAdded = "manual"
 // takeOver makes u the person's in tx: the manual scoper's, recording the
 // scoper it came from, with every member the person's, and chosen, unless
 // it is a candidate the person keeps (keptCandidate), which stays one. Its
-// kind and intent stay.
+// kind and intent stay. A caller that changed u's members clears its
+// reasons first: the scoper's reasons were about the members it had. A
+// unit's choice that named u as the one chosen over it names it as it is
+// now, renamed or the person's.
 func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time) error {
+	var was Unit
+	if err := tx.QueryRowContext(ctx, `SELECT title, scoper, taken_from FROM units WHERE id=?`, u.ID).Scan(&was.Title, &was.Scoper, &was.TakenFrom); err != nil {
+		return err
+	}
 	u.Chosen = !keptCandidate(*u)
 	if u.Scoper != ScoperManual {
 		u.TakenFrom, u.Scoper = u.Scoper, ScoperManual
@@ -35,10 +42,19 @@ func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time) error {
 	}
 	u.updated = now
 	reasons, _ := json.Marshal(u.Reasons)
-	_, err := tx.ExecContext(ctx, `UPDATE units SET scoper=?, taken_from=?, title=?, reasons=?, updated=?, chosen=? WHERE id=?`,
-		u.Scoper, u.TakenFrom, u.Title, string(reasons), now.UnixMilli(), u.Chosen, u.ID)
-	return err
+	if _, err := tx.ExecContext(ctx, `UPDATE units SET scoper=?, taken_from=?, title=?, reasons=?, updated=?, chosen=? WHERE id=?`,
+		u.Scoper, u.TakenFrom, u.Title, string(reasons), now.UnixMilli(), u.Chosen, u.ID); err != nil {
+		return err
+	}
+	if before, after := chosenOver(was), chosenOver(*u); before != after {
+		_, err := tx.ExecContext(ctx, `UPDATE units SET choice=? WHERE repository=? AND choice=?`, after, u.Repository, before)
+		return err
+	}
+	return nil
 }
+
+// chosenOver is the choice of a unit u was chosen over.
+func chosenOver(u Unit) string { return describe(u) + " was chosen over it." }
 
 // keptCandidate reports whether u is a unit the person keeps as a
 // candidate: theirs, with another chosen over it ("Use this grouping"). A
@@ -75,7 +91,7 @@ func writeMembers(ctx context.Context, tx *sql.Tx, u Unit, taken []Ref, people b
 		return nil, err
 	}
 	for _, d := range displaced {
-		if _, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE id=?`, describe(u)+" was chosen over it.", d.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE units SET chosen=0, choice=? WHERE id=?`, chosenOver(u), d.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -284,7 +300,11 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 	}
 	u.Members = members
 	var taken []Ref
-	if changed := pulls != nil || len(remove) > 0; changed || !u.Chosen {
+	changed := pulls != nil || len(remove) > 0
+	if changed {
+		u.Reasons = nil
+	}
+	if changed || !u.Chosen {
 		if err := checkPulls(u, done); changed && err != nil {
 			return Group{}, nil, false, err
 		}
@@ -331,9 +351,10 @@ func editable(ctx context.Context, tx *sql.Tx, ids ...string) ([]Unit, error) {
 // Combine adds every member of unit other to unit id and removes other: id
 // keeps its ID, title, kind and intent, so its review versions stay with it
 // (a review read before is outdated by the members that joined), and other
-// is marked deleted. Both become the person's. Neither may be a group, and
-// together they hold at most MaxUnitPullRequests pull requests. It returns
-// the units the combine took open work from (writeMembers).
+// is marked deleted, combined into id (CombinedInto). Both become the
+// person's. Neither may be a group, and together they hold at most
+// MaxUnitPullRequests pull requests. It returns the units the combine took
+// open work from (writeMembers).
 func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, error) {
 	if id == other {
 		return Group{}, nil, invalid("Pick another unit to combine with.")
@@ -365,6 +386,7 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, e
 	if err := checkPulls(into, done); err != nil {
 		return Group{}, nil, err
 	}
+	into.Reasons = nil
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	// The other unit is taken over too, so its scoper does not make it again.
 	for _, u := range []*Unit{&into, &from} {
@@ -372,7 +394,8 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, e
 			return Group{}, nil, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE units SET deleted=? WHERE id=?`, now.UnixMilli(), from.ID); err != nil {
+	// Its address leads to the unit it went into (CombinedInto).
+	if _, err := tx.ExecContext(ctx, `UPDATE units SET deleted=?, combined_into=? WHERE id=?`, now.UnixMilli(), into.ID, from.ID); err != nil {
 		return Group{}, nil, err
 	}
 	var taken []Ref
@@ -387,9 +410,9 @@ func (s *Store) Combine(ctx context.Context, id, other string) (Group, []Unit, e
 }
 
 // Split moves members (of any type) of unit id into a new unit named name,
-// with id's kind, intent and reasons, and returns the new unit read as a
-// group. id keeps its ID and versions, which the members that left outdate;
-// the new unit has a new ID and no review yet. Both are the person's. Each
+// with id's kind and an intent naming id ("Split from …"), and returns the
+// new unit read as a group. id keeps its ID and versions, which the members
+// that left outdate; the new unit has a new ID and no review yet. Both are the person's. Each
 // keeps at least one open pull request or commit. A split takes no work
 // from another unit, unless id was a scoper's unit not chosen: then both
 // take their open work, as a change of such a unit does.
@@ -436,6 +459,8 @@ func (s *Store) split(ctx context.Context, id, name string, members []Ref) (Grou
 		takenU, takenSplit = openWork(u.Members, done), openWork(moved, done)
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
+	parent := cmp.Or(strings.TrimSpace(u.Title), "Review unit")
+	u.Reasons = nil
 	if err := takeOver(ctx, tx, &u, now); err != nil {
 		return Group{}, nil, err
 	}
@@ -446,8 +471,7 @@ func (s *Store) split(ctx context.Context, id, name string, members []Ref) (Grou
 	// The new unit is chosen as u is: a part of a candidate the person keeps
 	// is one too.
 	split := Unit{ID: newID(), Repository: u.Repository, Scoper: ScoperManual, TakenFrom: u.TakenFrom, Chosen: u.Chosen, Kind: u.Kind, Title: name,
-		Intent: u.Intent, Reasons: append(slices.Clone(u.Reasons), "A person split it from the unit "+u.Title+"."),
-		Members: moved, CreatedAt: now, updated: now}
+		Intent: "Split from \u201c" + parent + "\u201d.", Reasons: []string{takenReason}, Members: moved, CreatedAt: now, updated: now}
 	reasons, _ := json.Marshal(split.Reasons)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO units(id,repository,scoper,taken_from,kind,title,intent,reasons,created,updated,chosen) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		split.ID, split.Repository, split.Scoper, split.TakenFrom, string(split.Kind), split.Title, split.Intent, string(reasons), now.UnixMilli(), now.UnixMilli(), split.Chosen); err != nil {

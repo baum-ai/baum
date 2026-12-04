@@ -277,7 +277,10 @@ A person **changes a unit** of any scoper but the group scopers' through the
 group routes (`edit.go`). Each change takes the unit over: it moves to the
 `manual` scoper with `taken_from` naming the scoper it came from, every member
 becomes the person's (keeping its method and reason) and its reasons gain one
-saying a person changed it. Its kind and intent stay. It is still a unit,
+saying a person changed it; a change of members replaces the scoper's
+reasons with that one, as they were about the members it had. Its kind and
+intent stay. A unit's `choice` that names it as chosen over that unit
+follows it, renamed or the person's. It is still a unit,
 looked up, reviewed, generated automatically and approved as before, unlike a
 group of the person's.
 
@@ -314,12 +317,14 @@ pull request cannot be added back.
   (`MaxUnitPullRequests`).
 - `POST /api/groups/{id}/combine` `{"unit"}` (`Store.Combine`) adds every
   member of the other unit to this one and removes the other (marked
-  deleted). This unit keeps its ID, title, kind,
+  deleted, with `combined_into` naming this one: `Store.CombinedInto`
+  follows it, through later combines, for the other's old address). This unit keeps its ID, title, kind,
   intent and versions; its review reads outdated as members joined. Both
   must be units of one repository, together within 8 pull requests.
 - `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}`
   (`Store.Split`) moves the members named into a new unit (201) with this
-  one's kind, intent and reasons, a new ID and no review. Each keeps at least
+  one's kind, the intent "Split from “<this unit's title>”.", a new ID and no
+  review. Each keeps at least
   one open pull request or commit; this one keeps its ID and versions,
   outdated by those that left.
 - `POST /api/groups/{id}/use` `{"from"}` (`Store.UseUnit`, "Use this
@@ -508,7 +513,7 @@ any one clone.
 | `groups(id, repository, name, members, stack, chain, created, updated, deleted)` | the stack scoper's state per stack group: open `members` (JSON numbers), first name, `chain` (each member's parent, branches, author and state, merged ones included), `deleted` (0 while live); deleted with `stack` 1 is a stack the person deleted, whose pull requests form no stack; rows with `stack` 0 are not read |
 | `versions(group_id, version, metadata, members, document)` | immutable combined reviews keyed by group ID and version; `metadata` is `store.Metadata`; `members` is the reviewed `stack.members` copied out of the document for listing |
 | `stack_summaries(group_id, summary)` | one row per stack group, replaced when written again: `summary` is JSON with the text, the member reviews it read (`members`, each `{number, review_version}`), the model, the prompt and the time |
-| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted, updated, taken_from, chosen, choice)` | review units, groups included (a group's name is its `title`); `reasons` is JSON strings; `deleted` is when the scoper or the person removed it, 0 while live; `updated` is when a group or a unit of the person's last changed, 0 for none; `taken_from` is the scoper a unit the person changed came from, empty otherwise; `chosen` is 1 for a unit shown and reviewed (Choosing among scopers; a new unit starts chosen, a group always is) and `choice` why |
+| `units(id, repository, scoper, kind, title, intent, reasons, created, deleted, updated, taken_from, chosen, choice, combined_into)` | review units, groups included (a group's name is its `title`); `reasons` is JSON strings; `deleted` is when the scoper or the person removed it, 0 while live; `updated` is when a group or a unit of the person's last changed, 0 for none; `taken_from` is the scoper a unit the person changed came from, empty otherwise; `chosen` is 1 for a unit shown and reviewed (Choosing among scopers; a new unit starts chosen, a group always is) and `choice` why; `combined_into` is the unit a removed unit was combined into, empty otherwise |
 | `unit_members(unit_id, type, ref, method, confidence, reason, added_by)` | each unit's members, keyed by unit, type and ref; the `(type, ref)` index answers which units a pull request or session is in |
 | `commit_approvals(repository, sha, unit_id, note, at)` | the approval in baum of a commit without a pull request, through a unit |
 
@@ -742,8 +747,9 @@ A missing or invalid `repository` or `pr` is `invalid_request` (400).
 Each unit has its `choice` too, naming units by title and scoper ("…
 (agent session) was chosen over it.", "(sprint, yours)" for one of the
 person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answers
-`{"unit":UnitView}`, one chosen unit as its page shows it, or `not_found`
-(404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
+`{"unit":UnitView}`, one chosen unit as its page shows it,
+`{"combined_into":{"id","title"}}` for a unit combined into one that is
+shown, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
 live units not chosen that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,
 with `chosen_over` when that is this one.

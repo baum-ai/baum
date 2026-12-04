@@ -157,6 +157,35 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (agent session) was chosen over it.` || !alts[0].ChosenOver || len(alts[0].Alternatives) != 0 {
 		t.Errorf("alternatives = %+v", alts)
 	}
+	// Renamed, the unit is named as it is now in the choice of the unit it
+	// was chosen over.
+	name := "Retry uploads"
+	if _, err := s.UpdateWith(ctx, saved[0].ID, func(Group) (*string, []int, error) { return &name, nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+saved[0].ID, nil))
+	body.Unit = UnitView{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("unit %d %s", rec.Code, rec.Body)
+	}
+	if alts := body.Unit.Alternatives; len(alts) != 1 || alts[0].Choice != `"Retry uploads" (agent session, yours) was chosen over it.` || !alts[0].ChosenOver {
+		t.Errorf("alternatives after a rename = %+v", alts)
+	}
+	// A unit combined into another names it.
+	more, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "More", Members: []Member{{Ref: PullRequestRef(6)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Combine(ctx, saved[0].ID, more[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+more[0].ID, nil))
+	want := `{"combined_into":{"id":"` + saved[0].ID + `","title":"Retry uploads"}}`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Errorf("combined unit: %d %s", rec.Code, rec.Body)
+	}
 	rec = httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/missing", nil))
 	if rec.Code != http.StatusNotFound {

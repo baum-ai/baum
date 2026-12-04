@@ -214,7 +214,7 @@ CREATE TABLE IF NOT EXISTS commit_approvals(repository TEXT NOT NULL, sha TEXT N
 		return err
 	}
 	for column, definition := range map[string]string{"updated": "INTEGER NOT NULL DEFAULT 0", "taken_from": "TEXT NOT NULL DEFAULT ''",
-		"chosen": "INTEGER NOT NULL DEFAULT 1", "choice": "TEXT NOT NULL DEFAULT ''"} {
+		"chosen": "INTEGER NOT NULL DEFAULT 1", "choice": "TEXT NOT NULL DEFAULT ''", "combined_into": "TEXT NOT NULL DEFAULT ''"} {
 		var found int
 		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('units') WHERE name=?`, column).Scan(&found); err != nil {
 			return err
@@ -517,6 +517,29 @@ func (s *Store) Unit(ctx context.Context, id string) (Unit, error) {
 		return Unit{}, fmt.Errorf("unit %s: %w", id, ErrUnitNotFound)
 	}
 	return units[0], nil
+}
+
+// CombinedInto returns the shown unit that unit id, removed, was combined
+// into (Combine), following later combines; ErrUnitNotFound when id is live,
+// was removed otherwise, or what it went into is not shown.
+func (s *Store) CombinedInto(ctx context.Context, id string) (Unit, error) {
+	seen := map[string]bool{}
+	for !seen[id] {
+		seen[id] = true
+		var into string
+		err := s.db.QueryRowContext(ctx, `SELECT combined_into FROM units WHERE id=? AND deleted<>0`, id).Scan(&into)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && into == "" {
+			break
+		}
+		if err != nil {
+			return Unit{}, err
+		}
+		if u, err := s.Unit(ctx, into); !errors.Is(err, ErrUnitNotFound) {
+			return u, err
+		}
+		id = into
+	}
+	return Unit{}, fmt.Errorf("unit %s: %w", id, ErrUnitNotFound)
 }
 
 // UnitsOfPullRequest returns the chosen units pull request number of

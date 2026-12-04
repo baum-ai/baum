@@ -176,11 +176,21 @@ func (h *UnitsAPI) units(w http.ResponseWriter, r *http.Request) {
 }
 
 // unit answers GET /api/units/{id}: {"unit": UnitView}, as the unit's page
-// shows it, with its alternatives.
+// shows it, with its alternatives, or {"combined_into": {"id","title"}} for a
+// unit combined into another.
 func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 	u, err := h.Store.Unit(r.Context(), r.PathValue("id"))
 	if errors.Is(err, ErrUnitNotFound) {
-		failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
+		// A unit combined into another leads to it.
+		into, err := h.Store.CombinedInto(r.Context(), r.PathValue("id"))
+		switch {
+		case err == nil:
+			respond(w, http.StatusOK, map[string]any{"combined_into": map[string]string{"id": into.ID, "title": into.Group().Name}})
+		case errors.Is(err, ErrUnitNotFound):
+			failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
+		default:
+			failure(w, http.StatusInternalServerError, "internal", "The review unit could not be read.")
+		}
 		return
 	}
 	var alternatives []Unit
@@ -197,7 +207,7 @@ func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 	}
 	views[0].Alternatives = views[1:]
 	for i := range views[0].Alternatives {
-		views[0].Alternatives[i].ChosenOver = alternatives[i].Choice == describe(u)+" was chosen over it."
+		views[0].Alternatives[i].ChosenOver = alternatives[i].Choice == chosenOver(u)
 	}
 	respond(w, http.StatusOK, map[string]any{"unit": views[0]})
 }

@@ -714,3 +714,70 @@ func TestChangingAKeptCandidateOverHTTP(t *testing.T) {
 	}
 	f.settle()
 }
+
+// A change of members leaves no claim of the scoper's that no longer holds:
+// the unit's reasons say a person changed it, and a unit split off says
+// where it came from as its intent. A rename alone keeps them.
+func TestAChangeOfMembersReplacesTheScopersReasons(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	_, first, _ := scopedUnits(t, s)
+	scopers := first.Reasons
+	if len(scopers) == 0 {
+		t.Fatal("the scoper gave no reasons")
+	}
+	name := "Ship the notes"
+	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return &name, nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := s.Unit(ctx, first.ID); !slices.Equal(u.Reasons, append(slices.Clone(scopers), takenReason)) {
+		t.Fatalf("renamed: reasons %q", u.Reasons)
+	}
+	if _, err := s.UpdateWith(ctx, first.ID, func(g Group) (*string, []int, error) { return nil, append(g.Members, 4), nil }); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := s.Unit(ctx, first.ID); !slices.Equal(u.Reasons, []string{takenReason}) {
+		t.Fatalf("members changed: reasons %q", u.Reasons)
+	}
+	split, err := s.Split(ctx, first.ID, "Two", []Ref{PullRequestRef(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := s.Unit(ctx, split.ID)
+	if u.Intent != "Split from “Ship the notes”." || !slices.Equal(u.Reasons, []string{takenReason}) {
+		t.Fatalf("split unit: intent %q reasons %q", u.Intent, u.Reasons)
+	}
+	if left, _ := s.Unit(ctx, first.ID); left.Intent != first.Intent || !slices.Equal(left.Reasons, []string{takenReason}) {
+		t.Fatalf("unit split from: intent %q reasons %q", left.Intent, left.Reasons)
+	}
+}
+
+// A unit combined into another leads to it, through later combines too; a
+// live unit, or one removed otherwise, leads nowhere.
+func TestACombinedUnitLeadsToTheUnitItWentInto(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	_, first, second := scopedUnits(t, s)
+	if _, err := s.CombinedInto(ctx, first.ID); !errors.Is(err, ErrUnitNotFound) {
+		t.Fatalf("a live unit led somewhere: %v", err)
+	}
+	if _, _, err := s.Combine(ctx, first.ID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if into, err := s.CombinedInto(ctx, second.ID); err != nil || into.ID != first.ID {
+		t.Fatalf("combined into %+v %v", into, err)
+	}
+	third, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Third", Members: pullMembers(9)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Combine(ctx, third[0].ID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if into, err := s.CombinedInto(ctx, second.ID); err != nil || into.ID != third[0].ID {
+		t.Fatalf("through two combines %+v %v", into, err)
+	}
+	if _, err := s.CombinedInto(ctx, "missing"); !errors.Is(err, ErrUnitNotFound) {
+		t.Fatalf("a missing unit led somewhere: %v", err)
+	}
+}
