@@ -783,7 +783,7 @@ func TestACombinedUnitLeadsToTheUnitItWentInto(t *testing.T) {
 }
 
 // A rename rewrites only the choices of the units not chosen that share the
-// unit's open work, and keeps what follows the name.
+// unit's open work, saying the person's change won.
 func TestARenameRewritesOnlyItsAlternativesChoices(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
@@ -816,7 +816,7 @@ func TestARenameRewritesOnlyItsAlternativesChoices(t *testing.T) {
 		}
 		return c
 	}
-	if got := choice(week[0].ID); got != `"Retry uploads" (agent session, yours) was chosen over it. It covers more.` {
+	if got := choice(week[0].ID); got != `"Retry uploads" (agent session, yours) was chosen over it. `+personWins {
 		t.Errorf("the alternative's choice = %q", got)
 	}
 	if got := choice(other[0].ID); got != old+" It covers more." {

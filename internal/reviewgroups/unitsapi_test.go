@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -170,8 +171,28 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("unit %d %s", rec.Code, rec.Body)
 	}
-	if alts := body.Unit.Alternatives; len(alts) != 1 || !strings.HasPrefix(alts[0].Choice, `"Retry uploads" (agent session, yours) was chosen over it.`) || !alts[0].ChosenOver {
+	if alts := body.Unit.Alternatives; len(alts) != 1 || alts[0].Choice != `"Retry uploads" (agent session, yours) was chosen over it. A unit a person changed wins.` ||
+		!alts[0].ChosenOver || alts[0].ChosenWhy != "" {
 		t.Errorf("alternatives after a rename = %+v", alts)
+	}
+	// A unit the person's change took work from is one of its alternatives,
+	// chosen over by it with no rule to name.
+	docs, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Docs", Members: []Member{{Ref: PullRequestRef(7)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateWith(ctx, saved[0].ID, func(g Group) (*string, []int, error) { return nil, append(g.Members, 7), nil }); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+saved[0].ID, nil))
+	body.Unit = UnitView{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("unit %d %s", rec.Code, rec.Body)
+	}
+	displaced := slices.IndexFunc(body.Unit.Alternatives, func(v UnitView) bool { return v.ID == docs[0].ID })
+	if displaced < 0 || !body.Unit.Alternatives[displaced].ChosenOver || body.Unit.Alternatives[displaced].ChosenWhy != "" {
+		t.Errorf("displaced unit among %+v", body.Unit.Alternatives)
 	}
 	// A unit combined into another names it.
 	more, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "More", Members: []Member{{Ref: PullRequestRef(6)}}}})

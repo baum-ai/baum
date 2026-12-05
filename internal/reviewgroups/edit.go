@@ -27,7 +27,7 @@ const methodAdded = "manual"
 // kind and intent stay. A caller that changed u's members clears its
 // reasons first: the scoper's reasons were about the members it had. A
 // unit's choice that named u as the one chosen over it names it as it is
-// now, renamed or the person's; done is which of u's pull requests are
+// now, renamed or the person's, by the person's rule; done is which of u's pull requests are
 // done (doneOf).
 func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time, done map[Ref]bool) error {
 	var was Unit
@@ -53,10 +53,10 @@ func takeOver(ctx context.Context, tx *sql.Tx, u *Unit, now time.Time, done map[
 		return nil
 	}
 	// Only the units not chosen that share its open work (Alternatives)
-	// name it; a choice keeps what follows the name.
+	// name it. u is the person's now, so they say what Choose would.
 	held, args := holding(open)
-	_, err := tx.ExecContext(ctx, `UPDATE units SET choice=?||substr(choice,length(?)+1) WHERE repository=? AND id<>? AND chosen=0 AND substr(choice,1,length(?))=? AND `+held,
-		append([]any{after, before, u.Repository, u.ID, before, before}, args...)...)
+	_, err := tx.ExecContext(ctx, `UPDATE units SET choice=? WHERE repository=? AND id<>? AND chosen=0 AND substr(choice,1,length(?))=? AND `+held,
+		append([]any{after + " " + personWins, u.Repository, u.ID, before, before}, args...)...)
 	return err
 }
 
