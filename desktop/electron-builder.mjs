@@ -28,6 +28,11 @@ export default {
     // The bundled baum, outside the asar archive so it can run:
     // bin/baum (bin/baum.exe on Windows), daemon.bundledCliPath.
     { from: "target/electron-stage/bin", to: "bin" },
+    // The bundled language servers (scripts/language-servers.mjs), native
+    // binaries the daemon starts for code intelligence:
+    // language-servers/{tsgo,gopls,rust-analyzer,ty}[.exe], and the lib*.d.ts
+    // files tsgo reads from beside itself.
+    { from: "target/electron-stage/language-servers", to: "language-servers" },
     { from: "../LICENSE", to: "LICENSE" },
     { from: "THIRD_PARTY_NOTICES.txt", to: "THIRD_PARTY_NOTICES.txt" },
   ],
@@ -75,9 +80,10 @@ export default {
     entitlements: "macos/entitlements.plist",
     entitlementsInherit: "macos/entitlements.plist",
     notarize: false,
-    // The bundled baum is already universal (lipo), the same file in both
-    // architectures' apps, so @electron/universal keeps it as it is.
-    x64ArchFiles: "Contents/Resources/bin/baum",
+    // The bundled baum and language servers are already universal (lipo), the
+    // same files in both architectures' apps, so @electron/universal keeps
+    // them as they are.
+    x64ArchFiles: "Contents/Resources/{bin/baum,language-servers/{tsgo,gopls,rust-analyzer,ty}}",
     // On Linux and Windows Electron's licences come beside the executable;
     // on macOS electron-builder takes only Electron.app.
     extraResources: [

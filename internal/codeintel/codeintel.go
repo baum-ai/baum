@@ -1,0 +1,808 @@
+// Package codeintel answers go to definition, find references and hover for
+// a review's head with real language servers: it checks the head out into a
+// worktree of the clone, runs the server of each language there over stdio,
+// and maps their answers to the review page's coordinates. See README.md.
+package codeintel
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/baum-ai/baum/internal/locallink"
+	"github.com/baum-ai/baum/internal/privatefs"
+)
+
+const (
+	defaultIdleTimeout   = 10 * time.Minute
+	defaultMaxProcesses  = 6
+	defaultMaxWorkspaces = 3
+	// keepUsed is how recently a workspace must have been used to be kept
+	// when another review asks for one.
+	keepUsed = 2 * time.Minute
+	// crashWindow is how soon a second crash marks a language failed.
+	crashWindow = 2 * time.Minute
+	// sweepInterval is how often idle servers are looked for.
+	sweepInterval = time.Minute
+)
+
+// Timeouts of one query; tests shorten them.
+var (
+	shortTimeout      = 10 * time.Second
+	referencesTimeout = 30 * time.Second
+)
+
+// Errors Query returns for a request it cannot answer.
+var (
+	// ErrBadInput is a query that is not well formed.
+	ErrBadInput = errors.New("codeintel: bad query")
+	// ErrNoFile is a path the review's head does not have as a file.
+	ErrNoFile = errors.New("codeintel: no such file at the head")
+)
+
+var errTooLarge = errors.New("file too large")
+
+const tooManyReviews = "Too many reviews are open for code intelligence; close one and try again"
+
+// States a language reports.
+const (
+	StatePreparing   = "preparing"
+	StateStarting    = "starting"
+	StateIndexing    = "indexing"
+	StateReady       = "ready"
+	StateUnavailable = "unavailable"
+	StateFailed      = "failed"
+)
+
+// Query kinds.
+const (
+	KindDefinition     = "definition"
+	KindTypeDefinition = "typeDefinition"
+	KindImplementation = "implementation"
+	KindReferences     = "references"
+	KindHover          = "hover"
+)
+
+var methods = map[string]string{
+	KindDefinition:     "textDocument/definition",
+	KindTypeDefinition: "textDocument/typeDefinition",
+	KindImplementation: "textDocument/implementation",
+	KindReferences:     "textDocument/references",
+	KindHover:          "textDocument/hover",
+}
+
+// Options configure a Manager.
+type Options struct {
+	// Dir holds the workspaces; it is created, private. Whatever an earlier
+	// Manager left there is removed.
+	Dir string
+	// Log receives what goes wrong; nil discards it.
+	Log *slog.Logger
+	// IdleTimeout stops a server no query used for that long (10 minutes).
+	// MaxProcesses and MaxWorkspaces bound the servers running and the
+	// worktrees kept (6 and 3); the least recently used goes first.
+	IdleTimeout   time.Duration
+	MaxProcesses  int
+	MaxWorkspaces int
+}
+
+// Target is the review a request is about: the clone holding it, the pull
+// request's repository ("owner/name") and its head commit.
+type Target struct {
+	Clone      string
+	Repository string
+	Head       string
+}
+
+// Query asks about the symbol at a position of a file at the head. Line is
+// 1-based; Character counts UTF-16 code units from the line's start.
+type Query struct {
+	Kind      string `json:"kind"`
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	Character int    `json:"character"`
+}
+
+// Answer is a query's answer: Locations for the location kinds, Hover for
+// hover, or Unavailable with a reason for people.
+type Answer struct {
+	Kind        string
+	Locations   []Location
+	Truncated   bool
+	Hover       *Hover
+	Unavailable string
+}
+
+// MarshalJSON writes {"unavailable":...}, {"hover":...|null} or
+// {"locations":[...],"truncated":bool}.
+func (a Answer) MarshalJSON() ([]byte, error) {
+	switch {
+	case a.Unavailable != "":
+		return json.Marshal(struct {
+			Unavailable string `json:"unavailable"`
+		}{a.Unavailable})
+	case a.Kind == KindHover:
+		return json.Marshal(struct {
+			Hover *Hover `json:"hover"`
+		}{a.Hover})
+	}
+	locations := a.Locations
+	if locations == nil {
+		locations = []Location{}
+	}
+	return json.Marshal(struct {
+		Locations []Location `json:"locations"`
+		Truncated bool       `json:"truncated"`
+	}{locations, a.Truncated})
+}
+
+// Status is the state of each language among a review's changed files.
+type Status struct {
+	Head      string           `json:"head"`
+	Languages []LanguageStatus `json:"languages"`
+}
+
+// LanguageStatus is one language's state; Detail says why it is
+// unavailable or failed.
+type LanguageStatus struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// Manager runs the language servers of the reviews being read. Create it
+// with New and Close it when the daemon stops.
+type Manager struct {
+	opts   Options
+	log    *slog.Logger
+	locate locator
+	now    func() time.Time
+	life   context.Context
+	stop   context.CancelFunc
+	allow  *allowlist
+
+	goOnce     sync.Once
+	goroot     string
+	gomodcache string
+	rustOnce   sync.Once
+	rustup     string
+	home       string
+
+	mu         sync.Mutex
+	workspaces map[string]*workspace
+	closed     bool
+	wg         sync.WaitGroup
+	// cleaned is closed once an earlier Manager's leftovers are removed;
+	// no workspace is checked out before.
+	cleaned chan struct{}
+}
+
+// New returns a Manager. It starts nothing until asked.
+func New(opts Options) *Manager {
+	if opts.IdleTimeout <= 0 {
+		opts.IdleTimeout = defaultIdleTimeout
+	}
+	if opts.MaxProcesses <= 0 {
+		opts.MaxProcesses = defaultMaxProcesses
+	}
+	if opts.MaxWorkspaces <= 0 {
+		opts.MaxWorkspaces = defaultMaxWorkspaces
+	}
+	log := opts.Log
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	m := &Manager{opts: opts, log: log, locate: defaultLocator(), now: time.Now,
+		allow: newAllowlist(), workspaces: map[string]*workspace{}, cleaned: make(chan struct{})}
+	m.home, _ = os.UserHomeDir()
+	m.life, m.stop = context.WithCancel(context.Background())
+	m.wg.Add(2)
+	go func() {
+		defer m.wg.Done()
+		defer close(m.cleaned)
+		cleanLeftovers(opts.Dir)
+	}()
+	go func() {
+		defer m.wg.Done()
+		ticker := time.NewTicker(sweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				m.sweep()
+			case <-m.life.Done():
+				return
+			}
+		}
+	}()
+	return m
+}
+
+// Close kills every server and waits for them and for work in flight. The
+// worktrees stay until the next Manager removes them.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	m.closed = true
+	for _, w := range m.workspaces {
+		for _, lang := range w.langs {
+			if lang.proc != nil {
+				lang.proc.kill()
+			}
+		}
+	}
+	m.mu.Unlock()
+	m.stop()
+	m.wg.Wait()
+}
+
+// Status reports each language among paths, the review's changed files, and
+// warms them up: it starts preparing the workspace and, once it is ready,
+// the servers.
+func (m *Manager) Status(t Target, paths []string) Status {
+	status := Status{Head: t.Head, Languages: []LanguageStatus{}}
+	ids := Languages(paths)
+	if len(ids) == 0 {
+		return status
+	}
+	w, reason := m.workspace(t)
+	for _, id := range ids {
+		s := serverByID(id)
+		entry := LanguageStatus{ID: s.id, Label: s.label}
+		entry.State, entry.Detail = m.languageState(w, reason, s)
+		status.Languages = append(status.Languages, entry)
+	}
+	return status
+}
+
+func (m *Manager) languageState(w *workspace, reason string, s *server) (string, string) {
+	binary, missing := m.locate.command(s)
+	switch {
+	case missing != "":
+		return StateUnavailable, missing
+	case reason != "":
+		return StateUnavailable, reason
+	case !w.prepared():
+		return StatePreparing, ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if w.reason != "" {
+		return StateUnavailable, w.reason
+	}
+	if m.closed || w.evicted {
+		return StateUnavailable, "code intelligence has stopped"
+	}
+	lang := w.lang(s.id)
+	if lang.failed != "" {
+		return StateFailed, lang.failed
+	}
+	p := lang.proc
+	if p == nil {
+		var err error
+		if p, err = m.startLocked(w, s, binary); err != nil {
+			return StateFailed, "The " + s.label + " language server could not start: " + err.Error()
+		}
+	}
+	switch {
+	case !p.ready():
+		return StateStarting, ""
+	case p.indexing():
+		return StateIndexing, ""
+	}
+	return StateReady, ""
+}
+
+func (w *workspace) lang(id string) *language {
+	lang := w.langs[id]
+	if lang == nil {
+		lang = &language{}
+		w.langs[id] = lang
+	}
+	return lang
+}
+
+// workspace finds or creates the workspace of t, or says why there can be
+// none.
+func (m *Manager) workspace(t Target) (*workspace, string) {
+	if t.Clone == "" || !headPattern.MatchString(t.Head) {
+		return nil, "the review does not name its head commit"
+	}
+	key := workspaceKey(t.Clone, t.Head)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, "code intelligence has stopped"
+	}
+	if w := m.workspaces[key]; w != nil {
+		w.lastUsed = m.now()
+		return w, ""
+	}
+	if len(m.workspaces) >= m.opts.MaxWorkspaces {
+		oldest := m.oldestLocked()
+		if oldest != nil && m.now().Sub(oldest.lastUsed) < keepUsed {
+			return nil, tooManyReviews
+		}
+		m.evictLocked(oldest)
+	}
+	if err := privatefs.MkdirAll(m.opts.Dir); err != nil {
+		m.log.Warn("code intelligence cannot create its directory", "dir", m.opts.Dir, "err", err)
+		return nil, "code intelligence cannot create its directory"
+	}
+	// Each workspace gets a directory of its own, so one being removed
+	// never races one being added for the same review.
+	suffix := make([]byte, 4)
+	_, _ = rand.Read(suffix)
+	w := &workspace{key: key, dir: filepath.Join(m.opts.Dir, key+"-"+hex.EncodeToString(suffix)), clone: t.Clone, head: t.Head,
+		ready: make(chan struct{}), lastUsed: m.now(), langs: map[string]*language{}}
+	m.workspaces[key] = w
+	m.wg.Add(1)
+	go m.prepare(w, t.Repository)
+	return w, ""
+}
+
+// oldestLocked is the least recently used workspace. The caller holds m.mu.
+func (m *Manager) oldestLocked() *workspace {
+	var oldest *workspace
+	for _, w := range m.workspaces {
+		if oldest == nil || w.lastUsed.Before(oldest.lastUsed) {
+			oldest = w
+		}
+	}
+	return oldest
+}
+
+// evictLocked removes a workspace, stopping its servers. The caller holds
+// m.mu.
+func (m *Manager) evictLocked(oldest *workspace) {
+	if oldest == nil {
+		return
+	}
+	delete(m.workspaces, oldest.key)
+	oldest.evicted = true
+	for _, lang := range oldest.langs {
+		if lang.proc != nil {
+			lang.proc.stop()
+		}
+	}
+	if oldest.prepared() {
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			m.waitStopped(oldest)
+			m.removeWorkspace(oldest)
+		}()
+	}
+	// One still preparing removes itself when it is done.
+}
+
+// waitStopped waits for a workspace's servers to exit, at most stopGrace
+// and a little more.
+func (m *Manager) waitStopped(w *workspace) {
+	m.mu.Lock()
+	var exited []chan struct{}
+	for _, lang := range w.langs {
+		if lang.proc != nil {
+			exited = append(exited, lang.proc.exited)
+		}
+	}
+	m.mu.Unlock()
+	deadline := time.After(stopGrace + time.Second)
+	for _, ch := range exited {
+		select {
+		case <-ch:
+		case <-deadline:
+			return
+		}
+	}
+}
+
+// startLocked starts s in w, first stopping the least recently used server
+// when MaxProcesses run. The caller holds m.mu.
+func (m *Manager) startLocked(w *workspace, s *server, binary string) (*process, error) {
+	for {
+		var oldest *process
+		running := 0
+		for _, other := range m.workspaces {
+			for _, lang := range other.langs {
+				p := lang.proc
+				if p == nil {
+					continue
+				}
+				running++
+				if oldest == nil || p.used().Before(oldest.used()) {
+					oldest = p
+				}
+			}
+		}
+		if running < m.opts.MaxProcesses || oldest == nil {
+			break
+		}
+		oldest.stop()
+		oldest.ws.langs[oldest.srv.id].proc = nil
+	}
+	p, err := m.startProcess(w, s, binary)
+	if err != nil {
+		return nil, err
+	}
+	w.lang(s.id).proc = p
+	return p, nil
+}
+
+func (p *process) used() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastUsed
+}
+
+func (p *process) touch(now time.Time) {
+	p.mu.Lock()
+	p.lastUsed = now
+	p.mu.Unlock()
+}
+
+// sweep stops the servers idle for IdleTimeout.
+func (m *Manager) sweep() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	now := m.now()
+	for _, w := range m.workspaces {
+		for _, lang := range w.langs {
+			if p := lang.proc; p != nil && now.Sub(p.used()) >= m.opts.IdleTimeout {
+				p.stop()
+				lang.proc = nil
+			}
+		}
+	}
+}
+
+// Query answers q about t's head. It waits, within the query's timeout, for
+// the workspace and the server to be ready. A query that cannot be answered
+// here (no server for the language, a workspace that cannot be prepared, a
+// server that failed) is an Answer with Unavailable; ErrBadInput and
+// ErrNoFile are for requests that are wrong.
+func (m *Manager) Query(ctx context.Context, t Target, q Query) (Answer, error) {
+	method, ok := methods[q.Kind]
+	if !ok || !repoPath(q.Path) || q.Line < 1 || q.Character < 0 {
+		return Answer{}, ErrBadInput
+	}
+	timeout := shortTimeout
+	if q.Kind == KindReferences {
+		timeout = referencesTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	unavailable := func(reason string) (Answer, error) { return Answer{Kind: q.Kind, Unavailable: reason}, nil }
+	s := serverFor(q.Path)
+	if s == nil {
+		return unavailable("There is no code intelligence for this kind of file")
+	}
+	binary, missing := m.locate.command(s)
+	if missing != "" {
+		return unavailable(missing)
+	}
+	w, reason := m.workspace(t)
+	if reason != "" {
+		return unavailable(reason)
+	}
+	select {
+	case <-w.ready:
+	case <-ctx.Done():
+		return m.timedOut(ctx, "The review's files are still being prepared")
+	}
+	m.mu.Lock()
+	reason, top, deps := w.reason, w.cloneTop, w.deps
+	m.mu.Unlock()
+	if reason != "" {
+		return unavailable(reason)
+	}
+	abs, text, err := headFile(w.dir, q.Path)
+	if err != nil {
+		return Answer{}, err
+	}
+
+	p, reason := m.process(w, s, binary)
+	if reason != "" {
+		return unavailable(reason)
+	}
+	select {
+	case <-p.initialized:
+		if p.initErr != nil {
+			return unavailable("The " + s.label + " language server did not start")
+		}
+	case <-ctx.Done():
+		return m.timedOut(ctx, "The "+s.label+" language server is still starting")
+	}
+	if err := p.open(ctx, q.Path, abs, text); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// A server that does not read the file in time is stuck.
+			m.log.Info("a language server stopped reading its input", "server", s.binary)
+			p.kill()
+		}
+		if ctx.Err() != nil {
+			return m.timedOut(ctx, "The "+s.label+" language server took too long to answer")
+		}
+		return unavailable("The " + s.label + " language server stopped")
+	}
+	lines := strings.Split(text, "\n")
+	character := q.Character
+	if q.Line-1 < len(lines) {
+		character = toEncoding(strings.TrimSuffix(lines[q.Line-1], "\r"), q.Character, p.encoding)
+	}
+	params := map[string]any{
+		"textDocument": map[string]any{"uri": pathURI(abs)},
+		"position":     map[string]any{"line": q.Line - 1, "character": character},
+	}
+	if q.Kind == KindReferences {
+		params["context"] = map[string]any{"includeDeclaration": true}
+	}
+	var raw json.RawMessage
+	err = p.conn.Call(ctx, method, params, &raw)
+	p.touch(m.now())
+	switch {
+	case errors.Is(err, errClosed):
+		return unavailable("The " + s.label + " language server stopped; try again")
+	case ctx.Err() != nil:
+		return m.timedOut(ctx, "The "+s.label+" language server took too long to answer")
+	case err != nil:
+		var rerr *rpcError
+		if errors.As(err, &rerr) {
+			// A server that cannot answer here (no symbol, a request it
+			// does not support) answers nothing.
+			if q.Kind == KindHover {
+				return Answer{Kind: q.Kind}, nil
+			}
+			return Answer{Kind: q.Kind, Locations: []Location{}}, nil
+		}
+		return Answer{}, err
+	}
+	m.goEnv()
+	root, _ := filepath.EvalSymlinks(w.dir)
+	mp := mapper{places: newPlaces(w.dir, top, m.home, m.goroot), worktree: w.dir, root: root,
+		trusted: m.trusted(top, deps), encoding: p.encoding, lines: fileLines{}}
+	if q.Kind == KindHover {
+		for i, line := range lines {
+			lines[i] = strings.TrimSuffix(line, "\r")
+		}
+		return Answer{Kind: q.Kind, Hover: mp.hover(raw, lines)}, nil
+	}
+	locations, truncated := mp.locations(raw, q.Path)
+	for _, loc := range locations {
+		if loc.Where != WhereRepo && loc.readable {
+			m.allow.add(loc.Path, m.now())
+		}
+	}
+	return Answer{Kind: q.Kind, Locations: locations, Truncated: truncated}, nil
+}
+
+// timedOut is the answer for a query whose time ran out, or the caller's
+// error when the caller went away.
+func (m *Manager) timedOut(ctx context.Context, reason string) (Answer, error) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return Answer{}, ctx.Err()
+	}
+	return Answer{Unavailable: reason}, nil
+}
+
+// process is the running server of s in w, started when there is none.
+func (m *Manager) process(w *workspace, s *server, binary string) (*process, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || w.evicted {
+		return nil, "code intelligence has stopped"
+	}
+	lang := w.lang(s.id)
+	if lang.failed != "" {
+		return nil, lang.failed
+	}
+	if lang.proc != nil {
+		lang.proc.touch(m.now())
+		return lang.proc, ""
+	}
+	p, err := m.startLocked(w, s, binary)
+	if err != nil {
+		m.log.Warn("a language server could not start", "server", binary, "err", err)
+		return nil, "The " + s.label + " language server could not start"
+	}
+	return p, ""
+}
+
+// headFile reads a repository file from the worktree, refusing anything that
+// is not a regular file inside it.
+func headFile(worktree, rel string) (string, string, error) {
+	abs := filepath.Join(worktree, filepath.FromSlash(rel))
+	root, err := filepath.EvalSymlinks(worktree)
+	if err != nil {
+		return "", "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", "", ErrNoFile
+	}
+	if _, inside := within(root, resolved); !inside {
+		return "", "", ErrNoFile
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", "", ErrNoFile
+	}
+	data, err := readCapped(resolved, maxReadBytes)
+	if errors.Is(err, errTooLarge) {
+		return "", "", ErrNoFile
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", "", ErrNoFile
+	}
+	return abs, strings.ToValidUTF8(string(data), "�"), nil
+}
+
+// goEnv reads GOROOT and GOMODCACHE once, to show the standard library's
+// paths as such and to read the files of both.
+func (m *Manager) goEnv() {
+	m.goOnce.Do(func() {
+		if m.goroot != "" {
+			return
+		}
+		m.goroot, m.gomodcache = os.Getenv("GOROOT"), os.Getenv("GOMODCACHE")
+		goCmd, err := exec.LookPath("go")
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(m.life, 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, goCmd, "env", "GOROOT", "GOMODCACHE")
+		// Outside any module, and with the installed toolchain only.
+		cmd.Dir = os.TempDir()
+		cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off")
+		if out, err := cmd.Output(); err == nil {
+			if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); len(lines) == 2 {
+				m.goroot, m.gomodcache = strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
+			}
+		}
+	})
+}
+
+// rustToolchain is the person's own rustup toolchain, read once: their
+// RUSTUP_TOOLCHAIN, else rustup's default. rust-analyzer runs with it, so a
+// rust-toolchain file cannot pick a toolchain (and its programs) for it. It
+// is "" without rustup.
+func (m *Manager) rustToolchain() string {
+	m.rustOnce.Do(func() {
+		if m.rustup != "" {
+			return
+		}
+		if v := os.Getenv("RUSTUP_TOOLCHAIN"); v != "" {
+			m.rustup = v
+			return
+		}
+		rustup, err := exec.LookPath("rustup")
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(m.life, 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, rustup, "default")
+		cmd.Dir = os.TempDir()
+		cmd.Env = append(os.Environ(), "RUSTUP_AUTO_INSTALL=0")
+		if out, err := cmd.Output(); err == nil {
+			m.rustup = parseToolchain(string(out))
+		}
+	})
+	return m.rustup
+}
+
+var toolchainPattern = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+
+// parseToolchain reads the toolchain name rustup default prints, such as
+// "stable-aarch64-apple-darwin (default)".
+func parseToolchain(out string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	fields := strings.Fields(line)
+	if len(fields) == 0 || !toolchainPattern.MatchString(fields[0]) {
+		return ""
+	}
+	return fields[0]
+}
+
+// serverEnv is the environment a server runs with: the daemon's, the
+// server's own settings, and for gopls no VCS stamping (GOFLAGS keeps the
+// person's flags), for rust-analyzer the person's own toolchain.
+func (m *Manager) serverEnv(s *server) []string {
+	env := append(os.Environ(), s.env...)
+	switch s.id {
+	case Go:
+		env = append(env, "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -buildvcs=false"))
+	case Rust:
+		if toolchain := m.rustToolchain(); toolchain != "" {
+			env = append(env, "RUSTUP_TOOLCHAIN="+toolchain)
+		}
+	}
+	return env
+}
+
+// trusted are the directories outside the repository whose files a
+// location may be read from, links resolved: the workspace's linked
+// dependencies, Go's GOROOT and module cache, cargo's registry and git
+// checkouts, rustup's toolchains and tsgo's own directory (its lib files).
+func (m *Manager) trusted(top string, deps []string) []string {
+	m.goEnv()
+	cargo := os.Getenv("CARGO_HOME")
+	if cargo == "" && m.home != "" {
+		cargo = filepath.Join(m.home, ".cargo")
+	}
+	rustup := os.Getenv("RUSTUP_HOME")
+	if rustup == "" && m.home != "" {
+		rustup = filepath.Join(m.home, ".rustup")
+	}
+	var dirs []string
+	for _, dep := range deps {
+		dirs = append(dirs, filepath.Join(top, filepath.FromSlash(dep)))
+	}
+	dirs = append(dirs, m.goroot, m.gomodcache)
+	if cargo != "" {
+		dirs = append(dirs, filepath.Join(cargo, "registry"), filepath.Join(cargo, "git"))
+	}
+	if rustup != "" {
+		dirs = append(dirs, filepath.Join(rustup, "toolchains"))
+	}
+	if tsgo := m.locate.find("tsgo"); tsgo != "" {
+		dirs = append(dirs, filepath.Dir(tsgo))
+	}
+	var resolved []string
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			resolved = append(resolved, r)
+		}
+	}
+	return resolved
+}
+
+// External reads a file outside the repository that a query returned as a
+// dependency or external location within the last hour. ok is false for any
+// other path.
+func (m *Manager) External(p string) (locallink.FileResult, bool) {
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p || !m.allow.allowed(p, m.now()) {
+		return locallink.FileResult{}, false
+	}
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return locallink.FileResult{Code: locallink.CodeNotAFile}, true
+	}
+	data, err := readCapped(p, locallink.MaxFileBytes+1)
+	if err != nil && !errors.Is(err, errTooLarge) {
+		return locallink.FileResult{Code: locallink.CodeError}, true
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return locallink.FileResult{Code: locallink.CodeNoText}, true
+	}
+	truncated := len(data) > locallink.MaxFileBytes
+	if truncated {
+		data = data[:locallink.MaxFileBytes]
+	}
+	return locallink.FileResult{Available: true, Content: strings.ToValidUTF8(string(data), ""), Truncated: truncated}, true
+}

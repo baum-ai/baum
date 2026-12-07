@@ -103,12 +103,20 @@ func TestLocalAPIRoutesCommitDetailsToTheDocument(t *testing.T) {
 		"/api/facts/commits",
 		"/api/facts/commit",
 		"/api/facts/commit-patch",
+		"/api/intel/status",
+		"/api/intel/file",
+		"/api/intel/external",
 	} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", "http://local"+path+"?oid=abc&path=a.go", nil))
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("GET %s: %d %s, want the document handler's 400", path, w.Code, w.Body.String())
 		}
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("POST", "http://local/api/intel/query", strings.NewReader(`{"kind":"hover","path":"a.go","line":1}`)))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("POST /api/intel/query: %d %s, want the document handler's 400", w.Code, w.Body.String())
 	}
 }
 

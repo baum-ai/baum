@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/baum-ai/baum/internal/codeintel"
 	"github.com/baum-ai/baum/internal/locallink"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/store"
@@ -71,6 +73,9 @@ type documentCache struct {
 	patch func(context.Context, locallink.PatchRequest) (locallink.PatchResult, error)
 	// patcher answers patch; close closes the clones it keeps open.
 	patcher *locallink.Patcher
+	// intel answers the code intelligence routes; nil leaves them
+	// unavailable.
+	intel *codeintel.Manager
 	// built counts viewer builds, and onClose sees each viewer closed, for
 	// tests.
 	built   int
@@ -334,7 +339,7 @@ func removeString(list []string, s string) []string {
 }
 
 func (c *documentCache) newServer(clone repos.Clone, document []byte) (*viewserver.Server, error) {
-	return viewserver.New(viewserver.Options{Document: document, Sessions: func(ctx context.Context, v viewserver.Review) (locallink.Result, error) {
+	opts := viewserver.Options{Document: document, Sessions: func(ctx context.Context, v viewserver.Review) (locallink.Result, error) {
 		if !acquire(ctx, c.reads) {
 			return locallink.Result{}, ctx.Err()
 		}
@@ -374,7 +379,33 @@ func (c *documentCache) newServer(clone repos.Clone, document []byte) (*viewserv
 		}
 		defer func() { <-c.reads }()
 		return locallink.ReadFile(ctx, locallink.FileRequest{Dir: clone.Path, Repository: v.Repository, Head: v.Head, Path: path})
-	}})
+	}}
+	if intel := c.intel; intel != nil {
+		target := func(v viewserver.Review) codeintel.Target {
+			return codeintel.Target{Clone: clone.Path, Repository: v.Repository, Head: v.Head}
+		}
+		opts.IntelStatus = func(_ context.Context, v viewserver.Review, paths []string) (any, error) {
+			return intel.Status(target(v), paths), nil
+		}
+		opts.IntelQuery = func(ctx context.Context, v viewserver.Review, q viewserver.IntelQuery) (any, error) {
+			answer, err := intel.Query(ctx, target(v), codeintel.Query(q))
+			switch {
+			case errors.Is(err, codeintel.ErrBadInput):
+				return nil, viewserver.ErrIntelBadInput
+			case errors.Is(err, codeintel.ErrNoFile):
+				return nil, viewserver.ErrIntelNoFile
+			}
+			return answer, err
+		}
+		opts.IntelExternal = func(_ context.Context, path string) (locallink.FileResult, error) {
+			result, ok := intel.External(path)
+			if !ok {
+				return result, viewserver.ErrIntelNoFile
+			}
+			return result, nil
+		}
+	}
+	return viewserver.New(opts)
 }
 
 // close closes every viewer, those requests hold too, as the daemon does
@@ -407,4 +438,58 @@ func (c *documentCache) invalidateSessions() {
 			entry.server.InvalidateSessions()
 		}
 	}
+}
+
+// serveViewed answers a request with the viewer of the document it selects,
+// holding one of the cache's request slots to find the viewer and, with
+// hold, while the viewer answers too.
+func serveViewed(a LocalAPI, cache *documentCache, hold bool, w http.ResponseWriter, r *http.Request) {
+	if !acquire(r.Context(), cache.requests) {
+		return
+	}
+	held := true
+	free := func() {
+		if held {
+			held = false
+			<-cache.requests
+		}
+	}
+	defer free()
+	read, ok := a.selectReview(w, r)
+	if !ok {
+		return
+	}
+	// The store revision names the document without reading it, so a
+	// kept viewer answers without the document being read or hashed.
+	viewer, release, found, err := cache.cached(r.Context(), read.revisionKey())
+	if !found && err == nil {
+		version, ok := read.version(r.Context(), w)
+		if !ok {
+			return
+		}
+		viewer, release, err = cache.get(r.Context(), read.clone, version.Document, revisionKey(read.clone, read.store, read.key, version.Metadata.Version, version.Revision))
+	}
+	if err != nil {
+		if r.Context().Err() == nil {
+			apiError(w, err)
+		}
+		return
+	}
+	defer release()
+	if !hold {
+		free()
+	}
+	// The version asked for is the document the viewer serves, so the
+	// viewer answers it as its own.
+	routed := r.Clone(r.Context())
+	query := routed.URL.Query()
+	query.Del("version")
+	routed.URL.RawQuery = query.Encode()
+	// The viewer tags the document for a client that stores and revalidates
+	// it. The app keeps the ETag itself and no answer goes through the
+	// webview's HTTP cache, so /api/document is no-store.
+	if r.URL.Path == "/api/document" {
+		w = noStore{w}
+	}
+	viewer.Mux().ServeHTTP(w, routed)
 }
