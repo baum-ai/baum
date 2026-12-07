@@ -68,7 +68,8 @@ func TestFeatureScoperMakesAUnitPerFeatureOfItsOpenPullRequests(t *testing.T) {
 		t.Fatalf("search %+v", search)
 	}
 	first, second := byTitle["Unnamed feature (1 of 2)"], byTitle["Unnamed feature (2 of 2)"]
-	if !slices.Equal(first.PullRequests(), []int{4, 5, 6, 7, 8}) || !slices.Equal(second.PullRequests(), []int{9, 10, 11, 12, 13}) {
+	if !slices.Equal(first.PullRequests(), []int{4, 5, 6, 7, 8}) || !slices.Equal(second.PullRequests(), []int{9, 10, 11, 12, 13}) ||
+		second.Reasons[len(second.Reasons)-1] != "The feature's open work (10 pull requests) is cut into 2 parts; this is part 2." {
 		t.Fatalf("parts %+v %+v", first, second)
 	}
 	// #1 merges and #14 joins the feature: the unit goes on under its ID.
@@ -147,5 +148,33 @@ func TestFeatureScoperPartsKeepTheirIDs(t *testing.T) {
 		if changed[number] != first[number] {
 			t.Fatalf("#%d moved from %s to %s: %v", number, first[number], changed[number], changed)
 		}
+	}
+}
+
+// A draft is no member of a feature unit, as it is of no sprint unit; a
+// feature with only drafts open makes none.
+func TestFeatureScoperLeavesOutDrafts(t *testing.T) {
+	ctx := context.Background()
+	f, session := newScoperFixture(t)
+	x := &FeatureScoper{Store: f.store, Units: session.Units}
+	version, err := f.store.LiveVersion(ctx, "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`INSERT INTO feature(id, version_id, repository, title, description, changed_at, created_at, updated_at) VALUES ('A',?,'o/r','Search','',0,0,0), ('B',?,'o/r','Drafts','',0,0,0)`, version, version); err != nil {
+		t.Fatal(err)
+	}
+	for number, feature := range map[int]string{1: "A", 2: "A", 3: "B"} {
+		windowPullRow(t, f, number, "open", number != 1, false, time.Time{}, f.clock.now, "")
+		if _, err := f.store.db.Exec(`INSERT INTO feature_pull(version_id, repository, number, feature_id, assigned_by, assigned_at) VALUES (?,'o/r',?,?,'test',0)`, version, number, feature); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := x.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, err := session.Units.Units(ctx, "o/r", FeatureScoperName)
+	if err != nil || len(units) != 1 || units[0].Title != "Search" || !slices.Equal(units[0].PullRequests(), []int{1}) {
+		t.Fatalf("%v %+v", err, units)
 	}
 }

@@ -646,6 +646,8 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				log.Warn("decision capture is off: its store did not open", "error", err)
 			} else {
 				decisionStore.Changed = func() { _ = server.Publish("decisions", struct{}{}) }
+				// A unit's changes and alternatives count only its open work.
+				groups.Facts = decisionStore.UnitFacts
 				decisionRelevance = &decisionlog.Relevance{Store: decisionStore, Registry: registry, Config: cfg, Patch: decisionlog.LocalRelevancePatch(registry), Log: log}
 				scopes := &decisionlog.Scopes{Store: decisionStore, Registry: registry, Config: cfg, Log: log}
 				// A repository's units come from the scopers its settings turn
@@ -664,6 +666,19 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				scopers := unitScopers
 				linearProvider.Connected = func() {
 					refreshUnits(ctx, registry, scopers, true, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
+				}
+				// Disconnecting it removes them until it connects again.
+				linearProvider.Disconnected = func() {
+					rows, err := registry.RepositoryRows(ctx)
+					if err != nil {
+						log.Warn("Linear units not removed: repositories not read", "error", err)
+						return
+					}
+					for _, r := range rows {
+						if err := scopers.Disconnected(ctx, r.Repository); err != nil && ctx.Err() == nil {
+							log.Warn("Linear units not removed", "repository", r.Repository, "error", err)
+						}
+					}
 				}
 				// Sprints move on with time, features with the feature log and
 				// Linear units with the pull requests naming their issues:
@@ -820,7 +835,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				return plainIssues(linearProvider.ReadIssues(ctx, keys))
 			}}
 		if decisionStore != nil {
-			unitsAPI.Facts = decisionStore.UnitFacts
 			insights.Captures = decisionStore.Ledger
 			insights.Pulls = decisionStore.PullFlow
 			insights.Login = func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }
@@ -851,9 +865,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		}
 		uiState := &uistate.Store{Path: database}
 		groupsAPI := &reviewgroups.API{Store: groups, Registry: registry, Index: index.Snapshot, Changed: changed, Reviews: uiState, Reviewer: githubClient}
-		if decisionStore != nil {
-			groupsAPI.Facts = decisionStore.UnitFacts
-		}
 		if unitScopers != nil {
 			scopers := unitScopers
 			groupsAPI.Rescope = func(ctx context.Context, repository string, names []string) {

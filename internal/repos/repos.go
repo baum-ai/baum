@@ -54,7 +54,8 @@ type Settings struct {
 	// its reviews (TileSettings); nil is none.
 	Tiles *TileSettings `json:"tiles,omitempty"`
 	// UnitScopers are the review unit scopers the repository runs side by
-	// side (of UnitScopers); nil is every one (Scopers), and empty is none.
+	// side (of UnitScopers); nil is DefaultUnitScopers (Scopers), and empty
+	// is none.
 	UnitScopers []string `json:"unit_scopers,omitzero"`
 	// UnitScoper is the single scoper an older app picks: Checked turns it
 	// on and drops it.
@@ -73,6 +74,11 @@ const UnitScoperSession = "session"
 // and a person's groups are units of their own scopers, which are always on.
 var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window", "feature"}
 
+// DefaultUnitScopers are the scopers a repository runs until its settings
+// list them: agent sessions and Linear issues and projects. Sprints and
+// features group loosely, so a person turns them on.
+var DefaultUnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project"}
+
 // DefaultUnitWindowDays is the time-window scoper's window length without
 // Linear cycles: two weeks, a common sprint. It is one to four weeks, as
 // the app offers them.
@@ -83,13 +89,17 @@ const (
 )
 
 // Scopers are the review unit scopers the settings turn on, in the order
-// of UnitScopers: every one unless UnitScopers lists them. A Linear one
-// runs only while Linear is connected.
+// of UnitScopers: DefaultUnitScopers unless UnitScopers lists them, and
+// an older app's UnitScoper. A Linear one runs only while Linear is
+// connected.
 func (s Settings) Scopers() []string {
-	if s.UnitScopers == nil {
-		return slices.Clone(UnitScopers)
+	on := s.UnitScopers
+	if on == nil {
+		on = DefaultUnitScopers
 	}
-	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool { return !slices.Contains(s.UnitScopers, name) })
+	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool {
+		return name != s.UnitScoper && !slices.Contains(on, name)
+	})
 }
 
 // WindowDays is the time-window scoper's window length in days.
@@ -176,6 +186,10 @@ type AppearancePreferences struct {
 	// (every section on one scrolling page, which suits a mouse); empty is
 	// pages.
 	HowItWorks string `json:"how_it_works,omitempty"`
+	// PullRequestUnits is whether the Pull requests list folds a review
+	// unit's pull requests into one row, as the Inbox always does; off by
+	// default.
+	PullRequestUnits bool `json:"pull_request_units,omitempty"`
 	// LightTheme and DarkTheme are the ids of the themes used when Theme
 	// (system, light or dark) selects the light or the dark slot; empty is
 	// a built-in: default-light or default-dark. Any theme may sit in

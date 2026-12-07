@@ -162,14 +162,16 @@ func TestChooseAPersonsUnitWins(t *testing.T) {
 	person.TakenFrom = "time_window"
 	other := candidate("m2", ScoperManual, "Also mine", 2, 3)
 	other.TakenFrom = "session"
-	// The window shares only #5, merged, with the person's unit: it loses too.
+	// The window shares only #5, merged, with the person's unit: it keeps
+	// its open #6. One holding only merged #5 is no unit.
 	window := candidate("w", "time_window", "Window", 5, 6)
+	merged := candidate("f", "feature", "Merged", 5)
 	person.Members = append(person.Members, Member{Ref: PullRequestRef(5)})
-	got := Choose([]Unit{candidate("i", "linear_issue", "Issue", 1, 2), person, other, candidate("s", "session", "Session", 4), window}, openPulls(1, 2, 3, 4, 6))
-	if ids := chosenIDs(got); !slices.Equal(ids, []string{"m", "m2", "s"}) {
+	got := Choose([]Unit{candidate("i", "linear_issue", "Issue", 1, 2), person, other, candidate("s", "session", "Session", 4), window, merged}, openPulls(1, 2, 3, 4, 6))
+	if ids := chosenIDs(got); !slices.Equal(ids, []string{"m", "m2", "s", "w"}) {
 		t.Fatalf("chosen %v", ids)
 	}
-	if got[1].Choice != `A person changed it. Chosen over "Issue" (Linear issue), "Window" (sprint).` {
+	if got[1].Choice != `A person changed it. Chosen over "Issue" (Linear issue), "Merged" (feature).` {
 		t.Fatalf("choice %q", got[1].Choice)
 	}
 }
@@ -402,6 +404,62 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		chosen, _ = s.Unit(ctx, sync.ID)
 		if alts, _ := s.Alternatives(ctx, chosen); !slices.Equal(unitIDs(alts), []string{week.ID}) {
 			t.Fatalf("round %d: alternatives of Sync %v", round, unitIDs(alts))
+		}
+	}
+}
+
+// The other groupings of a unit's work share its open work: a unit not
+// chosen that shares only a merged pull request with it is about other work,
+// and using another grouping leaves the units sharing only merged work with
+// it chosen.
+func TestAlternativesShareOpenWork(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	s.Facts = doneFacts(9)
+	open := openPulls(1, 5, 6)
+	session, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Session A", Members: pullMembers(1, 9)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := s.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "Issue C", Members: pullMembers(5, 6)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sprint, err := s.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Sprint", Members: pullMembers(9, 5, 6)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/demo", open); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Unit(ctx, session[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alts, err := s.Alternatives(ctx, a); err != nil || len(alts) != 0 {
+		t.Fatalf("alternatives of the session sharing only merged #9: %v %v", unitIDs(alts), err)
+	}
+	c, err := s.Unit(ctx, issue[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alts, err := s.Alternatives(ctx, c); err != nil || !slices.Equal(unitIDs(alts), []string{sprint[0].ID}) {
+		t.Fatalf("alternatives of the issue: %v %v", unitIDs(alts), err)
+	}
+	// Without the pull requests' states, every one counts as open.
+	s.Facts = nil
+	if alts, _ := s.Alternatives(ctx, a); !slices.Equal(unitIDs(alts), []string{sprint[0].ID}) {
+		t.Fatalf("alternatives without facts: %v", unitIDs(alts))
+	}
+	s.Facts = doneFacts(9)
+
+	_, replaced, err := s.UseUnit(ctx, sprint[0].ID, issue[0].ID)
+	if err != nil || !slices.Equal(unitIDs(replaced), []string{issue[0].ID}) {
+		t.Fatalf("use replaced %v: %v", unitIDs(replaced), err)
+	}
+	for n, want := range map[int]string{1: session[0].ID, 5: sprint[0].ID} {
+		if got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", n); !slices.Equal(unitIDs(got), []string{want}) {
+			t.Fatalf("after using the sprint #%d is in %v, want %s", n, unitIDs(got), want)
 		}
 	}
 }

@@ -55,9 +55,7 @@ export function ReviewDetails({
           items={[
             {
               label: "Author",
-              value: `${summary.author.login} · ${humanize(summary.author.association.toLowerCase())}${
-                summary.author.bot ? " · bot" : ""
-              }`,
+              value: authorLine(summary.author),
             },
             {
               label: "Agents",
@@ -74,7 +72,17 @@ export function ReviewDetails({
             },
           ]}
         />
-        <AnchorChips document={document} anchors={summary.authorship.anchors} className="mt-2" />
+        {/* A group's or unit's review covers several pull requests: one
+            pull request's description is no source for its authorship. */}
+        <AnchorChips
+          document={document}
+          anchors={
+            document.stack
+              ? summary.authorship.anchors.filter((anchor) => anchor.type !== "pr_body")
+              : summary.authorship.anchors
+          }
+          className="mt-2"
+        />
       </Part>
 
       {implemented.length > 0 && (
@@ -107,7 +115,13 @@ export function ReviewDetails({
             { label: "Hunks", value: stats.hunks },
             {
               label: "Lines",
-              value: <Lines additions={stats.additions} deletions={stats.deletions} />,
+              value: (
+                <Lines
+                  additions={stats.additions}
+                  deletions={stats.deletions}
+                  className="whitespace-normal"
+                />
+              ),
             },
           ]}
         />
@@ -190,9 +204,7 @@ export function FactsDetails({
           items={[
             {
               label: "Author",
-              value: `${summary.author.login} · ${humanize(summary.author.association.toLowerCase())}${
-                summary.author.bot ? " · bot" : ""
-              }`,
+              value: authorLine(summary.author),
             },
             {
               label: "Agents",
@@ -218,7 +230,13 @@ export function FactsDetails({
             { label: "Hunks", value: stats.hunks },
             {
               label: "Lines",
-              value: <Lines additions={stats.additions} deletions={stats.deletions} />,
+              value: (
+                <Lines
+                  additions={stats.additions}
+                  deletions={stats.deletions}
+                  className="whitespace-normal"
+                />
+              ),
             },
           ]}
         />
@@ -568,11 +586,30 @@ function Figures({ items }: { items: { label: string; value: ReactNode }[] }) {
       {items.map((item) => (
         <div key={item.label} className="rounded-md bg-surface-sunken px-3 py-2">
           <dt className="truncate text-xs text-tertiary">{item.label}</dt>
-          <dd className="text-lg font-medium tabular-nums">{item.value}</dd>
+          <dd className="text-lg font-medium tabular-nums [overflow-wrap:anywhere]">
+            {item.value}
+          </dd>
         </div>
       ))}
     </dl>
   );
+}
+
+/** The author's login, their association with the repository unless it is
+ *  none (GitHub's NONE), and whether they are a bot. */
+function authorLine({
+  login,
+  association,
+  bot,
+}: {
+  login: string;
+  association: string;
+  bot: boolean;
+}) {
+  const related = association && association.toUpperCase() !== "NONE";
+  return [login, related ? humanize(association.toLowerCase()) : "", bot ? "bot" : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function modelLine(items: string[]) {

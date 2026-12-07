@@ -1660,8 +1660,8 @@ func groupOperations() []Operation {
 			if c.Page.Group == "" || !validSegment(c.Page.Group) {
 				return OperationRequest{}, ErrNotCurrentPage
 			}
-			if body, _, err := c.get(ctx, "/api/groups/"+c.Page.Group, nil); err == nil && isUnit(body) {
-				return OperationRequest{}, errUnitFixed
+			if err := refuseUnit(ctx, c.callContext(), c.Page.Group); err != nil {
+				return OperationRequest{}, err
 			}
 			return OperationRequest{Target: TargetGroup + c.Page.Group, Vars: map[string]string{"id": c.Page.Group}, Body: json.RawMessage(`{}`)}, nil
 		},

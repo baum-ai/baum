@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,11 +39,16 @@ func linearIssue(key, title, description, projectID, project string) linear.Issu
 		Description: description, ProjectID: projectID, Project: project, ProjectDescription: "Make " + project + " work."}
 }
 
-// pull stores a pull request as the feature log lists it, updated at.
+// pull stores a pull request as the feature log lists it, updated at; a
+// "merged" one is closed and merged at.
 func pull(t *testing.T, f *fixture, number int, state, title, body, branch string, at time.Time) {
 	t.Helper()
-	if _, err := f.store.db.Exec(`INSERT INTO pull_request(repository, number, title, body, state, head_ref, head_sha, base_sha, created_at, updated_at)
-VALUES ('o/r',?,?,?,?,?,'h','b',?,?)`, number, title, body, state, branch, at.UnixMilli(), at.UnixMilli()); err != nil {
+	var merged *int64
+	if state == "merged" {
+		state, merged = "closed", new(at.UnixMilli())
+	}
+	if _, err := f.store.db.Exec(`INSERT INTO pull_request(repository, number, title, body, state, head_ref, head_sha, base_sha, created_at, updated_at, merged_at)
+VALUES ('o/r',?,?,?,?,?,'h','b',?,?,?)`, number, title, body, state, branch, at.UnixMilli(), at.UnixMilli(), merged); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -301,13 +307,203 @@ func TestLinearProjectScoperPacksABigProjectBySubIssueTree(t *testing.T) {
 	}
 	// Whole trees are packed, titled after their root; each unit lists only
 	// the issues its pull requests name.
-	tree, notes := byTitle["Launch: Launch everything"], byTitle["Launch: Release notes and 1 more"]
+	tree, notes := byTitle["Launch – Launch everything"], byTitle["Launch – Release notes and 1 more"]
 	if len(got) != 3 || len(tree.Members) != 9 || !slices.Equal(unitMembers(tree)[:2], []string{"lLAU-2", "lLAU-3"}) ||
 		!slices.Equal(unitMembers(notes), []string{"lLAU-4", "lLAU-5", "p57", "p58", "p59", "p60", "p61", "p62", "p63", "ss3"}) || len(tree.Reasons) != 3 {
 		t.Fatalf("%+v", got)
 	}
 	if notes.Kind != reviewgroups.KindChore || notes.Members[0].Reason != "An issue of the Linear project Launch that the unit's work names." {
 		t.Fatalf("%+v", notes)
+	}
+}
+
+func TestLinearProjectScoperKeepsSingleIssuesApartFromTrees(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	// LAU-1 and LAU-9 are single issues; LAU-5's tree has LAU-6 and
+	// LAU-7, which no work names together with LAU-5.
+	for key, title := range map[string]string{"LAU-1": "Release notes", "LAU-9": "Press kit", "LAU-5": "Site: build it"} {
+		issues.issues[key] = linearIssue(key, title, "", "p2", "Launch")
+	}
+	for _, key := range []string{"LAU-6", "LAU-7"} {
+		issue := linearIssue(key, "Page "+key, "", "p2", "Launch")
+		issue.Parent = "LAU-5"
+		issues.issues[key] = issue
+	}
+	// Nine open pull requests: one on LAU-1, two on LAU-9, six in LAU-5's
+	// tree. In key order LAU-1 would have filled the tree's unit.
+	for n, key := range []string{"LAU-1", "LAU-9", "LAU-9", "LAU-6", "LAU-6", "LAU-6", "LAU-7", "LAU-7", "LAU-7"} {
+		pull(t, f, 70+n, "open", key+": launch", "", "launch", f.clock.now)
+	}
+	scoper := &LinearScoper{Project: true, Store: f.store, Units: units, Linear: issues}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := units.Units(ctx, "o/r", LinearProjectScoperName)
+	byTitle := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		byTitle[u.Title] = u
+	}
+	tree, single := byTitle["Launch – Site: build it"], byTitle["Launch – Release notes and 1 more"]
+	if len(got) != 3 || !slices.Equal(unitMembers(tree), []string{"lLAU-6", "lLAU-7", "p73", "p74", "p75", "p76", "p77", "p78"}) ||
+		!slices.Equal(unitMembers(single), []string{"lLAU-1", "lLAU-9", "p70", "p71", "p72"}) {
+		t.Fatalf("%+v", got)
+	}
+	// The reasons name only issues the unit lists, a tree whose root is
+	// not one by its title.
+	if r := tree.Reasons[2]; !strings.HasSuffix(r, `this is the work on the sub-issue trees of "Site: build it".`) {
+		t.Fatal(r)
+	}
+	if r := single.Reasons[2]; !strings.HasSuffix(r, "this is the work on the issues LAU-1 and LAU-9.") {
+		t.Fatal(r)
+	}
+}
+
+func TestLinearScoperLeavesOutPullRequestsClosedUnmerged(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	// Eight pull requests closed unmerged would fill WID-3's unit before
+	// its merged one.
+	pull(t, f, 30, "merged", "Fix login, part one", "Fixes WID-3", "one", f.clock.now.Add(-time.Hour))
+	for n := 31; n < 39; n++ {
+		pull(t, f, n, "closed", "Try fixing login", "Fixes WID-3", "try", f.clock.now)
+	}
+	// Closed unmerged work alone makes no unit either.
+	issues.issues["WID-4"] = linearIssue("WID-4", "Abandoned", "", "", "")
+	pull(t, f, 39, "closed", "WID-4: abandoned", "", "wid-4", f.clock.now)
+	scoper := &LinearScoper{Store: f.store, Units: units, Linear: issues}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := units.Units(ctx, "o/r", LinearIssueScoperName)
+	byTitle := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		byTitle[u.Title] = u
+	}
+	if len(got) != 2 || !slices.Equal(unitMembers(byTitle["Fix login"]), []string{"lWID-3", "p12", "p30"}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestLinearScoperCountsLinearReferencesInADescriptionAsFirm(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	issues.issues["WID-4"] = linearIssue("WID-4", "Cursor reviews", "", "", "")
+	issues.issues["WID-5"] = linearIssue("WID-5", "Linked issues", "", "", "")
+	issues.issues["WID-6"] = linearIssue("WID-6", "Another workspace", "", "", "")
+	pull(t, f, 40, "open", "Let Cursor review", "## Summary\n\nStuff.\n\nLinear: WID-4", "cursor", f.clock.now)
+	pull(t, f, 41, "open", "Read linked issues", "[Linked issues](https://linear.app/w/issue/WID-5/linked-issues)", "issues", f.clock.now)
+	// In prose a link is in passing; a pull request naming its own issue
+	// is not moved to the one it is blocked by.
+	pull(t, f, 42, "open", "More linked issues", "See https://linear.app/w/issue/WID-5/linked-issues for the plan.", "more", f.clock.now)
+	pull(t, f, 43, "open", "Cache more", "Blocked by https://linear.app/w/issue/WID-5", "sam/wid-1-more", f.clock.now)
+	// A link to another workspace's WID-6 is not the connected one's.
+	pull(t, f, 44, "open", "Elsewhere", "https://linear.app/other/issue/WID-6", "elsewhere", f.clock.now)
+	pull(t, f, 45, "open", "Elsewhere too", "Fixes https://linear.app/other/issue/WID-6", "elsewhere-too", f.clock.now)
+	scoper := &LinearScoper{Store: f.store, Units: units, Linear: issues}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := units.Units(ctx, "o/r", LinearIssueScoperName)
+	byTitle := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		byTitle[u.Title] = u
+	}
+	cursor, linked := byTitle["Cursor reviews"], byTitle["Linked issues"]
+	if len(got) != 4 || !slices.Equal(unitMembers(cursor), []string{"lWID-4", "p40"}) || !slices.Equal(unitMembers(linked), []string{"lWID-5", "p41", "p42"}) ||
+		!slices.Equal(unitMembers(byTitle["Cache sessions"]), []string{"lWID-1", "p10", "p43", "ss1"}) {
+		t.Fatalf("%+v", got)
+	}
+	if m := cursor.Members[1]; m.Confidence != 0.9 || m.Reason != "Names WID-4 in its description's Linear reference." {
+		t.Fatalf("%+v", m)
+	}
+	if m := linked.Members[2]; m.Confidence != 0.7 || m.Reason != "Names WID-5 in its description." {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestLinearReferencesReadLinesOfIssuesAlone(t *testing.T) {
+	cases := map[string][]issueRef{}
+	cases["Linear: WID-1719"] = []issueRef{{"WID-1719", ""}}
+	cases["Linear issue: wid-2, WID-1."] = []issueRef{{"WID-2", ""}, {"WID-1", ""}}
+	cases["- Tracking: [WID-3](https://linear.app/acme/issue/WID-3)"] = []issueRef{{"WID-3", "acme"}}
+	cases["https://linear.app/Acme/issue/WID-4/a-title"] = []issueRef{{"WID-4", "Acme"}}
+	cases["[Auth, roles and permissions](https://linear.app/acme/issue/WID-16)"] = []issueRef{{"WID-16", "acme"}}
+	cases["Notes\nIssue: WID-5 & https://linear.app/acme/issue/WID-6/"] = []issueRef{{"WID-5", ""}, {"WID-6", "acme"}}
+	// Prose, lists, bare keys and labels mid-line are not references.
+	for _, text := range []string{
+		"Plan: https://linear.app/acme/issue/WID-7/a-title",
+		"Blocked by https://linear.app/acme/issue/WID-8",
+		"See also https://linear.app/acme/issue/WID-9",
+		"Follow-up to [WID-10](https://linear.app/acme/issue/WID-10)",
+		"## Related\n\n- https://linear.app/acme/issue/WID-13\n* [WID-14](https://linear.app/acme/issue/WID-14)",
+		"Depends on:\n- https://linear.app/acme/issue/WID-15",
+		"WID-11",
+		"Non-linear: utf-8",
+		"Linear is great. Depends on WID-12.",
+	} {
+		cases[text] = nil
+	}
+	for text, want := range cases {
+		if got := linearReferences(text); !slices.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestLinearScoperTakesTheKindFromLabelsWithoutSessions(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	login := issues.issues["WID-3"]
+	login.Labels = []string{"Frontend", "Bug"}
+	issues.issues["WID-3"] = login
+	cache := issues.issues["WID-1"]
+	cache.Labels = []string{"Bug"}
+	issues.issues["WID-1"] = cache
+	scoper := &LinearScoper{Store: f.store, Units: units, Linear: issues}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := units.Units(ctx, "o/r", LinearIssueScoperName)
+	byTitle := map[string]reviewgroups.Unit{}
+	for _, u := range got {
+		byTitle[u.Title] = u
+	}
+	// WID-3's unit has no session: its Bug label makes it a fix. WID-1's
+	// session's scope says feature, which wins over its label.
+	if byTitle["Fix login"].Kind != reviewgroups.KindFix || byTitle["Cache sessions"].Kind != reviewgroups.KindFeature {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestLinearScoperListsAFewKeysInAReason(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	// The session names WID-1, which a pull request names, and 28 more.
+	keys := []ScopeIssueKey{{Key: "WID-1", Sources: []string{"pull_request"}}}
+	for n := 10; n < 38; n++ {
+		key := "WID-" + strconv.Itoa(n)
+		issues.issues[key] = linearIssue(key, "Task "+key, "", "p1", "Speed")
+		keys = append(keys, ScopeIssueKey{Key: key, Sources: []string{"pull_request"}})
+	}
+	if err := f.store.putScope(ctx, SessionScope{Agent: "claude-code", SessionID: "s9", Repository: "o/r", Kind: reviewgroups.KindFeature,
+		Title: "t", Intent: "i", IssueKeys: keys, ExtractedAt: f.clock.now}); err != nil {
+		t.Fatal(err)
+	}
+	scoper := &LinearScoper{Project: true, Store: f.store, Units: units, Linear: issues}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := units.Units(ctx, "o/r", LinearProjectScoperName)
+	if len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	i := slices.IndexFunc(got[0].Members, func(m reviewgroups.Member) bool { return m.Ref == reviewgroups.SessionRef("s9") })
+	if i < 0 || got[0].Members[i].Reason != "Names WID-1, WID-10, WID-11 and 26 more in its pull requests." {
+		t.Fatalf("%+v", got[0].Members)
+	}
+	if someOf([]string{"a", "b", "c"}) != "a, b and c" {
+		t.Fatal(someOf([]string{"a", "b", "c"}))
 	}
 }
 
@@ -387,7 +583,7 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Turning the session scoper off removes only its unit; on again (the
-	// default, every scoper), it comes back under its ID.
+	// default), it comes back under its ID.
 	issues.err = nil
 	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
 	scopers.Refresh(ctx, "o/r", true)
@@ -488,6 +684,55 @@ func (r fixedRunner) Run(ctx context.Context, repository string) error {
 	return err
 }
 
+func TestUnitScopersDisconnectedRemovesTheLinearUnitsUntilLinearConnects(t *testing.T) {
+	ctx := context.Background()
+	f, units, issues := newLinearFixture(t)
+	f.registry.prefs.Automatic = true
+	session := &SessionScoper{Scopes: &Scopes{Store: f.store, Registry: f.registry}, Units: units}
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Session: session,
+		Others: map[string]UnitRunner{
+			LinearIssueScoperName:   &LinearScoper{Store: f.store, Units: units, Linear: issues},
+			LinearProjectScoperName: &LinearScoper{Project: true, Store: f.store, Units: units, Linear: issues},
+		}}
+	f.registry.settings.UnitScopers = []string{SessionScoperName, LinearIssueScoperName, LinearProjectScoperName}
+	if err := scopers.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	scopers.Refresh(ctx, "o/r", false, RefreshScopers...)
+	ids := func(name string) []string {
+		got, _ := units.Units(ctx, "o/r", name)
+		out := []string{}
+		for _, u := range got {
+			out = append(out, u.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	issue, project, sessions := ids(LinearIssueScoperName), ids(LinearProjectScoperName), ids(SessionScoperName)
+	if len(issue) != 2 || len(project) != 1 || len(sessions) != 1 {
+		t.Fatal(issue, project, sessions)
+	}
+	// Linear needing reconnecting keeps them.
+	issues.err = linear.ErrNotConnected
+	scopers.Refresh(ctx, "o/r", false, RefreshScopers...)
+	if got := ids(LinearIssueScoperName); !slices.Equal(got, issue) {
+		t.Fatal(got)
+	}
+	// A disconnect removes the Linear levels' units only.
+	if err := scopers.Disconnected(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ids(LinearIssueScoperName)) != 0 || len(ids(LinearProjectScoperName)) != 0 || !slices.Equal(ids(SessionScoperName), sessions) {
+		t.Fatal(ids(LinearIssueScoperName), ids(LinearProjectScoperName), ids(SessionScoperName))
+	}
+	// Connecting again brings them back under their IDs.
+	issues.err = nil
+	scopers.Refresh(ctx, "o/r", true, LinearIssueScoperName, LinearProjectScoperName)
+	if !slices.Equal(ids(LinearIssueScoperName), issue) || !slices.Equal(ids(LinearProjectScoperName), project) {
+		t.Fatal(ids(LinearIssueScoperName), ids(LinearProjectScoperName))
+	}
+}
+
 func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 	ctx := context.Background()
 	f, units, issues := newLinearFixture(t)
@@ -512,6 +757,13 @@ func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 	again, allAgain := run()
 	if !slices.EqualFunc(again, chosen, func(a, b reviewgroups.Unit) bool { return a.ID == b.ID && a.Choice == b.Choice }) || len(allAgain) != 3 {
 		t.Fatalf("a second run chose %+v, then %+v", chosen, again)
+	}
+	// The default set leaves features out: the next run removes the
+	// feature unit, and the issue units are chosen instead.
+	f.registry.settings.UnitScopers = nil
+	chosen, all = run()
+	if len(all) != 2 || len(chosen) != 2 || slices.ContainsFunc(all, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {
+		t.Fatalf("chosen %+v of %+v", chosen, all)
 	}
 }
 

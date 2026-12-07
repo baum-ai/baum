@@ -306,7 +306,7 @@ var (
 )
 
 // UnitFacts reads what a review unit's page shows of its members beyond the
-// unit (reviewgroups.UnitsAPI.Facts): each pull request's title, state and the
+// unit (reviewgroups.Store.Facts): each pull request's title, state and the
 // issue keys its branch and title name, each root session's agent and scope
 // title, and each commit's subject and author as the time-window scoper read
 // them. A member the store does not hold is left out.

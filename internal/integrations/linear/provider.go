@@ -57,8 +57,10 @@ type Provider struct {
 	message    string
 	reconnect  bool
 	cache      map[string]cachedIssue
-	// Connected, when set, is called after a sign-in completes.
-	Connected func()
+	// Connected, when set, is called after a sign-in completes;
+	// Disconnected after a person disconnects, not when Linear only needs
+	// reconnecting or the credential store is locked.
+	Connected, Disconnected func()
 }
 
 func New(ctx context.Context, clientID string) *Provider {
@@ -130,6 +132,9 @@ func (p *Provider) Disconnect(ctx context.Context) error {
 	p.cache = nil
 	p.message = ""
 	p.reconnect = false
+	if p.Disconnected != nil {
+		go p.Disconnected()
+	}
 	return nil
 }
 func (p *Provider) stop() {
