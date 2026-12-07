@@ -913,8 +913,8 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     "\u201cSprint 48\u201d becomes your unit for its work, and \u201cReview the pull requests of a session together\u201d stays yours to switch back to.",
   );
   await expect(confirm).toContainText(
-    // The fixture's unit holds #7 too.
-    "It breaks up \u201cReuse the hosted review viewer\u201d and \u201cTidy the review header\u201d, which share its pull requests",
+    // The fixture's units hold #7 and #9 too.
+    "It breaks up \u201cReuse the hosted review viewer\u201d, \u201cApprove the fork's change\u201d and \u201cTidy the review header\u201d, which share its pull requests",
   );
   await shoot(page, "unit-use-confirm", confirm);
   expect(sent).toEqual([]);
