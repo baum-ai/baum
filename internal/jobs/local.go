@@ -148,7 +148,7 @@ func (l *Local) Prepare(ctx context.Context, item Item) (Prepared, string, error
 	if e != nil {
 		return Prepared{}, "", e
 	}
-	cfg, e := l.resolve(ctx)
+	cfg, e := l.resolveReview(ctx, item.Group != "")
 	if e != nil {
 		return Prepared{}, "", e
 	}
@@ -368,6 +368,19 @@ func (l *Local) resolve(ctx context.Context) (config.Config, error) {
 	return prefs.Resolve(l.Config), nil
 }
 
+// resolveReview is resolve for a review: a group's or a unit's (group) with
+// the preferences' unit agent, when set (repos.Preferences.ResolveUnit).
+func (l *Local) resolveReview(ctx context.Context, group bool) (config.Config, error) {
+	prefs, e := l.Registry.Preferences(ctx)
+	if e != nil {
+		return config.Config{}, e
+	}
+	if group {
+		return prefs.ResolveUnit(prefs.Resolve(l.Config)), nil
+	}
+	return prefs.Resolve(l.Config), nil
+}
+
 // resolveFix is resolve for a fix: the preferences' fix agent, when set,
 // replaces the review's backend and model (repos.Preferences.ResolveFix).
 // network is whether the fix agent's commands may reach the network
@@ -396,6 +409,9 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		return nil, e
 	}
 	cfg := prefs.Resolve(l.Config)
+	if p.Group != "" {
+		cfg = prefs.ResolveUnit(cfg)
+	}
 	repository, e := github.ParseRepository(c.Repository)
 	if e != nil {
 		return nil, e

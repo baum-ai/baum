@@ -264,6 +264,15 @@ type Preferences struct {
 	// means on. Unlike FixModel and FixEffort it applies with or without a
 	// FixBackend.
 	FixNetwork *bool `json:"fix_network,omitempty"`
+	// UnitBackend, UnitModel and UnitEffort choose the agent that writes the
+	// reviews of several pull requests, a review unit's or a group's
+	// (ResolveUnit). A nil UnitBackend means the same as reviews; an empty
+	// UnitModel is the unit backend's default model and an empty UnitEffort
+	// its own effort. The Claude Code configuration directory and Codex home
+	// stay the reviews'.
+	UnitBackend *config.Backend `json:"unit_backend,omitempty"`
+	UnitModel   *string         `json:"unit_model,omitempty"`
+	UnitEffort  *string         `json:"unit_effort,omitempty"`
 	// ClaudeConfigDir and FixClaudeConfigDir are the Claude Code
 	// configuration directories reviews (with data extraction) and fixes run
 	// Claude Code with (config.Config.ClaudeConfigDir), absolute paths; nil
@@ -502,7 +511,19 @@ func (p Preferences) Validate() error {
 	if p.FixBackend == nil && p.FixModel != nil && strings.TrimSpace(*p.FixModel) != "" {
 		return errors.New("choose the agent for fixes before its model")
 	}
-	for _, effort := range []*string{p.Effort, p.FixEffort, p.Decisions.Effort} {
+	if p.UnitBackend != nil && *p.UnitBackend != config.BackendClaude && *p.UnitBackend != config.BackendCodex {
+		return errors.New("unit reviews run with Claude Code or Codex only")
+	}
+	if p.UnitModel != nil && len(*p.UnitModel) > 256 {
+		return errors.New("unit review model must be at most 256 bytes")
+	}
+	if p.UnitBackend == nil && p.UnitModel != nil && strings.TrimSpace(*p.UnitModel) != "" {
+		return errors.New("choose the agent for unit reviews before its model")
+	}
+	if p.UnitBackend == nil && p.UnitEffort != nil && *p.UnitEffort != "" {
+		return errors.New("choose the agent for unit reviews before its effort")
+	}
+	for _, effort := range []*string{p.Effort, p.FixEffort, p.UnitEffort, p.Decisions.Effort} {
 		if effort != nil && !config.ValidEffort(*effort) {
 			return fmt.Errorf("unknown reasoning effort %q; use %s or leave it empty for the agent's own", *effort, strings.Join(config.Efforts, ", "))
 		}
@@ -642,6 +663,27 @@ func (p Preferences) ResolveFix(review config.Config) config.Config {
 	return review
 }
 
+// ResolveUnit gives the config a review of several pull requests (a review
+// unit's or a group's) runs with, from review, the config already resolved
+// for reviews. A set UnitBackend replaces the review backend, model and
+// effort, and takes UnitModel and UnitEffort (empty for the backend's own);
+// without one the review follows the reviews. The Claude Code configuration
+// directory and Codex home stay the reviews', each read only by its agent.
+func (p Preferences) ResolveUnit(review config.Config) config.Config {
+	if p.UnitBackend == nil {
+		return review
+	}
+	review.Backend = *p.UnitBackend
+	review.Model, review.Effort = "", ""
+	if p.UnitModel != nil {
+		review.Model = strings.TrimSpace(*p.UnitModel)
+	}
+	if p.UnitEffort != nil {
+		review.Effort = *p.UnitEffort
+	}
+	return review
+}
+
 // ClaudeConfigDirs are the Claude Code configuration directories chosen for
 // the runs that use Claude Code, the reviews', the fixes' then data
 // extraction's, once each, with global the config file's. A directory chosen
@@ -668,7 +710,7 @@ func (p Preferences) CodexHomes(global config.Config) []string {
 	})
 }
 
-// runDirs is dir of the configs of reviews, fixes and data extraction (only
+// runDirs is dir of the configs of reviews, fixes, unit reviews and data extraction (only
 // while it is on), once each and without empty ones.
 func (p Preferences) runDirs(global config.Config, dir func(config.Config) string) []string {
 	review := p.Resolve(global)
@@ -676,7 +718,7 @@ func (p Preferences) runDirs(global config.Config, dir func(config.Config) strin
 	if p.Decisions.Backend != nil {
 		extraction.Backend = *p.Decisions.Backend
 	}
-	uses := []config.Config{review, p.ResolveFix(review)}
+	uses := []config.Config{review, p.ResolveFix(review), p.ResolveUnit(review)}
 	if p.Decisions.Enabled == nil || *p.Decisions.Enabled {
 		uses = append(uses, extraction)
 	}

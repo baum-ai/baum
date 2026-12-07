@@ -152,6 +152,11 @@ export type ReviewDefaults = {
   fix_effort?: string;
   /** Whether the fix agent's commands get network access; absent is on. */
   fix_network?: boolean;
+  /** The agent of reviews of several pull requests (units and groups); an
+   *  empty `unit_backend` follows the review's. */
+  unit_backend?: string;
+  unit_model?: string;
+  unit_effort?: string;
   /** The Claude Code configuration directories reviews and fixes run with;
    *  empty leaves it to the environment, which gives
    *  `default_claude_config_dir`. `claude_config_dirs` are the ones baum
@@ -1294,6 +1299,101 @@ function FixesSection({
   );
 }
 
+/** The agent and model that review several pull requests together, a review
+ *  unit's or a group's: the review's, or one of its own. The units themselves
+ *  are found by data extraction (below). */
+function UnitReviewsSection({
+  defaults,
+  changed,
+  signedOut = [],
+}: {
+  defaults: ReviewDefaults;
+  changed: () => Promise<void>;
+  /** Harnesses the desktop app found signed out. */
+  signedOut?: readonly string[];
+}) {
+  const review = shownBackend(defaults.backend);
+  const savedBackend = defaults.unit_backend ?? "";
+  const saved = {
+    backend: savedBackend,
+    model: savedBackend ? defaults.unit_model || (modelPresets[savedBackend]?.[0] ?? "") : "",
+    effort: savedBackend ? (defaults.unit_effort ?? "") : "",
+  };
+  const key = JSON.stringify(saved);
+  const [draft, setDraft] = useState(saved);
+  const { save, error, status, failures } = useAutoSave(changed);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `saved`
+  useEffect(() => setDraft(saved), [key, failures]);
+  const change = (next: typeof saved) => {
+    setDraft(next);
+    save({ unit_backend: next.backend, unit_model: next.model, unit_effort: next.effort });
+  };
+  const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
+  const reviewAgent = [harnessName(review), reviewModel].filter(Boolean).join(" · ");
+  return (
+    <section aria-labelledby="settings-units-heading" className="settings-section">
+      <SectionHead
+        id="settings-units-heading"
+        title="Unit reviews"
+        detail="The agent that reviews several pull requests together: a review unit's or a group's review."
+        status={status}
+      />
+      {error ? <Alert>{error}</Alert> : null}
+      <div className="local-panel settings-list">
+        <SettingRow
+          pick
+          label="Agent"
+          htmlFor="unit-agent"
+          detail={
+            signedOut.includes(draft.backend) ? (
+              <SignedOutCaution backend={draft.backend} work="unit reviews" />
+            ) : null
+          }
+        >
+          <AgentSelect
+            id="unit-agent"
+            value={draft.backend}
+            options={fixHarnesses}
+            same={`Same as reviews (${reviewAgent})`}
+            signedOut={signedOut}
+            onChange={(backend) =>
+              change({
+                backend,
+                model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
+                effort: backend ? draft.effort : "",
+              })
+            }
+          />
+        </SettingRow>
+        {draft.backend ? (
+          <SettingRow pick label="Model" htmlFor="unit-model">
+            <div className="settings-pick">
+              <ModelField
+                key={draft.backend}
+                id="unit-model"
+                backend={draft.backend}
+                value={draft.model}
+                onChange={(model) => change({ ...draft, model })}
+              />
+              <EffortSelect
+                id="unit-effort"
+                label="Unit review reasoning effort"
+                value={draft.effort}
+                onChange={(effort) => change({ ...draft, effort })}
+              />
+            </div>
+          </SettingRow>
+        ) : null}
+      </div>
+      <p className="settings-footnote">
+        {draft.backend
+          ? "Unit reviews use this agent in every repository. Data extraction finds the units."
+          : "Unit reviews follow the review agent. Data extraction finds the units."}
+      </p>
+    </section>
+  );
+}
+
 /** The session panel's agents by the harness the other settings name them. */
 const panelHarness: Record<PanelAgent, string> = { "claude-code": "claude", codex: "codex" };
 const panelAgentOf = (harness: string): PanelAgent | "" =>
@@ -2082,6 +2182,11 @@ export function SettingsPage({
                       ? detectedHarnesses(setup.view.hooks.agents)
                       : undefined
                   }
+                  signedOut={signedOut}
+                />
+                <UnitReviewsSection
+                  defaults={defaults}
+                  changed={agentsChanged}
                   signedOut={signedOut}
                 />
                 {/* A new review harness changes what capture resolves to. */}

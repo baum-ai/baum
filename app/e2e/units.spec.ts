@@ -1285,3 +1285,39 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await expect(page).toHaveURL(/[?&]group=unit-e2e-split(&|$)/);
   await expect(page.getByRole("heading", { name: "Navigation" })).toBeVisible();
 });
+
+test("Settings chooses the agent and model of unit reviews, saved by the daemon", async ({
+  page,
+}) => {
+  await signIn(page);
+  await go(page, "page=settings&section=reviews");
+  const section = page.getByRole("region", { name: "Unit reviews" });
+  const agent = section.getByLabel("Agent", { exact: true });
+  // Until chosen, unit reviews follow the reviews' agent and model.
+  await expect(agent).toHaveValue("");
+  await expect(agent.locator("option:checked")).toHaveText(/^Same as reviews/);
+  await expect(section.getByLabel("Model", { exact: true })).toHaveCount(0);
+  // The save that carries a body, once the daemon answered it.
+  const saved = (body: string) =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/automatic") &&
+        response.request().method() === "PUT" &&
+        (response.request().postData() ?? "").includes(body),
+    );
+  await agent.selectOption("claude");
+  const chosen = saved('"unit_model":"claude-opus-5-5"');
+  await section.getByLabel("Model", { exact: true }).selectOption("claude-opus-5-5");
+  expect((await chosen).ok()).toBe(true);
+  await page.reload();
+  await expect(agent).toHaveValue("claude");
+  await expect(section.getByLabel("Model", { exact: true })).toHaveValue("claude-opus-5-5");
+  await shoot(page, "unit-settings", section);
+  // Following the reviews again keeps no model of its own.
+  const reset = saved('"unit_backend":""');
+  await agent.selectOption("");
+  expect((await reset).ok()).toBe(true);
+  await page.reload();
+  await expect(agent).toHaveValue("");
+  await expect(section.getByLabel("Model", { exact: true })).toHaveCount(0);
+});

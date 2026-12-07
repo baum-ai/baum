@@ -2068,7 +2068,13 @@ api/settings`. A chosen fix agent applies in every repository. A
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
-sandbox allows no connection, so it can't install dependencies. **Data
+sandbox allows no connection, so it can't install dependencies. **Unit
+reviews**, under Reviews, chooses the agent of the reviews of several pull
+requests (a review unit's or a group's) the same way: "Same as reviews (agent ·
+model)" by default, or Claude Code or Codex with a model and a reasoning
+effort, sent as `unit_backend`, `unit_model` and `unit_effort` (`""` returns
+to the reviews') and reported by `GET api/settings`; it keeps the reviews'
+account. Its footnote says data extraction finds the units. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default.
 

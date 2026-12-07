@@ -565,7 +565,11 @@ prepared and run as below, with its kind, intent and evidence.
    `sec_pr<number>_` and the section's own ID without `sec_`. A section
    whose details are pending or failed has "Details for this section are
    unavailable." in place of its summary.
-4. Writes the review in stages (`agent.Generator.StagedReview`) with the
+4. Writes the review in stages (`agent.Generator.StagedReview`), with the
+   unit reviews' agent when the person chose one in Settings
+   (`unit_backend`, `unit_model` and `unit_effort`,
+   `repos.Preferences.ResolveUnit`, read when the job is prepared and run)
+   and otherwise the reviews' backend and model, under one run's budget, with the
    unit prompts (`agent/prompt` `UnitPrompts`, version
    `unit-review-public-v2`): the staged review's prompts with
    `review-unit-public-v2.md` after the shared text. It leads the overview

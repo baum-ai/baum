@@ -386,6 +386,35 @@ func TestPreferencesFixAgent(t *testing.T) {
 	}
 }
 
+func TestPreferencesUnitAgent(t *testing.T) {
+	claude, codex, cursor := config.BackendClaude, config.BackendCodex, config.BackendCursorAgent
+	for _, b := range []*config.Backend{nil, &claude, &codex} {
+		if err := (Preferences{UnitBackend: b}).Validate(); err != nil {
+			t.Fatalf("%v rejected: %v", b, err)
+		}
+	}
+	if err := (Preferences{UnitBackend: &cursor}).Validate(); err == nil || err.Error() != "unit reviews run with Claude Code or Codex only" {
+		t.Fatalf("cursor-agent: %v", err)
+	}
+	opus, high := "claude-opus-5-5", "high"
+	if (Preferences{UnitModel: &opus}).Validate() == nil || (Preferences{UnitEffort: &high}).Validate() == nil {
+		t.Fatal("a unit model or effort without a unit agent accepted")
+	}
+	review := config.Config{Backend: config.BackendClaude, Model: "review-model", Effort: "low", ClaudeConfigDir: "/work"}
+	// The default follows the reviews: nothing changes until an agent is chosen.
+	if got := (Preferences{}).ResolveUnit(review); got.Backend != review.Backend || got.Model != review.Model || got.Effort != review.Effort {
+		t.Fatalf("same as reviews: %+v", got)
+	}
+	if got := (Preferences{UnitBackend: &codex}).ResolveUnit(review); got.Backend != config.BackendCodex || got.Model != "" || got.Effort != "" {
+		t.Fatalf("default model: %+v", got)
+	}
+	model := " claude-opus-5-5 "
+	got := (Preferences{UnitBackend: &claude, UnitModel: &model, UnitEffort: &high}).ResolveUnit(review)
+	if got.Backend != config.BackendClaude || got.Model != "claude-opus-5-5" || got.Effort != "high" || got.ClaudeConfigDir != "/work" {
+		t.Fatalf("unit agent: %+v", got)
+	}
+}
+
 func TestPreferencesExtractionBackend(t *testing.T) {
 	claude, codex, anthropic, cursor, auto := config.BackendClaude, config.BackendCodex, config.BackendAnthropic, config.BackendCursorAgent, config.BackendAuto
 	for _, b := range []*config.Backend{nil, &claude, &codex} {
