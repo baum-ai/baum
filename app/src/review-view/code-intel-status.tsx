@@ -1,0 +1,86 @@
+import { cn } from "@baum/viewer/components/classnames";
+import { useEffect, useState } from "react";
+import { NineDots } from "../nine-dots";
+import { visibleTimeout } from "../visible-interval";
+import { type IntelLanguage, type IntelStatus, intelStatus, useCodeIntel } from "./code-intel-api";
+
+const POLL_MS = 2000;
+const BUSY = new Set<IntelLanguage["state"]>(["preparing", "starting", "indexing"]);
+const WORD: Record<IntelLanguage["state"], string> = {
+  preparing: "Starting",
+  starting: "Starting",
+  indexing: "Indexing",
+  ready: "Ready",
+  unavailable: "Unavailable",
+  failed: "Failed",
+};
+
+/** What each language of the pull request's code has: its server is
+ *  starting, indexing or ready, or it cannot be (the reason in its tooltip).
+ *  Read while any is not ready; it never holds the diff back. */
+export function IntelStatusLine() {
+  const source = useCodeIntel();
+  const [status, setStatus] = useState<IntelStatus | null>(null);
+  useEffect(() => {
+    if (!source) return;
+    let live = true;
+    let cancel = () => {};
+    const abort = new AbortController();
+    const read = async () => {
+      try {
+        const next = await intelStatus(source, abort.signal);
+        if (!live) return;
+        setStatus(next);
+        if (next.languages.some((language) => BUSY.has(language.state)))
+          cancel = visibleTimeout(() => void read(), POLL_MS);
+      } catch {
+        if (live) setStatus(null);
+      }
+    };
+    void read();
+    return () => {
+      live = false;
+      abort.abort();
+      cancel();
+    };
+  }, [source]);
+  if (!status) return null;
+  if (status.languages.length === 0)
+    return status.unavailable ? (
+      <p title={status.unavailable} className="px-2.5 text-xs text-tertiary">
+        Code intelligence is off
+      </p>
+    ) : null;
+  return (
+    <ul aria-label="Code intelligence" className="flex flex-wrap gap-x-3 gap-y-1 px-2.5">
+      {status.languages.map((language) => {
+        const reason = language.detail?.split("\n")[0];
+        return (
+          <li
+            key={language.id}
+            title={reason ?? `${language.label}: ${WORD[language.state].toLowerCase()}`}
+            className="flex items-center gap-1.5 text-xs text-secondary"
+          >
+            {BUSY.has(language.state) ? (
+              <NineDots size={12} />
+            ) : (
+              <span
+                aria-hidden
+                className={cn(
+                  "size-1.5 rounded-full",
+                  language.state === "ready"
+                    ? "bg-status-positive"
+                    : language.state === "failed"
+                      ? "bg-status-critical"
+                      : "bg-status-caution",
+                )}
+              />
+            )}
+            {language.label}
+            <span className="text-tertiary">{WORD[language.state].toLowerCase()}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

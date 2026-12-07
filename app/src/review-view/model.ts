@@ -16,6 +16,7 @@ import {
   type ViewTile,
 } from "./document";
 import { isRecord, isString } from "../tiles/types";
+import { formatCodeItem, parseCodeItem } from "./code-place";
 import { fromV1 } from "./from-v1";
 
 import type { Tone, V2VerdictPoint } from "./document";
@@ -352,7 +353,7 @@ export function defaultSection(list: ListedSection[]): string | null {
 export type ViewPlace =
   | { tab: "overview" }
   | { tab: "sections"; section: string; item?: string; view?: SectionView }
-  | { tab: "code"; file: string | null };
+  | { tab: "code"; file: string | null; line?: number; whole?: "repo" | "external" };
 
 /** The page's place for a selection: the Summary is the Overview, a section
  *  or risk is How it works there (the Changes at its first section), the
@@ -381,7 +382,11 @@ export function placeOf(selection: Selection, review: ReviewV2): ViewPlace {
         ? { tab: "sections", section: selection.section, item: selection.id }
         : { tab: "overview" };
     case "tile": {
-      if (selection.id === CODE_PLACE) return { tab: "code", file: selection.item ?? null };
+      if (selection.id === CODE_PLACE) {
+        if (!selection.item) return { tab: "code", file: null };
+        const { path, line, whole } = parseCodeItem(selection.item);
+        return { tab: "code", file: path, ...(line ? { line } : {}), ...(whole ? { whole } : {}) };
+      }
       const section = sectionOfTile(review, selection.id);
       return section && known(section)
         ? { tab: "sections", section, item: `tile-${selection.id}` }
@@ -404,15 +409,23 @@ export function selectionOf(place: ViewPlace): Selection {
         ...(place.view && place.view !== "overview" ? { view: place.view } : {}),
       };
     case "code":
-      return { kind: "tile", id: CODE_PLACE, ...(place.file ? { item: place.file } : {}) };
+      return {
+        kind: "tile",
+        id: CODE_PLACE,
+        ...(place.file ? { item: formatCodeItem({ ...place, path: place.file }) } : {}),
+      };
   }
 }
 
 /** What a comment started on the page is about: the section read, the file
  *  open in Code, or the pull request on the Overview. */
 export function commentSelection(selection: Selection): Selection {
-  if (selection.kind === "tile" && selection.id === CODE_PLACE)
-    return selection.item ? { kind: "file", id: selection.item } : { kind: "summary" };
+  if (selection.kind === "tile" && selection.id === CODE_PLACE) {
+    const target = selection.item ? parseCodeItem(selection.item) : null;
+    return target && target.whole !== "external"
+      ? { kind: "file", id: target.path }
+      : { kind: "summary" };
+  }
   return selection;
 }
 

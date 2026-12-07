@@ -8138,3 +8138,43 @@ dialog.tile-import-dialog .local-dialog-actions {
   background-color: var(--status-caution);
   color: var(--surface-card);
 }
+
+/* The name under the pointer in Files changed's code intelligence
+   (review-view/code-intel-surface.tsx): the one a hover is about, and the one
+   a held ⌘ or Ctrl would go to the definition of. */
+::highlight(code-intel-token) {
+  background-color: color-mix(in srgb, var(--accent-600) 18%, transparent);
+}
+::highlight(code-intel-link) {
+  text-decoration: underline;
+  text-decoration-color: var(--text-link);
+  color: var(--text-link);
+}
+/* A line that was gone to flashes once; the file view's, and the diff's row. */
+@keyframes code-line-flash {
+  from {
+    background-color: color-mix(in srgb, var(--status-caution) 45%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+[data-flash] > td {
+  animation: code-line-flash 1.6s ease-out;
+}
+.local-file-line[data-flash] {
+  animation: code-line-flash 1.6s ease-out;
+}
+/* Lines this pull request changed, in a whole file. */
+.local-file-line[data-changed] {
+  background: var(--status-positive-bg);
+}
+.local-file-line[data-changed] .local-file-number {
+  background: var(--status-positive-bg);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-flash] > td,
+  .local-file-line[data-flash] {
+    animation: none;
+  }
+}

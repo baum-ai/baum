@@ -21,6 +21,18 @@ import { Button, SegmentedControl } from "@baum/viewer/components/ui";
 import { codeDiffHunk, indexedHunkFromFilePatch } from "@baum/viewer/patch";
 import { hunkUrl, type IndexedHunk, type ReviewDocument } from "@baum/viewer/review-document";
 import { LoadingStatus } from "../nine-dots";
+import { RepositoryFileView } from "../repository-file";
+import {
+  CodeIntelContext,
+  type IntelLocation,
+  displayOf,
+  intelExternalSource,
+  intelFileSource,
+  useCodeIntel,
+} from "./code-intel-api";
+import { IntelStatusLine } from "./code-intel-status";
+import { IntelSurface } from "./code-intel-surface";
+import { type CodeTarget, formatCodeItem, lineInHunks } from "./code-place";
 import { MAC } from "../shortcuts";
 import { FindBar } from "./find-bar";
 import { filterFiles, matchPath } from "./file-search";
@@ -54,6 +66,10 @@ function revealIn(list: HTMLElement, row: HTMLElement) {
  *  changed is come back to. */
 const closedFolds = new Map<string, ReadonlySet<string>>();
 
+/** The scroll of a place the reader left by going to a definition, so Back
+ *  finds them where they were. Kept for the life of the page. */
+const leftAt = new Map<string, number>();
+
 /** The pane of the compared versions that last had a click or the focus. */
 let lastPane: Element | null = null;
 
@@ -71,17 +87,26 @@ export function CodeTab({
   document,
   files,
   file,
+  target,
   list,
   idPrefix,
   context,
+  historical = false,
 }: {
   document: ReviewDocument;
   files: ViewFile[];
   file: ViewFile | undefined;
+  /** What the address names beyond the file: a line, or a whole file. */
+  target?: CodeTarget | null;
   list: ListedSection[];
   idPrefix: string;
   context: ReviewPlaceContext;
+  /** An earlier version, which has no code intelligence (the daemon reads the
+   *  head being reviewed). */
+  historical?: boolean;
 }) {
+  const hosted = useCodeIntel();
+  const intel = historical ? null : hosted;
   const [grouping, setGrouping] = useFileGrouping();
   const [generatedOpen, setGeneratedOpen] = useState(file?.group === "Generated");
   // A generated file opened by the keys shows its row.
@@ -165,6 +190,36 @@ export function CodeTab({
     context.select(selectionOf({ tab: "code", file: path }));
     showTop();
   };
+  // Going to a definition: in this pull request's diff when the line is in
+  // it, else the whole file. The place left keeps its scroll for Back.
+  const placeKey = target ? formatCodeItem(target) : (file?.path ?? "");
+  const restore = useMemo(() => leftAt.get(`${foldKey}|${placeKey}`), [foldKey, placeKey]);
+  const openLocation = (location: IntelLocation) => {
+    const diff = column.current;
+    if (diff) leftAt.set(`${foldKey}|${placeKey}`, scrollerOf(diff).scrollTop);
+    const changed = location.where === "repo" && files.find((each) => each.path === location.path);
+    context.select(
+      selectionOf({
+        tab: "code",
+        file: location.path,
+        line: location.line,
+        ...(location.where !== "repo"
+          ? { whole: "external" as const }
+          : changed && lineInHunks(changed.hunks, location.line)
+            ? {}
+            : { whole: "repo" as const }),
+      }),
+    );
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a place is returned to once, as it is drawn
+  useEffect(() => {
+    if (restore === undefined || !column.current) return;
+    const scroller = scrollerOf(column.current);
+    const frame = requestAnimationFrame(() => {
+      scroller.scrollTop = restore;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [placeKey, restore]);
   // A search opens every directory with a match, so a fold made then would
   // not show: it is not made.
   const toggle = (path: string, open: boolean) => {
@@ -201,6 +256,7 @@ export function CodeTab({
   // the files.
   const fileList = useRef<HTMLElement>(null);
   const hasFiles = files.length > 0;
+  const whole = target?.whole;
   // Arriving on the tab is not opening a file: the place lands as any other.
   const shownPath = useRef(openPath);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the open file's change moves the marked row
@@ -209,7 +265,7 @@ export function CodeTab({
     const row = nav?.querySelector<HTMLElement>(':scope li [aria-pressed="true"]');
     const opened = shownPath.current !== openPath;
     shownPath.current = openPath;
-    if (opened) showTop();
+    if (opened && !target?.line) showTop();
     if (!nav || !row) return;
     // Opening the first file takes the list back to its top, with its
     // group's label; a regrouping or the Generated group opening does not.
@@ -294,123 +350,137 @@ export function CodeTab({
   };
   const controls = `${idPrefix}review-view-file`;
   return (
-    <div
-      ref={tab}
-      onPointerDownCapture={() => {
-        lastPane = tab.current;
-      }}
-      onFocusCapture={() => {
-        lastPane = tab.current;
-      }}
-      className="grid min-w-0 gap-6 @lg:grid-cols-[13rem_minmax(0,1fr)] @3xl:grid-cols-[minmax(13rem,18rem)_minmax(0,1fr)]"
-    >
-      <nav
-        ref={fileList}
-        aria-label="Changed files"
-        className="-m-1 min-w-0 scroll-py-1 space-y-3 self-start overflow-y-auto p-1 @max-lg:max-h-[22vh] @lg:sticky @lg:top-0 @lg:max-h-[var(--files-max,70vh)] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-sm [&::-webkit-scrollbar-thumb]:bg-(--text-tertiary)"
+    <CodeIntelContext.Provider value={intel}>
+      <div
+        ref={tab}
+        onPointerDownCapture={() => {
+          lastPane = tab.current;
+        }}
+        onFocusCapture={() => {
+          lastPane = tab.current;
+        }}
+        className="grid min-w-0 gap-6 @lg:grid-cols-[13rem_minmax(0,1fr)] @3xl:grid-cols-[minmax(13rem,18rem)_minmax(0,1fr)]"
       >
-        <div className="relative">
-          <SearchIcon
-            size={14}
-            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tertiary"
+        <nav
+          ref={fileList}
+          aria-label="Changed files"
+          className="-m-1 min-w-0 scroll-py-1 space-y-3 self-start overflow-y-auto p-1 @max-lg:max-h-[22vh] @lg:sticky @lg:top-0 @lg:max-h-[var(--files-max,70vh)] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-sm [&::-webkit-scrollbar-thumb]:bg-(--text-tertiary)"
+        >
+          <IntelStatusLine />
+          <div className="relative">
+            <SearchIcon
+              size={14}
+              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tertiary"
+            />
+            <input
+              ref={search}
+              type="search"
+              aria-label="Search changed files"
+              placeholder="Search files"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setCursor(0);
+              }}
+              onKeyDown={onSearchKey}
+              className={cn(fieldClassName(), "w-full py-1 pl-8 text-base")}
+            />
+          </div>
+          <SegmentedControl<FileGrouping>
+            label="Group files by"
+            value={grouping}
+            items={FILE_GROUPINGS}
+            onChange={setGrouping}
+            className="w-full [&>button]:flex-1"
           />
-          <input
-            ref={search}
-            type="search"
-            aria-label="Search changed files"
-            placeholder="Search files"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setCursor(0);
-            }}
-            onKeyDown={onSearchKey}
-            className={cn(fieldClassName(), "w-full py-1 pl-8 text-base")}
-          />
+          {searching && ordered.length === 0 ? (
+            <p role="status" className="px-2.5 text-base text-secondary">
+              No files match
+            </p>
+          ) : grouping === "folder" ? (
+            <FileTree
+              rows={rows}
+              openPath={openPath}
+              cursorPath={cursorPath}
+              controls={controls}
+              marksOf={marksOf}
+              onSelect={open}
+              onToggle={toggle}
+              canFold={!searching}
+            />
+          ) : (
+            groups.map((group) => {
+              const folded = group.generated && !generatedOpen && !searching;
+              return (
+                <div key={group.key} className="min-w-0">
+                  {group.generated ? (
+                    <GeneratedToggle
+                      open={!folded}
+                      files={group.files.length}
+                      onToggle={() => setGeneratedOpen((value) => !value)}
+                      className="px-2.5 pb-1.5"
+                    />
+                  ) : (
+                    <GroupHeading group={group} grouping={grouping} />
+                  )}
+                  {folded ? null : (
+                    <ul className="flex flex-col gap-0.5">
+                      {group.files.map((member) => (
+                        <li key={member.path} className="min-w-0" title={member.path}>
+                          <FileRow
+                            file={member}
+                            showFolder
+                            active={member.path === openPath}
+                            cursor={member.path === cursorPath}
+                            marks={marksOf(member.path)}
+                            controls={controls}
+                            onSelect={() => open(member.path)}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </nav>
+        <div ref={column} className="min-w-0">
+          {finding && file && !whole ? (
+            <FindBar
+              rootId={controls}
+              path={file.path}
+              generated={file.group === "Generated"}
+              focus={findAsk}
+              slot={slot}
+              isActive={() => takesKeys(globalThis.document.activeElement)}
+              onClose={() => setFinding(false)}
+            />
+          ) : null}
+          {whole && target ? (
+            <WholeFile
+              key={`${whole}:${target.path}`}
+              target={target}
+              file={file}
+              idPrefix={idPrefix}
+              openLocation={openLocation}
+              context={context}
+            />
+          ) : file ? (
+            <FileView
+              key={file.path}
+              document={document}
+              file={file}
+              list={list}
+              idPrefix={idPrefix}
+              context={context}
+              line={restore === undefined ? target?.line : undefined}
+              openLocation={openLocation}
+            />
+          ) : null}
         </div>
-        <SegmentedControl<FileGrouping>
-          label="Group files by"
-          value={grouping}
-          items={FILE_GROUPINGS}
-          onChange={setGrouping}
-          className="w-full [&>button]:flex-1"
-        />
-        {searching && ordered.length === 0 ? (
-          <p role="status" className="px-2.5 text-base text-secondary">
-            No files match
-          </p>
-        ) : grouping === "folder" ? (
-          <FileTree
-            rows={rows}
-            openPath={openPath}
-            cursorPath={cursorPath}
-            controls={controls}
-            marksOf={marksOf}
-            onSelect={open}
-            onToggle={toggle}
-            canFold={!searching}
-          />
-        ) : (
-          groups.map((group) => {
-            const folded = group.generated && !generatedOpen && !searching;
-            return (
-              <div key={group.key} className="min-w-0">
-                {group.generated ? (
-                  <GeneratedToggle
-                    open={!folded}
-                    files={group.files.length}
-                    onToggle={() => setGeneratedOpen((value) => !value)}
-                    className="px-2.5 pb-1.5"
-                  />
-                ) : (
-                  <GroupHeading group={group} grouping={grouping} />
-                )}
-                {folded ? null : (
-                  <ul className="flex flex-col gap-0.5">
-                    {group.files.map((member) => (
-                      <li key={member.path} className="min-w-0" title={member.path}>
-                        <FileRow
-                          file={member}
-                          showFolder
-                          active={member.path === openPath}
-                          cursor={member.path === cursorPath}
-                          marks={marksOf(member.path)}
-                          controls={controls}
-                          onSelect={() => open(member.path)}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            );
-          })
-        )}
-      </nav>
-      <div ref={column} className="min-w-0">
-        {finding && file ? (
-          <FindBar
-            rootId={controls}
-            path={file.path}
-            generated={file.group === "Generated"}
-            focus={findAsk}
-            slot={slot}
-            isActive={() => takesKeys(globalThis.document.activeElement)}
-            onClose={() => setFinding(false)}
-          />
-        ) : null}
-        {file ? (
-          <FileView
-            key={file.path}
-            document={document}
-            file={file}
-            list={list}
-            idPrefix={idPrefix}
-            context={context}
-          />
-        ) : null}
       </div>
-    </div>
+    </CodeIntelContext.Provider>
   );
 }
 
@@ -615,14 +685,22 @@ function FileView({
   list,
   idPrefix,
   context,
+  line,
+  openLocation,
 }: {
   document: ReviewDocument;
   file: ViewFile;
   list: ListedSection[];
   idPrefix: string;
   context: ReviewPlaceContext;
+  /** The line to scroll to and flash. */
+  line?: number;
+  openLocation: (location: IntelLocation) => void;
 }) {
-  const [shown, setShown] = useState(file.group !== "Generated");
+  const intel = useCodeIntel();
+  const [shown, setShown] = useState(file.group !== "Generated" || line !== undefined);
+  useRevealLine(`${idPrefix}review-view-file`, line, shown);
+  const removed = file.hunks.every((hunk) => hunk.change === "removed");
   const explained = file.sections.flatMap((id) => {
     const entry = list.find((section) => section.id === id);
     return entry ? [entry] : [];
@@ -641,6 +719,22 @@ function FileView({
         ))}
       </p>
     ) : null;
+  const note = (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {where}
+      {intel && !removed ? (
+        <Button
+          variant="ghost"
+          size="compact"
+          onClick={() =>
+            context.select(selectionOf({ tab: "code", file: file.path, whole: "repo" }))
+          }
+        >
+          View whole file
+        </Button>
+      ) : null}
+    </div>
+  );
   // The diff's header names the file, with where it is explained under its
   // path; without a diff on show, a heading says both.
   const heading = (
@@ -648,7 +742,7 @@ function FileView({
       <h2 className="font-mono text-base font-medium text-primary [overflow-wrap:anywhere]">
         {file.path}
       </h2>
-      {where}
+      {note}
     </div>
   );
   return (
@@ -658,12 +752,9 @@ function FileView({
       className="min-w-0 space-y-3"
     >
       {shown ? (
-        <FileDiff
-          document={document}
-          file={file}
-          context={context}
-          header={{ heading, note: where }}
-        />
+        <IntelSurface path={file.path} open={openLocation}>
+          <FileDiff document={document} file={file} context={context} header={{ heading, note }} />
+        </IntelSurface>
       ) : (
         <>
           {heading}
@@ -769,5 +860,95 @@ export function FileDiff({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** Scrolls the open diff to the head's `line` and flashes it, once its rows
+ *  are drawn (the patch may still be loading). */
+function useRevealLine(rootId: string, line: number | undefined, shown: boolean) {
+  useEffect(() => {
+    if (!line || !shown) return;
+    const started = performance.now();
+    let frame = 0;
+    let timer: number | undefined;
+    let row: HTMLElement | null | undefined;
+    const attempt = () => {
+      row = globalThis.document
+        .getElementById(rootId)
+        ?.querySelector<HTMLElement>(`tr[data-new-line="${line}"]`);
+      if (row) {
+        row.scrollIntoView?.({ block: "center" });
+        row.setAttribute("data-flash", "");
+        const flashed = row;
+        timer = window.setTimeout(() => flashed.removeAttribute("data-flash"), 1700);
+      } else if (performance.now() - started < 4000) frame = requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      row?.removeAttribute("data-flash");
+    };
+  }, [rootId, line, shown]);
+}
+
+/** A file of the repository, whole at the review's head (or outside it,
+ *  read-only), scrolled to a line. The lines this pull request changed are
+ *  tinted, and its names are navigable like the diff's. */
+function WholeFile({
+  target,
+  file,
+  idPrefix,
+  openLocation,
+  context,
+}: {
+  target: CodeTarget;
+  file: ViewFile | undefined;
+  idPrefix: string;
+  openLocation: (location: IntelLocation) => void;
+  context: ReviewPlaceContext;
+}) {
+  const hosted = useCodeIntel();
+  const outside = target.whole === "external";
+  const changed = useMemo(() => {
+    const lines = new Set<number>();
+    for (const hunk of file?.hunks ?? [])
+      for (const each of hunk.diff?.lines ?? []) if (each.kind === "add") lines.add(each.new_line);
+    return lines;
+  }, [file]);
+  if (!hosted) return <p className="text-base text-secondary">This file can't be read here.</p>;
+  const name = outside ? displayOf(target.path) : target.path;
+  return (
+    <section id={`${idPrefix}review-view-file`} aria-label={name} className="min-w-0 space-y-3">
+      <div className="space-y-1">
+        <h2 className="font-mono text-base font-medium text-primary [overflow-wrap:anywhere]">
+          {name}
+        </h2>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="text-xs text-secondary">
+            {outside ? "Outside this repository" : "The whole file, as of the review's head"}
+          </p>
+          {file ? (
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => context.select(selectionOf({ tab: "code", file: file.path }))}
+            >
+              View the diff
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      <CodeIntelContext.Provider value={outside ? null : hosted}>
+        <IntelSurface path={target.path} open={openLocation}>
+          <RepositoryFileView
+            reference={{ path: target.path, symbol: null }}
+            source={outside ? intelExternalSource(hosted) : intelFileSource(hosted)}
+            line={target.line}
+            changed={changed}
+          />
+        </IntelSurface>
+      </CodeIntelContext.Provider>
+    </section>
   );
 }
