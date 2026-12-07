@@ -69,12 +69,12 @@ func (p *process) indexing() bool {
 	return len(p.progress) > 0
 }
 
-// startProcess runs binary for s in w. The caller holds m.mu.
-func (m *Manager) startProcess(w *workspace, s *server, binary string) (*process, error) {
+// startProcess runs binary for s in w with env. It runs outside m.mu.
+func (m *Manager) startProcess(w *workspace, s *server, binary string, env []string) (*process, error) {
 	ctx, cancel := context.WithCancel(m.life)
 	cmd := exec.CommandContext(ctx, binary, s.args...)
 	cmd.Dir = w.dir
-	cmd.Env = m.serverEnv(s)
+	cmd.Env = env
 	procgroup.Configure(cmd)
 	cmd.WaitDelay = stopGrace
 	stdin, err := cmd.StdinPipe()

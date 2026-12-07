@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -509,4 +510,107 @@ func TestServerThatStopsReading(t *testing.T) {
 	within("Status", func() { f.m.Status(f.target, []string{"big.go"}) })
 	within("sweep", f.m.sweep)
 	within("Close", f.m.Close)
+}
+
+// A workspace that could not be prepared is prepared again once
+// retryFailed has passed, so fetching the head fixes it, and it holds no
+// place among MaxWorkspaces meanwhile.
+func TestFailedWorkspaceIsRetried(t *testing.T) {
+	f := newFixture(t, Options{MaxWorkspaces: 1})
+	upstream := filepath.Join(t.TempDir(), "upstream")
+	gitIn(t, filepath.Dir(upstream), "clone", "-q", f.clone, upstream)
+	write(t, filepath.Join(upstream, "new.go"), "package main\n")
+	gitIn(t, upstream, "add", "new.go")
+	gitIn(t, upstream, "commit", "-q", "-m", "New")
+	missing := Target{Clone: f.clone, Repository: repository, Head: gitIn(t, upstream, "rev-parse", "HEAD")}
+	hover := Query{Kind: KindHover, Path: "main.go", Line: 1}
+
+	if a, err := f.m.Query(context.Background(), missing, hover); err != nil || !strings.Contains(a.Unavailable, "does not have the pull request's head commit") {
+		t.Fatalf("missing head = %+v, %v", a, err)
+	}
+	if a := f.query(t, hover); a.Hover == nil {
+		t.Fatalf("another review while one failed = %+v", a)
+	}
+	gitIn(t, f.clone, "fetch", "-q", upstream, "HEAD")
+	if a, _ := f.m.Query(context.Background(), missing, hover); !strings.Contains(a.Unavailable, "does not have") {
+		t.Errorf("within the backoff = %+v", a)
+	}
+	f.clock.advance(retryFailed + keepUsed)
+	if a, err := f.m.Query(context.Background(), missing, hover); err != nil || a.Hover == nil {
+		t.Fatalf("after fetching = %+v, %v", a, err)
+	}
+	if s := f.m.Status(missing, []string{"main.go"}); s.Languages[0].State == StateUnavailable {
+		t.Errorf("status after fetching = %+v", s)
+	}
+}
+
+// With no server that can run, the status checks nothing out.
+func TestStatusWithoutServersPreparesNothing(t *testing.T) {
+	f := newFixture(t, Options{})
+	f.m.locate = locator{lookPath: func(string) (string, error) { return "", exec.ErrNotFound }}
+	status := f.m.Status(f.target, []string{"main.go", "lib.rs", "web/app.ts"})
+	if len(status.Languages) != 3 {
+		t.Fatalf("status = %+v", status)
+	}
+	for _, lang := range status.Languages {
+		if lang.State != StateUnavailable || !strings.Contains(lang.Detail, "needs") {
+			t.Errorf("%+v", lang)
+		}
+	}
+	f.m.mu.Lock()
+	n := len(f.m.workspaces)
+	f.m.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d workspaces", n)
+	}
+	if entries, _ := os.ReadDir(f.m.opts.Dir); len(entries) != 0 {
+		t.Errorf("checked out %v", entries)
+	}
+}
+
+// A server that is slow to start (here, reading the rustup toolchain) does
+// not hold up the status or other queries.
+func TestSlowStartHoldsNothingUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as rustup")
+	}
+	f := newFixture(t, Options{})
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "rustup"), "#!/bin/sh\nsleep 3\necho 'stable-slow (default)'\n")
+	if err := os.Chmod(filepath.Join(bin, "rustup"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("RUSTUP_TOOLCHAIN", "")
+	f.m.rustup = ""
+	f.m.rustOnce = sync.Once{}
+	if a := f.query(t, Query{Kind: KindHover, Path: "main.go", Line: 1}); a.Hover == nil {
+		t.Fatalf("go = %+v", a)
+	}
+	rust := make(chan Answer, 1)
+	go func() {
+		a, _ := f.m.Query(context.Background(), f.target, Query{Kind: KindHover, Path: "lib.rs", Line: 1})
+		rust <- a
+	}()
+	waitFor(t, func() bool {
+		w := f.workspace(t)
+		f.m.mu.Lock()
+		defer f.m.mu.Unlock()
+		lang := w.langs[Rust]
+		return lang != nil && lang.starting != nil
+	})
+	began := time.Now()
+	status := f.m.Status(f.target, []string{"main.go", "lib.rs"})
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("the status took %s while rust-analyzer started", took)
+	}
+	if status.Languages[1].State != StateStarting {
+		t.Errorf("rust = %+v", status.Languages[1])
+	}
+	if a := f.query(t, Query{Kind: KindHover, Path: "main.go", Line: 1}); a.Hover == nil {
+		t.Errorf("go while rust starts = %+v", a)
+	}
+	if a := <-rust; a.Hover == nil || !strings.Contains(a.Hover.Markdown, "RUSTUP_TOOLCHAIN=stable-slow ") {
+		t.Errorf("rust = %+v", a)
+	}
 }

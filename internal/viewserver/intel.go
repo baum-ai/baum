@@ -108,7 +108,8 @@ func (s *Server) handleIntelQuery(w http.ResponseWriter, r *http.Request) {
 
 // handleIntelFile serves GET /api/intel/file?path=<repository path>: any file
 // at the document's head, not only one the document cites, in the shape and
-// with the bounds of GET /api/file, read with Options.File.
+// with the bounds of GET /api/file, read with Options.File. Requests for a
+// file share a read while it runs; no answer is kept after it.
 func (s *Server) handleIntelFile(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
 	if !intelPath(p) {
@@ -116,10 +117,13 @@ func (s *Server) handleIntelFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.RLock()
-	cache, review := s.fileReads, s.review
+	cache, review := s.intelReads, s.review
 	s.mu.RUnlock()
 	job, err := s.shared(r.Context(), cache, p, func() (*patchJob, bool, error) {
-		return s.computeFile(review, p)
+		// Unlike /api/file's cited paths, any file may be read here, so no
+		// answer is kept: a page reading many files must not fill memory.
+		job, _, err := s.computeFile(review, p)
+		return job, false, err
 	})
 	if !s.answerFailure(w, r, err, "a file") {
 		return

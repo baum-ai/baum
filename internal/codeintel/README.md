@@ -32,7 +32,11 @@ with `git worktree add --detach`, run with no hooks and without downloading
 Git LFS objects (`gitlocal.Repo.AddDetachedWorktree`). The head must already
 be in the clone; nothing is fetched. Its resolution, and the reasons when it
 fails, are `/api/patch`'s (`locallink.OpenHead`). Preparing runs in the
-background; the status reports `preparing` meanwhile.
+background; the status reports `preparing` meanwhile. A status whose
+languages have no server that can run here checks nothing out. A workspace
+that could not be prepared keeps its reason for five seconds, so status
+polls do not run git each time, and is then prepared again, so fetching the
+head fixes it; it holds no place among the three below.
 
 A fresh checkout has no installed dependencies. Every `node_modules`, `.venv`
 and `venv` directory of the clone's working tree, up to four levels deep and
@@ -102,7 +106,10 @@ elsewhere on the machine.
 ## Lifecycle
 
 - One process per workspace and language, started on the first query or by
-  the status route, which warms the changed files' languages up.
+  the status route, which warms the changed files' languages up without
+  waiting. A start (reading the person's rustup toolchain, running the
+  binary) happens outside the manager's lock, so it holds up no other
+  request; requests for the same server wait for it.
 - `initialize` names the worktree as root and only folder, offers only the
   `utf-16` position encoding, and asks for work-done progress. While a
   `$/progress` token is begun and not ended the language is `indexing`.

@@ -169,6 +169,9 @@ type Server struct {
 	// answers, replaced with the document too. They share patchSlots.
 	files     map[string]struct{}
 	fileReads *patchCache
+	// intelReads share a GET /api/intel/file read while it runs and keep
+	// nothing after: any file at the head may be asked for.
+	intelReads *patchCache
 
 	// sessions is the answer for /api/sessions, computed on demand.
 	sessionsMu       sync.Mutex
@@ -243,6 +246,7 @@ func New(opts Options) (*Server, error) {
 	s.patches = &patchCache{jobs: map[string]*patchJob{}}
 	s.commits = &patchCache{jobs: map[string]*patchJob{}}
 	s.fileReads = &patchCache{jobs: map[string]*patchJob{}}
+	s.intelReads = &patchCache{jobs: map[string]*patchJob{}}
 	s.patchSlots = make(chan struct{}, maxConcurrentPatches)
 
 	s.mux = http.NewServeMux()
@@ -544,6 +548,7 @@ func (s *Server) setDocument(document []byte) {
 	s.commits = &patchCache{jobs: map[string]*patchJob{}}
 	s.files = files
 	s.fileReads = &patchCache{jobs: map[string]*patchJob{}}
+	s.intelReads = &patchCache{jobs: map[string]*patchJob{}}
 	s.mu.Unlock()
 	s.hub.broadcast()
 }
