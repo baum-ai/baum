@@ -795,7 +795,7 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}, PlanUsage: browserPlanUsage, Analytics: insights.Handler(), Timeline: timeline.Handler(),
 			UIState:   uiState.Handler(),
 			Inboxes:   (&inboxes.API{Store: inboxes.Open(filepath.Join(home, "app.sqlite"))}).Handler(),
-			Groups:    (&reviewgroups.API{Store: groups, Registry: registry, Index: index.Build, Changed: func() { _ = server.Publish("index", struct{}{}) }}).Handler(),
+			Groups:    (&reviewgroups.API{Store: groups, Registry: registry, Index: index.Build, Facts: fixtureUnitFacts(decided), Changed: func() { _ = server.Publish("index", struct{}{}) }}).Handler(),
 			Units:     (&reviewgroups.UnitsAPI{Store: groups, Index: index.Build, Facts: fixtureUnitFacts(decided), Cached: fixtureCachedIssues, Issues: fixtureUnitIssues}).Handler(),
 			Decisions: browserDecisionsAPI(decided, registry, live),
 			DecisionModel: func(ctx context.Context, prefs repos.Preferences) uiserver.DecisionModel {

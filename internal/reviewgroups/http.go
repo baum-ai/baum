@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -234,6 +235,7 @@ func (h *API) memberStates(ctx context.Context, repository string, pulls []int) 
 	}
 	facts, err := h.Facts(ctx, repository, pulls, nil, nil)
 	if err != nil {
+		slog.Debug("review groups: read unit members' states", "repository", repository, "error", err)
 		return nil
 	}
 	out := map[int]string{}

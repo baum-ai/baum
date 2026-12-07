@@ -343,12 +343,27 @@ export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
 }
 
 /** A unit's label by what is left to review, then its done work:
- *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left. */
-export function unitLabelParts(group: Pick<ReviewGroup, "members" | "unit">) {
+ *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left.
+ *  `held`, the pull requests a list's row of it holds, narrows the count and
+ *  the approved ones to them (merged ones are in no list's row); `elsewhere`, those of its pull requests other rows of the list hold,
+ *  names those left to review: ["Unit of 2", "#7 in another row"]. */
+export function unitLabelParts(
+  group: Pick<ReviewGroup, "members" | "unit">,
+  held?: number[],
+  elsewhere: number[] = [],
+) {
   const { toReview, approved, merged } = unitProgress(group);
+  const mine = <P extends { number: number }>(pulls: P[]) =>
+    held ? pulls.filter((p) => held.includes(p.number)) : pulls;
+  const here = mine(toReview);
+  const done = mine(approved);
+  const away = toReview.filter((p) => elsewhere.includes(p.number)).map((p) => `#${p.number}`);
   return [
-    toReview.length > 0 ? `Unit of ${toReview.length}` : "Unit",
-    approved.length > 0 ? `${approved.length} approved` : "",
+    here.length > 0 ? `Unit of ${here.length}` : "Unit",
+    away.length > 0
+      ? `${away.join(", ")} in ${away.length > 1 ? "other rows" : "another row"}`
+      : "",
+    done.length > 0 ? `${done.length} approved` : "",
     merged.length > 0 ? `${merged.length} merged` : "",
   ].filter(Boolean);
 }
@@ -369,16 +384,21 @@ export function groupKind(group: Pick<ReviewGroup, "stack" | "unit">) {
  *  pull requests no other row holds, so a pull request in several units, or
  *  a unit's lone shown pull request, stays where it is; and a stack keeps
  *  its row when every one of them is in it, for its merge order and
- *  overview. Such a unit is reached from its pull requests' "Part of". */
+ *  overview. Such a unit is reached from its pull requests' "Part of".
+ *  Without `units` (the Pull requests list unless the person turned its units
+ *  on) no unit takes a row; groups and stacks are as they were. */
 export function groupRows<R>(
   groups: ReviewGroup[],
   rows: R[],
   pullOf: (row: R) => { repository: string; number: number },
-): { group: ReviewGroup; members: R[] }[] {
+  { units = true }: { units?: boolean } = {},
+): { group: ReviewGroup; members: R[]; elsewhere: number[] }[] {
+  if (!units) groups = groups.filter((group) => !group.unit);
   const rank = (group: ReviewGroup) => (group.stack ? 2 : group.unit ? 1 : 0);
+  const created = (group: ReviewGroup) => (group.unit ? Date.parse(group.created_at) || 0 : 0);
   const held = new Set<R>();
-  const out: { group: ReviewGroup; members: R[] }[] = [];
-  for (const group of [...groups].sort((a, b) => rank(a) - rank(b))) {
+  const out: { group: ReviewGroup; members: R[]; elsewhere: number[] }[] = [];
+  for (const group of [...groups].sort((a, b) => rank(a) - rank(b) || created(a) - created(b))) {
     const members = rows
       .filter((row) => {
         const pr = pullOf(row);
@@ -403,8 +423,19 @@ export function groupRows<R>(
     )
       continue;
     for (const member of members) held.add(member);
-    out.push({ group, members });
+    out.push({ group, members, elsewhere: [] });
   }
+  // What each row's group has in the other rows.
+  for (const line of out)
+    line.elsewhere = out
+      .filter((other) => other !== line)
+      .flatMap((other) => other.members.map(pullOf))
+      .filter(
+        (pr) =>
+          sameRepository(pr.repository, line.group.repository) &&
+          line.group.members.includes(pr.number),
+      )
+      .map((pr) => pr.number);
   return out;
 }
 export function sameRepository(a: string, b: string) {
