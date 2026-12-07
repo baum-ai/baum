@@ -74,6 +74,7 @@ export function CodeTab({
   list,
   idPrefix,
   context,
+  historical,
 }: {
   document: ReviewDocument;
   files: ViewFile[];
@@ -81,6 +82,8 @@ export function CodeTab({
   list: ListedSection[];
   idPrefix: string;
   context: ReviewPlaceContext;
+  /** An earlier version's tab: its find bar marks matches under slot 1. */
+  historical: boolean;
 }) {
   const [grouping, setGrouping] = useFileGrouping();
   const [generatedOpen, setGeneratedOpen] = useState(file?.group === "Generated");
@@ -105,11 +108,9 @@ export function CodeTab({
   // Two compared versions each draw this tab: the keys go to the pane the
   // reader is in (its click or focus, else the current version's), and each
   // find bar marks its matches under a name of its own.
-  const [slot, setSlot] = useState(0);
-  useEffect(() => {
-    const pane = tab.current?.closest(`[${COMPARED_PANE}]`);
-    setSlot(pane?.getAttribute(COMPARED_PANE) === "historical" ? 1 : 0);
-  }, []);
+  // The slot follows the version, not the pane's attribute: turning Compare on
+  // keeps an earlier version's tab mounted, so it must already hold its own.
+  const slot = historical ? 1 : 0;
   const takesKeys = (target: EventTarget | null) => {
     const here = tab.current;
     const pane = here?.closest(`[${COMPARED_PANE}]`);
