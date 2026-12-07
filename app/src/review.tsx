@@ -704,7 +704,12 @@ export function LocalReview({
   }, [factsFile, url]);
   // What c comments on: the section, risk, file or tile being read; on the
   // review page's Code tab, the file open there.
-  const commentOn = commentTarget(viewedDocument ?? null, commentSelection(selection));
+  const commentOn = commentTarget(
+    viewedDocument ?? null,
+    commentSelection(selection, (path) =>
+      viewedDocument ? viewedDocument.index.hunks.some((hunk) => hunk.path === path) : true,
+    ),
+  );
   // The tiles the person added, and those being made in the session panel,
   // are read again when they change, from the session panel, the page or
   // another window.

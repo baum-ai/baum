@@ -139,7 +139,7 @@ test("⌘ or Ctrl and a click goes to the definition in another changed file", a
   await page.keyboard.down("Control");
   await page.mouse.click(at.x, at.y);
   await page.keyboard.up("Control");
-  await expect(page).toHaveURL(/tile_item=oss%2Finternal%2Fuiserver%2Fremote_test\.go%23L5/);
+  await expect(page).toHaveURL(/tile_item=diff%3Aoss%2Finternal%2Fuiserver%2Fremote_test\.go%23L5/);
   const row = page.locator(`tr[data-new-line="5"]`);
   await expect(row).toBeInViewport();
   await expect(row).toHaveAttribute("data-flash", "");
@@ -168,7 +168,7 @@ test("references open a peek panel that the keys walk through", async ({ page })
   await shot(page, "peek");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/tile_item=oss%2Finternal%2Fuiserver%2Fremote_test\.go%23L5/);
+  await expect(page).toHaveURL(/tile_item=diff%3Aoss%2Finternal%2Fuiserver%2Fremote_test\.go%23L5/);
   await expect(peek).toHaveCount(0);
 });
 

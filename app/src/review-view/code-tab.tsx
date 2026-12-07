@@ -68,7 +68,7 @@ const closedFolds = new Map<string, ReadonlySet<string>>();
 
 /** The scroll of a place the reader left by going to a definition, so Back
  *  finds them where they were. Kept for the life of the page. */
-const leftAt = new Map<string, number>();
+const leftAt = new Map<string, { page: number; inner: number | null }>();
 
 /** The pane of the compared versions that last had a click or the focus. */
 let lastPane: Element | null = null;
@@ -193,10 +193,16 @@ export function CodeTab({
   // Going to a definition: in this pull request's diff when the line is in
   // it, else the whole file. The place left keeps its scroll for Back.
   const placeKey = target ? formatCodeItem(target) : (file?.path ?? "");
-  const restore = useMemo(() => leftAt.get(`${foldKey}|${placeKey}`), [foldKey, placeKey]);
+  const leftKey = `${foldKey}|${placeKey}`;
+  const restore = useMemo(() => leftAt.get(leftKey), [leftKey]);
   const openLocation = (location: IntelLocation) => {
     const diff = column.current;
-    if (diff) leftAt.set(`${foldKey}|${placeKey}`, scrollerOf(diff).scrollTop);
+    if (diff)
+      leftAt.set(leftKey, {
+        page: scrollerOf(diff).scrollTop,
+        // A whole file scrolls in a box of its own.
+        inner: diff.querySelector<HTMLElement>(".local-file-code")?.scrollTop ?? null,
+      });
     const changed = location.where === "repo" && files.find((each) => each.path === location.path);
     context.select(
       selectionOf({
@@ -211,15 +217,31 @@ export function CodeTab({
       }),
     );
   };
+  // Back returns to the scroll the place was left at, once what it scrolls
+  // has loaded (the patch, the file's lines), and only once.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a place is returned to once, as it is drawn
   useEffect(() => {
-    if (restore === undefined || !column.current) return;
+    if (!restore || !column.current) return;
     const scroller = scrollerOf(column.current);
-    const frame = requestAnimationFrame(() => {
-      scroller.scrollTop = restore;
-    });
+    const started = performance.now();
+    let frame = 0;
+    const apply = () => {
+      const box = column.current?.querySelector<HTMLElement>(".local-file-code");
+      const room = (el: HTMLElement) => el.scrollHeight - el.clientHeight;
+      const ready =
+        room(scroller) >= restore.page &&
+        (restore.inner === null || (!!box && room(box) >= restore.inner));
+      if (ready || performance.now() - started > 3000) {
+        scroller.scrollTop = restore.page;
+        if (box && restore.inner !== null) box.scrollTop = restore.inner;
+        leftAt.delete(leftKey);
+        return;
+      }
+      frame = requestAnimationFrame(apply);
+    };
+    frame = requestAnimationFrame(apply);
     return () => cancelAnimationFrame(frame);
-  }, [placeKey, restore]);
+  }, [leftKey, restore]);
   // A search opens every directory with a match, so a fold made then would
   // not show: it is not made.
   const toggle = (path: string, open: boolean) => {
@@ -460,7 +482,7 @@ export function CodeTab({
           {whole && target ? (
             <WholeFile
               key={`${whole}:${target.path}`}
-              target={target}
+              target={restore ? { ...target, line: undefined } : target}
               file={file}
               idPrefix={idPrefix}
               openLocation={openLocation}

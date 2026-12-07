@@ -419,10 +419,15 @@ export function selectionOf(place: ViewPlace): Selection {
 
 /** What a comment started on the page is about: the section read, the file
  *  open in Code, or the pull request on the Overview. */
-export function commentSelection(selection: Selection): Selection {
+export function commentSelection(
+  selection: Selection,
+  changed?: (path: string) => boolean,
+): Selection {
   if (selection.kind === "tile" && selection.id === CODE_PLACE) {
     const target = selection.item ? parseCodeItem(selection.item) : null;
-    return target && target.whole !== "external"
+    // A file the pull request does not change, or one outside the
+    // repository, has no diff to comment on: the comment is the general one.
+    return target && target.whole !== "external" && (!changed || changed(target.path))
       ? { kind: "file", id: target.path }
       : { kind: "summary" };
   }

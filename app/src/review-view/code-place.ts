@@ -2,33 +2,40 @@
  *  review's head. The selection's `tile_item` carries it as one string, so a
  *  place is a link, and Back is the browser's:
  *
- *  - `path` and `path#L42`: a changed file's diff, at a line when given;
+ *  - a bare `path`: a changed file's diff (what older links hold; no line is
+ *    ever read off it);
+ *  - `diff:path#L42`: the diff, at a line when given;
  *  - `file:path#L42`: the whole file of the repository at the head;
  *  - `external:/abs/path#L42`: a file outside the repository (a dependency or
- *    the language's library), read-only. */
+ *    the language's library), read-only.
+ *
+ *  A prefix is always written when there is a line or a view other than the
+ *  diff, or when a bare path would itself start with a prefix. */
 export type CodeTarget = {
   path: string;
   line?: number;
   whole?: "repo" | "external";
 };
 
+const PREFIXES = ["diff:", "file:", "external:"] as const;
 const LINE = /#L(\d+)$/;
 
 export function formatCodeItem({ path, line, whole }: CodeTarget): string {
-  const prefix = whole === "repo" ? "file:" : whole === "external" ? "external:" : "";
-  return `${prefix}${path}${line ? `#L${line}` : ""}`;
+  const prefix = whole === "repo" ? "file:" : whole === "external" ? "external:" : "diff:";
+  const bare = !whole && !line && !PREFIXES.some((known) => path.startsWith(known));
+  // `#L0` ends a prefixed path that itself ends like a line mark.
+  const mark = line ? `#L${line}` : !bare && LINE.test(path) ? "#L0" : "";
+  return `${bare ? "" : prefix}${path}${mark}`;
 }
 
 export function parseCodeItem(item: string): CodeTarget {
-  const found = LINE.exec(item);
+  const prefix = PREFIXES.find((known) => item.startsWith(known));
+  if (!prefix) return { path: item };
+  const rest = item.slice(prefix.length);
+  const found = LINE.exec(rest);
   const line = found ? Number(found[1]) : undefined;
-  const rest = found ? item.slice(0, found.index) : item;
-  const whole = rest.startsWith("file:")
-    ? "repo"
-    : rest.startsWith("external:")
-      ? "external"
-      : undefined;
-  const path = whole === "repo" ? rest.slice(5) : whole === "external" ? rest.slice(9) : rest;
+  const path = found ? rest.slice(0, found.index) : rest;
+  const whole = prefix === "file:" ? "repo" : prefix === "external:" ? "external" : undefined;
   return {
     path,
     ...(line && line > 0 ? { line } : {}),

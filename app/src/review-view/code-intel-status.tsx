@@ -5,6 +5,7 @@ import { visibleTimeout } from "../visible-interval";
 import { type IntelLanguage, type IntelStatus, intelStatus, useCodeIntel } from "./code-intel-api";
 
 const POLL_MS = 2000;
+const SLOW_MS = 30_000;
 const BUSY = new Set<IntelLanguage["state"]>(["preparing", "starting", "indexing"]);
 const WORD: Record<IntelLanguage["state"], string> = {
   preparing: "Starting",
@@ -25,17 +26,25 @@ export function IntelStatusLine() {
     if (!source) return;
     let live = true;
     let cancel = () => {};
+    let failures = 0;
     const abort = new AbortController();
+    // Busy languages are read soon; ready ones, slowly, since a server stops
+    // when idle or crashes; a failed read is tried again after a longer wait.
     const read = async () => {
+      let wait = SLOW_MS;
       try {
         const next = await intelStatus(source, abort.signal);
         if (!live) return;
+        failures = 0;
         setStatus(next);
-        if (next.languages.some((language) => BUSY.has(language.state)))
-          cancel = visibleTimeout(() => void read(), POLL_MS);
+        if (next.languages.some((language) => BUSY.has(language.state))) wait = POLL_MS;
+        else if (next.languages.length === 0) return;
       } catch {
-        if (live) setStatus(null);
+        if (!live) return;
+        failures += 1;
+        wait = Math.min(SLOW_MS, POLL_MS * 2 ** failures);
       }
+      cancel = visibleTimeout(() => void read(), wait);
     };
     void read();
     return () => {

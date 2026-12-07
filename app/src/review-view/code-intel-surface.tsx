@@ -118,7 +118,10 @@ function Live({
   const under = useRef<Target | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const leaving = useRef<number | undefined>(undefined);
-  const abort = useRef<AbortController | null>(null);
+  // A hover's request and an action's (go) are cancelled apart: moving the
+  // pointer ends the first only.
+  const hoverAbort = useRef<AbortController | null>(null);
+  const goAbort = useRef<AbortController | null>(null);
   const hovers = useRef(new Map<string, string | null>());
 
   const hide = useCallback(() => {
@@ -138,7 +141,8 @@ function Live({
     () => () => {
       window.clearTimeout(timer.current);
       window.clearTimeout(leaving.current);
-      abort.current?.abort();
+      hoverAbort.current?.abort();
+      goAbort.current?.abort();
       paint(HIGHLIGHT, null);
       paint(LINK, null);
     },
@@ -147,9 +151,10 @@ function Live({
 
   const go = useCallback(
     async (action: Action, target: Target, peek = false) => {
-      abort.current?.abort();
+      goAbort.current?.abort();
+      hoverAbort.current?.abort();
       const control = new AbortController();
-      abort.current = control;
+      goAbort.current = control;
       hide();
       const at = { line: target.line, character: target.character, text: target.text };
       const note = (text: string, busy = false) =>
@@ -237,6 +242,7 @@ function Live({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
+        goAbort.current?.abort();
         setPanel(null);
         paint(HIGHLIGHT, null);
       }
@@ -282,13 +288,13 @@ function Live({
     cancelLeave();
     pointed.current = key;
     hide();
-    abort.current?.abort();
+    hoverAbort.current?.abort();
     timer.current = window.setTimeout(async () => {
       const cacheKey = `${path}:${key}`;
       let markdown = hovers.current.get(cacheKey);
       if (markdown === undefined) {
         const control = new AbortController();
-        abort.current = control;
+        hoverAbort.current = control;
         try {
           const answer = await intelQuery(
             source,
@@ -372,8 +378,12 @@ function Live({
             name={panel.at.text}
             locations={panel.locations}
             truncated={panel.truncated}
-            close={() => setPanel(null)}
+            close={() => {
+              goAbort.current?.abort();
+              setPanel(null);
+            }}
             open={(location) => {
+              goAbort.current?.abort();
               setPanel(null);
               open(location);
             }}
