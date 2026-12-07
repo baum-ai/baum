@@ -272,6 +272,29 @@ it.each([
   },
 );
 
+it("shows an older app's picked grouping as on and keeps it on the next save", async () => {
+  const puts: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
+      return Response.json({});
+    }),
+  );
+  const base = repository("acme/api");
+  const settings = { ...base.settings, unit_scoper: "feature" as const };
+  const legacy = { ...base, settings, clones: base.clones.map((c) => ({ ...c, settings })) };
+  await renderPage([legacy]);
+  const toggle = (scoper: string) =>
+    node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!;
+  expect(toggle("feature").checked).toBe(true);
+  expect(toggle("time_window").checked).toBe(false);
+  await act(async () => toggle("linear_project").click());
+  expect(puts).toEqual([
+    { automatic: null, decisions: null, unit_scopers: ["session", "feature", "linear_issue"] },
+  ]);
+});
+
 it("says what all groupings off means and which groupings need decision capture", async () => {
   vi.stubGlobal(
     "fetch",

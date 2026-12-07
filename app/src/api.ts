@@ -21,6 +21,9 @@ export type Clone = {
     /** The review unit scopers this repository runs side by side; absent
      *  or null is DEFAULT_UNIT_SCOPERS. */
     unit_scopers?: UnitScoper[] | null;
+    /** The one scoper an older app picked, on beside unit_scopers until
+     *  the next save stores the set. */
+    unit_scoper?: UnitScoper;
     /** The time-window scoper's window in days, without Linear cycles;
      *  absent is two weeks. */
     unit_window_days?: number;

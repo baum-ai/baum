@@ -3289,11 +3289,12 @@ function RepositoryReviews({
   );
 }
 
-/** The scopers a repository runs, in the setting's order; the daemon
- *  stores the default set as absent. */
+/** The scopers a repository runs, in the setting's order: the daemon
+ *  stores the default set as absent, and an older app's pick is on too. */
 function storedScopers(clone: Clone): UnitScoper[] {
   const stored = clone.settings.unit_scopers ?? DEFAULT_UNIT_SCOPERS;
-  return UNIT_SCOPERS.map((s) => s.id).filter((id) => stored.includes(id));
+  const picked = clone.settings.unit_scoper;
+  return UNIT_SCOPERS.map((s) => s.id).filter((id) => id === picked || stored.includes(id));
 }
 
 /** What a repository has going on: its open pull requests, when baum last
