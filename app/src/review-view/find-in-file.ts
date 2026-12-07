@@ -84,16 +84,19 @@ export function codeLines(root: Element): CodeLine[] {
     ...root.querySelectorAll(
       "tr[data-new-line] > td:nth-child(4), tr[data-old-line] > td:nth-child(4)",
     ),
-  ].map((cell) => {
-    const nodes: CodeLine["nodes"] = [];
-    let text = "";
-    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      nodes.push({ node: node as Text, start: text.length });
-      text += node.textContent ?? "";
-    }
-    return { text, nodes };
-  });
+  ].map(cellLine);
+}
+
+/** The text of one code cell, with its text nodes. */
+export function cellLine(cell: Element): CodeLine {
+  const nodes: CodeLine["nodes"] = [];
+  let text = "";
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    nodes.push({ node: node as Text, start: text.length });
+    text += node.textContent ?? "";
+  }
+  return { text, nodes };
 }
 
 /** A range over characters `start` to `end` of a line made of `line.nodes`. */
