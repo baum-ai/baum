@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -203,8 +204,8 @@ func TestSessionScoperAddsTheIssuesItsSessionsName(t *testing.T) {
 		t.Fatalf("%+v", units)
 	}
 	want := []reviewgroups.Member{
-		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-7"}, Method: MethodSessionNamed, Confidence: 0.9, Reason: "Named in the prompts and branch of session a.", AddedBy: SessionScoperName},
-		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-8"}, Method: MethodSessionNamed, Confidence: 0.7, Reason: "Named in the prompts of session a.", AddedBy: SessionScoperName},
+		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-7"}, Method: MethodSessionNamed, Confidence: 0.9, Reason: `Named in the prompts and branch of session “Work of a”.`, AddedBy: SessionScoperName},
+		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-8"}, Method: MethodSessionNamed, Confidence: 0.7, Reason: `Named in the prompts of session “Work of a”.`, AddedBy: SessionScoperName},
 	}
 	if !slices.Equal(units[0].Members[:2], want) {
 		t.Fatalf("%+v", units[0].Members[:2])
@@ -234,7 +235,7 @@ func TestSessionScoperLeavesOutABranchKeyOfUnrelatedUnits(t *testing.T) {
 		!slices.Equal(unitMembers(units[2]), []string{"lWID-5", "p12", "sc"}) || !slices.Equal(unitMembers(units[3]), []string{"lWID-7", "p13", "sd", "se"}) {
 		t.Fatalf("%+v", units)
 	}
-	if r := units[3].Members[0].Reason; r != "Named in the branch of sessions d, e." {
+	if r := units[3].Members[0].Reason; r != `Named in the branch of sessions “Work of d”, “Work of e”.` {
 		t.Fatal(r)
 	}
 }
@@ -252,8 +253,8 @@ func TestSessionScoperSplitPartWithoutAPullRequest(t *testing.T) {
 	}
 	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
 	slices.SortFunc(units, func(a, b reviewgroups.Unit) int { return strings.Compare(a.Title, b.Title) })
-	if len(units) != 2 || units[0].Reasons[0] != "Session a; this part of its work has no pull request." ||
-		units[1].Reasons[0] != "Session a and the pull requests it opened or made commits in." {
+	if len(units) != 2 || units[0].Reasons[0] != `Session “Work of a”; this part of its work has no pull request.` ||
+		units[1].Reasons[0] != `Session “Work of a” and the pull requests it opened or made commits in.` {
 		t.Fatalf("%+v", units)
 	}
 	for _, u := range units {
@@ -465,5 +466,99 @@ func TestSessionScoperReportsSavedUnits(t *testing.T) {
 	// The same units again change nothing.
 	if err := scoper.Run(context.Background(), "o/r"); err != nil || changed != 1 {
 		t.Errorf("an unchanged run sent a change (%d), err %v", changed, err)
+	}
+}
+
+// pulled stores pull request number as opened from branch head, open,
+// merged or closed.
+func pulled(t *testing.T, f *fixture, number int, head, state string) {
+	t.Helper()
+	var at any
+	if state == "merged" {
+		state, at = "closed", 1
+	}
+	if _, err := f.store.db.Exec(`INSERT INTO pull_request(repository,number,title,state,head_ref,head_sha,base_sha,created_at,updated_at,merged_at) VALUES ('o/r',?,'t',?,?,'h','b',0,0,?)`,
+		number, state, head, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// branched stores a session's scope as an extraction on branches would.
+func branched(t *testing.T, f *fixture, id string, created []int, branches ...string) {
+	t.Helper()
+	f.later(time.Minute)
+	if err := f.store.putScope(context.Background(), SessionScope{Agent: "claude-code", SessionID: id, Repository: "o/r", Kind: reviewgroups.KindFeature,
+		Title: "Work of " + id, Intent: "Do the work of " + id + ".", CreatedPullRequests: created, Branches: branches, ExtractedAt: f.clock.now}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A session with no pull request joins the unit of the pull request opened
+// from its branch, unless other units' pull requests or sessions are on that
+// branch too, or that pull request is done: a unit of merged work only is
+// not made, and the session would be in no unit.
+func TestSessionScoperJoinsASessionOnAUnitsBranch(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	pulled(t, f, 10, "paul/context", "open")
+	branched(t, f, "a", []int{10}, "paul/context")
+	branched(t, f, "b", nil, "paul/context")
+	branched(t, f, "b2", nil, "paul/context")
+	// dev is the branch of #11 and #12, which are not one unit's.
+	pulled(t, f, 11, "dev", "open")
+	pulled(t, f, 12, "dev", "open")
+	branched(t, f, "c", []int{11})
+	branched(t, f, "d", []int{12})
+	branched(t, f, "e", nil, "dev")
+	// #13's session also worked on f's branch, the branch of #14.
+	pulled(t, f, 13, "sam/thirteen", "open")
+	pulled(t, f, 14, "sam/shared", "open")
+	branched(t, f, "g", []int{13}, "sam/thirteen", "sam/shared")
+	branched(t, f, "h", []int{14}, "sam/shared")
+	branched(t, f, "i", nil, "sam/shared")
+	// #15 on j's branch is merged.
+	pulled(t, f, 15, "paul/wip", "merged")
+	branched(t, f, "m", []int{15}, "paul/wip")
+	branched(t, f, "j", nil, "paul/wip")
+	// #16 on k's branch was closed without merging.
+	pulled(t, f, 16, "paul/dropped", "closed")
+	branched(t, f, "n", []int{16}, "paul/dropped")
+	branched(t, f, "k", nil, "paul/dropped")
+	f.backend.document = `{"units":[{"title":"Review context","intent":"Give reviews the connector context.","kind":"feature","sessions":["s1","s2","s3"],"pull_requests":[10]}]}`
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+	byMembers := map[string]reviewgroups.Unit{}
+	for _, u := range units {
+		byMembers[strings.Join(unitMembers(u), " ")] = u
+	}
+	joined, ok := byMembers["p10 sa sb sb2"]
+	if !ok {
+		t.Fatalf("%+v", slices.Collect(maps.Keys(byMembers)))
+	}
+	if want := `Session “Work of b” worked on paul/context, the branch of #10. Session “Work of b2” worked on paul/context, the branch of #10.`; joined.Reasons[0] != want {
+		t.Fatal(joined.Reasons)
+	}
+	for _, m := range joined.Members {
+		if m.ID == "b" && (m.Confidence != 0.8 || m.Reason != "Worked on paul/context, the branch of #10.") {
+			t.Fatalf("%+v", m)
+		}
+	}
+	for _, alone := range []string{"se", "si", "sj", "sk"} {
+		if _, ok := byMembers[alone]; !ok {
+			t.Fatalf("%s joined: %+v", alone, slices.Collect(maps.Keys(byMembers)))
+		}
+	}
+}
+
+// A session whose scope has no title is named by its ID.
+func TestSessionScoperNamesAnUntitledSessionByID(t *testing.T) {
+	sessions := []unitSession{{scope: SessionScope{SessionID: "7ac595cb-1234"}}, {scope: SessionScope{SessionID: "x", Title: "Add videos"}}}
+	if got := joinReason(sessions, []int{0}); got != "Session 7ac595cb, which opened no pull request." {
+		t.Fatal(got)
+	}
+	if got := joinReason(sessions, []int{1}); got != `Session “Add videos”, which opened no pull request.` {
+		t.Fatal(got)
 	}
 }

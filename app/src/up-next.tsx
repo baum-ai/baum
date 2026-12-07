@@ -127,6 +127,7 @@ import { reviewable, type ReviewEvent } from "./pending-review-model";
 import { cn } from "@baum/viewer/components/classnames";
 import { scrollToTop } from "@baum/viewer/components/scroller";
 import { minutesText, RiskCard, StackOverview } from "./stack-overview";
+import { UnitIntentText } from "./units";
 
 /** What the person does next about a pull request: read a review they were
  *  asked for, unblock their own, merge it, bring it up to date with its base,
@@ -3295,7 +3296,9 @@ function GroupPanel({
           </div>
         ) : null}
       </dl>
-      {group.unit?.intent ? <p className="upnext-why">{group.unit.intent}</p> : null}
+      {group.unit?.intent ? (
+        <UnitIntentText intent={group.unit.intent} className="upnext-why" />
+      ) : null}
       {review ? <p className="upnext-why">{review}</p> : null}
       <div className="upnext-actions">
         <Link href={href} className={cn("upnext-primary", PRIMARY)}>

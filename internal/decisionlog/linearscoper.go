@@ -112,6 +112,9 @@ type linearMention struct {
 	// open is a pull request that is open; kind is a session scope's kind.
 	open bool
 	kind reviewgroups.Kind
+	// workspace is the Linear workspace of the links a pull request names
+	// the key in alone, "" for none.
+	workspace string
 }
 
 // Scope returns a unit per Linear issue (or project) an open pull request
@@ -136,6 +139,11 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 	if err != nil {
 		return nil, err
 	}
+	// A link to another workspace's issue names none of the connected one's.
+	mentions = slices.DeleteFunc(mentions, func(m linearMention) bool {
+		issue, ok := issues[m.key]
+		return ok && m.workspace != "" && !strings.EqualFold(m.workspace, workspaceOf(issue.URL))
+	})
 	// Work that names an issue and one of its sub-issues is the sub-issue's.
 	named := map[reviewgroups.Ref][]string{}
 	for _, m := range mentions {
@@ -217,8 +225,10 @@ type linearDraft struct {
 	// an issue.
 	firm bool
 	// trees are the root issue keys of a project's part when the project
-	// makes several; nil for a whole project or an issue.
-	trees []string
+	// makes several; nil for a whole project or an issue. branched is
+	// whether they have sub-issues.
+	trees    []string
+	branched bool
 	// part and of number a part cut from a draft with too many open pull
 	// requests (cut); of is 0 for a whole draft. open counts them.
 	part, of, open int
@@ -226,10 +236,11 @@ type linearDraft struct {
 
 // parts are the units a draft makes: none without an open pull request.
 // A project's pull requests go to the sub-issue tree of their first issue;
-// whole trees with open work, in key order, are packed into units of up to
-// reviewgroups.MaxUnitPullRequests open pull requests, and only a tree with more is cut
-// (cut). Each part holds the issues its pull requests name and the
-// sessions naming any of them.
+// whole trees with open work, those with sub-issues first and then single
+// issues, each in key order, are packed into units of up to
+// reviewgroups.MaxUnitPullRequests open pull requests, never a single issue
+// with a tree, and only a tree with more is cut (cut). Each part holds the
+// issues its pull requests name and the sessions naming any of them.
 func (d *linearDraft) parts(project bool) []*linearDraft {
 	var trees []string
 	pieces := map[string][]reviewgroups.Ref{}
@@ -250,7 +261,22 @@ func (d *linearDraft) parts(project bool) []*linearDraft {
 			open[tree]++
 		}
 	}
-	slices.SortFunc(trees, compareKeys)
+	// A tree has sub-issues when an issue read has its root as an ancestor.
+	branched := map[string]bool{}
+	for key, issue := range d.all {
+		if issue.Parent != "" {
+			branched[rootOf(d.all, key)] = true
+		}
+	}
+	slices.SortFunc(trees, func(a, b string) int {
+		if branched[a] != branched[b] {
+			if branched[a] {
+				return -1
+			}
+			return 1
+		}
+		return compareKeys(a, b)
+	})
 	type bin struct {
 		trees []string
 		pulls []reviewgroups.Ref
@@ -264,7 +290,8 @@ func (d *linearDraft) parts(project bool) []*linearDraft {
 		switch n := open[tree]; {
 		case n == 0:
 			spare = append(spare, pieces[tree]...)
-		case len(bins) == 0 || bins[len(bins)-1].open+n > reviewgroups.MaxUnitPullRequests:
+		case len(bins) == 0 || bins[len(bins)-1].open+n > reviewgroups.MaxUnitPullRequests ||
+			branched[bins[len(bins)-1].trees[0]] != branched[tree]:
 			bins = append(bins, bin{trees: []string{tree}, pulls: pieces[tree], open: n})
 		default:
 			b := &bins[len(bins)-1]
@@ -278,7 +305,7 @@ func (d *linearDraft) parts(project bool) []*linearDraft {
 	for _, b := range bins {
 		for _, part := range d.cut(b.pulls) {
 			if len(bins) > 1 {
-				part.trees = b.trees
+				part.trees, part.branched = b.trees, branched[b.trees[0]]
 			}
 			out = append(out, part)
 		}
@@ -371,11 +398,12 @@ func (d *linearDraft) add(m linearMention, key string) {
 }
 
 // linearPlaces name where work named an issue, in reason order, and whether
-// that place names it firmly (a branch, title, closing words such as "Fixes"
-// or a pull request) rather than in passing (a description or prompt).
+// that place names it firmly (a branch, title, closing words such as "Fixes",
+// a "Linear: KEY" line or issue link in a description, or a pull request)
+// rather than in passing (a description or prompt).
 var linearPlaces = []linearPlace{
 	{"branch", "branch", true}, {"title", "title", true}, {"closes", "description's closing words", true}, {"pull_request", "pull requests", true},
-	{"description", "description", false}, {"prompt", "prompts", false},
+	{"link", "description's Linear reference", true}, {"description", "description", false}, {"prompt", "prompts", false},
 }
 
 type linearPlace struct {
@@ -404,17 +432,32 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 			u.Intent = "The work on the Linear project " + u.Title + "."
 		}
 		u.Reasons = []string{
-			fmt.Sprintf("Open pull requests, with pull requests and sessions of the last %d days, that name issues of the Linear project: %s.", days, strings.Join(keys, ", ")),
+			fmt.Sprintf("Open pull requests, with pull requests and sessions of the last %d days, that name issues of the Linear project: %s.", days, someOf(keys)),
 			"The title and intent are the Linear project's.",
 		}
 		if len(d.trees) > 0 {
+			// The project, then its first tree: "Launch – Site: pages".
 			root := d.trees[0]
-			u.Title = name + ": " + cmp.Or(strings.TrimSpace(d.all[root].Title), root)
+			u.Title = name + " – " + cmp.Or(strings.TrimSpace(d.all[root].Title), root)
 			if len(d.trees) > 1 {
 				u.Title += fmt.Sprintf(" and %d more", len(d.trees)-1)
 			}
-			u.Reasons = append(u.Reasons, fmt.Sprintf("The project has more open pull requests than a unit holds (%d); this is the work on %s and their sub-issues.",
-				reviewgroups.MaxUnitPullRequests, joinAnd(d.trees)))
+			// A tree's root is named by key when it is the unit's, else
+			// by title.
+			var trees []string
+			for _, root := range d.trees {
+				if _, ok := d.issues[root]; ok {
+					trees = append(trees, root)
+				} else {
+					trees = append(trees, strconv.Quote(cmp.Or(strings.TrimSpace(d.all[root].Title), root)))
+				}
+			}
+			work := "the issues " + someOf(trees)
+			if d.branched {
+				work = "the sub-issue trees of " + someOf(trees)
+			}
+			u.Reasons = append(u.Reasons, fmt.Sprintf("The project has more open pull requests than a unit holds (%d); this is the work on %s.",
+				reviewgroups.MaxUnitPullRequests, work))
 		}
 	} else {
 		u.Title = cmp.Or(strings.TrimSpace(first.Title), first.Key)
@@ -444,7 +487,9 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 		if ref.Type == reviewgroups.MemberPullRequest {
 			m.Method = MethodPullNamed
 		}
-		var parts []string
+		// Keys named in the same places are listed together, a few each.
+		var places []string
+		named := map[string][]string{}
 		for _, k := range n.keys {
 			var words []string
 			for _, p := range linearPlaces {
@@ -455,7 +500,15 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 					}
 				}
 			}
-			parts = append(parts, k+" in its "+strings.Join(words, " and "))
+			w := strings.Join(words, " and ")
+			if named[w] == nil {
+				places = append(places, w)
+			}
+			named[w] = append(named[w], k)
+		}
+		var parts []string
+		for _, w := range places {
+			parts = append(parts, someOf(named[w])+" in its "+w)
 		}
 		m.Reason = "Names " + strings.Join(parts, "; ") + "."
 		u.Members = append(u.Members, m)
@@ -463,7 +516,8 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 	return u
 }
 
-// kind is the kind most of the draft's sessions' scopes give (mostKind).
+// kind is the kind most of the draft's sessions' scopes give (mostKind),
+// else the one most of its issues' labels give (labelKind).
 func (d *linearDraft) kind() reviewgroups.Kind {
 	var kinds []reviewgroups.Kind
 	for _, ref := range d.refs {
@@ -471,7 +525,35 @@ func (d *linearDraft) kind() reviewgroups.Kind {
 			kinds = append(kinds, k)
 		}
 	}
+	if len(kinds) == 0 {
+		keys := slices.SortedFunc(maps.Keys(d.issues), compareKeys)
+		for _, k := range keys {
+			if kind := labelKind(d.issues[k].Labels); kind != "" {
+				kinds = append(kinds, kind)
+			}
+		}
+	}
 	return mostKind(kinds)
+}
+
+// labelKinds are the unit kinds of common Linear label names, lower-case.
+var labelKinds = map[string]reviewgroups.Kind{
+	"bug": reviewgroups.KindFix, "defect": reviewgroups.KindFix, "fix": reviewgroups.KindFix, "regression": reviewgroups.KindFix, "incident": reviewgroups.KindFix,
+	"feature": reviewgroups.KindFeature, "improvement": reviewgroups.KindFeature, "enhancement": reviewgroups.KindFeature,
+	"refactor": reviewgroups.KindRefactor, "tech debt": reviewgroups.KindRefactor, "cleanup": reviewgroups.KindRefactor,
+	"chore": reviewgroups.KindChore, "maintenance": reviewgroups.KindChore, "documentation": reviewgroups.KindChore, "docs": reviewgroups.KindChore,
+	"investigation": reviewgroups.KindInvestigation, "spike": reviewgroups.KindInvestigation, "research": reviewgroups.KindInvestigation,
+}
+
+// labelKind is the kind of an issue's first label that names one, "" for
+// none.
+func labelKind(labels []string) reviewgroups.Kind {
+	for _, l := range labels {
+		if kind, ok := labelKinds[strings.ToLower(strings.TrimSpace(l))]; ok {
+			return kind
+		}
+	}
+	return ""
 }
 
 // mostKind is the kind most often in kinds, the one that got there first
@@ -543,6 +625,18 @@ func lookupWithAncestors(ctx context.Context, lookup IssueLookup, keys []string)
 	return issues, nil
 }
 
+// maxListed bounds the items a reason lists (someOf).
+const maxListed = 3
+
+// someOf joins the first maxListed items as joinAnd does, and says how many
+// more there are: "a, b, c and 25 more".
+func someOf(items []string) string {
+	if len(items) <= maxListed {
+		return joinAnd(items)
+	}
+	return strings.Join(items[:maxListed], ", ") + fmt.Sprintf(" and %d more", len(items)-maxListed)
+}
+
 // joinAnd joins items as "a, b and c".
 func joinAnd(items []string) string {
 	if len(items) < 2 {
@@ -595,10 +689,12 @@ func (s *Store) linearMentions(ctx context.Context, repository string, since int
 	return append(out, sessionMentions(sessions, since)...), nil
 }
 
-// pullMentions are linearMentions' pull request mentions.
+// pullMentions are linearMentions' pull request mentions: of open and
+// merged pull requests, as a pull request closed unmerged is no work of
+// the issue.
 func (s *Store) pullMentions(ctx context.Context, repository string, since int64) ([]linearMention, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT number, title, body, head_ref, updated_at, state='open' FROM pull_request
-WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY number`, repository, since)
+WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=? AND merged_at IS NOT NULL) ORDER BY number`, repository, since)
 	if err != nil {
 		return nil, err
 	}
@@ -636,7 +732,22 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=?) ORDER BY n
 		}
 		add(bundle.BranchKeyText(head), "branch", -1)
 		add(title, "title", -1)
-		add(closingKeys(body), "closes", maxBodyKeys)
+		closes, links := closingRefs(body), linearReferences(body)
+		add(refKeys(closes), "closes", maxBodyKeys)
+		add(refKeys(links), "link", maxBodyKeys)
+		// A key a description names only by links keeps their workspace;
+		// one it writes out, or a branch or title names, keeps none.
+		linked := map[string]string{}
+		for _, r := range append(closes, links...) {
+			if ws, ok := linked[r.key]; !ok || ws != "" {
+				linked[r.key] = r.workspace
+			}
+		}
+		for key, i := range named {
+			if !slices.ContainsFunc(out[i].where, func(w string) bool { return w != "closes" && w != "link" }) {
+				out[i].workspace = linked[key]
+			}
+		}
 		// A description's other keys (a stack's dependencies, related work)
 		// count only for a pull request that names no issue firmly.
 		if len(named) == 0 {
@@ -676,16 +787,91 @@ var closing = regexp.MustCompile(`(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|
 // closingItem is one issue key or Linear issue link, with the link's title.
 const closingItem = `(?:https://linear\.app/[\w-]+/issue/)?[a-z][a-z0-9]*-[0-9]+\b(?:/[\w-]*)?`
 
-var closingKey = regexp.MustCompile(`(?i)(?:https://linear\.app/[\w-]+/issue/)?([a-z][a-z0-9]*-[0-9]+)\b(?:/[\w-]*)?`)
+var closingKey = regexp.MustCompile(`(?i)(?:https://linear\.app/([\w-]+)/issue/)?([a-z][a-z0-9]*-[0-9]+)\b(?:/[\w-]*)?`)
 
-// closingKeys is the keys of text that follow closing words, upper-cased and
-// one to a line, for bundle.ExtractReferences to read.
-func closingKeys(text string) string {
-	var keys []string
+// issueRef is an issue key a description names, upper-cased, with the
+// workspace of the link naming it ("" for a key written out).
+type issueRef struct{ key, workspace string }
+
+// closingRefs are the keys of text that follow closing words, in order.
+func closingRefs(text string) []issueRef {
+	var refs []issueRef
 	for _, m := range closing.FindAllStringSubmatch(text, -1) {
 		for _, k := range closingKey.FindAllStringSubmatch(m[1], -1) {
-			keys = append(keys, strings.ToUpper(k[1]))
+			refs = append(refs, issueRef{strings.ToUpper(k[2]), k[1]})
 		}
 	}
+	return refs
+}
+
+// closingKeys is closingRefs' keys one to a line.
+func closingKeys(text string) string { return refKeys(closingRefs(text)) }
+
+// refKeys is refs' keys one to a line, in order, for
+// bundle.ExtractReferences to read.
+func refKeys(refs []issueRef) string {
+	keys := make([]string, 0, len(refs))
+	for _, r := range refs {
+		keys = append(keys, r.key)
+	}
 	return strings.Join(keys, "\n")
+}
+
+// A Linear reference is a description line that is only issues: Linear
+// issue links or "[KEY](link)", or, after a label such as "Linear:",
+// "Issue:", "Ticket:" or "Tracking:" (which a list bullet may lead), those
+// and issue keys, each list separated by commas, "and" or "&". A link in
+// prose ("Blocked by …", "See … for the plan") or in a list ("## Related",
+// "Depends on:") is none.
+var (
+	referenceLine = regexp.MustCompile(`(?i)^(?:(?:[-*+]\s+)?(linear(?:\s+issues?)?|issues?|tickets?|tracking)\s*:\s*)?(.+?)[.\s]*$`)
+	referenceItem = regexp.MustCompile(`(?i)^(?:\[[^\]]*\]\(` + linearLink + `\)|` + linearLink + `|([a-z][a-z0-9]*-[0-9]+))$`)
+	referenceSep  = regexp.MustCompile(`(?i)\s*(?:,|&|\s+and\s+)\s*`)
+	linkText      = regexp.MustCompile(`\[[^\]]*\]\(`)
+)
+
+// linearLink is a Linear issue link, its workspace and key captured.
+const linearLink = `https://linear\.app/([\w-]+)/issue/([a-z][a-z0-9]*-[0-9]+)(?:/[\w-]*)?/?`
+
+var issueURL = regexp.MustCompile(`(?i)^` + linearLink)
+
+// linearReferences are the keys a description's Linear references name,
+// in order.
+func linearReferences(text string) []issueRef {
+	var out []issueRef
+	for line := range strings.Lines(text) {
+		m := referenceLine.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		var found []issueRef
+		// A link's text (often the issue's title) may hold commas or "and".
+		for _, item := range referenceSep.Split(linkText.ReplaceAllString(m[2], "[]("), -1) {
+			i := referenceItem.FindStringSubmatch(item)
+			if i == nil || i[5] != "" && m[1] == "" {
+				// Not an issue, or a bare key without a label.
+				found = nil
+				break
+			}
+			switch {
+			case i[2] != "":
+				found = append(found, issueRef{strings.ToUpper(i[2]), i[1]})
+			case i[4] != "":
+				found = append(found, issueRef{strings.ToUpper(i[4]), i[3]})
+			default:
+				found = append(found, issueRef{strings.ToUpper(i[5]), ""})
+			}
+		}
+		out = append(out, found...)
+	}
+	return out
+}
+
+// workspaceOf is the workspace of a Linear issue's link, "" when it is not
+// one.
+func workspaceOf(url string) string {
+	if m := issueURL.FindStringSubmatch(url); m != nil {
+		return strings.ToLower(m[1])
+	}
+	return ""
 }

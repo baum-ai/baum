@@ -198,12 +198,21 @@ the same keys (`useSettingsKeys`: Shift+J/K between sections, 1 to 3, j/k
 through the section's controls, Esc back to the list). Esc on the list, `u`, or the back link return to Repositories. The
 sections are **Reviews** (automatic reviews for this repository, decision
 capture and **Review units**, setting rows saved as they change with "Saved" by
-the heading, as Settings' sections are; Review units is a switch per unit scoper
-the repository runs side by side, `unit_scopers` (all on when absent): agent
-sessions, features, Linear issues, Linear projects and sprints, with **Sprint
-length** (`unit_window_days`, one to four weeks) while sprints are on, and
-while a Linear one is on and Linear is not connected a notice offers **Connect Linear**,
-which starts the same sign-in as Settings › Integrations), **Prompts** (below; its line counts the custom ones and
+the heading, as Settings' sections are; **Review units**, under its own
+subheading that says how baum picks one unit per piece of work where groupings
+overlap, is a switch per unit scoper the repository runs side by side,
+`unit_scopers` (when absent, agent sessions and Linear issues and projects
+on, sprints and features off), each saying what it groups: agent
+sessions, features, Linear issues, Linear projects and sprints (agent sessions
+and features say "Needs Capture decisions." while decision capture is off for
+the repository, as both are made from it), with **Sprint
+length** (`unit_window_days`, one to four weeks) while sprints are on. While a
+Linear one is on and Linear is not connected, a notice under the Linear rows
+says they make no units until it is, with **Connect Linear** (which starts the
+same sign-in as Settings › Integrations) or **Reconnect Linear**; where
+connecting cannot help it shows the daemon's message instead, with **Try
+again** while the credential store is locked. With every switch off, a line
+says the repository gets no units beyond stacks and the person's groups), **Prompts** (below; its line counts the custom ones and
 shows an attention dot as Settings › Prompts does) and **Registration** (the local
 clone, and **Remove registration**, which returns to the list). A repository not
 registered, or no longer, shows "This repository is not registered" with a link
@@ -1634,9 +1643,10 @@ A review unit's page (`?group=<unit id>`; `api/groups` lists units after the
 groups, with `unit`: kind, intent and scoper) is a group's page with the
 unit's title as heading and its kind as a badge ("Feature unit"); the review's
 change kind is left out when it is the unit's kind; a long title wraps
-anywhere. Under the title are its intent, held to three lines with **More**
-and **Less** when it runs longer (a Linear unit's intent is its issue's or
-project's description), and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
+anywhere. Under the title are its intent (Markdown, as a Linear description
+is, rendered without raw HTML here, in "Part of" and in the Inbox panel), held
+to three lines with **More** and **Less** when it runs longer (a Linear unit's
+intent is its issue's or project's description), and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
 formed, then each pull request (with done work, merged, closed or "Approved by
 you", listed under Done apart from those To review, and the line counting

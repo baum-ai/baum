@@ -6,6 +6,7 @@ import {
   MergeIcon,
   SessionsIcon,
 } from "@baum/viewer/components/icons";
+import { Markdown } from "@baum/viewer/components/markdown";
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
@@ -404,7 +405,7 @@ function UnitFold({
           >
             {/* The line above may cut a long title short. */}
             <p className="text-base font-medium text-primary">{unit.title}</p>
-            <p className="text-base text-secondary">{unit.intent}</p>
+            <UnitIntentText intent={unit.intent} className="text-base text-secondary" />
           </UnitMembers>
         </section>
       ) : null}
@@ -668,6 +669,16 @@ export function UnitMembers({
   );
 }
 
+/** A unit's intent as its scoper wrote it: a Linear issue's or project's
+ *  description is Markdown, rendered without raw HTML. */
+export function UnitIntentText({ intent, className }: { intent: string; className?: string }) {
+  return (
+    <Markdown html={false} className={className}>
+      {intent}
+    </Markdown>
+  );
+}
+
 /** A unit's page's head line: its intent, then its members folded to a line
  *  ("3 pull requests · 2 issues") that opens to each with why it is in the
  *  unit, as the pull request page's "Part of" does. Until the unit is read,
@@ -747,7 +758,7 @@ export function UnitAbout({
 function UnitIntent({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
-  const body = useRef<HTMLParagraphElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const id = useId();
   // Whether the folded text runs past its three lines, measured as it is
   // drawn and when the page's width changes; an open one keeps its Less.
@@ -762,13 +773,13 @@ function UnitIntent({ text }: { text: string }) {
   }, [text, open]);
   return (
     <div>
-      <p
+      <div
         ref={body}
         id={id}
         className={cn("text-base text-secondary [overflow-wrap:anywhere]", !open && "line-clamp-3")}
       >
-        {text}
-      </p>
+        <UnitIntentText intent={text} />
+      </div>
       {long || open ? (
         <button
           type="button"

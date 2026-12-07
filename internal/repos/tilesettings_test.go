@@ -114,8 +114,9 @@ func TestUnitScopersAreSavedByTheRoutes(t *testing.T) {
 	if _, e := r.Pick(ctx, "owner/repo", nil); e != nil {
 		t.Fatal(e)
 	}
-	// Every scoper is on by default.
-	if got := scopers(); !slices.Equal(got, UnitScopers) {
+	// Agent sessions and Linear issues and projects are on by default;
+	// sprints and features are not.
+	if got := scopers(); !slices.Equal(got, []string{"session", "linear_issue", "linear_project"}) {
 		t.Fatal(got)
 	}
 	if w := do(`{"automatic":null,"unit_scopers":["feature","session","feature"]}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"unit_scopers":["session","feature"]`) {
@@ -139,8 +140,12 @@ func TestUnitScopersAreSavedByTheRoutes(t *testing.T) {
 			t.Fatal(body, w.Code, w.Body)
 		}
 	}
-	// Every scoper is stored as the default, so one added later is on too.
-	if w := do(`{"automatic":null,"unit_scopers":["feature","time_window","linear_project","linear_issue","session"]}`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "unit_scopers") {
+	// The default set is stored as absent, so the repository follows the
+	// default; every scoper is a set of its own.
+	if w := do(`{"automatic":null,"unit_scopers":["linear_project","linear_issue","session"]}`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "unit_scopers") {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := do(`{"automatic":null,"unit_scopers":["feature","time_window","linear_project","linear_issue","session"]}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"unit_scopers":["session","linear_issue","linear_project","time_window","feature"]`) {
 		t.Fatal(w.Code, w.Body)
 	}
 	// None is a set too: only stacks and a person's groups.
@@ -171,22 +176,23 @@ func TestUnitScopersAreSavedByTheRoutes(t *testing.T) {
 	}
 }
 
-// A repository stored with one picked scoper has it and the default set,
-// every scoper, on; its next save keeps that and drops the pick.
+// A repository stored with one picked scoper has it and the default set
+// on; its next save keeps that and drops the pick.
 func TestAPickedUnitScoperMigratesToTheDefaultSet(t *testing.T) {
 	ctx := context.Background()
 	r := registry(t)
 	if _, e := r.Pick(ctx, "owner/repo", nil); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := r.db.ExecContext(ctx, `UPDATE repositories SET settings='{"automatic":null,"unit_scoper":"linear_issue"}'`); e != nil {
+	if _, e := r.db.ExecContext(ctx, `UPDATE repositories SET settings='{"automatic":null,"unit_scoper":"feature"}'`); e != nil {
 		t.Fatal(e)
 	}
-	if s, _, _ := r.RepositorySettings(ctx, "owner/repo"); !slices.Equal(s.Scopers(), UnitScopers) {
+	want := []string{"session", "linear_issue", "linear_project", "feature"}
+	if s, _, _ := r.RepositorySettings(ctx, "owner/repo"); !slices.Equal(s.Scopers(), want) {
 		t.Fatal(s.Scopers())
 	}
 	saved, e := r.UpdateRepositoryIf(ctx, "owner/repo", func(s Settings) (Settings, error) { return s, nil })
-	if e != nil || saved.UnitScoper != "" || saved.UnitScopers != nil || !slices.Equal(saved.Scopers(), UnitScopers) {
+	if e != nil || saved.UnitScoper != "" || !slices.Equal(saved.UnitScopers, want) || !slices.Equal(saved.Scopers(), want) {
 		t.Fatalf("%+v %v", saved, e)
 	}
 }
