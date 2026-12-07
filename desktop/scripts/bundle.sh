@@ -14,6 +14,10 @@
 # Docker image (Dockerfile). --dir builds only the unpacked app, in
 # target/electron-builder, checks it and copies nothing.
 #
+# It also stages the language servers (scripts/language-servers.mjs), which
+# downloads them, checked against the checksums in language-servers.json, and
+# builds gopls (needs Go; the Docker image has it).
+#
 # This step installs the npm dependencies and runs electron-builder, which
 # downloads Electron and its own tools (AppImage runtime, fpm, NSIS). It never
 # sees a signing secret and refuses to run when one is in its environment.
@@ -72,10 +76,10 @@ out=$(cd "$out" && pwd)
 exe=
 name=baum-desktop-$platform
 case "$platform" in
-  linux-amd64) os=--linux arch=--x64 sidecar=binaries/baum-x86_64-unknown-linux-gnu unpacked=linux-unpacked ;;
-  linux-arm64) os=--linux arch=--arm64 sidecar=binaries/baum-aarch64-unknown-linux-gnu unpacked=linux-arm64-unpacked ;;
-  darwin-universal) os=--mac arch=--universal sidecar=binaries/baum-universal-apple-darwin unpacked=mac-universal ;;
-  windows-amd64) os=--win arch=--x64 sidecar=binaries/baum-x86_64-pc-windows-msvc.exe unpacked=win-unpacked exe=.exe ;;
+  linux-amd64) os=--linux arch=--x64 sidecar=binaries/baum-x86_64-unknown-linux-gnu unpacked=linux-unpacked triple=x86_64-unknown-linux-gnu ;;
+  linux-arm64) os=--linux arch=--arm64 sidecar=binaries/baum-aarch64-unknown-linux-gnu unpacked=linux-arm64-unpacked triple=aarch64-unknown-linux-gnu ;;
+  darwin-universal) os=--mac arch=--universal sidecar=binaries/baum-universal-apple-darwin unpacked=mac-universal triple=universal-apple-darwin ;;
+  windows-amd64) os=--win arch=--x64 sidecar=binaries/baum-x86_64-pc-windows-msvc.exe unpacked=win-unpacked exe=.exe triple=x86_64-pc-windows-msvc ;;
   *)
     echo "bundle: unknown platform '$platform'" >&2
     exit 2
@@ -107,6 +111,10 @@ rm -rf "$stage" target/electron-builder
 mkdir -p "$stage/bin"
 cp "$sidecar" "$stage/bin/baum$exe"
 chmod 0755 "$stage/bin/baum$exe"
+# The bundled language servers, next to it: pinned and checked by
+# language-servers.json, downloaded (gopls built) once into
+# LANGUAGE_SERVERS_CACHE.
+node scripts/language-servers.mjs "$triple" "$stage/language-servers"
 case "$platform" in
   linux-*)
     mkdir -p "$stage/deb"
@@ -136,6 +144,29 @@ if ! cmp -s "$sidecar" "$resources/bin/baum$exe"; then
   echo "bundle: $resources/bin/baum$exe is not $sidecar" >&2
   exit 1
 fi
+
+# The bundled language servers are files of their own, executable, outside the
+# asar archive, with the lib files tsgo reads from beside itself.
+for server in tsgo gopls rust-analyzer ty; do
+  if [ ! -f "$resources/language-servers/$server$exe" ] ||
+    { [ -z "$exe" ] && [ ! -x "$resources/language-servers/$server$exe" ]; }; then
+    echo "bundle: $resources/language-servers/$server$exe is missing or not executable" >&2
+    exit 1
+  fi
+done
+if [ ! -f "$resources/language-servers/lib.d.ts" ]; then
+  echo "bundle: $resources/language-servers/lib.d.ts is missing; tsgo cannot start without it" >&2
+  exit 1
+fi
+case "$platform" in
+  darwin-universal)
+    for server in tsgo gopls rust-analyzer ty; do
+      for arch in arm64 x86_64; do
+        lipo "$resources/language-servers/$server" -verify_arch "$arch"
+      done
+    done
+    ;;
+esac
 
 # Video plays through Electron's own ffmpeg library, the build of it
 # Chromium ships with Electron's codecs. The only ffmpeg library in the
