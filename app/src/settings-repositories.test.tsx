@@ -198,21 +198,26 @@ it("turns review unit scopers on and off and offers to connect Linear while a Li
   await renderPage([repository("acme/api")]);
   const toggle = (scoper: string) =>
     node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!;
-  // Every scoper is on by default.
-  for (const scoper of ["session", "feature", "linear_issue", "linear_project", "time_window"])
+  // Agent sessions and Linear are on by default; features and sprints are not.
+  for (const scoper of ["session", "linear_issue", "linear_project"])
     expect(toggle(scoper).checked).toBe(true);
-  expect(node.querySelector("#repository-unit-window")).not.toBeNull();
+  for (const scoper of ["feature", "time_window"]) expect(toggle(scoper).checked).toBe(false);
+  expect(node.querySelector("#repository-unit-window")).toBeNull();
   await act(async () => toggle("time_window").click());
+  expect(node.querySelector("#repository-unit-window")).not.toBeNull();
   await act(async () => toggle("linear_issue").click());
   expect(puts).toEqual([
     {
       automatic: null,
       decisions: null,
-      unit_scopers: ["session", "feature", "linear_issue", "linear_project"],
+      unit_scopers: ["session", "linear_issue", "linear_project", "time_window"],
     },
-    { automatic: null, decisions: null, unit_scopers: ["session", "feature", "linear_project"] },
+    {
+      automatic: null,
+      decisions: null,
+      unit_scopers: ["session", "linear_project", "time_window"],
+    },
   ]);
-  expect(node.querySelector("#repository-unit-window")).toBeNull();
   const connect = [...node.querySelectorAll("button")].find(
     (b) => b.textContent === "Connect Linear",
   );
@@ -277,7 +282,7 @@ it("says what all groupings off means and which groupings need decision capture"
   expect(status.getAttribute("role")).toBe("status");
   expect(status.textContent).toBe("");
   expect(node.textContent).not.toContain("Needs Capture decisions.");
-  for (const scoper of ["session", "feature", "linear_issue", "linear_project", "time_window"])
+  for (const scoper of ["session", "linear_issue", "linear_project"])
     await act(async () =>
       node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!.click(),
     );

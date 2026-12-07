@@ -201,7 +201,8 @@ capture and **Review units**, setting rows saved as they change with "Saved" by
 the heading, as Settings' sections are; **Review units**, under its own
 subheading that says how baum picks one unit per piece of work where groupings
 overlap, is a switch per unit scoper the repository runs side by side,
-`unit_scopers` (all on when absent), each saying what it groups: agent
+`unit_scopers` (when absent, agent sessions and Linear issues and projects
+on, sprints and features off), each saying what it groups: agent
 sessions, features, Linear issues, Linear projects and sprints (agent sessions
 and features say "Needs Capture decisions." while decision capture is off for
 the repository, as both are made from it), with **Sprint

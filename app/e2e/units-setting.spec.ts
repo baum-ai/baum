@@ -9,6 +9,7 @@ import { launchURL } from "./inbox-helpers";
 
 const SHOTS = process.env.UNITS_SETTING_SHOTS ?? "";
 const GROUPINGS = ["Agent sessions", "Features", "Linear issues", "Linear projects", "Sprints"];
+const OFF_BY_DEFAULT = ["Features", "Sprints"];
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -80,7 +81,10 @@ test("the groupings are switches under a heading that persist, and all off says 
   await serve(page, stored, { state: "connected", account: "ada@example.com" });
   await open(page);
   // Each grouping says what it groups; the heading explains how they overlap.
-  for (const name of GROUPINGS) await expect(grouping(page, name)).toBeChecked();
+  // Sprints and features are off by default.
+  for (const name of GROUPINGS)
+    if (OFF_BY_DEFAULT.includes(name)) await expect(grouping(page, name)).not.toBeChecked();
+    else await expect(grouping(page, name)).toBeChecked();
   await expect(units(page)).toHaveAccessibleDescription(/baum shows one per piece of work/);
   await expect(page.getByText("Connect Linear")).toHaveCount(0);
   await shoot(page, "units-connected");
@@ -88,15 +92,15 @@ test("the groupings are switches under a heading that persist, and all off says 
   await grouping(page, "Features").click();
   await expect
     .poll(() => stored.unit_scopers)
-    .toEqual(["session", "linear_issue", "linear_project", "time_window"]);
+    .toEqual(["session", "feature", "linear_issue", "linear_project"]);
   await page.reload();
-  await expect(grouping(page, "Features")).not.toBeChecked();
-  await expect(grouping(page, "Agent sessions")).toBeChecked();
+  await expect(grouping(page, "Features")).toBeChecked();
+  await expect(grouping(page, "Sprints")).not.toBeChecked();
 
   // Every grouping off is allowed, with a line saying what it means.
   const none = page.locator("#repository-units-none");
   await expect(none).toHaveText("");
-  for (const name of GROUPINGS.filter((n) => n !== "Features")) await grouping(page, name).click();
+  for (const name of GROUPINGS.filter((n) => n !== "Sprints")) await grouping(page, name).click();
   await expect.poll(() => stored.unit_scopers).toEqual([]);
   await expect(none).toHaveText(
     "With every grouping off, only stacks and groups you make are units.",

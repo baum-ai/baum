@@ -73,6 +73,11 @@ const UnitScoperSession = "session"
 // and a person's groups are units of their own scopers, which are always on.
 var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window", "feature"}
 
+// DefaultUnitScopers are the scopers a repository runs until its settings
+// list them: agent sessions and Linear issues and projects. Sprints and
+// features group loosely, so a person turns them on.
+var DefaultUnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project"}
+
 // DefaultUnitWindowDays is the time-window scoper's window length without
 // Linear cycles: two weeks, a common sprint. It is one to four weeks, as
 // the app offers them.
@@ -83,13 +88,17 @@ const (
 )
 
 // Scopers are the review unit scopers the settings turn on, in the order
-// of UnitScopers: every one unless UnitScopers lists them. A Linear one
-// runs only while Linear is connected.
+// of UnitScopers: DefaultUnitScopers unless UnitScopers lists them, and
+// an older app's UnitScoper. A Linear one runs only while Linear is
+// connected.
 func (s Settings) Scopers() []string {
-	if s.UnitScopers == nil {
-		return slices.Clone(UnitScopers)
+	on := s.UnitScopers
+	if on == nil {
+		on = DefaultUnitScopers
 	}
-	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool { return !slices.Contains(s.UnitScopers, name) })
+	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool {
+		return name != s.UnitScoper && !slices.Contains(on, name)
+	})
 }
 
 // WindowDays is the time-window scoper's window length in days.

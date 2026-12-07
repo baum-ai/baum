@@ -47,6 +47,7 @@ import {
   type Automatic,
   type AutomaticStatus,
   type Clone,
+  DEFAULT_UNIT_SCOPERS,
   type UnitScoper,
   UNIT_SCOPERS,
   type Entry,
@@ -3289,10 +3290,10 @@ function RepositoryReviews({
 }
 
 /** The scopers a repository runs, in the setting's order; the daemon
- *  stores every one as absent. */
+ *  stores the default set as absent. */
 function storedScopers(clone: Clone): UnitScoper[] {
-  const stored = clone.settings.unit_scopers;
-  return UNIT_SCOPERS.map((s) => s.id).filter((id) => !stored || stored.includes(id));
+  const stored = clone.settings.unit_scopers ?? DEFAULT_UNIT_SCOPERS;
+  return UNIT_SCOPERS.map((s) => s.id).filter((id) => stored.includes(id));
 }
 
 /** What a repository has going on: its open pull requests, when baum last
