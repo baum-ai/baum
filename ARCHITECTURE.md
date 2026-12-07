@@ -3694,7 +3694,8 @@ like every other `POST`.
   or `{"unavailable":"<reason>"}`. A body that is not such a query is 400, a
   path the head does not have as a text file 404.
 - `GET /api/intel/file?path=` reads any repository path at the head with
-  `Options.File`, sharing `/api/file`'s cache and bounds; a path that is not
+  `Options.File`, with `/api/file`'s bounds. Requests share a read in flight
+  but no answer is kept, since any file may be asked for; a path that is not
   clean and relative is 404.
 - `GET /api/intel/external?path=` reads an absolute path only when a query
   returned it as a `dependency` or `external` location with a preview within

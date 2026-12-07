@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/locallink"
@@ -134,15 +135,28 @@ func TestIntelFileReadsAnyFileAtTheHead(t *testing.T) {
 	f := linktest.NewWithFiles(t, "pkg/util.go")
 	document := fmt.Sprintf(`{"schema":"baum.review/1","review":{"repository":%q,"pull_request":7,"head":%q,"base":%q},"index":{"hunks":[{"id":"h0","path":"b.txt"}]}}`+"\n",
 		linktest.Repository, f.Head, f.Base)
-	_, base := start(t, Options{Document: []byte(document), File: func(ctx context.Context, review Review, path string) (locallink.FileResult, error) {
+	var reads atomic.Int32
+	server, base := start(t, Options{Document: []byte(document), File: func(ctx context.Context, review Review, path string) (locallink.FileResult, error) {
+		reads.Add(1)
 		return locallink.ReadFile(ctx, locallink.FileRequest{Dir: f.Repo, Repository: review.Repository, Head: review.Head, Path: path})
 	}})
+	held := server.CachedBytes()
 	for path, want := range map[string]string{"pkg/util.go": "pkg/util.go\n", "c.txt": "c\n", "a.txt": "a\n"} {
 		resp, body := get(t, base+"/api/intel/file?path="+url.QueryEscape(path))
 		var answer fileAnswer
 		if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || answer.Content == nil || *answer.Content != want {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
 		}
+	}
+	// Nothing is kept: reading a file again reads it again, and the server
+	// holds no more than before.
+	before := reads.Load()
+	get(t, base+"/api/intel/file?path=c.txt")
+	if reads.Load() != before+1 {
+		t.Errorf("a second read was answered from a cache")
+	}
+	if server.CachedBytes() != held {
+		t.Errorf("the server holds %d bytes, %d before", server.CachedBytes(), held)
 	}
 	if resp, body := get(t, base+"/api/intel/file?path=gone.txt"); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"content":null`) {
 		t.Errorf("a missing file: %d %s", resp.StatusCode, body)

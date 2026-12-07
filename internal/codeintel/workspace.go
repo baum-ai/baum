@@ -45,6 +45,9 @@ type workspace struct {
 	// workspace cannot be used, when it cannot.
 	ready  chan struct{}
 	reason string
+	// failedAt is when preparing failed; after retryFailed the next
+	// request prepares the workspace again.
+	failedAt time.Time
 	// cloneTop is the clone's working tree, set once prepared.
 	cloneTop string
 	// deps are the repository paths of the dependency directories linked
@@ -63,7 +66,14 @@ type language struct {
 	// the end of its stderr, once it has stopped twice within crashWindow.
 	crashed time.Time
 	failed  string
+	// starting is set while the server is being started, outside the
+	// manager's lock; it is closed once it is.
+	starting chan struct{}
 }
+
+// failed reports a workspace whose preparation failed. The caller holds
+// m.mu.
+func (w *workspace) failed() bool { return w.prepared() && w.reason != "" }
 
 func (w *workspace) prepared() bool {
 	select {
@@ -94,6 +104,9 @@ func (m *Manager) prepare(w *workspace, repository string) {
 	}
 	m.mu.Lock()
 	w.reason = reason
+	if reason != "" {
+		w.failedAt = m.now()
+	}
 	evicted := w.evicted
 	close(w.ready)
 	m.mu.Unlock()
@@ -125,6 +138,7 @@ func (m *Manager) checkout(ctx context.Context, w *workspace, repository string)
 	}
 	if err := makeSafe(w.dir); err != nil {
 		m.log.Warn("code intelligence cannot remove configuration", "dir", w.dir, "err", err)
+		removeLeftover(w.dir)
 		return "the review's files cannot be prepared"
 	}
 	top := head.Repo.Dir()

@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,9 @@ const (
 	// keepUsed is how recently a workspace must have been used to be kept
 	// when another review asks for one.
 	keepUsed = 2 * time.Minute
+	// retryFailed is how long a workspace that could not be prepared keeps
+	// its reason before it is prepared again.
+	retryFailed = 5 * time.Second
 	// crashWindow is how soon a second crash marks a language failed.
 	crashWindow = 2 * time.Minute
 	// sweepInterval is how often idle servers are looked for.
@@ -261,21 +265,32 @@ func (m *Manager) Status(t Target, paths []string) Status {
 	if len(ids) == 0 {
 		return status
 	}
-	w, reason := m.workspace(t)
+	// Only a language whose server can run here needs the checkout.
+	binaries := map[string]string{}
+	missing := map[string]string{}
+	for _, id := range ids {
+		binaries[id], missing[id] = m.locate.command(serverByID(id))
+	}
+	var w *workspace
+	var reason string
+	if slices.ContainsFunc(ids, func(id string) bool { return missing[id] == "" }) {
+		w, reason = m.workspace(t)
+	}
 	for _, id := range ids {
 		s := serverByID(id)
 		entry := LanguageStatus{ID: s.id, Label: s.label}
-		entry.State, entry.Detail = m.languageState(w, reason, s)
+		if missing[id] != "" {
+			entry.State, entry.Detail = StateUnavailable, missing[id]
+		} else {
+			entry.State, entry.Detail = m.languageState(w, reason, s, binaries[id])
+		}
 		status.Languages = append(status.Languages, entry)
 	}
 	return status
 }
 
-func (m *Manager) languageState(w *workspace, reason string, s *server) (string, string) {
-	binary, missing := m.locate.command(s)
+func (m *Manager) languageState(w *workspace, reason string, s *server, binary string) (string, string) {
 	switch {
-	case missing != "":
-		return StateUnavailable, missing
 	case reason != "":
 		return StateUnavailable, reason
 	case !w.prepared():
@@ -295,10 +310,15 @@ func (m *Manager) languageState(w *workspace, reason string, s *server) (string,
 	}
 	p := lang.proc
 	if p == nil {
-		var err error
-		if p, err = m.startLocked(w, s, binary); err != nil {
-			return StateFailed, "The " + s.label + " language server could not start: " + err.Error()
+		if lang.starting == nil {
+			// Warm it up without waiting for it.
+			m.wg.Add(1)
+			go func() {
+				defer m.wg.Done()
+				_, _ = m.process(w, s, binary)
+			}()
 		}
+		return StateStarting, ""
 	}
 	switch {
 	case !p.ready():
@@ -330,11 +350,22 @@ func (m *Manager) workspace(t Target) (*workspace, string) {
 	if m.closed {
 		return nil, "code intelligence has stopped"
 	}
+	now := m.now()
+	for k, w := range m.workspaces {
+		// A workspace that could not be prepared (a head the clone lacked,
+		// say) is prepared again once retryFailed has passed, so a fetch
+		// fixes it; until then its reason stands, so status polls do not
+		// run git each time.
+		if w.failed() && now.Sub(w.failedAt) >= retryFailed {
+			delete(m.workspaces, k)
+			w.evicted = true
+		}
+	}
 	if w := m.workspaces[key]; w != nil {
-		w.lastUsed = m.now()
+		w.lastUsed = now
 		return w, ""
 	}
-	if len(m.workspaces) >= m.opts.MaxWorkspaces {
+	if m.countLocked() >= m.opts.MaxWorkspaces {
 		oldest := m.oldestLocked()
 		if oldest != nil && m.now().Sub(oldest.lastUsed) < keepUsed {
 			return nil, tooManyReviews
@@ -357,10 +388,27 @@ func (m *Manager) workspace(t Target) (*workspace, string) {
 	return w, ""
 }
 
-// oldestLocked is the least recently used workspace. The caller holds m.mu.
+// countLocked is the number of workspaces that count towards
+// MaxWorkspaces: all but those whose preparation failed, which hold no
+// checkout. The caller holds m.mu.
+func (m *Manager) countLocked() int {
+	n := 0
+	for _, w := range m.workspaces {
+		if !w.failed() {
+			n++
+		}
+	}
+	return n
+}
+
+// oldestLocked is the least recently used workspace with a checkout. The
+// caller holds m.mu.
 func (m *Manager) oldestLocked() *workspace {
 	var oldest *workspace
 	for _, w := range m.workspaces {
+		if w.failed() {
+			continue
+		}
 		if oldest == nil || w.lastUsed.Before(oldest.lastUsed) {
 			oldest = w
 		}
@@ -413,14 +461,18 @@ func (m *Manager) waitStopped(w *workspace) {
 	}
 }
 
-// startLocked starts s in w, first stopping the least recently used server
-// when MaxProcesses run. The caller holds m.mu.
-func (m *Manager) startLocked(w *workspace, s *server, binary string) (*process, error) {
+// makeRoomLocked stops the least recently used servers until another may
+// start within MaxProcesses; servers still starting count but cannot be
+// stopped. The caller holds m.mu.
+func (m *Manager) makeRoomLocked() {
 	for {
 		var oldest *process
 		running := 0
 		for _, other := range m.workspaces {
 			for _, lang := range other.langs {
+				if lang.starting != nil {
+					running++
+				}
 				p := lang.proc
 				if p == nil {
 					continue
@@ -432,17 +484,11 @@ func (m *Manager) startLocked(w *workspace, s *server, binary string) (*process,
 			}
 		}
 		if running < m.opts.MaxProcesses || oldest == nil {
-			break
+			return
 		}
 		oldest.stop()
 		oldest.ws.langs[oldest.srv.id].proc = nil
 	}
-	p, err := m.startProcess(w, s, binary)
-	if err != nil {
-		return nil, err
-	}
-	w.lang(s.id).proc = p
-	return p, nil
 }
 
 func (p *process) used() time.Time {
@@ -603,27 +649,61 @@ func (m *Manager) timedOut(ctx context.Context, reason string) (Answer, error) {
 	return Answer{Unavailable: reason}, nil
 }
 
-// process is the running server of s in w, started when there is none.
+// process is the running server of s in w, started when there is none. The
+// start (reading the person's toolchain, running the binary) happens outside
+// m.mu, with the language marked starting so no other request starts it too.
 func (m *Manager) process(w *workspace, s *server, binary string) (*process, string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed || w.evicted {
-		return nil, "code intelligence has stopped"
+	for {
+		m.mu.Lock()
+		if m.closed || w.evicted {
+			m.mu.Unlock()
+			return nil, "code intelligence has stopped"
+		}
+		lang := w.lang(s.id)
+		if lang.failed != "" {
+			m.mu.Unlock()
+			return nil, lang.failed
+		}
+		if p := lang.proc; p != nil {
+			p.touch(m.now())
+			m.mu.Unlock()
+			return p, ""
+		}
+		if wait := lang.starting; wait != nil {
+			m.mu.Unlock()
+			<-wait
+			continue
+		}
+		m.makeRoomLocked()
+		starting := make(chan struct{})
+		lang.starting = starting
+		// Close waits for the start, and the processes' own goroutines
+		// are added while this count is held.
+		m.wg.Add(1)
+		m.mu.Unlock()
+
+		p, err := m.startProcess(w, s, binary, m.serverEnv(s))
+
+		m.mu.Lock()
+		lang.starting = nil
+		close(starting)
+		if err == nil && (m.closed || w.evicted) {
+			p.kill()
+			p, err = nil, errors.New("code intelligence has stopped")
+		}
+		if err == nil {
+			lang.proc = p
+		} else if !m.closed && !w.evicted {
+			lang.failed = "The " + s.label + " language server could not start: " + err.Error()
+		}
+		m.mu.Unlock()
+		m.wg.Done()
+		if err != nil {
+			m.log.Warn("a language server could not start", "server", binary, "err", err)
+			return nil, "The " + s.label + " language server could not start"
+		}
+		return p, ""
 	}
-	lang := w.lang(s.id)
-	if lang.failed != "" {
-		return nil, lang.failed
-	}
-	if lang.proc != nil {
-		lang.proc.touch(m.now())
-		return lang.proc, ""
-	}
-	p, err := m.startLocked(w, s, binary)
-	if err != nil {
-		m.log.Warn("a language server could not start", "server", binary, "err", err)
-		return nil, "The " + s.label + " language server could not start"
-	}
-	return p, ""
 }
 
 // headFile reads a repository file from the worktree, refusing anything that
