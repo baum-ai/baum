@@ -31,7 +31,7 @@
   },
   "$defs": {
     "v2SchemaRevision": {
-      "const": "2026-11-24.2",
+      "const": "2026-12-02.1",
       "description": "Date-based revision of this schema file, bumped on every additive edit. A document records it in review.generator.schema_revision."
     },
     "v2Summary": {
@@ -64,7 +64,22 @@
                     "required": ["text"],
                     "properties": {
                       "text": { "type": "string", "minLength": 1 },
-                      "section": { "$ref": "#/$defs/sectionId" }
+                      "section": { "$ref": "#/$defs/sectionId" },
+                      "when": {
+                        "description": "before (the default when absent): blocks the merge. after: the person must do it once merged for the change to work.",
+                        "enum": ["before", "after"]
+                      },
+                      "detail": { "type": "string", "description": "Exactly what to do (the secret, setting or command) and what happens if it is skipped." },
+                      "link": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["label", "url"],
+                        "description": "Where the step is done: a page of the pull request's own GitHub repository.",
+                        "properties": {
+                          "label": { "type": "string", "minLength": 1 },
+                          "url": { "type": "string", "pattern": "^https://github\\.com/" }
+                        }
+                      }
                     }
                   }
                 }
@@ -236,7 +251,7 @@
         "type": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$",
-          "description": "A native type (flow, columns, sequence, table, code), drawn by the app with the data shape of $defs/v2TileData_<type>; a converted baum.review/1 exhibit (v1_table, v1_code, v1_prose) with the data of tiles-1.json's table, code and prose tiles; or a library, saved or dedicated type, whose data is its own definition's and which is drawn in a sandboxed frame from definition."
+          "description": "A native type (path, graph, decision, sequence, table, columns, flow, code), drawn by the app with the data shape of $defs/v2TileData_<type>; a converted baum.review/1 exhibit (v1_table, v1_code, v1_prose) with the data of tiles-1.json's table, code and prose tiles; or a library, saved or dedicated type, whose data is its own definition's and which is drawn in a sandboxed frame from definition."
         },
         "owner": { "type": "string", "pattern": "^(overview|context|sec_[a-z0-9_]+)$" },
         "shows": { "type": "string" },
@@ -256,10 +271,146 @@
         { "if": { "properties": { "type": { "const": "columns" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_columns" } } } },
         { "if": { "properties": { "type": { "const": "sequence" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_sequence" } } } },
         { "if": { "properties": { "type": { "const": "table" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_table" } } } },
+        { "if": { "properties": { "type": { "const": "path" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_path" } } } },
+        { "if": { "properties": { "type": { "const": "graph" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_graph" } } } },
+        { "if": { "properties": { "type": { "const": "decision" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_decision" } } } },
         { "if": { "properties": { "type": { "const": "code" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_code" } } } }
       ]
     },
     "v2Tone": { "enum": ["plain", "new", "good", "bad", "muted", "missing"] },
+    "v2TileData_path": {
+      "type": "object",
+      "description": "The path one thing takes: steps on one line, the ways it ends early and the steps it may skip. Steps count from 1.",
+      "additionalProperties": false,
+      "required": ["steps"],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "more": { "type": "string", "maxLength": 300, "description": "The detail the page shows when the step is opened." },
+              "tone": { "$ref": "#/$defs/v2Tone" }
+            }
+          }
+        },
+        "exits": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "The ways the path ends early, in the order of the steps they leave after.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["after", "label", "outcome"],
+            "properties": {
+              "after": { "type": "integer", "minimum": 1, "maximum": 7, "description": "The step the path leaves after." },
+              "label": { "type": "string", "minLength": 1, "maxLength": 32, "description": "The case." },
+              "why": { "type": "string", "maxLength": 60, "description": "What makes it happen." },
+              "outcome": { "type": "string", "minLength": 1, "maxLength": 60, "description": "What happens then." },
+              "tone": { "$ref": "#/$defs/v2Tone" }
+            }
+          }
+        },
+        "skips": {
+          "type": "array",
+          "maxItems": 2,
+          "description": "The cases that leave the path after one step and join it again at a later one.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "label"],
+            "properties": {
+              "from": { "type": "integer", "minimum": 1, "maximum": 7 },
+              "to": { "type": "integer", "minimum": 1, "maximum": 7, "description": "At least two steps after from." },
+              "label": { "type": "string", "minLength": 1, "maxLength": 32 },
+              "note": { "type": "string", "maxLength": 60 }
+            }
+          }
+        },
+        "band": {
+          "type": "object",
+          "description": "What a run of consecutive steps shares (one lock, one transaction, one process).",
+          "additionalProperties": false,
+          "required": ["from", "to", "label"],
+          "properties": {
+            "from": { "type": "integer", "minimum": 1, "maximum": 7 },
+            "to": { "type": "integer", "minimum": 1, "maximum": 7 },
+            "label": { "type": "string", "minLength": 1, "maxLength": 32 }
+          }
+        }
+      }
+    },
+    "v2TileData_graph": {
+      "type": "object",
+      "description": "Boxes joined by labelled arrows, which may fan in, fan out and point back. An arrow's from and to index nodes, from 0.",
+      "additionalProperties": false,
+      "required": ["nodes", "edges"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "note": { "type": "string", "maxLength": 60 },
+              "tone": { "$ref": "#/$defs/v2Tone" }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 14,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": { "type": "integer", "minimum": 0, "maximum": 9 },
+              "to": { "type": "integer", "minimum": 0, "maximum": 9 },
+              "label": { "type": "string", "maxLength": 32 },
+              "tone": { "$ref": "#/$defs/v2Tone" },
+              "dashed": { "type": "boolean", "description": "An arrow beside the main run: in parallel, optional or only on failure." }
+            }
+          }
+        }
+      }
+    },
+    "v2TileData_decision": {
+      "type": "object",
+      "description": "The outcome each condition picks, in the order the conditions are checked: the first that holds wins.",
+      "additionalProperties": false,
+      "required": ["rows"],
+      "properties": {
+        "subject": { "type": "string", "maxLength": 60, "description": "What the conditions are about, read as the start of each row." },
+        "rows": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["when", "then"],
+            "properties": {
+              "when": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "when_note": { "type": "string", "maxLength": 80 },
+              "then": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "then_note": { "type": "string", "maxLength": 80 },
+              "tone": { "$ref": "#/$defs/v2Tone", "description": "How the outcome reads." }
+            }
+          }
+        }
+      }
+    },
     "v2TileData_flow": {
       "type": "object",
       "description": "Lanes of steps joined by arrows; one lane without a label is a plain flow.",

@@ -355,7 +355,7 @@ func TestOlderBuildWorksOnAStoreWithTheColumn(t *testing.T) {
 	if err := s.Put(ctx, compositionKey, Version{}, v); err != nil {
 		t.Fatal(err)
 	}
-	if names := columnNames(t, s); names[len(names)-1] != "composition" {
+	if names := columnNames(t, s); !slices.Contains(names, "composition") {
 		t.Fatalf("columns %v", names)
 	}
 	db := rawDatabase(t, s, "rw")
@@ -480,7 +480,7 @@ func TestOlderStoreIsMigratedOrReadAsHavingNoComposition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := columnNames(t, w); names[len(names)-1] != "composition" || len(names) != 6 {
+	if names := columnNames(t, w); !slices.Contains(names, "composition") || !slices.Contains(names, authorColumn) || len(names) != 7 {
 		t.Fatalf("columns %v", names)
 	}
 	again, err := Open("", migrated.Root(), true)

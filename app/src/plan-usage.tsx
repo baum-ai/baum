@@ -156,8 +156,10 @@ export function PlanUsageRailView({ plans, now }: { plans: PlanUsageEntry[]; now
   const age = asOf(plans, now);
   const lines = plans.flatMap((plan) =>
     plan.windows.map((win) => {
-      const left = typeof win.used_percent === "number" ? leftOf(win.used_percent) : null;
       const resets = win.resets_at ? Date.parse(win.resets_at) : Number.NaN;
+      // A window past its reset time has reset, whatever the last read said.
+      const left =
+        typeof win.used_percent === "number" && !(resets <= now) ? leftOf(win.used_percent) : null;
       return {
         plan,
         win,

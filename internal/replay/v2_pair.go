@@ -210,7 +210,7 @@ func summaryText(d reviewv2.Document) string {
 	if v := d.Summary.Verdict; v != nil {
 		parts = append(parts, v.Text)
 		for _, p := range v.Points {
-			parts = append(parts, p.Text)
+			parts = append(parts, p.Text, p.Detail)
 		}
 	}
 	return strings.Join(parts, "\n")

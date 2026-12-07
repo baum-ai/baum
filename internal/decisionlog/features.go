@@ -64,6 +64,7 @@ type FeatureWorker struct {
 	once     sync.Once
 	wake     chan struct{}
 	redactor *bundle.Redactor
+	source   func(context.Context, string, string, string, string, config.Config) (repositorySource, error)
 	initErr  error
 	// mu guards windowLinked, each repository's last re-link of the session
 	// window, and retryAt, when a failed repository is tried again: a first
@@ -284,15 +285,21 @@ func (w *FeatureWorker) Sync(ctx context.Context, repository, dir string) (SyncR
 			return report, err
 		}
 	}
-	err = w.readPaths(ctx, repository, dir, &report, func() bool { return !w.enabled(ctx, repository) })
+	err = w.readPaths(ctx, repository, dir, &report, true, func() bool { return !w.enabled(ctx, repository) })
 	return report, err
 }
 
 // readPaths reads the paths and commits of each of the repository's pull
 // requests whose head changed from the clone in dir, fetching missing heads,
 // into report. It stops, setting report.Stopped, once stop says so.
-func (w *FeatureWorker) readPaths(ctx context.Context, repository, dir string, report *SyncReport, stop func() bool) error {
-	pulls, err := w.Store.PullsWithoutPaths(ctx, repository)
+func (w *FeatureWorker) readPaths(ctx context.Context, repository, dir string, report *SyncReport, liveOnly bool, stop func() bool) error {
+	var pulls []StoredPull
+	var err error
+	if liveOnly {
+		pulls, err = w.Store.livePullsWithoutPaths(ctx, repository)
+	} else {
+		pulls, err = w.Store.PullsWithoutPaths(ctx, repository)
+	}
 	if err != nil || len(pulls) == 0 {
 		return err
 	}
@@ -645,6 +652,9 @@ type FeatureOptions struct {
 	DryRun bool
 	// Limit bounds the items or features taken; zero is the stage's limit.
 	Limit int
+	// AttributionLimit overrides the small semantic backfill quantum independently
+	// of how many feature summaries the pass may write.
+	AttributionLimit int
 	// Manual ignores the activation and the text stage's debounce.
 	Manual bool
 	// Backend and Model, when set, replace the configured ones.
@@ -652,6 +662,7 @@ type FeatureOptions struct {
 	// building runs the stage on the repository's building version, for a
 	// first build.
 	building bool
+	adaptive bool
 }
 
 // featureRun is one repository's run of placement or the text stage.
@@ -695,6 +706,9 @@ func (w *FeatureWorker) newRun(ctx context.Context, repository, dir string, o Fe
 	state := VersionCurrent
 	if o.building {
 		state = VersionBuilding
+		if o.adaptive {
+			state = VersionAdaptiveBuilding
+		}
 	}
 	var err error
 	r.version, err = featureVersion(ctx, w.Store.db, repository, state, !o.DryRun, r.now)

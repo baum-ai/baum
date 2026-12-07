@@ -661,19 +661,12 @@ export function forgetInput() {
 
 /** Gives the page back the keyboard a frame holds: to the page's element
  *  that last had it (the reader goes on typing where they were), else by
- *  `blur()`, which Chromium honours, else to the body, as WebKit keeps the
- *  focus in the frame through `blur()`. */
+ *  `blur()`. */
 function release(iframe: HTMLIFrameElement) {
   const previous = lastFocused?.deref();
   if (previous?.isConnected) previous.focus({ preventScroll: true });
   if (document.activeElement !== iframe) return;
   iframe.blur();
-  if (document.activeElement !== iframe) return;
-  const body = document.body;
-  const had = body.hasAttribute("tabindex");
-  if (!had) body.tabIndex = -1;
-  body.focus({ preventScroll: true });
-  if (!had) body.removeAttribute("tabindex");
 }
 
 /** Whether the browser reports a user activation now: a click or key press,
@@ -733,9 +726,11 @@ function FrameView(props: FrameViewProps) {
       // mounted with nothing left to take the keyboard back from it: its
       // document is unloaded at once, so it runs no more, and the reader
       // goes on typing where they were.
+      // Making the frame inert can itself clear document.activeElement.
+      const wasFocused = document.activeElement === iframe;
       iframe.inert = true;
       iframe.src = "about:blank";
-      if (document.activeElement === iframe) release(iframe);
+      if (wasFocused) release(iframe);
       latest.current.onFail(failure);
     };
     const send = (message: { kind: string }) => {
@@ -912,10 +907,14 @@ function FrameView(props: FrameViewProps) {
         return;
       }
       if (consented) return;
+      // On the last strike, disable the frame before returning focus so
+      // teardown cannot undo that handoff.
+      if (!holding && ++stolen > 3) {
+        fail({ why: "focus" });
+        return;
+      }
       release(iframe);
-      if (holding) return;
       holding = document.activeElement === iframe;
-      if (++stolen > 3) fail({ why: "focus" });
     };
     const left = () => {
       const clicked = pointed && userActive() && since(lastPageKey) > TYPING;

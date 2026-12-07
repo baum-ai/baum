@@ -254,8 +254,9 @@ func TestLocalAPITimeLimits(t *testing.T) {
 	handler := LocalAPI{Registry: registry, Config: config.Default()}.Handler()
 	defer handler.Close()
 	type limits struct {
-		Review int `json:"review_time_limit_minutes"`
-		Run    int `json:"run_time_limit_minutes"`
+		Review  int `json:"review_time_limit_minutes"`
+		Run     int `json:"run_time_limit_minutes"`
+		Session int `json:"session_time_limit_minutes"`
 	}
 	current := func() limits {
 		t.Helper()
@@ -275,22 +276,37 @@ func TestLocalAPITimeLimits(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &answer)
 		return rec.Code, answer
 	}
-	if got := current(); got != (limits{10, 30}) {
+	// The session panel has no limit by default.
+	if got := current(); got != (limits{10, 30, 0}) {
 		t.Fatalf("defaults = %+v", got)
 	}
-	if code, answer := put(`{"review_time_limit_minutes":15,"run_time_limit_minutes":60}`); code != 200 || answer != (limits{15, 60}) || current() != answer {
+	if code, answer := put(`{"review_time_limit_minutes":15,"run_time_limit_minutes":60}`); code != 200 || answer != (limits{15, 60, 0}) || current() != answer {
 		t.Fatalf("PUT = %d %+v, now %+v", code, answer, current())
 	}
 	prefs, err := registry.Preferences(context.Background())
-	if err != nil || prefs.ReviewTimeLimit != 15 || prefs.RunTimeLimit != 60 {
+	if err != nil || prefs.ReviewTimeLimit != 15 || prefs.RunTimeLimit != 60 || prefs.SessionTimeLimit != nil {
 		t.Fatalf("stored %+v, %v", prefs, err)
 	}
-	for _, body := range []string{`{"review_time_limit_minutes":0,"run_time_limit_minutes":30}`, `{"review_time_limit_minutes":10,"run_time_limit_minutes":241}`, `{"review_time_limit_minutes":10}`, `{}`, `{"review_minutes":10,"run_time_limit_minutes":30}`} {
+	// The session limit is set on its own, apart from the fix limit, and
+	// one left out keeps the saved one.
+	if code, answer := put(`{"review_time_limit_minutes":15,"run_time_limit_minutes":60,"session_time_limit_minutes":90}`); code != 200 || answer != (limits{15, 60, 90}) {
+		t.Fatalf("PUT session = %d %+v", code, answer)
+	}
+	if code, answer := put(`{"review_time_limit_minutes":15,"run_time_limit_minutes":60}`); code != 200 || answer != (limits{15, 60, 90}) {
+		t.Fatalf("PUT without session = %d %+v", code, answer)
+	}
+	if code, answer := put(`{"review_time_limit_minutes":15,"run_time_limit_minutes":60,"session_time_limit_minutes":0}`); code != 200 || answer != (limits{15, 60, 0}) {
+		t.Fatalf("PUT no session limit = %d %+v", code, answer)
+	}
+	if prefs, err := registry.Preferences(context.Background()); err != nil || prefs.SessionTimeLimit == nil || *prefs.SessionTimeLimit != 0 {
+		t.Fatalf("stored %+v, %v", prefs, err)
+	}
+	for _, body := range []string{`{"review_time_limit_minutes":15,"run_time_limit_minutes":60,"session_time_limit_minutes":-1}`, `{"review_time_limit_minutes":15,"run_time_limit_minutes":60,"session_time_limit_minutes":241}`, `{"review_time_limit_minutes":0,"run_time_limit_minutes":30}`, `{"review_time_limit_minutes":10,"run_time_limit_minutes":241}`, `{"review_time_limit_minutes":10}`, `{}`, `{"review_minutes":10,"run_time_limit_minutes":30}`} {
 		if code, _ := put(body); code != 400 {
 			t.Errorf("%s = %d", body, code)
 		}
 	}
-	if current() != (limits{15, 60}) {
+	if current() != (limits{15, 60, 0}) {
 		t.Fatalf("a refused PUT changed them: %+v", current())
 	}
 }
@@ -332,8 +348,12 @@ func TestLocalAPIAgentEnvironment(t *testing.T) {
 			FixBackend *string `json:"fix_backend"`
 			FixModel   *string `json:"fix_model"`
 			FixNetwork *bool   `json:"fix_network"`
+			FixBots    *struct {
+				Mode   string   `json:"mode"`
+				Logins []string `json:"logins"`
+			} `json:"fix_bots"`
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.FixBackend == nil || body.FixModel == nil || body.FixNetwork == nil {
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.FixBackend == nil || body.FixModel == nil || body.FixNetwork == nil || body.FixBots == nil || body.FixBots.Logins == nil || body.FixBots.Mode != "except" {
 			t.Fatal(rec.Body.String(), err)
 		}
 		if !*body.FixNetwork {

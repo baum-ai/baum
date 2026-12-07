@@ -163,6 +163,7 @@ func TestAgentMatrix(t *testing.T) {
 		{"trust", (*matrix).checkTrust},
 		{"baum-install", (*matrix).checkBaumInstall},
 		{"replay", (*matrix).checkReplay},
+		{"transcript", (*matrix).checkTranscript},
 	}
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) {

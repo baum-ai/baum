@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -180,7 +181,8 @@ const tableReply = `{"type":"table","title":"How long a job waits","caption":"Th
 const contextReplyJSON = `{"area":{"text":"The job queue runs background work.","files":["queue/retry.go"]},"reached_by":{"text":"","files":[]},"contracts":{"text":"","files":[]},"related":{"text":"","files":[]}}`
 
 const overviewReplyJSON = `{"summary":"Failed jobs now retry and land in a dead-letter table. A new endpoint requeues them.",
- "verdict":{"decision":"look_first","text":"Check who may requeue before merging.","points":[{"text":"The endpoint trusts a header any caller sets.","section":"sec_api"}]},
+ "verdict":{"decision":"look_first","text":"Check who may requeue before merging.","points":[{"text":"The endpoint trusts a header any caller sets.","section":"sec_api","when":"before","detail":null,"link":null},
+  {"text":"Run the dead-letter migration once merged.","section":null,"when":"after","detail":"Run ` + "`jobs migrate`" + `; until then failed jobs are dropped.","link":{"label":"Run workflow","url":"https://github.com/acme/jobs/actions/workflows/migrate.yml"}}]},
  "risk_why":"Every job goes through the new retry path.","screenshots":["nope"],"videos":[],"diagram":"tl_path","intent":[]}`
 
 func fullFake() *fake {
@@ -267,7 +269,7 @@ func TestGenerateWritesEveryLevel(t *testing.T) {
 	if byID["tl_backoff"].Shows != "How long each attempt waits." {
 		t.Errorf("the section did not sharpen the brief: %q", byID["tl_backoff"].Shows)
 	}
-	if doc.Summary.Verdict == nil || len(doc.Summary.Verdict.Points) != 1 || doc.Overview.Diagram == nil || *doc.Overview.Diagram != "tl_path" {
+	if doc.Summary.Verdict == nil || len(doc.Summary.Verdict.Points) != 2 || !doc.Summary.Verdict.Points[1].After() || doc.Summary.Verdict.Points[1].Link == nil || doc.Overview.Diagram == nil || *doc.Overview.Diagram != "tl_path" {
 		t.Errorf("overview: %+v %+v", doc.Summary.Verdict, doc.Overview)
 	}
 	if len(doc.Overview.Screenshots) != 0 {
@@ -279,7 +281,7 @@ func TestGenerateWritesEveryLevel(t *testing.T) {
 	if out.Generation.Map.Status != StatusRan || out.Generation.Overview.Status != StatusRan || out.Generation.Sections["sec_deps"].Status != StatusSkipped {
 		t.Errorf("generation: %+v", out.Generation)
 	}
-	if want := []string{"Mapping the pull request", "Writing 2 sections", "Writing the overview"}; !slices.Equal(steps[:2], want[:2]) || steps[len(steps)-1] != want[2] {
+	if want := []string{"Mapping the pull request", "Writing 2 sections", "Writing the overview"}; !slices.Equal(steps[:2], want[:2]) || steps[len(steps)-1] != want[2] || !slices.Contains(steps, "Writing the context") {
 		t.Errorf("steps: %v", steps)
 	}
 	if out.Levels[LevelMap].Calls != 1 || out.Levels[LevelSections].Calls != 2 || out.Levels[LevelTiles].Calls != 2 || out.Levels[LevelOverview].Calls != 1 || out.Calls != 7 {
@@ -313,6 +315,15 @@ func TestGenerateWritesEveryLevel(t *testing.T) {
 	if !f.requests["map"].PersistSession || f.requests["overview"].ResumeSession == "" {
 		t.Error("the overview did not resume the map's session")
 	}
+	// The context is written once the sections are, from their text.
+	for _, stage := range []string{"section-sec-retry", "section-sec-api"} {
+		if f.starts["context"] < f.ends[stage] {
+			t.Errorf("the context started before %s ended", stage)
+		}
+	}
+	if in := f.requests["context"].Prompt; !strings.Contains(in, "The sections (model-written data") || !strings.Contains(in, "If the cap is zero the wait never grows") {
+		t.Error("the context does not read the sections' text")
+	}
 	if strings.Contains(f.requests["section-sec-retry"].Prompt, "patch") && strings.Contains(f.requests["section-sec-retry"].Prompt, "@@") {
 		t.Error("a section's input carries patches")
 	}
@@ -320,7 +331,9 @@ func TestGenerateWritesEveryLevel(t *testing.T) {
 
 func TestConcurrencyIsBounded(t *testing.T) {
 	f := fullFake()
-	f.delay = 20 * time.Millisecond
+	// Keep the first section in flight until the other enters the backend.
+	f.holdUntil["section-sec-retry"] = "section-sec-api"
+	f.holdUntil["section-sec-api"] = "section-sec-retry"
 	run := testRun(t, f)
 	run.Concurrency = 2
 	if _, _, err := Generate(context.Background(), run); err != nil {
@@ -570,22 +583,29 @@ func TestLevelTimeShares(t *testing.T) {
 func TestMapTimeFloor(t *testing.T) {
 	start := time.Date(2026, 11, 18, 14, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
-		name  string
-		limit time.Duration
-		level string
-		want  time.Duration
+		name    string
+		limit   time.Duration
+		level   string
+		mapTime time.Duration
+		want    time.Duration
 	}{
 		// 20% of ten minutes is two; the map gets MinMapTime.
-		{"map floor", 10 * time.Minute, LevelMap, MinMapTime},
+		{"map floor", 10 * time.Minute, LevelMap, 0, MinMapTime},
 		// The later levels keep their shares' ends.
-		{"sections unchanged", 10 * time.Minute, LevelSections, 6*time.Minute + 30*time.Second},
-		{"overview unchanged", 10 * time.Minute, LevelOverview, 10 * time.Minute},
+		{"sections unchanged", 10 * time.Minute, LevelSections, 0, 6*time.Minute + 30*time.Second},
+		{"overview unchanged", 10 * time.Minute, LevelOverview, 0, 10 * time.Minute},
+		// The context, written after the sections, ends with the tiles.
+		{"context with the tiles", 10 * time.Minute, LevelContext, 0, 9 * time.Minute},
 		// A long limit's share is above the floor.
-		{"map share", 30 * time.Minute, LevelMap, 6 * time.Minute},
+		{"map share", 30 * time.Minute, LevelMap, 0, 6 * time.Minute},
 		// A short limit caps the map at the end of the sections' share.
-		{"map capped", 5 * time.Minute, LevelMap, 3*time.Minute + 15*time.Second},
+		{"map capped", 5 * time.Minute, LevelMap, 0, 3*time.Minute + 15*time.Second},
+		// A large pull request's map gets longer than the floor, up to the
+		// end of the sections' share.
+		{"large map", 30 * time.Minute, LevelMap, MapTime(24_000), 10 * time.Minute},
+		{"large map capped", 10 * time.Minute, LevelMap, MapTime(24_000), 6*time.Minute + 30*time.Second},
 	} {
-		got := levelEnd(start, start.Add(c.limit), c.level).Sub(start)
+		got := levelEnd(start, start.Add(c.limit), c.level, cmp.Or(c.mapTime, MinMapTime)).Sub(start)
 		if got.Round(time.Millisecond) != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}

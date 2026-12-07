@@ -301,7 +301,7 @@
   pointer-events: none;
 }
 /* Sized to its content, not to the narrow column it hangs from, which
-   WebKit would squeeze it to. */
+   shrink-to-fit would squeeze it to. */
 .analytics-tip {
   position: absolute;
   top: 0.25rem;
@@ -631,4 +631,13 @@
   font-size: var(--text-base);
   font-weight: 600;
   color: var(--text-primary);
+}
+.analytics-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }

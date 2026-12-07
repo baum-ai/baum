@@ -52,7 +52,18 @@ export type ReviewV2 = {
 type V2Verdict = {
   decision: RecommendationDecision;
   text: string;
-  points: { text: string; section?: string }[];
+  points: V2VerdictPoint[];
+};
+
+/** A verdict point: what blocks the merge, or (`after`) a step the person
+ *  takes once it is merged, with exactly what to do and where. */
+export type V2VerdictPoint = {
+  text: string;
+  section?: string;
+  /** `after`: done once merged; a point without it blocks the merge. */
+  when?: "before" | "after";
+  detail?: string;
+  link?: { label: string; url: string };
 };
 
 type V2Intent = { session: string; prompt: number; asked: string; got: string };
@@ -141,7 +152,17 @@ export type V2Section = {
   derived: Section["derived"];
 };
 
-type ViewTileType = "flow" | "columns" | "sequence" | "table" | "code" | "prose" | "custom";
+type ViewTileType =
+  | "flow"
+  | "columns"
+  | "sequence"
+  | "table"
+  | "path"
+  | "graph"
+  | "decision"
+  | "code"
+  | "prose"
+  | "custom";
 export type ViewTileState = "ready" | "pending" | "failed" | "unavailable";
 
 /** A tile of the document, placed by its owner: `overview` (the main
@@ -187,7 +208,15 @@ const DECISIONS = new Set<string>(["approve", "look_first", "request_changes"]);
 
 /** The native tile types: their caption and citations are drawn from their
  *  data (`caption`, `source`), which the tile's own fill when absent. */
-export const NATIVE_TYPES = new Set(["flow", "columns", "sequence", "table"]);
+export const NATIVE_TYPES = new Set([
+  "flow",
+  "columns",
+  "sequence",
+  "table",
+  "path",
+  "graph",
+  "decision",
+]);
 
 /** A light structural check of a served baum.review/2 document: what the
  *  page reads without looking twice. A malformed item (a section, a step, a
@@ -249,12 +278,20 @@ export function parseReviewV2(value: unknown, drafts?: unknown): ReviewV2 | null
 
 function parseVerdict(value: unknown): V2Verdict | null {
   if (!isRecord(value)) return null;
-  const points = records(value.points).flatMap((point) =>
+  const points = records(value.points).flatMap((point): V2VerdictPoint[] =>
     isString(point.text) && point.text.trim()
       ? [
           {
             text: point.text,
             ...(isString(point.section) && point.section ? { section: point.section } : {}),
+            ...(point.when === "after" ? { when: "after" as const } : {}),
+            ...(isString(point.detail) && point.detail.trim() ? { detail: point.detail } : {}),
+            ...(isRecord(point.link) &&
+            isString(point.link.label) &&
+            point.link.label.trim() &&
+            isString(point.link.url)
+              ? { link: { label: point.link.label, url: point.link.url } }
+              : {}),
           },
         ]
       : [],

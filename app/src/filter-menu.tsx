@@ -45,6 +45,7 @@ import {
 import { COMMAND, MAC, useShortcuts } from "./shortcuts";
 import { useMenuFocus } from "./context-menu";
 import { useTopLayer } from "./top-layer";
+import { RetryButton } from "./page-state";
 import "./filter-menu.css";
 
 type Row =
@@ -1005,10 +1006,8 @@ export function SaveButton({ options }: { options: SaveOption[] }) {
 export function FilterSaveError({ error, retry }: { error: string; retry: () => Promise<void> }) {
   return error ? (
     <p role="alert" className="upnext-filter-error">
-      {error}{" "}
-      <button type="button" onClick={() => void retry()}>
-        Retry
-      </button>
+      {error}
+      <RetryButton onClick={retry} />
     </p>
   ) : null;
 }

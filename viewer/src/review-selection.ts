@@ -2,7 +2,8 @@
  *  overview, one section or risk, the changed files (all folded, or one
  *  opened), the linked sessions
  *  (all of them, or one opened), the pull request's commits (all, or one
- *  named by its sha), the decisions its sessions made (with one opened, by
+ *  named by its sha), the issues it links to (all, or one opened by its id),
+ *  the decisions its sessions made (with one opened, by
  *  its id), or a host's own tile
  *  (and an item within it). A tile exists only where the host supplies
  *  places; elsewhere it reads as the Summary. Kept in the URL rather than component
@@ -20,6 +21,8 @@ export type Selection =
   | { kind: "session"; id: string }
   | { kind: "commits" }
   | { kind: "commit"; id: string }
+  | { kind: "issues" }
+  | { kind: "issue"; id: string }
   | { kind: "decisions"; id?: string }
   | { kind: "tile"; id: string; item?: string };
 
@@ -35,6 +38,7 @@ const PARAM = {
   file: "file",
   session: "session",
   commit: "commit",
+  issue: "issue",
   tile: "tile",
   tileItem: "tile_item",
   // A host's own place within the selection, such as the prompt of a session
@@ -93,6 +97,11 @@ export function readSelection(search: URLSearchParams): Selection {
     const id = search.get(PARAM.commit);
     if (id) return { kind: "commit", id };
   }
+  if (pane === "issues") return { kind: "issues" };
+  if (pane === "issue") {
+    const id = search.get(PARAM.issue);
+    if (id) return { kind: "issue", id };
+  }
   return { kind: "summary" };
 }
 
@@ -114,7 +123,8 @@ export function withSelection(search: URLSearchParams, selection: Selection): UR
     selection.kind === "risks" ||
     selection.kind === "files" ||
     selection.kind === "sessions" ||
-    selection.kind === "commits"
+    selection.kind === "commits" ||
+    selection.kind === "issues"
   ) {
     next.set(PARAM.pane, selection.kind);
   } else if (selection.kind === "decisions") {
@@ -142,6 +152,9 @@ export function withSelection(search: URLSearchParams, selection: Selection): UR
   } else if (selection.kind === "commit") {
     next.set(PARAM.pane, "commit");
     next.set(PARAM.commit, selection.id);
+  } else if (selection.kind === "issue") {
+    next.set(PARAM.pane, "issue");
+    next.set(PARAM.issue, selection.id);
   }
   return next;
 }

@@ -666,11 +666,14 @@ func (s Service) AllChecks(ctx context.Context, repository github.Repository, nu
 
 // ConflictFiles is the files a pull request's head conflicts with in its
 // base branch, as of the base commit BaseSHA; none when they merge cleanly.
+// SeveralMergeBases says a clean merge had more than one merge base, for
+// which GitHub can report conflicts that git does not find.
 type ConflictFiles struct {
-	HeadSHA string   `json:"head_sha"`
-	BaseRef string   `json:"base_ref"`
-	BaseSHA string   `json:"base_sha"`
-	Files   []string `json:"files"`
+	HeadSHA           string   `json:"head_sha"`
+	BaseRef           string   `json:"base_ref"`
+	BaseSHA           string   `json:"base_sha"`
+	Files             []string `json:"files"`
+	SeveralMergeBases bool     `json:"several_merge_bases,omitempty"`
 }
 
 // Conflicts merges the pull request's head into its base branch's current tip
@@ -698,7 +701,7 @@ func (s Service) Conflicts(ctx context.Context, repository github.Repository, nu
 	}
 	defer func() { _ = repo.Close() }()
 	pull := read.pull
-	base, files, err := repo.Conflicts(ctx, "", number, pull.HeadSHA, pull.BaseRef)
+	base, files, severalBases, err := repo.Conflicts(ctx, "", number, pull.HeadSHA, pull.BaseRef)
 	switch {
 	case errors.Is(err, gitlocal.ErrMergeTreeUnsupported):
 		return ConflictFiles{}, &Error{Failed, "The git on this computer is too old to find merge conflicts. It needs git 2.38 or newer."}
@@ -708,7 +711,7 @@ func (s Service) Conflicts(ctx context.Context, repository github.Repository, nu
 	if files == nil {
 		files = []string{}
 	}
-	return ConflictFiles{HeadSHA: pull.HeadSHA, BaseRef: pull.BaseRef, BaseSHA: base, Files: files}, nil
+	return ConflictFiles{HeadSHA: pull.HeadSHA, BaseRef: pull.BaseRef, BaseSHA: base, Files: files, SeveralMergeBases: severalBases}, nil
 }
 
 // DescriptionLimit bounds the description the app shows, in bytes.

@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { UrlStateProvider } from "@baum/viewer/navigation";
 import type { ReviewFacts } from "@baum/viewer/review-document";
 import { LocalReview } from "./review";
-import type { Entry } from "./api";
+import type { Automatic, Entry } from "./api";
 import { forgetLastRows } from "./shortcuts";
 
 const entry: Entry = {
@@ -195,7 +195,7 @@ async function settle() {
   for (let i = 0; i < 5; i++) await act(async () => new Promise((done) => setTimeout(done, 0)));
 }
 
-async function render(current: Entry, revision = 0) {
+async function render(current: Entry, revision = 0, automatic?: Automatic) {
   await act(async () =>
     root.render(
       <UrlStateProvider value={{ search: new URLSearchParams(), update: () => {} }}>
@@ -205,6 +205,7 @@ async function render(current: Entry, revision = 0) {
           revision={revision}
           changed={async () => {}}
           generate={() => {}}
+          automatic={automatic}
         />
       </UrlStateProvider>,
     ),
@@ -321,4 +322,26 @@ it("says when the facts could not be read, and not when the daemon has none", as
   await render({ ...entry, pull_request: { ...entry.pull_request, head_sha: "5555555" } }, 1);
   expect(node.textContent).toContain("GitHub's rate limit is reached");
   expect(railRows()).toContain("Files changed");
+});
+
+it("says why a pull request over the automatic size limit has no review", async () => {
+  const big = {
+    ...entry,
+    pull_request: { ...entry.pull_request, additions: 9000, deletions: 3000 },
+  };
+  const on = (max_lines: number): Automatic => ({
+    enabled: true,
+    max_lines,
+    repositories: [{ repository: "acme/demo", enabled: true, pending: 0 }],
+  });
+  await render(big, 0, on(10000));
+  expect(node.textContent).toContain(
+    "Not reviewed automatically: it changes 12,000 lines, over the 10,000-line limit.",
+  );
+  await render(big, 0, on(0));
+  expect(node.textContent).not.toContain("Not reviewed automatically");
+  await render(big, 0, { ...on(10000), enabled: false });
+  expect(node.textContent).not.toContain("Not reviewed automatically");
+  await render(big, 0, on(20000));
+  expect(node.textContent).not.toContain("Not reviewed automatically");
 });

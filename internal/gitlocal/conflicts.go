@@ -23,17 +23,23 @@ var ErrMergeTreeUnsupported = errors.New("this git is too old to find merge conf
 // tip always, as it moves. remote "" is Options.Remote. It returns the base
 // commit the answer is for, and no paths when the merge is clean. Nothing is
 // written to the clone's working tree or branches.
-func (r *Repo) Conflicts(ctx context.Context, remote string, number int, headSHA, baseRef string) (baseSHA string, paths []string, err error) {
+//
+// severalBases says a clean merge had more than one merge base (a criss-cross
+// history, as a branch stacked on another that both merged the base makes).
+// git merges those bases into one ancestor first; GitHub can still report
+// conflicts for such a pair, and goes on doing so until the base is merged
+// into the head.
+func (r *Repo) Conflicts(ctx context.Context, remote string, number int, headSHA, baseRef string) (baseSHA string, paths []string, severalBases bool, err error) {
 	if remote == "" {
 		remote = r.opts.Remote
 	}
 	baseRef = strings.TrimPrefix(baseRef, "refs/heads/")
 	if number <= 0 || !validOID(headSHA) || !validRefName(baseRef) || !validRemoteName(remote) {
-		return "", nil, ErrInvalidInput
+		return "", nil, false, ErrInvalidInput
 	}
 	done, err := r.begin()
 	if err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	defer done()
 	headRef := fmt.Sprintf("refs/baum/pull/%d/head", number)
@@ -43,37 +49,45 @@ func (r *Repo) Conflicts(ctx context.Context, remote string, number int, headSHA
 		refspecs = append(refspecs, fmt.Sprintf("+refs/pull/%d/head:%s", number, headRef))
 	}
 	if err := r.fetch(ctx, remote, refspecs); err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	if !r.hasCommit(ctx, headSHA) {
-		return "", nil, fmt.Errorf("%w: head commit %s is not available from %s", ErrObjectNotFound, headSHA, sanitize([]byte(remote)))
+		return "", nil, false, fmt.Errorf("%w: head commit %s is not available from %s", ErrObjectNotFound, headSHA, sanitize([]byte(remote)))
 	}
 	// The fetch wrote the clone's refs, which the private mirror reads
 	// through its alternates by id only.
 	out, err := run(ctx, runSpec{dir: r.dir, env: userEnv(), limit: maxOIDOutputBytes, timeout: r.opts.CommandTimeout},
 		"rev-parse", "--verify", "--end-of-options", baseTip+"^{commit}")
 	if err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	baseSHA = strings.TrimSpace(string(out))
 	if !validOID(baseSHA) {
-		return "", nil, fmt.Errorf("%w: %s", ErrObjectNotFound, baseTip)
+		return "", nil, false, fmt.Errorf("%w: %s", ErrObjectNotFound, baseTip)
 	}
 	out, err = run(ctx, runSpec{dir: r.mirror, env: mirrorEnv(r.mirror), limit: maxConflictOutputBytes, timeout: r.opts.CommandTimeout, keepOutput: true},
 		"merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", baseSHA, headSHA)
 	if err == nil {
-		return baseSHA, nil, nil
+		return baseSHA, nil, r.severalMergeBases(ctx, baseSHA, headSHA), nil
 	}
 	if gitErr, ok := errors.AsType[*Error](err); ok {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
-			return baseSHA, conflictPaths(out), nil
+			return baseSHA, conflictPaths(out), false, nil
 		}
 		// git before 2.38 does not know --write-tree.
 		if strings.Contains(gitErr.Stderr, "unknown option") || strings.Contains(gitErr.Stderr, "usage:") {
-			return "", nil, ErrMergeTreeUnsupported
+			return "", nil, false, ErrMergeTreeUnsupported
 		}
 	}
-	return "", nil, r.missingObjects(err)
+	return "", nil, false, r.missingObjects(err)
+}
+
+// severalMergeBases reports whether two commits have more than one merge
+// base. A failed read is "no": it only words an explanation.
+func (r *Repo) severalMergeBases(ctx context.Context, a, b string) bool {
+	out, err := run(ctx, runSpec{dir: r.mirror, env: mirrorEnv(r.mirror), limit: maxOIDOutputBytes, timeout: r.opts.CommandTimeout},
+		"merge-base", "--all", a, b)
+	return err == nil && len(strings.Fields(string(out))) > 1
 }
 
 // conflictPaths reads the output of merge-tree -z --name-only: the merged

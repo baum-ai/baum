@@ -85,6 +85,22 @@ func TestLabsSettings(t *testing.T) {
 	if got := call("PUT", `{}`, 200); !got.TileReviews {
 		t.Error("an empty change turned it off")
 	}
+	// Sync is off until turned on, and a change of another lab leaves it be.
+	if call("GET", "", 200).Sync {
+		t.Fatal("sync is on by default")
+	}
+	if got := call("PUT", `{"sync":true}`, 200); !got.Sync || !got.TileReviews {
+		t.Fatalf("sync not turned on beside the tile reviews: %+v", got)
+	}
+	if got := call("PUT", `{"tile_reviews":false}`, 200); !got.Sync || got.TileReviews {
+		t.Fatalf("a partial change reset sync: %+v", got)
+	}
+	if got := call("PUT", `{"tile_reviews":true}`, 200); !got.Sync || !got.TileReviews {
+		t.Fatalf("turning on the tiles reset sync: %+v", got)
+	}
+	if got := call("PUT", `{"sync":false}`, 200); got.Sync || !got.TileReviews {
+		t.Fatalf("sync not turned off: %+v", got)
+	}
 	for _, invalid := range []string{`{"tile_reviews":"yes"}`, `{"other":true}`, `{} {}`} {
 		call("PUT", invalid, 400)
 	}

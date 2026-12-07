@@ -127,6 +127,10 @@ type Version struct {
 	// them: a nonzero revision equal to one read before means the same bytes.
 	// 0 when the store cannot vouch for one, and on versions not yet stored.
 	Revision int64 `json:"-"`
+	// Author is, on a version put, the login of the pull request's author,
+	// or empty when the caller does not know it. Put stores it in the
+	// versions author column; Snapshot reads it back as Summary.Author.
+	Author string `json:"-"`
 }
 type Store struct{ root string }
 
@@ -231,6 +235,7 @@ func openRoot(root string, write bool) (*Store, error) {
 		// be altered now reads and writes without compositions, and the next
 		// writable open adds the column.
 		_ = setupComposition(context.Background(), db)
+		_ = setupAuthor(context.Background(), db)
 		_, err = db.Exec(chatSchema)
 	}
 	if err == nil {
@@ -554,6 +559,25 @@ func (s *Store) Put(ctx context.Context, k Key, previous Version, v Version) err
 		args = append(args, stored)
 	} else if composition != nil {
 		workstats.Inc("store.compositions_dropped")
+	}
+	if v.Author != "" {
+		hasAuthor, err := hasColumn(ctx, db, "versions", authorColumn)
+		if err != nil {
+			return err
+		}
+		if !hasAuthor {
+			// As for the composition: a store the column could not be added
+			// to on open gets another try, and otherwise the version is
+			// stored without its author.
+			_ = setupAuthor(ctx, db)
+			if hasAuthor, err = hasColumn(ctx, db, "versions", authorColumn); err != nil {
+				return err
+			}
+		}
+		if hasAuthor {
+			colSQL, values = colSQL+`,`+authorColumn, values+`,?`
+			args = append(args, v.Author)
+		}
 	}
 	args = append(args, k.repository(), k.Number, expected)
 	// The first statement acquires SQLite's writer lock and checks history in

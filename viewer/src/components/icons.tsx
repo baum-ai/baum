@@ -208,6 +208,16 @@ export function CommitIcon(props: IconProps) {
   );
 }
 
+/** An issue: a ring around a point, the mark of work to do. */
+export function IssueIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="8" cy="8" r="5.75" />
+      <circle cx="8" cy="8" r="1" fill="currentColor" />
+    </Icon>
+  );
+}
+
 /** A session: a transcript of turns. */
 export function SessionsIcon(props: IconProps) {
   return (

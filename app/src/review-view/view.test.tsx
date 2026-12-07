@@ -11,10 +11,11 @@ import type { TileContext } from "../tiles/types";
 import { parseReviewV2, type ReviewV2 } from "./document";
 import { REVIEW_1303, review1303 } from "./fixture-1303";
 import { setFileGrouping } from "./file-grouping";
-import { reviewOf, type ViewTile } from "./model";
+import { decisionChecks, reviewOf, type ViewTile } from "./model";
 import { steppableViews, useSectionViewKeys, viewKeyStep } from "./section-views";
 import { COMPARED_PANE } from "@baum/viewer/components/review-history";
 import { useViewPlaces } from "./places";
+import { parseReadMarks, READ_AFTER_MS, READ_MARKS_KEY, readMarksKey } from "./read-marks";
 import { drawnAs, imageItems, ViewTileCard } from "./view-tile";
 import { foldedLines } from "../tiles/builtins/code-excerpt";
 import { ColumnsDiagram, comparedText, wordDiff } from "./native-tiles";
@@ -24,6 +25,21 @@ import { reviewDocumentFor } from "../../../viewer/test/review-document";
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
+
+// How it works is a page per section unless the reader chose one scrolling
+// page. Most of these tests read the one page, so it is on unless a test
+// sets the layout back.
+const layout = vi.hoisted(() => ({ howItWorks: "one_page" as "pages" | "one_page" }));
+vi.mock("../preferences", async (original) => {
+  const actual = await original<typeof import("../preferences")>();
+  return {
+    ...actual,
+    usePreferences: () => {
+      const real = actual.usePreferences();
+      return { ...real, preferences: { ...real.preferences, how_it_works: layout.howItWorks } };
+    },
+  };
+});
 
 let root: Root | null = null;
 
@@ -60,21 +76,28 @@ afterEach(() => {
   // Forget a grouping held for the page while storage was refused.
   setFileGrouping("type");
   localStorage.clear();
+  layout.howItWorks = "one_page";
 });
 
 let search = new URLSearchParams();
+/** How the address was last written: in place of the history entry or not. */
+let lastWrite: { replace?: boolean } | undefined;
 
 function Host({ initial = "", children }: { initial?: string; children: ReactNode }) {
   const [state, setState] = useState(() => new URLSearchParams(initial));
   search = state;
-  const update = (change: SearchUpdate) =>
+  const update = (change: SearchUpdate, options?: { replace?: boolean }) =>
     setState((value) => {
+      lastWrite = options;
       const next = change(new URLSearchParams(value));
       search = next;
       return next;
     });
+  navigate = (query) => setState(new URLSearchParams(query));
   return <UrlStateProvider value={{ search: state, update }}>{children}</UrlStateProvider>;
 }
+/** Takes the page to another address, as a link followed on it does. */
+let navigate: (query: string) => void = () => {};
 
 let steps: { current: ReviewSteps | null } = { current: null };
 
@@ -119,6 +142,10 @@ const railRow = (container: HTMLElement, name: string) =>
   railRows(container).find((each) => rowLabel(each) === name)!;
 /** The review pane's body: the place the address names. */
 const panel = (container: HTMLElement) => pane(container);
+/** On How it works, one page of every part: the part the address names,
+ *  which is the one being read. */
+const reading = (container: HTMLElement) =>
+  pane(container).querySelector<HTMLElement>("article[data-part][data-reading]")!;
 const button = (scope: HTMLElement, text: string) =>
   [...scope.querySelectorAll<HTMLButtonElement>("button")].find((each) =>
     each.textContent?.includes(text),
@@ -156,6 +183,75 @@ describe("the review page's rail", () => {
     expect(railRow(container, "Files changed").getAttribute("aria-pressed")).toBe("true");
     await click(railRow(container, "Requests"));
     expect(search.get("section")).toBe("sec_requests");
+  });
+
+  it("marks each section's level on its row and lists the routine ones under their own label", async () => {
+    const container = await page();
+    const level = (name: string) =>
+      railRow(container, name).querySelector("[data-rail-level]")?.getAttribute("data-rail-level");
+    expect(level("What a phone can do")).toBe("4");
+    expect(level("Pairing")).toBe("3");
+    // Where this fits is not rated, and neither is a mechanical section.
+    expect(level("Where this fits")).toBeUndefined();
+    expect(level("Dependencies")).toBeUndefined();
+    const described = railRow(container, "What a phone can do").getAttribute("aria-describedby")!;
+    expect(container.ownerDocument.getElementById(described)?.textContent).toBe(
+      "Level 4 of 5: Sensitive or broad impact",
+    );
+    // One label, right above the first routine section.
+    const labels = [...rail(container).querySelectorAll("[data-rail-group]")];
+    expect(labels.map((each) => each.textContent)).toEqual(["Low risk"]);
+    expect(labels[0]!.parentElement!.contains(railRow(container, "Dependencies"))).toBe(true);
+  });
+
+  it("ticks a section once the reader has stayed on it and left, and remembers it", async () => {
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(1_000_000);
+      const container = await page("pane=section&section=sec_pairing");
+      const ticked = (name: string) =>
+        railRow(container, name).querySelector("[data-rail-read]") !== null;
+      // Stepping straight past a section does not tick it.
+      await click(railRow(container, "Relay connection"));
+      expect(ticked("Pairing")).toBe(false);
+      // Staying on one and then moving on does.
+      now.mockReturnValue(1_000_000 + READ_AFTER_MS);
+      await click(railRow(container, "Overview"));
+      expect(ticked("Relay connection")).toBe(true);
+      expect(ticked("Pairing")).toBe(false);
+      const described = railRow(container, "Relay connection").getAttribute("aria-describedby")!;
+      expect(container.ownerDocument.getElementById(described)?.textContent).toMatch(/\. Read$/);
+      expect(parseReadMarks(localStorage.getItem(READ_MARKS_KEY))).toEqual({
+        [readMarksKey(review1303())]: ["sec_relay"],
+      });
+      // The tick is there on the next visit to the page.
+      act(() => root?.unmount());
+      root = null;
+      document.body.replaceChildren();
+      const again = await page();
+      expect(railRow(again, "Relay connection").querySelector("[data-rail-read]")).not.toBeNull();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("ticks the section the reader is on when the window closes or reloads", async () => {
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(1_000_000);
+      const container = await page("pane=section&section=sec_pairing");
+      // Too soon to count.
+      await act(async () => void window.dispatchEvent(new Event("pagehide")));
+      expect(localStorage.getItem(READ_MARKS_KEY)).toBeNull();
+      now.mockReturnValue(1_000_000 + READ_AFTER_MS);
+      await act(async () => void window.dispatchEvent(new Event("pagehide")));
+      expect(parseReadMarks(localStorage.getItem(READ_MARKS_KEY))).toEqual({
+        [readMarksKey(review1303())]: ["sec_pairing"],
+      });
+      expect(railRow(container, "Pairing").querySelector("[data-rail-read]")).not.toBeNull();
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("counts the changed files on its row, with no disclosure on it", async () => {
@@ -247,17 +343,19 @@ describe("the Overview", () => {
     const text = view.textContent ?? "";
     const order = [
       "A paired phone can now reach the daemon",
-      "Risk",
-      "This adds a network entry point to the daemon",
+      // What to decide: the verdict first, then what to check, then why.
+      "Look first",
       "Approve into the mobile branch once you've decided on Always allow.",
+      "Before merging",
+      "This adds a network entry point to the daemon",
       "How a phone reaches the daemon",
       "What was asked",
     ].map((part) => text.indexOf(part));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect(order).toEqual(order.toSorted((a, b) => a - b));
     expect(view.querySelector('[aria-label="Risk"]')?.textContent).toContain("4 of 5");
-    // The verdict is part of the risk card, under the score and its reason.
-    expect(view.querySelector('[aria-label="Risk"] [aria-label="Before merging"]')).not.toBeNull();
+    // What to check is part of the same card as the verdict and the score.
+    expect(view.querySelector('[aria-label="Risk"] [aria-label="Check these"]')).not.toBeNull();
     // No check callouts and no line counts.
     for (const gone of ["Verify", "Fixed later", "Follow-up", "lines"])
       expect(text).not.toContain(gone);
@@ -265,11 +363,97 @@ describe("the Overview", () => {
 
   it("links each verdict point to its section", async () => {
     const container = await page();
-    const verdict = panel(container).querySelector<HTMLElement>('[aria-label="Before merging"]')!;
-    expect(verdict.querySelectorAll("li")).toHaveLength(2);
-    await click(button(verdict, "What a phone can do"));
+    const checks = panel(container).querySelector<HTMLElement>('[aria-label="Check these"]')!;
+    const points = [...checks.querySelectorAll<HTMLElement>('li[data-check="point"]')];
+    expect(points).toHaveLength(2);
+    await click(button(points[0]!, "What a phone can do"));
     expect(search.get("section")).toBe("sec_allowlist");
     expect(railRow(container, "What a phone can do").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("lists the open risks above low under the verdict's points, each opening its section at the risk", async () => {
+    const container = await page();
+    const view = panel(container);
+    const { risks, low } = decisionChecks(REVIEW_1303);
+    expect(risks.length).toBeGreaterThan(0);
+    const rows = [
+      ...view.querySelectorAll<HTMLElement>('[aria-label="Check these"] li[data-check="risk"]'),
+    ];
+    expect(rows).toHaveLength(risks.length);
+    // The low ones wait folded under their count.
+    const fold = view.querySelector<HTMLDetailsElement>("details[data-check-low]");
+    if (low.length > 0) {
+      expect(fold?.open).toBe(false);
+      expect(fold?.querySelector("summary")?.textContent).toContain(`${low.length} low risk`);
+      expect(fold?.querySelectorAll('li[data-check="risk"]')).toHaveLength(low.length);
+    } else expect(fold).toBeNull();
+    await click(rows[0]!.querySelector<HTMLElement>("button")!);
+    expect(search.get("pane")).toBe("risk");
+    const title = REVIEW_1303.sections.find((each) => each.id === risks[0]!.section)!.title;
+    expect(railRow(container, title).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("shows the verdict's line when it has no points, and a safe one by its name", async () => {
+    const safe: ReviewV2 = {
+      ...REVIEW_1303,
+      summary: {
+        ...REVIEW_1303.summary,
+        verdict: { decision: "approve", text: "Safe to merge as it is.", points: [] },
+      },
+    };
+    const container = await page("", review1303(safe));
+    const card = panel(container).querySelector<HTMLElement>('[aria-label="Risk"]')!;
+    expect(card.textContent).toContain("Safe to merge");
+    expect(card.querySelector("[data-verdict]")?.textContent).toBe("Safe to merge as it is.");
+    expect(card.querySelector('li[data-check="point"]')).toBeNull();
+  });
+
+  it("lists the steps after merging first, counted beside the verdict, each with what to do and where", async () => {
+    const withSteps: ReviewV2 = {
+      ...REVIEW_1303,
+      summary: {
+        ...REVIEW_1303.summary,
+        verdict: {
+          decision: "approve",
+          text: "Safe to merge, then two setup steps.",
+          points: [
+            { text: "Merge the relay first." },
+            {
+              text: "Add the repository secret",
+              when: "after",
+              detail: "`RELAY_TOKEN`; until then pairing fails.",
+              link: {
+                label: "Actions secrets",
+                url: "https://github.com/acme/demo/settings/secrets/actions",
+              },
+            },
+            {
+              text: "Start one run by hand",
+              when: "after",
+              link: { label: "Elsewhere", url: "https://evil.example/acme/demo" },
+            },
+          ],
+        },
+      },
+    };
+    const container = await page("", review1303(withSteps));
+    const card = panel(container).querySelector<HTMLElement>('[aria-label="Risk"]')!;
+    expect(card.textContent).toContain("2 steps after merging");
+    const rows = [...card.querySelectorAll<HTMLElement>("li[data-check]")];
+    expect(rows.slice(0, 2).map((row) => row.dataset.check)).toEqual(["after", "point"]);
+    // The steps are one group under one label.
+    expect(rows[0]!.textContent?.match(/After merging/g)).toHaveLength(1);
+    const steps = [...rows[0]!.querySelectorAll<HTMLElement>("li[data-step]")];
+    expect(steps).toHaveLength(2);
+    expect(steps[0]!.textContent).toContain("Add the repository secret");
+    expect(steps[0]!.querySelector("code")?.textContent).toBe("RELAY_TOKEN");
+    expect(steps[0]!.querySelector("input[type=checkbox]")).not.toBeNull();
+    expect(steps[0]!.querySelector("a")?.getAttribute("href")).toBe(
+      "https://github.com/acme/demo/settings/secrets/actions",
+    );
+    // A link outside the pull request's repository is not shown.
+    expect(steps[1]!.querySelector("a")).toBeNull();
+    expect(rows[1]!.textContent).toContain("Before merging");
   });
 
   it("says what was asked against what the pull request does, linking the prompt", async () => {
@@ -295,7 +479,8 @@ describe("the Overview", () => {
     };
     const container = await page("", review1303(bare));
     const view = panel(container);
-    expect(view.querySelector('[aria-label="Before merging"]')).toBeNull();
+    expect(view.querySelector("[data-verdict]")).toBeNull();
+    expect(view.querySelector('li[data-check="point"]')).toBeNull();
     expect(view.querySelector('[aria-label="Risk"]')?.textContent).toContain(
       "Phones can approve pull requests and answer agents through a third-party relay.",
     );
@@ -314,7 +499,7 @@ describe("How it works", () => {
     expect(view.querySelector('nav[aria-label="Sections"]')).toBeNull();
     expect(railRows(container).map(rowLabel)).toContain("Where this fits");
     expect(railRow(container, "What a phone can do").getAttribute("aria-pressed")).toBe("true");
-    const body = view.querySelector<HTMLElement>("article")!;
+    const body = reading(container);
     expect(body.querySelector("h2")?.textContent).toBe("What a phone can do");
     expect(body.textContent).toContain("lists 37 routes by method and exact path");
     // Its tiles, each titled, then its behaviour and its risks; its code is
@@ -346,12 +531,21 @@ describe("How it works", () => {
 
   it("draws Where this fits from the context, its files opening the Code tab", async () => {
     const container = await page("pane=section&section=context");
-    const body = panel(container).querySelector<HTMLElement>("article")!;
+    const body = reading(container);
     expect(body.querySelector("h2")?.textContent).toBe("Where this fits");
     expect(body.textContent).toContain("Phones don't get a new API.");
     expect(body.querySelector('[role="figure"] h3')?.textContent).toBe(
       "Where the transport sits in the daemon",
     );
+    // Each part is a stop of j and k, washed while they are on it, and the
+    // stops run on into the sections below.
+    const parts = [...body.querySelectorAll<HTMLElement>("[data-review-block][data-context-part]")];
+    expect(parts.map((each) => each.dataset.contextPart)).toEqual(
+      Object.keys(REVIEW_1303.context!).filter(
+        (key) => REVIEW_1303.context![key as keyof typeof REVIEW_1303.context],
+      ),
+    );
+    for (const part of parts) expect(part.className).toContain("data-[review-block-active]:bg-");
     // baum.review/2's context names files, not symbols.
     await click(button(body, "remote.go"));
     expect(search.get("tile")).toBe("code");
@@ -360,9 +554,180 @@ describe("How it works", () => {
 
   it("opens a risk's section from a link to the risk", async () => {
     const container = await page("pane=risk&risk_section=sec_allowlist&risk_id=rsk_always_allow");
-    const body = panel(container).querySelector<HTMLElement>("article")!;
+    const body = reading(container);
     expect(body.querySelector("h2")?.textContent).toBe("What a phone can do");
     expect(body.querySelector("#sec_allowlist-rsk_always_allow")).not.toBeNull();
+  });
+});
+
+describe("How it works as one page", () => {
+  /** A frame, for what waits for the next one (a jump, the spy). */
+  const frame = () =>
+    act(async () => {
+      await new Promise((done) => requestAnimationFrame(() => done(undefined)));
+    });
+  const parts = (container: HTMLElement) =>
+    [...pane(container).querySelectorAll<HTMLElement>("article[data-part]")].map(
+      (each) => each.dataset.part,
+    );
+  let scrolled: ReturnType<typeof vi.fn>;
+  let reduced: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    scrolled = vi.fn();
+    Element.prototype.scrollTo = scrolled as unknown as typeof Element.prototype.scrollTo;
+    // At once, so a jump scrolls on its frame.
+    reduced = vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: query.includes("reduce"),
+          media: query,
+          addEventListener() {},
+          removeEventListener() {},
+        }) as unknown as MediaQueryList,
+    );
+  });
+  afterEach(() => {
+    delete (Element.prototype as { scrollTo?: unknown }).scrollTo;
+    reduced.mockRestore();
+  });
+
+  it("keeps a page per section unless the reader chose one scrolling page", async () => {
+    layout.howItWorks = "pages";
+    const container = await page("pane=section&section=sec_relay");
+    // No one page: the pane holds the one section the address names.
+    expect(pane(container).querySelector("article[data-part]")).toBeNull();
+    const section = pane(container).querySelector<HTMLElement>("#review-view-section")!;
+    expect(section.querySelector("h2")?.textContent).toBe("Relay connection");
+    expect(section.textContent).not.toContain("What a phone can do");
+    // A rail row swaps the page for its section.
+    await click(railRow(container, "What a phone can do"));
+    expect(search.get("section")).toBe("sec_allowlist");
+    const next = pane(container).querySelector<HTMLElement>("#review-view-section")!;
+    expect(next.querySelector("h2")?.textContent).toBe("What a phone can do");
+    expect(next.textContent).not.toContain("Relay connection");
+  });
+
+  it("draws Where this fits and every section in the rail's order, each with its title", async () => {
+    const container = await page("pane=section&section=sec_relay");
+    const rows = railRows(container)
+      .map(rowLabel)
+      .filter((label) => !["Overview", "How it works", "Files changed"].includes(label));
+    const articles = [...pane(container).querySelectorAll<HTMLElement>("article[data-part]")];
+    expect(articles.map((each) => each.getAttribute("aria-label"))).toEqual(rows);
+    expect(parts(container)[0]).toBe("context");
+    // Each part is drawn as its own page draws it: its title, and a section's
+    // level and views.
+    expect(articles.map((each) => each.querySelector("h2")?.textContent)).toEqual(rows);
+    const allowlist = articles.find((each) => each.dataset.part === "sec_allowlist")!;
+    expect(allowlist.querySelector('[role="tablist"][aria-label="Section views"]')).not.toBeNull();
+    // The one the address names is the one being read.
+    expect(reading(container).dataset.part).toBe("sec_relay");
+    expect(reading(container).getAttribute("aria-current")).toBe("location");
+  });
+
+  it("scrolls to a section from its rail row and the keys, keeping the page", async () => {
+    const container = await page("pane=section&section=sec_pairing");
+    const document = pane(container).querySelector("[data-how-it-works]");
+    scrolled.mockClear();
+    await click(railRow(container, "Requests"));
+    await frame();
+    // The same page, not another one in its place, scrolled to the section.
+    expect(pane(container).querySelector("[data-how-it-works]")).toBe(document);
+    expect(search.get("section")).toBe("sec_requests");
+    expect(reading(container).dataset.part).toBe("sec_requests");
+    expect(railRow(container, "Requests").getAttribute("aria-pressed")).toBe("true");
+    expect(scrolled).toHaveBeenCalled();
+    // Shift+J and Shift+K go to the next and previous section the same way.
+    scrolled.mockClear();
+    await act(async () => steps.current?.rail?.next?.go());
+    await frame();
+    expect(search.get("section")).toBe("sec_allowlist");
+    expect(pane(container).querySelector("[data-how-it-works]")).toBe(document);
+    expect(scrolled).toHaveBeenCalled();
+    // A row already being read scrolls back to its top too.
+    scrolled.mockClear();
+    await click(railRow(container, "What a phone can do"));
+    await frame();
+    expect(scrolled).toHaveBeenCalled();
+  });
+
+  it("keeps each section's view to itself, the address carrying the one read", async () => {
+    const container = await page("pane=section&section=sec_allowlist");
+    await click(viewTab(container, "Tests"));
+    expect(search.get("section_view")).toBe("tests");
+    expect(lastWrite?.replace).toBe(true);
+    const relay = pane(container).querySelector<HTMLElement>('article[data-part="sec_relay"]')!;
+    expect(
+      relay
+        .querySelector('[role="tab"][aria-selected="true"]')
+        ?.textContent?.startsWith("Overview"),
+    ).toBe(true);
+  });
+
+  it("shows a section's Overview for a link to one of its items, whatever view it was left on", async () => {
+    const container = await page("pane=section&section=sec_allowlist");
+    const allowlist = () =>
+      pane(container).querySelector<HTMLElement>('article[data-part="sec_allowlist"]')!;
+    const shown = () =>
+      allowlist().querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "";
+    await click(viewTab(container, "Tests"));
+    expect(shown().startsWith("Tests")).toBe(true);
+    // The reader goes on to another section and follows a link to a risk of
+    // this one: the risk is in its Overview, which shows again.
+    await act(async () => navigate("pane=section&section=sec_relay"));
+    expect(shown().startsWith("Tests")).toBe(true);
+    await act(async () =>
+      navigate("pane=risk&risk_section=sec_allowlist&risk_id=rsk_always_allow"),
+    );
+    await frame();
+    expect(shown().startsWith("Overview")).toBe(true);
+    expect(window.document.getElementById("sec_allowlist-rsk_always_allow")).not.toBeNull();
+  });
+
+  it("names the section being read in the address as the page scrolls, and ticks the one left", async () => {
+    const now = vi.spyOn(Date, "now");
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const page_ = window.document.documentElement;
+    Object.defineProperty(page_, "scrollHeight", { configurable: true, value: 20_000 });
+    Object.defineProperty(page_, "clientHeight", { configurable: true, value: 900 });
+    let scrollTop = 0;
+    Object.defineProperty(page_, "scrollTop", { configurable: true, get: () => scrollTop });
+    let order: (string | undefined)[] = [];
+    // Each part 800 high, Pairing at the top before any scrolling.
+    box.mockImplementation(function (this: HTMLElement) {
+      const part = this.dataset.part;
+      const at = part ? (order.indexOf(part) - order.indexOf("sec_pairing")) * 800 - scrollTop : 0;
+      return { top: at, bottom: at + 800, left: 0, right: 0, height: 800, width: 0 } as DOMRect;
+    });
+    try {
+      now.mockReturnValue(1_000_000);
+      const container = await page("pane=section&section=sec_pairing");
+      order = parts(container);
+      // Landed on Pairing.
+      await frame();
+      scrolled.mockClear();
+      now.mockReturnValue(1_000_000 + READ_AFTER_MS);
+      // The reader scrolls on (by any means: nothing but the scroll says so)
+      // until the part after Pairing has just reached the top.
+      scrollTop = 820;
+      await act(async () => void window.dispatchEvent(new Event("scroll")));
+      await frame();
+      expect(search.get("section")).toBe("sec_relay");
+      // In place of the history entry, and without scrolling the page back.
+      expect(lastWrite?.replace).toBe(true);
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(reading(container).dataset.part).toBe("sec_relay");
+      expect(railRow(container, "Relay connection").getAttribute("aria-pressed")).toBe("true");
+      // Pairing was read long enough and left: its row is ticked.
+      expect(railRow(container, "Pairing").querySelector("[data-rail-read]")).not.toBeNull();
+      expect(railRow(container, "Relay connection").querySelector("[data-rail-read]")).toBeNull();
+    } finally {
+      now.mockRestore();
+      box.mockRestore();
+      delete (page_ as { scrollHeight?: number }).scrollHeight;
+      delete (page_ as { clientHeight?: number }).clientHeight;
+      delete (page_ as { scrollTop?: number }).scrollTop;
+    }
   });
 });
 
@@ -417,7 +782,7 @@ describe("Where this fits with a host that reads repository files", () => {
 
   it("opens a file whole in a dialog when the section is narrow, a changed one too", async () => {
     const container = await filePage("pane=section&section=context");
-    const body = panel(container).querySelector<HTMLElement>("article")!;
+    const body = reading(container);
     expect(body.querySelector("[data-context-split]")).toBeNull();
     await click(button(body, "remote.go"));
     // Not its diff: the Code tab stays shut.
@@ -433,7 +798,7 @@ describe("Where this fits with a host that reads repository files", () => {
   it("shows the file in a column beside the context when the section is wide", async () => {
     width = 2000;
     const container = await filePage("pane=section&section=context");
-    const body = panel(container).querySelector<HTMLElement>("article")!;
+    const body = reading(container);
     // Folded at first, like a section's views.
     expect(body.querySelector("[data-context-file]")).toBeNull();
     await click(button(body, "daemon.go"));
@@ -457,15 +822,15 @@ describe("Where this fits with a host that reads repository files", () => {
 });
 
 const views = (container: HTMLElement) => [
-  ...pane(container).querySelectorAll<HTMLButtonElement>(
+  ...(reading(container) ?? pane(container)).querySelectorAll<HTMLButtonElement>(
     '[role="tablist"][aria-label="Section views"] [role="tab"]',
   ),
 ];
 const viewTab = (container: HTMLElement, label: string) =>
   views(container).find((each) => each.textContent?.startsWith(label))!;
 const viewPanel = (container: HTMLElement) =>
-  pane(container).querySelector<HTMLElement>(
-    'article [role="tabpanel"][id^="section-views-panel"]:not([hidden])',
+  reading(container).querySelector<HTMLElement>(
+    '[role="tabpanel"][id*="-views-panel-"]:not([hidden])',
   )!;
 
 /** A key pressed on `target`, as a real key reaches the page. */
@@ -1448,7 +1813,7 @@ describe("pending cards", () => {
   ];
   const withDrafts = () => review1303({ ...REVIEW_1303, drafts });
   const cards = (container: HTMLElement) =>
-    [...panel(container).querySelectorAll<HTMLElement>("[data-tile-draft]")].map(
+    [...reading(container).querySelectorAll<HTMLElement>("[data-tile-draft]")].map(
       (each) => each.dataset.tileDraft,
     );
 
@@ -1543,12 +1908,12 @@ const withBody = (): ReviewDocument => {
 describe("a section's body", () => {
   const bodyOf = async () => {
     const container = await page("pane=section&section=sec_pairing", withBody());
-    return panel(container).querySelector<HTMLElement>("[data-section-body]")!;
+    return reading(container).querySelector<HTMLElement>("[data-section-body]")!;
   };
 
   it("draws the blocks in order between the gist and the risks", async () => {
     const container = await page("pane=section&section=sec_pairing", withBody());
-    const article = panel(container).querySelector<HTMLElement>("article")!;
+    const article = reading(container);
     const body = article.querySelector<HTMLElement>("[data-section-body]")!;
     const blocks = [...body.children].map(
       (each) => (each as HTMLElement).dataset.block ?? (each as HTMLElement).dataset.tile,
@@ -1621,7 +1986,7 @@ describe("a section's body", () => {
 
   it("marks each point of a block with tones, and draws a note's kind with its icon", async () => {
     const container = await page("pane=section&section=sec_encryption");
-    const body = panel(container).querySelector<HTMLElement>("[data-section-body]")!;
+    const body = reading(container).querySelector<HTMLElement>("[data-section-body]")!;
     const rows = [...body.querySelectorAll<HTMLElement>("[data-point]")];
     expect(rows.map((row) => row.dataset.tone ?? "plain")).toEqual(["good", "bad", "muted"]);
     // Every line leads with a marker, and a toned one says what it means.
@@ -1637,7 +2002,7 @@ describe("a section's body", () => {
 
   it("draws a section's prose and points blocks", async () => {
     const container = await page("pane=section&section=sec_allowlist");
-    const body = panel(container).querySelector<HTMLElement>("[data-section-body]")!;
+    const body = reading(container).querySelector<HTMLElement>("[data-section-body]")!;
     expect(
       [...body.querySelectorAll<HTMLElement>("[data-block]")].map((each) => each.dataset.block),
     ).toEqual(["prose", "points"]);
@@ -1746,6 +2111,68 @@ describe("a section's body", () => {
     expect(cells[1]?.className).toContain("tabular-nums");
     const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
     expect(tints.map((each) => each.dataset.tint)).toEqual(["0", "0", "1", "0"]);
+  });
+
+  it("gives a table's columns their own tints, so no two values share a colour", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["phone", "Open", "Closed"],
+          ["daemon", "Open", "Closed"],
+          ["hello", "Shut", "Rejected"],
+          ["budget", "Open", "Closed"],
+        ],
+      },
+    });
+    const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
+    expect(tints.map((each) => `${each.textContent} ${each.dataset.tint}`)).toEqual([
+      "Open 0",
+      "Closed 2",
+      "Open 0",
+      "Closed 2",
+      "Shut 1",
+      "Rejected 3",
+      "Open 0",
+      "Closed 2",
+    ]);
+  });
+
+  it("doesn't tint a table whose columns share a value", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["Unset", "No limit", "The file's limit"],
+          ["0", "No limit", "No limit"],
+          ["1 to 240 minutes", "Its minutes", "Its minutes"],
+          ["Out of range", "No limit", "The file's limit"],
+        ],
+      },
+    });
+    expect(container.querySelectorAll(".table-tint")).toHaveLength(0);
+  });
+
+  it("leaves a column untinted when the table has no tints left for it", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["a", "One", "Four"],
+          ["b", "Two", "Five"],
+          ["c", "Three", "Four"],
+          ["d", "One", "Five"],
+        ],
+      },
+    });
+    const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
+    expect(tints.map((each) => each.textContent)).toEqual(["One", "Two", "Three", "One"]);
   });
 
   it("makes a flow's steps with a detail clickable and shows the clicked step's detail", async () => {
@@ -1890,5 +2317,97 @@ describe("j and k on Files changed", () => {
     await page("pane=section&section=sec_pairing");
     expect(steps.current?.item?.next?.label).toBe("Next item");
     expect(steps.current?.item?.previous?.label).toBe("Previous item");
+  });
+});
+
+/** #1303 cut down to a change small enough to read whole: one section, its
+ *  one 49-line hunk, a risk of 1 and a verdict with no points. */
+function smallReview(over: Partial<ReviewV2> = {}): ReviewV2 {
+  const section = REVIEW_1303.sections.find((each) => each.hunks.includes("h_routes"))!;
+  return {
+    ...REVIEW_1303,
+    summary: {
+      ...REVIEW_1303.summary,
+      verdict: { decision: "approve", text: "Safe to merge as it is.", points: [] },
+      risk_score: { ...REVIEW_1303.summary.risk_score!, score: 1, reasons: [] },
+    },
+    overview: { ...REVIEW_1303.overview, screenshots: [], videos: [], diagram: null },
+    sections: [{ ...section, hunks: ["h_routes"], risks: [] }],
+    tiles: [],
+    index: {
+      ...REVIEW_1303.index,
+      hunks: REVIEW_1303.index.hunks.filter((hunk) => hunk.id === "h_routes"),
+    },
+    ...over,
+  };
+}
+
+describe("a brief, for a small change", () => {
+  it("drops How it works from the rail and reads whole on the Overview", async () => {
+    const small = smallReview();
+    const container = await page("", review1303(small));
+    expect(railRows(container).map(rowLabel)).toEqual(["Overview", "Files changed"]);
+    const view = panel(container);
+    const text = view.textContent ?? "";
+    const order = [
+      "A paired phone can now reach the daemon",
+      "Safe to merge as it is.",
+      "Deny by default.",
+      "The change",
+      "remoteRoutes is what a paired phone may ask of the daemon",
+      "What was asked",
+      "Where this fits",
+    ].map((part) => text.indexOf(part));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual(order.toSorted((a, b) => a - b));
+    // The verdict's line stands in the card; the section's risks are on the
+    // page itself, so the card lists none.
+    expect(view.querySelector('[aria-label="Risk"] [data-verdict]')?.textContent).toBe(
+      "Safe to merge as it is.",
+    );
+    expect(view.querySelector('[aria-label="Risk"] li[data-check="risk"]')).toBeNull();
+    // What the section says comes before the diff, without the gist that
+    // would restate the summary above it.
+    const section = view.querySelector<HTMLElement>("[data-brief-section]")!;
+    expect(section.querySelector("[data-section-body]")).not.toBeNull();
+    expect(section.querySelector("[data-section-gist]")).toBeNull();
+    // The context waits folded at the end.
+    const context = view.querySelector<HTMLDetailsElement>("details[data-brief-context]")!;
+    expect(context.open).toBe(false);
+    expect(context.textContent).toContain("Area");
+  });
+
+  it("shows the Overview for an address that names its section", async () => {
+    const small = smallReview();
+    const container = await page(
+      `pane=section&section=${small.sections[0]!.id}`,
+      review1303(small),
+    );
+    expect(railRow(container, "Overview").getAttribute("aria-pressed")).toBe("true");
+    expect(panel(container).querySelector("[data-brief-section]")).not.toBeNull();
+  });
+
+  it("keeps the full layout for a change with more to read", async () => {
+    const section = smallReview().sections[0]!;
+    for (const review of [
+      // A second section.
+      smallReview({ sections: [section, { ...section, id: "sec_other", title: "Other" }] }),
+      // A risk worth a closer look.
+      smallReview({
+        summary: {
+          ...smallReview().summary,
+          risk_score: { ...REVIEW_1303.summary.risk_score!, score: 3 },
+        },
+      }),
+      // More lines than read at a glance.
+      smallReview({ index: REVIEW_1303.index }),
+    ]) {
+      const container = await page("", review1303(review));
+      expect(railRows(container).map(rowLabel)).toContain("How it works");
+      expect(panel(container).querySelector("[data-brief-section]")).toBeNull();
+      act(() => root?.unmount());
+      root = null;
+      document.body.replaceChildren();
+    }
   });
 });

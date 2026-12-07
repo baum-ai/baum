@@ -372,3 +372,28 @@ func TestRepositoryWithoutACloneListsPullRequestsNeedingOne(t *testing.T) {
 		t.Fatalf("%s", raw)
 	}
 }
+
+// A pull request discovery no longer lists (merged) keeps the author its
+// review stored, and is the person's when that is the signed-in login.
+func TestHistoricalEntriesKeepTheStoredAuthor(t *testing.T) {
+	reader := fakeReader{
+		{Key: store.Key{Repository: "a/b", Number: 1}, Latest: &store.Metadata{Version: 1, Head: "head"}, PRState: "merged", Author: "Octocat"},
+		{Key: store.Key{Repository: "a/b", Number: 2}, Latest: &store.Metadata{Version: 1, Head: "head"}, PRState: "merged", Author: "someone"},
+		{Key: store.Key{Repository: "a/b", Number: 3}, Latest: &store.Metadata{Version: 1, Head: "head"}, PRState: "merged"},
+	}
+	snap := discovery.Snapshot{Viewer: "octocat", FetchedAt: time.Now()}
+	service := Service{Registry: registry{{ID: "clone", Repository: "a/b", CommonDir: "store", Available: true}}, Discovery: source{"a/b": snap}, OpenStore: func(string) (Reader, error) { return reader, nil }}
+	got, err := service.Build(context.Background())
+	if err != nil || len(got.Entries) != 3 {
+		t.Fatal(got, err)
+	}
+	for i, want := range []struct {
+		author string
+		mine   bool
+	}{{"Octocat", true}, {"someone", false}, {"", false}} {
+		pr := got.Entries[i].PullRequest
+		if !got.Entries[i].Historical || pr.Author != want.author || pr.AuthoredByMe != want.mine {
+			t.Fatalf("entry %d: %+v", i, pr)
+		}
+	}
+}

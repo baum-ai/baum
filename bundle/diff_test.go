@@ -227,7 +227,7 @@ func TestUnreadablePatchIsOneTextlessHunk(t *testing.T) {
 		t.Fatalf("want one hunk per file, got %+v", hunks)
 	}
 	for i := range 2 {
-		if h := hunks[i]; !h.Textless || h.TextlessReason != "binary" || h.Patch != "" || h.ID != hunkID(h.Path, "") {
+		if h := hunks[i]; !h.Textless || h.TextlessReason != "binary" || h.Patch != "" || h.ID != textlessFileID(comparison, comparison.Files[i], h.Path) {
 			t.Fatalf("hunk %d = %+v, want one textless binary hunk", i, h)
 		}
 	}
@@ -871,7 +871,7 @@ func TestRedactionMarginAtItsBoundary(t *testing.T) {
 // the running binary's rules, so an upgrade must not weaken or remove a rule
 // without considering saved documents that no longer store hunk text.
 func TestRedactionMarginCoversTheEngine(t *testing.T) {
-	if goredactVersion(t) != "v0.4.0" {
+	if goredactVersion(t) != "v0.5.0" {
 		t.Fatal("goredact changed: re-measure redactionMargin against its rules' lookaheads, then update the version this test pins")
 	}
 	redactor, err := NewRedactor()
@@ -991,14 +991,69 @@ func syntheticEncryptedKeyLines() []string {
 	return append(append([]string{key[0]}, headers...), key[1:]...)
 }
 
-func TestTextlessHunkIDHashesThePathAlone(t *testing.T) {
-	comparison := Comparison{Files: []FileChange{{NewPath: "image.png", Status: "modified"}}}
-	hunks, err := BuildDiffIndex(comparison, fetcher(nil), RoleForPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest := sha256.Sum256([]byte("image.png\x00"))
-	if want := "h_" + hex.EncodeToString(digest[:6]); len(hunks) != 1 || hunks[0].ID != want {
-		t.Fatalf("textless hunk = %+v, want ID %s", hunks, want)
+// A textless file's one entry changes ID whenever the file's change does (a
+// different blob, mode or rename source), as a hunk ID does, and keeps it
+// when the change is the same: a later version must not reuse a section's
+// details for a binary, mode or rename that changed.
+func TestTextlessHunkIDFollowsTheFilesChange(t *testing.T) {
+	cases := []struct {
+		name, reason, patch string
+		file                FileChange
+		changes             map[string]func(*FileChange)
+	}{{
+		name: "binary", reason: "binary",
+		patch: "diff --git a/logo.png b/logo.png\nindex a1..b1 100644\nBinary files a/logo.png and b/logo.png differ\n",
+		file:  FileChange{OldPath: "logo.png", NewPath: "logo.png", Status: "modified", OldOID: "a1", NewOID: "b1", OldMode: "100644", NewMode: "100644"},
+		changes: map[string]func(*FileChange){
+			"new blob": func(f *FileChange) { f.NewOID = "b2" },
+			"old blob": func(f *FileChange) { f.OldOID = "a2" },
+		},
+	}, {
+		name: "mode only", reason: "mode_change",
+		patch: "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n",
+		file:  FileChange{OldPath: "run.sh", NewPath: "run.sh", Status: "modified", OldOID: "a1", NewOID: "a1", OldMode: "100644", NewMode: "100755"},
+		changes: map[string]func(*FileChange){
+			"new mode": func(f *FileChange) { f.NewMode = "120000" },
+			"blob":     func(f *FileChange) { f.OldOID, f.NewOID = "a2", "a2" },
+		},
+	}, {
+		name: "rename only", reason: "rename_only",
+		patch: "diff --git a/a.go b/b.go\nsimilarity index 100%\nrename from a.go\nrename to b.go\n",
+		file:  FileChange{OldPath: "a.go", NewPath: "b.go", Status: "renamed", OldOID: "a1", NewOID: "a1", OldMode: "100644", NewMode: "100644"},
+		changes: map[string]func(*FileChange){
+			"source": func(f *FileChange) { f.OldPath = "c.go" },
+			"blob":   func(f *FileChange) { f.OldOID, f.NewOID = "a2", "a2" },
+		},
+	}}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			id := func(comparison Comparison) string {
+				t.Helper()
+				hunks, err := BuildDiffIndex(comparison, fetcher(patchOf(c.file.NewPath, []byte(c.patch))), RoleForPath)
+				if err != nil || len(hunks) != 1 || !hunks[0].Textless || hunks[0].TextlessReason != c.reason {
+					t.Fatalf("want one textless %s entry, got %+v, %v", c.reason, hunks, err)
+				}
+				return hunks[0].ID
+			}
+			base := Comparison{BaseOID: "base1", HeadOID: "head1", Files: []FileChange{c.file}}
+			before := id(base)
+			if again := id(Comparison{BaseOID: "base2", HeadOID: "head2", Files: []FileChange{c.file}}); again != before {
+				t.Fatalf("the same change under new commits changed ID: %s, %s", before, again)
+			}
+			for name, change := range c.changes {
+				file := c.file
+				change(&file)
+				if after := id(Comparison{BaseOID: "base1", HeadOID: "head1", Files: []FileChange{file}}); after == before {
+					t.Errorf("%s: a changed file kept its ID %s", name, before)
+				}
+			}
+			// Without blob IDs the entry follows the compared commits.
+			bare := c.file
+			bare.OldOID, bare.NewOID = "", ""
+			first := id(Comparison{BaseOID: "base1", HeadOID: "head1", Files: []FileChange{bare}})
+			if second := id(Comparison{BaseOID: "base1", HeadOID: "head2", Files: []FileChange{bare}}); second == first {
+				t.Errorf("a file without blob IDs kept its ID %s across heads", first)
+			}
+		})
 	}
 }

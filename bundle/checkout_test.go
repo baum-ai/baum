@@ -341,8 +341,8 @@ func TestWriteArchiveOmitsBinaryFiles(t *testing.T) {
 }
 
 // A compared file the diff holds as text is kept even when its exported bytes
-// hold a NUL, as a working-tree-encoding of UTF-16 produces; the same bytes
-// outside the diff are omitted as binary.
+// hold a NUL, as UTF-16 text would; the same bytes outside the diff are
+// omitted as binary.
 func TestWriteArchiveKeepsComparedTextWithNULs(t *testing.T) {
 	utf16 := "h\x00i\x00\n\x00"
 	export := fakeExport{

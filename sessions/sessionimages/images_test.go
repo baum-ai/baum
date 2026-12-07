@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -74,6 +75,93 @@ func TestClaudeInputsAndNestedToolResultsKeepTheirOrigins(t *testing.T) {
 	}
 	if source := got.Images[2].Source; source.Kind != ToolResult || source.ToolUseID != "tool" || source.ToolName != "browser_screenshot" || source.Position != 2 {
 		t.Fatalf("tool origin %+v", source)
+	}
+}
+
+// A tool result's images carry a key of the one file the tool read and the
+// part of it asked for, never its path, so a later read of the same file and
+// part is recognised.
+func TestToolResultImagesKeyTheFileTheyRead(t *testing.T) {
+	const path = "/work/shots/verdict-light.png"
+	tool := `{"type":"user","uuid":"result","timestamp":"2026-11-30T14:29:45Z","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":[` + claudeImage(png) + `]}]}}`
+	read := func(kind session.TouchKind, path string) session.FileTouch {
+		return session.FileTouch{ID: "touch-" + path, ToolUseID: ptr("tool"), UserInputID: "prompt", SessionID: "graph-root", Path: path, Kind: kind}
+	}
+	key := func(t *testing.T, input string, touches ...session.FileTouch) string {
+		t.Helper()
+		s := fixture(t, vendors.ClaudeCode, `{"type":"user","uuid":"human","message":{"content":"look"}}`, tool)
+		s.Graph.FileTouches = touches
+		s.Graph.ToolUses[0].Input = json.RawMessage(input)
+		got := Read(context.Background(), s, Limits{})
+		if len(got.Images) != 1 {
+			t.Fatalf("got %d images, diagnostics %v", len(got.Images), got.Diagnostics)
+		}
+		return got.Images[0].Source.File
+	}
+	whole := key(t, `{"file_path":"`+path+`"}`, read(session.TouchRead, path))
+	if len(whole) != 64 || strings.Contains(whole, "shots") {
+		t.Fatalf("file key %q", whole)
+	}
+	if again := key(t, `{"file_path":"`+path+`"}`, read(session.TouchRead, path), read(session.TouchRead, path)); again != whole {
+		t.Fatalf("a read of the same file got another key: %q, want %q", again, whole)
+	}
+	// Reads of different pages of one PDF are different parts; the same
+	// pages read again are the same part.
+	first, second := key(t, `{"file_path":"/work/spec.pdf","pages":"1-5"}`, read(session.TouchRead, "/work/spec.pdf")), key(t, `{"file_path":"/work/spec.pdf","pages":"6-10"}`, read(session.TouchRead, "/work/spec.pdf"))
+	if first == second || first == "" {
+		t.Fatalf("page ranges share key %q", first)
+	}
+	if again := key(t, `{"pages":"1-5","file_path":"/work/spec.pdf"}`, read(session.TouchRead, "/work/spec.pdf")); again != first {
+		t.Fatalf("the same pages got another key: %q, want %q", again, first)
+	}
+	for name, touches := range map[string][]session.FileTouch{
+		"two files":    {read(session.TouchRead, path), read(session.TouchRead, "/work/shots/other.png")},
+		"an edit":      {read(session.TouchEdit, path)},
+		"no file read": nil,
+	} {
+		if got := key(t, `{}`, touches...); got != "" {
+			t.Fatalf("%s: file key %q, want none", name, got)
+		}
+	}
+}
+
+// A read of a file counts the edits made before it, by time when the tool
+// uses have one, else by their order.
+func TestToolResultImagesCountEditsBeforeTheRead(t *testing.T) {
+	tool := `{"type":"user","uuid":"result","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":[` + claudeImage(png) + `]}]}}`
+	at := func(hour int) *time.Time {
+		v := time.Date(2026, 11, 30, hour, 0, 0, 0, time.UTC)
+		return &v
+	}
+	edit := func(id string, ts *time.Time) (session.ToolUse, session.FileTouch) {
+		return session.ToolUse{ID: id, SessionID: "graph-root", UserInputID: "prompt", Name: "Edit", Timestamp: ts},
+			session.FileTouch{ID: "touch-" + id, ToolUseID: ptr(id), UserInputID: "prompt", SessionID: "graph-root", Path: "/work/app.tsx", Kind: session.TouchEdit}
+	}
+	for name, tc := range map[string]struct {
+		readAt  *time.Time
+		editsAt [2]*time.Time
+		want    int
+	}{
+		// edit-a is listed before the read and edit-b after it.
+		"by order": {nil, [2]*time.Time{nil, nil}, 1},
+		"by time":  {at(10), [2]*time.Time{at(11), at(9)}, 1},
+		"both":     {at(10), [2]*time.Time{at(8), at(9)}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := fixture(t, vendors.ClaudeCode, `{"type":"user","uuid":"human","message":{"content":"look"}}`, tool)
+			s.Graph.ToolUses[0].Timestamp = tc.readAt
+			a, aTouch := edit("edit-a", tc.editsAt[0])
+			b, bTouch := edit("edit-b", tc.editsAt[1])
+			s.Graph.ToolUses = []session.ToolUse{a, s.Graph.ToolUses[0], b}
+			s.Graph.FileTouches = []session.FileTouch{aTouch, bTouch, {ID: "touch-read", ToolUseID: ptr("tool"), UserInputID: "prompt", SessionID: "graph-root", Path: "/work/shot.png", Kind: session.TouchRead}}
+			got := Read(context.Background(), s, Limits{})
+			if len(got.Images) != 1 || got.Images[0].Source.File == "" {
+				t.Fatalf("got %+v, diagnostics %v", got.Images, got.Diagnostics)
+			}
+			if edits := got.Images[0].Source.EditsBefore; edits != tc.want {
+				t.Fatalf("EditsBefore = %d, want %d", edits, tc.want)
+			}
+		})
 	}
 }
 

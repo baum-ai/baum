@@ -27,6 +27,10 @@ issue fails its whole request. Up to 30 identifiers are looked up and the
 first twelve issues found are kept, with their descriptions and up to 50
 comments. A long discussion keeps its newest comments and drops the earliest.
 Only issue identifiers are sent to Linear. Successful page lookups are cached
-in daemon memory for five minutes and cleared on account changes. Run
+in daemon memory for five minutes and cleared on account changes. Opening one
+linked issue in the app also reads that issue's description, state, labels
+and first 50 comments by its identifier (`Issue`, served as
+`GET /api/prs/issue?id=linear:DEMO-12`). That read is not cached, and it needs
+the identifier to look like one and the returned URL to be on linear.app. Run
 `just oss-go test -race ./internal/integrations/...` to exercise callback
 handling, refresh and lookup with a simulated Linear API.

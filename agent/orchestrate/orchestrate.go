@@ -4,12 +4,13 @@
 //  1. The map: one agent call (persistent session) groups the hunks into
 //     sections by behaviour, judges each section's level and plans at most
 //     eight tiles. A map that fails, after its repair, fails the run.
-//  2. The sections: one section agent per logical section and the context
-//     agent, at once (at most Run.Concurrency calls; one at a time on a
-//     backend that cannot run calls at once). The mechanical section's
-//     summary is the host's. A section whose hunks are unchanged since the
-//     previous baum.review/2 version keeps its text and tiles without a
-//     call.
+//  2. The sections: one section agent per logical section, at once (at
+//     most Run.Concurrency calls; one at a time on a backend that cannot
+//     run calls at once). The mechanical section's summary is the host's. A
+//     section whose hunks are unchanged since the previous baum.review/2
+//     version keeps its text and tiles without a call. Then the context
+//     agent, with the sections' text, so it says only what they do not; it
+//     shares the sections' budgets and ends with the tiles' time.
 //  3. The tiles: one tile agent per planned tile, each starting as soon as
 //     its owner is written (the overview's main diagram once the map is in).
 //     Native types share one tile prompt with each type's part; dedicated
@@ -30,7 +31,7 @@
 // a git worktree at the head the calls run in, with full history.
 //
 // The run's call and token budgets and its time limit are split between the
-// levels (Shares), with the map given at least MinMapTime; what a level
+// levels (Shares), with the map given at least MapTime; what a level
 // leaves flows to the next. Each landed part
 // publishes a draft (Run.Draft), completed by Run.Complete
 // (reviewv2.Complete) as the final document is.
@@ -67,7 +68,8 @@ var Levels = []string{LevelMap, LevelSections, LevelContext, LevelTiles, LevelOv
 
 // Shares split a run's call and token budgets and its time limit between the
 // map, the sections with the context, the tiles and the overview, in that
-// order. What a level leaves flows to the next.
+// order. What a level leaves flows to the next. The context, written after
+// the sections, ends with the tiles' time (levelEnd).
 var Shares = [4]float64{0.20, 0.45, 0.25, 0.10}
 
 // MinMapTime is the least time the map gets when the run's time limit
@@ -76,6 +78,18 @@ var Shares = [4]float64{0.20, 0.45, 0.25, 0.10}
 // time. The map still ends by the end of the sections' share, so the later
 // levels keep their deadlines.
 const MinMapTime = 4 * time.Minute
+
+// MapLinesPerMinute is how many more changed lines give the map one more
+// minute over MinMapTime (MapTime): a large pull request takes the map
+// longer to read than a small one.
+const MapLinesPerMinute = 4_000
+
+// MapTime is the least time the map gets for a pull request that changes
+// lines lines: MinMapTime, plus a minute per MapLinesPerMinute lines. It
+// still ends by the end of the sections' share (levelEnd).
+func MapTime(lines int) time.Duration {
+	return MinMapTime + time.Duration(max(lines, 0))*time.Minute/MapLinesPerMinute
+}
 
 // DefaultConcurrency is how many calls run at once when Run.Concurrency is
 // zero.
@@ -161,8 +175,9 @@ type Run struct {
 	// the last is delivered replaces any still waiting. Nil publishes none.
 	Draft func(reviewv2.Document)
 	// Step receives the level the run is at, in words ("Mapping the pull
-	// request", "Writing 3 sections", "Drawing 4 tiles", "Writing the
-	// overview"); calls come from the run's goroutines, one at a time.
+	// request", "Writing 3 sections", "Writing the context", "Drawing 4
+	// tiles", "Writing the overview"); calls come from the run's goroutines,
+	// one at a time.
 	Step func(string)
 	// Record receives every call's prompt, input and reply (replay).
 	Record func(Call)
@@ -247,8 +262,10 @@ type orchestration struct {
 	tools    string
 	started  time.Time
 	deadline time.Time
-	sem      chan struct{}
-	budget   *budgets
+	// mapTime is the least time the map gets (MapTime).
+	mapTime time.Duration
+	sem     chan struct{}
+	budget  *budgets
 
 	// mu guards everything below and the outcome.
 	mu       sync.Mutex
@@ -271,6 +288,7 @@ func (o *orchestration) prepare(ctx context.Context) error {
 		return errors.New("orchestrate: a run needs its generator, bundle and prompts")
 	}
 	o.started = time.Now()
+	o.mapTime = MapTime(run.Bundle.ChangedLines())
 	if d, ok := ctx.Deadline(); ok {
 		o.deadline = d
 	}
@@ -336,19 +354,19 @@ func levelIndex(level string) int {
 
 // levelContext bounds a level's calls by its share of the run's time: each
 // level must end by the time the shares up to it have passed, so what an
-// earlier level leaves flows on. The map gets at least MinMapTime
+// earlier level leaves flows on. The map gets at least MapTime
 // (levelEnd).
 func (o *orchestration) levelContext(ctx context.Context, level string) (context.Context, context.CancelFunc) {
 	if o.deadline.IsZero() {
 		return context.WithCancel(ctx)
 	}
-	return context.WithDeadline(ctx, levelEnd(o.started, o.deadline, level))
+	return context.WithDeadline(ctx, levelEnd(o.started, o.deadline, level, o.mapTime))
 }
 
 // levelEnd is when a level of a run from started to deadline must end: once
-// the shares up to it have passed. The map ends no sooner than MinMapTime
+// the shares up to it have passed. The map ends no sooner than mapTime
 // after the start, and no later than the end of the sections' share.
-func levelEnd(started, deadline time.Time, level string) time.Time {
+func levelEnd(started, deadline time.Time, level string, mapTime time.Duration) time.Time {
 	total := deadline.Sub(started)
 	end := func(index int) time.Duration {
 		cumulative := 0.0
@@ -358,10 +376,15 @@ func levelEnd(started, deadline time.Time, level string) time.Time {
 		return time.Duration(float64(total) * cumulative)
 	}
 	index := levelIndex(level)
+	if level == LevelContext {
+		// The context is written after the sections, while their tiles are
+		// drawn: it ends with the tiles.
+		index = levelIndex(LevelTiles)
+	}
 	if index != 0 {
 		return started.Add(end(index))
 	}
-	return started.Add(max(end(0), min(MinMapTime, end(1))))
+	return started.Add(max(end(0), min(mapTime, end(1))))
 }
 
 func (o *orchestration) step(text string) {

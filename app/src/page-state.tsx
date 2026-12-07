@@ -24,6 +24,25 @@ export function readState({
   return empty ? "empty" : "ready";
 }
 
+/** The app's one Retry button: secondary and compact, beside the alert or
+ *  empty page that says what failed. `children` renames it, as "Retry saving
+ *  inboxes". */
+export function RetryButton({
+  onClick,
+  disabled,
+  children = "Retry",
+}: {
+  onClick: () => unknown;
+  disabled?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <Button variant="secondary" size="compact" disabled={disabled} onClick={() => void onClick()}>
+      {children}
+    </Button>
+  );
+}
+
 /** A page whose first read failed: what failed, why and one way to try again,
  *  in the empty-page pattern. */
 export function ReadFailed({
@@ -49,9 +68,7 @@ export function ReadFailed({
     <div role="alert" className="local-empty">
       <h2>Couldn't load {what}</h2>
       {message ? <p>{message}</p> : null}
-      <Button
-        variant="secondary"
-        size="compact"
+      <RetryButton
         disabled={busy}
         onClick={() => {
           setBusy(true);
@@ -61,7 +78,7 @@ export function ReadFailed({
         }}
       >
         {busy ? "Trying…" : "Retry"}
-      </Button>
+      </RetryButton>
     </div>
   );
 }

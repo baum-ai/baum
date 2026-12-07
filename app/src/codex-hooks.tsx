@@ -47,14 +47,11 @@ export function useCodexHookTrust() {
   const [status, setStatus] = useState<CodexHookTrust>();
   const [checking, setChecking] = useState(false);
   const alive = useRef(false);
-  const pending = useRef(false);
+  const pending = useRef<Promise<void>>(undefined);
   const lastRead = useRef(0);
   const last = useRef("");
   const warned = useRef(false);
-  const read = useCallback(async (fresh = false) => {
-    if (pending.current) return;
-    pending.current = true;
-    lastRead.current = Date.now();
+  const fetchTrust = useCallback(async (fresh: boolean) => {
     try {
       const body = await request<Partial<CodexHookTrust>>(
         fresh ? "api/agent-hooks/codex?refresh=1" : "api/agent-hooks/codex",
@@ -66,12 +63,25 @@ export function useCodexHookTrust() {
       }
     } catch {
       // Preserve any warning until a successful check replaces it.
-    } finally {
-      pending.current = false;
     }
   }, []);
+  // One read at a time; a caller that finds one running waits for it.
+  const read = useCallback(
+    (fresh = false) => {
+      if (pending.current) return pending.current;
+      lastRead.current = Date.now();
+      const run = fetchTrust(fresh).finally(() => {
+        pending.current = undefined;
+      });
+      pending.current = run;
+      return run;
+    },
+    [fetchTrust],
+  );
   const recheck = useCallback(async () => {
     setChecking(true);
+    // A read already under way may predate what the person just did.
+    await pending.current;
     await read(true);
     if (alive.current) setChecking(false);
   }, [read]);

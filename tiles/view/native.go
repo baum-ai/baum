@@ -11,8 +11,8 @@ import (
 )
 
 // NativeTile is a tile the view call wrote, drawn by the app's own
-// components. Data has its type's shape (FlowData, ColumnsData, SequenceData,
-// TableData).
+// components. Data has its type's shape (PathData, GraphData, DecisionData,
+// SequenceData, TableData, ColumnsData, FlowData).
 type NativeTile struct {
 	ID    string          `json:"id"`
 	Type  string          `json:"type"`
@@ -26,10 +26,34 @@ const (
 	TypeColumns  = "columns"
 	TypeSequence = "sequence"
 	TypeTable    = "table"
+	TypePath     = "path"
+	TypeGraph    = "graph"
+	TypeDecision = "decision"
 )
 
-// NativeTypes are the native tile types, in the order the prompt lists them.
-var NativeTypes = []string{TypeFlow, TypeColumns, TypeSequence, TypeTable}
+// NativeTypes are the native tile types, in the order the prompt lists
+// them: each kind of thing a diagram shows first, and flow, which the
+// others replace for most uses, last.
+var NativeTypes = []string{TypePath, TypeGraph, TypeDecision, TypeSequence, TypeTable, TypeColumns, TypeFlow}
+
+// NativeUseWhen is the line a model reads to choose each native type: what
+// it shows, in words to match against what a tile is to show. The map's
+// prompt says how to choose between them.
+var NativeUseWhen = map[string]string{
+	TypePath:     "what happens to one thing from start to end (a request, a job, a file, a person's action), with the ways it stops early or skips ahead; the usual choice for \"how X works\"",
+	TypeGraph:    "boxes and labelled arrows for what is not one line: states and what moves between them, a retry or loop, several sources into one result, one job that starts several, which parts feed which",
+	TypeDecision: "which outcome each condition picks, in the order the code checks them: where something lands, what a click does, which fallback applies",
+	TypeSequence: "messages between two to four parties in order: a protocol, a handshake, a request that crosses processes or goes through something in between",
+	TypeTable:    "values a reader compares, or the same thing under several settings or modes with one row each: limits, codes, states, who may do what",
+	TypeColumns:  "two or three lists side by side the reader compares: allowed and refused, kept and removed; or, with rows, before and after compared item by item",
+	TypeFlow:     "only when no other type fits: two or three separate paths side by side in lanes, each with its own steps and notes",
+}
+
+// NativeTitles names each native type in a word.
+var NativeTitles = map[string]string{
+	TypePath: "Path", TypeGraph: "Graph", TypeDecision: "Decision",
+	TypeFlow: "Flow", TypeColumns: "Columns", TypeSequence: "Sequence", TypeTable: "Table",
+}
 
 // Tones say how a part of a native tile reads; empty is plain.
 var Tones = []string{"plain", "new", "good", "bad", "muted", "missing"}
@@ -71,6 +95,99 @@ type FlowStep struct {
 	More string `json:"more,omitempty"`
 	Tone string `json:"tone,omitempty"`
 	Join string `json:"join,omitempty"`
+}
+
+// PathData is the path one thing takes: steps on one line, the ways it
+// leaves the line and the steps it may skip. Steps count from 1.
+type PathData struct {
+	Caption string     `json:"caption,omitempty"`
+	Source  []Anchor   `json:"source"`
+	Steps   []PathStep `json:"steps"`
+	Exits   []PathExit `json:"exits,omitempty"`
+	Skips   []PathSkip `json:"skips,omitempty"`
+	Band    *PathBand  `json:"band,omitempty"`
+}
+
+// PathStep is a stop on a path. More is the detail the page shows when the
+// step is opened.
+type PathStep struct {
+	Title string `json:"title"`
+	More  string `json:"more,omitempty"`
+	Tone  string `json:"tone,omitempty"`
+}
+
+// PathExit is a way the path ends early, after the step After: the case
+// (Label), optionally what makes it happen (Why), and what happens then
+// (Outcome).
+type PathExit struct {
+	After   int    `json:"after"`
+	Label   string `json:"label"`
+	Why     string `json:"why,omitempty"`
+	Outcome string `json:"outcome"`
+	Tone    string `json:"tone,omitempty"`
+}
+
+// PathSkip is a case that leaves the path after the step From and joins it
+// again at the step To, passing over the steps between.
+type PathSkip struct {
+	From  int    `json:"from"`
+	To    int    `json:"to"`
+	Label string `json:"label"`
+	Note  string `json:"note,omitempty"`
+}
+
+// PathBand names what the steps From to To share (one lock, one
+// transaction, one process).
+type PathBand struct {
+	From  int    `json:"from"`
+	To    int    `json:"to"`
+	Label string `json:"label"`
+}
+
+// GraphData is boxes joined by labelled arrows: states and what moves
+// between them, parts and what feeds what. Arrows may fan in, fan out and
+// point back. From and To index Nodes.
+type GraphData struct {
+	Caption string      `json:"caption,omitempty"`
+	Source  []Anchor    `json:"source"`
+	Nodes   []GraphNode `json:"nodes"`
+	Edges   []GraphEdge `json:"edges"`
+}
+
+// GraphNode is a box of a graph.
+type GraphNode struct {
+	Title string `json:"title"`
+	Note  string `json:"note,omitempty"`
+	Tone  string `json:"tone,omitempty"`
+}
+
+// GraphEdge is an arrow of a graph. Dashed marks one that is beside the
+// main run (in parallel, optional, only on failure).
+type GraphEdge struct {
+	From   int    `json:"from"`
+	To     int    `json:"to"`
+	Label  string `json:"label,omitempty"`
+	Tone   string `json:"tone,omitempty"`
+	Dashed bool   `json:"dashed,omitempty"`
+}
+
+// DecisionData is the outcome each condition picks, in the order the
+// conditions are checked: the first that holds wins. Subject is what the
+// conditions are about ("When a chip is clicked and…").
+type DecisionData struct {
+	Caption string        `json:"caption,omitempty"`
+	Source  []Anchor      `json:"source"`
+	Subject string        `json:"subject,omitempty"`
+	Rows    []DecisionRow `json:"rows"`
+}
+
+// DecisionRow is one condition and its outcome.
+type DecisionRow struct {
+	When     string `json:"when"`
+	WhenNote string `json:"when_note,omitempty"`
+	Then     string `json:"then"`
+	ThenNote string `json:"then_note,omitempty"`
+	Tone     string `json:"tone,omitempty"`
 }
 
 // ColumnsData is two or three labelled lists side by side (can and
@@ -191,6 +308,23 @@ const (
 	MaxTableRows    = 12
 	MaxTableHeading = 40
 	MaxCell         = 120
+	MinPathSteps    = 2
+	MaxPathSteps    = 7
+	MaxPathTitle    = 40
+	MaxPathExits    = 5
+	MaxPathSkips    = 2
+	MaxPathLabel    = 32
+	MaxPathText     = 60
+	MinGraphNodes   = 2
+	MaxGraphNodes   = 10
+	MaxGraphEdges   = 14
+	MaxNodeTitle    = 40
+	MaxNodeNote     = 60
+	MaxEdgeLabel    = 32
+	MinDecisionRows = 2
+	MaxDecisionRows = 8
+	MaxSubject      = 60
+	MaxDecisionText = 80
 )
 
 var (
@@ -279,6 +413,12 @@ func (n *nativeCheck) check(t NativeTile) (NativeTile, bool) {
 		data = n.sequence(t.Data)
 	case TypeTable:
 		data = n.table(t.Data)
+	case TypePath:
+		data = n.path(t.Data)
+	case TypeGraph:
+		data = n.graph(t.Data)
+	case TypeDecision:
+		data = n.decision(t.Data)
 	default:
 		n.fail("its type is not one of %s", strings.Join(NativeTypes, ", "))
 	}
@@ -452,6 +592,124 @@ func (n *nativeCheck) table(raw json.RawMessage) any {
 	return d
 }
 
+// path checks a path. A way out, a skip or the band that names a step the
+// path does not have is dropped and counted, as a row of the wrong length
+// is; the path is still shown.
+func (n *nativeCheck) path(raw json.RawMessage) any {
+	var d PathData
+	if !n.decode(raw, &d) {
+		return nil
+	}
+	d.Caption = n.text(d.Caption, MaxCaption, false, "its caption")
+	d.Source = n.anchors(d.Source)
+	n.count(len(d.Steps), MinPathSteps, MaxPathSteps, "steps")
+	for i := range d.Steps {
+		s := &d.Steps[i]
+		s.Title = n.text(s.Title, MaxPathTitle, true, "a step's title")
+		s.More = n.text(s.More, MaxMore, false, "a step's more")
+		s.Tone = oneOf(s.Tone, Tones)
+	}
+	steps := len(d.Steps)
+	var exits []PathExit
+	for _, e := range d.Exits {
+		if e.After < 1 || e.After > steps || len(exits) == MaxPathExits {
+			n.report.fix(FixNativeItem, "a way out names no step of the path, or is past the limit")
+			continue
+		}
+		e.Label = n.text(e.Label, MaxPathLabel, true, "a way out's label")
+		e.Why = n.text(e.Why, MaxPathText, false, "a way out's why")
+		e.Outcome = n.text(e.Outcome, MaxPathText, true, "a way out's outcome")
+		e.Tone = oneOf(e.Tone, Tones)
+		exits = append(exits, e)
+	}
+	slices.SortStableFunc(exits, func(a, b PathExit) int { return a.After - b.After })
+	d.Exits = exits
+	var skips []PathSkip
+	for _, s := range d.Skips {
+		if s.From < 1 || s.To > steps || s.To < s.From+2 || len(skips) == MaxPathSkips {
+			n.report.fix(FixNativeItem, "a skip passes over no step of the path, or is past the limit")
+			continue
+		}
+		s.Label = n.text(s.Label, MaxPathLabel, true, "a skip's label")
+		s.Note = n.text(s.Note, MaxPathText, false, "a skip's note")
+		skips = append(skips, s)
+	}
+	d.Skips = skips
+	if b := d.Band; b != nil {
+		if b.From < 1 || b.To > steps || b.To < b.From || strings.TrimSpace(b.Label) == "" {
+			n.report.fix(FixNativeItem, "the band names no run of the path's steps")
+			d.Band = nil
+		} else {
+			b.Label = n.text(b.Label, MaxPathLabel, true, "the band's label")
+		}
+	}
+	return d
+}
+
+// graph checks a graph. An arrow that names a box the graph does not have,
+// joins a box to itself or repeats another is dropped and counted; a graph
+// left with no arrow, or with a box no arrow touches, fails.
+func (n *nativeCheck) graph(raw json.RawMessage) any {
+	var d GraphData
+	if !n.decode(raw, &d) {
+		return nil
+	}
+	d.Caption = n.text(d.Caption, MaxCaption, false, "its caption")
+	d.Source = n.anchors(d.Source)
+	n.count(len(d.Nodes), MinGraphNodes, MaxGraphNodes, "boxes")
+	for i := range d.Nodes {
+		node := &d.Nodes[i]
+		node.Title = n.text(node.Title, MaxNodeTitle, true, "a box's title")
+		node.Note = n.text(node.Note, MaxNodeNote, false, "a box's note")
+		node.Tone = oneOf(node.Tone, Tones)
+	}
+	edges := []GraphEdge{}
+	seen := map[[2]int]bool{}
+	touched := map[int]bool{}
+	for _, e := range d.Edges {
+		key := [2]int{e.From, e.To}
+		if e.From < 0 || e.To < 0 || e.From >= len(d.Nodes) || e.To >= len(d.Nodes) || e.From == e.To || seen[key] || len(edges) == MaxGraphEdges {
+			n.report.fix(FixNativeItem, "an arrow names no box, joins a box to itself, repeats another or is past the limit")
+			continue
+		}
+		seen[key] = true
+		touched[e.From], touched[e.To] = true, true
+		e.Label = n.text(e.Label, MaxEdgeLabel, false, "an arrow's label")
+		e.Tone = oneOf(e.Tone, Tones)
+		edges = append(edges, e)
+	}
+	d.Edges = edges
+	n.count(len(d.Edges), 1, MaxGraphEdges, "arrows")
+	if n.problem == "" && len(touched) != len(d.Nodes) {
+		n.fail("%d of its boxes have no arrow", len(d.Nodes)-len(touched))
+	}
+	return d
+}
+
+func (n *nativeCheck) decision(raw json.RawMessage) any {
+	var d DecisionData
+	if !n.decode(raw, &d) {
+		return nil
+	}
+	d.Caption = n.text(d.Caption, MaxCaption, false, "its caption")
+	d.Source = n.anchors(d.Source)
+	d.Subject = n.text(d.Subject, MaxSubject, false, "its subject")
+	if len(d.Rows) > MaxDecisionRows {
+		n.report.fix(FixNativeItem, "a decision has more rows than it may")
+		d.Rows = d.Rows[:MaxDecisionRows]
+	}
+	n.count(len(d.Rows), MinDecisionRows, MaxDecisionRows, "rows")
+	for i := range d.Rows {
+		r := &d.Rows[i]
+		r.When = n.text(r.When, MaxDecisionText, true, "a row's condition")
+		r.WhenNote = n.text(r.WhenNote, MaxDecisionText, false, "a condition's note")
+		r.Then = n.text(r.Then, MaxDecisionText, true, "a row's outcome")
+		r.ThenNote = n.text(r.ThenNote, MaxDecisionText, false, "an outcome's note")
+		r.Tone = oneOf(r.Tone, Tones)
+	}
+	return d
+}
+
 // clean makes text one plain line: control and zero-width characters
 // removed, whitespace folded, and markdown other than `code` spans taken
 // out (emphasis markers, links to their text, a heading's hashes).
@@ -495,8 +753,7 @@ func cut(s string, limit int) string {
 	return strings.TrimRight(out, " ,;:.-") + "…"
 }
 
-// CheckNative checks a native tile's data of type typ (flow, columns,
-// sequence or table) as Normalize checks a diagram: it returns the data
+// CheckNative checks a native tile's data of type typ (one of NativeTypes) as Normalize checks a diagram: it returns the data
 // cleaned (text made plain and cut to its limits, anchors kept to the hunks
 // hasHunk knows, rows of the wrong length dropped), the reason the tile
 // cannot be shown ("" when it can) and what the check fixed (Report.Counts:

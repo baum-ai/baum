@@ -163,11 +163,14 @@ export function SectionsTab({
   );
 }
 
-function SectionBody({
+export function SectionBody({
   document,
   review,
   section,
   asked,
+  onView,
+  keys = true,
+  near = true,
   ctx,
   idPrefix,
   drafts,
@@ -178,6 +181,14 @@ function SectionBody({
   review: ReviewV2;
   section: V2Section;
   asked?: SectionView;
+  /** Shows another of the section's views; by default through the address. */
+  onView?: (view: SectionView) => void;
+  /** Whether h, l and ] act on this section: on a page of several sections,
+   *  only on the one being read. */
+  keys?: boolean;
+  /** Whether the section is near enough to the reader for its side column's
+   *  code to be drawn. */
+  near?: boolean;
   ctx: TileContext;
   idPrefix: string;
   drafts: DraftCard[];
@@ -189,9 +200,11 @@ function SectionBody({
   const wide = useWideSection(root);
   const side = wide ? sideSectionView(asked, views.counts) : null;
   const shown = side ?? shownSectionView(asked, views.counts);
-  const tablist = `${idPrefix}section-views`;
-  const select = (next: SectionView) =>
-    context.select(selectionOf({ tab: "sections", section: section.id, view: next }));
+  const tablist = `${idPrefix}${section.id}-views`;
+  const select =
+    onView ??
+    ((next: SectionView) =>
+      context.select(selectionOf({ tab: "sections", section: section.id, view: next })));
   // Once wide the side column takes h and l itself, since it can fold.
   useSectionViewKeys(
     (key) => {
@@ -201,7 +214,7 @@ function SectionBody({
       return true;
     },
     root,
-    !side,
+    keys && !side,
   );
   const overview = (
     <SectionOverview
@@ -249,6 +262,8 @@ function SectionBody({
           tablist={tablist}
           select={select}
           body={viewBody}
+          keys={keys}
+          draw={near}
         />
       ) : (
         <>
@@ -300,8 +315,9 @@ function useWideSection(root: RefObject<HTMLElement | null>) {
 
 /** A section's Overview: its frame (the gist, then its risks last) around the
  *  body its agent composed, drawn block by block in order: prose, points,
- *  notes and the section's tiles. */
-function SectionOverview({
+ *  notes and the section's tiles. A brief leaves the gist out (`bare`): its
+ *  summary stands right above. */
+export function SectionOverview({
   document,
   review,
   section,
@@ -309,7 +325,9 @@ function SectionOverview({
   idPrefix,
   drafts,
   onRetryDetails,
+  bare = false,
 }: {
+  bare?: boolean;
   document: ReviewDocument;
   review: ReviewV2;
   section: V2Section;
@@ -328,7 +346,7 @@ function SectionOverview({
   // prose already opens with it (a section read from an older document).
   const lead = section.body.find((block) => block.type === "prose");
   const gist =
-    section.gist && !(lead?.type === "prose" && lead.text.trim().startsWith(section.gist))
+    !bare && section.gist && !(lead?.type === "prose" && lead.text.trim().startsWith(section.gist))
       ? section.gist
       : "";
   return (
@@ -744,15 +762,26 @@ const CONTEXT_PARTS: { key: keyof V2Context; label: string }[] = [
  *  on, then the tiles placed on it. A file it names opens whole, at the
  *  review's head (never its diff: the context is about the code around the
  *  change): in a column beside the context when the section is wide enough,
- *  as the other sections show their views, else in a dialog over the page. */
-function WhereThisFits({
+ *  as the other sections show their views, else in a dialog over the page.
+ *  `plain` is the context inside a brief's fold: no heading of its own, and
+ *  its files always in the dialog. */
+export function WhereThisFits({
   document,
   review,
   ctx,
   idPrefix,
   drafts,
   pending,
+  plain = false,
+  keys = true,
+  near = true,
 }: {
+  plain?: boolean;
+  /** Whether ] folds its file column: on How it works as one page, only
+   *  while it is the part being read. */
+  keys?: boolean;
+  /** Whether it is near enough to the reader for its file to be read. */
+  near?: boolean;
   document: ReviewDocument;
   review: ReviewV2;
   ctx: TileContext;
@@ -766,13 +795,13 @@ function WhereThisFits({
   const root = useRef<HTMLDivElement>(null);
   const wide = useWideSection(root);
   const named = useMemo(() => contextFiles(document, context), [document, context]);
-  const split = wide && source !== null && named.length > 0;
+  const split = !plain && wide && source !== null && named.length > 0;
   const [stored, store] = useStoredSetting(SIDE_COLLAPSED_KEY);
   const collapsed = stored !== "false";
   const [picked, setPicked] = useState<string | null>(null);
   const [dialog, setDialog] = useState<string | null>(null);
   const shown = picked !== null && named.includes(picked) ? picked : (named[0] ?? null);
-  useBracketKey(() => store(String(!collapsed)), split);
+  useBracketKey(() => store(String(!collapsed)), split && keys);
   const open = source
     ? (path: string) => {
         if (!split) return setDialog(path);
@@ -794,7 +823,13 @@ function WhereThisFits({
             if (!part) return [];
             return [
               <Part key={key} label={label}>
-                <div data-review-block="" className="space-y-2 rounded-sm outline-none">
+                {/* A stop of j and k, washed while they are on it as a
+                    section's blocks are. */}
+                <div
+                  data-review-block=""
+                  data-context-part={key}
+                  className={cn(BLOCK, "space-y-2")}
+                >
                   <Markdown className={PROSE}>{part.text}</Markdown>
                   {part.files.length > 0 ? (
                     <ul className="flex flex-wrap gap-1.5" aria-label={`${label} files`}>
@@ -829,13 +864,14 @@ function WhereThisFits({
   );
   return (
     <div ref={root} className="space-y-7">
-      <CardHeader size="pane" title="Where this fits" />
+      {plain ? null : <CardHeader size="pane" title="Where this fits" />}
       {split && shown ? (
         <ContextFileSplit
           collapsed={collapsed}
           collapse={(next) => store(String(next))}
           path={shown}
           source={source}
+          draw={near}
         >
           {body}
         </ContextFileSplit>
@@ -874,12 +910,15 @@ function ContextFileSplit({
   collapse,
   path,
   source,
+  draw,
   children,
 }: {
   collapsed: boolean;
   collapse: (next: boolean) => void;
   path: string;
   source: RepositoryFileSource;
+  /** False while far from the reader: the file is read once it comes near. */
+  draw: boolean;
   children: ReactNode;
 }) {
   const grid = useRef<HTMLDivElement>(null);
@@ -966,12 +1005,14 @@ function ContextFileSplit({
               </div>
             </div>
             <div className="flex min-h-0 flex-1 flex-col pt-3">
-              <RepositoryFileView
-                key={path}
-                reference={{ path, symbol: null }}
-                source={source.source}
-                fill
-              />
+              {draw ? (
+                <RepositoryFileView
+                  key={path}
+                  reference={{ path, symbol: null }}
+                  source={source.source}
+                  fill
+                />
+              ) : null}
             </div>
           </div>
         </>

@@ -49,6 +49,35 @@ func hasComposition(ctx context.Context, q columnQuerier) (bool, error) {
 	return n > 0, err
 }
 
+// hasColumn reports whether table has the column.
+func hasColumn(ctx context.Context, q columnQuerier, table, column string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, table, column).Scan(&n)
+	return n > 0, err
+}
+
+// authorColumn holds, on versions, the login of the pull request's author as
+// the run that wrote the version read it. It was added after versions
+// shipped: NULL on older rows, and missing in a store not opened writable
+// since. It is the store's, not the document's: baum.review/2 does not
+// record who wrote the pull request.
+const authorColumn = "author"
+
+// setupAuthor adds the author column to a store that lacks it.
+func setupAuthor(ctx context.Context, db *sql.DB) error {
+	if has, err := hasColumn(ctx, db, "versions", authorColumn); err != nil || has {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `ALTER TABLE versions ADD COLUMN `+authorColumn+` TEXT`)
+	if err != nil {
+		// Another process may have added it between the check and the ALTER.
+		if has, again := hasColumn(ctx, db, "versions", authorColumn); again == nil && has {
+			return nil
+		}
+	}
+	return err
+}
+
 // setupComposition adds the column to a store that lacks it.
 func setupComposition(ctx context.Context, db *sql.DB) error {
 	if has, err := hasComposition(ctx, db); err != nil || has {

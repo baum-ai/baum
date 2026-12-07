@@ -1,8 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type Ref,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@baum/viewer/components/classnames";
 import { HighlightedText } from "@baum/viewer/components/highlighted-text";
 import { ExternalLinkIcon } from "@baum/viewer/components/icons";
-import { ActionLink, Alert, Button, CloseButton } from "@baum/viewer/components/ui";
+import { RetryButton } from "./page-state";
+import { ActionLink, Alert, CloseButton } from "@baum/viewer/components/ui";
 import { highlightCode, languageForPath, type HighlightedLine } from "@baum/viewer/highlight";
 import type { ReviewContextRef } from "@baum/viewer/review-document";
 import { request } from "./api";
@@ -67,6 +77,13 @@ export function RepositoryFileView({
   fill?: boolean;
 }) {
   const code = useRef<HTMLDivElement>(null);
+  // The code box as state too: a long file's lines mount with it, before its
+  // ref is set, and draw once it is there.
+  const [codeBox, setCodeBox] = useState<HTMLDivElement | null>(null);
+  const codeRef = useCallback((node: HTMLDivElement | null) => {
+    code.current = node;
+    setCodeBox(node);
+  }, []);
   const marked = useRef<HTMLDivElement>(null);
   const [file, setFile] = useState<RepositoryFile | null>(null);
   const [tokens, setTokens] = useState<HighlightedLine[] | null>(null);
@@ -97,32 +114,36 @@ export function RepositoryFileView({
   useEffect(() => {
     const lang = languageForPath(path);
     if (content === null || !lang) return;
-    let current = true;
-    void highlightCode(content, lang).then((lines) => {
-      if (current && lines) setTokens(lines);
+    const abort = new AbortController();
+    void highlightCode(content, lang, abort.signal).then((lines) => {
+      if (!abort.signal.aborted && lines) setTokens(lines);
     });
-    return () => {
-      current = false;
-    };
+    return () => abort.abort();
   }, [content, path]);
-  const lines = content === null ? [] : content.replace(/\n$/, "").split("\n");
-  const target = content === null ? null : symbolLine(lines, symbol);
-  // Only the code scrolls to the symbol: the page around it stays put.
+  const lines = useMemo(
+    () => (content === null ? [] : content.replace(/\n$/, "").split("\n")),
+    [content],
+  );
+  const target = useMemo(
+    () => (content === null ? null : symbolLine(lines, symbol)),
+    [content, lines, symbol],
+  );
+  const drawAll = lines.length <= DRAW_ALL_UP_TO;
+  // Only the code scrolls to the symbol: the page around it stays put. A long
+  // file's lines scroll it themselves.
   useEffect(() => {
     const box = code.current;
     const line = marked.current;
-    if (target === null || !box || !line) return;
+    if (!drawAll || target === null || !box || !line) return;
     box.scrollTop = Math.max(0, line.offsetTop - box.clientHeight / 2);
-  }, [target, content]);
+  }, [drawAll, target, content]);
   return (
     <div className={cn("min-w-0", fill && "flex min-h-0 flex-1 flex-col")}>
       {!file && !error ? <LoadingStatus>Reading the file from this clone…</LoadingStatus> : null}
       {error ? (
         <div className="flex flex-col items-start gap-2">
           <Alert>{error}</Alert>
-          <Button size="compact" onClick={() => setAttempt((n) => n + 1)}>
-            Retry
-          </Button>
+          <RetryButton onClick={() => setAttempt((n) => n + 1)} />
         </div>
       ) : null}
       {file && content === null ? (
@@ -134,31 +155,26 @@ export function RepositoryFileView({
             <p className="local-file-truncated">Truncated: only the start of this file is shown.</p>
           ) : null}
           <div
-            ref={code}
+            ref={codeRef}
             className="local-file-code"
             data-fill={fill ? "" : undefined}
             role="region"
             aria-label={`Contents of ${path}`}
           >
-            {lines.map((line, index) => {
-              const lineTokens = tokens?.[index];
-              const fits = lineTokens?.map((token) => token.content).join("") === line;
-              return (
-                <div
+            {drawAll ? (
+              lines.map((line, index) => (
+                <FileLine
                   key={index}
-                  ref={index === target ? marked : undefined}
-                  className="local-file-line"
-                  data-marked={index === target ? "" : undefined}
-                >
-                  <span className="local-file-number" aria-hidden="true">
-                    {index + 1}
-                  </span>
-                  <span className="local-file-text">
-                    <HighlightedText text={line} tokens={fits ? lineTokens : null} />
-                  </span>
-                </div>
-              );
-            })}
+                  index={index}
+                  line={line}
+                  tokens={tokens?.[index]}
+                  marked={index === target}
+                  rowRef={index === target ? marked : undefined}
+                />
+              ))
+            ) : (
+              <VisibleLines lines={lines} tokens={tokens} target={target} scroller={codeBox} />
+            )}
           </div>
         </>
       ) : null}
@@ -170,6 +186,124 @@ export function RepositoryFileView({
           </ActionLink>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** Up to this many lines a file draws every line, so a selection can copy all
+ *  of it. Past it only the lines in and near the code's view are drawn:
+ *  drawing all 13,600 lines of a 500 kB file put 40,000 elements on the page,
+ *  held it for up to 0.7 s and showed the text after 1.2–1.9 s. */
+export const DRAW_ALL_UP_TO = 1_000;
+/** Lines drawn past each edge of the view, so a quick scroll rarely shows a
+ *  gap before the next lines are drawn. */
+const OVERSCAN = 60;
+/** A line's height until a drawn one is measured. Every line is one row of
+ *  the same height: lines never wrap. */
+const LINE_HEIGHT = 20;
+/** Columns a tab takes at most (CSS's default `tab-size`). */
+const TAB_COLUMNS = 8;
+
+/** One numbered line: coloured when its tokens add up to its text, else
+ *  plain. */
+function FileLine({
+  index,
+  line,
+  tokens,
+  marked,
+  rowRef,
+}: {
+  index: number;
+  line: string;
+  tokens: HighlightedLine | undefined;
+  marked: boolean;
+  rowRef?: Ref<HTMLDivElement>;
+}) {
+  const fits = tokens?.map((token) => token.content).join("") === line;
+  return (
+    <div ref={rowRef} className="local-file-line" data-marked={marked ? "" : undefined}>
+      <span className="local-file-number" aria-hidden="true">
+        {index + 1}
+      </span>
+      <span className="local-file-text">
+        <HighlightedText text={line} tokens={fits ? tokens : null} />
+      </span>
+    </div>
+  );
+}
+
+/** The columns the widest line takes, counting each tab as a whole tab stop. */
+function widestLine(lines: readonly string[]): number {
+  let widest = 0;
+  for (const line of lines) {
+    let tabs = 0;
+    for (let at = line.indexOf("\t"); at >= 0; at = line.indexOf("\t", at + 1)) tabs++;
+    widest = Math.max(widest, line.length + tabs * (TAB_COLUMNS - 1));
+  }
+  return widest;
+}
+
+/** A long file's lines, drawn only in and near the view of `scroller`, the
+ *  code box that scrolls them. Its own component, so a scroll draws these
+ *  rows again and not the file around them. The list is as tall as every
+ *  line and as wide as the widest, so the scroll bars stay put; the symbol's
+ *  line, when there is one, is scrolled to the middle and marked. The first
+ *  row drawn gives every row's height, so positions stay exact without
+ *  measuring each row. */
+function VisibleLines({
+  lines,
+  tokens,
+  target,
+  scroller,
+}: {
+  lines: string[];
+  tokens: HighlightedLine[] | null;
+  target: number | null;
+  scroller: HTMLDivElement | null;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [rowHeight, setRowHeight] = useState<number | null>(null);
+  const virtualizer = useVirtualizer({
+    count: lines.length,
+    getScrollElement: () => scroller,
+    estimateSize: () => rowHeight ?? LINE_HEIGHT,
+    overscan: OVERSCAN,
+  });
+  // Once, when the first rows are drawn.
+  useLayoutEffect(() => {
+    if (rowHeight !== null) return;
+    const height = list.current?.querySelector(".local-file-line")?.getBoundingClientRect().height;
+    if (height) setRowHeight(height);
+  });
+  useLayoutEffect(() => {
+    if (rowHeight !== null) virtualizer.measure();
+  }, [rowHeight, virtualizer]);
+  const columns = useMemo(() => widestLine(lines), [lines]);
+  // Again once the row height is known, which moves every line.
+  useEffect(() => {
+    if (target !== null && scroller) virtualizer.scrollToIndex(target, { align: "center" });
+  }, [target, virtualizer, scroller, rowHeight]);
+  const rows = virtualizer.getVirtualItems();
+  return (
+    <div
+      ref={list}
+      className="local-file-lines"
+      style={{
+        height: virtualizer.getTotalSize(),
+        minWidth: `calc(var(--local-file-gutter) + ${columns}ch + var(--local-file-end))`,
+      }}
+    >
+      <div style={{ transform: `translateY(${rows[0]?.start ?? 0}px)` }}>
+        {rows.map((row) => (
+          <FileLine
+            key={row.key}
+            index={row.index}
+            line={lines[row.index] ?? ""}
+            tokens={tokens?.[row.index]}
+            marked={row.index === target}
+          />
+        ))}
+      </div>
     </div>
   );
 }

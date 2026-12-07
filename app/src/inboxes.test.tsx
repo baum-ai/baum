@@ -509,9 +509,9 @@ it("deletes an inbox with Undo", async () => {
   expect(puts[0]!.revision).toBe(1);
   expect(puts[0]!.inboxes.map((one) => one.id)).toEqual(["Reviews", "Merges", "Quiet"]);
   expect(subRows().map((row) => row.textContent)).not.toContain("Acme3⋯");
-  expect(node.querySelector(".inbox-toast")!.textContent).toContain("Deleted Acme.");
-  expect(node.querySelector(".inbox-toast")!.textContent).not.toContain("stay in Inbox");
-  await click(node.querySelector(".inbox-toast button"));
+  expect(node.querySelector(".local-toast")!.textContent).toContain("Deleted Acme.");
+  expect(node.querySelector(".local-toast")!.textContent).not.toContain("stay in Inbox");
+  await click(node.querySelector(".local-toast-action"));
   expect(puts).toHaveLength(2);
   // It goes back with its id, so links to it still lead there, at its place.
   expect(puts[1]!.revision).toBe(2);
@@ -522,7 +522,7 @@ it("deletes an inbox with Undo", async () => {
     "Acme",
     "Quiet",
   ]);
-  expect(node.querySelector(".inbox-toast")).toBeNull();
+  expect(node.querySelector(".local-toast")).toBeNull();
 });
 
 it("opens the first inbox left when the open one is deleted", async () => {
@@ -696,7 +696,7 @@ it("puts an inbox back at its old place in the list as it is now", async () => {
   await confirmDelete();
   const before = puts.length;
   // Undo is for the last delete: Acme goes back at its old index, clamped.
-  await click(node.querySelector(".inbox-toast button"));
+  await click(node.querySelector(".local-toast-action"));
   expect(puts).toHaveLength(before + 1);
   expect(puts[before]!.inboxes.map((one) => one.id)).toEqual(["Merges", "Acme"]);
 });

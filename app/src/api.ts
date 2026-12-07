@@ -114,6 +114,9 @@ export type Entry = GitHubState & {
     recorded_cost_usd: number | null;
   } | null;
   risk_score: { score: number | null; status: string } | null;
+  /** The latest review's verdict points to do after merging, by their text
+   *  (`when: "after"`); absent when there are none, and from an older daemon. */
+  after_steps?: string[];
   /** A newer head the latest review was found to still cover: with
    *  automatic reviews set to On change, the agent read what it changed and
    *  kept the review, which is then current at that head. Absent when there
@@ -253,7 +256,25 @@ export type Provenance = {
   recorded_cost_usd: number | null;
   cost_reason?: string;
 };
+/** Evidence made available during a feature build, not proof every title was read. */
+export type BuildCoverage = {
+  protocol: string;
+  since: string;
+  catalogued: number;
+  inspected: number;
+  selected: number;
+  completed: number;
+  remaining: number;
+  truncated: boolean;
+  exploration_closed?: boolean;
+  reason?: string;
+  retry_at?: string;
+  source?: { revision: string; omissions: number; limitations: string[] };
+};
 export type Job = {
+  build_coverage?: BuildCoverage;
+  build_workflow?: string;
+  feature_build_mode?: "fresh";
   id: string;
   clone: string;
   repository: string;
@@ -358,6 +379,9 @@ export type Automatic = {
   /** What a push to a reviewed pull request does; absent from older daemons,
    *  which review every push. */
   updates?: "always" | "on_open" | "on_change";
+  /** The largest pull request (additions plus deletions) reviewed
+   *  automatically; 0 is no limit. Absent from older daemons. */
+  max_lines?: number;
   repositories: AutomaticStatus[];
 };
 const jobReasons: Record<string, string> = {
@@ -463,6 +487,15 @@ const detailsReasons: Record<string, string> = {
 /** Why a feature build stopped or cannot run. None asks to confirm it again:
  *  where a build can be resumed, the page offers that itself. */
 const buildReasons: Record<string, string> = {
+  no_progress:
+    "The build needs attention because recent steps made no progress. Saved progress is ready to resume.",
+  selected_work_incomplete: "Some selected work is unfinished. Saved progress is ready to resume.",
+  concurrent_build: "Another build changed the saved progress. Resume to use its latest results.",
+  build_running: "A feature build is already queued or running for this repository.",
+  rate_limited: "GitHub asked baum to wait before reading more pull requests.",
+  workflow_mismatch:
+    "This saved build uses a different discovery method. Resume it or start a new build.",
+  version_retired: "A newer build replaced this saved build.",
   disabled: "Decisions are turned off for this repository, so it cannot be built.",
   preferences_unreadable: "baum could not read its preferences, so it did not make a call.",
   backend_unavailable: "The model backend is not available on this computer.",
@@ -506,6 +539,8 @@ export function automaticNotice(status: AutomaticStatus): string | null {
       return null;
     case "isolation_confirmation_required":
       return "A pull request was not generated automatically: it comes from a fork or an author without known write access, which always needs your confirmation.";
+    case "too_large":
+      return "A pull request was over the automatic size limit; start its review yourself.";
     case "unavailable":
       return "A pull request was not generated automatically: GitHub or the local clone was unavailable after several attempts.";
     default:
@@ -1462,14 +1497,18 @@ export function fixEligible(entry: Entry): boolean {
 /** The fix a pull request offers, or null: only an open pull request whose
  *  branch is in the repository itself (not a fork), in a repository the
  *  signed-in account may push to, with a merge conflict, failing checks or,
- *  on the person's own pull request, unresolved review threads. The daemon
+ *  on the person's own pull request, unresolved review threads or a review
+ *  requesting changes. The daemon
  *  checks all of it again against GitHub before anything runs. */
 export function fixLabel(entry: Entry): string | null {
   if (!fixEligible(entry)) return null;
   const pr = entry.pull_request;
   const conflicts = entry.merge === "conflict";
   const checks = entry.checks === "failing";
-  const threads = pr.authored_by_me && (entry.unresolved ?? 0) > 0;
+  // A review that requests changes counts as review comments even with no
+  // unresolved thread: its summary is the agent's task.
+  const threads =
+    pr.authored_by_me && ((entry.unresolved ?? 0) > 0 || entry.review === "changes_requested");
   return conflicts || checks || threads ? fixName({ conflicts, checks, threads }) : null;
 }
 const threadOutcomes: Record<ThreadOutcome["outcome"], string> = {
@@ -1499,9 +1538,9 @@ export function threadOutcomesSummary(outcomes: ThreadOutcome[] | undefined): st
  *  the person asks for starts: its first build, or the rest of one that
  *  stopped. One the daemon will not run is refused with its reason as the
  *  `LocalRequestError`'s code. */
-export async function startFeatureBuild(clone: string): Promise<Job[]> {
+export async function startFeatureBuild(clone: string, mode?: "fresh"): Promise<Job[]> {
   const answer = await request<{ jobs: Job[] }>("api/jobs", {
-    items: [{ clone, pr: 0, kind: "feature_build" }],
+    items: [{ clone, pr: 0, kind: "feature_build", ...(mode ? { feature_build_mode: mode } : {}) }],
     mode: "single",
   });
   return answer.jobs;

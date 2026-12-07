@@ -450,6 +450,50 @@ func TestFetchFailsOnARateLimitItWillNotWaitFor(t *testing.T) {
 	}
 }
 
+func TestFetchRecordsAGapWhenGitHubCutsTheCommits(t *testing.T) {
+	routes := fixtureRoutes(t)
+	routes["PullRequestCommits"] = func(gqlRequest, int) fakeResponse {
+		connection := page([]any{map[string]any{"commit": map[string]any{
+			"oid": headSHA, "message": "Only one", "committedDate": at("04:00:00"),
+			"parents": map[string]any{"nodes": []any{}},
+		}}}, "")
+		connection["totalCount"] = 300
+		return prConnection(headSHA, "commits", connection)
+	}
+	fake := newFakeGitHub(t, routes)
+	evidence, err := fake.client(nil).Fetch(context.Background(), acme, 7, FetchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cut *errCommitsTruncated
+	if evidence.Sources[SourceCommits] || !errors.As(evidence.Unavailable[SourceCommits], &cut) || cut.total != 300 {
+		t.Errorf("sources = %v, unavailable = %v, want a commits gap of 1 of 300", evidence.Sources, evidence.Unavailable)
+	}
+	if len(evidence.PullRequest.Commits) != 1 {
+		t.Errorf("commits = %d, want the one read kept", len(evidence.PullRequest.Commits))
+	}
+}
+
+func TestFetchReportsARateLimitThatOutlastsTheDeadline(t *testing.T) {
+	routes := fixtureRoutes(t)
+	routes["PullRequestComments"] = func(gqlRequest, int) fakeResponse {
+		return fakeResponse{status: http.StatusForbidden, header: http.Header{"Retry-After": {"90"}},
+			body: map[string]any{"message": "You have exceeded a secondary rate limit."}}
+	}
+	fake := newFakeGitHub(t, routes)
+	var waits []time.Duration
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	_, err := fake.client(&waits).Fetch(ctx, acme, 7, FetchOptions{})
+	var limited *RateLimitedError
+	if !errors.As(err, &limited) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want RateLimitedError", err)
+	}
+	if len(waits) != 0 {
+		t.Errorf("waits = %v, want none", waits)
+	}
+}
+
 func TestFetchStartsOverWhenTheHeadMoves(t *testing.T) {
 	routes := fixtureRoutes(t)
 	comments := routes["PullRequestComments"]

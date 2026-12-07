@@ -12,8 +12,11 @@ one. A custom prompt is recorded as a `+custom` prompt version. The prompt is
 read for every capture, and a failed read fails the capture rather than
 sending the published prompt in its place. Changing the prompt does not by
 itself extract a covered session again: covered is decided by the transcript
-fingerprint, so the new prompt applies when the transcript next changes or the
-session is forced.
+fingerprint and repository-context version, so the new prompt applies when the
+transcript next changes. The repository context is versioned separately as
+`repository-decisions-v1`, appended to the stored prompt version. A head made
+without repository context misses both the fingerprint and content-hash caches
+once, retaining its existing decisions and stable IDs during the extension.
 
 `baum decisions` uses the registry's prompts when a registry exists, else the
 published prompt.
@@ -64,13 +67,15 @@ not a failure.
    path is stored only once it does. A session whose own files exceed 64 MiB
    is skipped (`too_large`).
 2. When the stored fingerprint (size and modification time of its files) is
-   unchanged and the session is covered, nothing happens, except that a
-   stored path that failed is replaced by the one found. Unreadable Codex
-   skips include a reader version so a parser fix can retry unchanged files.
+   unchanged and the session is covered by the current repository-context
+   version, nothing happens, except that a stored path that failed is replaced
+   by the one found. An unrelated repository change does not remine a covered
+   transcript. Unreadable Codex skips include a reader version so a parser fix
+   can retry unchanged files.
 3. baum's own generation runs are skipped (`generation_run`).
 4. The transcript is rendered and redacted. When it has the head extraction's
-   content hash (an empty head included), the head still covers it and no call
-   is made. When a head exists, the call extends it: the message lists the
+   content hash and the current repository-context version, the head still
+   covers it and no call is made. When a head exists, the call extends it: the message lists the
    existing decisions by handle and then the whole transcript, with a marker
    after the turns the head's prefix covered; existing decisions keep their
    IDs. Otherwise the call reads the whole transcript.
@@ -84,44 +89,50 @@ not a failure.
    follows the resolved backend: `preferences.decisions.model` unless it names
    another provider's family, else `claude-haiku-5-5` for claude and
    `gpt-6-luna` for codex. A backend that does not pass its check is
-   `backend_unavailable`. A backend that cannot make a single structured
-   call is `backend_unsupported` too.
-7. The cost is reserved before the call: the prompt's byte bound and 16,384
-   output tokens at the model's list price. Claude Code caches the prompt, so
-   claude's call is reserved at the cache-write rate when that is higher. It
-   may make a second call, after the harness rejected its first reply against
-   the schema; that resends the cached prompt, so it is reserved at the
-   cache-read rate plus another reply. The Codex CLI has no option capping the
-   reply, so its 16,384 tokens are an estimate rather than a limit. Prices
-   only report: a model the price list does not price runs, reserved at 0.
-   There is no spending cap: as for reviews, each call keeps its token and
-   time budgets.
-8. The attempt is recorded as pending and the completion made: one request for
-   anthropic; `claude -p` with no tools besides its structured reply, which
-   normally ends after one call and may retry a rejected reply once; or one
-   `codex exec` turn with its shell tools off, normally one request (a call to
-   a tool Codex still offers, such as its patch or plan tool, makes another
-   within the turn). The completion, a retry included, has 10 minutes, the
-   default `pass_timeout` of a review pass: a backend still running then is
-   stopped and the attempt fails (reason `timeout`), so a hung backend does
-   not hold up the sessions queued behind it. The attempt is settled with its
-   cost from the reported usage, priced as reviews price theirs
-   (`pricing.List.OutcomeCost`): when any part of it is unknown (a run cut short, a speed or 1-hour cache-write
-   split not reported, or several calls
-   whose prompt sizes may straddle a long-prompt tier) the cost is estimated
-   at the lowest rates the usage could have been billed at; it is unknown only
-   when the call reported no tokens or its model has no rates. It is also settled with how many replies the harness
-   rejected against the schema (`rejections`; the last one's reason goes to
-   the private log with the attempt's stage, item and id). An attempt still
-   pending when the daemon starts is settled as abandoned. A reply stands
-   when the ledger cannot be written after it; the failure is logged.
+   `backend_unavailable`.
+7. A read-only source snapshot is exported from an available registered clone
+   of the repository, using the session's observed commit when known, else the
+   clone's head only when it is on the session's branch. No remote fetch is
+   required. A missing commit, clone or matching branch is `source_unavailable`,
+   retried as a backend-unavailable skip; existing decisions stay readable.
+   The snapshot's `source.json` records the repository, revision, resolution,
+   omissions from the configured checkout caps, and the limitation that
+   uncommitted files are not included (the transcript may describe them).
+   Source selection never switches or modifies the person's checkout.
+8. The attempt is recorded as pending and a code-capable agent task runs through
+   `generate.RunTask` on the data extraction backend. It has `head/`, the exact
+   resolved extraction instructions and the cleaned transcript/extension input.
+   Claude Code can Read/Glob/Grep the source; Codex has the review task's read-only
+   source access. Neither uses the tool-disabled `Complete` path. The task returns
+   the original extraction schema inside `extraction`, plus `source_refs`, a list
+   of existing repository-relative files it used for context. Schema/reply
+   checks and source references are validated, with up to two repairs. A failed
+   provider attempt is retried by capture's existing failure/backoff policy.
+
+   The task works in two steps: it finds the decisions from the transcript
+   alone, at the bar the extraction instructions set, and only then opens the
+   source, to name what each decision concerns as the code does and to tell
+   apart choices the transcript blurs. The source never adds a decision, never
+   removes one (the session may describe work that was not committed) and
+   never supplies a reason. Asking the agent to judge significance from the
+   source first made a small model keep a third of the decisions a session
+   holds (see "Dataset checks").
+
+   The initial reservation estimates the transcript and reply; repository reads
+   and additional task turns can add usage. The ledger records the aggregate
+   actual task usage, priced as reviews price it; unpriced usage stays unknown.
+   There is no spending cap. Configured call/token budgets apply, and the existing
+   capture call timeout (10 minutes by default) includes repairs. A cancelled
+   task is abandoned without changing decisions; a timed-out one fails so it
+   cannot hold the capture queue indefinitely. A ledger write failure is logged
+   without discarding an otherwise usable result.
 9. The reply is masked for secrets before it is parsed, validated against the
    transcript, given IDs and saved.
 
 A failed call is not cached. After 3 failures in a row the session is marked
 `extraction_failed` until its transcript changes. Skips for a missing or
-unsupported backend are tried again the next day or when the transcript
-changes; other skips only when it changes.
+unsupported backend, or missing source are tried again the next day or when
+the transcript changes; other skips only when it changes.
 
 ## Stored data
 
@@ -132,6 +143,17 @@ changes; other skips only when it changes.
   consecutive failures. It is indexed by `(repository, extracted_at)`, which
   the decisions page, its coverage counts, the people count and the feature
   assigner filter on.
+- `capture_source`: the latest successful head extraction's source context,
+  including the version, revision, omissions, limitations and validated source
+  references. `decision_source` keeps the same extraction-level context for each
+  newly created decision, with the omissions as a count (`omitted`): a checkout
+  leaves out every binary file, so their list is long and the same for every
+  decision of an extraction. The copies kept with a placement, an attribution
+  and a split, and the ones a model reads beside a decision, are counted the
+  same way. Extending a session preserves older decisions' original
+  provenance. Earlier decisions without recorded source remain explicitly
+  without provenance. These additive tables are created on writable open; a
+  read-only old store remains readable without them.
 - `decision` and the `current_decision` view, `decision_file`: the decision
   log. A decision is upserted by ID; decisions a newer extraction no longer
   holds get `obsolete_at` and are never deleted. A decision is
@@ -142,7 +164,8 @@ changes; other skips only when it changes.
   every insert or delete of, and every change of a column the snapshot reads
   in, `feature_version`, `feature`, `feature_pull`, `feature_session`,
   `pull_request`, `pull_commit`, `session_commit`, `capture_session`,
-  `decision` and `decision_file`; for the feature tables only rows of the
+  `decision`, `decision_file`, source provenance, durable scopes and local
+  semantic attribution; for the feature tables only rows of the
   current version count, a building version moves it when it is switched in.
   A decision moves the revision of its own repository and of its session's.
   A write to anything else in `app.sqlite`, or to a column the snapshot does
@@ -326,16 +349,18 @@ minutes.
   so an unchanged repository costs one conditional request. The cursor moves
   to the latest update listed, or to the start of the window when none was.
   A listing stops at about 10,000 pull requests; older ones still due are
-  skipped and logged. A first build lists the whole history once besides
-  (see "First build").
-- Only pull requests that can be placed in a feature are read from the
-  clone: open or merged ones not opened by a bot. Each pass fetches what
+  skipped and logged. The explicit legacy full-history build lists all history once; the
+  requested adaptive build chooses its own metadata windows.
+- Live sync reads Git paths only for eligible open/merged non-bot work
+  opened after activation and within the live lookback, or PRs already in a
+  current/adaptive candidate feature. Initial cheap metadata listing does not
+  fetch six months of unselected historical refs. Explicit legacy full-history
+  discovery/build retains its all-history path-read preparation. Each pass fetches what
   its due pull requests lack, as a review fetches a missing pull request
   commit: a head from `refs/pull/<N>/head` into `refs/baum/pull/<N>/head`
   and a base by its id into `refs/baum/pull/<N>/base`, both force-updated,
-  100 refspecs to a `git fetch`. So each such pull request of the 180 days
-  before activation (of the whole history after a first build), and every
-  one after, gets refs in the clone; they are
+  100 refspecs to a `git fetch`. Each eligible live or explicitly selected
+  pull request gets refs in the clone; they are
   kept, not pruned, as they may back saved reviews. Each pull request's
   commits, from its base to its head, are then read from the clone's own
   objects, never fetched. Its paths are the files its commits change; its
@@ -392,12 +417,22 @@ session with no capture row has none.
 
 ### Model calls
 
-Placement, feature text and consolidation call as capture does (steps 6 to
-8 above): the same backend, model, reservation (the request's byte bound and
+Local placement, semantic decision attribution, feature text and consolidation
+run code-capable tasks through the same `generate.RunTask` adapter as capture.
+They read the full system/user/schema contract plus a pinned read-only `head/`
+and `source.json`; source references are validated before redaction and again
+afterwards. Incoming PR placement uses that PR's committed head, including new
+paths absent from an older map. Session context prefers capture provenance, then
+a linked session commit; a pre-source capture with neither uses explicitly
+labeled map/current committed context, never claimed to be session-time code.
+Unavailable source backs off explicitly. Map revisions remain separate.
+
+The same backend and accounting apply (capture steps 6 to 8): model,
+reservation (the request's byte bound and
 the call's reply bound: 4,096 tokens for a placement, 32,768 for a batch,
 merge or split, 8,192 for a text or pull request summary), 10-minute bound
 and ledger, each attempt recorded with its stage (`feature_assign`,
-`feature_summary`, `pr_summary` or `feature_consolidate`) and item. Rejected
+`feature_attribution`, `feature_summary`, legacy `pr_summary` or `feature_consolidate`) and item. Rejected
 replies and a ledger that cannot be written are handled as capture's. The
 preferences and the repository's settings are read again before every call,
 so a repository turned off makes no further call. A repository turned off or
@@ -406,7 +441,7 @@ a missing backend stops the stage until its next run, with no failure counted.
 ### Placement
 
 After the sync and the linking, each run places at most 100 pending items,
-oldest trigger first, one call each with the published assigner prompt. An
+oldest trigger first, one task each with `feature-assign-repository-v1`. An
 item is pending when:
 
 - a pull request is in no feature, was opened at or after the activation and
@@ -437,7 +472,18 @@ by one pull request only; sharing a linked session; or mentioned as `#N`),
 best path
 score first, then the best path scores of the rest (10), then the most
 recently changed. Each candidate shows its digest and its pull requests'
-titles with their saved review summaries, else generated ones.
+titles with available saved review summaries. Unverified generated text is
+omitted from live placement and consolidation; the tasks use current metadata,
+paths and source instead. The explicit legacy build may retain generated
+candidate summaries. Durable
+`feature_scope` purpose, exclusion boundaries, paths and validated examples
+remain candidate context after first membership. Source-only scopes are also
+candidates and materialize only on their first supported join. Scope aliases
+follow consolidation merges to valid targets. Direct links, matching examples,
+purpose-word relevance and source/path evidence affect retrieval; broad paths
+and a direct link do not establish a common outcome. A chosen placement or
+explicit skip records its reason, incoming source and separate map context in
+`feature_judgment` under `repository-placement-v1`.
 
 The reply joins a candidate, starts a feature with its provisional text, or
 skips a small change. A session only joins: with no candidate it is settled
@@ -463,11 +509,48 @@ a commit change, the features holding a pull request with it and the
 features of those sessions (an unchanged re-link marks none). Marking
 raises `membership_version` and sets `dirty_since` and `changed_at`.
 
+### Semantic decision attribution
+
+`FeatureWorker.AttributeDecisions`, also invoked by public `Summarize`, refreshes
+local decisions before text is written. It uses `feature-attribution-repository-v1`
+tasks with meanings, quoted extracted evidence, cited turns, linked commits/PRs,
+durable scopes and source. It never rereads complete transcripts. One task
+answers at most 40 pending decisions from one session; a default pass takes one pending session unit, then writes useful feature text
+before the next tick resumes the remaining backlog. This distinct small quantum
+prevents a long capture backlog from delaying all highlights; an explicit
+`AttributionLimit` overrides it independently of the feature summary limit.
+Unavailable-source attempts also consume the quantum. Inputs over 512 KiB remain unresolved with a reason. Failures use the
+same per-input backoff as placement. Every supplied ID must occur exactly once;
+only supplied eligible features/PRs may be chosen, and explicit no-match is valid.
+A reply that leaves decisions out is sent back with their IDs.
+
+`feature_decision` stores repository/version/decision ID, input hash, context
+version, selected feature and optional supported PR, key eligibility, reason and
+source manifest/references. Immutable `decision_source` provenance accompanies
+the current capture context; an original decision from another repository stays
+unresolved. Cache identity includes decision IDs/text/citations/source, eligible
+scope definitions and linked PR heads/text/paths/commits. Display text derived by
+a summary is excluded from cache identity to avoid a feedback loop. Unrelated
+clone HEAD changes do not invalidate pinned evidence. Repository input revision
+is compared inside the write transaction, so changes during the task cannot
+persist stale relevance or highlights. Accepted answers dirty affected features,
+including initially clean adaptive scopes, without blocking build promotion.
+They put a feature's text behind without restarting its 15-minute membership
+debounce, so a quiet feature gets text after each quantum rather than only once
+its backlog has drained.
+
+Timeline and `summarySource` share one bulk storage-only resolver. A current
+semantic answer wins, including explicit none. While absent/stale, only file
+evidence supporting exactly one feature is accepted; multiple positively
+supported features, ties, no match and fileless/own-session guesses remain in
+All decisions. No dominant or earliest-feature fallback runs locally. Until a
+semantic answer establishes significance, fallback decisions cannot be keys.
+The shared hosted `features.Attributor` keeps its published behavior.
+
 ### Feature text
 
 Each run writes the text of at most 50 features behind their members, not
-changed for 15 minutes, longest behind first, 4 at once, with the published
-summary prompt. A stop or an error starts no further feature; those being
+changed for 15 minutes, longest behind first, 4 at once, with `feature-summary-repository-v1`. A stop or an error starts no further feature; those being
 written finish. A feature's input is its pull requests, earliest opened first
 (title, description, state, and the summary of the latest review saved in
 the clone, else a generated one), the current decisions of its sessions that
@@ -475,10 +558,16 @@ attribution gives it (what was decided and why and the cited files, never a
 session's prompts or quoted evidence) and its paths. The call also reads the
 repository's name and the feature's current title and description.
 
-A pull request with no saved review summary gets one from its own call, from
-its title, description and the feature's decisions of the sessions linked
-to it, kept in `pr_summary` with its input's hash and reused while that is
-unchanged; one with neither a description nor such a decision gets none.
+Live repository summaries read PR titles, descriptions, paths, available saved
+review summaries, generated summaries whose current content hash still matches,
+and source directly; they never fan out to a model
+call per PR. The explicitly selected legacy full-history build retains its old
+per-PR fallback. Only semantically eligible, significant choices may be keys:
+routine agent tests, lint/build checks, PR preparation and bookkeeping are
+excluded. A deliberate testing/tooling policy may qualify; merely performing
+checks does not. Zero key decisions is valid. Explicit human choices and stable
+citations are retained. A reply naming an ineligible key cannot store it; reads
+also hide legacy/stale keys until relevance is established.
 
 The text is kept with the hash of its input and its own text, decisions
 named by session and first cited turn, so the same decisions extracted again
@@ -495,8 +584,8 @@ version.
 
 ### Consolidation
 
-After the text, a repository's features are consolidated as hosted ones are,
-with the published consolidation prompt, at most once every 7 days (from the
+After the text, a repository's features are consolidated with the local
+`feature-consolidate-repository-v1` repository task, at most once every 7 days (from the
 start of the last pass) and only when their fingerprint (every feature's id,
 membership and text versions and `merged_into`, merged ones included)
 changed since the last pass (`feature_consolidation`). A pass's own merges
@@ -508,8 +597,7 @@ Claude Code's models think within the reply's bound, and a merge over a
 first build's features needs the room.
 
 - **Merge.** With two features or more, one call sees each feature's text,
-  digest, paths, pull requests with their summaries (the saved review's,
-  else the generated one) and how many sessions are in it on their own. Each
+  digest, paths, pull requests with available saved-review summaries and how many sessions are in it on their own. Each
   group's duplicates are merged into its survivor: their pull requests and
   sessions move to it as `consolidation`'s, the duplicate gets `merged_into`
   (and so do the features merged into it before), both are marked, and a
@@ -518,13 +606,13 @@ first build's features needs the room.
   with the feature it was split from, or of two of its parts, is dropped
   from the reply; the merge call marks such a part with its origin. A part
   merged into another feature passes its origin and split time on.
-- **Split.** At most 3 features, as they will be after the merges, with more
-  than 30 pull requests or pull requests opened more than 8 weeks apart,
-  largest first, get one split call each (a call takes its slot whatever its
+- **Split.** At most 3 features, as they will be after the merges, with at least
+  two pull requests,
+  largest first, get one split task each (a call takes its slot whatever its
   outcome) with their pull requests' text,
   state, opening date, placed paths and summaries. A feature kept whole, or
   too large to offer (over 200 pull requests or its input over its bound,
-  which takes no slot), is recorded as checked (`split_checked_version`) and
+  which takes no slot), is recorded as checked (`feature_reconcile`) and
   not offered again until its members change; a survivor of the pass's
   merges always is. Otherwise the largest part keeps the feature's id (ties
   to the part with the earliest opened pull request), and each other part
@@ -532,6 +620,18 @@ first build's features needs the room.
   `split_at`, its pull requests moved as `consolidation`'s at the head and
   paths they were placed with; sessions in it on their own stay. The parts
   are recorded as checked.
+  Small mixed groups may split into one-PR parts when they represent independent
+  substantial outcomes. Shared paths do not force a join; stages, tests and
+  follow-ups of one outcome stay together. `feature_reconcile` keys checked
+  memberships by prompt version, so an old policy does not suppress repair.
+  The keeper immediately takes its corrected partition text. Original scope
+  definitions/revisions stay immutable; `feature_scope_target` separately
+  rehomes live scope context only when example/path evidence uniquely supports
+  a resulting part. Conflicting, broad or absent evidence makes that scope
+  inactive for live grouping/attribution while retaining its original definition,
+  split source manifest and reason. Merges still resolve mapped targets through
+  aliases. New parts rely on corrected text/PR/source rather than fabricated
+  source-derived exclusions.
 - **Writing.** Every call of a pass is made before anything is written. Each
   merge and split is written in its own transaction, only while its features
   are at the membership versions the pass read (as its own earlier writes
@@ -547,7 +647,118 @@ first build's features needs the room.
   and unchecked. A call that cannot be made (a backend reason)
   also writes nothing; the pass is made again on the next run.
 
-### First build
+### Adaptive requested build
+
+Adaptive task inputs reference immutable per-PR evidence files, so later steps
+can read selected descriptions and patches without embedding all accumulated
+evidence in every state input. Durable evidence remains pinned in the checkpoint.
+The catalog is a file of its own beside `state.json`, `catalog.jsonl`: one
+compact line per pull request (number, state, dates, title, `selected`, and
+`scope` once it is assigned or skipped), oldest first, so a month of a busy
+repository can be read in parts and the unsettled work found by searching.
+
+New builds requested from the desktop Timeline use `BuildOptions.Adaptive` and
+`features/adaptive`'s published `feature-build-public-v1` protocol. A code-capable
+Claude Code/Codex task reads a pinned, read-only `head/` checkout, `source.json`
+and `state.json`. It can inspect source itself; host-mediated evidence requests
+are valid task replies, separate from structured-output validation repairs.
+
+The host initially lists metadata updated in the last month and all open PRs
+regardless of age. There is no PR-count selection default. The agent chooses
+whether to widen the history and which descriptions or code it needs. `catalog`
+requests expand a date window, `details` supplies pinned descriptions or resolves a specific older PR reference, and
+`code` reads commits/paths and optional focused file patches only for explicitly
+selected PRs. `decisions` supplies captured decisions linked to pinned commits
+for selected PRs, including extracted quotes, turn citations, session identities
+and recorded source provenance. It reads no complete transcripts; at most 50
+linked sessions and 200 decisions are snapshotted per PR, with explicit
+truncation and missing-link limitations. There is no decision-tail pagination:
+repeating a request cannot fetch beyond those bounds. This is available
+evidence, not a claim of complete decision coverage. Subsequent steps reuse that exact
+snapshot even if live extraction changes. Catalog listing and descriptions stay
+in the companion checkpoint and never populate the live sync queue. Only accepted placements/skips and explicitly
+requested selected code enter the shared PR cache. Catalog listing and
+descriptions never require a Git ref fetch or session-link pass. Repeated windows and evidence reads are cached. Patches use
+the PR's merge base and are bounded to 64 KiB per requested file; an unavailable
+request stops with the exact request pending for a resume.
+
+The prompt asks for the work to be covered rather than sampled, since the
+result replaces the repository's feature history: every title of the chosen
+horizon is read, a title is usually enough to select and assign, and a
+checkpoint may settle up to 100 pull requests at once.
+
+A request or checkpoint the host can serve only in part is served so far, and
+the next step's `feedback` says what was left out and why. A `code` request
+gives each pull request the patches of the requested paths it changes; a
+`details` request skips a number that is no pull request, a bot's or one closed
+without merging; a checkpoint keeps its valid assignments when others name a
+scope nobody defined (a `finish` is refused instead, having no later step to
+repair it in); an assignment selects its pull request; and a request that adds
+nothing says so. Failing these would leave a pending request that no resume
+could ever serve.
+
+`checkpoint` replies add selected work, scopes and assignments. A scope retains
+its purpose, boundaries, paths, examples and source revision after membership;
+paths must exist in the source checkout or explicitly requested pinned PR code.
+An empty assignment scope is an explicit small-change skip with a reason.
+Source-only scopes reserve a stable identity without creating visible feature
+rows; the first membership materializes that identity transactionally. Scope
+text includes a concise digest, so the build does not fan out to a summary call
+per PR or repeatedly summarize growing groups.
+
+Each accepted checkpoint persists the pinned catalog (including head IDs),
+source revision, requested evidence, scopes, selected work, assignments and
+remaining request. Memberships and concise feature text are saved with it in one
+transaction. A sequence compare-and-swap refuses competing workers or clones.
+`finish` requires every selected PR to have an assignment or explicit skip and
+every populated scope to have a digest. The first `finish` of a build that
+leaves 40 or more catalogued pull requests unselected, and more than half of
+the catalog, is saved as a checkpoint instead: the feedback says how many are
+unselected and that the result replaces the whole feature history, and a
+second `finish` stands. A small model otherwise settles a handful of recent
+pull requests and stops. It validates and switches the candidate
+to current atomically; zero substantial outcomes can finish with zero features.
+The old Timeline stays current while any selected work is incomplete. Resuming
+reuses accepted results and the pinned source/catalog; it does not reselect
+history from mutable live metadata.
+
+There is no outer performance deadline. After twelve successful work steps or
+five minutes, the host signals `exploration_closed` as convergence guidance; necessary older-reference evidence and catalog
+windows remain fetchable while selected work is finished. Each
+model work unit has the configured pass timeout (ten minutes by default),
+provider/context protections and stall/tool guards. Schema errors get at most
+two repairs; a step whose reply is still refused after them saves nothing, is
+told why in `feedback` and counts as a step without progress, rather than
+failing the build. Evidence failures retry once after a one-second backoff and then preserve their
+pending request. GitHub rate-limit responses record Retry-After/reset timing as
+a durable wait, with no immediate retry; early resumes preserve that wait. Three steps in a row with no new evidence or changed accepted scope,
+selection or assignment stop as `no_progress`; a changing narrative does not
+count, and each run counts from zero, so a resume is not stopped by its first
+such step. Cancellation or failure keeps the candidate resumable. Prices report
+cost, including failed task attempts and unpriced usage, without a spend cap.
+
+Adaptive candidates use `feature_version.state=building_adaptive`. The unique
+`feature_version_active_building` index spans legacy `building` and adaptive
+candidates, so an older binary cannot insert a legacy build beside an adaptive
+one or discover its ID as legacy work. Existing stopped legacy candidates retain
+their original workflow when the user chooses Resume; they are never silently
+converted. `FeatureBuildWorkflow` names it as `legacy` in the build API.
+`ArchiveFeatureBuild` is the explicit replacement operation: it retires only the
+candidate and leaves the current Timeline intact. A subsequent requested build
+starts a fresh adaptive candidate. Explicit `BuildOptions{Adaptive:false}` keeps
+the legacy full-history workflow below for operator/internal callers.
+
+`GET /api/timeline/build` exposes `building.workflow`, optional
+`building.coverage`, and `current_coverage` after promotion, including an empty
+result. Optional compact source coverage records the committed revision, omission
+count and limitations. The same optional coverage/workflow travels through
+persisted job progress and survives journal reopen. Coverage distinguishes metadata `catalogued`, unique PRs whose
+`details`, `code` or `decisions` were requested (`inspected`), `selected`, `completed` and
+`remaining`, the catalog update-date horizon and listing truncation. It does not
+claim that catalog availability proves every title was read. Old read-only
+stores without the adaptive tables expose no coverage.
+
+### Legacy full-history build
 
 The live placement places only work opened since the feature log was
 activated. A repository's history is placed when the user asks for it, as a
@@ -675,9 +886,17 @@ paths as a build does.
   ETag, cursor, activation, last full re-link and history listing.
 - `session_commit`: each session linked to a commit, with the method and
   confidence.
+- `feature_judgment`, `feature_decision`, `feature_reconcile`,
+  `feature_scope_target`: local source/decision
+  context, durable semantic answers and prompt-aware reconciliation checks.
 - `feature_version`, `feature`, `feature_pull`, `feature_session`,
   `feature_settle`, `pr_summary`, `feature_consolidation`: the tables
   placement, text, consolidation and a build write.
+- `feature_build_state`: adaptive protocol/version, sequence and durable pinned
+  catalog, source context, evidence, scopes, selections, assignments and pending
+  request. `feature_scope`: stable scope identities and definitions retained
+  after membership. These companion tables are additive and tolerate older
+  read-only stores that have not been upgraded.
 - `feature_taxonomy`, `feature_seed`: discovery's taxonomies and the seeds
   of the versions built from them (`feature_version.taxonomy_id`). A repository has at
   most one `current` and one `building` version; `featureVersion` is the one
@@ -849,3 +1068,69 @@ from the monorepo root:
 ```sh
 just oss-go test ./internal/decisionlog/... ./internal/jobs/...
 ```
+
+### Synthetic adaptive evaluation and recovery
+
+`TestAdaptiveSyntheticVolumeAndInitialSync` uses public synthetic four-PR and
+240-PR histories, real clone/source access and realistic metadata pagination. It
+asserts exact memberships for a cross-layer outcome and follow-up, an independent
+outcome sharing paths, older open work, requested-evidence/selection counts and
+no eager startup/catalog Git reads. The scripted agent chooses the window and
+memberships; these are host protocol/regression checks, not a measurement of
+real-model semantic quality or discovery latency.
+
+Recovery tests retain accepted selections across cancellation, a timed-out unit,
+evidence/provider failure and store reopen with changed metadata/source. They
+also reject invalid references, missing selected work, competing CAS writes and
+failed checkpoint commits without premature promotion. The daemon's real
+queue/worker integration tests cover fresh admission, execution eligibility,
+failed fresh checkpoint, journal reopen, ordinary Resume preserving the candidate
+and a distinct explicit replacement preserving current features. Fresh jobs are
+not replayed after they fail or are interrupted. The browser fixture establishes
+positive semantic relevance through a Run-only fake backend and actual committed
+source, rather than fabricated attribution cache hashes.
+
+### Dataset checks
+
+`dataset_test.go` runs capture, a requested adaptive build and the live
+attribution and text stages on a private dataset of real sessions and pull
+requests, with the real backend, and writes what each produced for reading.
+It is how the prompts above were checked on real work; the scripted tests
+cannot tell whether what is extracted makes sense. The tests are skipped
+unless `BAUM_REVIEW_DATASET` names the dataset; `BAUM_DATASET_WORK` names a
+private directory that outlives the run, where one machine's app database is
+copied (once, so later runs resume), a clone is made from the dataset's
+mirror and the results are written under `out/`.
+
+```sh
+BAUM_REVIEW_DATASET=<dataset> BAUM_DATASET_WORK=<private directory> \
+  BAUM_DATASET_SESSIONS=claude-code:<id>,codex:<id> \
+  go test ./internal/decisionlog -run 'TestDatasetCapture$' -count=1 -v -timeout 2h
+```
+
+- `TestDatasetCapture` captures the named root sessions and writes, for each,
+  the decisions the store held before and after, the source references and
+  the cost. `BAUM_DATASET_FRESH=1` forgets the session first, for a full
+  extraction rather than an extension; `BAUM_DATASET_TAG` keeps the results of
+  several runs apart.
+- `TestDatasetBuild` runs or resumes an adaptive build (`BAUM_DATASET_FRESH=1`
+  replaces the candidate) and writes its checkpoint: catalog, selections,
+  scopes and assignments. It lists pull requests through GitHub and needs
+  `GITHUB_TOKEN`.
+- `TestDatasetLive` runs semantic attribution and the feature text stage.
+- `BAUM_DATASET_HOST` names the machine whose database and session stores are
+  read and `BAUM_DATASET_REPOSITORY` the `owner/name` repository; both are
+  required.
+  `BAUM_DATASET_BACKEND` and `BAUM_DATASET_MODEL` replace the backend and
+  model of that machine's preferences.
+
+They run on the host, not in Docker: they call the Claude Code and Codex
+command-line tools with the machine's own sign-ins and each tool's sandbox,
+which is what is being checked. The dataset is private and stays out of the
+repository, and so do the results. Tune prompts on its calibration pull
+requests only and report on the held-out ones.
+
+Run the scripted matrix in Docker with
+`just oss-go test ./internal/decisionlog -run 'TestAdaptiveSynthetic|TestAdaptiveCancelled|TestLiveSync' -count=1 -v`.
+The existing semantic-attribution tests cover mixed-session cross-scope choices,
+changed evidence, unsupported decisions and routine activity excluded from keys.

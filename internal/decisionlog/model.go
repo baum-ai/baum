@@ -103,9 +103,14 @@ func decisionUsage(u agent.Usage) decisions.Usage {
 // secrets in the reply before the extractor reads it, and remembers whether a
 // call was made and what it reported, for the ledger.
 type completerModel struct {
-	completer agent.Completer
-	redactor  *bundle.Redactor
-	called    bool
+	completer   agent.Completer
+	taskBackend agent.Backend
+	source      repositorySource
+	taskBudgets agent.Budgets
+	taskPrompt  string
+	taskCheck   func([]byte) error
+	redactor    *bundle.Redactor
+	called      bool
 	// raw is the last reply as the provider returned it.
 	raw   []byte
 	user  string
@@ -122,6 +127,9 @@ type completerModel struct {
 }
 
 func (m *completerModel) Complete(ctx context.Context, req decisions.ModelRequest) (decisions.ModelResponse, error) {
+	if m.taskBackend != nil {
+		return m.completeTask(ctx, req)
+	}
 	schema, err := json.Marshal(req.Schema)
 	if err != nil {
 		return decisions.ModelResponse{}, err
@@ -420,7 +428,8 @@ func (c caller) finish(ctx context.Context, id int64, m *completerModel, callErr
 
 // callResult is one feature stage call: its reply, or why none was made.
 type callResult struct {
-	JSON []byte
+	JSON   []byte
+	Source *SourceContext
 	// Skip is the reason no call was made (a backend reason).
 	Skip string
 	// Called is set once the backend was called, so a failure may have been

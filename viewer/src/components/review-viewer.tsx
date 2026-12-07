@@ -58,6 +58,7 @@ import {
   ChevronRightIcon,
   CommentsIcon,
   CommitIcon,
+  IssueIcon,
   FilesIcon,
   type IconProps,
   LightbulbIcon,
@@ -132,8 +133,8 @@ export type ReviewChecks = {
   footer?: ReactNode;
 };
 
-/** A rail group a host fills: the pull request's linked sessions or its
- *  commits. The rail lists the items; the pane is the host's. */
+/** A rail group a host fills: the pull request's linked sessions, its
+ *  commits or the issues it links to. The rail lists the items; the pane is the host's. */
 export type ReviewListState =
   | { status: "loading" }
   | { status: "failed" }
@@ -388,6 +389,11 @@ export type ReviewPlaces = {
    *  risk, evidence or a decision), takes the reader; null leaves it to the
    *  viewer, which opens the section. */
   jump?: (section: string, item?: string) => Selection | null;
+  /** Which of the host's selections share one pane: moving between two with
+   *  the same key keeps the pane, its scroll and its state rather than
+   *  drawing a new one at its top, for a host that draws several places on
+   *  one scrolling page. Null keeps the viewer's own key. */
+  paneKey?: (selection: Selection, context: ReviewPlaceContext) => string | null;
   /** Whether the rail starts folded to a strip for a selection, once wide. The
    *  answer is applied whenever it changes, as the reader moves between
    *  places; the reader can unfold or fold the rail in between. */
@@ -455,6 +461,9 @@ export type ReviewViewerProps<F extends ReviewFile = ReviewFile> = {
   files?: ReviewFilesSlot<F>;
   sessions?: ReviewListSlot;
   commits?: ReviewListSlot;
+  /** The issues the pull request links to, below Commits. A host leaves it
+   *  out when there are none, so the rail has no empty row. */
+  issues?: ReviewListSlot;
   /** The decisions the pull request's sessions made, above Sessions. */
   decisions?: ReviewPaneSlot;
   /** The side pane's first tab, such as a discussion. Absent, the side pane
@@ -667,6 +676,25 @@ function RailBody({ fold, children }: { fold?: boolean; children: ReactNode }) {
  *  selected, so a change of selection replays the arrival and a re-render of
  *  the same selection does not. A flex column, because what it wraps is a
  *  header and a scroller that expect to be laid out by one. */
+/** The part of the window in which the reader sees the pane's place: under
+ *  the sticky bars of what scrolls it (its scroll padding, or the review's
+ *  bar where the page itself scrolls), down to that scroller's bottom. */
+function sightOf(pane: HTMLElement | null): { top: number; bottom: number } {
+  const scroller = scrollerOf(pane);
+  const page = scroller === (document.scrollingElement ?? document.documentElement);
+  const box = page ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+  const padding = Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+  return { top: box.top + (padding || (page ? REVIEW_BAR_PX : 0)), bottom: box.bottom };
+}
+
+/** Whether a box has been laid out (a block's box in a test has no size). */
+const laidOut = (box: DOMRect) => box.width > 0 || box.height > 0;
+
+/** When the keys marked each block, and how long a marked block out of
+ *  sight is still taken as scrolling into it rather than left behind. */
+const markedAt = new WeakMap<Element, number>();
+const MARK_SETTLES_MS = 1500;
+
 function PaneIn({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col animate-pane-in motion-reduce:animate-none">
@@ -693,6 +721,7 @@ function ReviewWorkspace<F extends ReviewFile>({
   files: filesSlot,
   sessions,
   commits,
+  issues,
   decisions,
   conversation,
   comments,
@@ -720,6 +749,7 @@ function ReviewWorkspace<F extends ReviewFile>({
   // written to the history on the reader's behalf.
   const hasSessions = Boolean(sessions);
   const hasCommits = Boolean(commits);
+  const hasIssues = Boolean(issues);
   const hasDecisions = Boolean(decisions);
   const hasFiles = Boolean(filesSlot);
   const hasPlaces = Boolean(places);
@@ -729,11 +759,12 @@ function ReviewWorkspace<F extends ReviewFile>({
       (requested.kind === "tile" && !hasPlaces) ||
       ((requested.kind === "sessions" || requested.kind === "session") && !hasSessions) ||
       ((requested.kind === "commits" || requested.kind === "commit") && !hasCommits) ||
+      ((requested.kind === "issues" || requested.kind === "issue") && !hasIssues) ||
       (requested.kind === "decisions" && !hasDecisions) ||
       ((requested.kind === "files" || requested.kind === "file") && !hasFiles)
         ? { kind: "summary" }
         : requested,
-    [requested, hasPlaces, hasSessions, hasCommits, hasDecisions, hasFiles],
+    [requested, hasPlaces, hasSessions, hasCommits, hasIssues, hasDecisions, hasFiles],
   );
   // A section or risk being read has to stay visible in the rail, however
   // the selection arrived (a click, Back, a shared link). File diffs are
@@ -775,6 +806,7 @@ function ReviewWorkspace<F extends ReviewFile>({
     files: true,
     sessions: true,
     commits: true,
+    issues: false,
   });
   const open = {
     changes: !folded.changes || selection.kind === "section",
@@ -782,6 +814,7 @@ function ReviewWorkspace<F extends ReviewFile>({
     files: !folded.files,
     sessions: !folded.sessions || selection.kind === "session",
     commits: !folded.commits || selection.kind === "commit",
+    issues: !folded.issues || selection.kind === "issue",
   };
   const reviewPane = useRef<HTMLElement>(null);
   const conversationPane = useRef<HTMLElement>(null);
@@ -966,6 +999,16 @@ function ReviewWorkspace<F extends ReviewFile>({
     if (selection.kind !== "commit" || commitState?.status !== "ready") return;
     if (!selectedCommit) setSelection({ kind: "commits" });
   }, [selection, commitState, selectedCommit, setSelection]);
+  // And for an issue the pull request no longer links to.
+  const issueState = issues?.state;
+  const selectedIssue =
+    selection.kind === "issue" && issueState?.status === "ready"
+      ? issueState.items.find((item) => item.id === selection.id)
+      : undefined;
+  useEffect(() => {
+    if (selection.kind !== "issue" || issueState?.status !== "ready") return;
+    if (!selectedIssue) setSelection({ kind: "issues" });
+  }, [selection, issueState, selectedIssue, setSelection]);
   useEffect(() => {
     if (selection.kind !== "file" || !fileList || selectedFile) return;
     setSelection({ kind: "files" });
@@ -1344,24 +1387,31 @@ function ReviewWorkspace<F extends ReviewFile>({
           ? `Commit: ${selectedCommit.label}`
           : selection.kind === "commits" || selection.kind === "commit"
             ? "Commits"
-            : selection.kind === "decisions"
-              ? "Decisions"
-              : filesSelected
-                ? "Files changed"
-                : (selected?.label ?? "Summary");
+            : selectedIssue
+              ? `Issue: ${selectedIssue.label}`
+              : selection.kind === "issues" || selection.kind === "issue"
+                ? "Linked issues"
+                : selection.kind === "decisions"
+                  ? "Decisions"
+                  : filesSelected
+                    ? "Files changed"
+                    : (selected?.label ?? "Summary");
   // What the pane's arrival is keyed on: the place, not the data behind it.
   const selectionKey = JSON.stringify(selection);
   // Every file shares one pane, which scrolls its own cards into view.
   // An item of a tile is an anchor inside its pane, and a host's view of a
   // section is a tab inside it, so moving between items or views keeps the
   // pane, its scroll, its state and the keys.
+  const hostPaneKey = hostOwned ? (places?.paneKey?.(selection, hostContext) ?? null) : null;
   const paneKey = filesSelected
     ? "files"
-    : selection.kind === "tile"
-      ? JSON.stringify({ kind: "tile", id: selection.id })
-      : selection.kind === "section"
-        ? JSON.stringify({ ...selection, view: undefined })
-        : selectionKey;
+    : hostPaneKey !== null
+      ? hostPaneKey
+      : selection.kind === "tile"
+        ? JSON.stringify({ kind: "tile", id: selection.id })
+        : selection.kind === "section"
+          ? JSON.stringify({ ...selection, view: undefined })
+          : selectionKey;
   // A new place starts at its top. The pane shares the page's scroll, so
   // one read far down would otherwise open the next part way through; the
   // page only moves when the pane's top has gone under the bar. Where the
@@ -1514,15 +1564,56 @@ function ReviewWorkspace<F extends ReviewFile>({
           block.getClientRects().length > 0 &&
           !block.querySelector('[data-review-block], [data-message="human"], [data-agent-text]'),
       );
-      const at = blocks.findIndex((block) => block.hasAttribute("data-review-block-active"));
-      if (blocks.length === 0 || (at < 0 && direction < 0)) return;
+      const marked = blocks.findIndex((block) => block.hasAttribute("data-review-block-active"));
+      // A part of a long place the host just took the reader to (a section,
+      // by its rail row or the section keys) is where the keys go on from,
+      // whatever they marked before: j to its first block, k to the one
+      // above it. The host marks it with `data-review-keys-from`, which the
+      // first key uses up.
+      const from =
+        reviewPane.current?.querySelector<HTMLElement>("[data-review-keys-from]") ?? null;
+      const start = from ? blocks.findIndex((block) => from.contains(block)) : -1;
+      from?.removeAttribute("data-review-keys-from");
+      if (blocks.length === 0 || (marked < 0 && direction < 0 && start < 0)) return;
+      // On a long place the reader may have scrolled away from the block the
+      // keys are on, or never marked one: the keys then go on from what is in
+      // sight, j to the first block that starts in it, k to the one above. A
+      // block marked a moment ago may still be on its way into sight.
+      const sight = sightOf(reviewPane.current);
+      const markedBox = marked < 0 ? null : blocks[marked]!.getBoundingClientRect();
+      const settled =
+        marked >= 0 && performance.now() - (markedAt.get(blocks[marked]!) ?? 0) > MARK_SETTLES_MS;
+      let at = marked;
+      if (start >= 0) at = direction > 0 ? start - 1 : start;
+      else if (
+        !markedBox ||
+        (settled &&
+          laidOut(markedBox) &&
+          (markedBox.bottom <= sight.top || markedBox.top >= sight.bottom))
+      ) {
+        const below = blocks.findIndex((block) => {
+          const box = block.getBoundingClientRect();
+          return laidOut(box) && box.top >= sight.top - 1;
+        });
+        if (markedBox || below > 0) {
+          const first = below < 0 ? blocks.length : below;
+          at = direction > 0 ? first - 1 : first;
+        }
+      }
       const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true;
       // A block taller than the pane (a long file's diff) is read through
       // before the keys leave it.
-      if (at >= 0 && readThrough(blocks[at]!, direction > 0, !reduced)) return;
+      if (
+        start < 0 &&
+        at >= 0 &&
+        at === marked &&
+        readThrough(blocks[at]!, direction > 0, !reduced)
+      )
+        return;
       const target = blocks[Math.max(0, Math.min(blocks.length - 1, at + direction))]!;
       for (const block of blocks) block.removeAttribute("data-review-block-active");
       target.setAttribute("data-review-block-active", "");
+      markedAt.set(target, performance.now());
       if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
       target.focus({ preventScroll: true });
       // The first block goes back to the top, so the review's header shows.
@@ -1586,6 +1677,19 @@ function ReviewWorkspace<F extends ReviewFile>({
             : []),
         ]
       : []),
+    ...(issueState
+      ? [
+          { key: "issues", label: "Linked issues", go: () => setSelection({ kind: "issues" }) },
+          // Few, and the reason to look, so listed even in a flat rail.
+          ...(open.issues || flat
+            ? listedItems(issueState).map((item) => ({
+                key: `issue:${item.id}`,
+                label: item.label,
+                go: () => setSelection({ kind: "issue", id: item.id }),
+              }))
+            : []),
+        ]
+      : []),
   ];
   const railKey = hostSteps
     ? hostSteps.railKey
@@ -1605,7 +1709,9 @@ function ReviewWorkspace<F extends ReviewFile>({
                 ? flat
                   ? "commits"
                   : `commit:${selectedCommit?.id ?? selection.id}`
-                : selection.kind;
+                : selection.kind === "issue"
+                  ? `issue:${selection.id}`
+                  : selection.kind;
   const railAt = railRows.findIndex((row) => row.key === railKey);
   // Space on a selected group opens or closes it in the rail.
   const foldable =
@@ -1614,7 +1720,8 @@ function ReviewWorkspace<F extends ReviewFile>({
       : selection.kind === "changes" ||
           selection.kind === "files" ||
           selection.kind === "sessions" ||
-          selection.kind === "commits"
+          selection.kind === "commits" ||
+          selection.kind === "issues"
         ? selection.kind
         : null;
   // The rail's step back to its first row starts that place from the page's
@@ -1659,9 +1766,11 @@ function ReviewWorkspace<F extends ReviewFile>({
             ? SessionsIcon
             : selection.kind === "commits" || selection.kind === "commit"
               ? CommitIcon
-              : selection.kind === "decisions"
-                ? LightbulbIcon
-                : SummaryIcon;
+              : selection.kind === "issues" || selection.kind === "issue"
+                ? IssueIcon
+                : selection.kind === "decisions"
+                  ? LightbulbIcon
+                  : SummaryIcon;
   const sectionIndex =
     viewedId && !hostSteps ? visibleSections.findIndex((section) => section.id === viewedId) : -1;
   const findFile = useMemo(() => (fileList ? firstByPath(fileList) : () => undefined), [fileList]);
@@ -2433,6 +2542,81 @@ function ReviewWorkspace<F extends ReviewFile>({
                           )}
                         </>
                       ) : null}
+
+                      {issueState && flat ? (
+                        <>
+                          <SideNavButton
+                            label="Linked issues"
+                            icon={IssueIcon}
+                            busy={issueState.status === "loading"}
+                            active={selection.kind === "issues"}
+                            count={
+                              issueState.status === "ready" ? issueState.items.length : undefined
+                            }
+                            controls="review-section"
+                            onSelect={() => setSelection({ kind: "issues" })}
+                          />
+                          {/* Few, and what the reader looks for, so listed in
+                              a flat rail too rather than only in the pane. */}
+                          {issueState.status === "ready" && issueState.items.length > 0 && (
+                            <SideNavNest id="review-issues">
+                              {issueState.items.map((item) => (
+                                <SideNavButton
+                                  key={item.id}
+                                  label={item.label}
+                                  icon={IssueIcon}
+                                  depth={1}
+                                  active={selection.kind === "issue" && selection.id === item.id}
+                                  controls="review-section"
+                                  onSelect={() => setSelection({ kind: "issue", id: item.id })}
+                                />
+                              ))}
+                            </SideNavNest>
+                          )}
+                        </>
+                      ) : issueState ? (
+                        <>
+                          <SideNavDisclosure
+                            label="Linked issues"
+                            icon={IssueIcon}
+                            busy={issueState.status === "loading"}
+                            expanded={open.issues}
+                            active={selection.kind === "issues"}
+                            count={
+                              issueState.status === "ready" ? issueState.items.length : undefined
+                            }
+                            list="review-issues"
+                            controls="review-section"
+                            onSelect={(expanded) => {
+                              setFolded((current) => ({ ...current, issues: !expanded }));
+                              setSelection({ kind: "issues" });
+                            }}
+                          />
+                          {open.issues && (
+                            <SideNavNest id="review-issues">
+                              {issueState.status === "loading" ? (
+                                <RailNote busy>Loading linked issues…</RailNote>
+                              ) : issueState.status === "failed" ? (
+                                <RailNote>Linked issues could not be loaded.</RailNote>
+                              ) : issueState.items.length === 0 ? (
+                                <RailNote>No linked issues.</RailNote>
+                              ) : (
+                                issueState.items.map((item) => (
+                                  <SideNavButton
+                                    key={item.id}
+                                    label={item.label}
+                                    icon={IssueIcon}
+                                    depth={1}
+                                    active={selection.kind === "issue" && selection.id === item.id}
+                                    controls="review-section"
+                                    onSelect={() => setSelection({ kind: "issue", id: item.id })}
+                                  />
+                                ))
+                              )}
+                            </SideNavNest>
+                          )}
+                        </>
+                      ) : null}
                     </SideNavGroup>
                     {checks?.footer ?? null}
                   </RailBody>
@@ -2485,6 +2669,10 @@ function ReviewWorkspace<F extends ReviewFile>({
                     ) : (selection.kind === "commits" || selection.kind === "commit") && commits ? (
                       <PaneIn key={selectionKey}>
                         {commits.renderPane(selectedCommit ? selectedCommit.id : null, actions)}
+                      </PaneIn>
+                    ) : (selection.kind === "issues" || selection.kind === "issue") && issues ? (
+                      <PaneIn key={selectionKey}>
+                        {issues.renderPane(selectedIssue ? selectedIssue.id : null, actions)}
                       </PaneIn>
                     ) : selection.kind === "decisions" && decisions ? (
                       <PaneIn key={selectionKey}>

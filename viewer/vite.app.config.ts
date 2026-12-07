@@ -29,6 +29,9 @@ export default defineConfig({
   root: fileURLToPath(new URL("./app", import.meta.url)),
   base: "/",
   plugins: [tailwindcss(), keepPlaceholder()],
+  // The highlight worker loads each grammar on demand, which only an ES
+  // module worker can split into chunks.
+  worker: { format: "es" },
   build: {
     outDir: fileURLToPath(new URL("../internal/viewer/dist", import.meta.url)),
     emptyOutDir: true,

@@ -29,6 +29,9 @@ type PatchFetcher func(paths ...string) ([]byte, error)
 // a rebase (the same change against a different base). Two hunks in the
 // same file whose changed lines are byte-identical (e.g. two blank-line-only
 // hunks) hash equally; ordinal suffixes disambiguate them in file order.
+// A textless file (binary, mode-only, rename-only, or its patch omitted) is
+// one entry whose ID hashes the path with the rename source and the blob IDs
+// and modes, so it too changes whenever the file's change does.
 func BuildDiffIndex(comparison Comparison, fetch PatchFetcher, roleFor func(path string) string) ([]Hunk, error) {
 	hunks, _, err := buildDiffIndex(comparison, fetch, roleFor)
 	return hunks, err
@@ -63,7 +66,7 @@ type DiffLimits struct {
 // because a key in the lines that hunk drops may run on into the next hunk.
 //
 // It is measured, not derived: goredact does not export its rules'
-// lookahead. In goredact v0.4.0 the longest is 16384 bytes, for the
+// lookahead. In goredact v0.5.0 the longest is 16384 bytes, for the
 // pem-private-key and putty-private-key rules (jwt and
 // supabase-service-role-key read 8192). Re-measure it on every goredact
 // upgrade: TestRedactionMarginCoversTheEngine fails until it is.
@@ -106,7 +109,7 @@ func BuildDiffIndexWithin(comparison Comparison, fetch PatchFetcher, roleFor fun
 		}
 		fileHunks, filePatch, textless := parseFileHunks(path, patch, keepLines)
 		if textless {
-			fileHunks = []rawHunk{{id: fileHunkID(path)}}
+			fileHunks = []rawHunk{{id: textlessFileID(comparison, file, path)}}
 		}
 		role := roleFor(path)
 		seen := map[string]int{}
@@ -194,15 +197,30 @@ func unreadFileHunk(comparison Comparison, file FileChange, path, change, role s
 	return hunk
 }
 
-// unreadFileID hashes the path and the file's blob IDs and modes on both
-// sides, so the entry's ID changes whenever the file's content does, as a
-// hunk ID would: a later version reuses a section's details only when the
-// file is unchanged (review.ReusableSectionDetails compares hunk IDs). A
+// unreadFileID is the ID of a file's one entry when its patch is not read.
+func unreadFileID(comparison Comparison, file FileChange, path string) string {
+	return fileEntryID(comparison, file, path, "unread")
+}
+
+// textlessFileID is the ID of a textless file's one entry: a binary, a
+// mode-only or rename-only change, or a file whose patch was omitted.
+func textlessFileID(comparison Comparison, file FileChange, path string) string {
+	return fileEntryID(comparison, file, path, "textless")
+}
+
+// fileEntryID hashes the path, the rename source and the file's blob IDs
+// and modes on both sides, so a file's one entry changes ID whenever the
+// file's change does, as a hunk ID would: a later version reuses a
+// section's details only when the file is unchanged (hunk IDs are what
+// review.ReusableSectionDetails and reviewv2.ReusableSections compare). A
 // comparison without blob IDs hashes its base and head commits instead, so
 // the entry changes with every new head rather than hide a change.
-func unreadFileID(comparison Comparison, file FileChange, path string) string {
+func fileEntryID(comparison Comparison, file FileChange, path, kind string) string {
 	digest := newHunkIDDigest(path)
-	digest.Write([]byte("unread\x00"))
+	digest.Write([]byte(kind + "\x00"))
+	if file.OldPath != "" && file.OldPath != path {
+		digest.Write([]byte("from\x00" + file.OldPath + "\x00"))
+	}
 	identity := []string{file.OldOID, file.NewOID, file.OldMode, file.NewMode}
 	if file.OldOID == "" && file.NewOID == "" {
 		identity = append(identity, comparison.BaseOID, comparison.HeadOID)
@@ -476,11 +494,6 @@ func newHunkIDDigest(path string) hash.Hash {
 
 func hunkIDFromDigest(digest hash.Hash) string {
 	return "h_" + hex.EncodeToString(digest.Sum(nil)[:6])
-}
-
-// fileHunkID is the ID of a textless file's one entry.
-func fileHunkID(path string) string {
-	return hunkIDFromDigest(newHunkIDDigest(path))
 }
 
 func hunkID(path, changedLines string) string {

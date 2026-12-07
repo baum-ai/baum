@@ -112,9 +112,7 @@ function usePeek(folded: boolean) {
   // window's left edge), or an app that loses focus to another window, may
   // never send the sidebar a leave event, so it would stay open over the page.
   // Leaving the document or the window counts as leaving the sidebar, which
-  // also drops an open still waiting on its delay. On Linux under Wayland,
-  // WebKitGTK may not tell the page the pointer left at all, so the desktop
-  // app announces it with `baum:pointer-left` (oss/desktop/src/pointer.rs).
+  // also drops an open still waiting on its delay.
   useEffect(() => {
     const away = () => {
       inside.current = false;
@@ -127,12 +125,10 @@ function usePeek(folded: boolean) {
       if (event.relatedTarget === null) away();
     };
     window.addEventListener("blur", away);
-    window.addEventListener("baum:pointer-left", away);
     document.addEventListener("mouseout", onMouseOut);
     document.addEventListener("visibilitychange", away);
     return () => {
       window.removeEventListener("blur", away);
-      window.removeEventListener("baum:pointer-left", away);
       document.removeEventListener("mouseout", onMouseOut);
       document.removeEventListener("visibilitychange", away);
     };
@@ -234,7 +230,7 @@ export function Sidebar({
   runningSessions,
   needsYou,
   problems,
-  settingsWarning,
+  settingsWarnings = [],
   update,
   inboxes,
   help,
@@ -250,7 +246,8 @@ export function Sidebar({
    *  in the caution tone, while there are any. */
   needsYou: number;
   problems: number;
-  settingsWarning?: string | null;
+  /** What Settings warns of (Codex, the command line); each counts. */
+  settingsWarnings?: string[];
   /** A newer desktop app version; Settings counts it. */
   update?: string | null;
   inboxes?: RailInboxes;
@@ -287,15 +284,15 @@ export function Sidebar({
     jobs: { badge: activeJobs > 0 ? activeJobs : null },
     settings: {
       badge:
-        problems > 0 || update
-          ? problems + (settingsWarning ? 1 : 0) + (update ? 1 : 0)
-          : settingsWarning
+        problems > 0 || update || settingsWarnings.length > 1
+          ? problems + settingsWarnings.length + (update ? 1 : 0)
+          : settingsWarnings.length > 0
             ? "!"
             : null,
-      tone: problems > 0 ? "warn" : settingsWarning ? "caution" : undefined,
+      tone: problems > 0 ? "warn" : settingsWarnings.length > 0 ? "caution" : undefined,
     },
   };
-  const settingsNote = [settingsWarning, update ? `baum ${update} is available` : null]
+  const settingsNote = [...settingsWarnings, update ? `baum ${update} is available` : null]
     .filter(Boolean)
     .join("; ");
   const link = ({ page: target, label, href, icon: Icon }: (typeof PAGES)[number]) => {

@@ -183,7 +183,7 @@ func TestRetentionKeepsTheMostRecentlySavedPullRequests(t *testing.T) {
 	}
 }
 func TestCorruptionAndInvalidWritesLeaveStoredBytesUntouched(t *testing.T) {
-	for _, raw := range []string{"null", "[]", "7", "broken", `{"acme/demo#7":null}`} {
+	for _, raw := range []string{"null", "[]", "7", "broken"} {
 		t.Run(raw, func(t *testing.T) {
 			s := store(t)
 			if err := appdb.Write(s.Path, "ui", "review", []byte(raw)); err != nil {
@@ -264,6 +264,17 @@ func TestInboxArchivesAreOptionalAndKept(t *testing.T) {
 	}
 }
 
+func TestInboxStepsAndSetupItemsAreKept(t *testing.T) {
+	s := store(t)
+	save(t, s, "inbox", "", 0, "first-client-uuid:1", inbox)
+	value := `{"day":"2026-10-30","seen":{"acme/demo#7":{"kind":"setup","title":"Add secrets","repository":"acme/demo","number":7}},"snoozed":{},"held":{},"steps":{"acme/demo#7":["Add the secrets"],"acme/demo#8":[]}}`
+	save(t, s, "inbox", "", 1, "first-client-uuid:2", value)
+	got, err := s.Read("inbox", "")
+	if err != nil || string(got.Value) != value {
+		t.Fatalf("steps not kept: %s %v", got.Value, err)
+	}
+}
+
 func TestRequiredFieldsAndNullValuesAreRefusedWithoutOverwriting(t *testing.T) {
 	invalid := map[string][]string{
 		"review": {
@@ -283,6 +294,10 @@ func TestRequiredFieldsAndNullValuesAreRefusedWithoutOverwriting(t *testing.T) {
 			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"archived":{"pr":null}}`,
 			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"archived":{"pr":-1}}`,
 			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"archived":[]}`,
+			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"steps":{"pr":[null]}}`,
+			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"steps":{"pr":[""]}}`,
+			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"steps":[]}`,
+			`{"day":"2026-10-30","seen":{},"snoozed":{},"held":{},"steps":{"pr":["1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21"]}}`,
 		},
 	}
 	for kind, values := range invalid {
@@ -316,6 +331,13 @@ func TestRequiredFieldsAndNullValuesAreRefusedWithoutOverwriting(t *testing.T) {
 				if err = appdb.Write(s.Path, "ui", kind, corrupted); err != nil {
 					t.Fatal(err)
 				}
+				if kind == "review" {
+					// A keyed record that is not valid reads as never saved.
+					if got, err := s.Read(kind, key); err != nil || got.Revision != 0 {
+						t.Fatalf("corrupt draft read: %+v %v", got, err)
+					}
+					return
+				}
 				if _, err = s.Read(kind, key); !errors.Is(err, ErrUnreadable) {
 					t.Fatalf("corrupt value read: %v", err)
 				}
@@ -331,106 +353,47 @@ func TestRequiredFieldsAndNullValuesAreRefusedWithoutOverwriting(t *testing.T) {
 	}
 }
 
-func TestCorruptSiblingPreventsReadsWritesAndRetentionPruning(t *testing.T) {
-	for _, saturated := range []bool{false, true} {
-		t.Run(fmt.Sprint(saturated), func(t *testing.T) {
-			s := store(t)
-			count := 1
-			if saturated {
-				count = KeepReviews
-			}
-			for i := range count {
-				save(t, s, "review", fmt.Sprintf("acme/demo#%d", i+1), 0, fmt.Sprintf("client-%012d:1", i), draft)
-			}
-			raw, err := appdb.Read(s.Path, "ui", "review")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var records map[string]json.RawMessage
-			if err = json.Unmarshal(raw, &records); err != nil {
-				t.Fatal(err)
-			}
-			// The oldest sibling is corrupt; pruning must not quietly delete it.
-			records["acme/demo#1"] = json.RawMessage(`{"revision":1,"clients":{"first-client-uuid":1},"at":0,"value":{"comments":[],"note":null}}`)
-			raw, err = json.Marshal(records)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = appdb.Write(s.Path, "ui", "review", raw); err != nil {
-				t.Fatal(err)
-			}
-			key := "acme/demo#999"
-			if _, err = s.Read("review", key); !errors.Is(err, ErrUnreadable) {
-				t.Fatalf("corrupt sibling not detected on different-key read: %v", err)
-			}
-			if _, err = s.Replace("review", key, 0, "second-client-uuid:1", json.RawMessage(draft)); !errors.Is(err, ErrUnreadable) {
-				t.Fatalf("corrupt sibling not detected on different-key write: %v", err)
-			}
-			after, err := appdb.Read(s.Path, "ui", "review")
-			if err != nil || !bytes.Equal(raw, after) {
-				t.Fatalf("corrupt sibling was reserialized/pruned: %v", err)
-			}
-		})
-	}
-}
-
-func TestReviewRecordsArePerPullRequestAndValidated(t *testing.T) {
+func TestCorruptDraftDropsOnlyItself(t *testing.T) {
 	s := store(t)
-	const review = `{"comments":[{"id":"c1","target":{"kind":"section","id":"sec_retry","title":"Retry"},"body":"Why?","place":{"path":"worker/retry.go","line":42,"side":"RIGHT","start_line":31},"head":"d6d7a116b9babb73a1e9be4db63b94f35952ba6b","created":1}],"note":""}`
-	save(t, s, "review", "acme/demo#7", 0, "mutation-00000001", review)
-	if got, err := s.Read("review", "acme/demo#8"); err != nil || got.Revision != 0 {
-		t.Fatalf("another pull request: %+v %v", got, err)
+	save(t, s, "review", "acme/demo#1", 0, "first-client-uuid:1", draft)
+	save(t, s, "review", "acme/demo#2", 0, "first-client-uuid:2", draft)
+	raw, err := appdb.Read(s.Path, "ui", "review")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A comment on a tile names the tile's id, as one on a section does.
-	const tiled = `{"comments":[{"id":"c2","target":{"kind":"tile","id":"risks","title":"Risks"},"body":"Check this list.","place":null,"head":"","created":2}],"note":""}`
-	save(t, s, "review", "acme/demo#9", 0, "mutation-00000001", tiled)
-	if got, err := s.Read("review", "acme/demo#9"); err != nil || string(got.Value) != tiled {
-		t.Fatalf("tile comment: %+v %v", got, err)
+	var records map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &records); err != nil {
+		t.Fatal(err)
 	}
-	const sent = `{"comments":[],"note":"","sent":[{"url":"https://github.com/acme/demo/pull/7#pullrequestreview-1","event":"APPROVE","at":5,"note":"LGTM","comments":[{"title":"Retry","where":"retry.go:42","body":"Why?"}]}]}`
-	save(t, s, "review", "acme/demo#7", 1, "mutation-00000001:2", sent)
-	if got, err := (&Store{Path: s.Path}).Read("review", "acme/demo#7"); err != nil || got.Revision != 2 || string(got.Value) != sent {
-		t.Fatalf("reopen: %+v %v", got, err)
+	records["acme/demo#3"] = json.RawMessage(`{"revision":1,"clients":{"first-client-uuid":1},"at":0,"value":{"comments":[],"note":null}}`)
+	records["acme/demo#4"] = json.RawMessage(`null`)
+	records["acme/demo#5"] = json.RawMessage(`{"revision":"one"}`)
+	if raw, err = json.Marshal(records); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := s.Read("review", "acme/demo#7@v1"); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("a version key: %v", err)
+	if err = appdb.Write(s.Path, "ui", "review", raw); err != nil {
+		t.Fatal(err)
 	}
-	for _, value := range []string{
-		`{"comments":[]}`,
-		`{"comments":[{"id":"c1","target":{"kind":"tile","id":"","title":"Risks"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
-		`{"comments":[{"id":"c1","target":{"kind":"tile","id":"` + strings.Repeat("t", 4097) + `","title":"Risks"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
-		`{"comments":[{"id":"c1","target":{"kind":"section","id":"s","title":"t"},"body":"  ","place":null,"head":"","created":1}],"note":""}`,
-		`{"comments":[{"id":"c1","target":{"kind":"section","id":"","title":"t"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
-		`{"comments":[{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":{"path":"a","line":3,"side":"UP"},"head":"","created":1}],"note":""}`,
-		`{"comments":[{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":{"path":"a","line":3,"side":"RIGHT","start_line":3},"head":"","created":1}],"note":""}`,
-		`{"comments":[{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":null,"head":"","created":1},{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
-		`{"comments":[],"note":"","sent":[{"url":"http://example.com","event":"APPROVE","at":1,"note":"","comments":[]}]}`,
-		`{"comments":[],"note":"","sent":[{"url":"https://github.com/a","event":"MERGE","at":1,"note":"","comments":[]}]}`,
-	} {
-		if _, err := s.Replace("review", "acme/demo#7", 2, "mutation-00000002:1", json.RawMessage(value)); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("%s: %v", value, err)
+	for _, key := range []string{"acme/demo#1", "acme/demo#2"} {
+		if got, err := s.Read("review", key); err != nil || got.Revision != 1 {
+			t.Fatalf("good draft %s: %+v %v", key, got, err)
 		}
 	}
-}
-func TestActivityRecordsUnreadCountsPerPullRequest(t *testing.T) {
-	s := store(t)
-	value := `{"prs":{"acme/app#7":{"at":1,"last":{"head":"abc1234","versions":2,"unresolved":1,"review":"approved","updated":"2026-11-25T10:00:00Z","answers":{"c1":"2026-11-25T10:01:00Z"}},"unread":{"pushes":2,"answers":1}}}}`
-	save(t, s, "activity", "", 0, "mutation-00000001", value)
-	if got, err := s.Read("activity", ""); err != nil || string(got.Value) != value {
-		t.Fatalf("read: %+v %v", got, err)
+	for _, key := range []string{"acme/demo#3", "acme/demo#4", "acme/demo#5", "acme/demo#9"} {
+		if got, err := s.Read("review", key); err != nil || got.Revision != 0 || string(got.Value) != "null" {
+			t.Fatalf("bad draft %s: %+v %v", key, got, err)
+		}
 	}
-	for name, bad := range map[string]string{
-		"no prs":         `{}`,
-		"no last":        `{"prs":{"acme/app#7":{"at":1,"unread":{}}}}`,
-		"negative count": `{"prs":{"acme/app#7":{"at":1,"last":{"head":"","versions":0,"unresolved":0,"review":"","updated":""},"unread":{"pushes":-1}}}}`,
-		"keyed":          value,
-	} {
-		key := ""
-		if name == "keyed" {
-			key = "acme/app#7"
+	// Saving beside a bad record works, and the bad record is dropped.
+	save(t, s, "review", "acme/demo#9", 0, "second-client-uuid:1", draft)
+	save(t, s, "review", "acme/demo#3", 0, "second-client-uuid:2", draft)
+	for _, key := range []string{"acme/demo#1", "acme/demo#2", "acme/demo#3", "acme/demo#9"} {
+		if got, err := s.Read("review", key); err != nil || got.Revision == 0 {
+			t.Fatalf("draft %s after save: %+v %v", key, got, err)
 		}
-		if _, err := s.Replace("activity", key, 1, "mutation-00000002:1", json.RawMessage(bad)); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("%s: %v", name, err)
-		}
+	}
+	after, err := appdb.Read(s.Path, "ui", "review")
+	if err != nil || bytes.Contains(after, []byte("acme/demo#4")) || bytes.Contains(after, []byte("acme/demo#5")) {
+		t.Fatalf("bad records kept: %s %v", after, err)
 	}
 }

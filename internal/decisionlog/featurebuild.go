@@ -33,6 +33,10 @@ const (
 
 // BuildOptions change a first build.
 type BuildOptions struct {
+	// Adaptive asks a source-capable agent to choose history and checkpoint work.
+	// The CLI retains its explicit legacy full-history mode.
+	Adaptive bool
+
 	// DryRun estimates and writes nothing.
 	DryRun bool
 	// Backend and Model, when set, replace the configured ones.
@@ -56,6 +60,8 @@ const (
 
 // BuildProgress is a build's progress.
 type BuildProgress struct {
+	Coverage *BuildCoverage `json:"coverage,omitempty"`
+
 	Phase string `json:"phase"`
 	// Placed counts the pull requests placed or skipped of Total.
 	Placed, Total int
@@ -92,6 +98,8 @@ type BuildEstimate struct {
 
 // BuildReport says what Build did; no pull request, feature or reply text.
 type BuildReport struct {
+	Coverage *BuildCoverage `json:"coverage,omitempty"`
+
 	Repository string `json:"repository"`
 	Version    int64  `json:"version"`
 	// PullRequests are those this run listed to place.
@@ -177,7 +185,7 @@ ORDER BY created_at, number`, r.repository, r.version))
 // call, without listing its history, or the reason it cannot run now (the
 // gate, or a backend reason). Nothing about the price stops a build.
 func (w *FeatureWorker) PlanBuild(ctx context.Context, repository, dir string, o BuildOptions) (backend, model, reason string, err error) {
-	r, err := w.newRun(ctx, repository, dir, FeatureOptions{Manual: true, DryRun: true, Backend: o.Backend, Model: o.Model, building: true})
+	r, err := w.newRun(ctx, repository, dir, FeatureOptions{Manual: true, DryRun: true, Backend: o.Backend, Model: o.Model, building: true, adaptive: o.Adaptive})
 	if err != nil {
 		return "", "", "", err
 	}
@@ -281,6 +289,12 @@ type buildRun struct {
 // version. A dry run reports the estimate in Stopped's place and writes
 // nothing.
 func (w *FeatureWorker) Build(ctx context.Context, repository, dir string, o BuildOptions) (BuildReport, error) {
+	if o.Adaptive {
+		return w.buildAdaptive(ctx, repository, dir, o)
+	}
+	if err := w.Store.requireLegacyBuild(ctx, repository); err != nil {
+		return BuildReport{Repository: repository, Stopped: "workflow_mismatch"}, err
+	}
 	report := BuildReport{Repository: repository}
 	estimate, err := w.EstimateBuild(ctx, repository, dir, o)
 	if err != nil {
@@ -346,7 +360,7 @@ func (w *FeatureWorker) Build(ctx context.Context, repository, dir string, o Bui
 func (b *buildRun) run(ctx context.Context) error {
 	b.notify(BuildReading)
 	var paths SyncReport
-	if err := b.w.readPaths(ctx, b.repository, b.dir, &paths, func() bool {
+	if err := b.w.readPaths(ctx, b.repository, b.dir, &paths, false, func() bool {
 		on, err := b.refresh(ctx)
 		return err != nil || !on
 	}); err != nil {

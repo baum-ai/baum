@@ -106,6 +106,11 @@ format's snapshot, are asked about by number, a page to a query. One is dropped
 only when GitHub says it closed, merged or no longer exists, however the pages
 shifted meanwhile.
 
+**Odd pull requests.** A pull request with more than 100 review requests is
+listed with `review_requests_unknown` set, since the ones past the first 100 are
+not read; it does not fail the repository. A page answered with GraphQL errors
+is asked again for half as many pull requests, like a gateway error.
+
 **Partial results.** Pages read before a failed request are merged into the
 cache and shown, stale, with the error. Nothing is dropped because a failed
 poll did not see it. A failed poll may run again after `failedRetry` (5 s), or
@@ -157,12 +162,16 @@ during a poll returns `github.ErrIdentityChanged` and discards what the poll
 read. A credential that changes under a poll's requests fails them, and what
 was read before stays in the old credential's partition.
 
-Polls of different repositories run at the same time. Each repository has its
-own lock. `Poll`, `Observe`, `Merged` and `Unresolved` take that lock, so a
-call for one repository does not wait for another repository's GitHub
-requests. The exceptions are brief: a poll may wait for another's read of
-`/user/teams`, and for a cache write. `Probe` takes no repository lock. A
-repository's lock is still held across its own poll's GitHub requests. Every
+Polls of different repositories run at the same time. Each repository has two
+locks, so a call for one repository does not wait for another repository's
+GitHub requests. `Poll` and `Seed` take the repository's poll lock, held
+across a poll's GitHub requests, so a repository's polls run one at a time.
+`Observe`, `Merged` and `Unresolved` take only its cache lock, for one read
+and write of the cache, and never wait for a poll under way: that poll applies
+what they recorded again to what it read before it saves its own cache, so a
+merge or thread count recorded during the poll is not undone. The exceptions
+are brief: a poll may wait for another's read of `/user/teams`, and for a
+cache write. `Probe` takes no repository lock. Every
 cache and budget write goes through one service-wide write lock, so
 `app.sqlite` has no more concurrent writers from discovery than before.
 

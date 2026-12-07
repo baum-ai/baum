@@ -14,9 +14,14 @@ import (
 func TestRegistry(t *testing.T) {
 	r := NewRegistry(library.All())
 	names := r.names()
-	want := []string{"flow", "columns", "sequence", "table", "code", "schema_change", "api_change"}
+	want := []string{"path", "graph", "decision", "sequence", "table", "columns", "flow", "code", "schema_change", "api_change"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("types: %v", names)
+	}
+	for _, name := range want[:7] {
+		if typ, _ := r.Get(name); typ.Title == "" || typ.UseWhen == "" || len(typ.Schema) == 0 {
+			t.Errorf("%s lacks a title, a use line or a schema: %+v", name, typ)
+		}
 	}
 	flow, _ := r.Get("flow")
 	if flow.Dedicated || flow.Host || flow.Fill(agent.ReviewV2Prompt{Natives: map[string]string{"flow": "F"}}) != "F" {
@@ -47,7 +52,7 @@ func TestRegistry(t *testing.T) {
 	// A saved type that takes a native name is left out.
 	clash := library.All()[0]
 	clash.Definition.Name = "flow"
-	if got := NewRegistry([]library.Entry{clash}).names(); len(got) != 5 {
+	if got := NewRegistry([]library.Entry{clash}).names(); len(got) != 8 {
 		t.Errorf("a clashing saved type was offered: %v", got)
 	}
 }
@@ -86,6 +91,21 @@ func TestReplySchemas(t *testing.T) {
 	validates(t, "flow", flow.Schema, flowReply)
 	table, _ := r.Get("table")
 	validates(t, "table", table.Schema, tableReply)
+	for name, reply := range map[string]string{
+		"path": `{"type":"path","title":"How an import is written","caption":null,"source":[],
+			"steps":[{"title":"Check the arrival","more":null,"tone":null},{"title":"Save with its origin","more":"Version and origin together.","tone":"new"}],
+			"exits":[{"after":1,"label":"Invalid input","why":null,"outcome":"error before any lock","tone":"bad"}],
+			"skips":[],"band":{"from":1,"to":2,"label":"Under one writer lock"}}`,
+		"graph": `{"type":"graph","title":"Life of a refused session","caption":null,"source":[],
+			"nodes":[{"title":"Stopped","note":null,"tone":null},{"title":"Made again","note":"one new record sent","tone":null}],
+			"edges":[{"from":0,"to":1,"label":"after 22 to 26 h","tone":"new","dashed":null},{"from":1,"to":0,"label":null,"tone":"bad","dashed":true}]}`,
+		"decision": `{"type":"decision","title":"Where a chip click goes","caption":null,"source":[],"subject":null,
+			"rows":[{"when":"it names a directory","when_note":null,"then":"Opens on GitHub","then_note":null,"tone":"muted"},
+				{"when":"otherwise","when_note":null,"then":"Column shows the file","then_note":"whole file at the head","tone":"new"}]}`,
+	} {
+		typ, _ := r.Get(name)
+		validates(t, name, typ.Schema, reply)
+	}
 	// Every object is closed and requires every property, as a strict
 	// structured output needs.
 	for name, schema := range map[string][]byte{"map": MapSchema(types), "section": SectionSchema(types), "context": ContextSchema(), "overview": OverviewSchema()} {

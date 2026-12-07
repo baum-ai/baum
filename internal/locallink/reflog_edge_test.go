@@ -236,14 +236,13 @@ await tools.exec_command({cmd:"git commit -q -m z", workdir:dir});`
 }
 
 func TestReflogLinksCodexCodeModeRebaseByQuotedWorkdir(t *testing.T) {
-	skipWindowsWorkdir(t)
 	r := newReflogRepo(t)
 	wt := r.worktree("quoted", "feature")
 	r.commit(wt, "b.txt", "Feature work", "10:30:00")
 	r.commit(r.main, "c.txt", "Main moves on", "10:40:00")
 	r.git(wt, "10:50:00", "rebase", "-q", "main")
 	rebased := r.git(wt, "10:50:00", "rev-parse", "HEAD")
-	source := `text(await tools.exec_command({cmd:"git rebase main; git status --short --branch","workdir":"` + wt + `","sandbox_permissions":"require_escalated"}))`
+	source := `text(await tools.exec_command({cmd:"git rebase main; git status --short --branch","workdir":"` + lit(wt) + `","sandbox_permissions":"require_escalated"}))`
 	s := reflogSession("session-codex", "codex", r.main, codeModeCall(source, "10:49:58", "10:50:02"))
 	_, links := resolveReflog(t, r, []sessions.Session{s}, r.commits(rebased))
 	assertLinks(t, links, rebased, "session-codex")

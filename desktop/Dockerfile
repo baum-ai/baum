@@ -3,13 +3,10 @@
 # electron-builder's deb and AppImage targets run (fakeroot, binutils' ar for
 # the deb, file, xz); the shared libraries Electron's Chromium needs and Xvfb,
 # so the app and its Playwright harnesses run without a display of the host's;
-# jq and the release's pinned minisign for the updater signing and manifest
+# jq, Python and the release's pinned minisign for updater signing and manifest
 # tests (scripts/updater-manifest-test.sh). Ubuntu 24.04 is the oldest
 # distribution the app supports, and the release workflow builds the Linux
 # bundles in this image. Image index digests pin every architecture's image.
-#
-# The Tauri shell (src/) builds in tauri.Dockerfile, the desktop-test service,
-# until it is removed.
 FROM node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea AS node
 
 FROM ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
@@ -37,6 +34,7 @@ RUN apt-get update \
         libxss1 \
         libxtst6 \
         procps \
+        python3 \
         xauth \
         xdg-utils \
         xvfb \

@@ -118,6 +118,9 @@ type Options struct {
 	// Threads are the review threads to address; Replies posts baum's
 	// replies on those the agent addressed, after the push.
 	Threads []Thread
+	// Reviews are the summaries of changes-requested reviews to address;
+	// baum replies to none of them.
+	Reviews []Review
 	// Chat, when set, is a reviewer's conversation with the agent that wrote
 	// the review, describing a change to make: untrusted data in the prompt.
 	Chat    *ChatContext
@@ -155,6 +158,10 @@ type Options struct {
 	// Transcript, when set, receives the agent's steps (agent.Request.Transcript).
 	Transcript func(agent.TranscriptEntry)
 }
+
+// hasReviewText: the prompt holds reviewers' words, threads or review
+// summaries.
+func (o Options) hasReviewText() bool { return len(o.Threads) > 0 || len(o.Reviews) > 0 }
 
 func (o Options) hasChat() bool { return o.Chat != nil && len(o.Chat.Turns) > 0 }
 
@@ -261,13 +268,13 @@ func Run(ctx context.Context, o Options) (out Outcome, err error) {
 		}
 	}
 	answers := map[string]Answer{}
-	if len(conflicts) > 0 || o.Checks || len(o.Threads) > 0 || o.hasChat() {
+	if len(conflicts) > 0 || o.Checks || o.hasReviewText() || o.hasChat() {
 		progress("fixing")
 		scratch := filepath.Join(dir, "tmp")
 		if err := os.Mkdir(scratch, 0o700); err != nil {
 			return out, fail(ReasonGit, err)
 		}
-		text, tag, err := buildPrompt(ctx, task{Repository: o.Repository.String(), Number: o.Number, Title: o.Title, HeadRef: o.HeadRef, BaseRef: o.BaseRef, Conflicts: conflicts, Merged: o.Conflicts && len(conflicts) == 0, Checks: o.Evidence, Threads: o.Threads, Chat: o.Chat, Prompts: o.Prompts, Network: o.Network, Scratch: scratch}, o.Conflicts, o.Checks)
+		text, tag, err := buildPrompt(ctx, task{Repository: o.Repository.String(), Number: o.Number, Title: o.Title, HeadRef: o.HeadRef, BaseRef: o.BaseRef, Conflicts: conflicts, Merged: o.Conflicts && len(conflicts) == 0, Checks: o.Evidence, Threads: o.Threads, Reviews: o.Reviews, Chat: o.Chat, Prompts: o.Prompts, Network: o.Network, Scratch: scratch}, o.Conflicts, o.Checks)
 		if err != nil {
 			return out, fail(ReasonBackend, err)
 		}
@@ -354,7 +361,7 @@ func Run(ctx context.Context, o Options) (out Outcome, err error) {
 	if !descends {
 		return out, fail(ReasonHistoryRewritten, errors.New("the result does not build on the pull request's head; baum never rewrites a branch's history"))
 	}
-	if err := guard(ctx, checkout, head, (len(o.Threads) > 0 || o.hasChat()) && !o.AllowWorkflows); err != nil {
+	if err := guard(ctx, checkout, head, (o.hasReviewText() || o.hasChat()) && !o.AllowWorkflows); err != nil {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
@@ -477,7 +484,7 @@ func commitMessage(o Options, merged bool) string {
 	if o.Checks {
 		done = append(done, "failing checks fixed")
 	}
-	if len(o.Threads) > 0 {
+	if o.hasReviewText() {
 		done = append(done, "review comments addressed")
 	}
 	if o.hasChat() {
@@ -496,7 +503,7 @@ func commitMessage(o Options, merged bool) string {
 		return fmt.Sprintf("Merge branch '%s' into %s\n\n%s by an agent (%s) through baum, on request.", o.BaseRef, o.HeadRef, what, agentName)
 	case o.hasChat():
 		return fmt.Sprintf("Make the change from a conversation\n\nChanged by an agent (%s) through baum, on request.", agentName)
-	case o.Checks && len(o.Threads) > 0:
+	case o.Checks && o.hasReviewText():
 		return fmt.Sprintf("Fix failing checks and address review comments\n\n%s by an agent (%s) through baum, on request.", what, agentName)
 	case o.Checks:
 		return fmt.Sprintf("Fix failing checks\n\nChanged by an agent (%s) through baum, on request.", agentName)

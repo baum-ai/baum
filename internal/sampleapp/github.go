@@ -100,13 +100,22 @@ func (g gitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		body = map[string]any{"full_name": repository, "default_branch": "main", "permissions": map[string]any{"push": true}}
 	case r.Method == http.MethodGet:
 		pr := g.prs[number]
-		body = map[string]any{"state": "open", "title": pr.Title, "mergeable": true, "mergeable_state": "clean",
+		body = map[string]any{"state": "open", "title": pr.Title, "body": sampleBody(number), "html_url": pr.URL, "mergeable": true, "mergeable_state": "clean",
 			"head": map[string]any{"sha": pr.HeadSHA, "ref": pr.HeadRef, "repo": map[string]any{"full_name": repository}},
 			"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": repository}}, "user": map[string]any{"login": pr.Author}}
 	default:
 		body = g.graphQL(r)
 	}
 	return respond(r, http.StatusOK, body)
+}
+
+func sampleBody(number int) string {
+	for _, pl := range append([]pull{newestFirst}, openPulls...) {
+		if pl.number == number {
+			return pl.body
+		}
+	}
+	return ""
 }
 
 // checkRuns are the checks of a commit: passing, except on the branch

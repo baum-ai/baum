@@ -68,7 +68,7 @@ export const HOST_CHECK_TIMEOUT = 1_000;
  *  may start after the app does. */
 export const HOST_WAIT = 10_000;
 
-// The daemon's request deadlines, as the Rust client set them.
+// The daemon's request deadlines.
 export const POLL_TIMEOUT = 5_000;
 /** Diagnostics run the doctor's checks; the daemon gives them up to 45 s. */
 export const DIAGNOSTICS_TIMEOUT = 50_000;
@@ -77,6 +77,10 @@ export const PLAN_USAGE_TIMEOUT = 20_000;
 
 /** The prefix of a waiting session's menu id, before its `agent:id` key. */
 export const SESSION_PREFIX = "session:";
+/** The sessions waiting on the user the menu lists before "N more waiting…". */
+export const MAX_WAITING_SESSIONS = 5;
+/** The menu item that stands for the waiting sessions past the cap. */
+export const MORE_SESSIONS_ID = "more-sessions";
 /** The window menu's own item, so its events never match the tray's. */
 export const MENU_LOGIN = "menu-login";
 /** The window menu's Help item; the tray's is "report". */
@@ -98,7 +102,7 @@ export const NO_TRAY_PROMPT =
 
 /** The daemon's app API over loopback HTTP. Each call resolves with the
  *  response body of a successful answer (200, or 202 for the catch-up) and
- *  rejects with an Error otherwise, as the Rust client's `get` did.
+ *  rejects with an Error otherwise.
  *  `timeoutMs` is the deadline per read and write. */
 export interface DaemonApi {
   get(path: string, timeoutMs?: number): Promise<string>;
@@ -167,9 +171,12 @@ export function menuSpec(view: View, login: boolean, at: number): MenuItemSpec[]
   for (const alert of view.attention) {
     entries.push(item(alert.id, `${alert.text} · ${alert.action}`, true));
   }
-  for (const needs of view.needs) {
+  for (const needs of view.needs.slice(0, MAX_WAITING_SESSIONS)) {
     entries.push(item(`${SESSION_PREFIX}${needs.key}`, `${needs.title} · ${needs.detail}`, true));
   }
+  // The rest are in the app, which "Open baum" opens.
+  const more = view.needs.length - MAX_WAITING_SESSIONS;
+  if (more > 0) entries.push(item(MORE_SESSIONS_ID, `${more} more waiting…`, true));
   if (view.usage.length > 0) {
     entries.push(separator("separator-usage"));
     entries.push(item("usage", "Plan usage left", false));
@@ -291,6 +298,7 @@ export type Action =
 export function route(id: string, isNotificationId: (id: string) => boolean): Action {
   switch (id) {
     case "open":
+    case MORE_SESSIONS_ID:
       return { kind: "open" };
     case "summary":
       return { kind: "jobs" };

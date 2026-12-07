@@ -18,10 +18,10 @@ function copyDirectory(source: string, destination: string) {
   }
 }
 
-// The same build supplies the daemon app and Tauri's own screens: setup, the
-// tray panel, and the connecting screen the window opens on, which becomes
-// Tauri's index.html. The connecting screen and the tray panel are taken out
-// of the daemon's copy.
+// The same build supplies the daemon app and the desktop app's own screens
+// (../desktop/dist): setup, the tray panel, and the connecting screen the
+// window opens on, which becomes index.html there. The connecting screen and
+// the tray panel are taken out of the daemon's copy.
 function desktopBundle(): Plugin {
   let output = "";
   return {
@@ -86,6 +86,9 @@ export default defineConfig(({ mode }) => ({
       ? [desktopDevelopment(process.env.BAUM_DESKTOP_DEV_DIR, process.env.BAUM_DESKTOP_DAEMON_HOST)]
       : []),
   ],
+  // The viewer's highlight worker loads each grammar on demand, which only an
+  // ES module worker can split into chunks.
+  worker: { format: "es" },
   build: {
     assetsInlineLimit: 0,
     outDir: "../internal/localapp/dist",
