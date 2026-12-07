@@ -1,10 +1,8 @@
 package linear
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,23 +26,11 @@ const (
 	maxCandidates    = 30
 )
 
-type issueNode struct {
-	Identifier, Title, URL, Description string
-	State                               struct{ Name string }
-	Comments                            struct{ Nodes []comment }
-}
-
 // teamKeys are a workspace's team keys, read at most hourly.
 type teamKeys struct {
 	workspace string
 	keys      map[string]bool
 	at        time.Time
-}
-
-type comment struct {
-	Body      string
-	CreatedAt time.Time
-	User      struct{ Name string }
 }
 
 // Context reads the issues of the connected workspace that the pull request
@@ -84,16 +70,11 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		return nil, nil
 	}
 	// The person may have disconnected or switched workspaces meanwhile.
-	p.mu.Lock()
-	if p.reconnect || p.load(ctx) != nil || p.credential.Workspace != workspace {
-		p.mu.Unlock()
+	current, token, ok, err := p.access(ctx)
+	if !ok || current != workspace {
 		return nil, nil
 	}
-	token, err := p.token(ctx)
-	if err == errReconnect {
-		p.reconnect = true
-		p.cache = nil
-	}
+	p.mu.Lock()
 	teams := p.teams
 	p.mu.Unlock()
 	// Without the team keys, which only filter identifiers in text, links
@@ -112,6 +93,7 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 			p.teams = teams
 			p.mu.Unlock()
 		} else if teamsErr == errReconnect {
+			p.refused(token)
 			err = teamsErr
 		}
 	}
@@ -132,7 +114,7 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	// so in one shared request a single identifier that names no issue
 	// would void every answer. Here it is answered with an error and only
 	// skipped.
-	issues := make([]*issueNode, len(candidates))
+	issues := make([]*detailNode, len(candidates))
 	if err == nil {
 		errs := make([]error, len(candidates))
 		var wg sync.WaitGroup
@@ -141,27 +123,15 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
-				var data struct{ Issue *issueNode }
-				errs[n] = p.query(ctx, token, `query($id:String!){issue(id:$id){identifier title url description state{name} comments(first:50,orderBy:createdAt){nodes{body createdAt user{name}}}}}`, map[string]string{"id": key}, &data)
-				issues[n] = data.Issue
+				issues[n], errs[n] = p.fetchIssue(ctx, token, key)
 			})
 		}
 		wg.Wait()
 		for _, e := range errs {
-			if e != nil && e != errAnswered && (err == nil || e == errReconnect) {
+			if e != nil && e != errNotFound && (err == nil || e == errReconnect) {
 				err = e
 			}
 		}
-	}
-	// A refused token marks only the connection it came from: the person
-	// may have connected again meanwhile.
-	if err == errReconnect && token != "" {
-		p.mu.Lock()
-		if current := cmp.Or(p.rotated, p.credential); current != nil && current.Access == token {
-			p.reconnect = true
-			p.cache = nil
-		}
-		p.mu.Unlock()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("linked Linear issues unavailable: %w", err)
@@ -176,10 +146,6 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 			continue
 		}
 		found[i.Identifier] = true
-		u, err := url.Parse(i.URL)
-		if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
-			continue
-		}
 		items = append(items, bundle.ContextItem{Source: "linear", Kind: "issue", Key: i.Identifier, Title: i.Title, State: i.State.Name, URL: i.URL, Body: issueBody(i)})
 	}
 	items = items[:min(len(items), maxContextIssues)]
@@ -193,7 +159,7 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 // issueBody is the description, then the newest comments that fit in
 // bundle.MaxContextBodyBytes, oldest first: a long discussion loses its
 // earliest comments, never the latest decisions.
-func issueBody(i *issueNode) string {
+func issueBody(i *detailNode) string {
 	description := strings.TrimSpace(i.Description)
 	if len(description) > bundle.MaxContextBodyBytes/2 {
 		description = bundle.CutText(description, bundle.MaxContextBodyBytes/2)
@@ -202,10 +168,14 @@ func issueBody(i *issueNode) string {
 	// newest comment off the end.
 	budget := bundle.MaxContextBodyBytes - len(description) - 64
 	comments := slices.Clone(i.Comments.Nodes)
-	slices.SortFunc(comments, func(a, b comment) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	slices.SortFunc(comments, func(a, b commentNode) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	var kept []string
 	for _, c := range comments {
-		entry := fmt.Sprintf("Comment by %s, %s:\n%s", cmp.Or(c.User.Name, "someone"), c.CreatedAt.Format(time.DateOnly), strings.TrimSpace(c.Body))
+		author := "someone"
+		if c.User != nil && c.User.Name != "" {
+			author = c.User.Name
+		}
+		entry := fmt.Sprintf("Comment by %s, %s:\n%s", author, c.CreatedAt.Format(time.DateOnly), strings.TrimSpace(c.Body))
 		if len(entry)+2 > budget {
 			if len(kept) > 0 || budget < 512 {
 				break

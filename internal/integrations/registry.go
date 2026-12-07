@@ -57,6 +57,10 @@ type IssueDetail struct {
 // visible, or the provider is not connected.
 var ErrIssueNotFound = errors.New("issue not found")
 
+// ErrIssueUnavailable is a read that failed, such as during an outage, so
+// the issue may still exist.
+var ErrIssueUnavailable = errors.New("issue unavailable")
+
 // An IssueReader reads one issue by the key its IssueResolver lists.
 type IssueReader interface {
 	Issue(ctx context.Context, key string) (IssueDetail, error)

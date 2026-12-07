@@ -31,6 +31,9 @@ in daemon memory for five minutes and cleared on account changes. Opening one
 linked issue in the app also reads that issue's description, state, labels
 and first 50 comments by its identifier (`Issue`, served as
 `GET /api/prs/issue?id=linear:DEMO-12`). That read is not cached, and it needs
-the identifier to look like one and the returned URL to be on linear.app. Run
+the identifier to look like one and the returned URL to be on linear.app. An
+unknown issue answers 404 and a failed read, such as during an outage, 502.
+Both reads share one query and hold the provider's lock only while they get the
+token, so a slow Linear never holds up another read. Run
 `just oss-go test -race ./internal/integrations/...` to exercise callback
 handling, refresh and lookup with a simulated Linear API.

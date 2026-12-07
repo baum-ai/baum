@@ -38,7 +38,7 @@ func TestIssueDetail(t *testing.T) {
 		len(got.Comments) != 2 || got.Comments[0].Author != "Ann" || got.Comments[1].Author != "" || got.CreatedAt.Year() != 2026 {
 		t.Fatalf("%+v", got)
 	}
-	if len(queries) != 1 || !strings.Contains(queries[0], "comments(first:50)") || !strings.HasSuffix(queries[0], " DEMO-12") {
+	if len(queries) != 1 || !strings.Contains(queries[0], "comments(first:50,orderBy:createdAt)") || !strings.HasSuffix(queries[0], " DEMO-12") {
 		t.Fatalf("queries %v", queries)
 	}
 	for _, key := range []string{"", "DEMO", "12", "DEMO-12 ", "DEMO-1\"){x}", "../x-1"} {
@@ -56,6 +56,15 @@ func TestIssueDetail(t *testing.T) {
 	reply = `{"data":{"issue":null}}`
 	if _, err := p.Issue(ctx, "DEMO-13"); !errors.Is(err, integrations.ErrIssueNotFound) {
 		t.Fatalf("no issue: %v", err)
+	}
+	reply = `{"data":null,"errors":[{"message":"Entity not found: Issue"}]}`
+	if _, err := p.Issue(ctx, "DEMO-14"); !errors.Is(err, integrations.ErrIssueNotFound) {
+		t.Fatalf("unknown issue: %v", err)
+	}
+	// An outage is not an unknown issue.
+	reply = `{"errors":[{"message":"Internal server error"}]}`
+	if _, err := p.Issue(ctx, "DEMO-12"); !errors.Is(err, integrations.ErrIssueUnavailable) {
+		t.Fatalf("outage: %v", err)
 	}
 	if err := p.Disconnect(ctx); err != nil {
 		t.Fatal(err)

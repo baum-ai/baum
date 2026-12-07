@@ -2,13 +2,13 @@ package linear
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -25,8 +25,8 @@ type cachedIssue struct {
 	at    time.Time
 }
 
-// query posts a GraphQL query. Linear answering with errors, as for an
-// identifier that names no issue, is errAnswered.
+// query posts a GraphQL query. An identifier that names no issue is
+// errNotFound; an outage, a rate limit or any other error is errRequest.
 func (p *Provider) query(ctx context.Context, token, query string, vars any, data any) error {
 	b, err := json.Marshal(map[string]any{"query": query, "variables": vars})
 	if err != nil {
@@ -48,20 +48,15 @@ func (p *Provider) query(ctx context.Context, token, query string, vars any, dat
 	}
 	var out struct {
 		Data   json.RawMessage
-		Errors []struct {
-			Extensions struct{ Code string }
-		}
+		Errors []struct{ Message string }
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out) != nil {
 		return errRequest
 	}
-	// An outage or a rate limit is a failed request, not an answer.
-	if len(out.Errors) > 0 && resp.StatusCode < 500 && !slices.ContainsFunc(out.Errors, func(e struct{ Extensions struct{ Code string } }) bool {
-		return e.Extensions.Code == "RATELIMITED"
-	}) {
-		return errAnswered
+	if resp.StatusCode < 500 && len(out.Errors) == 1 && strings.HasPrefix(out.Errors[0].Message, "Entity not found") {
+		return errNotFound
 	}
-	if resp.StatusCode != 200 || json.Unmarshal(out.Data, data) != nil {
+	if resp.StatusCode != 200 || len(out.Errors) > 0 || json.Unmarshal(out.Data, data) != nil {
 		return errRequest
 	}
 	return nil
@@ -126,53 +121,99 @@ func (p *Provider) Issues(ctx context.Context, text string) []integrations.Issue
 	return issues
 }
 
+// detailFields are what an issue read asks Linear for.
+const detailFields = `identifier title url description createdAt creator{name} state{name type} labels{nodes{name}} comments(first:50,orderBy:createdAt){nodes{body createdAt url user{name}}}`
+
+// detailNode is an issue as Linear answers detailFields.
+type detailNode struct {
+	Identifier, Title, URL, Description string
+	CreatedAt                           time.Time
+	Creator                             *struct{ Name string }
+	State                               struct{ Name, Type string }
+	Labels                              struct{ Nodes []struct{ Name string } }
+	Comments                            struct{ Nodes []commentNode }
+}
+
+type commentNode struct {
+	Body, URL string
+	CreatedAt time.Time
+	User      *struct{ Name string }
+}
+
+// access returns the connected workspace and a token for it, holding p.mu
+// only meanwhile, so a slow query never holds up another read. ok is false
+// when Linear is not connected or needs reconnecting.
+func (p *Provider) access(ctx context.Context) (workspace, token string, ok bool, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.clientID == "" || p.reconnect || p.load(ctx) != nil {
+		return "", "", false, nil
+	}
+	token, err = p.token(ctx)
+	if err == errReconnect {
+		p.reconnect = true
+		p.cache = nil
+	}
+	return p.credential.Workspace, token, true, err
+}
+
+// refused marks the connection for reconnecting when Linear refused token
+// and it is still the current one: the person may have connected again
+// meanwhile.
+func (p *Provider) refused(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if current := cmp.Or(p.rotated, p.credential); current != nil && current.Access == token {
+		p.reconnect = true
+		p.cache = nil
+	}
+}
+
+// fetchIssue reads one issue by upper-case key, without p.mu. An issue
+// whose link is not Linear's is errNotFound.
+func (p *Provider) fetchIssue(ctx context.Context, token, key string) (*detailNode, error) {
+	var data struct{ Issue *detailNode }
+	err := p.query(ctx, token, `query($id:String!){issue(id:$id){`+detailFields+`}}`, map[string]string{"id": key}, &data)
+	if err == errReconnect {
+		p.refused(token)
+	}
+	if err != nil {
+		return nil, err
+	}
+	i := data.Issue
+	if i == nil || i.Identifier == "" {
+		return nil, errNotFound
+	}
+	if u, err := url.Parse(i.URL); err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil {
+		return nil, errNotFound
+	}
+	return i, nil
+}
+
 // Issue reads one issue of the connected workspace with its description and
-// its first 50 comments. Any failure, a workspace that is not connected
-// included, is integrations.ErrIssueNotFound.
+// its first 50 comments. An unknown issue, or Linear not connected, is
+// integrations.ErrIssueNotFound; a failed read is
+// integrations.ErrIssueUnavailable.
 func (p *Provider) Issue(ctx context.Context, key string) (integrations.IssueDetail, error) {
 	none := integrations.IssueDetail{}
 	if !keyPattern.MatchString(key) {
 		return none, integrations.ErrIssueNotFound
 	}
-	key = strings.ToUpper(key)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.clientID == "" || p.reconnect || p.load(ctx) != nil {
-		return none, integrations.ErrIssueNotFound
-	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	token, err := p.token(ctx)
-	var data struct {
-		Issue *struct {
-			Identifier, Title, URL, Description string
-			CreatedAt                           time.Time
-			Creator                             *struct{ Name string }
-			State                               struct{ Name, Type string }
-			Labels                              struct{ Nodes []struct{ Name string } }
-			Comments                            struct {
-				Nodes []struct {
-					Body, URL string
-					CreatedAt time.Time
-					User      *struct{ Name string }
-				}
-			}
-		}
+	_, token, ok, err := p.access(ctx)
+	if !ok {
+		return none, integrations.ErrIssueNotFound
 	}
+	var i *detailNode
 	if err == nil {
-		err = p.query(ctx, token, `query($id:String!){issue(id:$id){identifier title url description createdAt creator{name} state{name type} labels{nodes{name}} comments(first:50){nodes{body createdAt url user{name}}}}}`, map[string]string{"id": key}, &data)
+		i, err = p.fetchIssue(ctx, token, strings.ToUpper(key))
 	}
-	if err == errReconnect {
-		p.reconnect = true
-		p.cache = nil
-	}
-	if err != nil || data.Issue == nil {
+	if err == errNotFound {
 		return none, integrations.ErrIssueNotFound
 	}
-	i := data.Issue
-	u, err := url.Parse(i.URL)
-	if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
-		return none, integrations.ErrIssueNotFound
+	if err != nil {
+		return none, integrations.ErrIssueUnavailable
 	}
 	detail := integrations.IssueDetail{
 		Issue:     integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name, StateType: i.State.Type},

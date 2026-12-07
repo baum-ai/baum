@@ -130,10 +130,10 @@ func TestContextReadsNamedIssues(t *testing.T) {
 }
 
 func TestIssueBodyKeepsTheNewestComments(t *testing.T) {
-	i := &issueNode{Description: "Build it."}
+	i := &detailNode{Description: "Build it."}
 	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	for n := range 40 {
-		i.Comments.Nodes = append(i.Comments.Nodes, comment{Body: fmt.Sprintf("note %d ", n) + strings.Repeat("x", 400), CreatedAt: start.AddDate(0, 0, n)})
+		i.Comments.Nodes = append(i.Comments.Nodes, commentNode{Body: fmt.Sprintf("note %d ", n) + strings.Repeat("x", 400), CreatedAt: start.AddDate(0, 0, n)})
 	}
 	slices.Reverse(i.Comments.Nodes)
 	body := issueBody(i)
@@ -143,7 +143,7 @@ func TestIssueBodyKeepsTheNewestComments(t *testing.T) {
 	if !strings.HasSuffix(body, "note 39 "+strings.Repeat("x", 400)) || strings.Contains(body, "note 0 ") {
 		t.Fatal("the newest comments were not the ones kept")
 	}
-	long := &issueNode{Comments: struct{ Nodes []comment }{[]comment{{Body: strings.Repeat("y", 3*bundle.MaxContextBodyBytes)}}}}
+	long := &detailNode{Comments: struct{ Nodes []commentNode }{[]commentNode{{Body: strings.Repeat("y", 3*bundle.MaxContextBodyBytes)}}}}
 	if body := issueBody(long); len(body) > bundle.MaxContextBodyBytes || !strings.HasSuffix(body, "[…]") {
 		t.Fatalf("a long newest comment was not cut: %d bytes", len(body))
 	}
