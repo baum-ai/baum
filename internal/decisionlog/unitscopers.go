@@ -172,6 +172,10 @@ var LinearScopers = []string{LinearIssueScoperName, LinearProjectScoperName}
 func (u *UnitScopers) Disconnected(ctx context.Context, repository string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	before, err := u.Units.Candidates(ctx, repository)
+	if err != nil {
+		return err
+	}
 	removed := false
 	for _, name := range LinearScopers {
 		current, err := u.Units.Units(ctx, repository, name)
@@ -189,7 +193,7 @@ func (u *UnitScopers) Disconnected(ctx context.Context, repository string) error
 	if !removed {
 		return nil
 	}
-	return u.choose(ctx, repository, true)
+	return u.choose(ctx, repository, before)
 }
 
 // choose chooses among the repository's units (reviewgroups.Choose), with
