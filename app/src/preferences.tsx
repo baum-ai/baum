@@ -33,6 +33,9 @@ type Preferences = {
   /** How the review page lays out How it works: a page per section, or
    *  every section on one scrolling page. */
   how_it_works: HowItWorksChoice;
+  /** Whether the Pull requests list folds a review unit's pull requests into
+   *  one row, as the Inbox always does. */
+  pull_request_units: boolean;
   /** The theme of each slot, by id: the `theme` setting picks the slot in use. */
   light_theme: string;
   dark_theme: string;
@@ -64,6 +67,7 @@ const defaults: Preferences = {
   page_modifier: "",
   sidebar: "pinned",
   how_it_works: "pages",
+  pull_request_units: false,
   light_theme: "default-light",
   dark_theme: "default-dark",
   themes: builtinThemes,
@@ -123,6 +127,7 @@ function normalize(saved: Partial<Preferences>): Preferences {
         : "",
     sidebar: saved.sidebar === "folded" ? "folded" : "pinned",
     how_it_works: saved.how_it_works === "one_page" ? "one_page" : "pages",
+    pull_request_units: saved.pull_request_units === true,
     light_theme: slotId(saved.light_theme, "light"),
     dark_theme: slotId(saved.dark_theme, "dark"),
     themes,
@@ -136,6 +141,7 @@ function samePreferences(a: Preferences, b: Preferences) {
     a.page_modifier === b.page_modifier &&
     a.sidebar === b.sidebar &&
     a.how_it_works === b.how_it_works &&
+    a.pull_request_units === b.pull_request_units &&
     a.light_theme === b.light_theme &&
     a.dark_theme === b.dark_theme &&
     JSON.stringify(a.themes) === JSON.stringify(b.themes)

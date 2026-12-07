@@ -386,11 +386,12 @@ Every grouping takes this route, a person's group and a stack too:
 
 The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
-in form a unit (see `internal/decisionlog`, "Session scoper"). A repository's
-settings turn on, beside it, Linear scopers (`linear_issue`, `linear_project`;
-`internal/decisionlog`, "Linear scopers"), the time-window scoper
-(`time_window`, "Time-window scoper" there), whose units hold commits without
-a pull request, or the feature scoper (`feature`, "Feature scoper" there);
+in form a unit (see `internal/decisionlog`, "Session scoper"). Beside it, the
+Linear scopers (`linear_issue`, `linear_project`; `internal/decisionlog`,
+"Linear scopers") are on by default, and a repository's settings turn on the
+time-window scoper (`time_window`, "Time-window scoper" there), whose units
+hold commits without a pull request, or the feature scoper (`feature`,
+"Feature scoper" there);
 each keeps its own units ("Turning scopers on" there), beside the group
 scopers' units.
 `baum internal units <owner/name>` prints a repository's units as JSON.
@@ -425,13 +426,18 @@ units, and only the lookup of its units:
   for at most 2 seconds, then marked not read. A part that cannot be read is
   left out or marked as not read, and nothing fails the review.
 - **What.** For each unit (the three newest when there are more): its
-  kind, title and intent; its Linear issues through the Linear source,
+  kind, and its title and intent unless empty; its Linear issues through the Linear source,
   looking up besides the unit's own the keys the unit's pull requests'
   titles and branches name (this pull request's first), each issue as one
   quoted block (title, state, project, link and description, quoted once),
   or marked as not read with the parts Linear did not give; and its other
   pull requests (12 at most), each with its number, state and title from
-  the review index and its latest saved review's summary, or marked not
+  the review index ("open, approved in the app" when the reader approved
+  it at its head in the app), how its branches meet this pull request's
+  and what that means for merging (this one stacked on an open one that
+  merges first, on a merged one to retarget from, or on a closed one; one
+  stacked on this one; when something stacks, the others into the same
+  base branch), and its latest saved review's summary, or marked not
   reviewed. Never their code.
 - **Bounds.** It is masked like the bundle and kept within 32 KiB
   (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,

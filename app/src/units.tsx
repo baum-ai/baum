@@ -1,10 +1,12 @@
-import { type ReactNode, useContext, useEffect, useId, useState } from "react";
+import { type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { cn, FOCUS_RING } from "@baum/viewer/components/classnames";
 import {
   ChevronRightIcon,
   CircleCheckIcon,
   MergeIcon,
   SessionsIcon,
 } from "@baum/viewer/components/icons";
+import { Markdown } from "@baum/viewer/components/markdown";
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
@@ -427,7 +429,7 @@ function UnitFold({
           >
             {/* The line above may cut a long title short. */}
             <p className="text-base font-medium text-primary">{unit.title}</p>
-            <p className="text-base text-secondary">{unit.intent}</p>
+            <UnitIntentText intent={unit.intent} className="text-base text-secondary" />
           </UnitMembers>
         </section>
       ) : null}
@@ -691,6 +693,16 @@ export function UnitMembers({
   );
 }
 
+/** A unit's intent as its scoper wrote it: a Linear issue's or project's
+ *  description is Markdown, rendered without raw HTML. */
+export function UnitIntentText({ intent, className }: { intent: string; className?: string }) {
+  return (
+    <Markdown html={false} className={className}>
+      {intent}
+    </Markdown>
+  );
+}
+
 /** A unit's page's head line: its intent, then its members folded to a line
  *  ("3 pull requests · 2 issues") that opens to each with why it is in the
  *  unit, as the pull request page's "Part of" does. Until the unit is read,
@@ -718,7 +730,7 @@ export function UnitAbout({
   const { issues, count: issueCount } = useUnitIssues(unit, open);
   return (
     <div className="local-group-fold">
-      {intent ? <p className="text-base text-secondary">{intent}</p> : null}
+      {intent ? <UnitIntent text={intent} /> : null}
       <button
         type="button"
         className="local-group-toggle"
@@ -759,6 +771,52 @@ export function UnitAbout({
             <LoadingStatus block>Loading the unit…</LoadingStatus>
           )}
         </section>
+      ) : null}
+    </div>
+  );
+}
+
+/** A unit's intent, held to three lines with the rest a click away: a
+ *  Linear unit's intent is its issue's or project's whole description, and
+ *  the review is under it. */
+function UnitIntent({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const id = useId();
+  // Whether the folded text runs past its three lines, measured as it is
+  // drawn and when the page's width changes; an open one keeps its Less.
+  useEffect(() => {
+    const element = body.current;
+    if (!element || open || typeof ResizeObserver === "undefined") return;
+    const check = () => setLong(element.scrollHeight > element.clientHeight + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text, open]);
+  return (
+    <div>
+      <div
+        ref={body}
+        id={id}
+        className={cn("text-base text-secondary [overflow-wrap:anywhere]", !open && "line-clamp-3")}
+      >
+        <UnitIntentText intent={text} />
+      </div>
+      {long || open ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((o) => !o)}
+          className={cn(
+            "cursor-pointer rounded-xs text-base text-link hover:underline",
+            FOCUS_RING,
+          )}
+        >
+          {open ? "Less" : "More"}
+        </button>
       ) : null}
     </div>
   );

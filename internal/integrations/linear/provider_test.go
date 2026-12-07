@@ -132,8 +132,16 @@ func TestConnectLookupRefreshDisconnect(t *testing.T) {
 	if reads != 1 {
 		t.Fatal("issue fetch count", reads)
 	}
+	// Disconnecting tells the daemon, so the Linear units go.
+	disconnected := make(chan struct{})
+	p.Disconnected = func() { close(disconnected) }
 	if err := p.Disconnect(ctx); err != nil || len(p.Issues(ctx, description)) != 0 {
 		t.Fatal("disconnect", err)
+	}
+	select {
+	case <-disconnected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Disconnected was not called")
 	}
 }
 
