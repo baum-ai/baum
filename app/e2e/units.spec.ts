@@ -354,7 +354,7 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(members.getByRole("link", { name: "Improve review navigation" })).toBeVisible();
   await expect(members.getByRole("link", { name: "Reuse the hosted PR page" })).toBeVisible();
   // No other unit holds its work: no list of other groupings.
-  await expect(members.getByText("Also grouped as")).toHaveCount(0);
+  await expect(members.getByText(/^Grouped \d+ other ways?$/)).toHaveCount(0);
   await shoot(page, "unit-members");
   await fold.click();
 
@@ -573,7 +573,9 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
   await expect(members.getByText("Opened by session live-e2e.")).toHaveCount(2);
   // The fixture's sprint unit holds #3 and #7 too, and lost the choice.
   const sprint = members.locator(".local-unit-alternative");
-  await expect(members.getByText("Also grouped as")).toBeVisible();
+  // Folded shut until opened.
+  await expect(sprint).toBeHidden();
+  await members.getByText("Grouped 1 other way").click();
   await expect(sprint).toHaveCount(1);
   await expect(sprint.getByText("Sprint", { exact: true })).toBeVisible();
   await expect(sprint.getByText("Sprint 48")).toBeVisible();
@@ -682,7 +684,10 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   await page.getByRole("button", { name: "2 pull requests · 1 issue · 1 session" }).click();
   const members = page.getByRole("region", { name: "Unit members" });
   const others = members.locator(".local-unit-alternative");
-  await expect(members.getByText("Also grouped as")).toBeVisible();
+  const fold = members.getByText("Grouped 2 other ways");
+  await expect(others.first()).toBeHidden();
+  await shoot(page, "unit-alternatives-folded", fold);
+  await fold.click();
   await expect(others).toHaveCount(2);
   await expect(others.first()).toContainText("Sprint");
   await expect(others.first()).toContainText("Sprint 48");
@@ -729,6 +734,7 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   await expect(page.getByRole("heading", { level: 1, name: "Sprint 48" })).toBeVisible();
   await expect(page.getByText("Edited by you")).toBeVisible();
   await page.getByRole("button", { name: "3 pull requests" }).click();
+  await page.getByText("Grouped 1 other way").click();
   const left = page
     .getByRole("region", { name: "Unit members" })
     .locator(".local-unit-alternative");

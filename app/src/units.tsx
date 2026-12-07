@@ -631,66 +631,73 @@ export function UnitMembers({
         </UnitList>
       ) : null}
       {unit.alternatives?.length ? (
-        <UnitList label="Also grouped as">
-          {unit.alternatives.map((other) => (
-            <li key={other.id} className="local-unit-alternative">
-              <div className="local-group-member-title">
-                <span className="local-unit-this">
-                  <Badge size="compact" className="flex-none">
-                    {scoperLabel(other)}
-                  </Badge>
-                  <span className="local-unit-name" title={other.title}>
-                    {other.title || "Review unit"}
-                  </span>
-                </span>
-                <span className="local-group-member-state">
-                  {other.pull_requests.map((p) => {
-                    // A pull request this page's unit holds too.
-                    const shared = unit.pull_requests.some((q) => q.number === p.number);
-                    const mark = {
-                      title: shared ? `${p.title} · also in this unit` : p.title,
-                      className: shared ? "local-unit-shared" : undefined,
-                    };
-                    return p.review_page ? (
-                      <ViewerLink
-                        key={p.number}
-                        {...mark}
-                        href={appURL(
-                          `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
-                        )}
-                      >
-                        <PullNumber pull={p} approved={approved} />
-                        {shared ? <span className="sr-only"> (also in this unit)</span> : null}
-                      </ViewerLink>
-                    ) : (
-                      <span key={p.number} {...mark}>
-                        <PullNumber pull={p} approved={approved} />
-                        {shared ? <span className="sr-only"> (also in this unit)</span> : null}
-                      </span>
-                    );
-                  })}
-                  {other.chosen_over || other.choice ? (
-                    <span className="text-secondary">
-                      {!other.chosen_over
-                        ? other.choice
-                        : `${unit.scoper === "manual" ? "You" : "baum"} chose this page's unit instead.${other.chosen_why ? ` ${other.chosen_why}` : ""}`}
+        // Rarely wanted: folded shut under one line, opened to switch.
+        <details className="local-unit-list local-unit-others">
+          <summary>
+            Grouped {unit.alternatives.length}{" "}
+            {unit.alternatives.length === 1 ? "other way" : "other ways"}
+          </summary>
+          <ul className="local-group-members">
+            {unit.alternatives.map((other) => (
+              <li key={other.id} className="local-unit-alternative">
+                <div className="local-group-member-title">
+                  <span className="local-unit-this">
+                    <Badge size="compact" className="flex-none">
+                      {scoperLabel(other)}
+                    </Badge>
+                    <span className="local-unit-name" title={other.title}>
+                      {other.title || "Review unit"}
                     </span>
-                  ) : null}
-                </span>
-              </div>
-              {edit?.use ? (
-                <Button
-                  variant="secondary"
-                  size="tiny"
-                  disabled={Boolean(edit.removing)}
-                  onClick={() => edit.use?.(other.id)}
-                >
-                  {edit.removing === `use:${other.id}` ? "Switching…" : "Use this grouping"}
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </UnitList>
+                  </span>
+                  <span className="local-group-member-state">
+                    {other.pull_requests.map((p) => {
+                      // A pull request this page's unit holds too.
+                      const shared = unit.pull_requests.some((q) => q.number === p.number);
+                      const mark = {
+                        title: shared ? `${p.title} · also in this unit` : p.title,
+                        className: shared ? "local-unit-shared" : undefined,
+                      };
+                      return p.review_page ? (
+                        <ViewerLink
+                          key={p.number}
+                          {...mark}
+                          href={appURL(
+                            `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
+                          )}
+                        >
+                          <PullNumber pull={p} approved={approved} />
+                          {shared ? <span className="sr-only"> (also in this unit)</span> : null}
+                        </ViewerLink>
+                      ) : (
+                        <span key={p.number} {...mark}>
+                          <PullNumber pull={p} approved={approved} />
+                          {shared ? <span className="sr-only"> (also in this unit)</span> : null}
+                        </span>
+                      );
+                    })}
+                    {other.chosen_over || other.choice ? (
+                      <span className="text-secondary">
+                        {!other.chosen_over
+                          ? other.choice
+                          : `${unit.scoper === "manual" ? "You" : "baum"} chose this page's unit instead.${other.chosen_why ? ` ${other.chosen_why}` : ""}`}
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+                {edit?.use ? (
+                  <Button
+                    variant="secondary"
+                    size="tiny"
+                    disabled={Boolean(edit.removing)}
+                    onClick={() => edit.use?.(other.id)}
+                  >
+                    {edit.removing === `use:${other.id}` ? "Switching…" : "Use this grouping"}
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       {edit?.actions ? <footer className="local-group-foot">{edit.actions}</footer> : null}
       {edit?.error}

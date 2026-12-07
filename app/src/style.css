@@ -5571,7 +5571,8 @@ dialog form {
 }
 /* A fold opens from a chevron, as the app's other folds do, not the
    browser's triangle. */
-.local-fix-details > summary {
+.local-fix-details > summary,
+.local-unit-others > summary {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -5580,10 +5581,12 @@ dialog form {
   cursor: pointer;
   list-style: none;
 }
-.local-fix-details > summary::-webkit-details-marker {
+.local-fix-details > summary::-webkit-details-marker,
+.local-unit-others > summary::-webkit-details-marker {
   display: none;
 }
-.local-fix-details > summary::before {
+.local-fix-details > summary::before,
+.local-unit-others > summary::before {
   width: 5px;
   height: 5px;
   flex: none;
@@ -5593,14 +5596,24 @@ dialog form {
   transition: transform 0.15s ease-out;
   content: "";
 }
-.local-fix-details[open] > summary::before {
+.local-fix-details[open] > summary::before,
+.local-unit-others[open] > summary::before {
   transform: rotate(45deg);
 }
-.local-fix-details > summary:hover {
+.local-fix-details > summary:hover,
+.local-unit-others > summary:hover {
   color: var(--text-secondary);
 }
+/* Other groupings: one quiet line that opens the list. */
+.local-unit-others > summary {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
 @media (prefers-reduced-motion: reduce) {
-  .local-fix-details > summary::before {
+  .local-fix-details > summary::before,
+  .local-unit-others > summary::before {
     transition: none;
   }
 }

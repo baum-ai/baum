@@ -1664,8 +1664,8 @@ why under the panel's buttons until a change goes through. They go through
 `POST api/groups/{id}/combine` and `/split`. A changed unit is the person's
 (scoper `manual`): its head adds an "Edited by you" badge and the scoper no
 longer changes it. **Change how units are made** links to the repository's
-Review units setting. Under the members, **Also grouped as** lists the
-unit's `alternatives` from `api/units/{id}`, the other scopers' units of the
+Review units setting. Under the members, a fold shut by default ("Grouped
+2 other ways") lists the unit's `alternatives` from `api/units/{id}`, the other scopers' units of the
 same open work that were not chosen, each with its scoper (one the person
 keeps as "Agent session · kept by you"), title, pull requests (a merged one
 with the merge icon, one the reader approved with the check, as the member
