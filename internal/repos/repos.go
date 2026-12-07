@@ -54,7 +54,8 @@ type Settings struct {
 	// its reviews (TileSettings); nil is none.
 	Tiles *TileSettings `json:"tiles,omitempty"`
 	// UnitScopers are the review unit scopers the repository runs side by
-	// side (of UnitScopers); nil is every one (Scopers), and empty is none.
+	// side (of UnitScopers); nil is DefaultUnitScopers (Scopers), and empty
+	// is none.
 	UnitScopers []string `json:"unit_scopers,omitzero"`
 	// UnitScoper is the single scoper an older app picks: Checked turns it
 	// on and drops it.
