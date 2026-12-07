@@ -18,8 +18,12 @@ const group = (id: string, members: number[], kind: "group" | "stack" | "unit"):
 });
 const rows = (...numbers: number[]) =>
   numbers.map((number) => ({ repository: "Acme/Demo", number }));
-const held = (groups: ReviewGroup[], shown: { repository: string; number: number }[]) =>
-  groupRows(groups, shown, (row) => row).map(({ group, members }) => [
+const held = (
+  groups: ReviewGroup[],
+  shown: { repository: string; number: number }[],
+  units = true,
+) =>
+  groupRows(groups, shown, (row) => row, { units }).map(({ group, members }) => [
     group.id,
     members.map((m) => m.number),
   ]);
@@ -54,4 +58,22 @@ it("gives a unit a row only for two or more pull requests no other row holds", (
     held([group("older", [7, 11], "unit"), group("newer", [9, 11], "unit")], rows(7, 9, 11)),
   ).toEqual([["older", [7, 11]]]);
   expect(held([group("unit", [7, 12], "unit")], rows(7))).toEqual([]);
+});
+
+it("leaves units out without `units`, groups and stacks as they are", () => {
+  const groups = [
+    group("stack", [1, 2, 3], "stack"),
+    group("unit", [2, 3, 6, 7], "unit"),
+    group("mine", [4, 5], "group"),
+  ];
+  expect(held(groups, rows(1, 2, 3, 4, 5, 6, 7), false)).toEqual([
+    ["mine", [4, 5]],
+    ["stack", [1, 2, 3]],
+  ]);
+  // On, which the Inbox always is, the unit takes its row.
+  expect(held(groups, rows(1, 2, 3, 4, 5, 6, 7))).toEqual([
+    ["mine", [4, 5]],
+    ["unit", [2, 3, 6, 7]],
+    ["stack", [1]],
+  ]);
 });

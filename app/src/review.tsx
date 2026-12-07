@@ -46,6 +46,7 @@ import {
   request,
   selector,
   tiledDocument,
+  readableDocument,
   shellRequest,
   tilesRequest,
   addedTileRequest,
@@ -597,31 +598,7 @@ export function LocalReview({
   const selection = readSelection(url.search);
   const query = selector(clone, pr.number, viewedVersion);
   const latestQuery = selector(clone, pr.number);
-  // While the daemon writes a review in stages it holds a draft of it. It is
-  // never a version: nothing is saved, listed or asked about until published.
-  const draftCount = isActiveJob(job) ? (job?.draft ?? 0) : 0;
-  const [draft, setDraft] = useState<ReviewDocument | null>(null);
-  useEffect(() => {
-    if (!job || draftCount === 0) {
-      setDraft(null);
-      return;
-    }
-    const abort = new AbortController();
-    request<Partial<TilesAnswer>>(
-      `api/jobs/${encodeURIComponent(job.id)}/draft?tiles=1`,
-      undefined,
-      "GET",
-      abort.signal,
-    )
-      .then((body) => {
-        if (abort.signal.aborted || !Array.isArray(body.document?.sections)) return;
-        setDraft(tiledDocument(body as TilesAnswer));
-      })
-      .catch(() => {
-        /* The draft is gone, or the next one is on its way. */
-      });
-    return () => abort.abort();
-  }, [job?.id, draftCount, tilesGeneration]);
+  const draft = useJobDraft(job, true, tilesGeneration);
   // A page without a review shows the draft as soon as there is one; one with
   // a saved version keeps showing that version until the new one is saved.
   const showingDraft = draft !== null && !doc && entry.version_count === 0;
@@ -1821,6 +1798,42 @@ export function CancelJob({ job, changed }: { job: Job; changed: () => Promise<v
       {error ? <Alert>{error}</Alert> : null}
     </>
   );
+}
+/** While the daemon writes a review in stages it holds a draft of it, the
+ *  latest read here each time the job counts a new one. It is never a
+ *  version: nothing is saved, listed or asked about until published. With
+ *  `tiles` it is read as a pull request's page reads its review (in tiles),
+ *  else as served, as a group's or a unit's page reads its own; `key` reads
+ *  it again when it changes. */
+export function useJobDraft(
+  job: Job | undefined,
+  tiles: boolean,
+  key?: unknown,
+): ReviewDocument | null {
+  const count = isActiveJob(job) ? (job?.draft ?? 0) : 0;
+  const [draft, setDraft] = useState<ReviewDocument | null>(null);
+  useEffect(() => {
+    if (!job || count === 0) {
+      setDraft(null);
+      return;
+    }
+    const abort = new AbortController();
+    request<Partial<TilesAnswer>>(
+      `api/jobs/${encodeURIComponent(job.id)}/draft${tiles ? "?tiles=1" : ""}`,
+      undefined,
+      "GET",
+      abort.signal,
+    )
+      .then((body) => {
+        if (abort.signal.aborted || !Array.isArray(body.document?.sections)) return;
+        setDraft(tiles ? tiledDocument(body as TilesAnswer) : readableDocument(body.document!));
+      })
+      .catch(() => {
+        /* The draft is gone, or the next one is on its way. */
+      });
+    return () => abort.abort();
+  }, [job?.id, count, tiles, key]);
+  return draft;
 }
 /** A new version being generated above the review the reader is on. */
 export function ReviewJob({

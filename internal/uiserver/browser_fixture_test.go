@@ -718,6 +718,7 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 			_ = events.Close()
 			return daemon.App{}, err
 		}
+		groups.Facts = fixtureUnitFacts(decided)
 		if err := seedUnits(groups, decided); err != nil {
 			_ = events.Close()
 			return daemon.App{}, err
@@ -799,8 +800,8 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}, PlanUsage: browserPlanUsage, Analytics: insights.Handler(), Timeline: timeline.Handler(),
 			UIState:   uiState.Handler(),
 			Inboxes:   (&inboxes.API{Store: inboxes.Open(filepath.Join(home, "app.sqlite"))}).Handler(),
-			Groups:    (&reviewgroups.API{Store: groups, Registry: registry, Index: index.Build, Reviews: uiState, Reviewer: client, Facts: fixtureUnitFacts(decided), Changed: func() { _ = server.Publish("index", struct{}{}) }}).Handler(),
-			Units:     (&reviewgroups.UnitsAPI{Store: groups, Index: index.Build, Facts: fixtureUnitFacts(decided), Cached: fixtureCachedIssues, Issues: fixtureUnitIssues}).Handler(),
+			Groups:    (&reviewgroups.API{Store: groups, Registry: registry, Index: index.Build, Reviews: uiState, Reviewer: client, Changed: func() { _ = server.Publish("index", struct{}{}) }}).Handler(),
+			Units:     (&reviewgroups.UnitsAPI{Store: groups, Index: index.Build, Cached: fixtureCachedIssues, Issues: fixtureUnitIssues}).Handler(),
 			Decisions: browserDecisionsAPI(decided, registry, live),
 			DecisionModel: func(ctx context.Context, prefs repos.Preferences) uiserver.DecisionModel {
 				e := decisionlog.EffectiveModel(ctx, cfg, prefs, generate.Backends{}, nil)

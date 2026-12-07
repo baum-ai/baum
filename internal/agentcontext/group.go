@@ -51,6 +51,20 @@ func groupOf(ctx context.Context, c CallContext, args json.RawMessage) (id strin
 // routes read: the person changes a unit on its page.
 var errUnitFixed = errors.New("this is a review unit: the chat cannot rename, change or delete it; the person changes it on its page (Rename, Add pull request, Remove, Combine, Split)")
 
+// refuseUnit refuses a chat's change to group id when it is a review unit,
+// and when the group cannot be read to tell. A group that is missing is no
+// unit: the change itself then finds it gone.
+func refuseUnit(ctx context.Context, c CallContext, id string) error {
+	body, _, err := c.get(ctx, "/api/groups/"+id, nil)
+	if err != nil {
+		return fmt.Errorf("the group could not be read to check it is not a review unit, so it is left as it is: %w", err)
+	}
+	if isUnit(body) {
+		return errUnitFixed
+	}
+	return nil
+}
+
 // isUnit says a group route's answer is a review unit's.
 func isUnit(group json.RawMessage) bool {
 	var v struct {

@@ -145,7 +145,7 @@ func TestApproveUnit(t *testing.T) {
 	}
 	// The unit's view names the open member the reader approved at its head,
 	// with the merged and closed ones Facts reads.
-	api.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
+	api.Store.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
 		return MemberFacts{Pulls: map[int]PullFacts{10: {State: StateMerged}, 12: {State: StateClosed}}}, nil
 	}
 	var view View
@@ -153,7 +153,7 @@ func TestApproveUnit(t *testing.T) {
 		!reflect.DeepEqual(view.Unit.Approved, []int{7}) || !reflect.DeepEqual(view.Unit.Merged, []int{10}) || !reflect.DeepEqual(view.Unit.Closed, []int{12}) {
 		t.Fatalf("view %d %s", status, raw)
 	}
-	api.Facts = nil
+	api.Store.Facts = nil
 
 	// Posted to GitHub: the approval not yet there is posted at the covered
 	// head, and a refusal is reported on its member.

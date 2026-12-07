@@ -51,9 +51,6 @@ type UnitsAPI struct {
 	// Index is the review index: a member pull request it lists has a review
 	// page, and its title and state are the index's. Nil lists none.
 	Index func(context.Context) (reviewindex.Snapshot, error)
-	// Facts reads the members' titles, states and issue keys beyond the
-	// index; nil reads none.
-	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
 	// Cached answers Linear issues by key from what was read lately, without
 	// asking Linear: those found, by upper-case key, and the keys not read
 	// lately. A key Linear did not find is in neither. Nil reads none.
@@ -228,9 +225,9 @@ func (h *UnitsAPI) views(ctx context.Context, repository string, units []Unit) (
 		}
 	}
 	facts := MemberFacts{}
-	if h.Facts != nil {
+	if h.Store.Facts != nil {
 		var err error
-		if facts, err = h.Facts(ctx, repository, pulls, sessions, commits); err != nil {
+		if facts, err = h.Store.Facts(ctx, repository, pulls, sessions, commits); err != nil {
 			return nil, err
 		}
 	}
