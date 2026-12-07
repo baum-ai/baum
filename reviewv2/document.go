@@ -19,6 +19,7 @@ package reviewv2
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // Name is the value of a document's "schema" field.
@@ -78,15 +79,60 @@ type Verdict struct {
 	Decision string `json:"decision"`
 	// Text is one line saying what to do.
 	Text string `json:"text"`
-	// Points are what must happen before merging, each one plain sentence,
-	// at most 3; empty for most reviews.
+	// Points are what must happen before merging, or what the person must
+	// do right after it for the change to work, at most 3; empty for most
+	// reviews.
 	Points []VerdictPoint `json:"points"`
 }
 
-// VerdictPoint is one thing that blocks the merge.
+// The times a verdict point applies.
+const (
+	PointBefore = "before"
+	PointAfter  = "after"
+)
+
+// PointWhens are the values of VerdictPoint.When.
+var PointWhens = []string{PointBefore, PointAfter}
+
+// VerdictPoint is one thing that blocks the merge (When before, the
+// default) or that the person must do once it is merged (When after: set a
+// secret, run a migration or a workflow once).
 type VerdictPoint struct {
 	Text    string `json:"text"`
 	Section string `json:"section,omitempty"`
+	// When is "before" or "after"; empty means before, as every point
+	// written before it existed.
+	When string `json:"when,omitempty"`
+	// Detail names exactly what to do (the secret, setting, command) and
+	// what happens if it is skipped.
+	Detail string `json:"detail,omitempty"`
+	// Link is where the step is done, on the pull request's repository.
+	Link *PointLink `json:"link,omitempty"`
+}
+
+// After reports whether the point is done after merging.
+func (p VerdictPoint) After() bool { return p.When == PointAfter }
+
+// PointLink is a labelled link to where a verdict point is done.
+type PointLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// RepositoryLink reports whether url is an https link into the GitHub
+// repository owner/name: the only links a verdict point may carry, so a
+// review can't send the reader anywhere else.
+func RepositoryLink(url, repository string) bool {
+	if repository == "" {
+		return false
+	}
+	// GitHub's owner and repository names are case-insensitive.
+	prefix := "https://github.com/" + repository
+	if len(url) < len(prefix) || !strings.EqualFold(url[:len(prefix)], prefix) || strings.ContainsAny(url, " \t\n\"'<>\\") {
+		return false
+	}
+	rest := url[len(prefix):]
+	return rest == "" || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, "#") || strings.HasPrefix(rest, "?")
 }
 
 // Overview is the overview tab's model-chosen parts. Top level, overview

@@ -152,6 +152,8 @@ func (c *Backend) Run(ctx context.Context, request agent.Request) (result agent.
 	if err := cmd.Start(); err != nil {
 		return result, err
 	}
+	// A daemon that crashes leaves the group to be killed at its next start.
+	defer proc.Track(cmd)()
 
 	// calls are the model calls the stream identifies. The final text of a run
 	// has no model call ID; it counts as one more call when the run completes.

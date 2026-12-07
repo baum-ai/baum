@@ -701,6 +701,7 @@ func (p *Proposers) automaticTarget(fixes bool) (*target, error) {
 		Enabled      *bool   `json:"enabled,omitempty"`
 		PullRequests *string `json:"pull_requests,omitempty"`
 		Updates      *string `json:"updates,omitempty"`
+		MaxLines     *int    `json:"max_lines,omitempty"`
 		Backend      *string `json:"backend,omitempty"`
 		Model        *string `json:"model,omitempty"`
 		Effort       *string `json:"effort,omitempty"`
@@ -726,14 +727,15 @@ func (p *Proposers) automaticTarget(fixes bool) (*target, error) {
 			return automatic.PreferencesInput{}, err
 		}
 		if in == (reviewsChange{}) {
-			return automatic.PreferencesInput{}, errors.New("propose enabled, pull_requests, updates, backend, model or effort")
+			return automatic.PreferencesInput{}, errors.New("propose enabled, pull_requests, updates, max_lines, backend, model or effort")
 		}
-		return automatic.PreferencesInput{Enabled: in.Enabled, PullRequests: in.PullRequests, Updates: in.Updates, Backend: in.Backend, Model: in.Model, Effort: in.Effort}, nil
+		return automatic.PreferencesInput{Enabled: in.Enabled, PullRequests: in.PullRequests, Updates: in.Updates, MaxLines: in.MaxLines, Backend: in.Backend, Model: in.Model, Effort: in.Effort}, nil
 	}
 	type reviewsState struct {
 		Automatic    bool
 		PullRequests string
 		Updates      string
+		MaxLines     int
 		Backend      *config.Backend
 		Model        *string
 		Effort       *string
@@ -747,7 +749,7 @@ func (p *Proposers) automaticTarget(fixes bool) (*target, error) {
 		if fixes {
 			return fixesState{prefs.FixBackend, prefs.FixModel, prefs.FixEffort}
 		}
-		return reviewsState{prefs.Automatic, prefs.PullRequests, prefs.Updates, prefs.Backend, prefs.Model, prefs.Effort}
+		return reviewsState{prefs.Automatic, prefs.PullRequests, prefs.Updates, prefs.AutomaticMaxLines, prefs.Backend, prefs.Model, prefs.Effort}
 	}
 	value := func(prefs repos.Preferences) any {
 		if fixes {
@@ -776,10 +778,11 @@ func (p *Proposers) automaticTarget(fixes bool) (*target, error) {
 			Enabled      bool   `json:"enabled"`
 			PullRequests string `json:"pull_requests"`
 			Updates      string `json:"updates"`
+			MaxLines     int    `json:"max_lines"`
 			Backend      string `json:"backend"`
 			Model        string `json:"model"`
 			Effort       string `json:"effort"`
-		}{prefs.Automatic, pullRequests, prefs.ReviewUpdates(), string(cfg.Backend), cfg.Model, cfg.Effort}
+		}{prefs.Automatic, pullRequests, prefs.ReviewUpdates(), prefs.AutomaticLineLimit(), string(cfg.Backend), cfg.Model, cfg.Effort}
 	}
 	return p.prefsTarget(value, state,
 		func(after json.RawMessage, prefs repos.Preferences) error {
@@ -866,39 +869,50 @@ func (p *Proposers) decisionsTarget() *target {
 // timeLimits are the time limits in force, in whole minutes, as the This
 // computer section shows and sends them.
 type timeLimits struct {
-	Review *int `json:"review_time_limit_minutes,omitempty"`
-	Run    *int `json:"run_time_limit_minutes,omitempty"`
+	Review  *int `json:"review_time_limit_minutes,omitempty"`
+	Run     *int `json:"run_time_limit_minutes,omitempty"`
+	Session *int `json:"session_time_limit_minutes,omitempty"`
 }
 
 func (p *Proposers) timeLimitsTarget() *target {
-	inForce := func(prefs repos.Preferences) (int, int) {
+	inForce := func(prefs repos.Preferences) (int, int, int) {
 		budgets := prefs.Resolve(p.API.Config).Budgets
-		return minutes(budgets.ReviewTimeout), minutes(budgets.RunTimeout)
+		return minutes(budgets.ReviewTimeout), minutes(budgets.RunTimeout), minutes(budgets.SessionTimeout)
 	}
-	// The section sends both limits; one the After leaves out is the one in
-	// force.
-	limits := func(after json.RawMessage, prefs repos.Preferences) (int, int, error) {
+	// The section sends every limit; one the After leaves out is the one in
+	// force, so a proposal of the review or fix limit leaves the session
+	// limit as it is.
+	limits := func(after json.RawMessage, prefs repos.Preferences) (int, int, *int, error) {
 		var in timeLimits
 		if err := decodeAfter(after, &in); err != nil {
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
-		if in.Review == nil && in.Run == nil {
-			return 0, 0, errors.New("propose review_time_limit_minutes, run_time_limit_minutes or both")
+		if in.Review == nil && in.Run == nil && in.Session == nil {
+			return 0, 0, nil, errors.New("propose review_time_limit_minutes, run_time_limit_minutes, session_time_limit_minutes or several")
 		}
-		review, run := inForce(prefs)
+		review, run, _ := inForce(prefs)
 		if in.Review != nil {
 			review = *in.Review
 		}
 		if in.Run != nil {
 			run = *in.Run
 		}
-		return review, run, checkTimeLimits(review, run)
+		return review, run, in.Session, checkTimeLimits(review, run, in.Session)
 	}
 	return p.prefsTarget(
-		func(prefs repos.Preferences) any { review, run := inForce(prefs); return timeLimits{&review, &run} },
-		func(prefs repos.Preferences) any { return [2]int{prefs.ReviewTimeLimit, prefs.RunTimeLimit} },
+		func(prefs repos.Preferences) any {
+			review, run, session := inForce(prefs)
+			return timeLimits{&review, &run, &session}
+		},
+		func(prefs repos.Preferences) any {
+			session := -1
+			if prefs.SessionTimeLimit != nil {
+				session = *prefs.SessionTimeLimit
+			}
+			return [3]int{prefs.ReviewTimeLimit, prefs.RunTimeLimit, session}
+		},
 		func(after json.RawMessage, prefs repos.Preferences) error {
-			_, _, err := limits(after, prefs)
+			_, _, _, err := limits(after, prefs)
 			return err
 		},
 		func(ctx context.Context, after json.RawMessage, check func(repos.Preferences) error) error {
@@ -906,11 +920,11 @@ func (p *Proposers) timeLimitsTarget() *target {
 				if err := check(prefs); err != nil {
 					return prefs, err
 				}
-				review, run, err := limits(after, prefs)
+				review, run, session, err := limits(after, prefs)
 				if err != nil {
 					return prefs, err
 				}
-				return setTimeLimits(prefs, review, run), nil
+				return setTimeLimits(prefs, review, run, session), nil
 			})
 			return err
 		})
@@ -944,6 +958,14 @@ func (p *Proposers) jobConcurrencyTarget() *target {
 		})
 }
 
+// proposableLabs is the labs a proposal shows: the ones the in-app agent
+// may propose, so not sync.
+func proposableLabs(p repos.Preferences) any {
+	return struct {
+		TileReviews bool `json:"tile_reviews"`
+	}{p.Labs.TileReviewsOn()}
+}
+
 // labsTarget is the labs settings (PUT /api/settings/labs).
 func (p *Proposers) labsTarget() *target {
 	decode := func(after json.RawMessage) (labsInput, error) {
@@ -954,11 +976,14 @@ func (p *Proposers) labsTarget() *target {
 		if in.TileReviews == nil {
 			return in, errors.New("tile_reviews is required")
 		}
+		if in.Sync != nil {
+			return in, errors.New("sync cannot be proposed")
+		}
 		return in, nil
 	}
 	return p.prefsTarget(
-		func(prefs repos.Preferences) any { return labsOf(prefs) },
-		func(prefs repos.Preferences) any { return labsOf(prefs) },
+		func(prefs repos.Preferences) any { return proposableLabs(prefs) },
+		func(prefs repos.Preferences) any { return proposableLabs(prefs) },
 		func(after json.RawMessage, _ repos.Preferences) error { _, err := decode(after); return err },
 		func(ctx context.Context, after json.RawMessage, check func(repos.Preferences) error) error {
 			in, err := decode(after)

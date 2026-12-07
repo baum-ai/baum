@@ -21,7 +21,7 @@ import {
   type View,
   waitingLabel,
 } from "./status.ts";
-import { SESSION_PREFIX } from "./tray.ts";
+import { MORE_SESSIONS_ID, SESSION_PREFIX } from "./tray.ts";
 
 export const WIDTH = 340;
 export const DEFAULT_HEIGHT = 360;
@@ -84,6 +84,7 @@ export function fitHeight(height: number): number {
 export function allowed(id: string): boolean {
   switch (id) {
     case "open":
+    case MORE_SESSIONS_ID:
     case "summary":
     case "pause":
     case "quit-stop":

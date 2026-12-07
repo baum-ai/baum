@@ -124,7 +124,7 @@ func TestReflogCodeModeNeedsEachCommandsOutcome(t *testing.T) {
 	r := newReflogRepo(t)
 	wt := r.worktree("outcome", "feature")
 	sha := r.commit(wt, "b.txt", "By someone else", "10:30:00")
-	source := `text(await tools.exec_command({cmd:"git commit -q -m Mine", workdir:"` + wt + `"}));`
+	source := `text(await tools.exec_command({cmd:"git commit -q -m Mine", workdir:"` + lit(wt) + `"}));`
 	for name, output := range map[string]string{
 		"a failed commit":   `{"chunk_id":"a","exit_code":1,"output":"nothing to commit"}`,
 		"no printed result": "",
@@ -139,7 +139,6 @@ func TestReflogCodeModeNeedsEachCommandsOutcome(t *testing.T) {
 		})
 	}
 	t.Run("a successful commit", func(t *testing.T) {
-		skipWindowsWorkdir(t)
 		s := reflogSession("session-codex", "codex", wt, codeModeCall(source, "10:29:58", "10:30:02"))
 		_, links := resolveReflog(t, r, []sessions.Session{s}, r.commits(sha))
 		assertLinks(t, links, sha, "session-codex")
@@ -150,8 +149,8 @@ func TestReflogPollsOfAnotherCommandDoNotExtendAProgram(t *testing.T) {
 	r := newReflogRepo(t)
 	wt := r.worktree("tests", "feature")
 	late := r.commit(wt, "b.txt", "By hand during the tests", "10:31:00")
-	source := `text(await tools.exec_command({cmd:"git commit -q -m Mine", workdir:"` + wt + `"}));
-text(await tools.exec_command({cmd:"just test", workdir:"` + wt + `", yield_time_ms:1000}));`
+	source := `text(await tools.exec_command({cmd:"git commit -q -m Mine", workdir:"` + lit(wt) + `"}));
+text(await tools.exec_command({cmd:"just test", workdir:"` + lit(wt) + `", yield_time_ms:1000}));`
 	program := codeModeCall(source, "10:29:58", "10:30:02")
 	program.output = `{"chunk_id":"a","exit_code":0,"output":"[feature abc] Mine"}` + "\n" +
 		`{"chunk_id":"b","session_id":777,"output":"running"}`
@@ -166,7 +165,7 @@ func TestReflogYieldedCommandThatFailedGivesNoWindow(t *testing.T) {
 	r := newReflogRepo(t)
 	wt := r.worktree("slow", "feature")
 	sha := r.commit(wt, "b.txt", "By hand", "10:29:30")
-	start := call{tool: "exec_command", input: `{"cmd":"git commit -q -m x","workdir":"` + wt + `"}`, start: at("10:29:00"), end: at("10:29:02"),
+	start := call{tool: "exec_command", input: `{"cmd":"git commit -q -m x","workdir":"` + lit(wt) + `"}`, start: at("10:29:00"), end: at("10:29:02"),
 		output: "Chunk ID: a\nProcess running with session ID 4242\n"}
 	failed := call{tool: "write_stdin", input: `{"session_id":4242,"chars":""}`, start: at("10:29:40"), end: at("10:29:42"),
 		output: "Chunk ID: b\nProcess exited with code 1\n"}
@@ -176,14 +175,13 @@ func TestReflogYieldedCommandThatFailedGivesNoWindow(t *testing.T) {
 }
 
 func TestReflogCodeModeCommandsKeepTheirOwnWorkdir(t *testing.T) {
-	skipWindowsWorkdir(t)
 	t.Run("a command in another workdir does not place the commit", func(t *testing.T) {
 		r := newReflogRepo(t)
 		a, b := r.worktree("a", "feature-a"), r.worktree("b", "feature-b")
 		own := r.commit(a, "a.txt", "Own", "10:30:00")
 		manual := r.commit(b, "b.txt", "By hand", "10:30:01")
-		source := `await tools.exec_command({cmd:"git commit -q -m Own", workdir:"` + a + `"});
-await tools.exec_command({cmd:"ls", workdir:"` + b + `"});`
+		source := `await tools.exec_command({cmd:"git commit -q -m Own", workdir:"` + lit(a) + `"});
+await tools.exec_command({cmd:"ls", workdir:"` + lit(b) + `"});`
 		s := reflogSession("session-codex", "codex", r.main, codeModeCall(source, "10:29:58", "10:30:03"))
 		_, links := resolveReflog(t, r, []sessions.Session{s}, append(r.commits(own), r.commits(manual)...))
 		assertLinks(t, links, own, "session-codex")
@@ -193,8 +191,8 @@ await tools.exec_command({cmd:"ls", workdir:"` + b + `"});`
 		r := newReflogRepo(t)
 		a, b := r.worktree("a", "feature-a"), r.worktree("b", "feature-b")
 		own := r.commit(a, "a.txt", "Own", "10:30:00")
-		source := `await tools.exec_command({cmd:"cd ` + b + ` && ls", workdir:"` + a + `"});
-await tools.exec_command({cmd:"git commit -q -m Own", workdir:"` + a + `"});`
+		source := `await tools.exec_command({cmd:"cd ` + lit(filepath.ToSlash(b)) + ` && ls", workdir:"` + lit(a) + `"});
+await tools.exec_command({cmd:"git commit -q -m Own", workdir:"` + lit(a) + `"});`
 		s := reflogSession("session-codex", "codex", r.main, codeModeCall(source, "10:29:58", "10:30:03"))
 		_, links := resolveReflog(t, r, []sessions.Session{s}, r.commits(own))
 		assertLinks(t, links, own, "session-codex")

@@ -22,7 +22,14 @@ import type {
 } from "@baum/viewer/components/session-list";
 import { useVisibleInterval } from "./visible-interval";
 import { Alert, Button, LiveDot } from "@baum/viewer/components/ui";
-import { ChevronDownIcon, StackIcon, WarningIcon } from "@baum/viewer/components/icons";
+import { RetryButton } from "./page-state";
+
+import {
+  ChevronDownIcon,
+  StackIcon,
+  SummaryIcon,
+  WarningIcon,
+} from "@baum/viewer/components/icons";
 import { type MenuItem, useContextMenu } from "./context-menu";
 import { useHistoryView } from "@baum/viewer/use-review-version";
 import { AttachmentUrlProvider } from "@baum/viewer/host";
@@ -52,6 +59,7 @@ import {
   type TilesAnswer,
   type ChatFocus,
   type Entry,
+  type Automatic,
   type PR,
   type Job,
   isActiveJob,
@@ -82,7 +90,7 @@ import {
   type PullRequestDecisionsRead,
 } from "./decisions";
 import { LoadingStatus } from "./nine-dots";
-import { useIssueLinks } from "./integrations";
+import { linkedIssuesSlot, useLinkedIssues } from "./linked-issues";
 import { DescriptionDialog } from "./description";
 import { RepositoryFileDialog } from "./repository-file";
 import { type RepositoryFileSources, RepositoryFileSourceContext } from "./repository-file-source";
@@ -184,7 +192,7 @@ export function Transcript({
   if (error)
     return (
       <Alert>
-        Transcript could not be read. <Button onClick={() => setRetry((n) => n + 1)}>Retry</Button>
+        Transcript could not be read. <RetryButton onClick={() => setRetry((n) => n + 1)} />
       </Alert>
     );
   if (!load) return <LoadingStatus block>Reading redacted local transcript…</LoadingStatus>;
@@ -314,6 +322,7 @@ export function LocalReview({
   clone,
   revision,
   generate,
+  automatic,
   starting = false,
   job,
   detailsJob,
@@ -330,6 +339,9 @@ export function LocalReview({
   clone: string;
   revision: number;
   generate: () => void;
+  /** The automatic reviews state, for saying why a large pull request was
+   *  not reviewed on its own. */
+  automatic?: Automatic | null;
   /** The review was asked for and the daemon has not answered yet. */
   starting?: boolean;
   job?: Job;
@@ -352,7 +364,17 @@ export function LocalReview({
   fixRuns?: Job[];
 }) {
   const pr = entry.pull_request;
-  const linkedIssues = useIssueLinks(pr);
+  const changedLines = (pr.additions ?? 0) + (pr.deletions ?? 0);
+  const limit = automatic?.max_lines ?? 0;
+  const covered =
+    !!automatic?.enabled &&
+    automatic.repositories?.find((r) => r.repository.toLowerCase() === pr.repository.toLowerCase())
+      ?.enabled !== false;
+  const tooLargeNote =
+    covered && limit > 0 && changedLines > limit
+      ? `Not reviewed automatically: it changes ${changedLines.toLocaleString("en-US")} lines, over the ${limit.toLocaleString("en-US")}-line limit.`
+      : "";
+  const linkedIssues = useLinkedIssues(pr);
   const url = useUrlState();
   // The page reads a baum.review/2 version with its tile document, and a
   // baum.review/1 one as stored.
@@ -380,7 +402,8 @@ export function LocalReview({
       else current.delete("questions");
       return current;
     });
-  // The pull request's description, opened from a source chip that cites it.
+  // The pull request's description, opened from the header, with d, or from a
+  // source chip that cites it.
   const [description, setDescription] = useState<{ section?: string } | null>(null);
   // A repository file a context chip opened, with the selector and GitHub
   // link of the version it was opened from.
@@ -561,6 +584,9 @@ export function LocalReview({
         ...(tiled ? commentTarget(viewedDocument ?? null, { kind: "tile", id: card }) : commentOn),
       });
       setRevealComments((n) => n + 1);
+    } else if (event.key === "d") {
+      event.preventDefault();
+      setDescription({});
     } else if (event.key === "v") {
       // As a click on the review button: its menu of verdicts.
       const button = window.document.querySelector<HTMLElement>("[data-review-button]");
@@ -1154,36 +1180,50 @@ export function LocalReview({
                   back: { href: back.href, label: back.label },
                   generation: { state: generationState, rewriting: generating && Boolean(doc) },
                   actions: refreshButton,
-                  // The stacks and groups it belongs to, under the title with its
-                  // other facts rather than as a notice over the review.
-                  subtitle:
-                    groups.length > 0 || kept || linkedIssues ? (
-                      <>
-                        {kept ? (
-                          <span
-                            className="local-kept-note"
-                            title={`Checked ${formatDate(kept.kept_at)}: ${kept.reason}`}
-                          >
-                            Still applies to the newer commits
+                  // The pull request's description and the stacks and groups it
+                  // belongs to, under the title with its other facts rather than
+                  // as a notice over the review. Its linked issues are a group
+                  // of the rail, below Commits.
+                  subtitle: (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="tiny"
+                        aria-keyshortcuts="d"
+                        title="Show the pull request description"
+                        className="gap-1.5 font-normal whitespace-nowrap text-secondary"
+                        onClick={() => setDescription({})}
+                      >
+                        <SummaryIcon size={13} className="flex-none text-tertiary" />
+                        PR description
+                        <kbd aria-hidden="true" className="key-hint">
+                          d
+                        </kbd>
+                      </Button>
+                      {kept ? (
+                        <span
+                          className="local-kept-note"
+                          title={`Checked ${formatDate(kept.kept_at)}: ${kept.reason}`}
+                        >
+                          Still applies to the newer commits
+                        </span>
+                      ) : null}
+                      {groups.map((group) => (
+                        <ViewerLink
+                          key={group.id}
+                          href={appURL(`?${back.prefix}group=${encodeURIComponent(group.id)}`)}
+                          className="local-group-link"
+                          title={`Open the ${group.stack ? "stack" : "group"}`}
+                        >
+                          <StackIcon size={14} className="flex-none" />
+                          <span className="local-group-link-kind">
+                            {group.stack ? "Stack" : "Group"}
                           </span>
-                        ) : null}
-                        {linkedIssues}
-                        {groups.map((group) => (
-                          <ViewerLink
-                            key={group.id}
-                            href={appURL(`?${back.prefix}group=${encodeURIComponent(group.id)}`)}
-                            className="local-group-link"
-                            title={`Open the ${group.stack ? "stack" : "group"}`}
-                          >
-                            <StackIcon size={14} className="flex-none" />
-                            <span className="local-group-link-kind">
-                              {group.stack ? "Stack" : "Group"}
-                            </span>
-                            <span className="local-group-link-name">{group.name}</span>
-                          </ViewerLink>
-                        ))}
-                      </>
-                    ) : undefined,
+                          <span className="local-group-link-name">{group.name}</span>
+                        </ViewerLink>
+                      ))}
+                    </>
+                  ),
                   // Generating the review again is about the review, so it sits
                   // with its versions.
                   versionActions: doc
@@ -1334,6 +1374,7 @@ export function LocalReview({
                     <div className="local-review-empty">
                       <h2>No review yet</h2>
                       <p>Generate one to see this pull request's summary, risks and changes.</p>
+                      {tooLargeNote ? <p role="note">{tooLargeNote}</p> : null}
                       <Button size="compact" onClick={generate}>
                         Generate review
                       </Button>
@@ -1368,7 +1409,7 @@ export function LocalReview({
                         {facts.rateLimited
                           ? "GitHub's rate limit is reached, so this pull request's checks, sessions and files load once it resets."
                           : "This pull request's checks, sessions and files couldn't be read."}{" "}
-                        <Button onClick={() => setFactsRetry((n) => n + 1)}>Retry</Button>
+                        <RetryButton onClick={() => setFactsRetry((n) => n + 1)} />
                       </Alert>
                     ) : null}
                     {entry.needs_clone && doc ? (
@@ -1443,6 +1484,7 @@ export function LocalReview({
                       )
                     : undefined
                 }
+                issues={linkedIssuesSlot(linkedIssues, pr)}
                 decisions={
                   decisions
                     ? {
@@ -1519,6 +1561,7 @@ export function LocalReview({
             repository={pr.repository}
             number={pr.number}
             section={description.section}
+            document={showingDraft ? null : (viewedDocument ?? doc)}
             close={() => setDescription(null)}
           />
         ) : null}

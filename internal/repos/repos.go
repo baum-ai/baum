@@ -212,6 +212,9 @@ type Preferences struct {
 	// means on. Unlike FixModel and FixEffort it applies with or without a
 	// FixBackend.
 	FixNetwork *bool `json:"fix_network,omitempty"`
+	// FixBots narrows whose bot comments fixes act on (FixBotsExcept,
+	// FixBotsOnly). Empty Logins mean every bot, as before.
+	FixBots FixBots `json:"fix_bots,omitzero"`
 	// ClaudeConfigDir and FixClaudeConfigDir are the Claude Code
 	// configuration directories reviews (with data extraction) and fixes run
 	// Claude Code with (config.Config.ClaudeConfigDir), absolute paths; nil
@@ -233,6 +236,12 @@ type Preferences struct {
 	// review: UpdatesOnOpen, UpdatesOnChange, or empty (UpdatesAlways) for a
 	// new review of every new head. Off is Automatic.
 	Updates string `json:"updates,omitempty"`
+	// AutomaticMaxLines is the largest pull request, in changed lines
+	// (additions plus deletions, as GitHub counts them), that is reviewed
+	// automatically (AutomaticLineLimit): 0 is DefaultAutomaticMaxLines and
+	// a negative value no limit. A larger pull request is reviewed when a
+	// person starts it.
+	AutomaticMaxLines int `json:"automatic_max_lines,omitempty"`
 	// AgentEnv, when it sets any variable, replaces the config file's
 	// agent_env (config.Config.AgentEnv).
 	AgentEnv map[string]string `json:"agent_env,omitempty"`
@@ -250,6 +259,10 @@ type Preferences struct {
 	// review, and any other agent run, may take.
 	ReviewTimeLimit int `json:"review_time_limit_minutes,omitempty"`
 	RunTimeLimit    int `json:"run_time_limit_minutes,omitempty"`
+	// SessionTimeLimit, in minutes, when set replaces the config file's
+	// session_timeout (Resolve): how long a turn of the session panel may
+	// take. Zero is no limit, the default; nil keeps the file's.
+	SessionTimeLimit *int `json:"session_time_limit_minutes,omitempty"`
 	// Panel is what the session panel opens a conversation with
 	// (ResolvePanel).
 	Panel PanelPreferences `json:"panel,omitzero"`
@@ -264,10 +277,18 @@ type LabsPreferences struct {
 	// without tools, chooses which tiles lead and their sizes, and the
 	// layout is stored with the version.
 	TileReviews *bool `json:"tile_reviews,omitempty"`
+	// Sync is the unreleased desktop sync. It has no switch in the app and
+	// the in-app agent does not see it; `baum internal labs set sync on`
+	// turns it on.
+	Sync *bool `json:"sync,omitempty"`
 }
 
 // TileReviewsOn reports whether reviews are arranged as tiles.
 func (l LabsPreferences) TileReviewsOn() bool { return l.TileReviews != nil && *l.TileReviews }
+
+// SyncOn reports whether desktop sync is turned on. All sync behaviour must
+// be gated through it, so one answer decides whether the daemon syncs.
+func (l LabsPreferences) SyncOn() bool { return l.Sync != nil && *l.Sync }
 
 // PanelPreferences are the session panel's defaults. An empty Agent follows
 // the fix agent, model included; a nil Model is the fix agent's model when
@@ -388,6 +409,42 @@ func (p Preferences) ReviewUpdates() string {
 	return UpdatesAlways
 }
 
+// DefaultAutomaticMaxLines is the largest pull request, in changed lines,
+// reviewed automatically when the person has not chosen a limit. A larger
+// one takes long enough to review, and costs enough, that the person starts
+// it themselves.
+const DefaultAutomaticMaxLines = 10_000
+
+// AutomaticLineLimit is the largest pull request, in changed lines, that is
+// reviewed automatically: AutomaticMaxLines with its default spelled out, 0
+// for no limit.
+func (p Preferences) AutomaticLineLimit() int {
+	switch {
+	case p.AutomaticMaxLines < 0:
+		return 0
+	case p.AutomaticMaxLines == 0:
+		return DefaultAutomaticMaxLines
+	}
+	return p.AutomaticMaxLines
+}
+
+// SetAutomaticLineLimit sets the largest pull request, in changed lines,
+// reviewed automatically, as a person chooses it: a number of lines, or 0 for
+// no limit. The default is stored as unset.
+func (p *Preferences) SetAutomaticLineLimit(n int) error {
+	switch {
+	case n < 0:
+		return fmt.Errorf("the automatic size limit is a number of lines, or 0 for no limit; got %d", n)
+	case n == 0:
+		p.AutomaticMaxLines = -1
+	case n == DefaultAutomaticMaxLines:
+		p.AutomaticMaxLines = 0
+	default:
+		p.AutomaticMaxLines = n
+	}
+	return nil
+}
+
 // Covers reports whether automatic reviews cover a pull request the viewer
 // authored or was asked to review, as PullRequests chooses. It is false for
 // PullRequestsInboxes, where the saved inboxes decide.
@@ -458,6 +515,9 @@ func (p Preferences) Validate() error {
 	if p.FixBackend == nil && p.FixEffort != nil && *p.FixEffort != "" {
 		return errors.New("choose the agent for fixes before its effort")
 	}
+	if err := p.FixBots.Validate(); err != nil {
+		return err
+	}
 	if p.FixBackend == nil && (chosen(p.FixClaudeConfigDir) || chosen(p.FixCodexHome)) {
 		return errors.New("choose the agent for fixes before its configuration directory")
 	}
@@ -519,6 +579,9 @@ func (p Preferences) Resolve(global config.Config) config.Config {
 	if ValidateTimeLimit(p.RunTimeLimit) == nil && p.RunTimeLimit > 0 {
 		global.Budgets.RunTimeout = config.Duration(time.Duration(p.RunTimeLimit) * time.Minute)
 	}
+	if p.SessionTimeLimit != nil && ValidateTimeLimit(*p.SessionTimeLimit) == nil {
+		global.Budgets.SessionTimeout = config.Duration(time.Duration(*p.SessionTimeLimit) * time.Minute)
+	}
 	if p.Backend != nil {
 		global.Backend = *p.Backend
 	}
@@ -556,6 +619,45 @@ func (p Preferences) ResolveExtraction(cfg config.Config) config.Config {
 		}
 	}
 	return cfg
+}
+
+// The modes of FixBots: act on every bot except the listed ones, or only
+// on the listed ones.
+const (
+	FixBotsExcept = "except"
+	FixBotsOnly   = "only"
+)
+
+// MaxFixBots bounds the bot logins a preference lists.
+const MaxFixBots = 100
+
+// FixBots is the choice of bots whose review comments fixes act on. With no
+// Logins every bot is trusted; Mode says whether Logins are left out
+// (FixBotsExcept, the default) or the only ones trusted (FixBotsOnly).
+type FixBots struct {
+	Mode   string   `json:"mode,omitempty"`
+	Logins []string `json:"logins,omitempty"`
+}
+
+// Validate refuses an unknown mode, too long a list or an implausible login.
+func (b FixBots) Validate() error {
+	if b.Mode != "" && b.Mode != FixBotsExcept && b.Mode != FixBotsOnly {
+		return fmt.Errorf("fix bots mode must be %q or %q", FixBotsExcept, FixBotsOnly)
+	}
+	if len(b.Logins) > MaxFixBots {
+		return fmt.Errorf("list at most %d bots", MaxFixBots)
+	}
+	for _, login := range b.Logins {
+		if login == "" || len(login) > 64 || strings.ContainsAny(login, " \t\n/,") {
+			return fmt.Errorf("%q is not a GitHub login", login)
+		}
+	}
+	return nil
+}
+
+// FixBotPolicy is p's choice as the fix package applies it.
+func (p Preferences) FixBotPolicy() (only bool, logins []string) {
+	return p.FixBots.Mode == FixBotsOnly, p.FixBots.Logins
 }
 
 // FixNetworkAllowed reports whether the fix agent's commands get network

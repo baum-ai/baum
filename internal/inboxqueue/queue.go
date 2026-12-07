@@ -36,6 +36,9 @@ type Snoozes struct {
 	Snoozed  map[string]int64  `json:"snoozed"`
 	Held     map[string]string `json:"held"`
 	Archived map[string]int64  `json:"archived"`
+	// Steps are the after-merge steps ticked done, by pull request. A key
+	// present is a pull request whose steps the person follows.
+	Steps map[string][]string `json:"steps"`
 }
 
 // ParseSnoozes reads the ui-state "inbox" value; null, as before the app
@@ -66,11 +69,12 @@ const (
 	Fix     = "fix"
 	Merge   = "merge"
 	Update  = "update"
+	Setup   = "setup"
 	Other   = "other"
 	Waiting = ""
 )
 
-// Item is an open pull request as the inboxes match it: one per Key, the
+// Item is a pull request as the inboxes match it: one per Key, the
 // clone that speaks for it chosen as the app chooses.
 type Item struct {
 	Key string `json:"key"`
@@ -162,10 +166,13 @@ func Items(entries []reviewindex.Entry, queue []jobs.Job, groups []reviewgroups.
 	out := []Item{}
 	for _, key := range keys {
 		e := best[key]
-		if !isOpen(e) {
+		if !isOpen(e) && !setupLeft(e, key, snoozes) {
 			continue
 		}
 		item := Item{Key: key, Kind: kindOf(e, queue), Inboxes: []string{}, entry: e}
+		if !isOpen(e) {
+			item.Kind = Setup
+		}
 		if item.Kind == Merge && stacked[key] {
 			item.Kind = Waiting
 		}
@@ -253,6 +260,28 @@ func Matching(items []Item, query string) []string {
 // now or archived. Saved inboxes play no part.
 func Count(entries []reviewindex.Entry, queue []jobs.Job, groups []reviewgroups.Group, snoozes Snoozes, now time.Time) int {
 	return Build(entries, queue, groups, snoozes, nil, now).Count
+}
+
+// setupLeft reports a merged pull request the person follows that still has
+// steps to do after merging: it comes back to the queue as Setup.
+func setupLeft(e reviewindex.Entry, key string, snoozes Snoozes) bool {
+	if !strings.EqualFold(e.PullRequest.State, "MERGED") {
+		return false
+	}
+	ticked, followed := snoozes.Steps[key]
+	if !followed {
+		return false
+	}
+	done := map[string]bool{}
+	for _, text := range ticked {
+		done[text] = true
+	}
+	for _, text := range e.AfterSteps {
+		if !done[text] {
+			return true
+		}
+	}
+	return false
 }
 
 func isOpen(e reviewindex.Entry) bool {

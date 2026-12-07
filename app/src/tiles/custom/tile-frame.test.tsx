@@ -517,6 +517,27 @@ describe("a custom tile's frame", () => {
     expect(container.textContent).toContain("It tried to leave its frame.");
   });
 
+  it("restores the last page focus if disabling a focused frame blurs it", () => {
+    const { frame, start, container } = mount("detail");
+    start();
+    const composer = document.createElement("textarea");
+    document.body.append(composer);
+    composer.focus();
+    const iframe = frame()!;
+    iframe.focus();
+    expect(document.activeElement).toBe(iframe);
+
+    // jsdom does not blur the iframe when it becomes inert; Chromium can.
+    Object.defineProperty(iframe, "inert", {
+      set(inert: boolean) {
+        if (inert) iframe.blur();
+      },
+    });
+    act(() => iframe.dispatchEvent(new Event("load")));
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+
   it("takes an error before the tile drew as its failure, its words quoted apart", () => {
     const { container, post } = mount("detail");
     post({ protocol: PROTOCOL, kind: "hello", kit: 1, registered: true });

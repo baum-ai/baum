@@ -388,14 +388,23 @@ type pullsPage struct {
 // page reads one page and checks every pull request on it before any is
 // used, so a page is kept whole or not at all.
 func (p *poll) page(ctx context.Context, repository github.Repository, query string, cursor any) (pullsPage, error) {
-	data, issues, err := p.shrinking(ctx, func(size int) (json.RawMessage, []graphQLError, error) {
-		return p.graphQL(ctx, query, map[string]any{"owner": repository.Owner, "name": repository.Name, "cursor": cursor, "first": size})
+	data, _, err := p.shrinking(ctx, func(size int) (json.RawMessage, []graphQLError, error) {
+		data, issues, err := p.graphQL(ctx, query, map[string]any{"owner": repository.Owner, "name": repository.Name, "cursor": cursor, "first": size})
+		if err == nil && len(issues) > 0 {
+			// A field GitHub could not resolve, often because the page was too
+			// heavy: ask again for fewer pull requests.
+			err = errPartial
+		}
+		return data, issues, err
 	})
+	if errors.Is(err, errPartial) {
+		return pullsPage{}, errInvalid
+	}
 	if err != nil {
 		return pullsPage{}, err
 	}
 	var response pullsPage
-	if len(issues) > 0 || json.Unmarshal(data, &response) != nil || response.Repository == nil {
+	if json.Unmarshal(data, &response) != nil || response.Repository == nil {
 		return pullsPage{}, errInvalid
 	}
 	for _, row := range response.Repository.PullRequests.Nodes {
@@ -407,8 +416,12 @@ func (p *poll) page(ctx context.Context, repository github.Repository, query str
 	return response, nil
 }
 
+// errPartial is a response whose data came with GraphQL errors.
+var errPartial = errors.New("GitHub answered with GraphQL errors")
+
 // shrinking sends a query for up to p.size pull requests. A gateway error,
-// GitHub giving up on a query that took too long, asks again for half as many,
+// GitHub giving up on a query that took too long, or a response with GraphQL
+// errors (errPartial) asks again for half as many,
 // and the smaller size stays for the rest of the poll.
 func (p *poll) shrinking(ctx context.Context, ask func(size int) (json.RawMessage, []graphQLError, error)) (json.RawMessage, []graphQLError, error) {
 	if p.size == 0 {
@@ -417,7 +430,8 @@ func (p *poll) shrinking(ctx context.Context, ask func(size int) (json.RawMessag
 	for attempt := 1; ; attempt++ {
 		data, issues, err := ask(p.size)
 		var status *statusError
-		if !errors.As(err, &status) || !status.gateway() || attempt == inboxPageAttempts {
+		retry := errors.Is(err, errPartial) || errors.As(err, &status) && status.gateway()
+		if !retry || attempt == inboxPageAttempts {
 			return data, issues, err
 		}
 		p.size = max(p.size/2, inboxMinPageSize)
@@ -436,14 +450,11 @@ func (p *poll) identify(viewer actor, permission string) {
 }
 
 // valid refuses a pull request discovery cannot list: an open one without a
-// head, or an open one whose review requests did not fit, which could conceal
-// automatic eligibility.
+// head. One whose review requests did not fit is listed, with its review
+// requests marked unknown (PullRequest.ReviewRequestsUnknown).
 func valid(row gqlPR) error {
 	if row.Number <= 0 || open(row) && row.HeadRefOid == "" {
 		return errors.New("incomplete GitHub pull request")
-	}
-	if open(row) && row.ReviewRequests.PageInfo.HasNextPage {
-		return errors.New("GitHub review requests exceeded limit")
 	}
 	return nil
 }

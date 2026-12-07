@@ -410,6 +410,18 @@ func proposalCases() []proposalCase {
 		},
 		change: fixed("PUT", "/api/settings/time-limits", `{"review_time_limit_minutes":20,"run_time_limit_minutes":20}`),
 	}, {
+		name: "session time limit", page: settingsAt("computer"), tool: "propose_time_limits", args: map[string]any{"session_time_limit_minutes": 45},
+		// The review and fix limits stay as the section shows them.
+		route: func(f *proposalFixture) (string, string, string) {
+			var s struct {
+				Review int `json:"review_time_limit_minutes"`
+				Run    int `json:"run_time_limit_minutes"`
+			}
+			_ = json.Unmarshal([]byte(f.must("GET", "/api/settings", "")), &s)
+			return "PUT", "/api/settings/time-limits", fmt.Sprintf(`{"review_time_limit_minutes":%d,"run_time_limit_minutes":%d,"session_time_limit_minutes":45}`, s.Review, s.Run)
+		},
+		change: fixed("PUT", "/api/settings/time-limits", `{"review_time_limit_minutes":20,"run_time_limit_minutes":20,"session_time_limit_minutes":0}`),
+	}, {
 		name: "labs", page: settingsAt("reviews"), tool: "propose_labs", args: map[string]any{"tile_reviews": true},
 		route:  fixed("PUT", "/api/settings/labs", `{"tile_reviews":true}`),
 		change: fixed("PUT", "/api/settings/labs", `{"tile_reviews":true}`),
@@ -680,6 +692,7 @@ func TestInvalidProposalsAreRefusedWithThePagesReason(t *testing.T) {
 		{"fix model without its backend", agentcontext.PageContext{Page: agentcontext.PageSettings, Section: "fixes"}, "propose_fixes", map[string]any{"model": "gpt-5"}, "PUT", "/api/automatic", `{"fix_model":"gpt-5"}`},
 		{"fix backend", agentcontext.PageContext{Page: agentcontext.PageSettings, Section: "fixes"}, "propose_fixes", map[string]any{"backend": "anthropic"}, "PUT", "/api/automatic", `{"fix_backend":"anthropic"}`},
 		{"time limit", agentcontext.PageContext{Page: agentcontext.PageSettings, Section: "computer"}, "propose_time_limits", map[string]any{"review_time_limit_minutes": 999}, "PUT", "/api/settings/time-limits", `{"review_time_limit_minutes":999,"run_time_limit_minutes":20}`},
+		{"session time limit", agentcontext.PageContext{Page: agentcontext.PageSettings, Section: "computer"}, "propose_time_limits", map[string]any{"session_time_limit_minutes": -1}, "PUT", "/api/settings/time-limits", `{"review_time_limit_minutes":10,"run_time_limit_minutes":20,"session_time_limit_minutes":-1}`},
 		{"concurrency", agentcontext.PageContext{Page: agentcontext.PageSettings, Section: "computer"}, "propose_job_concurrency", map[string]any{"job_concurrency": 9}, "PUT", "/api/settings/job-concurrency", `{"job_concurrency":9}`},
 		{"prompt fence", agentcontext.PageContext{Page: agentcontext.PageSettings, Section: "prompts"}, "propose_prompt", map[string]any{"id": "fix-checks", "text": "```\nopen"}, "PUT", "/api/settings/prompts/fix-checks", `{"text":"` + "```" + `\nopen"}`},
 		{"prompt heading", agentcontext.PageContext{Page: agentcontext.PageSettings, Section: "prompts"}, "propose_prompt", map[string]any{"id": "review-group", "text": "Review.\n\n## Submitting\n"}, "PUT", "/api/settings/prompts/review-group", `{"text":"Review.\n\n## Submitting\n"}`},

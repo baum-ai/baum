@@ -1105,6 +1105,38 @@ function SendButton({
   );
 }
 
+/** Text typed for a session, kept while its field is swapped for the other
+ *  kind (a running session's box becomes the reply when its turn ends) or
+ *  its card moves between sections, which remount the field. */
+const replyDrafts = new Map<string, string>();
+/** The fields mounted for each draft, so a change made by one that has since
+ *  been replaced (a send that resolves after the swap clears the draft)
+ *  reaches the field showing it now. */
+const replyDraftListeners = new Map<string, Set<(text: string) => void>>();
+function useReplyDraft(s: LiveSession): [string, (text: string) => void] {
+  const key = `${s.agent}:${s.session_id}`;
+  const [text, setText] = useState(() => replyDrafts.get(key) ?? "");
+  useEffect(() => {
+    let listeners = replyDraftListeners.get(key);
+    if (!listeners) replyDraftListeners.set(key, (listeners = new Set()));
+    listeners.add(setText);
+    setText(replyDrafts.get(key) ?? "");
+    return () => {
+      listeners.delete(setText);
+      if (listeners.size === 0) replyDraftListeners.delete(key);
+    };
+  }, [key]);
+  return [
+    text,
+    (next) => {
+      if (next === "") replyDrafts.delete(key);
+      else replyDrafts.set(key, next);
+      setText(next);
+      for (const listener of replyDraftListeners.get(key) ?? []) listener(next);
+    },
+  ];
+}
+
 /** A reply to a session waiting at its prompt, where the daemon offers it
  *  (`messageable`), opened with r, a click on its card or from the card's
  *  menu: Enter sends it,
@@ -1128,7 +1160,7 @@ function Reply({
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useReplyDraft(s);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -1380,7 +1412,7 @@ function SendWhenFinished({
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useReplyDraft(s);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // What this card queued or cancelled shows until the `live` refresh

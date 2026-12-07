@@ -121,8 +121,13 @@ tile in the body already shows.
   `shows`; the tile agent reads it.
 - `propose`: at most one more tile, `{id, type, shows, cites, focus}`
   (`focus` as for a planned tile), only when the section's content reads
-  better as a tile the map did not plan: a table of cases, limits or values
-  a reader compares, a flow for a path, a before and after; null otherwise.
+  better as a tile the map did not plan; null otherwise. Take the type made
+  for what it shows: a `table` of cases, limits or values a reader
+  compares; a `path` for what happens to one thing step by step and where
+  it stops early; a `decision` for which outcome each condition picks, in
+  the order checked; a `graph` for states, a retry that comes back, or
+  parts that feed each other; a `sequence` for messages between parties;
+  `columns` for a before and after.
   Its `id` is `tl_` and a slug, and a tile block places it in your body.
 
 ## Revising the previous version

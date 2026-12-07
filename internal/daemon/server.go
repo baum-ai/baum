@@ -29,8 +29,6 @@ const (
 	// DefaultLockTimeout outlasts a predecessor's shutdown, so a successor
 	// started during a restart waits for it rather than giving up.
 	DefaultLockTimeout = DefaultShutdownTimeout + 15*time.Second
-	// idleTimeout closes a control connection that sends nothing.
-	idleTimeout = 30 * time.Second
 	// methodTimeout bounds one control request's handler.
 	methodTimeout = 30 * time.Second
 	// restartPoll is how often a daemon asked to restart checks for idleness.
@@ -41,6 +39,10 @@ const (
 	// stop always ends inside the client's DefaultStopTimeout.
 	stopGrace = 10 * time.Second
 )
+
+// idleTimeout closes a control connection that sends nothing, and bounds
+// writing an answer; tests shorten it.
+var idleTimeout = 30 * time.Second
 
 // ErrRunning is returned by Run when another daemon owns the lock.
 var ErrRunning = errors.New("another baum daemon is already running")
@@ -638,6 +640,8 @@ func (c *controller) handle(conn net.Conn) {
 			return
 		}
 		response, stop := c.dispatch(line)
+		// The read's deadline may have passed while the method ran.
+		_ = conn.SetWriteDeadline(time.Now().Add(idleTimeout))
 		err = writeResponse(conn, response)
 		if response.written != nil {
 			response.written(err)

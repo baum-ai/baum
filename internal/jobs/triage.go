@@ -68,11 +68,16 @@ type triageInput struct {
 	// system is the prompt (prompt.Triage), the person's custom one when
 	// they replaced it.
 	system string
+	// attachments lists the IDs of the images the review would be written
+	// with now (the bundle's attachments). Triage compares them with the
+	// saved review's before keeping it; nil skips the comparison.
+	attachments func(context.Context) ([]string, error)
 }
 
 // triage decides, for an automatic review of a new head while automatic
 // reviews are set to review on change, whether the head is worth a new
-// review. It returns an UnchangedError when it is not, nil when the review
+// review. A head whose review would show an image the saved one lacks always
+// is (newImages). It returns an UnchangedError when it is not, nil when the review
 // should be written: also whenever triage cannot decide (no saved review, a
 // diff too large or unreadable, a backend without single calls, a failed
 // call), since a review written when it was not needed costs less than one
@@ -104,6 +109,12 @@ func triage(ctx context.Context, in triageInput) error {
 	// request does not show it as outdated. A failed write leaves it shown as
 	// outdated, as before, and still writes no review.
 	keep := func(reason string) error {
+		// The diff says nothing about images: a screenshot taken again in a
+		// linked session, or a new one in the description, is new evidence
+		// the saved review does not show.
+		if newImages(ctx, in.attachments, latest.Document) {
+			return nil
+		}
 		_ = in.versions.KeepHead(context.WithoutCancel(ctx), in.key, latest.Metadata.Version, in.p.HeadSHA, in.p.BaseSHA, reason, time.Now().UTC())
 		return &UnchangedError{Reason: reason}
 	}
@@ -139,6 +150,40 @@ func triage(ctx context.Context, in triageInput) error {
 		reason = "The new commits don't change what the review says."
 	}
 	return keep(truncate(reason, maxSummary))
+}
+
+// newImages reports whether the review would now be written with an image the
+// saved document does not list. An image only the saved review has is not
+// new: it may have been left out by a limit. Whenever the images cannot be
+// read the review is written, as when triage cannot decide.
+func newImages(ctx context.Context, current func(context.Context) ([]string, error), document []byte) bool {
+	if current == nil {
+		return false
+	}
+	ids, err := current(ctx)
+	if err != nil {
+		return true
+	}
+	var stored struct {
+		Index struct {
+			Attachments []struct {
+				ID string `json:"id"`
+			} `json:"attachments"`
+		} `json:"index"`
+	}
+	if json.Unmarshal(document, &stored) != nil {
+		return true
+	}
+	saved := make(map[string]bool, len(stored.Index.Attachments))
+	for _, a := range stored.Index.Attachments {
+		saved[a.ID] = true
+	}
+	for _, id := range ids {
+		if !saved[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // reviewOutline is the part of a stored review triage reads: the overview,

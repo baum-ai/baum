@@ -459,16 +459,26 @@ with `GET api/prs/conflicts`. The daemon fetches the base branch's tip (and the
 head when missing) into the clone's `refs/baum/pull/<N>/` and merges them in
 memory with `git merge-tree --write-tree` (git 2.38 or newer), touching no
 working tree or branch. Without an available clone it answers `no_clone`, which
-the panel shows with a link to GitHub.
+the panel shows with a link to GitHub. When that merge is clean the panel says
+GitHub has not caught up yet, unless the answer has `several_merge_bases`: then
+GitHub will not catch up, and the panel says to merge the base into the branch
+and push.
 Source chips of a pull request's review stay in the app where the app has a
-place for them (`openSource` of the viewer, `src/review.tsx`). The chip for the
-PR description ("From the PR description § <section>") opens `DescriptionDialog`
+place for them (`openSource` of the viewer, `src/review.tsx`). The **PR description**
+button in the review header (shortcut `d`) and the chip for the PR description
+("From the PR description § <section>") open `DescriptionDialog`
 (`src/description.tsx`), a native dialog that reads `GET api/prs/description?repository=<owner/name>&pr=<n>`
 (`{"body": "<markdown>", "url": "<pr url>"}`, the body bounded to 64 KiB and
-possibly empty; any state of the pull request; picked repositories only). It
-draws the body with the viewer's `Markdown` (raw HTML sanitized as for GitHub
-comments), scrolls to and marks the cited heading when one matches, shows a
-failure with Retry, and keeps a "View on GitHub" link. A chip for another pull
+possibly empty; any state of the pull request; picked repositories only) on demand
+rather than showing the description inline by default. It pins its header and
+"View on GitHub" footer while the body scrolls, draws the body with the viewer's
+`Markdown` (raw HTML sanitized as for GitHub comments), renders extracted
+description images and video clips from the review's stored attachments
+(opening an image full size in `ImageViewer` on click while keeping unmatched
+external URLs inert), focuses the scrolling body rather than the Close button
+so `j`/`k` and arrow/page keys scroll it right away, scrolls to and marks the
+cited heading when one matches, closes on Escape, Close or a backdrop click
+(restoring focus), and shows a failure with Retry. A chip for another pull
 request navigates to its page (`?clone=<clone>&pr=<n>`, else `repository=`).
 A Summary context chip for a file, whether or not the pull request changes it
 (context is about the code, not the diff, and the reader stays on the page;
@@ -482,7 +492,12 @@ the viewer's `highlightCode` when the language is known, and scrolls to and
 marks the symbol's definition (best effort, `symbolLine`: the first line that
 reads as `func Name`, `func (r T) Name`, `type`, `class`, `function`, `const`
 and the like, preferring one naming a qualified symbol's qualifier, else the
-first line holding the name as a whole word). It shows "This file has no text
+first line holding the name as a whole word). A file of up to 1,000 lines
+draws every line, so a selection can copy all of it; a longer one draws only
+the lines in and near the scroll area's view (`@tanstack/react-virtual`),
+each one row of the height the first drawn row measures, in a list as tall as
+every line and as wide as the widest, so the scroll bars do not move as it
+scrolls. A selection there copies only the lines drawn. It shows "This file has no text
 to show" for a null content, a "Truncated" note past 512 KiB, a failure with
 Retry, and a "View on GitHub" link. The group page opens its context chips'
 files the same way, from `GET api/groups/<id>/file?version=<n>&path=<path>`,
@@ -499,8 +514,9 @@ registered in `LocalAPI` next to the other `api/prs/` reads, and
 
 A pull request with a merge conflict (`merge` is `conflict`), failing checks
 (`checks` is `failing`) or, on the person's own pull request
-(`authored_by_me`), unresolved review threads (`unresolved` above 0) offers a
-fix, labelled by what it fixes: **Fix conflicts**, **Fix CI**, **Fix review
+(`authored_by_me`), unresolved review threads (`unresolved` above 0) or a
+review that requests changes (`review` is `changes_requested`, even with no
+unresolved thread: its summary is the agent's task) offers a fix, labelled by what it fixes: **Fix conflicts**, **Fix CI**, **Fix review
 comments** or a combination such as **Fix conflicts, CI and review comments**
 (`fixLabel` and `fixName` in `src/api.ts`). It is offered only when the pull
 request is open, is not a fork,
@@ -896,11 +912,13 @@ request is assigned to them), **Clone** (such a pull request whose repository
 has no local clone), **Merge** (theirs, `canMerge`
 and no checks running: GitHub can call a head just pushed clean before its
 checks are queued), **Fix** (theirs, with changes requested, unresolved threads, a
-conflict or failing checks) and **Update** (theirs, and `canUpdateBranch`).
+conflict or failing checks), **Update** (theirs, and `canUpdateBranch`) and
+**Set up** (a merged pull request whose after-merge steps the person follows,
+with some not ticked yet; see below).
 The queue runs in that order, which is the order of the list's groups:
-**Needs your eyes** (Review, Clone), **Ready to merge** (Merge) and **Hand to
+**Needs your eyes** (Review, Clone), **Ready to merge** (Merge), **Hand to
 an agent** (Fix, Update, then the person's pull requests a fix agent is working
-on, each with the loader and the fix's phase). Within Review a saved review
+on, each with the loader and the fix's phase) and **After merging** (Set up). Within Review a saved review
 ready to read comes before one being written, then the riskier first;
 otherwise the lower number first. Each pull request appears once, whatever
 clones hold it. Every row, a review group's too (a stack's has none), has
@@ -930,6 +948,21 @@ GitHub has not supplied the reason. Known blockers keep their existing rows and
 chips. **Merge** is offered beside Open, and `m` opens it, for any pull request
 GitHub can merge, failing checks or missing reviews
 included; only a Ready one joins Ready to merge.
+
+A review's verdict can list steps to do after merging. The inbox record
+(`steps`, by pull request key) holds the pull requests whose steps the person
+follows, each with the steps ticked done by their text. A key present means
+followed (an empty list, nothing ticked yet). Up next follows each of the
+person's own open pull requests whose latest review lists such steps
+(`after_steps` on the index entry), follows one when the person ticks a step
+or merges it in the app (`followAfterMerge`), and drops the key of one that
+closed unmerged. A followed pull request that is merged, with a step not
+ticked, is a **Set up** item: it comes back to the Inbox and counts in its
+badge, `internal/inboxqueue` deciding it the same way (state merged, key in
+`steps`, a step of `after_steps` not ticked), until every step is ticked.
+Archive and snooze hide it as for any item, and an archive of it is kept while
+steps are left. `upNext` takes the `steps` map as its last argument; `waiting=setup`
+filters on it.
 
 The list's header counts what is the person's, sums baum's reading estimates
 into minutes (only reviews have one), counts the fixes with agents and what was
@@ -1289,7 +1322,7 @@ Repository and Author A to Z. A pull request without a value for a key (no
 score, no estimate, or an older daemon that sends no `created_at`) goes last
 whichever way the key runs. The sort orders rows **within** each section,
 and the sections stay: an inbox's Needs your eyes, Ready to merge, Hand to
-an agent, Waiting and Not waiting on you, and Pull requests' buckets.
+an agent, After merging, Waiting and Not waiting on you, and Pull requests' buckets.
 With no key each section keeps its own order, which also settles every tie. A
 review group or stack follows its first-ranked member. Snoozed and Done today
 keep their own order. The sort is written `opened,-risk` (`-` turns a key
@@ -1456,8 +1489,10 @@ dot before the title (see above), with agent sessions in progress under it. Inco
 “at least” description and caution styling rather than a reassuring low-risk
 colour. Collapsible groups say who acts next, with each row in one group:
 Review requested; the person's own pull requests as Needs changes (changes
-requested, failing checks or a conflict), Ready to merge (GitHub's merge state
-is ready and the person can act on it) and Your pull requests (the rest); Other pull requests; and Saved
+requested, unresolved threads, failing checks or a conflict), Ready to merge
+(the same definition as Up next's: GitHub's merge state is ready, the person can
+act on it, nothing waits on the author, no checks are running and no open pull
+request of its stack lies under it) and Your pull requests (the rest); Other pull requests; and Saved
 history. Its tabs are **Open**, every open pull request, then the saved tabs,
 then **Closed** (`filter=history`), the saved reviews of pull requests closed,
 merged or no longer listed, always last; a tab with nothing in it is dimmed,
@@ -1493,7 +1528,8 @@ refresh's alert; the app gives up on an answer after 10 minutes and names
 the repository as one baum did not answer for in time, so a
 connection that drops mid-refresh cannot leave the loader running. While anything is selected a dark bar over
 the list counts it and offers **Merge N** for the selected pull requests that
-can merge (one opens its Merge confirmation; more open the Inbox's Merge all
+can merge, each once however many clones hold it and not one stacked on an open
+pull request (one opens its Merge confirmation; more open the Inbox's Merge all
 confirmation), **Generate reviews (N)**, **Review together (N)** for two or
 more, and **Clear**. Generate, for one pull request or a checkbox
 selection, starts at once (`POST api/jobs` with the items): no dialog, no
@@ -1785,12 +1821,27 @@ with tooltips on hover and focus. The page reads again every two seconds while
 the daemon is still indexing or searching GitHub, then every five minutes. An
 older daemon without the capability gets a note to update baum.
 Settings › Connections lists the daemon's integration providers. Connect
-opens the provider in the system browser. A connected Linear workspace adds
-links below the pull request title for issues explicitly linked in the PR
-description, with each issue's identifier, title and workflow state. The page
-loads independently of these lookups. See the [Linear daemon
+opens the provider in the system browser. See the [Linear daemon
 provider](../internal/integrations/linear/README.md) for registration and
 credential storage.
+
+The PR page's rail has a **Linked issues** group below Commits (the viewer's
+`issues` slot, `linkedIssuesSlot` in `src/linked-issues.tsx`), read from the
+daemon's `GET /api/prs/issues`: the GitHub issues the pull request closes
+(GitHub's closing references, from closing keywords or the sidebar), then
+GitHub issues its description mentions (issue links, `owner/repo#N` and
+`#N`, outside code), then the Linear issues its description links to when a
+Linear workspace is connected. Each issue is a row of its own, listed under
+the group even in the flat rail, since there are few and they are what a
+reader looks for; the group row (`?pane=issues`) lists them in the pane with
+their state and, for a closing reference, "Closes on merge". An issue
+(`?pane=issue&issue=<id>`, `github:owner/repo#N` or `linear:KEY-N`) opens in
+the pane from `GET /api/prs/issue`: its title, state, author, labels,
+description and first comments as Markdown, and **Open in GitHub** or **Open
+in Linear**. The group is left out while the issues are read and when there
+are none; a failed read shows the group with a Retry. The page loads
+independently of these lookups. A pull request that still needs a local clone
+shows the same issues as plain links (`LinkedIssueLinks`).
 
 Settings (`?page=settings&section=…`, `SettingsPage` in `src/settings.tsx`)
 shows one section at a time, listed on the left with a line on where each
@@ -1939,7 +1990,12 @@ api/settings`. A chosen fix agent applies in every repository. A
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
-sandbox allows no connection, so it can't install dependencies. **Data
+sandbox allows no connection, so it can't install dependencies. **Review
+bots** chooses whose bot comments fixes act on: a mode ("Act on every bot
+except…" or "Only act on these bots…") and a list of logins, saved together as
+`fix_bots` (`{"mode": "except" | "only", "logins": [...]}`, kept on blur or
+Enter) and reported by `GET api/settings`; no logins means every bot, as before.
+It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default.
 
@@ -1983,11 +2039,15 @@ in parallel, 1–4 and 4 by default, saved with `PUT
 api/settings/job-concurrency` and reported as `job_concurrency` by `GET
 api/settings`; the daemon applies it at once, and lowering it lets running jobs
 finish), **Review time limit** (10 minutes by default; a review group gets half
-as much again per member after the first, up to three times it) and **Fix time limit**
+as much again per member after the first, and a single pull request half as
+much again per 5,000 changed lines over 5,000, each up to three times it) and **Fix time limit**
 (how long a fix or a question to a review's agent may run, 30
-minutes by default), each chosen from 5 to 240 minutes, saved together with
-`PUT api/settings/time-limits` as `review_time_limit_minutes` and
-`run_time_limit_minutes`, reported by `GET api/settings` and applied to runs
+minutes by default), each chosen from 5 to 240 minutes, and **Session time
+limit** (how long one answer in the session panel may run; no limit by
+default, or 5 to 240 minutes), saved together with
+`PUT api/settings/time-limits` as `review_time_limit_minutes`,
+`run_time_limit_minutes` and `session_time_limit_minutes` (0 is no limit; left
+out, the saved one is kept), reported by `GET api/settings` and applied to runs
 that start after the change (runs have no call or token limit unless the
 config file sets one), in the desktop app the Command line card (inline CLI install,
 update and removal) and Zoom, and the environment for agents. Home paths are
@@ -2009,7 +2069,14 @@ then on each push has the agent read what changed since the saved review and
 write a new one only if the change would make a difference; Always writes a new
 review on every push. The row's detail says what the selected choice does, and
 "Which pull requests" shows whenever the choice is not Never. A daemon that
-sends no `updates` reads as Always. The desktop setup step offers the same four
+sends no `updates` reads as Always. "Largest pull request to review
+automatically", shown with it, chooses the automatic size limit in changed
+lines (1,000 to 100,000, 10,000 by default, or No limit), saved as `max_lines`
+through `PUT api/automatic` (0 for no limit) only when it changes; a daemon
+that sends no `max_lines` reads as 10,000. A larger pull request gets no
+automatic review: the repository's notice is `too_large`, and its page's "No
+review yet" says how many lines it changes over the limit, beside Generate
+review. The desktop setup step offers the same four
 as a segmented choice. Each
 repository chooses "Global setting", "On" or "Off" (`automatic`: `null`,
 `true`, `false`); only "Off" differs while the global choice is not Never, and
@@ -3099,15 +3166,25 @@ builds the rail's model (the sections and the file list) from it.
 - **What to decide** opens with the verdict: its decision as a pill (Safe to
   merge, Look first or Changes needed for `approve`, `look_first` and
   `request_changes`) and its sentence, on every review that has a verdict,
-  points or not, beside the risk score, its meter and its level. Under them is
-  the list of what to check (`decisionChecks` in `review-view/model.ts`): the
-  verdict's points (each linking to its section), then the open risks of the
+  points or not, beside the risk score, its meter and its level. A verdict
+  with steps to take after merging (points with `when: "after"`) adds a
+  second pill counting them ("2 steps after merging"). Under them is
+  the list of what to check (`decisionChecks` in `review-view/model.ts`):
+  first the steps after merging, one tinted group under one label, each with a
+  checkbox, its `detail`
+  (exactly what to do and what happens until it is done) and its `link` to
+  where it is done, shown only when it points into the pull request's own
+  repository on github.com (`repositoryLink`); then the verdict's points that
+  block the merge (each linking to its section), then the open risks of the
   sections still in the code that are above low, the most severe first, each
   opening its section at the risk. The low risks are folded under their count
   ("7 low risks in 5 sections"), since most risks are low and the list is for
   what needs a look. Last comes why the score is what it is (`risk_why`, or
   else the score's first reason). The risks still stand on their sections; a
-  brief lists none here, since its section is on the same page.
+  brief lists none here, since its section is on the same page. A ticked step
+  is saved in the inbox's record (`steps`, by pull request, each step by its
+  text, so a new version that keeps a step word for word keeps its tick) by
+  `useAfterSteps` in `up-next.tsx`, and ticking follows the pull request.
 - **A brief** is the review of a small change, read whole on the Overview, so
   a five-line change is not spread over four places with its diff on none of
   them. A review is a brief (`isBrief` in `review-view/model.ts`) when it has
@@ -3280,10 +3357,29 @@ builds the rail's model (the sections and the file list) from it.
   a column whose every cell is a number (`65,535 bytes`, `$2.00`) is
   right-aligned in tabular figures (a dash or "n/a" among them is allowed),
   and a column of two to four short values that repeat tints each value
-  with its own data colour (caramel and sage among them on dark paper). A
+  with its own data colour (caramel and sage among them on dark paper).
+  The table's columns share its four tints, so a value has one colour and
+  no two values have the same one; a column with no tints left stays
+  plain, and a table whose columns share a value (outcomes compared across
+  cases) has no tints, since the colours would read as good and bad. A
   row with a changed cell has the Changed pill and bar on its first cell,
   with the same "Show only changes" switch, which also unfolds a long
-  table. A code
+  table. Three more native types: a `path` is one thing's path as a line
+  with a dot for each step (a `new` step has a filled dot and a New mark), a
+  dashed drop under a step for each way it can end (`exits`, in the colour of
+  their tone), a dashed bracket under the line for a `skip` that rejoins
+  later and a thicker stretch of the line for the `band` of steps that share
+  something; a step with `more` opens its detail under the path as a flow's
+  does, and a narrow tile is a numbered list with the exits and skips under
+  their step and the band a shaded block. A `graph` is boxes and labelled
+  arrows in layers (`graph-layout.ts`: back edges found by a depth-first
+  search and drawn round the outside, layers by longest path, nodes ordered
+  by their predecessors), left to right when the tile has the room and top
+  to bottom otherwise; boxes are sized from their text and the picture from
+  its boxes, so nothing is clipped or scaled. A `decision` is a table of the
+  conditions in the order they are checked, numbered, each with its outcome
+  (`new` marked New, `bad` and `good` coloured, `muted` quiet); the first
+  that holds wins. A code
   tile (`{hunk, lines, focus}`) draws its excerpt as Files changed draws a
   hunk (`CodeDiff`): under its file's path, which opens the file in Files
   changed, with old and new line numbers and the lines it removed among and
@@ -3434,7 +3530,7 @@ their bullets and numbers.
 
 A dev page (`gallery/`, served by `vite.gallery.config.ts`, never part of the
 app's build) draws the review page's native diagrams (flow, columns, sequence,
-table) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
+table, path, graph, decision) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
 overview and in "Where this fits", bare in a section, and a failed, pending or
 unreadable tile as the page shows it. Editing `native-tiles.tsx`, `flow.css`,
 the palette or a sample redraws it in place. From the repository root:

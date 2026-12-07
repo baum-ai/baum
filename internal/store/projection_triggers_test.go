@@ -56,7 +56,7 @@ func TestTriggersAreReplacedWhenTheirBodyChanges(t *testing.T) {
 	// Triggers of an older extraction leave rows that still pass the version and length check.
 	err = dropTriggers(db)
 	if err == nil {
-		_, err = db.Exec(`CREATE TRIGGER summaries_update_0ldb0d1e AFTER UPDATE OF document ON versions BEGIN INSERT OR REPLACE INTO summaries VALUES (NEW.repository,NEW.pr,NEW.version,length(NEW.document),'stale','open',NULL,NULL); END`)
+		_, err = db.Exec(`CREATE TRIGGER summaries_update_0ldb0d1e AFTER UPDATE OF document ON versions BEGIN INSERT OR REPLACE INTO summaries(repository,pr,version,document_length,title,pr_state,risk_score,review_minutes) VALUES (NEW.repository,NEW.pr,NEW.version,length(NEW.document),'stale','open',NULL,NULL); END`)
 	}
 	if err == nil {
 		_, err = db.Exec(`UPDATE versions SET document=? WHERE pr=1`, docFor(k, 1, `,"pr_state":"open"`, `"title":"new!","review_minutes":10`))

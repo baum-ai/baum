@@ -32,7 +32,7 @@ import (
 
 // NativeAddTypes are the native types add_tile takes, in the order the
 // tool lists them.
-var NativeAddTypes = []string{reviewv2.TypeFlow, reviewv2.TypeColumns, reviewv2.TypeSequence, reviewv2.TypeTable, reviewv2.TypeCode, reviewv2.TypeImages}
+var NativeAddTypes = append(slices.Clone(view.NativeTypes), reviewv2.TypeCode, reviewv2.TypeImages)
 
 // IsNativeAddType reports whether name is a native type add_tile takes.
 func IsNativeAddType(name string) bool { return slices.Contains(NativeAddTypes, name) }
@@ -49,6 +49,7 @@ const (
 
 // nativeTitles are the titles a native tile gets when the agent gives none.
 var nativeTitles = map[string]string{
+	reviewv2.TypePath: "Path", reviewv2.TypeGraph: "Diagram", reviewv2.TypeDecision: "Decision",
 	reviewv2.TypeFlow: "Flow", reviewv2.TypeColumns: "Comparison", reviewv2.TypeSequence: "Sequence",
 	reviewv2.TypeTable: "Table", reviewv2.TypeCode: "Code", reviewv2.TypeImages: "Screenshots",
 }
@@ -286,7 +287,7 @@ func readImage(path string) (readImageResult, error) {
 	return readImageResult{bytes: content, contentType: mime, width: width, height: height}, nil
 }
 
-// diagramOf is a flow, columns, sequence or table tile's data from what
+// diagramOf is a diagram tile's (view.NativeTypes) data from what
 // the agent wrote: a diagram as a review's tile agent writes one
 // (view.DiagramSchema), checked as one is (view.CheckDiagram) and in its
 // stored shape. A text over its limit or a source that names no hunk of
@@ -318,7 +319,7 @@ func diagramOf(typ string, raw json.RawMessage, hasHunk func(string) bool) (stri
 		problems = append(problems, fmt.Sprintf("%d of its sources name no hunk of this version", n))
 	}
 	if n := counts[view.FixNativeItem]; n > 0 {
-		problems = append(problems, fmt.Sprintf("%d of its rows are not as long as its columns, or past the limit", n))
+		problems = append(problems, fmt.Sprintf("%d of its rows, ways out, skips or arrows do not fit: a row not as long as its columns or past the limit, or one that names a step or box it does not have", n))
 	}
 	if len(problems) > 0 {
 		return "", nil, fmt.Errorf("The data does not fit the %s tile, so nothing changed: %s", typ, strings.Join(problems, "; "))

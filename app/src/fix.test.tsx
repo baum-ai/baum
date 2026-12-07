@@ -204,6 +204,10 @@ it("offers review comments only on the person's own pull request with unresolved
   expect(fixLabel(variant({ ...clean, unresolved: 2 }))).toBe("Fix review comments");
   expect(fixLabel(variant({ ...clean, unresolved: 2 }, { authored_by_me: false }))).toBeNull();
   expect(fixLabel(variant({ ...clean, unresolved: 0 }))).toBeNull();
+  // A review that only requests changes, with no unresolved thread, is a task too.
+  const requested = { ...clean, unresolved: 0, review: "changes_requested" as const };
+  expect(fixLabel(variant(requested))).toBe("Fix review comments");
+  expect(fixLabel(variant(requested, { authored_by_me: false }))).toBeNull();
   expect(fixLabel(variant({ unresolved: 3 }))).toBe("Fix conflicts, CI and review comments");
   expect(fixLabel(variant({ merge: "ready", unresolved: 3 }))).toBe("Fix CI and review comments");
   expect(fixName({ conflicts: true, threads: "digest" })).toBe("Fix conflicts and review comments");

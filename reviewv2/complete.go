@@ -438,10 +438,10 @@ func completeTiles(d *Document, b *bundle.Bundle) {
 	}
 	for i := range d.Tiles {
 		t := &d.Tiles[i]
-		switch t.Type {
-		case TypeFlow, TypeColumns, TypeSequence, TypeTable:
+		switch {
+		case t.Type != TypeCode && slices.Contains(NativeTypes, t.Type):
 			liftNative(t)
-		case TypeCode:
+		case t.Type == TypeCode:
 			if t.State == TileFailed || t.State == TilePending && len(t.Data) == 0 {
 				break
 			}
@@ -558,7 +558,7 @@ func ReviewMinutes(d Document) int {
 	if v := d.Summary.Verdict; v != nil {
 		count(v.Text)
 		for _, p := range v.Points {
-			count(p.Text)
+			count(p.Text, p.Detail)
 		}
 	}
 	for _, in := range d.Overview.Intent {

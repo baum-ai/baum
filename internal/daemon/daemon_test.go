@@ -493,6 +493,27 @@ func TestControlProtocol(t *testing.T) {
 	}
 }
 
+// A method that takes longer than the connection's idle time still has its
+// answer written: the deadline set to read the request does not cut it off.
+func TestSlowMethodStillAnswers(t *testing.T) {
+	old := idleTimeout
+	idleTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { idleTimeout = old })
+	paths := testPaths(t)
+	runInProcess(t, paths, Options{Methods: map[string]Method{
+		"slow": func(ctx context.Context, _ json.RawMessage) (any, error) {
+			select {
+			case <-time.After(500 * time.Millisecond):
+			case <-ctx.Done():
+			}
+			return "done", nil
+		},
+	}})
+	if r := rawCall(t, paths, fmt.Sprintf(`{"protocol":%d,"method":"slow"}`, Protocol)); !r.OK || string(r.Result) != `"done"` {
+		t.Fatalf("slow %+v", r)
+	}
+}
+
 func TestSecondRunReportsRunning(t *testing.T) {
 	paths := testPaths(t)
 	runInProcess(t, paths, Options{})

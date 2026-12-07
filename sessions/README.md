@@ -301,6 +301,44 @@ prompt with human origin even though it has no text. Meta, system-injected,
 peer and unknown-source records remain system inputs; child-session asks keep
 their agent origin. The hosted interpretation is unchanged.
 
+## Transcript schema check
+
+Claude Code, Codex and Cursor change their transcript formats without notice.
+`transcriptcheck` reads sessions through `Inspect`, which decodes and maps a
+session as `Map` does but returns the mapper's whole report, and fails a
+session that:
+
+* does not decode or map, as `Map` would refuse it;
+* has a record of a type the reader does not know (Claude Code's
+  `unrecognised type/...` and Codex's `unknown/...` discards), which the
+  reader leaves out without failing the session;
+* maps to a graph `session.Validate` rejects;
+* with `-scripted`, is a run of its scripted prompt that lacks a field the
+  desktop app shows: the start time and working directory, the human prompt,
+  a model invocation's model and tokens, the reply text, and the shell tool
+  call with its command and output.
+
+It reports each problem with the harness versions of the sessions it was
+found in, and lists the top-level fields the reader skips, which do not fail
+it. It prints counts, versions, record types and field names, and no
+transcript content or paths.
+
+```sh
+just transcript-check               # this machine's last 14 days, read-only
+just transcript-check -since 720h -json
+```
+
+The recipe mounts `~/.claude/projects`, `~/.codex/sessions` (and
+`archived_sessions`) and Cursor's global storage read-only into the `oss-test`
+container and runs `go run ./cmd/transcriptcheck`. The command also takes a
+single transcript, rollout or store (`-claude`, `-codex`, `-cursor`). The
+agent matrix's `--live` run checks a fresh scripted session of each agent's
+latest release with `-scripted`, every day in CI
+([agent matrix](../scripts/agent-matrix/README.md#live-transcript-check)).
+
+Claude Code record types baum knowingly ignores are named in `controlTypes`
+(`claudetranscript/line.go`), so that a type nobody has looked at stands out.
+
 ## Verification
 
 Run commands in the configured development containers from the monorepo root:

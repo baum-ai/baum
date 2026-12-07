@@ -236,6 +236,7 @@ left out rather than shown empty or failed:
 | `notices` | alerts at the top of the pane, such as a generation in progress |
 | `files` | a Files group: the host's tree in the rail, under a row that writes how many files changed, over a bar of how many are viewed, and its list of file diffs in the pane, with code links in the review opening the cited file there. `?pane=files` lists every file folded; `?pane=file&file=<id>` hands `renderFiles` that file to unfold and scroll to, whether the reader clicked it, followed a link or went Back. With `tracksViewed: false` the rail counts no progress through the files |
 | `sessions`, `commits` | rail groups listing the host's linked sessions and commits, each with the host's pane; `sessionsSlot` and `commitsSlot` build them from plain data (see below). |
+| `issues` | a rail group below Commits listing the issues the pull request links to (`?pane=issues`, one opened at `?pane=issue&issue=<id>`), with the host's pane. Its items are listed under the group even in a flat rail. A host leaves it out when there are none. |
 | `decisions` | one rail row above Sessions, **Decisions** with an optional `count`, opening the host's pane (`ReviewPaneSlot`, `?pane=decisions`, with `&decision=<id>` handing `renderPane` the decision to open); absent, the row is not drawn and a link to it reads as the Summary. |
 | `comments` | the side pane's last tab, **Comments**, dotted (caution) while `count` is above 0: the reader's own review comments, which the host draws (given the same context as `conversation`) and keeps. It stays mounted while another tab shows, so a comment being written survives switching tabs. Each change of `reveal` opens the tab, unfolding the side pane, and focuses what in it carries `data-autofocus` |
 | `conversation` | the side pane's first tab, given where the reader is (section, risk, version) and a way to open a file at a line. Without it the side pane holds only Details and Activity, and nothing is labelled as a conversation |
@@ -781,6 +782,19 @@ up to it renders plain.
   only the grammars a page shows are fetched. The engine is shiki's JavaScript
   regex engine (no WebAssembly). The synchronous exports of `highlight.ts` do
   not load it.
+- **Off the main thread.** Shiki runs in a module Web Worker
+  (`src/highlight.worker.ts`), one text at a time, so a large file never holds
+  the page; the host's bundler emits it as its own chunk, and it loads under a
+  `default-src 'self'` policy. An aborted text the worker has not started is
+  dropped. Where no worker can run (tests, a server render) or it fails to
+  load, the page tokenises itself, yielding between texts.
+- **Grammar fixes** (`src/highlight-engine.ts`). Go's rule for a struct's
+  fields on one line backtracks exponentially in the JavaScript engine on a
+  line where a `{` is followed by words and no closing `}` before a quote,
+  as in a doc comment naming `Type{Field}`: one such line took over 6 s. It is
+  swapped for a rewrite that matches the same text and gives the tokens
+  Oniguruma gives for the original (checked on 300 Go files). A test fails if
+  a shiki upgrade changes the rule, so the rewrite is redone, not dropped.
 - **Colours** are CSS variables, `--syntax-*` in `src/palette.css`, derived from
   the shared hue families for each theme. A host restyles the code by overriding
   them. Changes to the bases or mixing recipes require contrast review on the
@@ -789,8 +803,8 @@ up to it renders plain.
   (`MAX_HIGHLIGHT_LINES`, `MAX_HIGHLIGHT_CHARS`), unknown languages and any
   failure to load or run the highlighter render plain.
 - **API.** `useHighlightedHunks(path, hunks)` returns the tokens per hunk and
-  line, or null; `highlightCode(code, lang)` returns the tokens per line of one
-  block, or null.
+  line, or null; `highlightCode(code, lang, signal?)` returns the tokens per
+  line of one block, or null (also when `signal` aborts).
 
 `Markdown` highlights fenced code blocks the same way. A fence whose info
 string `languageForFence` knows (the `language-*` class that survives

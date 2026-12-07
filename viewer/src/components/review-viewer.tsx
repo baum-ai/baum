@@ -58,6 +58,7 @@ import {
   ChevronRightIcon,
   CommentsIcon,
   CommitIcon,
+  IssueIcon,
   FilesIcon,
   type IconProps,
   LightbulbIcon,
@@ -132,8 +133,8 @@ export type ReviewChecks = {
   footer?: ReactNode;
 };
 
-/** A rail group a host fills: the pull request's linked sessions or its
- *  commits. The rail lists the items; the pane is the host's. */
+/** A rail group a host fills: the pull request's linked sessions, its
+ *  commits or the issues it links to. The rail lists the items; the pane is the host's. */
 export type ReviewListState =
   | { status: "loading" }
   | { status: "failed" }
@@ -460,6 +461,9 @@ export type ReviewViewerProps<F extends ReviewFile = ReviewFile> = {
   files?: ReviewFilesSlot<F>;
   sessions?: ReviewListSlot;
   commits?: ReviewListSlot;
+  /** The issues the pull request links to, below Commits. A host leaves it
+   *  out when there are none, so the rail has no empty row. */
+  issues?: ReviewListSlot;
   /** The decisions the pull request's sessions made, above Sessions. */
   decisions?: ReviewPaneSlot;
   /** The side pane's first tab, such as a discussion. Absent, the side pane
@@ -717,6 +721,7 @@ function ReviewWorkspace<F extends ReviewFile>({
   files: filesSlot,
   sessions,
   commits,
+  issues,
   decisions,
   conversation,
   comments,
@@ -744,6 +749,7 @@ function ReviewWorkspace<F extends ReviewFile>({
   // written to the history on the reader's behalf.
   const hasSessions = Boolean(sessions);
   const hasCommits = Boolean(commits);
+  const hasIssues = Boolean(issues);
   const hasDecisions = Boolean(decisions);
   const hasFiles = Boolean(filesSlot);
   const hasPlaces = Boolean(places);
@@ -753,11 +759,12 @@ function ReviewWorkspace<F extends ReviewFile>({
       (requested.kind === "tile" && !hasPlaces) ||
       ((requested.kind === "sessions" || requested.kind === "session") && !hasSessions) ||
       ((requested.kind === "commits" || requested.kind === "commit") && !hasCommits) ||
+      ((requested.kind === "issues" || requested.kind === "issue") && !hasIssues) ||
       (requested.kind === "decisions" && !hasDecisions) ||
       ((requested.kind === "files" || requested.kind === "file") && !hasFiles)
         ? { kind: "summary" }
         : requested,
-    [requested, hasPlaces, hasSessions, hasCommits, hasDecisions, hasFiles],
+    [requested, hasPlaces, hasSessions, hasCommits, hasIssues, hasDecisions, hasFiles],
   );
   // A section or risk being read has to stay visible in the rail, however
   // the selection arrived (a click, Back, a shared link). File diffs are
@@ -799,6 +806,7 @@ function ReviewWorkspace<F extends ReviewFile>({
     files: true,
     sessions: true,
     commits: true,
+    issues: false,
   });
   const open = {
     changes: !folded.changes || selection.kind === "section",
@@ -806,6 +814,7 @@ function ReviewWorkspace<F extends ReviewFile>({
     files: !folded.files,
     sessions: !folded.sessions || selection.kind === "session",
     commits: !folded.commits || selection.kind === "commit",
+    issues: !folded.issues || selection.kind === "issue",
   };
   const reviewPane = useRef<HTMLElement>(null);
   const conversationPane = useRef<HTMLElement>(null);
@@ -990,6 +999,16 @@ function ReviewWorkspace<F extends ReviewFile>({
     if (selection.kind !== "commit" || commitState?.status !== "ready") return;
     if (!selectedCommit) setSelection({ kind: "commits" });
   }, [selection, commitState, selectedCommit, setSelection]);
+  // And for an issue the pull request no longer links to.
+  const issueState = issues?.state;
+  const selectedIssue =
+    selection.kind === "issue" && issueState?.status === "ready"
+      ? issueState.items.find((item) => item.id === selection.id)
+      : undefined;
+  useEffect(() => {
+    if (selection.kind !== "issue" || issueState?.status !== "ready") return;
+    if (!selectedIssue) setSelection({ kind: "issues" });
+  }, [selection, issueState, selectedIssue, setSelection]);
   useEffect(() => {
     if (selection.kind !== "file" || !fileList || selectedFile) return;
     setSelection({ kind: "files" });
@@ -1368,11 +1387,15 @@ function ReviewWorkspace<F extends ReviewFile>({
           ? `Commit: ${selectedCommit.label}`
           : selection.kind === "commits" || selection.kind === "commit"
             ? "Commits"
-            : selection.kind === "decisions"
-              ? "Decisions"
-              : filesSelected
-                ? "Files changed"
-                : (selected?.label ?? "Summary");
+            : selectedIssue
+              ? `Issue: ${selectedIssue.label}`
+              : selection.kind === "issues" || selection.kind === "issue"
+                ? "Linked issues"
+                : selection.kind === "decisions"
+                  ? "Decisions"
+                  : filesSelected
+                    ? "Files changed"
+                    : (selected?.label ?? "Summary");
   // What the pane's arrival is keyed on: the place, not the data behind it.
   const selectionKey = JSON.stringify(selection);
   // Every file shares one pane, which scrolls its own cards into view.
@@ -1654,6 +1677,19 @@ function ReviewWorkspace<F extends ReviewFile>({
             : []),
         ]
       : []),
+    ...(issueState
+      ? [
+          { key: "issues", label: "Linked issues", go: () => setSelection({ kind: "issues" }) },
+          // Few, and the reason to look, so listed even in a flat rail.
+          ...(open.issues || flat
+            ? listedItems(issueState).map((item) => ({
+                key: `issue:${item.id}`,
+                label: item.label,
+                go: () => setSelection({ kind: "issue", id: item.id }),
+              }))
+            : []),
+        ]
+      : []),
   ];
   const railKey = hostSteps
     ? hostSteps.railKey
@@ -1673,7 +1709,9 @@ function ReviewWorkspace<F extends ReviewFile>({
                 ? flat
                   ? "commits"
                   : `commit:${selectedCommit?.id ?? selection.id}`
-                : selection.kind;
+                : selection.kind === "issue"
+                  ? `issue:${selection.id}`
+                  : selection.kind;
   const railAt = railRows.findIndex((row) => row.key === railKey);
   // Space on a selected group opens or closes it in the rail.
   const foldable =
@@ -1682,7 +1720,8 @@ function ReviewWorkspace<F extends ReviewFile>({
       : selection.kind === "changes" ||
           selection.kind === "files" ||
           selection.kind === "sessions" ||
-          selection.kind === "commits"
+          selection.kind === "commits" ||
+          selection.kind === "issues"
         ? selection.kind
         : null;
   // The rail's step back to its first row starts that place from the page's
@@ -1727,9 +1766,11 @@ function ReviewWorkspace<F extends ReviewFile>({
             ? SessionsIcon
             : selection.kind === "commits" || selection.kind === "commit"
               ? CommitIcon
-              : selection.kind === "decisions"
-                ? LightbulbIcon
-                : SummaryIcon;
+              : selection.kind === "issues" || selection.kind === "issue"
+                ? IssueIcon
+                : selection.kind === "decisions"
+                  ? LightbulbIcon
+                  : SummaryIcon;
   const sectionIndex =
     viewedId && !hostSteps ? visibleSections.findIndex((section) => section.id === viewedId) : -1;
   const findFile = useMemo(() => (fileList ? firstByPath(fileList) : () => undefined), [fileList]);
@@ -2501,6 +2542,81 @@ function ReviewWorkspace<F extends ReviewFile>({
                           )}
                         </>
                       ) : null}
+
+                      {issueState && flat ? (
+                        <>
+                          <SideNavButton
+                            label="Linked issues"
+                            icon={IssueIcon}
+                            busy={issueState.status === "loading"}
+                            active={selection.kind === "issues"}
+                            count={
+                              issueState.status === "ready" ? issueState.items.length : undefined
+                            }
+                            controls="review-section"
+                            onSelect={() => setSelection({ kind: "issues" })}
+                          />
+                          {/* Few, and what the reader looks for, so listed in
+                              a flat rail too rather than only in the pane. */}
+                          {issueState.status === "ready" && issueState.items.length > 0 && (
+                            <SideNavNest id="review-issues">
+                              {issueState.items.map((item) => (
+                                <SideNavButton
+                                  key={item.id}
+                                  label={item.label}
+                                  icon={IssueIcon}
+                                  depth={1}
+                                  active={selection.kind === "issue" && selection.id === item.id}
+                                  controls="review-section"
+                                  onSelect={() => setSelection({ kind: "issue", id: item.id })}
+                                />
+                              ))}
+                            </SideNavNest>
+                          )}
+                        </>
+                      ) : issueState ? (
+                        <>
+                          <SideNavDisclosure
+                            label="Linked issues"
+                            icon={IssueIcon}
+                            busy={issueState.status === "loading"}
+                            expanded={open.issues}
+                            active={selection.kind === "issues"}
+                            count={
+                              issueState.status === "ready" ? issueState.items.length : undefined
+                            }
+                            list="review-issues"
+                            controls="review-section"
+                            onSelect={(expanded) => {
+                              setFolded((current) => ({ ...current, issues: !expanded }));
+                              setSelection({ kind: "issues" });
+                            }}
+                          />
+                          {open.issues && (
+                            <SideNavNest id="review-issues">
+                              {issueState.status === "loading" ? (
+                                <RailNote busy>Loading linked issues…</RailNote>
+                              ) : issueState.status === "failed" ? (
+                                <RailNote>Linked issues could not be loaded.</RailNote>
+                              ) : issueState.items.length === 0 ? (
+                                <RailNote>No linked issues.</RailNote>
+                              ) : (
+                                issueState.items.map((item) => (
+                                  <SideNavButton
+                                    key={item.id}
+                                    label={item.label}
+                                    icon={IssueIcon}
+                                    depth={1}
+                                    active={selection.kind === "issue" && selection.id === item.id}
+                                    controls="review-section"
+                                    onSelect={() => setSelection({ kind: "issue", id: item.id })}
+                                  />
+                                ))
+                              )}
+                            </SideNavNest>
+                          )}
+                        </>
+                      ) : null}
                     </SideNavGroup>
                     {checks?.footer ?? null}
                   </RailBody>
@@ -2553,6 +2669,10 @@ function ReviewWorkspace<F extends ReviewFile>({
                     ) : (selection.kind === "commits" || selection.kind === "commit") && commits ? (
                       <PaneIn key={selectionKey}>
                         {commits.renderPane(selectedCommit ? selectedCommit.id : null, actions)}
+                      </PaneIn>
+                    ) : (selection.kind === "issues" || selection.kind === "issue") && issues ? (
+                      <PaneIn key={selectionKey}>
+                        {issues.renderPane(selectedIssue ? selectedIssue.id : null, actions)}
                       </PaneIn>
                     ) : selection.kind === "decisions" && decisions ? (
                       <PaneIn key={selectionKey}>

@@ -3,7 +3,7 @@
 # electron-builder's deb and AppImage targets run (fakeroot, binutils' ar for
 # the deb, file, xz); the shared libraries Electron's Chromium needs and Xvfb,
 # so the app and its Playwright harnesses run without a display of the host's;
-# jq and the release's pinned minisign for the updater signing and manifest
+# jq, Python and the release's pinned minisign for updater signing and manifest
 # tests (scripts/updater-manifest-test.sh). Ubuntu 24.04 is the oldest
 # distribution the app supports, and the release workflow builds the Linux
 # bundles in this image. Image index digests pin every architecture's image.
@@ -34,6 +34,7 @@ RUN apt-get update \
         libxss1 \
         libxtst6 \
         procps \
+        python3 \
         xauth \
         xdg-utils \
         xvfb \

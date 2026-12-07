@@ -2458,6 +2458,8 @@ dialog.local-dialog-wide {
   flex-direction: column;
   min-height: 0;
   padding-bottom: 0;
+  /* As the Inbox: the panes scroll, the page never does. */
+  overflow: clip;
 }
 .settings-page {
   display: flex;
@@ -2476,7 +2478,10 @@ dialog.local-dialog-wide {
   min-height: 0;
   padding: 0;
 }
+/* Each pane is positioned, so what is placed absolutely in it scrolls and
+   clips with it, as the Inbox's panes. */
 .settings-nav {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2571,6 +2576,7 @@ dialog.local-dialog-wide {
 }
 /* Settings use the theme's shared control, surface and focus tokens. */
 .settings-content {
+  position: relative;
   min-width: 0;
   min-height: 0;
   padding: 30px 40px 80px;
@@ -5795,7 +5801,8 @@ kbd.key-hint {
   white-space: nowrap;
 }
 /* The page fills the panel to the window's foot, and its list and panel
-   scroll on their own. */
+   scroll on their own. The page itself never scrolls: clipped, anything that
+   pokes out past a pane cannot add a second scroll bar beside the panel's. */
 .local-shell:has(.upnext-page) {
   height: 100vh;
 }
@@ -5809,6 +5816,7 @@ kbd.key-hint {
   flex-direction: column;
   min-height: 0;
   padding-bottom: 0;
+  overflow: clip;
   container-type: inline-size;
 }
 .upnext-page {
@@ -5909,6 +5917,8 @@ kbd.key-hint {
    pull requests rows between hairlines, the selected one marked as the row
    the keyboard is on. Each row's button fills it, so the whole row picks. */
 .upnext-list-body {
+  /* Positioned, as the panel: its rows' screen-reader labels scroll with it. */
+  position: relative;
   flex: 1;
   min-height: 0;
   padding-bottom: 12px;
@@ -6079,8 +6089,11 @@ a.upnext-done-text:hover {
   display: none;
 }
 
-/* The panel */
+/* The panel. Positioned, so what is placed absolutely in it (a stack's
+   screen-reader labels) scrolls and clips with it instead of being placed
+   against the page, outside the panel's scroll. */
 .upnext-detail {
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;
@@ -6142,6 +6155,10 @@ a.upnext-done-text:hover {
   color: var(--status-positive);
 }
 .upnext-chip-update {
+  background: var(--status-info-bg);
+  color: var(--status-info);
+}
+.upnext-chip-setup {
   background: var(--status-info-bg);
   color: var(--status-info);
 }
@@ -6946,13 +6963,6 @@ a.upnext-done-text:hover {
   transform: translateX(-50%);
   animation: upnext-rise 0.2s ease-out;
 }
-/* The undo toasts look like the app's other toasts (toast.tsx); deleting an
-   inbox from the sidebar toasts on any page, so it floats over
-   the window rather than over the Up next page. */
-.inbox-toast {
-  position: fixed;
-  left: 50%;
-}
 /* A narrower queue leaves room to read its selection at the smallest
    desktop window. */
 @container (560px <= width < 760px) {
@@ -7723,6 +7733,10 @@ dialog.local-file-dialog {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 1.55;
+  /* The number column and the space after a line, which a long file's
+     list adds to its widest line for its own width. */
+  --local-file-gutter: 4rem;
+  --local-file-end: 1rem;
 }
 /* In a side column the code takes the column's height and scrolls there. */
 .local-file-code[data-fill] {
@@ -7732,7 +7746,7 @@ dialog.local-file-dialog {
 }
 .local-file-line {
   display: grid;
-  grid-template-columns: 4rem max-content;
+  grid-template-columns: var(--local-file-gutter) max-content;
   min-width: 100%;
   width: max-content;
 }
@@ -7752,7 +7766,7 @@ dialog.local-file-dialog {
   background: var(--surface-selected);
 }
 .local-file-text {
-  padding-right: 1rem;
+  padding-right: var(--local-file-end);
   white-space: pre;
 }
 /* An inbox's head: its dot opens the colours, its name renames in place. */

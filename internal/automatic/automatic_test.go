@@ -1,6 +1,7 @@
 package automatic
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -225,6 +226,8 @@ type pr struct {
 	updated   time.Time
 	// branch and base are the head and base branch names.
 	branch, base string
+	// lines is how many lines it changes, all of them additions.
+	lines int
 }
 
 func (h *harness) observe(prs ...pr) {
@@ -249,7 +252,7 @@ func (h *harness) snapshot(prs ...pr) discovery.Snapshot {
 			team = *p.teamKnown
 		}
 		h.exec.setHead(p.number, p.head, p.draft)
-		snapshot.PullRequests = append(snapshot.PullRequests, discovery.PullRequest{Repository: "org/repo", Number: p.number, HeadSHA: p.head, State: "OPEN", Fork: p.fork, Draft: p.draft, AuthoredByMe: p.authored, ReviewRequestedFromMe: p.requested, AuthorHasWrite: write, TeamMembershipKnown: team, UpdatedAt: p.updated, HeadRef: p.branch, BaseRef: p.base})
+		snapshot.PullRequests = append(snapshot.PullRequests, discovery.PullRequest{Repository: "org/repo", Number: p.number, HeadSHA: p.head, State: "OPEN", Fork: p.fork, Draft: p.draft, AuthoredByMe: p.authored, ReviewRequestedFromMe: p.requested, AuthorHasWrite: write, TeamMembershipKnown: team, UpdatedAt: p.updated, HeadRef: p.branch, BaseRef: p.base, Additions: p.lines})
 	}
 	return snapshot
 }
@@ -422,6 +425,38 @@ func TestOneJobPerPRAndNewerHeadWaitsForTheRunningJob(t *testing.T) {
 	h.observe(pr{number: 1, head: "a3", authored: true})
 	h.pass()
 	h.want("org/repo#1@a2:new_head")
+	close(h.exec.block)
+	h.waitIdle()
+	h.pass()
+	h.want("org/repo#1@a2:new_head", "org/repo#1@a3:new_head")
+}
+
+// A pull request whose job still runs stays pending, and the passes that find
+// it busy do not write the state again.
+func TestBusyPullRequestIsNotWrittenOnEveryPass(t *testing.T) {
+	h := newHarness(t)
+	h.exec.block = make(chan struct{})
+	h.exec.started = make(chan struct{}, 10)
+	h.observe(pr{number: 1, head: "a1", authored: true})
+	h.observe(pr{number: 1, head: "a2", authored: true})
+	h.pass()
+	<-h.exec.started
+	h.observe(pr{number: 1, head: "a3", authored: true})
+	h.pass()
+	// Mark the stored state: any later write replaces it.
+	raw, err := appdb.Read(h.scheduler.Path, "state", "automatic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := append([]byte(`{"marker":true,`), raw[1:]...)
+	if err := appdb.Write(h.scheduler.Path, "state", "automatic", marked); err != nil {
+		t.Fatal(err)
+	}
+	h.pass()
+	h.pass()
+	if raw, err = appdb.Read(h.scheduler.Path, "state", "automatic"); err != nil || !bytes.Contains(raw, []byte(`"marker"`)) {
+		t.Fatalf("a pass that found the pull request busy wrote the state: %s %v", raw, err)
+	}
 	close(h.exec.block)
 	h.waitIdle()
 	h.pass()
@@ -834,6 +869,29 @@ func TestHandlerSavesReviewChoices(t *testing.T) {
 	// Resetting the fix agent keeps the network choice.
 	if prefs.FixNetwork == nil || prefs.FixNetworkAllowed() {
 		t.Fatalf("the reset cleared fix_network: %+v", prefs)
+	}
+}
+
+// The bots fixes act on are saved as a mode and a list of logins; no logins
+// goes back to every bot, and an unknown mode is refused.
+func TestPutFixBots(t *testing.T) {
+	h := newHarness(t)
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"only","logins":[" copilot ","Copilot","","coderabbitai"]}}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ := h.registry.Preferences(context.Background())
+	if only, logins := prefs.FixBotPolicy(); !only || len(logins) != 2 || logins[0] != "copilot" || logins[1] != "coderabbitai" {
+		t.Fatalf("%v %v", only, logins)
+	}
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"sometimes","logins":["x"]}}`); code != 400 {
+		t.Fatalf("an unknown mode: %d", code)
+	}
+	if code := put(h.scheduler, `{"fix_bots":{"mode":"only","logins":[]}}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ = h.registry.Preferences(context.Background())
+	if only, logins := prefs.FixBotPolicy(); only || len(logins) != 0 {
+		t.Fatalf("an empty list kept a policy: %+v", prefs.FixBots)
 	}
 }
 
@@ -1650,4 +1708,95 @@ func TestCatchUpFollowsTheInboxesAndFailsWhenTheyDoNotRead(t *testing.T) {
 	}
 	h.pass()
 	h.want("org/repo#1@a1:setup")
+}
+
+// A pull request over the automatic size limit gets no automatic review: the
+// repository's notice says why, and a person starts its review. Under the
+// limit, or with no limit, it is reviewed as usual; a new head is checked
+// again at its own size.
+func TestPullRequestOverTheSizeLimitIsNotReviewedAutomatically(t *testing.T) {
+	h := newHarness(t)
+	open := []pr{
+		{number: 1, head: "a1", authored: true, lines: 400},
+		{number: 2, head: "b1", authored: true, lines: repos.DefaultAutomaticMaxLines + 1},
+	}
+	h.observe(open...)
+	h.pass()
+	open[0].head, open[1].head = "a2", "b2"
+	h.observe(open...)
+	h.pass()
+	h.want("org/repo#1@a2:new_head")
+	o, err := h.scheduler.Overview(context.Background())
+	if err != nil || o.MaxLines != repos.DefaultAutomaticMaxLines || o.Repositories[0].Notice != jobs.ReasonTooLarge {
+		t.Fatalf("%+v %v", o, err)
+	}
+	// Passes do not try it again.
+	h.waitIdle()
+	h.pass()
+	h.want("org/repo#1@a2:new_head")
+	// A new head that brings it under the limit is reviewed.
+	open[1].head, open[1].lines = "b3", repos.DefaultAutomaticMaxLines
+	h.observe(open...)
+	h.pass()
+	h.want("org/repo#1@a2:new_head", "org/repo#2@b3:new_head")
+	h.waitIdle()
+	// With no limit, any size is reviewed.
+	if code := put(h.scheduler, `{"max_lines":0}`); code != 200 {
+		t.Fatal(code)
+	}
+	open[1].head, open[1].lines = "b4", 50_000
+	h.observe(open...)
+	h.pass()
+	h.want("org/repo#1@a2:new_head", "org/repo#2@b3:new_head", "org/repo#2@b4:new_head")
+	if o, _ := h.scheduler.Overview(context.Background()); o.MaxLines != 0 {
+		t.Fatalf("%+v", o)
+	}
+}
+
+// The limit is saved as the person chooses it: a number of lines, 0 for no
+// limit, the default stored as unset; a negative number is refused.
+func TestPutSetsTheSizeLimit(t *testing.T) {
+	h := newHarness(t)
+	for _, c := range []struct {
+		body   string
+		code   int
+		stored int
+		limit  int
+	}{
+		{`{"max_lines":2500}`, 200, 2500, 2500},
+		{`{"max_lines":-5}`, 400, 2500, 2500},
+		{`{"max_lines":0}`, 200, -1, 0},
+		{`{"max_lines":10000}`, 200, 0, repos.DefaultAutomaticMaxLines},
+	} {
+		if code := put(h.scheduler, c.body); code != c.code {
+			t.Fatalf("%s: %d", c.body, code)
+		}
+		if got := h.registry.prefs.AutomaticMaxLines; got != c.stored {
+			t.Fatalf("%s: stored %d, want %d", c.body, got, c.stored)
+		}
+		if o, _ := h.scheduler.Overview(context.Background()); o.MaxLines != c.limit {
+			t.Fatalf("%s: %+v", c.body, o)
+		}
+	}
+}
+
+// Setup's catch-up passes over a pull request over the size limit, so a
+// smaller one takes its place.
+func TestCatchUpSkipsAPullRequestOverTheSizeLimit(t *testing.T) {
+	at := func(hours int) time.Time { return time.Date(2026, 10, 19, 10-hours, 0, 0, 0, time.UTC) }
+	h := newHarness(t)
+	prs := []pr{
+		{number: 1, head: "a1", authored: true, updated: at(0), lines: 40_000},
+		{number: 2, head: "b1", authored: true, updated: at(1)},
+		{number: 3, head: "c1", authored: true, updated: at(2)},
+		{number: 4, head: "d1", authored: true, updated: at(3)},
+	}
+	h.scheduler.Discover = func(context.Context, github.Repository) (discovery.Snapshot, error) {
+		return h.snapshot(prs...), nil
+	}
+	if err := h.scheduler.CatchUp(context.Background(), SetupCatchUp); err != nil {
+		t.Fatal(err)
+	}
+	h.pass()
+	h.want("org/repo#2@b1:setup", "org/repo#3@c1:setup", "org/repo#4@d1:setup")
 }

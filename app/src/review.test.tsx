@@ -42,6 +42,7 @@ vi.mock("@baum/viewer/components/review-viewer", () => ({
       data-commits={commits?.state.status}
     >
       {viewer.hold(liveThreads)}
+      {header?.subtitle}
       {header?.beside}
       {header?.versionActions?.map((action) => (
         <button
@@ -589,6 +590,12 @@ it("opens the description a source chip cites in a panel, and another pull reque
       this.open = true;
     },
   });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value() {
+      this.open = false;
+    },
+  });
   const original = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((...args) =>
     String(args[0]).includes("api/prs/description")
@@ -646,6 +653,139 @@ it("opens the description a source chip cites in a panel, and another pull reque
     node.querySelector<HTMLButtonElement>('[data-source="pull-request"]')!.click(),
   );
   expect(location.search).toBe("?inbox=work&clone=selected-clone&pr=9");
+});
+
+it("opens the pull request description from the header button and with d, without loading it by default", async () => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value() {
+      this.open = true;
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value() {
+      this.open = false;
+    },
+  });
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((...args) =>
+    String(args[0]).includes("api/prs/description")
+      ? Promise.resolve(
+          Response.json({
+            body: "## Summary\n\nAdds the **description** trigger.",
+            url: "https://github.com/acme/demo/pull/7",
+          }),
+        )
+      : original(...args),
+  );
+  await render(job("completed"));
+  // Not fetched or shown until the reader asks for it.
+  expect(node.querySelector("dialog")).toBeNull();
+  expect(
+    vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("api/prs/description")),
+  ).toBe(false);
+
+  const trigger = [...node.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("PR description"),
+  )!;
+  expect(trigger).toBeTruthy();
+  await act(async () => trigger.click());
+  const dialog = node.querySelector("dialog")!;
+  expect(dialog.textContent).toContain("Description of #7");
+  expect(dialog.textContent).toContain("Adds the description trigger.");
+  // The scrolling body takes focus on open, not the Close button, and j/k scroll it.
+  const scroller = dialog.querySelector<HTMLDivElement>('[role="document"]')!;
+  expect(document.activeElement).toBe(scroller);
+  expect(document.activeElement).not.toBe(
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]'),
+  );
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 300 });
+  const scrolled: ScrollToOptions[] = [];
+  scroller.scrollBy = ((options: ScrollToOptions) => {
+    scrolled.push(options);
+  }) as typeof scroller.scrollBy;
+  await act(async () => {
+    scroller.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+    scroller.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true }));
+  });
+  expect(scrolled.map((call) => Math.round(call.top ?? 0))).toEqual([99, -99]);
+  // Clicking the backdrop closes the dialog; clicking inside does not.
+  await act(async () => dialog.querySelector("h2")!.click());
+  expect(node.querySelector("dialog")).not.toBeNull();
+  await act(async () => dialog.click());
+  expect(node.querySelector("dialog")).toBeNull();
+
+  // The d shortcut opens the same dialog from anywhere on the page.
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", bubbles: true }));
+  });
+  expect(node.querySelector("dialog")?.textContent).toContain("Adds the description trigger.");
+});
+
+it("renders extracted pull request description images from the review's attachments", async () => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value() {
+      this.open = true;
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value() {
+      this.open = false;
+    },
+  });
+  const base = example as unknown as ReviewDocument;
+  const assetUrl =
+    "https://github.com/user-attachments/assets/0f3b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b";
+  documentValue = {
+    ...base,
+    review: { ...base.review, repository: "acme/demo", pull_request: 7, version: 2 },
+    index: {
+      ...base.index,
+      attachments: [
+        {
+          id: "att_0123456789abcdef0123456789abcdef",
+          position: 1,
+          source_url: assetUrl,
+          content_type: "image/png",
+          width: 400,
+          height: 800,
+          alt: "pairing-light",
+        },
+      ],
+    },
+  };
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((...args) =>
+    String(args[0]).includes("api/prs/description")
+      ? Promise.resolve(
+          Response.json({
+            body: `![pairing-light](${assetUrl})\n\n![external](https://example.com/other.png)`,
+            url: "https://github.com/acme/demo/pull/7",
+          }),
+        )
+      : original(...args),
+  );
+  await render(job("completed"), 0, { ...entry, status: "current", version_count: 2 });
+  const trigger = [...node.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("PR description"),
+  )!;
+  await act(async () => trigger.click());
+  const dialog = node.querySelector("dialog")!;
+  const img = dialog.querySelector<HTMLImageElement>("img")!;
+  expect(img).not.toBeNull();
+  expect(img.getAttribute("src")).toBe(
+    "/s/test-ns/api/attachments/att_0123456789abcdef0123456789abcdef?clone=selected-clone&pr=7&version=2",
+  );
+  expect(img.getAttribute("alt")).toBe("pairing-light");
+  // External images not extracted by baum stay inert text.
+  expect(dialog.querySelectorAll("img")).toHaveLength(1);
+  expect(dialog.textContent).toContain("external");
+  // Clicking the image opens ImageViewer as a separate modal dialog.
+  await act(async () => img.closest("button")!.click());
+  expect(node.querySelectorAll("dialog")).toHaveLength(2);
 });
 it("opens a file a context chip cites in a panel, marking its symbol's definition", async () => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {

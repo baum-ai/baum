@@ -8,7 +8,7 @@ import {
   formatShare,
   formatUSD,
 } from "@baum/viewer/components/format";
-import { Alert, Badge, Button, SegmentedControl } from "@baum/viewer/components/ui";
+import { Alert, Badge, SegmentedControl } from "@baum/viewer/components/ui";
 import { MUTED } from "@baum/viewer/series";
 import { useUrlState, type ViewerLinkProps } from "@baum/viewer/navigation";
 import { agentName, appURL, request } from "./api";
@@ -24,7 +24,7 @@ import {
   type Series,
 } from "./analytics-charts";
 import { LoadingStatus } from "./nine-dots";
-import { PageRead, readState } from "./page-state";
+import { PageRead, RetryButton, readState } from "./page-state";
 import { lasted } from "./sessions";
 import { Notice, PageBar, RefreshButton, useReread } from "./shell";
 import { visibleTimeout } from "./visible-interval";
@@ -925,6 +925,27 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
 };
 
+/** A few repository names inline; past that, a count that opens to the list,
+ *  so a long list does not become a paragraph. */
+const INLINE_REPOSITORIES = 3;
+function RepositoryNames({ names }: { names: string[] }) {
+  const [open, setOpen] = useState(false);
+  if (names.length <= INLINE_REPOSITORIES) return <>{names.join(", ")}</>;
+  return (
+    <>
+      <button
+        type="button"
+        className="analytics-more"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {names.length} repositories
+      </button>
+      {open ? <span> ({names.join(", ")})</span> : null}
+    </>
+  );
+}
+
 /** Pull requests created and shipped, the merge rate and the time to merge,
  *  the person's own or the team's, as the hosted velocity charts draw them,
  *  from the pull requests the Timeline's feature log keeps. */
@@ -1026,14 +1047,14 @@ function Flow({ data }: { data: Analytics }) {
       )}
       {flow.unlisted.length ? (
         <p className="analytics-note">
-          Not counted: {flow.unlisted.join(", ")}. The Timeline reads a repository's pull requests
-          once its decisions are on and it has a clone.
+          Not counted: <RepositoryNames names={flow.unlisted} />. The Timeline reads a repository's
+          pull requests once its decisions are on and it has a clone.
         </p>
       ) : null}
       {flow.unread?.length ? (
         <p className="analytics-note">
-          Could not read the pull requests of {flow.unread.join(", ")}. They are tried again on the
-          next refresh.
+          Could not read the pull requests of <RepositoryNames names={flow.unread} />. They are
+          tried again on the next refresh.
         </p>
       ) : null}
     </Card>
@@ -1202,6 +1223,9 @@ export function AnalyticsReport({
   );
 }
 
+/** How soon to read again after a read failed. */
+const FAILED_READ_RETRY_MS = 30_000;
+
 /** How soon to read again: quickly while the index or GitHub is still
  *  answering, else every five minutes. */
 export function nextRead(data: Analytics | null): number {
@@ -1222,7 +1246,7 @@ export function AnalyticsPage({ Link }: { Link: ComponentType<ViewerLinkProps> }
   const [unavailable, setUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const reread = useReread();
-  const query = `days=${days}${repo ? `&repo=${encodeURIComponent(repo)}` : ""}${agent ? `&agent=${agent}` : ""}`;
+  const query = `days=${days}${repo ? `&repo=${encodeURIComponent(repo)}` : ""}${agent ? `&agent=${encodeURIComponent(agent)}` : ""}`;
   const shown = useRef("");
   useEffect(() => {
     const abort = new AbortController();
@@ -1246,6 +1270,8 @@ export function AnalyticsPage({ Link }: { Link: ComponentType<ViewerLinkProps> }
       } catch (e) {
         if (abort.signal.aborted) return;
         setError(e instanceof Error ? e.message : "Local request failed.");
+        // A failed read does not end the page's polling.
+        cancelNext = visibleTimeout(() => void read(), FAILED_READ_RETRY_MS);
       } finally {
         if (!abort.signal.aborted) {
           setLoading(false);
@@ -1312,14 +1338,12 @@ export function AnalyticsPage({ Link }: { Link: ComponentType<ViewerLinkProps> }
         {error && data ? (
           <Alert>
             {error}{" "}
-            <Button
+            <RetryButton
               onClick={() => {
                 setError("");
                 setAttempt((n) => n + 1);
               }}
-            >
-              Retry
-            </Button>
+            />
           </Alert>
         ) : null}
         {unavailable ? (

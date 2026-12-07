@@ -86,6 +86,9 @@ export default defineConfig(({ mode }) => ({
       ? [desktopDevelopment(process.env.BAUM_DESKTOP_DEV_DIR, process.env.BAUM_DESKTOP_DAEMON_HOST)]
       : []),
   ],
+  // The viewer's highlight worker loads each grammar on demand, which only an
+  // ES module worker can split into chunks.
+  worker: { format: "es" },
   build: {
     assetsInlineLimit: 0,
     outDir: "../internal/localapp/dist",

@@ -71,7 +71,7 @@ func (d *settingsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 "agent_env":{"ZED_TOKEN":%q,"API_KEY":%q,"OTHER":"%s/SENTINEL_ENV_PATH","bad name SENTINEL_NAME":"x"},"agent_env_source":"app",
 "fix_backend":"codex","fix_model":"gpt-5","effort":"high","fix_effort":"low","job_concurrency":3,"review_time_limit_minutes":20,"run_time_limit_minutes":45}`, sentinelEnv, sentinelToken, sentinelHome)
 	case "/api/settings/labs":
-		reply(`{"tile_reviews":true,"extra":"SENTINEL_LABS"}`)
+		reply(`{"tile_reviews":true,"sync":true,"extra":"SENTINEL_LABS"}`)
 	case "/api/settings/panel":
 		reply(`{"agent":"codex","model":"gpt-5","mode":"full","position":"right","agent_source":"panel","model_source":"fix","extra":"SENTINEL_PANEL"}`)
 	case "/api/settings/appearance":
@@ -120,7 +120,7 @@ func (d *settingsDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // leaks are what no Settings or repository page tool may return, whatever the
 // consumer: the planted values and the fields that carry them.
 var settingsLeaks = []string{"SENTINEL", "sentinel", sentinelHome, sentinelToken, sentinelEnv, "/home/", "common_dir", `"path":`, `"detail":`, `"fix":`,
-	"user_code", "verification_uri", "approval_url", "budgets", "caps", "report_issue", "DEVICE"}
+	"user_code", "verification_uri", "approval_url", "budgets", "caps", "report_issue", "DEVICE", `"sync"`}
 
 func settingsServer(t *testing.T) (*Server, *settingsDaemon) {
 	t.Helper()
@@ -615,5 +615,16 @@ func TestABlankRepositoryIsNoRepository(t *testing.T) {
 	out(t, s, token, "current_page", nil, &page)
 	if p, _ := s.Registry.Page(id); p.Repository != "acme/web" || !slices.Equal(page.SectionTools, []string{"repository_prompts", "propose_prompt", "propose_prompt_reset"}) {
 		t.Errorf("a padded repository: %q %+v", p.Repository, page)
+	}
+}
+
+// The hidden sync lab is for people, not the in-app agent: no tool offers to
+// change it or describes it, and the labs reply's sync is not passed on.
+func TestAgentToolsDoNotMentionSync(t *testing.T) {
+	s, _ := settingsServer(t)
+	for _, tool := range s.tools {
+		if text := strings.ToLower(tool.Name + tool.Description + string(tool.InputSchema)); strings.Contains(text, "sync") {
+			t.Errorf("tool %s mentions sync: %s", tool.Name, text)
+		}
 	}
 }

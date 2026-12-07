@@ -1,4 +1,13 @@
-import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -13,7 +22,7 @@ import {
 } from "../highlight";
 import type { ReviewRef } from "../review-document";
 import { chipLinkClass } from "./chip-classes";
-import { cn } from "./classnames";
+import { cn, FOCUS_RING } from "./classnames";
 import { CodeFileLink } from "./code-file-link";
 import { HighlightedText } from "./highlighted-text";
 import { useReviewHunks, useReviewRefs, type ReviewHunk } from "./review-contexts";
@@ -404,12 +413,97 @@ function pathBreaks(children: ReactNode): ReactNode {
   ));
 }
 
+/** A locally served image or video clip a host resolved for a Markdown URL
+ *  (such as a pull request description's captured attachment). Without a
+ *  resolver, Markdown keeps images as inert text so contributor-supplied URLs
+ *  are never fetched automatically. */
+export type ResolvedMarkdownMedia = {
+  src: string;
+  alt?: string;
+  width?: number;
+  height?: number;
+  video?: boolean;
+};
+
+export type MarkdownImageOpen = {
+  src: string;
+  alt: string;
+  width?: number;
+  height?: number;
+};
+
+/** True while rendering inside a link, so a resolved image does not nest a
+ *  button inside an anchor. */
+const InsideLinkContext = createContext(false);
+
+function InertImage({ alt }: { alt?: string }) {
+  return (
+    <span className="inline-block rounded-sm border border-subtle px-2 py-1 text-tertiary italic">
+      {alt || "Image"}
+    </span>
+  );
+}
+
+/** A resolved Markdown image drawn from the host's stored copy, falling back
+ *  to its alt text when it fails to load. Clicking opens it full size when
+ *  `onOpen` is supplied and the image is not inside a link. */
+function MarkdownImage({
+  src,
+  alt,
+  width,
+  height,
+  onOpen,
+}: {
+  src: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  onOpen?: (image: MarkdownImageOpen) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const insideLink = useContext(InsideLinkContext);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  if (failed) return <InertImage alt={alt} />;
+  const image = (
+    <img
+      src={src}
+      alt={alt}
+      width={width}
+      height={height}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={cn(
+        "block h-auto max-h-[min(32rem,60vh)] w-auto max-w-full bg-surface-sunken",
+        insideLink || !onOpen ? "my-2 rounded-md border border-default" : "",
+      )}
+    />
+  );
+  if (insideLink || !onOpen) return image;
+  return (
+    <button
+      type="button"
+      aria-label={`View full size: ${alt || "Image"}`}
+      onClick={() => onOpen({ src, alt, width, height })}
+      className={cn(
+        "my-2 block max-w-full cursor-zoom-in overflow-hidden rounded-md border border-default bg-surface-sunken text-left transition-opacity hover:opacity-95",
+        FOCUS_RING,
+      )}
+    >
+      {image}
+    </button>
+  );
+}
+
 export const Markdown = memo(function Markdown({
   children,
   className,
   title,
   html = true,
   reading = false,
+  resolveMedia,
+  onOpenImage,
 }: {
   children: string;
   className?: string;
@@ -420,6 +514,11 @@ export const Markdown = memo(function Markdown({
   html?: boolean;
   /** Long text read on its own (READING_COMPONENTS). */
   reading?: boolean;
+  /** Resolves a Markdown image or bare video URL to a host-served copy.
+   *  Unresolved URLs stay inert text and are never fetched. */
+  resolveMedia?: (url: string) => ResolvedMarkdownMedia | null;
+  /** Opens a resolved Markdown image at full size when clicked. */
+  onOpenImage?: (image: MarkdownImageOpen) => void;
 }) {
   const hunks = useReviewHunks();
   const refs = useReviewRefs();
@@ -430,6 +529,56 @@ export const Markdown = memo(function Markdown({
       : html
         ? sanitize
         : undefined;
+  const baseComponents = reading ? READING_COMPONENTS : COMPONENTS;
+  const components = useMemo<Components>(() => {
+    if (!resolveMedia) return baseComponents;
+    return {
+      ...baseComponents,
+      a: ({ href, children: linkChildren, node }) => {
+        const hunk = node?.properties?.dataHunkRef;
+        if (typeof hunk === "string") return <HunkRef id={hunk} />;
+        const ref = node?.properties?.dataRef;
+        if (typeof ref === "string") return <ReviewRefChip refKey={ref} />;
+        // GitHub embeds uploaded clips in Markdown as bare URLs on their own
+        // line; show a captured clip in place rather than as a raw link.
+        if (href && textOf(linkChildren)?.trim() === href.trim()) {
+          const resolved = resolveMedia(href);
+          if (resolved?.video) {
+            return (
+              <video
+                src={resolved.src}
+                aria-label={resolved.alt || "Video"}
+                width={resolved.width}
+                height={resolved.height}
+                controls
+                muted
+                preload="metadata"
+                className="my-2 block h-auto max-h-[min(32rem,60vh)] w-auto max-w-full rounded-md border border-default bg-surface-sunken"
+              />
+            );
+          }
+        }
+        return (
+          <a href={href} target="_blank" rel="noreferrer" className="text-link underline">
+            <InsideLinkContext.Provider value={true}>{linkChildren}</InsideLinkContext.Provider>
+          </a>
+        );
+      },
+      img: ({ src, alt }) => {
+        const resolved = src ? resolveMedia(src) : null;
+        if (!resolved || resolved.video) return <InertImage alt={alt} />;
+        return (
+          <MarkdownImage
+            src={resolved.src}
+            alt={alt || resolved.alt || ""}
+            width={resolved.width}
+            height={resolved.height}
+            onOpen={onOpenImage}
+          />
+        );
+      },
+    };
+  }, [baseComponents, resolveMedia, onOpenImage]);
   return (
     <div className={cn(reading ? "space-y-3" : "space-y-2", className)} title={title}>
       {/* GitHub renders every line break in a comment body, not only ones
@@ -439,7 +588,7 @@ export const Markdown = memo(function Markdown({
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={rehypePlugins}
-        components={reading ? READING_COMPONENTS : COMPONENTS}
+        components={components}
       >
         {children}
       </ReactMarkdown>

@@ -10,7 +10,7 @@ reviews are outside this store.
 
 | Document | Contents |
 | --- | --- |
-| `ui/inbox` | local day; per-PR seen/cleared records; time-based snoozes; head-based snoozes; archives (`archived`, optional) |
+| `ui/inbox` | local day; per-PR seen/cleared records; time-based snoozes; head-based snoozes; archives (`archived`, optional); after-merge steps ticked done, by PR, each by its text (`steps: {<key>: [text]}`, optional, at most 20 per PR) |
 | `ui/filters` | each page's filter query and the saved Pull requests tabs and sort (`{pages: {<page>: query}, sorts?: {<page>: sort}, tabs: [{id, name, view, query, sort?}]}`) |
 | `ui/activity` | per-PR what happened since its page was last open: `{prs: {<key>: {at, last: {head, versions, unresolved, review, updated, answers}, unread: {<kind>: count}}}}`, at most 2000 pull requests |
 | `ui/tour` | whether this computer has finished or skipped the app's first-run tour (`{seen}`) |
@@ -38,10 +38,9 @@ before `line`), and `head` empty or the hex commit the place is on;
 `CheckReviewComment` applies these rules to one comment and says which it
 breaks (a chat's proposed comment is checked with it, then appended with
 `Replace` at the revision it was read at). A release that predates the `tile`
-kind finds a review record holding such a comment invalid, and reads the whole
-saved-reviews document as unreadable, every pull request's, until a release
-that knows `tile` returns; the inbox, filters and tour documents are
-unaffected. An optional `sent` holds
+kind finds a review record holding such a comment invalid and reads that pull
+request as having no saved draft; the others are unaffected, and its next
+save replaces the record. An optional `sent` holds
 at most 20 reviews sent from the app, each `{url, event, at, note, comments}`
 with an `https://` URL, `event` `APPROVE`, `COMMENT` or `REQUEST_CHANGES`, and
 at most 100 `{title, where, body}` comments.
@@ -93,7 +92,9 @@ key and note sizes. Invalid keys/types/values are 400. An unreadable stored
 record or database is 500 with a fixed message; it is never overwritten with
 defaults. Required fields and string/map values reject null and missing
 values. Every retained review record is validated before reading, writing or pruning;
-a corrupt sibling fails the operation and leaves original bytes untouched.
+a record that is not valid reads as never saved and the next write drops it,
+while the others stay readable. Only a saved-reviews document that is not a
+JSON object of records is unreadable and left untouched.
 Callback errors and stale writes leave prior bytes untouched.
 
 ## Client behavior and verification

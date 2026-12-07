@@ -107,6 +107,15 @@ type Commit struct {
 	Parents []string `json:"-"`
 }
 
+// ChangedLines is how many lines the diff adds and removes.
+func (b *Bundle) ChangedLines() int {
+	n := 0
+	for _, h := range b.Diff {
+		n += h.Additions + h.Deletions
+	}
+	return n
+}
+
 // Hunk is one entry of the diff index.
 type Hunk struct {
 	// ID hashes the file path and normalised hunk content, so it survives a
