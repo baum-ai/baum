@@ -665,6 +665,19 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				linearProvider.Connected = func() {
 					refreshUnits(ctx, registry, scopers, true, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
 				}
+				// Disconnecting it removes them until it connects again.
+				linearProvider.Disconnected = func() {
+					rows, err := registry.RepositoryRows(ctx)
+					if err != nil {
+						log.Warn("Linear units not removed: repositories not read", "error", err)
+						return
+					}
+					for _, r := range rows {
+						if err := scopers.Disconnected(ctx, r.Repository); err != nil && ctx.Err() == nil {
+							log.Warn("Linear units not removed", "repository", r.Repository, "error", err)
+						}
+					}
+				}
 				// Sprints move on with time, features with the feature log and
 				// Linear units with the pull requests naming their issues:
 				// their scopers run again every unitRefresh.
