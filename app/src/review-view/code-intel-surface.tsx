@@ -302,7 +302,10 @@ function Live({
             control.signal,
           );
           markdown = answer.hover?.markdown ?? null;
-          hovers.current.set(cacheKey, markdown);
+          // An unavailable answer is often only the server still starting: it
+          // is not kept, and the pointer moving on the name asks again.
+          if (!answer.unavailable) hovers.current.set(cacheKey, markdown);
+          else if (pointed.current === key) pointed.current = null;
         } catch {
           return;
         }

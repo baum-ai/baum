@@ -91,7 +91,7 @@ export function CodeTab({
   list,
   idPrefix,
   context,
-  historical = false,
+  historical,
 }: {
   document: ReviewDocument;
   files: ViewFile[];
@@ -101,9 +101,9 @@ export function CodeTab({
   list: ListedSection[];
   idPrefix: string;
   context: ReviewPlaceContext;
-  /** An earlier version, which has no code intelligence (the daemon reads the
-   *  head being reviewed). */
-  historical?: boolean;
+  /** An earlier version's tab. It has no code intelligence (the daemon reads
+   *  the head being reviewed), and its find bar marks matches under slot 1. */
+  historical: boolean;
 }) {
   const hosted = useCodeIntel();
   const intel = historical ? null : hosted;
@@ -130,11 +130,9 @@ export function CodeTab({
   // Two compared versions each draw this tab: the keys go to the pane the
   // reader is in (its click or focus, else the current version's), and each
   // find bar marks its matches under a name of its own.
-  const [slot, setSlot] = useState(0);
-  useEffect(() => {
-    const pane = tab.current?.closest(`[${COMPARED_PANE}]`);
-    setSlot(pane?.getAttribute(COMPARED_PANE) === "historical" ? 1 : 0);
-  }, []);
+  // The slot follows the version, not the pane's attribute: turning Compare on
+  // keeps an earlier version's tab mounted, so it must already hold its own.
+  const slot = historical ? 1 : 0;
   const takesKeys = (target: EventTarget | null) => {
     const here = tab.current;
     const pane = here?.closest(`[${COMPARED_PANE}]`);
@@ -322,7 +320,9 @@ export function CodeTab({
   // key for ↑ off a Mac, which the app takes before this.)
   const latestKeys = useRef({ takesKeys, shown: false });
   useEffect(() => {
-    latestKeys.current = { takesKeys, shown: !!openPath };
+    // A whole file has no find bar (it draws a long file's lines only near the
+    // view, so a search of the page would miss some): Mod+F is left alone.
+    latestKeys.current = { takesKeys, shown: !!openPath && !whole };
   });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

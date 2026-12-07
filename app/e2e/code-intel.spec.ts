@@ -222,11 +222,46 @@ test("a name with no answer says so in a small note", async ({ page }) => {
   await expect(page.getByRole("status").filter({ hasText: "needs the go command" })).toBeVisible();
 });
 
+test("a hover the server was not ready for is asked again", async ({ page }) => {
+  let ready = false;
+  await open(page, (query) =>
+    query.kind !== "hover"
+      ? { locations: [] }
+      : ready
+        ? { hover: { markdown: hoverMarkdown } }
+        : { unavailable: "Go code intelligence is starting" },
+  );
+  await hover(page, 26, "remoteRoutes");
+  await page.waitForTimeout(800);
+  const popover = page.getByRole("dialog", { name: "About remoteRoutes" });
+  await expect(popover).toHaveCount(0);
+  ready = true;
+  await page.mouse.move(5, 5);
+  await hover(page, 26, "remoteRoutes");
+  await expect(popover).toContainText("var remoteRoutes []remoteRoute");
+});
+
 test("the whole file of a changed file opens from its header", async ({ page }) => {
   await open(page, () => ({ hover: null }));
   await page.getByRole("button", { name: "View whole file" }).click();
   await expect(page.getByRole("region", { name: `Contents of ${REMOTE}` })).toBeVisible();
   await expect(page.getByRole("button", { name: "View the diff" })).toBeVisible();
+  // It has no find bar, so Mod+F is left to the page.
+  const prevented = page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) =>
+        window.addEventListener(
+          "keydown",
+          (event) => setTimeout(() => resolve(event.defaultPrevented)),
+          {
+            once: true,
+          },
+        ),
+      ),
+  );
+  await page.keyboard.press("ControlOrMeta+f");
+  expect(await prevented).toBe(false);
+  await expect(page.getByRole("search", { name: "Find in file" })).toHaveCount(0);
 });
 
 test("the peek panel fits a narrow window", async ({ page }) => {
