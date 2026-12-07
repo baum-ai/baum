@@ -184,29 +184,61 @@ test.describe("Files changed navigation", () => {
       .first()
       .click();
     await expect(page.getByRole("article", { name: /remote\.go diff/ })).toBeVisible();
-    const moved = await files.evaluate((nav) => {
-      let scroller: HTMLElement | null = nav.parentElement;
-      while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY))
-        scroller = scroller.parentElement;
-      if (!scroller) return null;
-      const panel = scroller;
-      const top = () => nav.getBoundingClientRect().top - panel.getBoundingClientRect().top;
-      panel.scrollTo({ top: 0 });
-      const before = top();
-      panel.scrollTo({ top: panel.scrollHeight });
-      return {
-        scrolled: panel.scrollTop,
-        before,
-        after: top(),
-        listBottom: nav.getBoundingClientRect().bottom,
-        panelBottom: panel.getBoundingClientRect().bottom,
-      };
-    });
-    expect(moved).not.toBeNull();
-    expect(moved!.scrolled).toBeGreaterThan(100);
-    // Scrolled down, the list is pinned to the panel's top, whole within it.
-    expect(moved!.after).toBeLessThanOrEqual(4);
-    expect(moved!.listBottom).toBeLessThanOrEqual(moved!.panelBottom + 1);
+    // Where the list is, against the panel that scrolls it, after a frame
+    // (its height follows the scroll on the next one).
+    const at = (to: "top" | "bottom") =>
+      files.evaluate(async (nav, to) => {
+        let scroller: HTMLElement | null = nav.parentElement;
+        while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY))
+          scroller = scroller.parentElement;
+        if (!scroller) return null;
+        // Partway down: at the very end, its column ending pushes the list up.
+        scroller.scrollTo({ top: to === "top" ? 0 : 600 });
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const panel = scroller.getBoundingClientRect();
+        const list = nav.getBoundingClientRect();
+        return {
+          scrolled: scroller.scrollTop,
+          top: list.top - panel.top,
+          bottom: list.bottom,
+          panelBottom: Math.min(panel.bottom, window.innerHeight),
+        };
+      }, to);
+    // Before the page scrolls, the list already ends on screen, so its last
+    // rows are reached by scrolling it alone.
+    const before = await at("top");
+    expect(before).not.toBeNull();
+    expect(before!.bottom).toBeLessThanOrEqual(before!.panelBottom + 1);
+    // Scrolled down, the list is pinned under the review's bar, whole within
+    // the panel.
+    const after = await at("bottom");
+    expect(after!.scrolled).toBeGreaterThan(100);
+    expect(Math.abs(after!.top - 48)).toBeLessThanOrEqual(4);
+    expect(after!.bottom).toBeLessThanOrEqual(after!.panelBottom + 1);
+  });
+
+  test("the sections rail ends on screen before the page scrolls", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 520 });
+    await open(page, PR7);
+    const rail = page.locator("#review-rail");
+    await expect(rail).toBeVisible();
+    await expect
+      .poll(() =>
+        rail.evaluate((nav) => {
+          let scroller: HTMLElement | null = nav.parentElement;
+          while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY))
+            scroller = scroller.parentElement;
+          const bottom = Math.min(
+            scroller?.getBoundingClientRect().bottom ?? window.innerHeight,
+            window.innerHeight,
+          );
+          return {
+            fits: nav.getBoundingClientRect().bottom <= bottom + 1,
+            scrolls: nav.scrollHeight > nav.clientHeight,
+          };
+        }),
+      )
+      .toEqual({ fits: true, scrolls: true });
   });
 
   test("a directory of the tree folds and unfolds, with the keys too", async ({ page }) => {
