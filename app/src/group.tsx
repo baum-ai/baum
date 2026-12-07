@@ -643,9 +643,16 @@ function GroupReviewPage({
   const sectionDone = (section: { pull_requests?: number[] }) =>
     doneSection(group, section.pull_requests);
   const places = useViewPlaces({ sectionDone });
+  // A section's page names the pull requests it covers, and a section of
+  // done work says so, as its row in the rail does.
   const sectionLabels = (section: { pull_requests?: number[] }) =>
     section.pull_requests?.length ? (
       <>
+        {sectionDone(section) ? (
+          <Badge size="compact" className="opacity-60">
+            {sectionDone(section)}
+          </Badge>
+        ) : null}
         {section.pull_requests.map((number) => {
           const entry = members.find((m) => m.number === number)?.entry;
           return (

@@ -2476,7 +2476,8 @@ A chosen effort (`Backend.Effort`) replaces both.
 
 The local app's reasoning effort is one of the preferences, per use case
 (`effort` for reviews, `fix_effort` with a fix agent of
-its own, and `decisions.effort` for data extraction): Default (empty) or
+its own, `unit_effort` with a unit reviews' agent of its own, and
+`decisions.effort` for data extraction): Default (empty) or
 `low`, `medium` or `high` (`config.Efforts`). It reaches the backends through
 `config.Config.Effort` and `generate.DefaultBackendsFor`: Claude Code as
 `--effort`, Codex as `-c model_reasoning_effort` and the Anthropic API as

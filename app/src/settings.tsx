@@ -1154,6 +1154,74 @@ function HowItWorksRow() {
   );
 }
 
+/** A choice of an agent of its own beside the reviews' (fixes, unit
+ *  reviews): the Agent row, "Same as reviews (agent · model)" or Claude Code
+ *  or Codex, and with one of its own the Model row with its effort. A new
+ *  agent starts on its first model and keeps the effort; following the
+ *  reviews again drops both. */
+function OwnAgentRows({
+  id,
+  defaults,
+  draft,
+  effortLabel,
+  agentDetail,
+  signedOut,
+  change,
+}: {
+  /** Prefixes the controls' ids: `<id>-agent`, `<id>-model`, `<id>-effort`. */
+  id: string;
+  defaults: ReviewDefaults;
+  draft: { backend: string; model: string; effort: string };
+  effortLabel: string;
+  agentDetail: ReactNode;
+  signedOut: readonly string[];
+  change: (next: { backend: string; model: string; effort: string }) => void;
+}) {
+  const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
+  const reviewAgent = [harnessName(shownBackend(defaults.backend)), reviewModel]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <>
+      <SettingRow pick label="Agent" htmlFor={`${id}-agent`} detail={agentDetail}>
+        <AgentSelect
+          id={`${id}-agent`}
+          value={draft.backend}
+          options={fixHarnesses}
+          same={`Same as reviews (${reviewAgent})`}
+          signedOut={signedOut}
+          onChange={(backend) =>
+            change({
+              backend,
+              model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
+              effort: backend ? draft.effort : "",
+            })
+          }
+        />
+      </SettingRow>
+      {draft.backend ? (
+        <SettingRow pick label="Model" htmlFor={`${id}-model`}>
+          <div className="settings-pick">
+            <ModelField
+              key={draft.backend}
+              id={`${id}-model`}
+              backend={draft.backend}
+              value={draft.model}
+              onChange={(model) => change({ ...draft, model })}
+            />
+            <EffortSelect
+              id={`${id}-effort`}
+              label={effortLabel}
+              value={draft.effort}
+              onChange={(effort) => change({ ...draft, effort })}
+            />
+          </div>
+        </SettingRow>
+      ) : null}
+    </>
+  );
+}
+
 /** The agent and model that fix pull requests: the review's, or one of the
  *  harnesses that can fix. */
 function FixesSection({
@@ -1203,8 +1271,6 @@ function FixesSection({
         : {}),
     });
   };
-  const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
-  const reviewAgent = [harnessName(review), reviewModel].filter(Boolean).join(" · ");
   return (
     <section aria-labelledby="settings-fixes-heading" className="settings-section">
       <SectionHead
@@ -1215,11 +1281,13 @@ function FixesSection({
       />
       {error ? <Alert>{error}</Alert> : null}
       <div className="local-panel settings-list">
-        <SettingRow
-          pick
-          label="Agent"
-          htmlFor="fix-agent"
-          detail={
+        <OwnAgentRows
+          id="fix"
+          defaults={defaults}
+          draft={draft}
+          effortLabel="Fix reasoning effort"
+          signedOut={signedOut}
+          agentDetail={
             !draft.backend && !fixHarnesses.includes(review) ? (
               <span className="settings-caution">
                 Reviews use {harnessName(review)}, which can't fix pull requests. Choose Claude Code
@@ -1231,43 +1299,16 @@ function FixesSection({
               "Fixes run in a temporary copy of the pull request's branch."
             )
           }
-        >
-          <AgentSelect
-            id="fix-agent"
-            value={draft.backend}
-            options={fixHarnesses}
-            same={`Same as reviews (${reviewAgent})`}
-            signedOut={signedOut}
-            onChange={(backend) =>
-              change({
-                backend,
-                model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
-                effort: backend ? draft.effort : "",
-                claude_config_dir: backend === "claude" ? draft.claude_config_dir : "",
-                codex_home: backend === "codex" ? draft.codex_home : "",
-              })
-            }
-          />
-        </SettingRow>
-        {draft.backend ? (
-          <SettingRow pick label="Model" htmlFor="fix-model">
-            <div className="settings-pick">
-              <ModelField
-                key={draft.backend}
-                id="fix-model"
-                backend={draft.backend}
-                value={draft.model}
-                onChange={(model) => change({ ...draft, model })}
-              />
-              <EffortSelect
-                id="fix-effort"
-                label="Fix reasoning effort"
-                value={draft.effort}
-                onChange={(effort) => change({ ...draft, effort })}
-              />
-            </div>
-          </SettingRow>
-        ) : null}
+          // A new agent keeps only its own account's directory.
+          change={(next) =>
+            change({
+              ...draft,
+              ...next,
+              claude_config_dir: next.backend === "claude" ? draft.claude_config_dir : "",
+              codex_home: next.backend === "codex" ? draft.codex_home : "",
+            })
+          }
+        />
         <SettingRow
           label="Network access"
           htmlFor="fix-network"
@@ -1312,7 +1353,6 @@ function UnitReviewsSection({
   /** Harnesses the desktop app found signed out. */
   signedOut?: readonly string[];
 }) {
-  const review = shownBackend(defaults.backend);
   const savedBackend = defaults.unit_backend ?? "";
   const saved = {
     backend: savedBackend,
@@ -1328,8 +1368,6 @@ function UnitReviewsSection({
     setDraft(next);
     save({ unit_backend: next.backend, unit_model: next.model, unit_effort: next.effort });
   };
-  const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
-  const reviewAgent = [harnessName(review), reviewModel].filter(Boolean).join(" · ");
   return (
     <section aria-labelledby="settings-units-heading" className="settings-section">
       <SectionHead
@@ -1340,50 +1378,19 @@ function UnitReviewsSection({
       />
       {error ? <Alert>{error}</Alert> : null}
       <div className="local-panel settings-list">
-        <SettingRow
-          pick
-          label="Agent"
-          htmlFor="unit-agent"
-          detail={
+        <OwnAgentRows
+          id="unit"
+          defaults={defaults}
+          draft={draft}
+          effortLabel="Unit review reasoning effort"
+          signedOut={signedOut}
+          agentDetail={
             signedOut.includes(draft.backend) ? (
               <SignedOutCaution backend={draft.backend} work="unit reviews" />
             ) : null
           }
-        >
-          <AgentSelect
-            id="unit-agent"
-            value={draft.backend}
-            options={fixHarnesses}
-            same={`Same as reviews (${reviewAgent})`}
-            signedOut={signedOut}
-            onChange={(backend) =>
-              change({
-                backend,
-                model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
-                effort: backend ? draft.effort : "",
-              })
-            }
-          />
-        </SettingRow>
-        {draft.backend ? (
-          <SettingRow pick label="Model" htmlFor="unit-model">
-            <div className="settings-pick">
-              <ModelField
-                key={draft.backend}
-                id="unit-model"
-                backend={draft.backend}
-                value={draft.model}
-                onChange={(model) => change({ ...draft, model })}
-              />
-              <EffortSelect
-                id="unit-effort"
-                label="Unit review reasoning effort"
-                value={draft.effort}
-                onChange={(effort) => change({ ...draft, effort })}
-              />
-            </div>
-          </SettingRow>
-        ) : null}
+          change={change}
+        />
       </div>
       <p className="settings-footnote">
         {draft.backend

@@ -1017,7 +1017,7 @@ leaves the signals the store holds (pull requests, commits, decisions).
 - **Gate.** It runs where decision capture runs (Gate, above) unless
   `preferences.decisions.scope` is false. It is on by default.
 - **The call.** Backend, model, reservation and ledger are capture's (steps
-  6 to 8), not the unit reviews' agent, as a plain completion without tools, bounded to 2 minutes. The
+  6 to 8), as a plain completion without tools, bounded to 2 minutes. The
   ledger records it with stage `session_scope`, item
   `session:<agent>:<id>` and no session, so it never throttles the session's
   capture. The message is JSON: the person's prompts (the first cut at 4,000

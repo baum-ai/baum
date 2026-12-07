@@ -333,6 +333,10 @@ test("a unit counts what is left to review and lists its done work apart", async
   await shoot(page, "unit-done-overview");
   await merged.getByRole("button").click();
   await expect(page).toHaveURL(/pane=section/);
+  // Its page says it is done work, muted, beside the pull requests it covers.
+  const mark = page.locator("#review-section").getByText("Merged", { exact: true });
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveClass(/opacity-60/);
   await shoot(page, "unit-done-section");
 });
 
