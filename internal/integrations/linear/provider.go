@@ -57,6 +57,7 @@ type Provider struct {
 	message    string
 	reconnect  bool
 	cache      map[string]cachedIssue
+	teams      *teamKeys
 }
 
 func New(ctx context.Context, clientID string) *Provider {

@@ -84,7 +84,7 @@ func capContext(bundle *Bundle) {
 	for i := range bundle.Context {
 		body := &bundle.Context[i].Body
 		if len(*body) > MaxContextBodyBytes {
-			*body = cutText(*body, MaxContextBodyBytes)
+			*body = CutText(*body, MaxContextBodyBytes)
 			cut++
 		}
 		if total+len(*body) > MaxContextBytes {
@@ -101,9 +101,9 @@ func capContext(bundle *Bundle) {
 	}
 }
 
-// cutText keeps text's leading limit bytes, ending at a paragraph break in
+// CutText keeps text's leading limit bytes, ending at a paragraph break in
 // the second half when there is one.
-func cutText(text string, limit int) string {
+func CutText(text string, limit int) string {
 	const marker = "\n[…]"
 	text = strings.ToValidUTF8(text[:limit-len(marker)], "")
 	if i := strings.LastIndex(text, "\n\n"); i > limit/2 {

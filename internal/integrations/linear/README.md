@@ -18,10 +18,15 @@ Linear's application settings.
 Issue lookup on the PR page recognizes explicit Linear issue URLs for the
 connected workspace in a PR description. Review generation also reads issue
 identifiers (`TEAM-123`) in the PR title, description and commit subjects, and
-in the branch name in any case. It looks each identifier up, a few at a time,
-and keeps the first twelve issues found, with their descriptions and newest
-twenty comments, for the review's context. Identifiers
-that belong to another tracker find nothing in Linear. Only issue
-identifiers are sent to Linear. Successful page lookups are cached in daemon
-memory for five minutes and cleared on account changes. Run `just oss-go test -race ./internal/integrations/...` to exercise
-callback handling, refresh and lookup with a simulated Linear API.
+in the branch name in any case, but only those whose team key is one of the
+workspace's teams, so another tracker's keys and version strings are never
+looked up. The team keys are read at most hourly; if they can't be read,
+linked URLs are still looked up and the review notes the rest as unavailable.
+Each identifier is its own request, six at a time, because one that names no
+issue fails its whole request. Up to 30 identifiers are looked up and the
+first twelve issues found are kept, with their descriptions and up to 50
+comments. A long discussion keeps its newest comments and drops the earliest.
+Only issue identifiers are sent to Linear. Successful page lookups are cached
+in daemon memory for five minutes and cleared on account changes. Run
+`just oss-go test -race ./internal/integrations/...` to exercise callback
+handling, refresh and lookup with a simulated Linear API.

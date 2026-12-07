@@ -2,6 +2,7 @@ package linear
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -33,26 +34,36 @@ func TestContextReadsNamedIssues(t *testing.T) {
 			{"body":"Use the cache.","createdAt":"2026-11-21T10:00:00Z","user":{"name":"Kim"}},
 			{"body":"Agreed.","createdAt":"2026-11-20T10:00:00Z","user":{"name":"Sam"}}]}}`,
 	}
+	var requests int
 	p.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
-		var req struct{ Variables struct{ ID string } }
+		var req struct {
+			Query     string
+			Variables map[string]string
+		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		mu.Lock()
-		asked = append(asked, req.Variables.ID)
-		mu.Unlock()
+		defer mu.Unlock()
+		requests++
+		if strings.Contains(req.Query, "teams") {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"data":{"teams":{"nodes":[{"key":"TEAM"},{"key":"ops"}]}}}`))}, nil
+		}
+		// Like Linear: an identifier that names no issue voids the answer.
 		body := `{"data":null,"errors":[{"message":"Entity not found: Issue"}]}`
-		if a, ok := answers[req.Variables.ID]; ok {
+		if a, ok := answers[req.Variables["id"]]; ok {
 			body = `{"data":{"issue":` + a + `}}`
 		}
+		asked = append(asked, req.Variables["id"])
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	pr.Body += " Also TEAM-9."
+	// JIRA-5 and UTF-8 name no team of the workspace and are never asked.
+	pr.Body += " Also TEAM-9 and JIRA-5."
 	items, err := p.Context(t.Context(), pr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	slices.Sort(asked)
-	if !slices.Equal(asked, []string{"TEAM-1", "TEAM-2", "TEAM-3", "TEAM-9"}) {
-		t.Errorf("asked for %v", asked)
+	if !slices.Equal(asked, []string{"TEAM-1", "TEAM-2", "TEAM-3", "TEAM-9"}) || requests != 5 {
+		t.Errorf("asked for %v in %d requests", asked, requests)
 	}
 	want := []bundle.ContextItem{
 		{Source: "linear", Kind: "issue", Key: "TEAM-1", Title: "One", State: "Done", URL: "https://linear.app/acme/issue/TEAM-1"},
@@ -66,6 +77,25 @@ func TestContextReadsNamedIssues(t *testing.T) {
 		if items[i] != want[i] {
 			t.Errorf("item %d: %+v, want %+v", i, items[i], want[i])
 		}
+	}
+	// The team keys are read once.
+	if _, err := p.Context(t.Context(), pr); err != nil || requests != 9 {
+		t.Fatal("teams read again", requests, err)
+	}
+	// Without the team keys, links are still read and the rest is noted.
+	p.teams = nil
+	asked = nil
+	inner := p.client.Transport
+	p.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), "teams") {
+			return &http.Response{StatusCode: 502, Body: io.NopCloser(strings.NewReader("bad gateway"))}, nil
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(raw)))
+		return inner.RoundTrip(r)
+	})
+	if items, err := p.Context(t.Context(), pr); err == nil || len(items) != 1 || items[0].Key != "TEAM-1" || !slices.Equal(asked, []string{"TEAM-1"}) {
+		t.Fatal("team keys unavailable", items, err, asked)
 	}
 	// An outage and a rate limit are failures, never "no such issue".
 	for _, failed := range []struct {
@@ -96,5 +126,25 @@ func TestContextReadsNamedIssues(t *testing.T) {
 	})
 	if _, err := p.Context(t.Context(), pr); err == nil || !p.reconnect {
 		t.Fatal("refused refresh", err)
+	}
+}
+
+func TestIssueBodyKeepsTheNewestComments(t *testing.T) {
+	i := &issueNode{Description: "Build it."}
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for n := range 40 {
+		i.Comments.Nodes = append(i.Comments.Nodes, comment{Body: fmt.Sprintf("note %d ", n) + strings.Repeat("x", 400), CreatedAt: start.AddDate(0, 0, n)})
+	}
+	slices.Reverse(i.Comments.Nodes)
+	body := issueBody(i)
+	if len(body) > bundle.MaxContextBodyBytes || !strings.HasPrefix(body, "Build it.\n\n[") || !strings.Contains(body, "earlier comment(s) omitted]") {
+		t.Fatalf("%d bytes: %.80q", len(body), body)
+	}
+	if !strings.HasSuffix(body, "note 39 "+strings.Repeat("x", 400)) || strings.Contains(body, "note 0 ") {
+		t.Fatal("the newest comments were not the ones kept")
+	}
+	long := &issueNode{Comments: struct{ Nodes []comment }{[]comment{{Body: strings.Repeat("y", 3*bundle.MaxContextBodyBytes)}}}}
+	if body := issueBody(long); len(body) > bundle.MaxContextBodyBytes || !strings.HasSuffix(body, "[…]") {
+		t.Fatalf("a long newest comment was not cut: %d bytes", len(body))
 	}
 }
