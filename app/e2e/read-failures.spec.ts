@@ -32,9 +32,16 @@ test("a failed first read says so on Inbox and Jobs, once, with one Retry", asyn
   await expect(retry(page)).toHaveCount(1);
 
   await heal();
-  await retry(page).click();
+  // A daemon event (a unit run's, say) also reads again, failed parts
+  // included, and a read that lands first takes the Retry button away; either
+  // way the jobs then show.
+  await expect(async () => {
+    if (await retry(page).isVisible()) await retry(page).click({ timeout: 1_000 });
+    await expect(page.getByRole("region", { name: "Generation jobs" })).toBeVisible({
+      timeout: 1_000,
+    });
+  }).toPass();
   await expect(page.getByRole("heading", { name: "Couldn't load jobs" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Generation jobs" })).toBeVisible();
 });
 
 test("a failed later read keeps the jobs shown and says so", async ({ page }) => {
