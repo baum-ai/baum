@@ -1674,7 +1674,7 @@ approval approved it, and its author, and the folded line counts them
 approved in baum only, and its result lists each one approved or skipped.
 A section of the unit's review whose pull requests are all done work
 (`doneSection`) is muted and marked "Merged" or "Approved by you" in the
-rail and the Changes overview (`sectionDone`), and in the Inbox panel's What
+How it works rail (`sectionDone`, passed to `useViewPlaces`), and in the Inbox panel's What
 changed, where it comes after the work to review. A pull request's "Part
 of" line counts approvals as the unit's page does.
 The person changes a unit in that panel (`src/unit-edit.tsx`): **Add…** (an
@@ -2141,7 +2141,13 @@ api/settings`. A chosen fix agent applies in every repository. A
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
-sandbox allows no connection, so it can't install dependencies. **Data
+sandbox allows no connection, so it can't install dependencies. **Unit
+reviews**, under Reviews, chooses the agent of the reviews of several pull
+requests (a review unit's or a group's) the same way: "Same as reviews (agent ·
+model)" by default, or Claude Code or Codex with a model and a reasoning
+effort, sent as `unit_backend`, `unit_model` and `unit_effort` (`""` returns
+to the reviews') and reported by `GET api/settings`; it keeps the reviews'
+account. Its footnote says data extraction finds the units. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default.
 
@@ -3229,10 +3235,14 @@ without a document:
 - **An earlier version** read alone or compared is drawn the same way, each
   by its own version's pages.
 
-A group's or a stack's page (`src/group.tsx`) keeps the viewer's own places. The
-head, the version menu, history, Compare, the side pane, the Decisions,
-Sessions and Commits panes and the review dialog are the viewer's own. The rail
-lists, in order:
+A group's or a unit's page (`src/group.tsx`) passes the same places, so its
+review (always `baum.review/1`) reads as a pull request's does: Overview, How
+it works and Files changed, its Summary and sections drawn through
+`builtInPane`, each section with the pull requests it covers. A stack's page
+is its overview and has no review of its own. On both pages the head, the
+version menu, history, Compare, the side pane, the Decisions, Sessions and
+Commits panes and the review dialog are the viewer's own. The rail lists, in
+order:
 
 - **Overview**, then **How it works** with "Where this fits" and each section
   nested under it (the group's own row opens the first real section; an
@@ -3256,8 +3266,7 @@ lists, in order:
   an earlier version shown from history marks nothing. There is no way to
   untick a section yet.
 - **Decisions**, **Sessions** and **Commits** are plain rows, with no
-  disclosure and nothing nested under them (`flatRail`; the group page keeps
-  the viewer's disclosures). Each has its count and a live or waiting dot, and opens a
+  disclosure and nothing nested under them (`flatRail`). Each has its count and a live or waiting dot, and opens a
   page listing the pull request's items; a session, a commit or a decision
   opened from there shows in the review pane and leaves its group's row marked.
   Files changed is the app's own place (`ownFiles`), so the viewer's Files row

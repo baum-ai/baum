@@ -154,6 +154,11 @@ export type ReviewDefaults = {
   fix_effort?: string;
   /** Whether the fix agent's commands get network access; absent is on. */
   fix_network?: boolean;
+  /** The agent of reviews of several pull requests (units and groups); an
+   *  empty `unit_backend` follows the review's. */
+  unit_backend?: string;
+  unit_model?: string;
+  unit_effort?: string;
   /** The Claude Code configuration directories reviews and fixes run with;
    *  empty leaves it to the environment, which gives
    *  `default_claude_config_dir`. `claude_config_dirs` are the ones baum
@@ -1151,6 +1156,74 @@ function HowItWorksRow() {
   );
 }
 
+/** A choice of an agent of its own beside the reviews' (fixes, unit
+ *  reviews): the Agent row, "Same as reviews (agent · model)" or Claude Code
+ *  or Codex, and with one of its own the Model row with its effort. A new
+ *  agent starts on its first model and keeps the effort; following the
+ *  reviews again drops both. */
+function OwnAgentRows({
+  id,
+  defaults,
+  draft,
+  effortLabel,
+  agentDetail,
+  signedOut,
+  change,
+}: {
+  /** Prefixes the controls' ids: `<id>-agent`, `<id>-model`, `<id>-effort`. */
+  id: string;
+  defaults: ReviewDefaults;
+  draft: { backend: string; model: string; effort: string };
+  effortLabel: string;
+  agentDetail: ReactNode;
+  signedOut: readonly string[];
+  change: (next: { backend: string; model: string; effort: string }) => void;
+}) {
+  const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
+  const reviewAgent = [harnessName(shownBackend(defaults.backend)), reviewModel]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <>
+      <SettingRow pick label="Agent" htmlFor={`${id}-agent`} detail={agentDetail}>
+        <AgentSelect
+          id={`${id}-agent`}
+          value={draft.backend}
+          options={fixHarnesses}
+          same={`Same as reviews (${reviewAgent})`}
+          signedOut={signedOut}
+          onChange={(backend) =>
+            change({
+              backend,
+              model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
+              effort: backend ? draft.effort : "",
+            })
+          }
+        />
+      </SettingRow>
+      {draft.backend ? (
+        <SettingRow pick label="Model" htmlFor={`${id}-model`}>
+          <div className="settings-pick">
+            <ModelField
+              key={draft.backend}
+              id={`${id}-model`}
+              backend={draft.backend}
+              value={draft.model}
+              onChange={(model) => change({ ...draft, model })}
+            />
+            <EffortSelect
+              id={`${id}-effort`}
+              label={effortLabel}
+              value={draft.effort}
+              onChange={(effort) => change({ ...draft, effort })}
+            />
+          </div>
+        </SettingRow>
+      ) : null}
+    </>
+  );
+}
+
 /** The agent and model that fix pull requests: the review's, or one of the
  *  harnesses that can fix. */
 function FixesSection({
@@ -1200,8 +1273,6 @@ function FixesSection({
         : {}),
     });
   };
-  const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
-  const reviewAgent = [harnessName(review), reviewModel].filter(Boolean).join(" · ");
   return (
     <section aria-labelledby="settings-fixes-heading" className="settings-section">
       <SectionHead
@@ -1212,11 +1283,13 @@ function FixesSection({
       />
       {error ? <Alert>{error}</Alert> : null}
       <div className="local-panel settings-list">
-        <SettingRow
-          pick
-          label="Agent"
-          htmlFor="fix-agent"
-          detail={
+        <OwnAgentRows
+          id="fix"
+          defaults={defaults}
+          draft={draft}
+          effortLabel="Fix reasoning effort"
+          signedOut={signedOut}
+          agentDetail={
             !draft.backend && !fixHarnesses.includes(review) ? (
               <span className="settings-caution">
                 Reviews use {harnessName(review)}, which can't fix pull requests. Choose Claude Code
@@ -1228,43 +1301,16 @@ function FixesSection({
               "Fixes run in a temporary copy of the pull request's branch."
             )
           }
-        >
-          <AgentSelect
-            id="fix-agent"
-            value={draft.backend}
-            options={fixHarnesses}
-            same={`Same as reviews (${reviewAgent})`}
-            signedOut={signedOut}
-            onChange={(backend) =>
-              change({
-                backend,
-                model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
-                effort: backend ? draft.effort : "",
-                claude_config_dir: backend === "claude" ? draft.claude_config_dir : "",
-                codex_home: backend === "codex" ? draft.codex_home : "",
-              })
-            }
-          />
-        </SettingRow>
-        {draft.backend ? (
-          <SettingRow pick label="Model" htmlFor="fix-model">
-            <div className="settings-pick">
-              <ModelField
-                key={draft.backend}
-                id="fix-model"
-                backend={draft.backend}
-                value={draft.model}
-                onChange={(model) => change({ ...draft, model })}
-              />
-              <EffortSelect
-                id="fix-effort"
-                label="Fix reasoning effort"
-                value={draft.effort}
-                onChange={(effort) => change({ ...draft, effort })}
-              />
-            </div>
-          </SettingRow>
-        ) : null}
+          // A new agent keeps only its own account's directory.
+          change={(next) =>
+            change({
+              ...draft,
+              ...next,
+              claude_config_dir: next.backend === "claude" ? draft.claude_config_dir : "",
+              codex_home: next.backend === "codex" ? draft.codex_home : "",
+            })
+          }
+        />
         <SettingRow
           label="Network access"
           htmlFor="fix-network"
@@ -1291,6 +1337,67 @@ function FixesSection({
         {draft.backend
           ? "Fixes use this agent in every repository."
           : "Fixes follow the review agent."}
+      </p>
+    </section>
+  );
+}
+
+/** The agent and model that review several pull requests together, a review
+ *  unit's or a group's: the review's, or one of its own. The units themselves
+ *  are found by data extraction (below). */
+function UnitReviewsSection({
+  defaults,
+  changed,
+  signedOut = [],
+}: {
+  defaults: ReviewDefaults;
+  changed: () => Promise<void>;
+  /** Harnesses the desktop app found signed out. */
+  signedOut?: readonly string[];
+}) {
+  const savedBackend = defaults.unit_backend ?? "";
+  const saved = {
+    backend: savedBackend,
+    model: savedBackend ? defaults.unit_model || (modelPresets[savedBackend]?.[0] ?? "") : "",
+    effort: savedBackend ? (defaults.unit_effort ?? "") : "",
+  };
+  const key = JSON.stringify(saved);
+  const [draft, setDraft] = useState(saved);
+  const { save, error, status, failures } = useAutoSave(changed);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `saved`
+  useEffect(() => setDraft(saved), [key, failures]);
+  const change = (next: typeof saved) => {
+    setDraft(next);
+    save({ unit_backend: next.backend, unit_model: next.model, unit_effort: next.effort });
+  };
+  return (
+    <section aria-labelledby="settings-units-heading" className="settings-section">
+      <SectionHead
+        id="settings-units-heading"
+        title="Unit reviews"
+        detail="The agent that reviews several pull requests together: a review unit's or a group's review."
+        status={status}
+      />
+      {error ? <Alert>{error}</Alert> : null}
+      <div className="local-panel settings-list">
+        <OwnAgentRows
+          id="unit"
+          defaults={defaults}
+          draft={draft}
+          effortLabel="Unit review reasoning effort"
+          signedOut={signedOut}
+          agentDetail={
+            signedOut.includes(draft.backend) ? (
+              <SignedOutCaution backend={draft.backend} work="unit reviews" />
+            ) : null
+          }
+          change={change}
+        />
+      </div>
+      <p className="settings-footnote">
+        {draft.backend
+          ? "Unit reviews use this agent in every repository. Data extraction finds the units."
+          : "Unit reviews follow the review agent. Data extraction finds the units."}
       </p>
     </section>
   );
@@ -2084,6 +2191,11 @@ export function SettingsPage({
                       ? detectedHarnesses(setup.view.hooks.agents)
                       : undefined
                   }
+                  signedOut={signedOut}
+                />
+                <UnitReviewsSection
+                  defaults={defaults}
+                  changed={agentsChanged}
                   signedOut={signedOut}
                 />
                 {/* A new review harness changes what capture resolves to. */}

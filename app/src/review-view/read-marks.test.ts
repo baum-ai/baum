@@ -12,6 +12,18 @@ describe("read marks", () => {
     ).not.toBe(readMarksKey(document));
   });
 
+  it("keys a group's or unit's review apart from its first member's and other groups'", () => {
+    const document = review1303();
+    const members = [
+      { number: document.review.pull_request, head_sha: "a", review_version: 1 },
+      { number: 99, head_sha: "b", review_version: 1 },
+    ];
+    const unit = { ...document, stack: { title: "Ship notes", members } };
+    const group = { ...document, stack: { title: "Release train", members } };
+    expect(readMarksKey(unit)).not.toBe(readMarksKey(document));
+    expect(readMarksKey(unit)).not.toBe(readMarksKey(group));
+  });
+
   it("reads nothing from a value that is not a record of lists", () => {
     expect(parseReadMarks(null)).toEqual({});
     expect(parseReadMarks("not json")).toEqual({});

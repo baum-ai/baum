@@ -389,11 +389,25 @@ test("a unit counts what is left to review and lists its done work apart", async
       await route.fulfill({ json: doc });
     },
   );
-  await go(page, `page=pulls&group=${ID}&pane=changes`);
-  const merged = page.locator("#review-section li", { hasText: "Merged" });
+  // The review reads as a pull request's: Overview, How it works with its
+  // sections (the done one muted and marked), then Files changed.
+  await go(page, `page=pulls&group=${ID}`);
+  const rail = page.locator("#review-rail");
+  await expect(rail.getByRole("button", { name: "Overview" })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "How it works" })).toBeVisible();
+  await expect(rail.getByRole("button", { name: /^Files changed/ })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
+  const merged = page.locator("#review-sections > div", { hasText: "Merged" });
   await expect(merged).toHaveCount(1);
   await expect(merged).toHaveClass(/opacity-60/);
-  await shoot(page, "unit-done-changes");
+  await shoot(page, "unit-done-overview");
+  await merged.getByRole("button").click();
+  await expect(page).toHaveURL(/pane=section/);
+  // Its page says it is done work, muted, beside the pull requests it covers.
+  const mark = page.locator("#review-section").getByText("Merged", { exact: true });
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveClass(/opacity-60/);
+  await shoot(page, "unit-done-section");
 });
 
 test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
@@ -572,6 +586,8 @@ test("a unit with nothing to review of its own says why, without Generate", asyn
     page.getByText(/only open or merged pull request is #7, which is merged/),
   ).toBeVisible();
   await expect(generate).toHaveCount(0);
+  // The side pane starts folded on the Overview, as on a pull request's page.
+  await page.getByRole("button", { name: "Expand side pane" }).click();
   await expect(
     page.getByText("This unit has no review of its own: #7's review stands in for it."),
   ).toBeVisible();
@@ -595,6 +611,7 @@ test("a unit with nothing to review of its own says why, without Generate", asyn
   answers.unit = { ...unitView([]), commits: COMMITS };
   await page.reload();
   await expect(page.getByText(/A review needs at least one pull request/)).toBeVisible();
+  await page.getByRole("button", { name: "Expand side pane" }).click();
   await expect(
     page.getByText("This pane fills in once a pull request joins the unit and it has a review."),
   ).toBeVisible();
@@ -1785,6 +1802,42 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   // The person goes on to the new unit.
   await expect(page).toHaveURL(/[?&]group=unit-e2e-split(&|$)/);
   await expect(page.getByRole("heading", { name: "Navigation" })).toBeVisible();
+});
+
+test("Settings chooses the agent and model of unit reviews, saved by the daemon", async ({
+  page,
+}) => {
+  await signIn(page);
+  await go(page, "page=settings&section=reviews");
+  const section = page.getByRole("region", { name: "Unit reviews" });
+  const agent = section.getByLabel("Agent", { exact: true });
+  // Until chosen, unit reviews follow the reviews' agent and model.
+  await expect(agent).toHaveValue("");
+  await expect(agent.locator("option:checked")).toHaveText(/^Same as reviews/);
+  await expect(section.getByLabel("Model", { exact: true })).toHaveCount(0);
+  // The save that carries a body, once the daemon answered it.
+  const saved = (body: string) =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/automatic") &&
+        response.request().method() === "PUT" &&
+        (response.request().postData() ?? "").includes(body),
+    );
+  await agent.selectOption("claude");
+  const chosen = saved('"unit_model":"claude-opus-5-5"');
+  await section.getByLabel("Model", { exact: true }).selectOption("claude-opus-5-5");
+  expect((await chosen).ok()).toBe(true);
+  await page.reload();
+  await expect(agent).toHaveValue("claude");
+  await expect(section.getByLabel("Model", { exact: true })).toHaveValue("claude-opus-5-5");
+  await shoot(page, "unit-settings", section);
+  // Following the reviews again keeps no model of its own.
+  const reset = saved('"unit_backend":""');
+  await agent.selectOption("");
+  expect((await reset).ok()).toBe(true);
+  await page.reload();
+  await expect(agent).toHaveValue("");
+  await expect(section.getByLabel("Model", { exact: true })).toHaveCount(0);
 });
 
 test("a unit of only the reader's own open pull requests cannot be approved", async ({ page }) => {
