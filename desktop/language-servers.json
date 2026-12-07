@@ -86,6 +86,7 @@
     "license": "BSD-3-Clause",
     "source": "https://pkg.go.dev/golang.org/x/tools/gopls@v0.24.0",
     "module": "golang.org/x/tools/gopls",
-    "moduleSum": "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g="
+    "moduleSum": "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=",
+    "toolchain": "go1.27.4"
   }
 }

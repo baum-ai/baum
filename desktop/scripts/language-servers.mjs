@@ -204,7 +204,17 @@ async function stageGopls(triple, dir) {
   const gopls = manifest.gopls;
   const cached = join(cache, "gopls", `gopls-${gopls.version}-${goos}-${goarch}${exe}`);
   if (!existsSync(cached)) {
-    const env = { ...process.env, CGO_ENABLED: "0", GOOS: goos, GOARCH: goarch };
+    // gopls needs a newer Go than the one that builds baum, so it is built
+    // with the toolchain the manifest names, whatever Go is installed: the go
+    // command fetches that release when it is not the local one and checks it
+    // against the Go checksum database.
+    const env = {
+      ...process.env,
+      CGO_ENABLED: "0",
+      GOOS: goos,
+      GOARCH: goarch,
+      GOTOOLCHAIN: gopls.toolchain,
+    };
     const download = JSON.parse(
       execFileSync("go", ["mod", "download", "-json", `${gopls.module}@${gopls.version}`], {
         env: { ...env, GOOS: undefined, GOARCH: undefined },
@@ -221,7 +231,10 @@ async function stageGopls(triple, dir) {
       // go install refuses GOBIN when cross-compiling, so it gets a GOPATH of
       // its own and puts the binary in bin/ (bin/GOOS_GOARCH/ when cross-compiling),
       // while the module cache stays where it is.
-      const modcache = execFileSync("go", ["env", "GOMODCACHE"], { encoding: "utf8" }).trim();
+      const modcache = execFileSync("go", ["env", "GOMODCACHE"], {
+        encoding: "utf8",
+        env: { ...env, GOOS: undefined, GOARCH: undefined },
+      }).trim();
       execFileSync("go", ["install", "-trimpath", `${gopls.module}@${gopls.version}`], {
         env: { ...env, GOPATH: work, GOBIN: "", GOMODCACHE: modcache },
         stdio: ["ignore", "inherit", "inherit"],

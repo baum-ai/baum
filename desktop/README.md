@@ -2041,10 +2041,12 @@ stages them for a Rust target triple (`aarch64-apple-darwin`,
 or a module that does not match. `bundle.sh` runs it into
 `target/electron-stage/language-servers`, where `electron-builder.mjs` takes
 them (`extraResources`), and then checks the unpacked app has them. gopls has
-no release binaries, so it is built with Go, which the Docker image has
-(Go 1.27, pinned in `Dockerfile`; gopls v0.24 needs it); the macOS and
-Windows jobs use the runner's Go, which fetches the Go version gopls needs
-itself. The universal macOS binaries are the two architectures joined with
+no release binaries, so it is built with the Go toolchain the manifest
+names (`gopls.toolchain`, Go 1.27.4; gopls v0.24 needs 1.27) through
+`GOTOOLCHAIN`, whatever Go is installed: the Docker image already has that
+release (pinned in `Dockerfile`), and anywhere else, such as the CI image
+that builds baum with Go 1.26 or the macOS and Windows runners, the go
+command fetches it and checks it against the Go checksum database. The universal macOS binaries are the two architectures joined with
 `lipo`, like `bin/baum`, and `x64ArchFiles` tells electron-builder they are
 already universal.
 
