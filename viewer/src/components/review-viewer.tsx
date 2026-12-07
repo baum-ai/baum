@@ -2193,7 +2193,9 @@ function ReviewWorkspace<F extends ReviewFile>({
                       />
                     </div>
                     {places ? (
-                      <div className="mb-1 hidden justify-end wide:flex">
+                      // Held at the rail's top as its rows scroll, on the
+                      // workspace's colour, so the way to fold it never scrolls away.
+                      <div className="hidden justify-end wide:sticky wide:-top-4 wide:z-1 wide:-mx-4 wide:-mt-4 wide:flex wide:bg-surface-card wide:px-4 wide:pt-4 wide:pb-1">
                         <IconButton
                           ref={collapseRail}
                           label="Collapse sections"
