@@ -17,9 +17,15 @@ export const READ_AFTER_MS = 1500;
 export type ReadMarks = Record<string, string[]>;
 
 /** A review version's key: a new version starts unread, since its sections
- *  may say something else. */
+ *  may say something else. A review of several pull requests (a group's or a
+ *  unit's, which carries its `stack`) names its first member as its pull
+ *  request and numbers its own versions, so it is keyed by its name and
+ *  members too, apart from that member's own review and from other groups. */
 export function readMarksKey(document: ReviewDocument): string {
   const { repository, pull_request, version } = document.review;
+  const stack = document.stack;
+  if (stack)
+    return `${repository}#group:${stack.title}:${stack.members.map((m) => m.number).join(",")}@${version}`;
   return `${repository}#${pull_request}@${version}`;
 }
 
