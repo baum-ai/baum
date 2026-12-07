@@ -19,8 +19,11 @@ export type Clone = {
      *  are. */
     tiles?: TileSettings | null;
     /** The review unit scopers this repository runs side by side; absent
-     *  or null is every one. */
+     *  or null is DEFAULT_UNIT_SCOPERS. */
     unit_scopers?: UnitScoper[] | null;
+    /** The one scoper an older app picked, on beside unit_scopers until
+     *  the next save stores the set. */
+    unit_scoper?: UnitScoper;
     /** The time-window scoper's window in days, without Linear cycles;
      *  absent is two weeks. */
     unit_window_days?: number;
@@ -30,6 +33,10 @@ export type Clone = {
  *  a Linear issue, a Linear project, a sprint (a time window) or a feature. */
 export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window" | "feature";
 
+/** The review unit scopers a repository runs until it lists its own:
+ *  agent sessions and Linear issues and projects, not sprints or features. */
+export const DEFAULT_UNIT_SCOPERS: UnitScoper[] = ["session", "linear_issue", "linear_project"];
+
 /** The review unit scopers, in the order the setting lists them: what
  *  each groups a repository's work by, named as the setting lists them and,
  *  `one`, as a unit's badge names its scoper. */
@@ -38,35 +45,34 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
     id: "session",
     one: "Agent session",
     name: "Agent sessions",
-    detail: "Group work by the goal of each agent session and the pull requests it opened.",
+    detail: "A session's goal and the pull requests it opened or committed to.",
   },
   {
     id: "feature",
     one: "Feature",
     name: "Features",
-    detail:
-      "Group work by feature of the feature log: its open pull requests, with its merged ones as context.",
+    detail: "Features from the feature log: each one's open pull requests, merged ones as context.",
   },
   {
     id: "linear_issue",
     one: "Linear issue",
     name: "Linear issues",
     detail:
-      "Group work by Linear issue: the pull requests and sessions that name it, with its description as the intent.",
+      "Issues with open pull requests: the pull requests and sessions of the last 30 days that name them.",
   },
   {
     id: "linear_project",
     one: "Linear project",
     name: "Linear projects",
     detail:
-      "Group work by Linear project: the pull requests and sessions that name its issues, with its description as the intent.",
+      "The same work across a project's issues, with the project's description as the intent.",
   },
   {
     id: "time_window",
     one: "Sprint",
     name: "Sprints",
     detail:
-      "Group work by sprint, the Linear cycle when Linear is connected: the pull requests merged in it and the commits that landed without one.",
+      "Work merged in a Linear cycle or a 1–4 week window, including commits without a pull request.",
   },
 ];
 /** A repository's tile settings: the library types pinned to it. */
@@ -337,12 +343,27 @@ export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
 }
 
 /** A unit's label by what is left to review, then its done work:
- *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left. */
-export function unitLabelParts(group: Pick<ReviewGroup, "members" | "unit">) {
+ *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left.
+ *  `held`, the pull requests a list's row of it holds, narrows the count and
+ *  the approved ones to them (merged ones are in no list's row); `elsewhere`, those of its pull requests other rows of the list hold,
+ *  names those left to review: ["Unit of 2", "#7 in another row"]. */
+export function unitLabelParts(
+  group: Pick<ReviewGroup, "members" | "unit">,
+  held?: number[],
+  elsewhere: number[] = [],
+) {
   const { toReview, approved, merged } = unitProgress(group);
+  const mine = <P extends { number: number }>(pulls: P[]) =>
+    held ? pulls.filter((p) => held.includes(p.number)) : pulls;
+  const here = mine(toReview);
+  const done = mine(approved);
+  const away = toReview.filter((p) => elsewhere.includes(p.number)).map((p) => `#${p.number}`);
   return [
-    toReview.length > 0 ? `Unit of ${toReview.length}` : "Unit",
-    approved.length > 0 ? `${approved.length} approved` : "",
+    here.length > 0 ? `Unit of ${here.length}` : "Unit",
+    away.length > 0
+      ? `${away.join(", ")} in ${away.length > 1 ? "other rows" : "another row"}`
+      : "",
+    done.length > 0 ? `${done.length} approved` : "",
     merged.length > 0 ? `${merged.length} merged` : "",
   ].filter(Boolean);
 }
@@ -363,16 +384,21 @@ export function groupKind(group: Pick<ReviewGroup, "stack" | "unit">) {
  *  pull requests no other row holds, so a pull request in several units, or
  *  a unit's lone shown pull request, stays where it is; and a stack keeps
  *  its row when every one of them is in it, for its merge order and
- *  overview. Such a unit is reached from its pull requests' "Part of". */
+ *  overview. Such a unit is reached from its pull requests' "Part of".
+ *  Without `units` (the Pull requests list unless the person turned its units
+ *  on) no unit takes a row; groups and stacks are as they were. */
 export function groupRows<R>(
   groups: ReviewGroup[],
   rows: R[],
   pullOf: (row: R) => { repository: string; number: number },
-): { group: ReviewGroup; members: R[] }[] {
+  { units = true }: { units?: boolean } = {},
+): { group: ReviewGroup; members: R[]; elsewhere: number[] }[] {
+  if (!units) groups = groups.filter((group) => !group.unit);
   const rank = (group: ReviewGroup) => (group.stack ? 2 : group.unit ? 1 : 0);
+  const created = (group: ReviewGroup) => (group.unit ? Date.parse(group.created_at) || 0 : 0);
   const held = new Set<R>();
-  const out: { group: ReviewGroup; members: R[] }[] = [];
-  for (const group of [...groups].sort((a, b) => rank(a) - rank(b))) {
+  const out: { group: ReviewGroup; members: R[]; elsewhere: number[] }[] = [];
+  for (const group of [...groups].sort((a, b) => rank(a) - rank(b) || created(a) - created(b))) {
     const members = rows
       .filter((row) => {
         const pr = pullOf(row);
@@ -397,8 +423,19 @@ export function groupRows<R>(
     )
       continue;
     for (const member of members) held.add(member);
-    out.push({ group, members });
+    out.push({ group, members, elsewhere: [] });
   }
+  // What each row's group has in the other rows.
+  for (const line of out)
+    line.elsewhere = out
+      .filter((other) => other !== line)
+      .flatMap((other) => other.members.map(pullOf))
+      .filter(
+        (pr) =>
+          sameRepository(pr.repository, line.group.repository) &&
+          line.group.members.includes(pr.number),
+      )
+      .map((pr) => pr.number);
   return out;
 }
 export function sameRepository(a: string, b: string) {

@@ -52,9 +52,9 @@ func (x *FeatureScoper) Run(ctx context.Context, repository string) error {
 	return nil
 }
 
-// Scope returns a unit per feature with open pull requests, a feature of
-// more than reviewgroups.MaxUnitPullRequests cut into the fewest even parts
-// of consecutive numbers. A unit keeps the ID of the current unit, else of
+// Scope returns a unit per feature with open pull requests, not drafts nor
+// bots', a feature of more than reviewgroups.MaxUnitPullRequests cut into the
+// fewest even parts of consecutive numbers. A unit keeps the ID of the current unit, else of
 // the removed one, it shares most pull requests with; one sharing none takes
 // the ID of a unit whose pull requests are in its feature now, so it goes on
 // as its pull requests merge and others open.
@@ -64,7 +64,7 @@ func (x *FeatureScoper) Scope(ctx context.Context, repository string, current []
 	if err != nil {
 		return nil, err
 	}
-	rows, err := x.Store.db.QueryContext(ctx, `SELECT f.id, f.title, f.description, fp.number, p.state='open' AND p.bot=0
+	rows, err := x.Store.db.QueryContext(ctx, `SELECT f.id, f.title, f.description, fp.number, p.state='open' AND p.bot=0 AND p.draft=0
 FROM feature f
 JOIN feature_pull fp ON fp.version_id=f.version_id AND fp.feature_id=f.id
 JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
@@ -128,8 +128,8 @@ ORDER BY f.id, fp.number`, version, repository)
 			}
 			if parts > 1 {
 				u.Title = fmt.Sprintf("%s (%d of %d)", title, part+1, parts)
-				u.Reasons = append(reasons[:2:2], fmt.Sprintf("Its %d open pull requests are more than a unit holds (%d); this is part %d of %d, by number.",
-					len(f.open), reviewgroups.MaxUnitPullRequests, part+1, parts))
+				u.Reasons = append(reasons[:2:2], fmt.Sprintf("The feature's open work (%d pull requests) is cut into %d parts; this is part %d.",
+					len(f.open), parts, part+1))
 			}
 			units = append(units, u)
 			unitFeature = append(unitFeature, id)

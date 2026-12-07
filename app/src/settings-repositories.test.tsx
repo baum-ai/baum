@@ -198,21 +198,26 @@ it("turns review unit scopers on and off and offers to connect Linear while a Li
   await renderPage([repository("acme/api")]);
   const toggle = (scoper: string) =>
     node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!;
-  // Every scoper is on by default.
-  for (const scoper of ["session", "feature", "linear_issue", "linear_project", "time_window"])
+  // Agent sessions and Linear are on by default; features and sprints are not.
+  for (const scoper of ["session", "linear_issue", "linear_project"])
     expect(toggle(scoper).checked).toBe(true);
-  expect(node.querySelector("#repository-unit-window")).not.toBeNull();
+  for (const scoper of ["feature", "time_window"]) expect(toggle(scoper).checked).toBe(false);
+  expect(node.querySelector("#repository-unit-window")).toBeNull();
   await act(async () => toggle("time_window").click());
+  expect(node.querySelector("#repository-unit-window")).not.toBeNull();
   await act(async () => toggle("linear_issue").click());
   expect(puts).toEqual([
     {
       automatic: null,
       decisions: null,
-      unit_scopers: ["session", "feature", "linear_issue", "linear_project"],
+      unit_scopers: ["session", "linear_issue", "linear_project", "time_window"],
     },
-    { automatic: null, decisions: null, unit_scopers: ["session", "feature", "linear_project"] },
+    {
+      automatic: null,
+      decisions: null,
+      unit_scopers: ["session", "linear_project", "time_window"],
+    },
   ]);
-  expect(node.querySelector("#repository-unit-window")).toBeNull();
   const connect = [...node.querySelectorAll("button")].find(
     (b) => b.textContent === "Connect Linear",
   );
@@ -220,4 +225,97 @@ it("turns review unit scopers on and off and offers to connect Linear while a Li
   expect(connects).toHaveLength(1);
   await act(async () => toggle("linear_project").click());
   expect(node.textContent).not.toContain("Connect Linear");
+});
+
+it.each([
+  {
+    state: "disconnected",
+    text: "Linear issues and Linear projects make no units until Linear is connected.",
+    button: "Connect Linear",
+  },
+  {
+    state: "reconnect",
+    text: "Linear needs you to sign in again. Linear issues and Linear projects make no units until Linear is connected.",
+    button: "Reconnect Linear",
+  },
+  { state: "pending", text: "Finish signing in to Linear in your browser.", button: null },
+  {
+    state: "unconfigured",
+    message: "Configure the Linear OAuth application to connect.",
+    text: "Configure the Linear OAuth application to connect. Linear issues and Linear projects make no units until Linear is connected.",
+    button: null,
+  },
+  {
+    state: "unavailable",
+    message: "Unlock your operating system credential store and try again.",
+    text: "Unlock your operating system credential store and try again. Linear issues and Linear projects make no units until Linear is connected.",
+    button: "Try again",
+  },
+  { state: "connected", text: null, button: null },
+])(
+  "with Linear $state, the Linear groupings' notice fits the state",
+  async ({ state, message, text, button }) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).includes("api/integrations")
+          ? Response.json([{ id: "linear", name: "Linear", state, message }])
+          : Response.json({}),
+      ),
+    );
+    await renderPage([repository("acme/api")]);
+    const notice = node.querySelector(".settings-row-notice .local-notice");
+    expect(notice?.querySelector("p")?.textContent ?? null).toBe(text);
+    expect([...(notice?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual(
+      button ? [button] : [],
+    );
+  },
+);
+
+it("shows an older app's picked grouping as on and keeps it on the next save", async () => {
+  const puts: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
+      return Response.json({});
+    }),
+  );
+  const base = repository("acme/api");
+  const settings = { ...base.settings, unit_scoper: "feature" as const };
+  const legacy = { ...base, settings, clones: base.clones.map((c) => ({ ...c, settings })) };
+  await renderPage([legacy]);
+  const toggle = (scoper: string) =>
+    node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!;
+  expect(toggle("feature").checked).toBe(true);
+  expect(toggle("time_window").checked).toBe(false);
+  await act(async () => toggle("linear_project").click());
+  expect(puts).toEqual([
+    { automatic: null, decisions: null, unit_scopers: ["session", "feature", "linear_issue"] },
+  ]);
+});
+
+it("says what all groupings off means and which groupings need decision capture", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({})),
+  );
+  await renderPage([repository("acme/api")]);
+  const status = node.querySelector("#repository-units-none")!;
+  expect(status.getAttribute("role")).toBe("status");
+  expect(status.textContent).toBe("");
+  expect(node.textContent).not.toContain("Needs Capture decisions.");
+  for (const scoper of ["session", "linear_issue", "linear_project"])
+    await act(async () =>
+      node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!.click(),
+    );
+  expect(node.querySelector("#repository-units-none")).toBe(status);
+  expect(status.textContent).toBe(
+    "With every grouping off, only stacks and groups you make are units.",
+  );
+  await act(async () => node.querySelector<HTMLInputElement>("#repository-decisions")!.click());
+  const details = [...node.querySelectorAll(".settings-row")]
+    .filter((row) => row.textContent?.includes("Needs Capture decisions."))
+    .map((row) => row.querySelector(".settings-row-label")!.textContent);
+  expect(details).toEqual(["Agent sessions", "Features"]);
 });

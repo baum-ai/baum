@@ -723,6 +723,10 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 			_ = events.Close()
 			return daemon.App{}, err
 		}
+		if err := seedApprovalUnit(groups, decided, versions, repo.Head); err != nil {
+			_ = events.Close()
+			return daemon.App{}, err
+		}
 		runner, err := jobs.Open(filepath.Join(home, "app.sqlite"), &jobs.Local{Registry: registry, Groups: groups, Config: cfg, Client: client, FixDirectory: filepath.Join(home, "fixes"), Features: fixtureBuilder{}, Backends: generate.Backends{Claude: func(string) generate.CheckedBackend { return fixtureFixer{backend} }}}, 1, func(job jobs.Job) {
 			_ = server.PublishProgress(job)
 			_ = server.Publish("index", map[string]any{})
@@ -796,7 +800,7 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}, PlanUsage: browserPlanUsage, Analytics: insights.Handler(), Timeline: timeline.Handler(),
 			UIState:   uiState.Handler(),
 			Inboxes:   (&inboxes.API{Store: inboxes.Open(filepath.Join(home, "app.sqlite"))}).Handler(),
-			Groups:    (&reviewgroups.API{Store: groups, Registry: registry, Index: index.Build, Changed: func() { _ = server.Publish("index", struct{}{}) }}).Handler(),
+			Groups:    (&reviewgroups.API{Store: groups, Registry: registry, Index: index.Build, Reviews: uiState, Reviewer: client, Changed: func() { _ = server.Publish("index", struct{}{}) }}).Handler(),
 			Units:     (&reviewgroups.UnitsAPI{Store: groups, Index: index.Build, Cached: fixtureCachedIssues, Issues: fixtureUnitIssues}).Handler(),
 			Decisions: browserDecisionsAPI(decided, registry, live),
 			DecisionModel: func(ctx context.Context, prefs repos.Preferences) uiserver.DecisionModel {

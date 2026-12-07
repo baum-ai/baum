@@ -349,19 +349,24 @@ the repository's scoper removes the old scoper's units, never the person's.
 A unit taken over keeps its pull requests in stacks.
 
 A unit is **approved** as a whole (`POST /api/groups/{id}/approve`, JSON
-`version`, `message`, `github`), as the hosted platform approves a stack.
-Every grouping takes this route, a person's group and a stack too:
+`version`, `message`, `github`, `dry_run`), as the hosted platform approves a
+stack. Every grouping takes this route, a person's group and a stack too:
 
+- `dry_run` answers the same `Approval`, with `dry_run` set, and writes
+  nothing: the app's dialog lists it before the reader confirms.
 - Only the unit's latest review version takes it (409 `not_latest`). A stack
   has no combined review: its review is its members' own, so it takes
   `version` 0 and covers each open member with a saved review at the head
   that review covers (`store.Kept`'s newer head when the review was kept), as
   the review index lists them. An ID no live unit has answers not found.
 - Each pull request the version covered, and each open one that joined since,
-  is approved or skipped and named, in that order: `merged`, `closed`, `left`
-  (no longer a member), `not_reviewed` (it joined after the review, or the
-  review index does not list it open), `changed` (its current head, from the
-  review index, is not the head the version covered),
+  is approved or skipped and named, in that order: `merged`, `closed` (the
+  review index's current state, then `Facts`, as the unit's view reads them,
+  then the index's saved history), `left` (no longer a member),
+  `not_reviewed` (it joined after the review), `unknown` (the index does not
+  list it open and it is not known to have merged or closed, so its head
+  cannot be checked), `changed` (its current head, from the review index, is
+  not the head the version covered),
   `own` (GitHub refuses an approval of one's own), `changes_requested` (the
   reader's standing verdict from the app requests changes, and stays) and
   `approved` (the standing verdict already approves that head, and is on
@@ -369,28 +374,39 @@ Every grouping takes this route, a person's group and a stack too:
   changes nothing: the approval is of the code.
 - An approval is a sent review appended to the pull request's review record
   in [`uistate`](../uistate/store.go), the same record the app's own reviews
-  are kept in, with `unit` (ID and title) and the covered head. It stays in
-  baum (`url` empty) unless `github` asks to post it: then it is posted to
-  GitHub at the covered head with the message, one pull request after
-  another, and its `url` recorded. A refusal is reported on its member, which
-  stays approved in baum; approving again posts it. The record is read again
-  and written over a window's concurrent save. A review index that cannot
-  be read refuses the approval (503).
+  are kept in, with `unit` (ID, title and `kind`: `stack`, `group` or
+  `unit`, how the app names it) and the covered head. It is written before
+  anything goes to GitHub, and stays in baum (`url` empty) unless `github`
+  asks to post it: then it is posted to GitHub at the covered head with the
+  message, one pull request after another, and its `url` set on that record
+  (tried twice; when it still cannot be set, the member's `note` says so). A
+  refusal is reported on its member (`error`: "GitHub refused: …", or the
+  client's own wording when it already says what happened, such as
+  unreachable, rate-limited or "GitHub refused the review: …"), which
+  stays approved in baum; approving again posts it and links the same
+  record rather than adding one. The record is read again and written over a
+  window's concurrent save. One approval runs at a time in the daemon, so
+  two at once never post the same pull request twice. A member whose record
+  cannot be read or written is named in `failed` (`{number, error}`) and the
+  rest still go; a review index that cannot be read refuses the approval
+  (503).
 - Each commit without a pull request the version read and the unit still
   holds is approved in baum only, whatever `github` asks, in
   `commit_approvals` (`approved_commits`); one already approved, one that
   left (`left`) and one that joined after the review (`not_reviewed`) are
-  skipped and named (`skipped_commits`, each `{sha, reason}`). Merging a
+  skipped and named (`skipped_commits`, each `{sha, reason}`); one whose
+  approval cannot be recorded is in `failed` (`{sha, error}`). Merging a
   unit has nothing to merge for them: they are already on the default
   branch.
 
 The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
-in form a unit (see `internal/decisionlog`, "Session scoper"). A repository's
-settings turn on, beside it, Linear scopers (`linear_issue`, `linear_project`;
-`internal/decisionlog`, "Linear scopers"), the time-window scoper
-(`time_window`, "Time-window scoper" there), whose units hold commits without
-a pull request, or the feature scoper (`feature`, "Feature scoper" there);
+in form a unit (see `internal/decisionlog`, "Session scoper"). Beside it, the
+Linear scopers (`linear_issue`, `linear_project`; `internal/decisionlog`,
+"Linear scopers") are on by default, and a repository's settings turn on the
+time-window scoper (`time_window`, "Time-window scoper" there), whose units
+hold commits without a pull request, or the feature scoper (`feature`,
+"Feature scoper" there);
 each keeps its own units ("Turning scopers on" there), beside the group
 scopers' units.
 `baum internal units <owner/name>` prints a repository's units as JSON.
@@ -425,13 +441,18 @@ units, and only the lookup of its units:
   for at most 2 seconds, then marked not read. A part that cannot be read is
   left out or marked as not read, and nothing fails the review.
 - **What.** For each unit (the three newest when there are more): its
-  kind, title and intent; its Linear issues through the Linear source,
+  kind, and its title and intent unless empty; its Linear issues through the Linear source,
   looking up besides the unit's own the keys the unit's pull requests'
   titles and branches name (this pull request's first), each issue as one
   quoted block (title, state, project, link and description, quoted once),
   or marked as not read with the parts Linear did not give; and its other
   pull requests (12 at most), each with its number, state and title from
-  the review index and its latest saved review's summary, or marked not
+  the review index ("open, approved in the app" when the reader approved
+  it at its head in the app), how its branches meet this pull request's
+  and what that means for merging (this one stacked on an open one that
+  merges first, on a merged one to retarget from, or on a closed one; one
+  stacked on this one; when something stacks, the others into the same
+  base branch), and its latest saved review's summary, or marked not
   reviewed. Never their code.
 - **Bounds.** It is masked like the bundle and kept within 32 KiB
   (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,

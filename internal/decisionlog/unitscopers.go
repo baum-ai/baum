@@ -161,6 +161,37 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 	return errors.Join(append(errs, u.choose(ctx, repository, units))...)
 }
 
+// LinearScopers are the scopers of Linear's levels, whose units a Linear
+// disconnect removes (Disconnected).
+var LinearScopers = []string{LinearIssueScoperName, LinearProjectScoperName}
+
+// Disconnected removes the units of the Linear scopers of a repository
+// after a person disconnected Linear, as the Linear levels make no units
+// until it is connected again; connecting runs them, and their units come
+// back under their IDs. Linear only needing reconnecting removes nothing.
+func (u *UnitScopers) Disconnected(ctx context.Context, repository string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	removed := false
+	for _, name := range LinearScopers {
+		current, err := u.Units.Units(ctx, repository, name)
+		if err != nil {
+			return err
+		}
+		if len(current) == 0 {
+			continue
+		}
+		if _, err := u.Units.ReplaceUnits(ctx, repository, name, nil); err != nil {
+			return err
+		}
+		removed = true
+	}
+	if !removed {
+		return nil
+	}
+	return u.choose(ctx, repository, true)
+}
+
 // choose chooses among the repository's units (reviewgroups.Choose), with
 // its open pull requests, and tells the app when they changed from before,
 // as read before the scopers ran. The scopers save their units without

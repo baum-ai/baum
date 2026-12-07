@@ -8,6 +8,7 @@ import {
 } from "@baum/viewer/components/icons";
 import { documentFilesSlot } from "./facts";
 import { Alert, Badge, Button, LiveDot } from "@baum/viewer/components/ui";
+import { Empty } from "@baum/viewer/components/states";
 import { useHistoryView } from "@baum/viewer/use-review-version";
 import { ViewerLink, useUrlState } from "@baum/viewer/navigation";
 import {
@@ -40,7 +41,7 @@ import {
 } from "./api";
 import { PullRequestState } from "./inbox";
 import { CloneActions } from "./repositories";
-import { CancelJob, GenerationOutcome, ReviewJob } from "./review";
+import { CancelJob, GenerationOutcome, ReviewJob, useJobDraft } from "./review";
 import { ConfirmDialog, NameDialog } from "./group-dialogs";
 import { Notice, PageBar, RefreshButton, type RefreshRun, usePageRefreshAction } from "./shell";
 import { StackOverview, type StackMember } from "./stack-overview";
@@ -219,6 +220,9 @@ function StackPage({ group, entries, cloneFor, refresh, revision, changed }: Gro
                   version={0}
                   unit={unit}
                   noun="stack"
+                  entries={entries.filter((e) =>
+                    sameRepository(e.pull_request.repository, group.repository),
+                  )}
                 />
                 <UnitMergeButton
                   unit={unit}
@@ -279,15 +283,42 @@ function GroupReviewPage({
   // A person changes a unit here: it becomes theirs.
   const editing = useUnitEdit({ group, unit: group.unit ? unit : null, entries, others, changed });
   // A unit with fewer than two open or merged pull requests has no review of
-  // its own: its pull request's review stands in for it.
+  // its own: its one pull request's review stands in for it, and with none
+  // there is nothing to review. Beside commits without a pull request, one
+  // pull request has a unit review.
   const reviewable = unit?.pull_requests.filter((p) => p.state === "open" || p.state === "merged");
-  // Beside commits without a pull request, one pull request has a unit review.
-  const single =
-    group.unit && reviewable && reviewable.length < ((unit?.commits?.length ?? 0) > 0 ? 1 : 2)
-      ? (reviewable[0] ?? unit?.pull_requests[0])
-      : undefined;
+  const unreviewable = Boolean(
+    group.unit && reviewable && reviewable.length < ((unit?.commits?.length ?? 0) > 0 ? 1 : 2),
+  );
+  const single = unreviewable ? reviewable?.[0] : undefined;
+  // Why a unit has no review of its own, for its page in place of one.
+  const noReview = !unreviewable
+    ? null
+    : single
+      ? single.state === "merged"
+        ? {
+            title: "One merged pull request",
+            text: `This unit's only open or merged pull request is #${single.number}, which is merged, so the unit has no review of its own: #${single.number}'s review stands in for it.`,
+          }
+        : {
+            title: "One pull request",
+            text: `This unit has one pull request to review, so it has no review of its own: #${single.number}'s review stands in for it.`,
+          }
+      : unit?.pull_requests.length
+        ? {
+            title: "Nothing left to review",
+            text: "Every pull request in this unit was closed without merging, and a review needs at least one open or merged pull request.",
+          }
+        : {
+            title: "No unit review yet",
+            text: "A review needs at least one pull request. This unit holds only commits without one, so it gets a review once a pull request joins it.",
+          };
   const job = groupJob(group, jobs);
   const generating = isActiveJob(job);
+  // A first review shows its draft as each stage is written, as a pull
+  // request's page does; a saved version stays on screen until the new one
+  // is saved.
+  const draft = useJobDraft(job, false);
   const clone = clones.find((c) => sameRepository(c.repository, group.repository) && c.available);
   const members = group.members.map((number) => {
     const same = entries.filter((e) => sameRepository(e.pull_request.repository, group.repository));
@@ -331,6 +362,7 @@ function GroupReviewPage({
   ];
 
   const [doc, setDoc] = useState<ReviewDocument | null>(null);
+  const showingDraft = draft !== null && !doc && group.version_count === 0;
   // A unit's badge names its kind: the review's change kind beside it says
   // nothing more when it is the same, so a version read leaves it out then.
   const unitKind = group.unit?.kind;
@@ -338,6 +370,9 @@ function GroupReviewPage({
     unitKind && read.summary.change_kind === unitKind
       ? { ...read, summary: { ...read.summary, change_kind: "" } }
       : read;
+  // Kept the same while the draft is, as the viewer reads its document by
+  // identity.
+  const shownDraft = useMemo(() => draft && readKind(draft), [draft, unitKind]);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [provenance, setProvenance] = useState<Provenance[]>([]);
@@ -665,15 +700,21 @@ function GroupReviewPage({
           });
           return true;
         }}
-        document={doc}
+        document={showingDraft ? shownDraft : doc}
         liveThreads={(shown) =>
           sameRepository(shown.review.repository, group.repository) ? threadsNow : null
         }
-        history={history}
-        versions={provenance.map((p) => p.version).filter((v) => v !== doc?.review.version)}
+        history={showingDraft ? undefined : history}
+        versions={
+          showingDraft
+            ? []
+            : provenance.map((p) => p.version).filter((v) => v !== doc?.review.version)
+        }
         versionNotes={versionNotes}
-        loadVersion={loadVersion}
-        versionsFailed={historyFailed ? { retry: () => setRetry((n) => n + 1) } : undefined}
+        loadVersion={showingDraft ? undefined : loadVersion}
+        versionsFailed={
+          historyFailed && !showingDraft ? { retry: () => setRetry((n) => n + 1) } : undefined
+        }
         steps={steps}
         // Every file of the stack's change, as GitHub's Files changed shows
         // them: a file's diff is its hunks' patches, read when it is opened.
@@ -880,7 +921,7 @@ function GroupReviewPage({
           // and its pull requests merged, with or without a review.
           beside:
             (doc || unit?.pull_requests.some((p) => p.state === "open")) &&
-            !single &&
+            !unreviewable &&
             !(group.unit && !unit) ? (
               <div className="flex flex-wrap items-center gap-2">
                 {doc ? regenerate : null}
@@ -897,6 +938,9 @@ function GroupReviewPage({
                     version={doc.review.version}
                     unit={unit}
                     noun={noun}
+                    entries={entries.filter((e) =>
+                      sameRepository(e.pull_request.repository, group.repository),
+                    )}
                   />
                 ) : null}
                 {unit ? (
@@ -916,14 +960,11 @@ function GroupReviewPage({
           ) : undefined,
         }}
         placeholder={
-          single ? (
-            <section aria-label="One pull request" className="local-review-empty">
-              <h2>One pull request</h2>
-              <p>
-                This unit has one pull request to review, so it has no review of its own: #
-                {single.number}'s review stands in for it.
-              </p>
-              {singleEntry ? (
+          noReview ? (
+            <section aria-label={noReview.title} className="local-review-empty">
+              <h2>{noReview.title}</h2>
+              <p>{noReview.text}</p>
+              {!single ? null : singleEntry ? (
                 <ViewerLink href={memberHref(singleEntry)} className={PRIMARY}>
                   Open #{single.number}'s review
                 </ViewerLink>
@@ -1029,12 +1070,29 @@ function GroupReviewPage({
             </div>
           )
         }
+        asidePlaceholder={
+          noReview && !single && !unit?.pull_requests.length ? (
+            <Empty title="No unit review yet">
+              This pane fills in once a pull request joins the unit and it has a review.
+            </Empty>
+          ) : noReview ? (
+            <Empty title="Nothing here">
+              This unit has no review of its own
+              {single ? `: #${single.number}'s review stands in for it` : ""}.
+            </Empty>
+          ) : (
+            <Empty title="Nothing here yet">This pane fills in once the {noun} has a review.</Empty>
+          )
+        }
         detailsFooter={() =>
           saved ? <p className="local-generated-by">Generated with {saved.model}</p> : null
         }
         notices={
           <>
-            {group.outdated && group.version_count > 0 && !single && !(group.unit && !unit) ? (
+            {group.outdated &&
+            group.version_count > 0 &&
+            !unreviewable &&
+            !(group.unit && !unit) ? (
               <Notice
                 action={
                   <button
@@ -1051,18 +1109,22 @@ function GroupReviewPage({
                   : "Members changed since this group review was generated."}
               </Notice>
             ) : null}
-            {single && doc ? (
+            {noReview && doc ? (
               <Notice
                 action={
-                  singleEntry ? (
+                  single && singleEntry ? (
                     <ViewerLink href={memberHref(singleEntry)}>
                       Open #{single.number}'s review
                     </ViewerLink>
                   ) : undefined
                 }
               >
-                This unit now has one pull request to review, so #{single.number}'s review stands in
-                for it. This saved unit review remains available.
+                {single
+                  ? `This unit now has one ${single.state === "merged" ? "merged pull request" : "pull request to review"}, so #${single.number}'s review stands in for it.`
+                  : unit?.pull_requests.length
+                    ? "Every pull request in this unit was closed without merging, so it has nothing left to review."
+                    : "This unit no longer has a pull request, so it has no review of its own."}{" "}
+                This saved unit review remains available.
               </Notice>
             ) : null}
             {!clone && doc ? (
@@ -1073,8 +1135,13 @@ function GroupReviewPage({
             ) : null}
             {waiting && doc ? <Notice>{waitingText(reviewing, word)}</Notice> : null}
             {error ? <Alert className="mb-3">{error}</Alert> : null}
-            {job && generating && doc ? (
-              <ReviewJob key={job.id} job={job} changed={changed} />
+            {showingDraft ? (
+              <Notice>
+                Draft — the review is still being written. Sections fill in as they're written.
+              </Notice>
+            ) : null}
+            {job && generating && (doc || showingDraft) ? (
+              <ReviewJob key={job.id} job={job} changed={changed} saved={Boolean(doc)} />
             ) : job && doc && job.state !== "completed" && !generating ? (
               <div className="local-job-outcome">
                 <GenerationOutcome job={job} compact />
@@ -1092,7 +1159,8 @@ function GroupReviewPage({
         // A unit review's section of only merged or approved work is done
         // work, read as context.
         sectionDone={(section) => doneSection(group, section.pull_requests)}
-        hunkPatches={patches}
+        // A draft is no saved version: the daemon has no patches of it.
+        hunkPatches={showingDraft ? undefined : patches}
         {...rail}
       />
       {repositoryFile ? (

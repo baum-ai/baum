@@ -62,17 +62,14 @@ func (s Settings) Checked() (Settings, error) {
 		}
 	}
 	// An older app's pick turns its scoper on. The set is stored in
-	// UnitScopers' order, and as nil when it is every one, so a scoper
-	// added later is on too.
-	if s.UnitScopers != nil && s.UnitScoper != "" {
-		s.UnitScopers = append(slices.Clone(s.UnitScopers), s.UnitScoper)
-	}
-	s.UnitScoper = ""
-	if s.UnitScopers != nil {
-		if s.UnitScopers = s.Scopers(); len(s.UnitScopers) == len(UnitScopers) {
+	// UnitScopers' order, and as nil when it is the default one, so a
+	// repository nobody set follows the default.
+	if s.UnitScopers != nil || s.UnitScoper != "" {
+		if s.UnitScopers = s.Scopers(); slices.Equal(s.UnitScopers, DefaultUnitScopers) {
 			s.UnitScopers = nil
 		}
 	}
+	s.UnitScoper = ""
 	if s.UnitWindowDays != 0 && (s.UnitWindowDays < MinUnitWindowDays || s.UnitWindowDays > MaxUnitWindowDays) {
 		return s, fmt.Errorf("%w: a review unit window is %d to %d days, not %d", ErrInvalidSettings, MinUnitWindowDays, MaxUnitWindowDays, s.UnitWindowDays)
 	}
