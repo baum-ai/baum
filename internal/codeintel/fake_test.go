@@ -36,7 +36,10 @@ func TestMain(m *testing.M) {
 //   - typeDefinition answers one Location in main.go, implementation null;
 //   - references answers other.go, main.go twice and CODEINTEL_FAKE_DEP;
 //   - hover answers markdown naming the position it was asked about, the
-//     initializationOptions and the configuration it was given.
+//     initializationOptions and the configuration it was given, and its
+//     RUSTUP_TOOLCHAIN and GOFLAGS;
+//   - with CODEINTEL_FAKE_FLOOD=1, once initialized it writes progress
+//     without end and never reads its input again.
 func fakeServer() {
 	in := bufio.NewReader(os.Stdin)
 	var mu sync.Mutex
@@ -85,6 +88,19 @@ func fakeServer() {
 				map[string]any{"section": "gopls"}, map[string]any{"section": "rust-analyzer"}, map[string]any{"section": "other"}}}})
 			reply(map[string]any{"capabilities": map[string]any{"positionEncoding": encoding, "definitionProvider": true, "hoverProvider": true}})
 		case "initialized":
+			if os.Getenv("CODEINTEL_FAKE_FLOOD") == "1" {
+				// Write without end and never read again.
+				go func() {
+					for i := 0; ; i++ {
+						kind := "begin"
+						if i%2 == 1 {
+							kind = "end"
+						}
+						send(map[string]any{"jsonrpc": "2.0", "method": "$/progress", "params": map[string]any{"token": "flood", "value": map[string]any{"kind": kind}}})
+					}
+				}()
+				select {}
+			}
 			send(map[string]any{"jsonrpc": "2.0", "method": "$/progress", "params": map[string]any{"token": "index", "value": map[string]any{"kind": "begin", "title": "Indexing"}}})
 		case "textDocument/didOpen":
 			if !opened {
@@ -109,8 +125,8 @@ func fakeServer() {
 			main := root + string(os.PathSeparator) + "main.go"
 			reply([]any{location(root+string(os.PathSeparator)+"other.go", 2, 5, 8), location(main, 3, 1, 4), location(main, 3, 1, 4), location(os.Getenv("CODEINTEL_FAKE_DEP"), 0, 0, 6)})
 		case "textDocument/hover":
-			reply(map[string]any{"contents": map[string]any{"kind": "markdown", "value": fmt.Sprintf("**fake** hover at %d:%d\n\ninit: %s\n\nconfig: %s",
-				params.Position.Line, params.Position.Character, initOptions, configuration)},
+			reply(map[string]any{"contents": map[string]any{"kind": "markdown", "value": fmt.Sprintf("**fake** hover at %d:%d\n\ninit: %s\n\nconfig: %s\n\nenv: RUSTUP_TOOLCHAIN=%s GOFLAGS=%s",
+				params.Position.Line, params.Position.Character, initOptions, configuration, os.Getenv("RUSTUP_TOOLCHAIN"), os.Getenv("GOFLAGS"))},
 				"range": map[string]any{"start": params.Position, "end": map[string]any{"line": params.Position.Line, "character": params.Position.Character + 1}}})
 		case "shutdown":
 			reply(nil)

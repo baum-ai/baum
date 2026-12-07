@@ -46,6 +46,9 @@ type Location struct {
 	Where        string        `json:"where"`
 	Display      string        `json:"display"`
 	Preview      []PreviewLine `json:"preview"`
+	// readable is set when the file was read for the preview; only such a
+	// location outside the repository may be read with External.
+	readable bool
 }
 
 // PreviewLine is one line of a location's file, 1-based.
@@ -272,11 +275,34 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 type mapper struct {
 	places   places
 	worktree string
+	// root is the worktree with links resolved; trusted are the directories,
+	// links resolved, whose files outside the repository may be read: the
+	// linked dependencies, the toolchains' sources and the module caches.
+	root     string
+	trusted  []string
 	encoding string
 	lines    fileLines
 }
 
-// location maps one server location; ok is false for one that names no file.
+// readable reports whether file, with links resolved, is under one of dirs.
+func readable(file string, dirs ...string) bool {
+	resolved, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return false
+	}
+	for _, dir := range dirs {
+		if _, ok := within(dir, resolved); ok && dir != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// location maps one server location; ok is false for one that names no
+// file. Only a file in the worktree, or under a trusted directory, is read
+// for the preview: a pull request can commit a link to anywhere, and a
+// server can name any path. Any other location outside the repository is
+// external with no preview, and External will not read it.
 func (mp mapper) location(uri string, rng lspRange) (Location, bool) {
 	abs := uriPath(uri)
 	if abs == "" {
@@ -288,10 +314,19 @@ func (mp mapper) location(uri string, rng lspRange) (Location, bool) {
 		// Read the head's file, whichever checkout the server named.
 		file = filepath.Join(mp.worktree, filepath.FromSlash(p))
 	}
-	lines := mp.lines.get(file)
+	var lines []string
+	switch {
+	case where == WhereRepo && readable(file, mp.root):
+		lines = mp.lines.get(file)
+	case where != WhereRepo && readable(file, mp.trusted...):
+		lines = mp.lines.get(file)
+	case where == WhereDependency:
+		where, display = WhereExternal, mp.places.shorten(abs)
+	}
 	loc := Location{Path: p, Where: where, Display: display,
 		Line: rng.Start.Line + 1, Character: mp.utf16(lines, rng.Start),
-		EndLine: rng.End.Line + 1, EndCharacter: mp.utf16(lines, rng.End)}
+		EndLine: rng.End.Line + 1, EndCharacter: mp.utf16(lines, rng.End),
+		readable: lines != nil}
 	loc.Preview = preview(lines, rng.Start.Line)
 	return loc, true
 }

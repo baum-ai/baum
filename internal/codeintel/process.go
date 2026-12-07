@@ -42,6 +42,9 @@ type process struct {
 	encoding    string
 	exited      chan struct{}
 
+	// openMu orders didOpen before the requests about the file.
+	openMu sync.Mutex
+	// mu guards the fields below; it is never held during I/O.
 	mu sync.Mutex
 	// progress are the work-done progress tokens begun and not yet ended.
 	progress map[string]bool
@@ -71,7 +74,7 @@ func (m *Manager) startProcess(w *workspace, s *server, binary string) (*process
 	ctx, cancel := context.WithCancel(m.life)
 	cmd := exec.CommandContext(ctx, binary, s.args...)
 	cmd.Dir = w.dir
-	cmd.Env = append(os.Environ(), s.env...)
+	cmd.Env = m.serverEnv(s)
 	procgroup.Configure(cmd)
 	cmd.WaitDelay = stopGrace
 	stdin, err := cmd.StdinPipe()
@@ -149,10 +152,10 @@ func (p *process) initialize(stdin io.Closer) {
 	}
 	err := p.conn.Call(ctx, "initialize", params, &result)
 	if err == nil {
-		err = p.conn.Notify("initialized", map[string]any{})
+		err = p.conn.NotifyCtx(ctx, "initialized", map[string]any{})
 	}
 	if err == nil && p.srv.settings != nil {
-		err = p.conn.Notify("workspace/didChangeConfiguration", map[string]any{"settings": map[string]any{p.srv.section: p.srv.settings}})
+		err = p.conn.NotifyCtx(ctx, "workspace/didChangeConfiguration", map[string]any{"settings": map[string]any{p.srv.section: p.srv.settings}})
 	}
 	p.encoding = result.Capabilities.PositionEncoding
 	p.initErr = err
@@ -213,20 +216,27 @@ func (p *process) handle(method string, params json.RawMessage) (any, *rpcError)
 	return nil, &rpcError{Code: codeMethodNotFound, Message: "method not found: " + method}
 }
 
-// open sends didOpen for a repository path once per server. Holding p.mu
-// while sending keeps another query's request for the file behind it.
-func (p *process) open(rel, abs string, text string) error {
+// open sends didOpen for a repository path once per server. openMu keeps
+// another query's request for the file behind it; p.mu, which the read loop
+// takes for progress, is never held while writing, so a server that stops
+// reading cannot stall the read loop or anyone holding the manager's lock.
+func (p *process) open(ctx context.Context, rel, abs string, text string) error {
+	p.openMu.Lock()
+	defer p.openMu.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.opened[rel] {
+	opened := p.opened[rel]
+	p.mu.Unlock()
+	if opened {
 		return nil
 	}
 	languageID := p.srv.languageIDs[strings.ToLower(extOf(rel))]
-	err := p.conn.Notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+	err := p.conn.NotifyCtx(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
 		"uri": pathURI(abs), "languageId": languageID, "version": 1, "text": text,
 	}})
 	if err == nil {
+		p.mu.Lock()
 		p.opened[rel] = true
+		p.mu.Unlock()
 	}
 	return err
 }
@@ -255,7 +265,7 @@ func (p *process) stop() {
 		defer cancel()
 		if p.ready() {
 			if p.conn.Call(ctx, "shutdown", nil, nil) == nil {
-				_ = p.conn.Notify("exit", nil)
+				_ = p.conn.NotifyCtx(ctx, "exit", nil)
 			}
 		}
 		select {

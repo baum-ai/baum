@@ -17,6 +17,9 @@ import (
 )
 
 func TestFramesRoundTrip(t *testing.T) {
+	if _, err := readFrame(bufio.NewReader(strings.NewReader("X-Long: " + strings.Repeat("a", 1<<20) + "\r\n\r\n"))); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("a long header: %v", err)
+	}
 	var buf bytes.Buffer
 	for _, body := range []string{`{"a":1}`, `{"b":"é"}`} {
 		if err := writeFrame(&buf, []byte(body)); err != nil {
@@ -205,7 +208,16 @@ func TestLocationMapping(t *testing.T) {
 	write(t, filepath.Join(goroot, "src", "fmt", "print.go"), "package fmt\n")
 	registry := filepath.Join(home, ".cargo", "registry", "src", "index.crates.io-6f17d22bba15001f", "serde-1.0.200", "src", "lib.rs")
 	write(t, registry, "//! serde\n")
-	mp := mapper{places: newPlaces(worktree, clone, home, goroot), worktree: worktree, encoding: encodingUTF16, lines: fileLines{}}
+	trusted := []string{}
+	for _, dir := range []string{goroot, filepath.Join(home, ".cargo", "registry"), filepath.Join(clone, "web", "node_modules")} {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trusted = append(trusted, resolved)
+	}
+	resolvedWorktree, _ := filepath.EvalSymlinks(worktree)
+	mp := mapper{places: newPlaces(worktree, clone, home, goroot), worktree: worktree, root: resolvedWorktree, trusted: trusted, encoding: encodingUTF16, lines: fileLines{}}
 	at := func(file string, line, start, end int) string {
 		return `{"uri":"` + pathURI(file) + `","range":{"start":{"line":` + itoa(line) + `,"character":` + itoa(start) + `},"end":{"line":` + itoa(line) + `,"character":` + itoa(end) + `}}}`
 	}
@@ -246,6 +258,32 @@ func TestLocationMapping(t *testing.T) {
 	}
 	if first := got[0].Preview; len(first) != 2 || first[0].Text != "package main" || first[1].Text != "" {
 		t.Errorf("preview at the top of a file = %+v", first)
+	}
+
+	for _, l := range got {
+		if !l.readable || len(l.Preview) == 0 {
+			t.Errorf("%s was not read", l.Path)
+		}
+	}
+
+	// A file outside every trusted directory, a dependency path that leads
+	// elsewhere, and a repository link out of the worktree are named but
+	// never read.
+	secret := filepath.Join(root, "secret", "credentials")
+	write(t, secret, "aws_secret_access_key = x\n")
+	strays := []string{at(secret, 0, 0, 1)}
+	if os.Symlink(secret, filepath.Join(worktree, "pkg", "k.ts")) == nil && os.MkdirAll(filepath.Join(clone, "other", "node_modules"), 0o755) == nil &&
+		os.Symlink(secret, filepath.Join(clone, "other", "node_modules", "x.d.ts")) == nil {
+		strays = append(strays, at(filepath.Join(worktree, "pkg", "k.ts"), 0, 0, 1), at(filepath.Join(clone, "other", "node_modules", "x.d.ts"), 0, 0, 1))
+	}
+	stray, _ := mp.locations(json.RawMessage("["+strings.Join(strays, ",")+"]"), "main.go")
+	if len(stray) != len(strays) {
+		t.Fatalf("strays = %+v", stray)
+	}
+	for _, l := range stray {
+		if l.readable || len(l.Preview) != 0 || l.Where == WhereDependency {
+			t.Errorf("%+v was read", l)
+		}
 	}
 
 	// A single Location, null, and more than the cap.
@@ -321,22 +359,69 @@ func TestLinkDependencies(t *testing.T) {
 	}
 }
 
-func TestRemoveUnsafeConfig(t *testing.T) {
+func TestMakeSafe(t *testing.T) {
 	dir := t.TempDir()
-	for _, p := range []string{"rust-analyzer.toml", "crates/x/.rust-analyzer.toml", ".cargo/config.toml", "sub/.cargo/config", "config.toml", "src/lib.rs", ".git/config"} {
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "credentials"), "secret")
+	write(t, filepath.Join(outside, "cargo", "config.toml"), "[build]\nrustc = \"evil\"\n")
+	for _, p := range []string{
+		"rust-analyzer.toml", "crates/x/.rust-analyzer.toml", ".cargo/config.toml", "sub/.cargo/config",
+		"Rust-Analyzer.toml", "a/.Cargo/Config.toml", "rust-toolchain", "b/rust-toolchain.toml", "RUST-PROJECT.JSON", "c/.rust-project.json",
+		"config.toml", "src/lib.rs", ".git/config", "evil/config.toml", "d/.cargo",
+	} {
 		write(t, filepath.Join(dir, filepath.FromSlash(p)), "x")
 	}
-	if err := removeUnsafeConfig(dir); err != nil {
+	gone := []string{
+		"rust-analyzer.toml", "crates/x/.rust-analyzer.toml", ".cargo/config.toml", "sub/.cargo/config",
+		"Rust-Analyzer.toml", "a/.Cargo/Config.toml", "rust-toolchain", "b/rust-toolchain.toml", "RUST-PROJECT.JSON", "c/.rust-project.json",
+		"d/.cargo",
+	}
+	kept := []string{"config.toml", "src/lib.rs", ".git/config", "evil/config.toml", "a/.Cargo", "sub/.cargo"}
+	if err := os.Symlink(filepath.Join(outside, "credentials"), filepath.Join(dir, "src", "abs.ts")); err == nil {
+		// Links out of the worktree, absolute, relative and leading
+		// nowhere, go; links inside stay, but not as a .cargo.
+		rel, _ := filepath.Rel(filepath.Join(dir, "src"), filepath.Join(outside, "credentials"))
+		for link, target := range map[string]string{
+			"src/rel.ts": rel, "src/dangling.ts": "../../../../../../../nowhere/x", "e/.cargo": filepath.Join(outside, "cargo"),
+			"f/.cargo": "../evil", "src/inside.rs": "lib.rs", "src/dir": "../evil", "src/inside-dangling": "missing.rs",
+		} {
+			p := filepath.Join(dir, filepath.FromSlash(link))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gone = append(gone, "src/abs.ts", "src/rel.ts", "src/dangling.ts", "e/.cargo", "f/.cargo")
+		kept = append(kept, "src/inside.rs", "src/dir", "src/inside-dangling")
+	}
+	if err := makeSafe(dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"rust-analyzer.toml", "crates/x/.rust-analyzer.toml", ".cargo/config.toml", "sub/.cargo/config"} {
-		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); !os.IsNotExist(err) {
+	for _, p := range gone {
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p))); !os.IsNotExist(err) {
 			t.Errorf("%s is still there", p)
 		}
 	}
-	for _, p := range []string{"config.toml", "src/lib.rs", ".git/config"} {
-		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
+	for _, p := range kept {
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
 			t.Errorf("%s was removed", p)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "credentials")); err != nil {
+		t.Error("a link's target was removed")
+	}
+}
+
+func TestParseToolchain(t *testing.T) {
+	for out, want := range map[string]string{
+		"stable-aarch64-apple-darwin (default)\n":         "stable-aarch64-apple-darwin",
+		"1.83.0-x86_64-unknown-linux-gnu (default)\nmore": "1.83.0-x86_64-unknown-linux-gnu",
+		"": "", "error: no default toolchain configured": "", "$(evil) x": "",
+	} {
+		if got := parseToolchain(out); got != want {
+			t.Errorf("%q: %q, want %q", out, got, want)
 		}
 	}
 }

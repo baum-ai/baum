@@ -40,30 +40,64 @@ never inside `.git`, `node_modules`, `.venv`, `venv` or `target`, is linked into
 the worktree where the worktree has the same parent directory and nothing of
 that name.
 
-At most three workspaces are kept; the least recently used is removed with
-its servers (links first, then `git worktree remove --force`). The worktrees
+At most three workspaces are kept. Another review takes the place of the
+least recently used one, removed with its servers (links first, then
+`git worktree remove --force`), unless that one was used in the last two
+minutes: the new review is then unavailable ("Too many reviews are open for
+code intelligence; close one and try again"), so open pages do not take
+turns evicting each other. Each workspace has a directory of its own (the key
+and a random suffix), so a review asked for again never races the removal
+of its old directory. The worktrees
 outlive a daemon that stops; the next one removes them when it starts.
 
-## Safety: no pull request code runs
+## Safety: no pull request code runs, no file leaks
 
-Opening a stranger's pull request must not run its code.
+Opening a stranger's pull request must not run its code or show files from
+elsewhere on the machine.
 
 - The worktree is checked out with no hooks.
-- `rust-analyzer.toml`, `.rust-analyzer.toml` and cargo's `.cargo/config` and
-  `.cargo/config.toml` files are deleted from the worktree before any server
-  starts: they can name commands (`overrideCommand`, `rustc`,
-  `rustc-wrapper`). The person's own configuration outside the worktree still
-  applies.
+- Before any server starts, and before the dependency links are made, the
+  checkout is cleaned (`makeSafe`):
+  - every link whose target, resolved (or, for a link leading nowhere, as
+    written), is outside the worktree is deleted: a pull request can commit a
+    link to any path, such as `~/.aws/credentials`, and the servers and
+    previews would follow it;
+  - every `.cargo` entry that is not a real directory is deleted (a link to a
+    directory holding `config.toml`, even inside the worktree);
+  - `rust-analyzer.toml`, `.rust-analyzer.toml`, `rust-toolchain`,
+    `rust-toolchain.toml`, `rust-project.json`, `.rust-project.json` and
+    cargo's `.cargo/config` and `.cargo/config.toml` are deleted. They can
+    name programs to run: `overrideCommand`, a toolchain `path` with the pull
+    request's own cargo and rustc, a sysroot whose `rustc` runs, `rustc` and
+    `rustc-wrapper`. Names are compared without case, for case-insensitive
+    file systems. They are ASCII, so Unicode normalisation cannot spell them
+    another way (no normalisation library is used).
+  The person's own configuration outside the worktree still applies.
 - rust-analyzer runs with build scripts and procedural macros off and no
   check on save (`cargo.buildScripts.enable=false`, `procMacro.enable=false`,
   `checkOnSave=false`), given both as initialization options and as its
-  `workspace/configuration` answer.
-- gopls runs with `CGO_ENABLED=0` and its code lenses (`go generate` and the
-  like) off; module downloads stay on, as they run no code.
+  `workspace/configuration` answer. It has no setting that turns off
+  `rust-project.json` discovery, hence the deletion. It runs with
+  `RUSTUP_TOOLCHAIN` set to the person's own toolchain (theirs from the
+  environment, else `rustup default`, read once), so no file in the worktree
+  picks one; without rustup it is left unset.
+- gopls runs with `CGO_ENABLED=0`, `-buildvcs=false` added to the person's
+  `GOFLAGS`, and its code lenses (`go generate` and the like) off. Module
+  downloads stay on, and `GOTOOLCHAIN` keeps its default: both fetch only
+  checksum-verified modules and official toolchains, and run no code from
+  the pull request.
 - tsgo does not load tsconfig plugins; ty only reads configuration.
 - Every server runs in the worktree, in its own process group, with stdin and
   stdout as pipes and the last 64 KiB of stderr kept for logs and the failed
   state.
+- A location's file is read for its preview, and may later be read with
+  `External`, only when it resolves inside the worktree (repository files) or
+  under a trusted directory: the linked dependency directories, `GOROOT`,
+  `GOMODCACHE`, cargo's `registry` and `git`, rustup's `toolchains` and
+  tsgo's own directory (its `lib*.d.ts`). Any other location is `external`
+  with no preview, and is not readable.
+- Hover markdown comes from the server and quotes the pull request's code and
+  comments: it is untrusted. The app must render it without raw HTML.
 
 ## Lifecycle
 
@@ -77,7 +111,9 @@ Opening a stranger's pull request must not run its code.
   registration and refreshes with null, `workspace/configuration` with the
   settings above (null for other sections), `workspace/applyEdit` with not
   applied, anything else with method not found.
-- A server no query used for ten minutes is shut down (`shutdown`, `exit`,
+- No lock is held while writing to a server, and a write gives up with the
+query's timeout; a server that stops reading its input is killed. A server
+no query used for ten minutes is shut down (`shutdown`, `exit`,
   killed with its group after five seconds). At most six run; starting another
   stops the least recently used. `Close` kills them all.
 - A server that stops unasked is started again on the next request; one that

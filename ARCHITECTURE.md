@@ -3697,8 +3697,9 @@ like every other `POST`.
   `Options.File`, sharing `/api/file`'s cache and bounds; a path that is not
   clean and relative is 404.
 - `GET /api/intel/external?path=` reads an absolute path only when a query
-  returned it as a `dependency` or `external` location within the last hour;
-  anything else is 404.
+  returned it as a `dependency` or `external` location with a preview within
+  the last hour (only files under trusted directories get one, see the
+  package README); anything else is 404.
 
 ### Local session linkage
 

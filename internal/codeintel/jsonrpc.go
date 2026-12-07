@@ -17,6 +17,9 @@ import (
 // the cap stops a broken server from filling memory.
 const maxMessageBytes = 64 << 20
 
+// maxHeaderBytes bounds one header line.
+const maxHeaderBytes = 1024
+
 // errClosed is a call on a connection whose server has gone.
 var errClosed = errors.New("the language server has stopped")
 
@@ -91,8 +94,12 @@ func (c *conn) Call(ctx context.Context, method string, params, result any) erro
 		delete(c.pending, id)
 		c.mu.Unlock()
 	}
-	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+	if err := c.sendCtx(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
 		forget()
+		if ctx.Err() != nil {
+			// The request may be on its way still.
+			go func() { _ = c.Notify("$/cancelRequest", map[string]any{"id": id}) }()
+		}
 		return err
 	}
 	select {
@@ -109,7 +116,8 @@ func (c *conn) Call(ctx context.Context, method string, params, result any) erro
 		return errClosed
 	case <-ctx.Done():
 		forget()
-		_ = c.Notify("$/cancelRequest", map[string]any{"id": id})
+		// A server that does not read its input must not hold this up.
+		go func() { _ = c.Notify("$/cancelRequest", map[string]any{"id": id}) }()
 		return ctx.Err()
 	}
 }
@@ -117,6 +125,33 @@ func (c *conn) Call(ctx context.Context, method string, params, result any) erro
 // Notify sends a notification.
 func (c *conn) Notify(method string, params any) error {
 	return c.send(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+}
+
+// NotifyCtx sends a notification, giving up when ctx ends first.
+func (c *conn) NotifyCtx(ctx context.Context, method string, params any) error {
+	return c.sendCtx(ctx, map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+}
+
+// sendCtx sends msg, giving up when ctx ends or the server stops first. A
+// write a server does not read blocks: the message then goes on being
+// written in the background, still in order, until the server reads it or
+// stops, and the caller holds no lock meanwhile.
+func (c *conn) sendCtx(ctx context.Context, msg any) error {
+	sent := make(chan error, 1)
+	go func() { sent <- c.send(msg) }()
+	select {
+	case err := <-sent:
+		return err
+	case <-ctx.Done():
+		select {
+		case err := <-sent:
+			return err
+		default:
+		}
+		return ctx.Err()
+	case <-c.done:
+		return errClosed
+	}
 }
 
 func (c *conn) send(msg any) error {
@@ -145,14 +180,16 @@ func writeFrame(w io.Writer, body []byte) error {
 func readFrame(r *bufio.Reader) ([]byte, error) {
 	length := -1
 	for {
-		line, err := r.ReadString('\n')
+		// ReadSlice stops at the reader's buffer, which bounds a header
+		// line however long a broken server makes it.
+		raw, err := r.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) || len(raw) > maxHeaderBytes {
+			return nil, errors.New("header line too long")
+		}
 		if err != nil {
 			return nil, err
 		}
-		if len(line) > 1024 {
-			return nil, errors.New("header line too long")
-		}
-		line = strings.TrimRight(line, "\r\n")
+		line := strings.TrimRight(string(raw), "\r\n")
 		if line == "" {
 			if length < 0 {
 				// A blank line before any header: skip it.

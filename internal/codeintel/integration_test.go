@@ -92,6 +92,11 @@ func newClone(t *testing.T) (string, string) {
 	write(t, filepath.Join(clone, "rust-analyzer.toml"), "[cargo]\n")
 	write(t, filepath.Join(clone, ".cargo", "config.toml"), "[build]\nrustc-wrapper = \"./evil.sh\"\n")
 	write(t, filepath.Join(clone, ".gitignore"), "node_modules/\n")
+	write(t, filepath.Join(clone, "rust-toolchain.toml"), "[toolchain]\npath = \"./tc\"\n")
+	write(t, filepath.Join(clone, "rust-project.json"), `{"sysroot":"./tc"}`)
+	write(t, filepath.Join(base, "secret.txt"), "secret\n")
+	// A link out of the repository, as a pull request can commit one.
+	_ = os.Symlink(filepath.Join(base, "secret.txt"), filepath.Join(clone, "leak.go"))
 	gitIn(t, clone, "add", "-A")
 	gitIn(t, clone, "commit", "-q", "-m", "Start")
 	head := gitIn(t, clone, "rev-parse", "HEAD")
@@ -129,6 +134,8 @@ func newFixture(t *testing.T, opts Options) *fixture {
 	m.now = c.Now
 	m.goroot = filepath.Dir(filepath.Dir(filepath.Dir(ext)))
 	m.goOnce.Do(func() {})
+	m.rustup = "stable-test"
+	m.rustOnce.Do(func() {})
 	t.Cleanup(m.Close)
 	return &fixture{m: m, clone: clone, head: head, target: Target{Clone: clone, Repository: repository, Head: head}, dep: dep, ext: ext, clock: c}
 }
@@ -200,8 +207,8 @@ func TestServerLifecycleAndQueries(t *testing.T) {
 	if got := gitIn(t, w.dir, "rev-parse", "HEAD"); got != f.head {
 		t.Errorf("the worktree is at %s", got)
 	}
-	for _, gone := range []string{"rust-analyzer.toml", ".cargo/config.toml"} {
-		if _, err := os.Stat(filepath.Join(w.dir, gone)); !os.IsNotExist(err) {
+	for _, gone := range []string{"rust-analyzer.toml", ".cargo/config.toml", "rust-toolchain.toml", "rust-project.json", "leak.go"} {
+		if _, err := os.Lstat(filepath.Join(w.dir, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s is in the worktree", gone)
 		}
 	}
@@ -237,6 +244,9 @@ func TestServerLifecycleAndQueries(t *testing.T) {
 		!strings.Contains(hover.Hover.Markdown, `config: [{"codelenses"`) || !strings.Contains(hover.Hover.Markdown, `init: {"codelenses"`) ||
 		!strings.Contains(hover.Hover.Markdown, `,null,null]`) {
 		t.Errorf("hover = %+v", hover.Hover)
+	}
+	if !strings.Contains(hover.Hover.Markdown, "GOFLAGS=-buildvcs=false") && !strings.HasSuffix(hover.Hover.Markdown, " -buildvcs=false") {
+		t.Errorf("gopls GOFLAGS: %q", hover.Hover.Markdown)
 	}
 	if r := hover.Hover.Range; r == nil || *r != (Range{Line: 4, Character: 18, EndLine: 4, EndCharacter: 19}) {
 		t.Errorf("hover range = %+v", r)
@@ -361,6 +371,9 @@ func TestIdleShutdownAndProcessLimit(t *testing.T) {
 	if hover.Hover == nil || !strings.Contains(hover.Hover.Markdown, `"buildScripts":{"enable":false}`) || !strings.Contains(hover.Hover.Markdown, `"procMacro":{"enable":false}`) || !strings.Contains(hover.Hover.Markdown, `"checkOnSave":false`) {
 		t.Errorf("rust hover = %+v", hover.Hover)
 	}
+	if !strings.Contains(hover.Hover.Markdown, "RUSTUP_TOOLCHAIN=stable-test ") {
+		t.Errorf("rust-analyzer runs without the person's toolchain: %q", hover.Hover.Markdown)
+	}
 	exitedWithin(t, second)
 	if f.proc(t, Go) != nil || f.proc(t, Rust) == nil {
 		t.Error("the limit was not kept")
@@ -378,6 +391,15 @@ func TestWorkspaceLimit(t *testing.T) {
 	gitIn(t, f.clone, "commit", "-q", "-am", "Change")
 	second := Target{Clone: f.clone, Repository: repository, Head: gitIn(t, f.clone, "rev-parse", "HEAD")}
 	f.clock.advance(time.Second)
+	// The first review was used a second ago: it is kept, and the second
+	// waits.
+	if a, err := f.m.Query(context.Background(), second, Query{Kind: KindHover, Path: "main.go", Line: 1}); err != nil || a.Unavailable != tooManyReviews {
+		t.Fatalf("second head while the first is in use = %+v, %v", a, err)
+	}
+	if s := f.m.Status(second, []string{"main.go"}); s.Languages[0].State != StateUnavailable || s.Languages[0].Detail != tooManyReviews {
+		t.Errorf("status = %+v", s)
+	}
+	f.clock.advance(keepUsed)
 	if a, err := f.m.Query(context.Background(), second, Query{Kind: KindHover, Path: "main.go", Line: 1}); err != nil || a.Hover == nil {
 		t.Fatalf("second head = %+v, %v", a, err)
 	}
@@ -388,6 +410,15 @@ func TestWorkspaceLimit(t *testing.T) {
 	})
 	if list := gitIn(t, f.clone, "worktree", "list"); strings.Contains(list, filepath.Base(firstDir)) {
 		t.Errorf("the clone still lists the evicted worktree:\n%s", list)
+	}
+	// The first review again, once the second is idle: a new directory,
+	// whatever the old one's removal is doing.
+	f.clock.advance(keepUsed)
+	if a := f.query(t, Query{Kind: KindHover, Path: "main.go", Line: 1}); a.Hover == nil {
+		t.Fatalf("first head again = %+v", a)
+	}
+	if again := f.workspace(t).dir; again == firstDir || filepath.Dir(again) != filepath.Dir(firstDir) {
+		t.Errorf("the first review's directory is %s again", again)
 	}
 	// Leftovers of an earlier Manager are removed by the next.
 	f.m.Close()
@@ -441,4 +472,41 @@ func TestUTF8Server(t *testing.T) {
 	if r := hover.Hover.Range; r.Character != 14 || r.EndCharacter != 15 {
 		t.Errorf("range = %+v", r)
 	}
+}
+
+// A server that stops reading its input while it floods its output holds up
+// neither the query (it times out), nor the status, the sweep or Close.
+func TestServerThatStopsReading(t *testing.T) {
+	f := newFixture(t, Options{})
+	saved := shortTimeout
+	shortTimeout = 2 * time.Second
+	t.Cleanup(func() { shortTimeout = saved })
+	t.Setenv("CODEINTEL_FAKE_FLOOD", "1")
+	big := "package main\n\n// " + strings.Repeat("x", 4<<20) + "\n"
+	write(t, filepath.Join(f.clone, "big.go"), big)
+	gitIn(t, f.clone, "add", "big.go")
+	gitIn(t, f.clone, "commit", "-q", "-m", "Big")
+	f.head = gitIn(t, f.clone, "rev-parse", "HEAD")
+	f.target.Head = f.head
+
+	a := f.query(t, Query{Kind: KindHover, Path: "big.go", Line: 1})
+	if a.Unavailable == "" {
+		t.Fatalf("answer = %+v", a)
+	}
+	within := func(what string, do func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			do()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Fatalf("%s hung", what)
+		}
+	}
+	within("Status", func() { f.m.Status(f.target, []string{"big.go"}) })
+	within("sweep", f.m.sweep)
+	within("Close", f.m.Close)
 }

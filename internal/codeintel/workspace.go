@@ -75,7 +75,7 @@ func (w *workspace) prepared() bool {
 }
 
 // workspaceKey names the workspace of a clone and head:
-// <sha256(clone)[:12]>-<head[:12]>.
+// <sha256(clone)[:12]>-<head[:12]>. Its directory adds a random suffix.
 func workspaceKey(clone, head string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(clone)))
 	return hex.EncodeToString(sum[:])[:12] + "-" + head[:min(len(head), 12)]
@@ -86,7 +86,12 @@ func (m *Manager) prepare(w *workspace, repository string) {
 	defer m.wg.Done()
 	ctx, cancel := context.WithTimeout(m.life, prepareTimeout)
 	defer cancel()
-	reason := m.checkout(ctx, w, repository)
+	reason := "code intelligence has stopped"
+	select {
+	case <-m.cleaned:
+		reason = m.checkout(ctx, w, repository)
+	case <-ctx.Done():
+	}
 	m.mu.Lock()
 	w.reason = reason
 	evicted := w.evicted
@@ -118,7 +123,7 @@ func (m *Manager) checkout(ctx context.Context, w *workspace, repository string)
 		removeLeftover(w.dir)
 		return "the review's files cannot be checked out"
 	}
-	if err := removeUnsafeConfig(w.dir); err != nil {
+	if err := makeSafe(w.dir); err != nil {
 		m.log.Warn("code intelligence cannot remove configuration", "dir", w.dir, "err", err)
 		return "the review's files cannot be prepared"
 	}
@@ -133,44 +138,98 @@ func (m *Manager) checkout(ctx context.Context, w *workspace, repository string)
 	return ""
 }
 
-// unsafeConfig reports a file a server or the tools it runs read
-// configuration from that can name a command to run: rust-analyzer.toml
-// (overrideCommand and the like) and cargo's .cargo/config(.toml) (rustc,
-// rustc-wrapper). The person's own configuration outside the worktree still
-// applies.
+// unsafeNames are files a server, or the tools it runs, reads configuration
+// from that can name a program to run: rust-analyzer.toml (overrideCommand
+// and the like), rustup's rust-toolchain files (a toolchain path), and
+// rust-project.json (a sysroot whose rustc runs). Names are compared without
+// case, for case-insensitive file systems; they are ASCII, so Unicode
+// normalisation cannot spell them otherwise.
+var unsafeNames = []string{
+	"rust-analyzer.toml", ".rust-analyzer.toml",
+	"rust-toolchain", "rust-toolchain.toml",
+	"rust-project.json", ".rust-project.json",
+}
+
+// unsafeConfig reports a file in unsafeNames, or cargo's .cargo/config(.toml)
+// (rustc, rustc-wrapper and the like). The person's own configuration
+// outside the worktree still applies.
 func unsafeConfig(rel string) bool {
 	rel = filepath.ToSlash(rel)
-	switch path.Base(rel) {
-	case "rust-analyzer.toml", ".rust-analyzer.toml":
-		return true
-	case "config", "config.toml":
-		return path.Base(path.Dir(rel)) == ".cargo"
+	base := path.Base(rel)
+	for _, name := range unsafeNames {
+		if strings.EqualFold(base, name) {
+			return true
+		}
+	}
+	if strings.EqualFold(base, "config") || strings.EqualFold(base, "config.toml") {
+		return strings.EqualFold(path.Base(path.Dir(rel)), ".cargo")
 	}
 	return false
 }
 
-// removeUnsafeConfig deletes every unsafeConfig file in the worktree.
-func removeUnsafeConfig(dir string) error {
+// makeSafe readies a fresh checkout for the servers. It deletes every link
+// that leads outside the worktree (a pull request can commit a link to any
+// path on this machine), every .cargo entry that is not a real directory,
+// and every unsafeConfig file. It runs before any server starts and before
+// the dependency links are made.
+func makeSafe(dir string) error {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
 	var removeErr error
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	remove := func(p string) {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			removeErr = errors.Join(removeErr, err)
+		}
+	}
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		if p == dir {
+			return nil
+		}
 		if d.IsDir() {
-			if d.Name() == ".git" && p != dir {
+			if d.Name() == ".git" {
 				return filepath.SkipDir
 			}
 			return nil
 		}
+		if d.Type()&fs.ModeSymlink != 0 && escapes(dir, root, p) {
+			remove(p)
+			return nil
+		}
 		rel, _ := filepath.Rel(dir, p)
-		if unsafeConfig(rel) {
-			if err := os.Remove(p); err != nil {
-				removeErr = errors.Join(removeErr, err)
-			}
+		// A real .cargo directory is walked into; anything else of that
+		// name (a link, even to a directory inside, or a file) goes.
+		if strings.EqualFold(d.Name(), ".cargo") || unsafeConfig(rel) {
+			remove(p)
 		}
 		return nil
 	})
 	return errors.Join(err, removeErr)
+}
+
+// escapes reports whether the link at p leads outside the worktree dir
+// (root with links resolved): where it resolves to, or, for a link that
+// leads nowhere, where its text points.
+func escapes(dir, root, p string) bool {
+	if target, err := filepath.EvalSymlinks(p); err == nil {
+		_, inside := within(root, target)
+		return !inside
+	}
+	link, err := os.Readlink(p)
+	if err != nil {
+		return true
+	}
+	if !filepath.IsAbs(link) {
+		link = filepath.Join(filepath.Dir(p), link)
+	}
+	link = filepath.Clean(link)
+	_, inDir := within(dir, link)
+	_, inRoot := within(root, link)
+	return !inDir && !inRoot
 }
 
 // linkDependencies links each dependency directory of the clone's working

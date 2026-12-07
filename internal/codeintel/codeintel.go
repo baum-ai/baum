@@ -7,6 +7,8 @@ package codeintel
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -26,11 +29,17 @@ const (
 	defaultIdleTimeout   = 10 * time.Minute
 	defaultMaxProcesses  = 6
 	defaultMaxWorkspaces = 3
+	// keepUsed is how recently a workspace must have been used to be kept
+	// when another review asks for one.
+	keepUsed = 2 * time.Minute
 	// crashWindow is how soon a second crash marks a language failed.
 	crashWindow = 2 * time.Minute
 	// sweepInterval is how often idle servers are looked for.
 	sweepInterval = time.Minute
-	// Timeouts of one query, from the request to the answer.
+)
+
+// Timeouts of one query; tests shorten them.
+var (
 	shortTimeout      = 10 * time.Second
 	referencesTimeout = 30 * time.Second
 )
@@ -44,6 +53,8 @@ var (
 )
 
 var errTooLarge = errors.New("file too large")
+
+const tooManyReviews = "Too many reviews are open for code intelligence; close one and try again"
 
 // States a language reports.
 const (
@@ -163,15 +174,20 @@ type Manager struct {
 	stop   context.CancelFunc
 	allow  *allowlist
 
-	goOnce sync.Once
-	goroot string
-	home   string
+	goOnce     sync.Once
+	goroot     string
+	gomodcache string
+	rustOnce   sync.Once
+	rustup     string
+	home       string
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace
 	closed     bool
 	wg         sync.WaitGroup
-	sweeper    chan struct{}
+	// cleaned is closed once an earlier Manager's leftovers are removed;
+	// no workspace is checked out before.
+	cleaned chan struct{}
 }
 
 // New returns a Manager. It starts nothing until asked.
@@ -190,12 +206,13 @@ func New(opts Options) *Manager {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	m := &Manager{opts: opts, log: log, locate: defaultLocator(), now: time.Now,
-		allow: newAllowlist(), workspaces: map[string]*workspace{}, sweeper: make(chan struct{})}
+		allow: newAllowlist(), workspaces: map[string]*workspace{}, cleaned: make(chan struct{})}
 	m.home, _ = os.UserHomeDir()
 	m.life, m.stop = context.WithCancel(context.Background())
 	m.wg.Add(2)
 	go func() {
 		defer m.wg.Done()
+		defer close(m.cleaned)
 		cleanLeftovers(opts.Dir)
 	}()
 	go func() {
@@ -317,30 +334,43 @@ func (m *Manager) workspace(t Target) (*workspace, string) {
 		w.lastUsed = m.now()
 		return w, ""
 	}
-	w := &workspace{key: key, dir: filepath.Join(m.opts.Dir, key), clone: t.Clone, head: t.Head,
-		ready: make(chan struct{}), lastUsed: m.now(), langs: map[string]*language{}}
+	if len(m.workspaces) >= m.opts.MaxWorkspaces {
+		oldest := m.oldestLocked()
+		if oldest != nil && m.now().Sub(oldest.lastUsed) < keepUsed {
+			return nil, tooManyReviews
+		}
+		m.evictLocked(oldest)
+	}
 	if err := privatefs.MkdirAll(m.opts.Dir); err != nil {
 		m.log.Warn("code intelligence cannot create its directory", "dir", m.opts.Dir, "err", err)
 		return nil, "code intelligence cannot create its directory"
 	}
+	// Each workspace gets a directory of its own, so one being removed
+	// never races one being added for the same review.
+	suffix := make([]byte, 4)
+	_, _ = rand.Read(suffix)
+	w := &workspace{key: key, dir: filepath.Join(m.opts.Dir, key+"-"+hex.EncodeToString(suffix)), clone: t.Clone, head: t.Head,
+		ready: make(chan struct{}), lastUsed: m.now(), langs: map[string]*language{}}
 	m.workspaces[key] = w
-	for len(m.workspaces) > m.opts.MaxWorkspaces {
-		m.evictLocked(w)
-	}
 	m.wg.Add(1)
 	go m.prepare(w, t.Repository)
 	return w, ""
 }
 
-// evictLocked removes the least recently used workspace but keep, stopping
-// its servers. The caller holds m.mu.
-func (m *Manager) evictLocked(keep *workspace) {
+// oldestLocked is the least recently used workspace. The caller holds m.mu.
+func (m *Manager) oldestLocked() *workspace {
 	var oldest *workspace
 	for _, w := range m.workspaces {
-		if w != keep && (oldest == nil || w.lastUsed.Before(oldest.lastUsed)) {
+		if oldest == nil || w.lastUsed.Before(oldest.lastUsed) {
 			oldest = w
 		}
 	}
+	return oldest
+}
+
+// evictLocked removes a workspace, stopping its servers. The caller holds
+// m.mu.
+func (m *Manager) evictLocked(oldest *workspace) {
 	if oldest == nil {
 		return
 	}
@@ -480,7 +510,7 @@ func (m *Manager) Query(ctx context.Context, t Target, q Query) (Answer, error) 
 		return m.timedOut(ctx, "The review's files are still being prepared")
 	}
 	m.mu.Lock()
-	reason, top := w.reason, w.cloneTop
+	reason, top, deps := w.reason, w.cloneTop, w.deps
 	m.mu.Unlock()
 	if reason != "" {
 		return unavailable(reason)
@@ -502,7 +532,15 @@ func (m *Manager) Query(ctx context.Context, t Target, q Query) (Answer, error) 
 	case <-ctx.Done():
 		return m.timedOut(ctx, "The "+s.label+" language server is still starting")
 	}
-	if err := p.open(q.Path, abs, text); err != nil {
+	if err := p.open(ctx, q.Path, abs, text); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// A server that does not read the file in time is stuck.
+			m.log.Info("a language server stopped reading its input", "server", s.binary)
+			p.kill()
+		}
+		if ctx.Err() != nil {
+			return m.timedOut(ctx, "The "+s.label+" language server took too long to answer")
+		}
 		return unavailable("The " + s.label + " language server stopped")
 	}
 	lines := strings.Split(text, "\n")
@@ -538,7 +576,9 @@ func (m *Manager) Query(ctx context.Context, t Target, q Query) (Answer, error) 
 		return Answer{}, err
 	}
 	m.goEnv()
-	mp := mapper{places: newPlaces(w.dir, top, m.home, m.goroot), worktree: w.dir, encoding: p.encoding, lines: fileLines{}}
+	root, _ := filepath.EvalSymlinks(w.dir)
+	mp := mapper{places: newPlaces(w.dir, top, m.home, m.goroot), worktree: w.dir, root: root,
+		trusted: m.trusted(top, deps), encoding: p.encoding, lines: fileLines{}}
 	if q.Kind == KindHover {
 		for i, line := range lines {
 			lines[i] = strings.TrimSuffix(line, "\r")
@@ -547,7 +587,7 @@ func (m *Manager) Query(ctx context.Context, t Target, q Query) (Answer, error) 
 	}
 	locations, truncated := mp.locations(raw, q.Path)
 	for _, loc := range locations {
-		if loc.Where != WhereRepo {
+		if loc.Where != WhereRepo && loc.readable {
 			m.allow.add(loc.Path, m.now())
 		}
 	}
@@ -618,30 +658,128 @@ func headFile(worktree, rel string) (string, string, error) {
 	return abs, strings.ToValidUTF8(string(data), "�"), nil
 }
 
-// goEnv reads GOROOT once, to show the standard library's paths as such.
+// goEnv reads GOROOT and GOMODCACHE once, to show the standard library's
+// paths as such and to read the files of both.
 func (m *Manager) goEnv() {
 	m.goOnce.Do(func() {
 		if m.goroot != "" {
 			return
 		}
-		if root := os.Getenv("GOROOT"); root != "" {
-			m.goroot = root
-			return
-		}
+		m.goroot, m.gomodcache = os.Getenv("GOROOT"), os.Getenv("GOMODCACHE")
 		goCmd, err := exec.LookPath("go")
 		if err != nil {
 			return
 		}
 		ctx, cancel := context.WithTimeout(m.life, 5*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, goCmd, "env", "GOROOT")
+		cmd := exec.CommandContext(ctx, goCmd, "env", "GOROOT", "GOMODCACHE")
 		// Outside any module, and with the installed toolchain only.
 		cmd.Dir = os.TempDir()
 		cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off")
 		if out, err := cmd.Output(); err == nil {
-			m.goroot = strings.TrimSpace(string(out))
+			if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); len(lines) == 2 {
+				m.goroot, m.gomodcache = strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
+			}
 		}
 	})
+}
+
+// rustToolchain is the person's own rustup toolchain, read once: their
+// RUSTUP_TOOLCHAIN, else rustup's default. rust-analyzer runs with it, so a
+// rust-toolchain file cannot pick a toolchain (and its programs) for it. It
+// is "" without rustup.
+func (m *Manager) rustToolchain() string {
+	m.rustOnce.Do(func() {
+		if m.rustup != "" {
+			return
+		}
+		if v := os.Getenv("RUSTUP_TOOLCHAIN"); v != "" {
+			m.rustup = v
+			return
+		}
+		rustup, err := exec.LookPath("rustup")
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(m.life, 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, rustup, "default")
+		cmd.Dir = os.TempDir()
+		cmd.Env = append(os.Environ(), "RUSTUP_AUTO_INSTALL=0")
+		if out, err := cmd.Output(); err == nil {
+			m.rustup = parseToolchain(string(out))
+		}
+	})
+	return m.rustup
+}
+
+var toolchainPattern = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+
+// parseToolchain reads the toolchain name rustup default prints, such as
+// "stable-aarch64-apple-darwin (default)".
+func parseToolchain(out string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	fields := strings.Fields(line)
+	if len(fields) == 0 || !toolchainPattern.MatchString(fields[0]) {
+		return ""
+	}
+	return fields[0]
+}
+
+// serverEnv is the environment a server runs with: the daemon's, the
+// server's own settings, and for gopls no VCS stamping (GOFLAGS keeps the
+// person's flags), for rust-analyzer the person's own toolchain.
+func (m *Manager) serverEnv(s *server) []string {
+	env := append(os.Environ(), s.env...)
+	switch s.id {
+	case Go:
+		env = append(env, "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -buildvcs=false"))
+	case Rust:
+		if toolchain := m.rustToolchain(); toolchain != "" {
+			env = append(env, "RUSTUP_TOOLCHAIN="+toolchain)
+		}
+	}
+	return env
+}
+
+// trusted are the directories outside the repository whose files a
+// location may be read from, links resolved: the workspace's linked
+// dependencies, Go's GOROOT and module cache, cargo's registry and git
+// checkouts, rustup's toolchains and tsgo's own directory (its lib files).
+func (m *Manager) trusted(top string, deps []string) []string {
+	m.goEnv()
+	cargo := os.Getenv("CARGO_HOME")
+	if cargo == "" && m.home != "" {
+		cargo = filepath.Join(m.home, ".cargo")
+	}
+	rustup := os.Getenv("RUSTUP_HOME")
+	if rustup == "" && m.home != "" {
+		rustup = filepath.Join(m.home, ".rustup")
+	}
+	var dirs []string
+	for _, dep := range deps {
+		dirs = append(dirs, filepath.Join(top, filepath.FromSlash(dep)))
+	}
+	dirs = append(dirs, m.goroot, m.gomodcache)
+	if cargo != "" {
+		dirs = append(dirs, filepath.Join(cargo, "registry"), filepath.Join(cargo, "git"))
+	}
+	if rustup != "" {
+		dirs = append(dirs, filepath.Join(rustup, "toolchains"))
+	}
+	if tsgo := m.locate.find("tsgo"); tsgo != "" {
+		dirs = append(dirs, filepath.Dir(tsgo))
+	}
+	var resolved []string
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			resolved = append(resolved, r)
+		}
+	}
+	return resolved
 }
 
 // External reads a file outside the repository that a query returned as a
