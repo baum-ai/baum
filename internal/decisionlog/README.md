@@ -960,11 +960,15 @@ the cost of a scan of the first record of every rollout in the store.
   branches and the pull requests' titles and branches, with where each
   appeared. A lower-case key opening a segment of a branch name
   (`paul/eng-123-fix`, as Linear writes it) counts too, but not one inside a
-  segment (`setup-go-7.1.0`). Prompts name many things shaped like keys
-  (`UTF-8`, `SHA-256`), so a key found only in prompts is kept when its prefix
-  is one the session's branches or pull requests use, or one the branches of
-  the repository's 500 most recent pull requests open with (their titles name
-  `DNS-01` as readily as issues).
+  segment (`setup-go-7.1.0`). Prompts and titles name many things shaped
+  like keys (`UTF-8`, `SHA-256`, `GPT-6`, `DNS-01`), so a key found only in
+  prompts or pull request titles is kept when its prefix is one the
+  session's branches or its pull requests' branches use, or one the branches
+  of the repository's 500 most recent pull requests open with (read under
+  the spelling the feature log activated it with). A team that writes keys
+  only in pull request titles, never in branches, gets no title keys here;
+  with Linear connected, the units API still lists them as `named_by`
+  (`reviewgroups` README).
 - **Decisions:** the session's current decisions.
 
 A signal that could not be read is null and named in `missing` with why:
@@ -1030,7 +1034,7 @@ leaves the signals the store holds (pull requests, commits, decisions).
   fails.
 - **Stored.** `session_scope` keeps, per session, the latest scope (kind,
   title, intent, other work, the numbers of the pull requests the session
-  created, the signals' issue keys, fingerprint, prompt version, model and
+  created, the signals' issue keys and branches, fingerprint, prompt version, model and
   time)
   and, for the latest fingerprint that gave none, the skip reason or the
   failures. `Store.SessionScope` reads it.
@@ -1045,8 +1049,14 @@ requests they opened or made commits in form a unit.
   (above) is in a unit. Sessions join through the pull requests they share:
   one they created (read from the transcript when the scope was extracted)
   or one holding a commit linked to them by more than a heuristic (Session
-  scope signals, above). Units are built around open work, as the Linear
-  scopers' are: joins stop at 8 sessions or 8 open pull requests
+  scope signals, above). A session with no pull request joins the unit
+  holding the open pull request opened from one of its branches (the
+  signals' branches, kept with the scope), only when no other unit's pull
+  requests, or sessions with pull requests, are on the branch: a branch
+  several units are on is a long-lived one and joins nothing. Such a
+  session's member reason says which branch and pull request it joined on
+  (confidence 0.8). Units are built around open work, as
+  the Linear scopers' are: joins stop at 8 sessions or 8 open pull requests
   (`reviewgroups.MaxUnitPullRequests`, the most one review reads), and
   merged or closed ones count toward neither; a pull request shared by
   units kept apart is in each. A unit of one session's work with more than
@@ -1070,9 +1080,11 @@ requests they opened or made commits in form a unit.
   split off by the unit call, leaves out keys only pull requests name; the
   units API lists those its own pull requests name. A key only branches name
   is left out when sessions of other units name it by branch too, as a
-  long-lived checkout branch does. The unit's reasons name the shared pull requests (or,
-  for a part of one session's work with none, say so) and where its title
-  and intent come from.
+  long-lived checkout branch does. The unit's reasons name the shared pull
+  requests, a session joined by its branch (or, for a part of one session's
+  work with none, say so) and where its title and intent come from. Reasons
+  name a session by its scope's title, as the member list does, else by the
+  start of its ID.
 - **Text.** A unit of one session without other work takes the session's
   scope, without a call. Any other unit (several sessions, or one session
   with `other_work`) makes one unit call with the published prompt
@@ -1096,9 +1108,9 @@ requests they opened or made commits in form a unit.
   their IDs. `reviewgroups.Store.ReplaceUnits` saves the result, and the
   store's `Changed` sends the app's decisions event, so an open pull request
   page reads its units again.
-- **Keys of older scopes.** A scope stored before its issue keys were kept
-  gets them on the next extraction pass that finds its session unchanged,
-  without a call.
+- **Keys of older scopes.** A scope stored before its issue keys or
+  branches were kept gets them on the next extraction pass that finds its
+  session unchanged, without a call.
 - **When.** The decision log's scheduler runs it, when the repository turns
   it on (Turning scopers on, below), for a session's
   repository after it extracted that session's scope or found it unchanged,
