@@ -45,6 +45,7 @@ import { ConfirmDialog, NameDialog } from "./group-dialogs";
 import { Notice, PageBar, RefreshButton, type RefreshRun, usePageRefreshAction } from "./shell";
 import { StackOverview, type StackMember } from "./stack-overview";
 import { useVersionLoader } from "./version-cache";
+import { useViewPlaces } from "./review-view/places";
 import {
   openActiveBlock,
   reviewKeyStep,
@@ -636,6 +637,12 @@ function GroupReviewPage({
       step.go();
     }
   });
+  // The review reads as a pull request's does: Overview, How it works with
+  // its sections, then Files changed. A unit review's section of only merged
+  // or approved work is done work, read as context.
+  const sectionDone = (section: { pull_requests?: number[] }) =>
+    doneSection(group, section.pull_requests);
+  const places = useViewPlaces({ sectionDone });
   const sectionLabels = (section: { pull_requests?: number[] }) =>
     section.pull_requests?.length ? (
       <>
@@ -1088,10 +1095,9 @@ function GroupReviewPage({
             ) : null}
           </>
         }
+        places={places}
         renderSectionLabels={sectionLabels}
-        // A unit review's section of only merged or approved work is done
-        // work, read as context.
-        sectionDone={(section) => doneSection(group, section.pull_requests)}
+        sectionDone={sectionDone}
         hunkPatches={patches}
         {...rail}
       />

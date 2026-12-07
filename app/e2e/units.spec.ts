@@ -319,11 +319,21 @@ test("a unit counts what is left to review and lists its done work apart", async
       await route.fulfill({ json: doc });
     },
   );
-  await go(page, `page=pulls&group=${ID}&pane=changes`);
-  const merged = page.locator("#review-section li", { hasText: "Merged" });
+  // The review reads as a pull request's: Overview, How it works with its
+  // sections (the done one muted and marked), then Files changed.
+  await go(page, `page=pulls&group=${ID}`);
+  const rail = page.locator("#review-rail");
+  await expect(rail.getByRole("button", { name: "Overview" })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "How it works" })).toBeVisible();
+  await expect(rail.getByRole("button", { name: /^Files changed/ })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
+  const merged = page.locator("#review-sections > div", { hasText: "Merged" });
   await expect(merged).toHaveCount(1);
   await expect(merged).toHaveClass(/opacity-60/);
-  await shoot(page, "unit-done-changes");
+  await shoot(page, "unit-done-overview");
+  await merged.getByRole("button").click();
+  await expect(page).toHaveURL(/pane=section/);
+  await shoot(page, "unit-done-section");
 });
 
 test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
