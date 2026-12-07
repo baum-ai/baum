@@ -1471,6 +1471,8 @@ test("leaving the page while a unit merges keeps merging, and a toast says how i
   };
   await routeMerges(page, w);
   await signIn(page);
+  // Leaves for the list with its unit row, which is off by default.
+  await listUnits(page, true);
   await go(page, "page=pulls");
   await page.locator(`[data-row-id="group:${ID}"]`).getByRole("link").first().click();
   await page.getByRole("button", { name: "Merge…" }).click();
