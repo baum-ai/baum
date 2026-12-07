@@ -8127,8 +8127,12 @@ dialog.tile-import-dialog .local-dialog-actions {
    Highlight API (review-view/find-in-file.ts): every match, and the one the
    bar is on. */
 ::highlight(code-find) {
-  background-color: color-mix(in srgb, var(--status-caution) 30%, transparent);
+  background-color: color-mix(in srgb, var(--status-caution) 45%, transparent);
+  color: var(--text-primary);
 }
+/* The current match is solid, so it stands out from the others even on an
+   added or removed line's tint. */
 ::highlight(code-find-current) {
-  background-color: color-mix(in srgb, var(--status-caution) 55%, transparent);
+  background-color: var(--status-caution);
+  color: var(--surface-card);
 }
