@@ -586,6 +586,8 @@ test("a unit with nothing to review of its own says why, without Generate", asyn
     page.getByText(/only open or merged pull request is #7, which is merged/),
   ).toBeVisible();
   await expect(generate).toHaveCount(0);
+  // The side pane starts folded on the Overview, as on a pull request's page.
+  await page.getByRole("button", { name: "Expand side pane" }).click();
   await expect(
     page.getByText("This unit has no review of its own: #7's review stands in for it."),
   ).toBeVisible();
@@ -609,6 +611,7 @@ test("a unit with nothing to review of its own says why, without Generate", asyn
   answers.unit = { ...unitView([]), commits: COMMITS };
   await page.reload();
   await expect(page.getByText(/A review needs at least one pull request/)).toBeVisible();
+  await page.getByRole("button", { name: "Expand side pane" }).click();
   await expect(
     page.getByText("This pane fills in once a pull request joins the unit and it has a review."),
   ).toBeVisible();
