@@ -1240,16 +1240,6 @@ describe("Code", () => {
     expect(remote.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("keeps the open file's directories open", async () => {
-    const container = await page(
-      "pane=tile&tile=code&tile_item=oss%2Finternal%2Fremote%2Frelay.go",
-    );
-    const nav = filesNav(container);
-    await click(button(nav, "remote"));
-    expect(button(nav, "remote").getAttribute("aria-expanded")).toBe("true");
-    expect(nav.textContent).toContain("relay.go");
-  });
-
   it("narrows every grouping to the files a search matches, and Enter opens one", async () => {
     const container = await page("pane=tile&tile=code");
     const nav = filesNav(container);
@@ -1278,6 +1268,70 @@ describe("Code", () => {
     expect(second).not.toBe(first);
     await press(searchField(container), "ArrowUp");
     expect(filesNav(container).querySelector("[data-cursor]")?.textContent).toBe(first);
+  });
+
+  it("lets the reader close the directory of the open file; the next file opened opens its own", async () => {
+    const container = await page(
+      "pane=tile&tile=code&tile_item=oss%2Finternal%2Fremote%2Frelay.go",
+    );
+    const nav = filesNav(container);
+    const remote = button(nav, "remote");
+    await click(remote);
+    expect(remote.getAttribute("aria-expanded")).toBe("false");
+    expect(nav.textContent).not.toContain("devices.go");
+    // Another directory's fold is kept across a remount, and opening a file
+    // in the closed one opens it.
+    await click(button(nav, "uiserver"));
+    act(() => root?.unmount());
+    const again = await page("pane=tile&tile=code&tile_item=oss%2Finternal%2Fremote%2Frelay.go");
+    expect(button(filesNav(again), "uiserver").getAttribute("aria-expanded")).toBe("false");
+    // (Arriving on a file opens its directories, so its row is there.)
+    await click(button(filesNav(again), "remote"));
+    expect(button(filesNav(again), "remote").getAttribute("aria-expanded")).toBe("false");
+    await click(button(filesNav(again), "uiserver"));
+    await click(button(filesNav(again), "remote_test.go"));
+    expect(button(filesNav(again), "remote").getAttribute("aria-expanded")).toBe("false");
+    await act(async () =>
+      navigate("pane=tile&tile=code&tile_item=oss%2Finternal%2Fremote%2Frelay.go"),
+    );
+    expect(button(filesNav(again), "remote").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("does not fold a directory a search holds open", async () => {
+    const container = await page("pane=tile&tile=code");
+    const nav = filesNav(container);
+    await type(searchField(container), "relay");
+    const remote = button(nav, "remote");
+    await click(remote);
+    expect(remote.getAttribute("aria-expanded")).toBe("true");
+    await type(searchField(container), "");
+    expect(nav.textContent).toContain("devices.go");
+  });
+
+  it("leaves Enter and the arrows alone in an empty search", async () => {
+    const container = await page("pane=tile&tile=code");
+    const before = search.get("tile_item");
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => void searchField(container).dispatchEvent(enter));
+    expect(enter.defaultPrevented).toBe(false);
+    expect(search.get("tile_item")).toBe(before);
+    expect(filesNav(container).querySelector("[data-cursor]")).toBeNull();
+  });
+
+  it("keeps Ctrl+Shift+G in the find bar for the match, not the pull request on GitHub", async () => {
+    const container = await page("pane=tile&tile=code");
+    await press(window.document.body, "f", { ctrlKey: true });
+    const input = container.querySelector<HTMLInputElement>('[role="search"] input')!;
+    await type(input, "e");
+    const status = container.querySelector('[role="search"] [role="status"]')!;
+    const total = Number(/of (\d+)/.exec(status.textContent!)![1]);
+    const reached: KeyboardEvent[] = [];
+    const onWindow = (event: KeyboardEvent) => reached.push(event);
+    window.addEventListener("keydown", onWindow);
+    await press(input, "g", { ctrlKey: true, shiftKey: true });
+    window.removeEventListener("keydown", onWindow);
+    expect(reached).toHaveLength(0);
+    expect(status.textContent).toBe(`${total} of ${total}`);
   });
 
   it("finds in the open file on Ctrl+F, counting and stepping through the matches", async () => {

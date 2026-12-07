@@ -14,6 +14,14 @@ import {
   stepMatch,
 } from "./find-in-file";
 
+/** ⌘G, or ⇧⌘G (Ctrl elsewhere): the next and previous match. */
+const isStepKey = (event: KeyboardEvent) =>
+  event.key.toLowerCase() === "g" &&
+  !event.altKey &&
+  !event.isComposing &&
+  event.metaKey === MAC &&
+  event.ctrlKey !== MAC;
+
 /** Find in the open file, pinned at the top of the diff's column: searches the
  *  text of the diff's code lines (not their numbers or marks) and marks the
  *  matches with the CSS Custom Highlight API, so the diff itself is not
@@ -24,6 +32,8 @@ export function FindBar({
   path,
   generated,
   focus,
+  slot,
+  isActive,
   onClose,
 }: {
   /** The id of the open file's section. */
@@ -33,6 +43,10 @@ export function FindBar({
   generated: boolean;
   /** Counts up each time the key asks for the field. */
   focus: number;
+  /** Which compared pane's highlight names the bar uses (0 when alone). */
+  slot: number;
+  /** Whether the keys that reach the page (⌘G) are this bar's to take. */
+  isActive: () => boolean;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -92,9 +106,9 @@ export function FindBar({
   const at = Math.min(current, Math.max(count - 1, 0));
 
   useEffect(() => {
-    paintMatches(ranges, at);
-  }, [ranges, at]);
-  useEffect(() => clearMatches, []);
+    paintMatches(slot, ranges, at);
+  }, [slot, ranges, at]);
+  useEffect(() => () => clearMatches(slot), [slot]);
 
   // The current match comes to the middle, once per search, file and step: a
   // redraw of the same diff does not take the reader back to it.
@@ -108,19 +122,21 @@ export function FindBar({
 
   const step = (forward: boolean) => setCurrent(stepMatch(at, count, forward));
   const latest = useRef(step);
+  const latestActive = useRef(isActive);
   useEffect(() => {
     latest.current = step;
+    latestActive.current = isActive;
   });
 
-  // ⌘G steps on from anywhere; ⇧⌘G goes back only from the bar, since
-  // elsewhere it opens the pull request on GitHub.
+  // ⌘G steps on from anywhere in the pane. ⇧⌘G goes back only from the bar
+  // (its own handler, which comes before the page's), since elsewhere it
+  // opens the pull request on GitHub.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "g" || event.altKey || event.isComposing) return;
-      if (event.metaKey !== MAC || event.ctrlKey === MAC) return;
-      if (event.shiftKey && !bar.current?.contains(event.target as Node)) return;
+      if (event.defaultPrevented || event.shiftKey || !isStepKey(event) || !latestActive.current())
+        return;
       event.preventDefault();
-      latest.current(!event.shiftKey);
+      latest.current(true);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -133,6 +149,12 @@ export function FindBar({
       ref={bar}
       role="search"
       aria-label="Find in file"
+      onKeyDown={(event) => {
+        if (!isStepKey(event.nativeEvent)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        step(!event.shiftKey);
+      }}
       className="sticky top-0 z-10 mb-3 flex items-center gap-1.5 rounded-md border border-default bg-surface-card p-1.5 shadow-raised"
     >
       <input

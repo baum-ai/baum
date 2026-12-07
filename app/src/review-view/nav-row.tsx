@@ -86,11 +86,11 @@ export function NavRow({
   );
 }
 
-/** `text` with the characters at `marks` set apart, as a search's match. */
+/** `text` with the characters at `marks` (UTF-16 offsets) set apart, as a search's match. */
 function Marked({ text, marks }: { text: string; marks?: ReadonlySet<number> }) {
   if (!marks || marks.size === 0) return text;
   const runs: { text: string; marked: boolean }[] = [];
-  [...text].forEach((char, at) => {
+  text.split("").forEach((char, at) => {
     const marked = marks.has(at);
     const last = runs.at(-1);
     if (last?.marked === marked) last.text += char;

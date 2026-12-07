@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codeLines, findMatches, matchLabel, rangeOf, stepMatch } from "./find-in-file";
+import { codeLines, findMatches, foldCase, matchLabel, rangeOf, stepMatch } from "./find-in-file";
 
 describe("finding in the code lines", () => {
   const lines = ["func Run() {", "  run := Run", "", "RUN"];
@@ -35,11 +35,26 @@ describe("finding in the code lines", () => {
   });
 });
 
+describe("finding across letters whose lowercase is longer", () => {
+  it("keeps offsets in the text's own UTF-16 units", () => {
+    expect(foldCase("İA")).toHaveLength(2);
+    expect(findMatches(["İx İa"], "a", false)).toEqual([{ line: 0, start: 4, end: 5 }]);
+    expect(findMatches(["😀 Run"], "run", false)).toEqual([{ line: 0, start: 3, end: 6 }]);
+  });
+});
+
 describe("finding in the drawn diff", () => {
+  it("leaves a hunk's notes, with tables of their own, out", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      "<table><tbody><tr data-new-line='1'><td>1</td><td>1</td><td>+</td><td>code</td></tr><tr><td colspan=4><table><tbody><tr><td>a</td><td>b</td><td>c</td><td>note cell</td></tr></tbody></table></td></tr></tbody></table>";
+    expect(codeLines(root).map((line) => line.text)).toEqual(["code"]);
+  });
+
   it("reads only the code cell and places a range across the nodes of a highlighted line", () => {
     const root = document.createElement("div");
     root.innerHTML =
-      "<table><tbody><tr><td>1</td><td>1</td><td>+</td><td><span>func </span><span>Run</span>()</td></tr><tr><td colspan=4>@@ header</td></tr></tbody></table>";
+      "<table><tbody><tr data-new-line='1'><td>1</td><td>1</td><td>+</td><td><span>func </span><span>Run</span>()</td></tr><tr><td colspan=4>@@ header</td></tr></tbody></table>";
     const [line, ...rest] = codeLines(root);
     expect(rest).toHaveLength(0);
     expect(line?.text).toBe("func Run()");

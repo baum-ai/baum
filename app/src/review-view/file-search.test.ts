@@ -17,6 +17,10 @@ describe("searching the changed files", () => {
     expect(matchPath("run/run.go", "run")).toEqual([4, 5, 6]);
   });
 
+  it("indexes the path in UTF-16 units, as the name is drawn", () => {
+    expect(matchPath("a/😀run.go", "run")).toEqual([4, 5, 6]);
+  });
+
   it("matches everything with no words", () => {
     expect(matchPath("a.go", "  ")).toEqual([]);
   });

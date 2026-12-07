@@ -12,6 +12,7 @@ import { CodeDiff, type CodeDiffFile, type CodeDiffHunk } from "@baum/viewer/com
 import { cn, FOCUS_RING } from "@baum/viewer/components/classnames";
 import { CARD_LABEL } from "@baum/viewer/components/editorial";
 import { ChevronDownIcon, SearchIcon } from "@baum/viewer/components/icons";
+import { COMPARED_PANE } from "@baum/viewer/components/review-history";
 import { fieldClassName } from "@baum/viewer/components/primitive-classes";
 import { JumpLink } from "@baum/viewer/components/review-parts";
 import type { ReviewPlaceContext } from "@baum/viewer/components/review-viewer";
@@ -24,7 +25,7 @@ import { MAC } from "../shortcuts";
 import { FindBar } from "./find-bar";
 import { filterFiles, matchPath } from "./file-search";
 import { useFileGrouping } from "./file-grouping";
-import { buildFileTree, dirHolds, treeFiles, visibleRows, type TreeRow } from "./file-tree";
+import { buildFileTree, treeFiles, visibleRows, type TreeRow } from "./file-tree";
 import { scrollerOf } from "@baum/viewer/components/scroller";
 import {
   FILE_GROUPINGS,
@@ -47,6 +48,14 @@ function revealIn(list: HTMLElement, row: HTMLElement) {
   if (at.top < box.top) list.scrollTop -= box.top - at.top + 4;
   else if (at.bottom > box.bottom) list.scrollTop += at.bottom - box.bottom + 4;
 }
+
+/** The directories the reader closed in the tree, kept for the life of the
+ *  page by review, so they stay closed when another tab is read and Files
+ *  changed is come back to. */
+const closedFolds = new Map<string, ReadonlySet<string>>();
+
+/** The pane of the compared versions that last had a click or the focus. */
+let lastPane: Element | null = null;
 
 /** Whether a keydown is typed into something (a field, an editable). */
 const typing = (target: EventTarget | null) =>
@@ -82,7 +91,34 @@ export function CodeTab({
   }, [generatedShown]);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const foldKey = `${document.review.repository}#${document.review.pull_request}`;
+  const [closed, setClosedState] = useState<ReadonlySet<string>>(
+    () => closedFolds.get(foldKey) ?? new Set(),
+  );
+  const setClosed = (update: (before: ReadonlySet<string>) => ReadonlySet<string>) =>
+    setClosedState((before) => {
+      const next = update(before);
+      if (next !== before) closedFolds.set(foldKey, next);
+      return next;
+    });
+  const tab = useRef<HTMLDivElement>(null);
+  // Two compared versions each draw this tab: the keys go to the pane the
+  // reader is in (its click or focus, else the current version's), and each
+  // find bar marks its matches under a name of its own.
+  const [slot, setSlot] = useState(0);
+  useEffect(() => {
+    const pane = tab.current?.closest(`[${COMPARED_PANE}]`);
+    setSlot(pane?.getAttribute(COMPARED_PANE) === "historical" ? 1 : 0);
+  }, []);
+  const takesKeys = (target: EventTarget | null) => {
+    const here = tab.current;
+    const pane = here?.closest(`[${COMPARED_PANE}]`);
+    if (!here || !pane) return true;
+    const inPane = target instanceof Element ? target.closest(`[${COMPARED_PANE}]`) : null;
+    if (inPane) return inPane === pane;
+    if (lastPane?.isConnected) return lastPane === here;
+    return pane.getAttribute(COMPARED_PANE) === "current";
+  };
   const [finding, setFinding] = useState(false);
   const [findAsk, setFindAsk] = useState(0);
   const search = useRef<HTMLInputElement>(null);
@@ -94,17 +130,11 @@ export function CodeTab({
     [matched, grouping, list],
   );
   const openPath = file?.path;
-  // The tree's rows: a search opens every directory with a match, and the
-  // open file's directories stay open so its row is always there.
+  // The tree's rows: a search opens every directory with a match.
   const rows = useMemo(
     () =>
-      grouping === "folder"
-        ? visibleRows(
-            tree,
-            (dir) => searching || !closed.has(dir.path) || (!!openPath && dirHolds(dir, openPath)),
-          )
-        : [],
-    [grouping, tree, closed, searching, openPath],
+      grouping === "folder" ? visibleRows(tree, (dir) => searching || !closed.has(dir.path)) : [],
+    [grouping, tree, closed, searching],
   );
   // The files in the order the list shows them: what the search's arrows and
   // Enter go through.
@@ -122,20 +152,43 @@ export function CodeTab({
   const column = useRef<HTMLDivElement>(null);
   const showTop = () => {
     const diff = column.current;
-    if (diff && diff.getBoundingClientRect().top < scrollerOf(diff).getBoundingClientRect().top)
-      diff.scrollIntoView?.({ block: "start" });
+    if (!diff) return;
+    // The page scrolls itself on hosted, whose rect top is its scroll offset.
+    const scroller = scrollerOf(diff);
+    const edge =
+      scroller === (globalThis.document.scrollingElement ?? globalThis.document.documentElement)
+        ? 0
+        : scroller.getBoundingClientRect().top;
+    if (diff.getBoundingClientRect().top < edge) diff.scrollIntoView?.({ block: "start" });
   };
   const open = (path: string) => {
     context.select(selectionOf({ tab: "code", file: path }));
     showTop();
   };
-  const toggle = (path: string, open: boolean) =>
+  // A search opens every directory with a match, so a fold made then would
+  // not show: it is not made.
+  const toggle = (path: string, open: boolean) => {
+    if (searching) return;
     setClosed((before) => {
       const next = new Set(before);
       if (open) next.delete(path);
       else next.add(path);
       return next;
     });
+  };
+  // Opening a file opens the directories that hold it, once; the reader may
+  // close them after.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the open file's change opens its directories
+  useEffect(() => {
+    if (!openPath) return;
+    setClosed((before) => {
+      const held = [...before].filter((dir) => openPath.startsWith(`${dir}/`));
+      if (held.length === 0) return before;
+      const next = new Set(before);
+      for (const dir of held) next.delete(dir);
+      return next;
+    });
+  }, [openPath]);
   // The characters of a file's name a search matched.
   const marksOf = (path: string) => {
     if (!searching) return undefined;
@@ -189,13 +242,19 @@ export function CodeTab({
 
   // / and ⌘P go to the search, ⌘F to the find bar. (Ctrl+P is the readline
   // key for ↑ off a Mac, which the app takes before this.)
+  const latestKeys = useRef({ takesKeys, shown: false });
+  useEffect(() => {
+    latestKeys.current = { takesKeys, shown: !!openPath };
+  });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
       if (globalThis.document.querySelector("dialog[open]")) return;
+      if (!latestKeys.current.takesKeys(event.target ?? globalThis.document.activeElement)) return;
       const command = MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       const key = event.key.toLowerCase();
       if (command && !event.shiftKey && key === "f") {
+        if (!latestKeys.current.shown) return;
         event.preventDefault();
         setFinding(true);
         setFindAsk((count) => count + 1);
@@ -215,6 +274,8 @@ export function CodeTab({
   if (files.length === 0)
     return <p className="text-base text-secondary">This pull request changes no files.</p>;
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    // The arrows and Enter are the search's only while there is one.
+    if (!searching && event.key !== "Escape") return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
@@ -233,7 +294,16 @@ export function CodeTab({
   };
   const controls = `${idPrefix}review-view-file`;
   return (
-    <div className="grid min-w-0 gap-6 @lg:grid-cols-[13rem_minmax(0,1fr)] @3xl:grid-cols-[minmax(13rem,18rem)_minmax(0,1fr)]">
+    <div
+      ref={tab}
+      onPointerDownCapture={() => {
+        lastPane = tab.current;
+      }}
+      onFocusCapture={() => {
+        lastPane = tab.current;
+      }}
+      className="grid min-w-0 gap-6 @lg:grid-cols-[13rem_minmax(0,1fr)] @3xl:grid-cols-[minmax(13rem,18rem)_minmax(0,1fr)]"
+    >
       <nav
         ref={fileList}
         aria-label="Changed files"
@@ -278,6 +348,7 @@ export function CodeTab({
             marksOf={marksOf}
             onSelect={open}
             onToggle={toggle}
+            canFold={!searching}
           />
         ) : (
           groups.map((group) => {
@@ -323,6 +394,8 @@ export function CodeTab({
             path={file.path}
             generated={file.group === "Generated"}
             focus={findAsk}
+            slot={slot}
+            isActive={() => takesKeys(globalThis.document.activeElement)}
             onClose={() => setFinding(false)}
           />
         ) : null}
@@ -351,6 +424,7 @@ function FileTree({
   marksOf,
   onSelect,
   onToggle,
+  canFold,
 }: {
   rows: TreeRow[];
   openPath: string | undefined;
@@ -359,6 +433,8 @@ function FileTree({
   marksOf: (path: string) => ReadonlySet<number> | undefined;
   onSelect: (path: string) => void;
   onToggle: (path: string, open: boolean) => void;
+  /** Whether a directory can be folded (not while a search holds them open). */
+  canFold: boolean;
 }) {
   // ↑ and ↓ move between the rows on show, → opens a directory or goes into
   // it, ← closes it or goes out to the one holding it.
@@ -385,7 +461,7 @@ function FileTree({
       if (dir && !row.open) onToggle(row.key, true);
       else if (dir) go(rows[here + 1]);
     } else if (event.key === "ArrowLeft") {
-      if (dir && row.open) onToggle(row.key, false);
+      if (dir && row.open && canFold) onToggle(row.key, false);
       else go(rows.find((each) => each.key === row.parent));
     } else return;
     // The page's own keys for these (the next file, the next section) stay out

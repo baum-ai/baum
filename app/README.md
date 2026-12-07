@@ -3323,8 +3323,10 @@ builds the rail's model (the sections and the file list) from it.
   unfold (`file-tree.ts`): directories first by name, then the files by name,
   a directory with no file of its own and one directory joined to it
   (`oss/internal/jobs`), each level in from the one above with a quiet guide
-  down its side. The open file's directories stay open; the folds are kept
-  while the page is open. Its rows are buttons: a directory has `aria-expanded`,
+  down its side. Opening a file opens the directories that hold it, and the
+  reader may close them after; the folds are kept per pull request while the
+  page is open, also across other tabs, and a search holds every directory with
+  a match open without recording a fold. Its rows are buttons: a directory has `aria-expanded`,
   `↑` and `↓` move between the rows on show, `→` opens a directory or goes into
   it, `←` closes it or goes out to the one holding it (the page's own `j`/`k`
   and arrow keys stay out of the way while a row has the focus). **Type**
@@ -3339,14 +3341,16 @@ builds the rail's model (the sections and the file list) from it.
   shows its hunks under a header that names the sections explaining it, each a
   link; nothing is pinned under a hunk, since a section's steps and risks are
   read in its Overview. A code chip anywhere on the page opens its file here.
-  `⌘F` (Ctrl+F elsewhere) opens a **find bar** pinned at the top of the diff's
+  `/`, `⌘P`, `⌘F` and `⌘G` go to the pane the reader is in when two versions
+  are compared (the one last clicked or focused, else the current one's).
+  `⌘F` (Ctrl+F elsewhere), when a file is open, opens a **find bar** pinned at the top of the diff's
   column (`find-bar.tsx`): it searches the text of the open file's code lines,
   not their numbers or +/− marks, counts the matches ("3 of 12"), and has
   previous and next buttons, a match-case toggle and a close button. `Enter` and
   `Shift+Enter` (or `⌘G`, and `⇧⌘G` from the bar, which elsewhere opens the pull
   request on GitHub) go to the next and previous match, going round at the
   ends, and `Escape` closes it. The matches are marked with the CSS Custom
-  Highlight API (`::highlight(code-find)` and `code-find-current` in
+  Highlight API (`::highlight(code-find-0)` and `code-find-current-0`, with a `-1` pair for the second of two compared versions, in
   `style.css`, in palette tokens), so the diff is not touched; the current one
   comes to the middle of the panel. The diff is read again when its DOM changes
   (the syntax highlighter swaps the text after the first draw, debounced), when

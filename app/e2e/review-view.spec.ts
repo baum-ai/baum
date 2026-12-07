@@ -287,8 +287,8 @@ test.describe("Files changed navigation", () => {
     await expect(status).toHaveText(`2 of ${total}`);
     // The matches are marked with the highlight registry.
     const marked = await page.evaluate(() => ({
-      all: CSS.highlights.get("code-find")?.size ?? 0,
-      current: CSS.highlights.get("code-find-current")?.size ?? 0,
+      all: CSS.highlights.get("code-find-0")?.size ?? 0,
+      current: CSS.highlights.get("code-find-current-0")?.size ?? 0,
     }));
     expect(marked).toEqual({ all: total, current: 1 });
     await expect(bar).toBeInViewport();

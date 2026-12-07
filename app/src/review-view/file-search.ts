@@ -1,3 +1,4 @@
+import { foldCase } from "./find-in-file";
 import type { ViewFile } from "./model";
 
 /** Where a query's words match a path: the indices of the matched characters.
@@ -5,9 +6,9 @@ import type { ViewFile } from "./model";
  *  characters in order (`rmgo` finds `remote.go`), without regard to case. A
  *  run in the file's name is preferred to one earlier in the path. */
 export function matchPath(path: string, query: string): number[] | null {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldCase(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
-  const text = path.toLowerCase();
+  const text = foldCase(path);
   const nameStart = text.lastIndexOf("/") + 1;
   const marked = new Set<number>();
   for (const word of words) {
