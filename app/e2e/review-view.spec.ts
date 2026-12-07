@@ -239,6 +239,13 @@ test.describe("Files changed navigation", () => {
         }),
       )
       .toEqual({ fits: true, scrolls: true });
+    // Scrolled to its last row, the way to fold it is still at its top.
+    await rail.evaluate((nav) => nav.scrollTo({ top: nav.scrollHeight }));
+    const collapse = rail.getByRole("button", { name: "Collapse sections" });
+    const [box, railBox] = [await collapse.boundingBox(), await rail.boundingBox()];
+    expect(box!.y - railBox!.y).toBeLessThan(40);
+    await collapse.click();
+    await expect(page.getByRole("button", { name: "Expand sections" })).toBeVisible();
   });
 
   test("a directory of the tree folds and unfolds, with the keys too", async ({ page }) => {
