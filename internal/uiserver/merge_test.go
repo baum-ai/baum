@@ -82,6 +82,7 @@ func TestMergeHandler(t *testing.T) {
 		body string
 	}{
 		{&github.MergeError{Code: github.MergeHeadMoved, Message: "moved"}, 409, `"code":"head_moved"`},
+		{&github.MergeError{Code: github.MergeBaseMoved, Message: "base moved"}, 409, `"code":"base_moved"`},
 		{&github.MergeError{Code: github.MergeConflict, Message: "conflicts"}, 409, `"code":"conflict"`},
 		{&github.MergeError{Code: github.MergeBlocked, Message: "protected"}, 422, `"message":"protected"`},
 		{&github.MergeError{Code: github.MergeForbidden, Message: "no"}, 403, `"code":"forbidden"`},

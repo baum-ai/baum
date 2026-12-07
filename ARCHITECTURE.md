@@ -5160,8 +5160,10 @@ takes `{repository, pr, method, head_sha}` and runs GraphQL `mergePullRequest`
 with `expectedHeadOid` set to `head_sha` (`Client.MergePullRequest`), so GitHub
 refuses a pull request whose head moved. Both accept only picked repositories
 (unpicked is `404`), send each document once with no retry, and map GitHub's
-errors to `{code, message}`: `head_moved` and `conflict` and `not_open` are
-`409`, `blocked` (required checks, reviews, branch protection) and
+errors to `{code, message}`: `head_moved`, `base_moved` (GitHub's "Base
+branch was modified"; the routes do not retry it, but the app tries such a
+merge once more after a pause),
+`conflict` and `not_open` are `409`, `blocked` (required checks, reviews, branch protection) and
 `method_not_allowed` are `422`, `forbidden` is `403`, anything else `502`.
 Permission refusals retain GitHub's explanation and direct the user to the
 connection's permissions and scopes. A missing workflow scope explains that

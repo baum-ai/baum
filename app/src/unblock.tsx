@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, CloseButton } from "@baum/viewer/components/ui";
 import { request, type Entry } from "./api";
 import { githubToast } from "./github-toast";
+import { HEAD_MOVED } from "./merge";
 import { useModal } from "./modal";
 import { useToast } from "./toast";
 import { LoadingStatus, NineDots } from "./nine-dots";
@@ -111,11 +112,7 @@ function UnblockDialog<Options extends { head_sha: string }, Result>({
       });
     return () => abort.abort();
   }, [optionsPath, pr.repository, pr.number]);
-  const why = !options
-    ? ""
-    : options.head_sha !== pr.head_sha
-      ? "The pull request has new commits since baum last refreshed. Refresh the inbox and review them first."
-      : refusal(options);
+  const why = !options ? "" : options.head_sha !== pr.head_sha ? HEAD_MOVED : refusal(options);
   const confirm = useRef<HTMLButtonElement>(null);
   const ready = Boolean(options) && !why && !busy && !outcome;
   // Once the write can be sent the confirm button takes the focus from
