@@ -8184,6 +8184,9 @@ dialog.review-dialog {
   list-style: none;
   font-size: var(--text-sm);
 }
+.unit-approval-preview {
+  margin-top: 0.75rem;
+}
 .unit-approval-result li {
   display: flex;
   align-items: baseline;
@@ -8200,6 +8203,22 @@ dialog.review-dialog {
 .unit-merge-pick input {
   flex: none;
   margin-top: 0.2rem;
+}
+/* The approval preview's word: nothing to approve, own pull requests, an
+   outdated review. */
+.unit-approval-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--status-caution-bg);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+.unit-approval-note svg {
+  color: var(--status-caution);
 }
 /* Skipped rows keep the approved rows' icon column. */
 .unit-approval-spacer {

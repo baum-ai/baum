@@ -140,7 +140,7 @@ export function ReviewButton({
         className={cn(SECONDARY, state && `review-button-${state.kind}`, className)}
         title={
           shown && state
-            ? `${shown.said}${state.review.unit ? ` via unit ${state.review.unit.title}` : ""} ${sentWhen(state.review.at)}${state.review.url ? "" : ", in baum only (not on GitHub)"}`
+            ? `${shown.said}${state.review.unit ? ` via ${state.review.unit.kind ?? "unit"} ${state.review.unit.title}` : ""} ${sentWhen(state.review.at)}${state.review.url ? "" : ", in baum only (not on GitHub)"}`
             : undefined
         }
         aria-keyshortcuts="v"
@@ -394,12 +394,12 @@ export function ReviewDialog({
   );
 }
 
-/** "via unit <title>", the title a link to the unit's page: how an
- *  approval given through a review unit names it. */
-export function ViaUnit({ unit }: { unit: { id: string; title: string } }) {
+/** "via unit <title>", or "via stack" or "via group" as it was, the title a
+ *  link to its page: how an approval given through a review unit names it. */
+export function ViaUnit({ unit }: { unit: NonNullable<SentReview["unit"]> }) {
   return (
     <>
-      via unit{" "}
+      via {unit.kind ?? "unit"}{" "}
       <ViewerLink
         href={appURL(`?group=${encodeURIComponent(unit.id)}`)}
         className="review-via-unit"

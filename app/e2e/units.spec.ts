@@ -684,11 +684,9 @@ test("a sprint unit marks its commits without a pull request", async ({ page }) 
   );
   await page.getByRole("button", { name: "Approve unit…" }).click();
   const dialog = page.getByRole("dialog", { name: "Approve unit" });
-  await expect(
-    dialog.getByText("Its 2 commits without a pull request are approved in baum only.", {
-      exact: false,
-    }),
-  ).toBeVisible();
+  const preview = dialog.getByRole("list", { name: "Approval preview" });
+  await expect(preview.getByText("Will approve 73f2411 Update justfile")).toBeVisible();
+  await expect(preview.getByText("No pull request: approved in baum only")).toBeVisible();
   await dialog.getByRole("button", { name: "Approve" }).click();
   const result = dialog.getByRole("list", { name: "Approval" });
   await expect(result.getByText("Approved 73f2411 Update justfile")).toBeVisible();
@@ -981,6 +979,19 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
     ],
   };
   await approve();
+  // The dialog first lists what approving would do, and says the review is
+  // out of date for the one that changed.
+  const preview = dialog.getByRole("list", { name: "Approval preview" });
+  await expect(preview.getByText("Will approve #7 Reuse the existing PR page")).toBeVisible();
+  await expect(
+    preview.getByText("Will skip #11 A branch behind its base: changed since this review"),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(
+      "This review is out of date for one pull request. Regenerate it to approve it.",
+    ),
+  ).toBeVisible();
+  expect(asked.at(-1)).toEqual({ version: 2, message: "", github: false, dry_run: true });
   await dialog.getByLabel("Summary (optional)").fill("The unit reads well.");
   await dialog.getByRole("button", { name: "Approve" }).click();
   await expect(result.getByText("Approved #7 Reuse the existing PR page")).toBeVisible();
@@ -1004,7 +1015,11 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
         head_sha: "abc1234",
         url: "https://github.com/acme/demo/pull/7#pullrequestreview-1",
       },
-      { number: 11, head_sha: "abc1234", error: "GitHub refused the review." },
+      {
+        number: 11,
+        head_sha: "abc1234",
+        error: "GitHub refused: Resource not accessible by integration",
+      },
     ],
     skipped: [{ number: 12, reason: "not_reviewed" }],
   };
@@ -1016,7 +1031,11 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
     "href",
     "https://github.com/acme/demo/pull/7#pullrequestreview-1",
   );
-  await expect(result.getByText("Not on GitHub: GitHub refused the review.")).toBeVisible();
+  await expect(
+    result.getByText(
+      "Approved in baum only — GitHub refused: Resource not accessible by integration",
+    ),
+  ).toBeVisible();
   // One that joined the unit after its review is not in it.
   await expect(
     result.getByText("Skipped #12 Keep the review head readable: not in this review"),
@@ -1552,4 +1571,132 @@ test("Settings chooses the agent and model of unit reviews, saved by the daemon"
   await page.reload();
   await expect(agent).toHaveValue("");
   await expect(section.getByLabel("Model", { exact: true })).toHaveCount(0);
+});
+
+test("a unit of only the reader's own open pull requests cannot be approved", async ({ page }) => {
+  // #10 and #11 are the reader's own in the fixture.
+  const own = [
+    { number: 10, title: "An automatically reviewed change", state: "open" },
+    { number: 11, title: "A branch behind its base", state: "open" },
+  ];
+  await routeUnit(page, { groups: [unitGroup({ versions: 2 }, [10, 11])], unit: unitView(own) });
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  const button = page.getByRole("button", { name: "Approve unit…" });
+  await expect(button).toBeDisabled();
+  await expect(page.locator("span", { has: button })).toHaveAttribute(
+    "title",
+    "Every open pull request in this unit is your own, and GitHub doesn't let you approve your own pull request.",
+  );
+});
+
+test("approving a unit through the daemon previews, approves and links the unit", async ({
+  page,
+}) => {
+  await signIn(page);
+  const groups = (await (
+    await page.request.get(new URL("api/groups", page.url()).href)
+  ).json()) as {
+    groups: ReviewGroup[];
+  };
+  const unit = groups.groups.find((g) => g.name === "Approve the fork's change")!;
+  const reset = async () => {
+    // Leave #9's review record as the fixture had it for the other tests,
+    // after leaving the page, whose window would save it again.
+    const url = new URL("api/ui-state/review?key=acme%2Fdemo%239", page.url()).href;
+    const origin = new URL(url).origin;
+    await page.goto("about:blank");
+    const record = (await (await page.request.get(url)).json()) as { revision: number };
+    const written = await page.request.put(url, {
+      headers: { Origin: origin },
+      data: {
+        revision: record.revision,
+        mutation_id: `e2e-unit-approval:${Date.now()}`,
+        value: { comments: [], note: "", sent: [] },
+      },
+    });
+    expect(written.status()).toBe(200);
+  };
+  try {
+    await go(page, `page=pulls&group=${unit.id}`);
+    await page.getByRole("button", { name: "Approve unit…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Approve unit" });
+    const preview = dialog.getByRole("list", { name: "Approval preview" });
+    await expect(preview.getByText("Will approve #9 A fork requiring confirmation")).toBeVisible();
+    // Merged as the decision log knows it, and one known nowhere.
+    await expect(preview.getByText("Will skip #41 Name the fork's remote: merged")).toBeVisible();
+    await expect(
+      preview.getByText(/Will skip #40.*: its current state is not known/),
+    ).toBeVisible();
+    await shoot(page, "unit-approve-preview");
+    // Posting to GitHub asks again. The approval here stays in baum: the
+    // fixture's GitHub connection depends on the specs before (posting is
+    // covered by approve_test.go).
+    const github = dialog.getByRole("checkbox", {
+      name: /Also approve each pull request on GitHub/,
+    });
+    await github.check();
+    await expect(preview.getByText("Will approve #9 A fork requiring confirmation")).toBeVisible();
+    await github.uncheck();
+    await expect(preview.getByText("Will approve #9 A fork requiring confirmation")).toBeVisible();
+    await dialog.getByRole("button", { name: "Approve" }).click();
+    const result = dialog.getByRole("list", { name: "Approval", exact: true });
+    await expect(result.getByText("Approved #9 A fork requiring confirmation")).toBeVisible();
+    await expect(result.getByText("Skipped #41 Name the fork's remote: merged")).toBeVisible();
+    await shoot(page, "unit-approve-result");
+    await dialog.getByRole("button", { name: "Done" }).click();
+
+    // Nothing is left to approve: the preview says so and Approve is off.
+    await page.getByRole("button", { name: "Approve unit…" }).click();
+    await expect(
+      preview.getByText(
+        "Will skip #9 A fork requiring confirmation: already approved at this commit",
+      ),
+    ).toBeVisible();
+    await expect(dialog.getByText("Nothing in this unit can be approved now.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Approve" })).toBeDisabled();
+    await shoot(page, "unit-approve-nothing");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // The pull request's page says it was approved via the unit.
+    await go(page, "repository=acme%2Fdemo&pr=9");
+    await expect(page.locator("[data-review-button]").first()).toHaveAttribute(
+      "title",
+      /^You approved this via unit Approve the fork's change/,
+    );
+  } finally {
+    await reset();
+  }
+});
+
+test("a preview that could not be read is tried again", async ({ page }) => {
+  await routeUnit(page, { groups: [unitGroup({ versions: 2 })], unit: unitView(OPEN) });
+  let fail = true;
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/approve`),
+    (route) =>
+      fail
+        ? route.fulfill({
+            status: 503,
+            json: {
+              code: "unavailable",
+              message: "The pull requests' current state could not be read. Try again.",
+            },
+          })
+        : route.fulfill({
+            json: { version: 2, approved: [{ number: 7, head_sha: "abc1234" }], skipped: [] },
+          }),
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "Approve unit…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve unit" });
+  await expect(
+    dialog.getByText("The pull requests' current state could not be read.", { exact: false }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Approve" })).toBeDisabled();
+  fail = false;
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect(dialog.getByText("Will approve #7 Reuse the existing PR page")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Approve" })).toBeEnabled();
 });

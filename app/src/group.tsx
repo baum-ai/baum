@@ -221,6 +221,9 @@ function StackPage({ group, entries, cloneFor, refresh, revision, changed }: Gro
                   version={0}
                   unit={unit}
                   noun="stack"
+                  entries={entries.filter((e) =>
+                    sameRepository(e.pull_request.repository, group.repository),
+                  )}
                 />
                 <UnitMergeButton
                   unit={unit}
@@ -949,6 +952,9 @@ function GroupReviewPage({
                     version={doc.review.version}
                     unit={unit}
                     noun={noun}
+                    entries={entries.filter((e) =>
+                      sameRepository(e.pull_request.repository, group.repository),
+                    )}
                   />
                 ) : null}
                 {unit ? (

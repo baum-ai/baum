@@ -2,12 +2,14 @@ package uiserver_test
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/integrations"
 	"github.com/baum-ai/baum/internal/reviewgroups"
+	"github.com/baum-ai/baum/internal/store"
 )
 
 // seedUnits gives the browser fixture review units for the pull request
@@ -117,4 +119,48 @@ func fixtureUnitIssues(_ context.Context, keys []string) map[string]integrations
 		}
 	}
 	return out
+}
+
+// approvalUnitTitle names the fixture's unit for approving through the real
+// handler (e2e/units.spec.ts): it holds #9, open and reviewed at its head,
+// #41, merged and known only to the decision log, and #40, reviewed but
+// known nowhere. #9 is the only one the lists show, so they keep their rows.
+const approvalUnitTitle = "Approve the fork's change"
+
+func seedApprovalUnit(groups *reviewgroups.Store, decided *decisionlog.Store, versions *store.Store, head string) error {
+	ctx := context.Background()
+	merged := time.Now().Add(-72 * time.Hour)
+	if err := decided.SavePulls(ctx, "acme/demo", []github.ListedPull{{Number: 41, Title: "Name the fork's remote", State: "closed",
+		HeadRef: "sam/fork-remote", HeadSHA: "4141414", BaseRef: "main", BaseSHA: "0000000",
+		CreatedAt: merged.Add(-time.Hour), UpdatedAt: merged, MergedAt: &merged, ClosedAt: &merged}}, "", time.Time{}); err != nil {
+		return err
+	}
+	pull := func(number int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(number), Method: "issue_named", Confidence: 1, Reason: "Names DEMO-77."}
+	}
+	units, err := groups.ReplaceUnits(ctx, "acme/demo", "linear_issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFeature,
+		Title: approvalUnitTitle, Intent: "Let a fork's pull request be reviewed and approved.", Reasons: []string{"Pull requests naming DEMO-77."},
+		Members: []reviewgroups.Member{pull(9), pull(41), pull(40)}}})
+	if err != nil {
+		return err
+	}
+	// The unit's review is the fixture's review of #7, covering the members.
+	latest, err := versions.Latest(ctx, store.Key{Repository: "acme/demo", Number: 7})
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(latest.Document, &doc); err != nil {
+		return err
+	}
+	review := doc["review"].(map[string]any)
+	review["version"], review["previous_version"] = 1, nil
+	doc["stack"] = map[string]any{"title": approvalUnitTitle, "members": []reviewgroups.ReviewedMember{
+		{Number: 9, HeadSHA: head, ReviewVersion: 1}, {Number: 41, HeadSHA: "4141414", ReviewVersion: 1}, {Number: 40, HeadSHA: "4040404", ReviewVersion: 1}}}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return groups.Put(ctx, units[0].ID, 0, store.Version{Metadata: store.Metadata{Version: 1, Head: head,
+		GeneratedAt: time.Now().UTC().Format(time.RFC3339), Backend: "claude", Model: "claude-sonnet-4-5"}, Document: raw})
 }

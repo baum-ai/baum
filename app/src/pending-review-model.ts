@@ -99,8 +99,10 @@ export type SentReview = {
   head?: string;
   note: string;
   comments: { title: string; where: string; body: string }[];
-  /** The review unit it was approved through, from the unit's page. */
-  unit?: { id: string; title: string };
+  /** The review unit it was approved through, from the unit's page, and
+   *  what it is: a stack, a person's group or a unit (absent before kinds
+   *  were kept: a unit). */
+  unit?: { id: string; title: string; kind?: "unit" | "group" | "stack" };
 };
 
 /** How many sent reviews a pull request's record keeps, the latest. */
