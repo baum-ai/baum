@@ -1210,14 +1210,16 @@ requests they opened or made commits in form a unit.
 
 ## Time-window scoper
 
-`WindowScoper` (`time_window`) makes a unit per sprint of the last 30 days
-(`LinearWindow`): the pull requests and the commits without a pull request
-that landed in it. It makes no model call.
+`WindowScoper` (`time_window`) makes a unit per sprint, of the sprint under
+way and the one before it: the pull requests and the commits without a pull
+request that landed in it. It reads their work from the start of the
+earlier, however far back that is. It makes no model call.
 
-- **Sprints.** With Linear connected (`linear.Provider.Cycles`), the cycles
-  of the first team, of the first three issue key prefixes the repository's
-  recent branches name, that has cycles overlapping the 30 days. Otherwise,
-  and when Linear is not connected, windows of the repository's
+- **Sprints.** With Linear connected (`linear.Provider.Cycles`), the last
+  two cycles of the first team, of the first three issue key prefixes the
+  repository's recent branches name, whose cycles of the last 16 weeks (two
+  of Linear's longest) reach into the last 30 days (`LinearWindow`).
+  Otherwise, and when Linear is not connected, windows of the repository's
   `unit_window_days` (`repos.Settings.WindowDays`, two weeks by default, 7 to
   28 days), starting on a Monday (UTC) every so many days, so a window keeps
   its dates from run to run. A failed Linear request fails the run, and the
@@ -1226,7 +1228,7 @@ that landed in it. It makes no model call.
   (`merged_in_window`, 1), and each open one, not a draft, last updated in
   it (`open_in_window`, 0.8). Bots' pull requests are left out.
 - **Commits without a pull request.** `Mainline` reads the default branch's
-  first-parent history in the 30 days (`LocalMainline`: fetched from the
+  first-parent history in the two sprints (`LocalMainline`: fetched from the
   first available clone's remote into `gitlocal.DefaultRef`, at most
   `gitlocal.MaxFirstParentCommits`). A commit is left out when a pull
   request holds it: a pull request's merge commit or one of its commits (the
@@ -1238,8 +1240,6 @@ that landed in it. It makes no model call.
   are members (`pushed_in_window`, 0.9), each with the day it landed; their
   subjects and authors are kept in `window_commit` for the unit's page
   (`UnitFacts`). A default branch that cannot be read fails the run.
-- **Recent sprints.** Only the sprint under way and the one before it make
-  units; older sprints of the 30 days make none.
 - **Linked work.** Inside a sprint, pull requests that share a link make a
   unit of their own: the sub-issue tree root of a Linear issue key their
   branch, title or closing words name, a root session that opened them or
@@ -1248,22 +1248,35 @@ that landed in it. It makes no model call.
   fork's head branch links nothing. Only keys Linear knows link, read with
   their ancestors through `Issues` (`linear.Provider.LookupIssues`); without
   Linear, keys of the teams the repository's branches name
-  (`issuePrefixes`). The unit is titled with the sprint and the issue most
-  of it names, with the issue's title, else the target branch, else its
-  first pull request's title, and a reason says what links its pull
-  requests. Pull requests no link joins that name issues of one Linear
-  project make a unit titled with the project.
-- **Units.** A sprint with no work makes no unit. The title is the sprint's
-  dates ("Nov 16 – Nov 29, 2026"), led by the cycle's name for a cycle; the
-  intent is the cycle's description, else what the unit holds ("2 pull
-  requests merged, 1 open pull request and 3 commits that landed on main
-  without a pull request"). The pull requests no link joins, with the
-  commits, make the sprint's other unit. A linked unit or the other unit of
-  more than 8 pull requests or 24 commits (`maxUnitCommits`: each commit's
-  evidence takes a share of the unit review's 64 KiB) is cut by time into
-  the fewest parts that fit, as even as the kind needing the most parts
-  comes, titled "(1 of 2)" and so on. Its kind is the one most of its pull
-  requests' sessions give, else `feature`.
+  (`issuePrefixes`). A reason says what links its pull requests. Pull
+  requests no link joins that name issues of one Linear project make the
+  project's unit.
+- **Units.** A sprint with no work makes no unit. The pull requests no link
+  joins, with the commits, make the sprint's other unit. A unit of more than
+  8 pull requests or 24 commits (`maxUnitCommits`: each commit's evidence
+  takes a share of the unit review's 64 KiB) is cut by time into the fewest
+  parts that fit, as even as the kind needing the most parts comes: merged
+  pull requests by when they merged, open ones by when they were opened (so
+  an update to one leaves the parts as they are; when it was last updated
+  only places it in a sprint), commits by when they landed. A reason says
+  how ("The sprint's other work (131 pull requests) is cut into 17 parts;
+  this is part 17."). Its kind is the one most of its pull requests'
+  sessions give, else `feature`.
+- **Titles and intents.** Each part is named from its own pull requests,
+  leading with the work, then the sprint's days, then its part: "WID-9
+  Sync the timeline · Nov 30 – Dec 13 (2 of 5)". The part ends the title, as
+  the chooser reads a split there (`reviewgroups.Choose`). A linked part is
+  named by the key of the issue most of its pull requests name, which the
+  Linear source reads, with the issue's title (without Linear, the title of
+  its first pull request naming it), else the target branch, else its first
+  pull request's title; a project's unit by the project; the other unit by
+  the cycle's name, else "Other work" beside other units, else the sprint's
+  dates alone ("Nov 16 – Nov 29, 2026"). The work is cut to 60 characters so
+  the dates and part stay in sight. The intent is the issue's description,
+  the project's, or for the other unit the cycle's; else what the unit
+  holds, naming its first three members ("2 pull requests merged and 3
+  commits that landed on main without a pull request. Among them:
+  “Cache sessions”, “Fix the typo” and 3 more.").
 - **Identity.** A unit keeps the ID of the current unit, else of the removed
   one, sharing most of its members.
 - `baum internal units <owner/name> --run time_window` runs it once through
@@ -1275,8 +1288,8 @@ that landed in it. It makes no model call.
 current version (Feature log, above) that has open pull requests. It makes
 no model call.
 
-- **Members.** The feature's open pull requests, not bots' (`in_feature`,
-  1). Its merged and closed ones are not members: the feature source reads
+- **Members.** The feature's open pull requests, not drafts or bots'
+  (`in_feature`, 1), as a sprint leaves them out. Its merged and closed ones are not members: the feature source reads
   the feature's other pull requests, with their summaries, as the unit
   review's context (Review unit sources). A feature merged into another
   makes none. A feature of more than 8 open pull requests is cut, as the
