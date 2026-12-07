@@ -26,6 +26,7 @@ import { FindBar } from "./find-bar";
 import { filterFiles, matchPath } from "./file-search";
 import { useFileGrouping } from "./file-grouping";
 import { buildFileTree, treeFiles, visibleRows, type TreeRow } from "./file-tree";
+import { REVIEW_BAR_PX } from "@baum/viewer/components/review-header";
 import { scrollerOf } from "@baum/viewer/components/scroller";
 import {
   FILE_GROUPINGS,
@@ -224,19 +225,39 @@ export function CodeTab({
     const row = nav?.querySelector<HTMLElement>("[data-cursor]");
     if (nav && row) revealIn(nav, row);
   }, [cursorPath]);
-  // The list is as tall as the panel that scrolls it, so it never runs past
-  // what is on screen while it holds its place.
+  // The list ends at the bottom of what is on screen, wherever its top is:
+  // below the tab's head before the page scrolls, under the review's bar once
+  // it holds its place. So its last rows are reached by scrolling the list
+  // alone, never the page.
   useEffect(() => {
     const nav = fileList.current;
     if (!nav) return;
     const scroller = scrollerOf(nav);
-    const size = () => nav.style.setProperty("--files-max", `${scroller.clientHeight}px`);
+    const page =
+      scroller === (globalThis.document.scrollingElement ?? globalThis.document.documentElement);
+    let frame = 0;
+    let written = "";
+    const size = () => {
+      frame = 0;
+      const area = page ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+      const top = Math.max(nav.getBoundingClientRect().top, area.top + REVIEW_BAR_PX);
+      const value = `${Math.max(120, Math.floor(area.bottom - top))}px`;
+      if (value === written) return;
+      written = value;
+      nav.style.setProperty("--files-max", value);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(size);
+    };
     size();
-    window.addEventListener("resize", size);
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(size);
+    window.addEventListener("scroll", schedule, { capture: true, passive: true });
+    window.addEventListener("resize", schedule);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     observer?.observe(scroller);
     return () => {
-      window.removeEventListener("resize", size);
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("resize", schedule);
       observer?.disconnect();
     };
   }, [hasFiles]);
@@ -308,7 +329,7 @@ export function CodeTab({
       <nav
         ref={fileList}
         aria-label="Changed files"
-        className="-m-1 min-w-0 scroll-py-1 space-y-3 self-start overflow-y-auto p-1 @max-lg:max-h-[22vh] @lg:sticky @lg:top-0 @lg:max-h-[var(--files-max,70vh)] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-sm [&::-webkit-scrollbar-thumb]:bg-(--text-tertiary)"
+        className="-m-1 min-w-0 scroll-py-1 space-y-3 self-start overflow-y-auto p-1 @max-lg:max-h-[22vh] @lg:sticky @lg:top-12 @lg:max-h-[var(--files-max,70vh)] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-sm [&::-webkit-scrollbar-thumb]:bg-(--text-tertiary)"
       >
         <div className="relative">
           <SearchIcon
