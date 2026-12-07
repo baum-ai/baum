@@ -7,6 +7,7 @@ import { ListRow } from "@baum/viewer/components/list-row";
 import { usePreferences, type HowItWorksChoice, type PageModifier } from "./preferences";
 import { PlanUsageSettings } from "./plan-usage-settings";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -46,6 +47,7 @@ import {
   type Automatic,
   type AutomaticStatus,
   type Clone,
+  DEFAULT_UNIT_SCOPERS,
   type UnitScoper,
   UNIT_SCOPERS,
   type Entry,
@@ -1884,7 +1886,7 @@ export function SettingsPage({
   const nav: { id: SettingsSection; sub: string; tone?: Tone; count?: number }[] = [
     {
       id: "general",
-      sub: "Keyboard and plan usage",
+      sub: "Keyboard, lists and plan usage",
     },
     {
       id: "appearance",
@@ -3202,32 +3204,56 @@ function RepositoryReviews({
             onChange={(event) => change({ decisions: event.target.checked })}
           />
         </SettingRow>
-        <SettingRow
-          label="Review units"
-          detail="Each grouping that is on makes its own units. Stacks and groups you make are always on."
-        />
+      </div>
+      <div className="settings-subhead-block">
+        <h3 id="repository-units-heading" className="settings-subhead">
+          Review units
+        </h3>
+        <p id="repository-units-detail" className="settings-row-detail">
+          Each grouping on makes its own units. Where they overlap, baum shows one per piece of
+          work, preferring the firmest link and whole units over parts; a unit's page lists the
+          others. Stacks and groups you make are always units.
+        </p>
+      </div>
+      <div
+        role="group"
+        aria-labelledby="repository-units-heading"
+        aria-describedby="repository-units-detail"
+        className="local-panel settings-list"
+      >
         {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
-          <SettingRow
-            key={scoper}
-            label={name}
-            htmlFor={`repository-unit-scoper-${scoper}`}
-            detail={detail}
-          >
-            <input
-              id={`repository-unit-scoper-${scoper}`}
-              type="checkbox"
-              role="switch"
-              className="local-switch"
-              checked={draft.scopers.includes(scoper)}
-              onChange={(event) =>
-                change({
-                  scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
-                    id === scoper ? event.target.checked : latest.current.scopers.includes(id),
-                  ),
-                })
+          <Fragment key={scoper}>
+            <SettingRow
+              label={name}
+              htmlFor={`repository-unit-scoper-${scoper}`}
+              detail={
+                !draft.decisions && (scoper === "session" || scoper === "feature")
+                  ? `${detail} Needs Capture decisions.`
+                  : detail
               }
-            />
-          </SettingRow>
+            >
+              <input
+                id={`repository-unit-scoper-${scoper}`}
+                type="checkbox"
+                role="switch"
+                className="local-switch"
+                checked={draft.scopers.includes(scoper)}
+                onChange={(event) =>
+                  change({
+                    scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
+                      id === scoper ? event.target.checked : latest.current.scopers.includes(id),
+                    ),
+                  })
+                }
+              />
+            </SettingRow>
+            {scoper === "linear_project" &&
+            (draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project")) ? (
+              <div className="settings-row-notice">
+                <LinearConnectPrompt needed="Linear issues and Linear projects make no units until Linear is connected." />
+              </div>
+            ) : null}
+          </Fragment>
         ))}
         {draft.scopers.includes("time_window") ? (
           <SettingRow
@@ -3250,18 +3276,25 @@ function RepositoryReviews({
           </SettingRow>
         ) : null}
       </div>
-      {draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project") ? (
-        <LinearConnectPrompt needed="this repository's Linear issue and project units need it." />
-      ) : null}
+      <p
+        id="repository-units-none"
+        role="status"
+        className="settings-row-detail settings-caution settings-live"
+      >
+        {draft.scopers.length === 0
+          ? "With every grouping off, only stacks and groups you make are units."
+          : null}
+      </p>
     </section>
   );
 }
 
-/** The scopers a repository runs, in the setting's order; the daemon
- *  stores every one as absent. */
+/** The scopers a repository runs, in the setting's order: the daemon
+ *  stores the default set as absent, and an older app's pick is on too. */
 function storedScopers(clone: Clone): UnitScoper[] {
-  const stored = clone.settings.unit_scopers;
-  return UNIT_SCOPERS.map((s) => s.id).filter((id) => !stored || stored.includes(id));
+  const stored = clone.settings.unit_scopers ?? DEFAULT_UNIT_SCOPERS;
+  const picked = clone.settings.unit_scoper;
+  return UNIT_SCOPERS.map((s) => s.id).filter((id) => id === picked || stored.includes(id));
 }
 
 /** What a repository has going on: its open pull requests, when baum last
@@ -3701,7 +3734,7 @@ function GeneralSection() {
       <SectionHead
         id="settings-general-heading"
         title="General"
-        detail="Keyboard and plan usage preferences on this device."
+        detail="Keyboard, lists and plan usage preferences on this device."
       />
       {error ? (
         <Alert>
@@ -3742,6 +3775,24 @@ function GeneralSection() {
             className="local-switch"
             checked={preferences.key_hints}
             onChange={(event) => update({ key_hints: event.target.checked })}
+          />
+        </SettingRow>
+      </div>
+      <h3 className="settings-subhead">Pull requests</h3>
+      <div className="local-panel settings-list">
+        <SettingRow
+          label="Group review units"
+          htmlFor="pull-request-units"
+          detail="Show the pull requests of a review unit as one row in the Pull requests list. The Inbox always does."
+        >
+          <input
+            id="pull-request-units"
+            disabled={!ready}
+            type="checkbox"
+            role="switch"
+            className="local-switch"
+            checked={preferences.pull_request_units}
+            onChange={(event) => update({ pull_request_units: event.target.checked })}
           />
         </SettingRow>
       </div>

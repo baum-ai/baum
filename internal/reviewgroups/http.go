@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baum-ai/baum/internal/locallink"
@@ -48,13 +50,18 @@ type API struct {
 	// Reviewer posts a unit's approvals to GitHub when asked; nil refuses
 	// posting them.
 	Reviewer Reviewer
-	// Facts reads a unit's members' states, as UnitsAPI.Facts; a reviewed
-	// member that closed unmerged outdates the unit's review. Nil reads none.
-	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
 	// Rescope runs the named scopers of the repository and chooses again,
-	// after "Use this grouping" replaced their units, so the work only those
-	// units held has a unit at once; nil leaves it to their next run.
+	// after a person's change of a unit: at once for "Use this grouping",
+	// after the answer for the other changes (rescope). nil leaves it to the
+	// scopers' next run.
 	Rescope func(ctx context.Context, repository string, scopers []string)
+
+	// rescoping counts the Rescope runs a change started and has not ended;
+	// they run in life, which Close cancels.
+	rescoping sync.WaitGroup
+	lifeOnce  sync.Once
+	life      context.Context
+	stop      context.CancelFunc
 
 	patches chan struct{}
 	// patcher is the Patcher Handler made when Patch was nil; Close closes it.
@@ -67,6 +74,18 @@ func (h *API) Close() {
 	if h.patcher != nil {
 		h.patcher.Close()
 	}
+	// Rescope runs still going stop and are waited for, before the stores
+	// they write close.
+	h.lifetime()
+	h.stop()
+	h.rescoping.Wait()
+}
+
+// lifetime is the context of the API's own work after an answer, which
+// Close cancels.
+func (h *API) lifetime() context.Context {
+	h.lifeOnce.Do(func() { h.life, h.stop = context.WithCancel(context.Background()) })
+	return h.life
 }
 
 // View is a group as the API answers it. A stack group has no combined
@@ -229,11 +248,12 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 // or "closed"), as Facts reads them; none without Facts or when it fails,
 // since they only mark a unit review outdated and count a unit's done work.
 func (h *API) memberStates(ctx context.Context, repository string, pulls []int) map[int]string {
-	if h.Facts == nil || len(pulls) == 0 {
+	if h.Store.Facts == nil || len(pulls) == 0 {
 		return nil
 	}
-	facts, err := h.Facts(ctx, repository, pulls, nil, nil)
+	facts, err := h.Store.Facts(ctx, repository, pulls, nil, nil)
 	if err != nil {
+		slog.Debug("review groups: read unit members' states", "repository", repository, "error", err)
 		return nil
 	}
 	out := map[int]string{}
@@ -476,12 +496,13 @@ func openJoining(snapshot reviewindex.Snapshot, g Group, members []int) error {
 	return nil
 }
 
-// answer responds with the view of g, read again as Reviewable reads it so
-// a unit has its unit, or with err.
+// answer responds with the view of g after a change, read again as
+// Reviewable reads it so a unit has its unit, or with err. A candidate the
+// person keeps, which a change leaves not chosen, is read too.
 func (h *API) answer(w http.ResponseWriter, r *http.Request, status int, g Group, err error) {
 	var unit *Unit
 	if err == nil {
-		g, unit, err = h.Store.Reviewable(r.Context(), g.ID)
+		g, unit, err = h.Store.reviewable(r.Context(), liveUnits, g.ID)
 	}
 	if err != nil {
 		fail(w, err)
@@ -498,12 +519,45 @@ func (h *API) answer(w http.ResponseWriter, r *http.Request, status int, g Group
 // Update is what PATCH /api/groups/{id} does: Store.UpdateWith, then
 // Changed after a save. A proposal's save goes through it too.
 func (h *API) Update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, error) {
-	g, err := h.Store.UpdateWith(ctx, id, edit, remove...)
+	g, rescope, displaced, err := h.Store.update(ctx, id, edit, remove...)
 	if err != nil {
 		return Group{}, err
 	}
+	if rescope {
+		h.rescope(g.Repository, scopersOf(displaced))
+	}
 	h.changed()
 	return g, nil
+}
+
+// scopersOf names the scopers of units, each once.
+func scopersOf(units []Unit) []string {
+	var scopers []string
+	for _, u := range units {
+		if name := cmp.Or(u.TakenFrom, u.Scoper); !slices.Contains(scopers, name) {
+			scopers = append(scopers, name)
+		}
+	}
+	return scopers
+}
+
+// rescope runs after a unit's change, without holding up its answer, the
+// scopers of the units the change took open work from and chooses again
+// (Rescope; with no scopers, it only chooses), so work a unit gave up has a
+// unit soon, then tells the app (Changed). It runs until Close.
+func (h *API) rescope(repository string, scopers []string) {
+	if h.Rescope == nil {
+		return
+	}
+	life := h.lifetime()
+	h.rescoping.Add(1)
+	go func() {
+		defer h.rescoping.Done()
+		h.Rescope(life, repository, scopers)
+		if life.Err() == nil {
+			h.changed()
+		}
+	}()
 }
 
 // combine serves POST /api/groups/{id}/combine {"unit"}: Store.Combine of
@@ -515,15 +569,19 @@ func (h *API) combine(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &request) {
 		return
 	}
-	g, err := h.Store.Combine(r.Context(), r.PathValue("id"), request.Unit)
+	g, displaced, err := h.Store.Combine(r.Context(), r.PathValue("id"), request.Unit)
 	if err == nil {
+		if len(displaced) > 0 {
+			h.rescope(g.Repository, scopersOf(displaced))
+		}
 		h.changed()
 	}
 	h.answer(w, r, http.StatusOK, g, err)
 }
 
 // split serves POST /api/groups/{id}/split {"name","members":[Ref]}:
-// Store.Split, answering the new unit (201).
+// Store.Split, answering the new unit (201). The scoper of the unit split
+// runs again after the answer, so work it left has a unit.
 func (h *API) split(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name    string `json:"name"`
@@ -532,8 +590,9 @@ func (h *API) split(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &request) {
 		return
 	}
-	g, err := h.Store.Split(r.Context(), r.PathValue("id"), request.Name, request.Members)
+	g, rescope, err := h.Store.split(r.Context(), r.PathValue("id"), request.Name, request.Members)
 	if err == nil {
+		h.rescope(g.Repository, scopersOf(rescope))
 		h.changed()
 	}
 	h.answer(w, r, http.StatusCreated, g, err)
@@ -550,16 +609,10 @@ func (h *API) use(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, replaced, err := h.Store.UseUnit(r.Context(), r.PathValue("id"), request.From)
+	if scopers := scopersOf(replaced); err == nil && h.Rescope != nil && len(scopers) > 0 {
+		h.Rescope(r.Context(), g.Repository, scopers)
+	}
 	if err == nil {
-		var scopers []string
-		for _, u := range replaced {
-			if name := cmp.Or(u.TakenFrom, u.Scoper); !slices.Contains(scopers, name) {
-				scopers = append(scopers, name)
-			}
-		}
-		if h.Rescope != nil && len(scopers) > 0 {
-			h.Rescope(r.Context(), g.Repository, scopers)
-		}
 		h.changed()
 	}
 	h.answer(w, r, http.StatusOK, g, err)

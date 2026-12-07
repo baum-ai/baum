@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/discovery"
@@ -22,8 +23,12 @@ type fakeRegistry []repos.Repository
 func (r fakeRegistry) Repositories(context.Context) ([]repos.Repository, error) { return r, nil }
 
 type apiFixture struct {
-	store   *Store
-	server  *httptest.Server
+	store  *Store
+	api    *API
+	server *httptest.Server
+	// mu guards changed and rescoped, which Rescope's runs after a change's
+	// answer write too.
+	mu      sync.Mutex
 	changed int
 	// rescoped are the scopers each Rescope ran.
 	rescoped [][]string
@@ -37,6 +42,15 @@ type apiFixture struct {
 func newAPI(t *testing.T) *apiFixture {
 	t.Helper()
 	f := &apiFixture{store: openStore(t), heads: map[int]string{}}
+	f.store.Facts = func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
+		out := MemberFacts{Pulls: map[int]PullFacts{}}
+		for _, n := range pulls {
+			if f.closed[n] {
+				out.Pulls[n] = PullFacts{State: "closed"}
+			}
+		}
+		return out, nil
+	}
 	api := &API{
 		Store:    f.store,
 		Registry: fakeRegistry{{Repository: "acme/demo", Clones: []repos.Clone{{ID: "c1", Path: "/clone", Repository: "acme/demo", Available: true}}}, {Repository: "acme/other"}},
@@ -47,16 +61,11 @@ func newAPI(t *testing.T) *apiFixture {
 			}
 			return reviewindex.Snapshot{Entries: entries}, nil
 		},
-		Changed: func() { f.changed++ },
-		Rescope: func(_ context.Context, _ string, scopers []string) { f.rescoped = append(f.rescoped, scopers) },
-		Facts: func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
-			out := MemberFacts{Pulls: map[int]PullFacts{}}
-			for _, n := range pulls {
-				if f.closed[n] {
-					out.Pulls[n] = PullFacts{State: "closed"}
-				}
-			}
-			return out, nil
+		Changed: func() { f.mu.Lock(); f.changed++; f.mu.Unlock() },
+		Rescope: func(_ context.Context, _ string, scopers []string) {
+			f.mu.Lock()
+			f.rescoped = append(f.rescoped, scopers)
+			f.mu.Unlock()
 		},
 		Patch: func(_ context.Context, request locallink.PatchRequest) (locallink.PatchResult, error) {
 			f.patches = append(f.patches, request)
@@ -70,9 +79,27 @@ func newAPI(t *testing.T) *apiFixture {
 			return locallink.FileResult{Available: true, Content: "package a\n"}, nil
 		},
 	}
+	f.api = api
+	t.Cleanup(api.Close)
 	f.server = httptest.NewServer(api.Handler())
 	t.Cleanup(f.server.Close)
 	return f
+}
+
+// settle waits for the Rescope runs changes started after answering, and
+// returns how often the app was told of a change and the scopers each run
+// that named some ran (a run naming none only chooses again).
+func (f *apiFixture) settle() (int, [][]string) {
+	f.api.rescoping.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	named := [][]string{}
+	for _, scopers := range f.rescoped {
+		if len(scopers) > 0 {
+			named = append(named, scopers)
+		}
+	}
+	return f.changed, named
 }
 
 func (f *apiFixture) do(t *testing.T, method, path, body string) (int, []byte) {

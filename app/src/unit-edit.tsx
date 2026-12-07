@@ -7,6 +7,7 @@ import {
   navigate,
   request,
   sameRepository,
+  splitDone,
   type Entry,
   type ReviewGroup,
 } from "./api";
@@ -83,6 +84,16 @@ export function useUnitEdit({
     }
   };
   const members = unit ? memberChoices(unit).length : 0;
+  // A unit keeps at least one open pull request or commit: its last one
+  // cannot be removed.
+  const openWork = unit
+    ? [
+        ...splitDone(unit.pull_requests, []).open.map((p) => `pull_request:${p.number}`),
+        ...(unit.commits ?? []).map((c) => `commit:${c.sha}`),
+      ]
+    : [];
+  const removable = (ref: MemberRef) =>
+    openWork.length > 1 || !openWork.includes(`${ref.type}:${ref.id}`);
   const remove =
     unit && members > 1
       ? (ref: MemberRef) =>
@@ -233,6 +244,7 @@ export function useUnitEdit({
     add,
     actions,
     remove,
+    removable,
     use,
     removing: busy,
     error: error ? <Alert>{error}</Alert> : null,

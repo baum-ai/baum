@@ -646,6 +646,8 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				log.Warn("decision capture is off: its store did not open", "error", err)
 			} else {
 				decisionStore.Changed = func() { _ = server.Publish("decisions", struct{}{}) }
+				// A unit's changes and alternatives count only its open work.
+				groups.Facts = decisionStore.UnitFacts
 				decisionRelevance = &decisionlog.Relevance{Store: decisionStore, Registry: registry, Config: cfg, Patch: decisionlog.LocalRelevancePatch(registry), Log: log}
 				scopes := &decisionlog.Scopes{Store: decisionStore, Registry: registry, Config: cfg, Log: log}
 				// A repository's units come from the scopers its settings turn
@@ -664,6 +666,19 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				scopers := unitScopers
 				linearProvider.Connected = func() {
 					refreshUnits(ctx, registry, scopers, true, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
+				}
+				// Disconnecting it removes them until it connects again.
+				linearProvider.Disconnected = func() {
+					rows, err := registry.RepositoryRows(ctx)
+					if err != nil {
+						log.Warn("Linear units not removed: repositories not read", "error", err)
+						return
+					}
+					for _, r := range rows {
+						if err := scopers.Disconnected(ctx, r.Repository); err != nil && ctx.Err() == nil {
+							log.Warn("Linear units not removed", "repository", r.Repository, "error", err)
+						}
+					}
 				}
 				// Sprints move on with time, features with the feature log and
 				// Linear units with the pull requests naming their issues:
@@ -820,7 +835,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				return plainIssues(linearProvider.ReadIssues(ctx, keys))
 			}}
 		if decisionStore != nil {
-			unitsAPI.Facts = decisionStore.UnitFacts
 			insights.Captures = decisionStore.Ledger
 			insights.Pulls = decisionStore.PullFlow
 			insights.Login = func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }
@@ -851,9 +865,6 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		}
 		uiState := &uistate.Store{Path: database}
 		groupsAPI := &reviewgroups.API{Store: groups, Registry: registry, Index: index.Snapshot, Changed: changed, Reviews: uiState, Reviewer: githubClient}
-		if decisionStore != nil {
-			groupsAPI.Facts = decisionStore.UnitFacts
-		}
 		if unitScopers != nil {
 			scopers := unitScopers
 			groupsAPI.Rescope = func(ctx context.Context, repository string, names []string) {
@@ -915,7 +926,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		if unitScopers != nil {
 			ensurer = unitScopers
 		}
-		executor.UnitContext = reviewUnitContext(groups, ensurer, index.Snapshot, latestReview(registry), linear.NewSource(linearProvider))
+		executor.UnitContext = reviewUnitContext(groups, ensurer, index.Snapshot, latestReview(registry), executor.Reviews, linear.NewSource(linearProvider))
 		local := uiserver.LocalAPI{Integrations: integrations.Handler(linearProvider), Drafts: drafts, TileChecks: tileChecks.Handler(), TileImportCheck: tileChecks.ImportCheck, Console: consoleRoutes, GitHubAuth: githubConnection.Handler(), Registry: registry, Config: cfg, PRs: uiserver.DiscoveryHandler(registry, askedRefresh{discover, worker.Asked}, changed), Index: inboxQueue.CountHandler(index.Handler()), Inbox: inboxQueue.Handler(), Jobs: queue.Handler(), Chat: uiserver.ChatHandler(registry, queue), Background: worker.Handler(), Automatic: scheduler.Handler(), Live: liveAPI, AgentRequests: requestsAPI, Clones: clones.Handler(), GitHubRepositories: pickList.Handler(), CurrentName: currentName(githubClient), PlanUsage: plans.Handler(), PlanUsageCached: func() []json.RawMessage {
 			var cached []json.RawMessage
 			for _, plan := range plans.Cached() {
@@ -1521,13 +1532,14 @@ func coalesce(every time.Duration, f func()) func() {
 }
 
 // reviewUnitContext is what a review reads of the review units its pull
-// request is in: the units, sibling reviews through the review index and the
-// Linear issues. With decision capture on, the pull request's units are
-// readied first (scoper; nil readies none): its linked sessions that were
-// never scoped are scoped, or the picked Linear scoper runs.
+// request is in: the units, sibling reviews through the review index, the
+// reader's approvals in the app (reviews) and the Linear issues. With
+// decision capture on, the pull request's units are readied first (scoper;
+// nil readies none): its linked sessions that were never scoped are scoped,
+// or the picked Linear scoper runs.
 func reviewUnitContext(units *reviewgroups.Store, scoper unitEnsurer, index func(context.Context) (reviewindex.Snapshot, error),
-	read func(context.Context, string, int) (store.Version, error), issues reviewgroups.Source) *assemble.UnitContext {
-	out := &assemble.UnitContext{Units: units, Index: index, Read: read, Linear: issues}
+	read func(context.Context, string, int) (store.Version, error), reviews *uistate.Store, issues reviewgroups.Source) *assemble.UnitContext {
+	out := &assemble.UnitContext{Units: units, Index: index, Read: read, Reviews: reviews, Linear: issues}
 	if scoper != nil {
 		out.Ensure = func(ctx context.Context, repository string, sessions []bundle.Session) {
 			var targets []decisionlog.Target

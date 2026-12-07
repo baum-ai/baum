@@ -3,12 +3,16 @@ package reviewgroups
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/discovery"
@@ -19,13 +23,26 @@ import (
 )
 
 type fakeReviewer struct {
+	mu     sync.Mutex
 	posted []github.ReviewSubmission
 	fail   map[int]bool
+	// down are the pull requests GitHub cannot be reached for.
+	down map[int]bool
+	// before runs before each post.
+	before func(number int)
 }
 
 func (f *fakeReviewer) SubmitReview(_ context.Context, repo github.Repository, number int, review github.ReviewSubmission) (github.ReviewResult, error) {
+	if f.before != nil {
+		f.before(number)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.fail[number] {
 		return github.ReviewResult{}, &github.ReviewError{Code: github.ReviewForbidden, Message: "GitHub refused it."}
+	}
+	if f.down[number] {
+		return github.ReviewResult{}, errors.New("connection reset")
 	}
 	f.posted = append(f.posted, review)
 	return github.ReviewResult{URL: "https://github.com/" + repo.Owner + "/" + repo.Name + "/pull/" + strconv.Itoa(number) + "#pullrequestreview-1"}, nil
@@ -116,7 +133,7 @@ func TestApproveUnit(t *testing.T) {
 	if status != http.StatusOK || !reflect.DeepEqual(out.Approved, []Approved{{Number: 7, Head: "aaaaaaa"}}) || !reflect.DeepEqual(out.Skipped, skipped) {
 		t.Fatalf("approve %d %+v", status, out)
 	}
-	if got := sent(7); len(got) != 1 || got[0].URL != "" || got[0].Event != "APPROVE" || got[0].Head != "aaaaaaa" || got[0].Note != "Looks right" || got[0].Unit == nil || got[0].Unit.ID != id || got[0].Unit.Title != "Ship notes" {
+	if got := sent(7); len(got) != 1 || got[0].URL != "" || got[0].Event != "APPROVE" || got[0].Head != "aaaaaaa" || got[0].Note != "Looks right" || got[0].Unit == nil || got[0].Unit.ID != id || got[0].Unit.Title != "Ship notes" || got[0].Unit.Kind != "unit" {
 		t.Fatalf("recorded %+v", got)
 	}
 	if len(sent(9)) != 1 || len(reviewer.posted) != 0 {
@@ -128,7 +145,7 @@ func TestApproveUnit(t *testing.T) {
 	}
 	// The unit's view names the open member the reader approved at its head,
 	// with the merged and closed ones Facts reads.
-	api.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
+	api.Store.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
 		return MemberFacts{Pulls: map[int]PullFacts{10: {State: StateMerged}, 12: {State: StateClosed}}}, nil
 	}
 	var view View
@@ -136,21 +153,23 @@ func TestApproveUnit(t *testing.T) {
 		!reflect.DeepEqual(view.Unit.Approved, []int{7}) || !reflect.DeepEqual(view.Unit.Merged, []int{10}) || !reflect.DeepEqual(view.Unit.Closed, []int{12}) {
 		t.Fatalf("view %d %s", status, raw)
 	}
-	api.Facts = nil
+	api.Store.Facts = nil
 
 	// Posted to GitHub: the approval not yet there is posted at the covered
 	// head, and a refusal is reported on its member.
 	entries[1].PullRequest.HeadSHA = "bbbbbbb"
 	reviewer.fail[8] = true
 	status, out = approve(`{"version":1,"message":"Ship it","github":true}`)
-	want := []Approved{{Number: 7, Head: "aaaaaaa", URL: "https://github.com/acme/demo/pull/7#pullrequestreview-1"}, {Number: 8, Head: "bbbbbbb", Error: "GitHub refused it."}}
+	want := []Approved{{Number: 7, Head: "aaaaaaa", URL: "https://github.com/acme/demo/pull/7#pullrequestreview-1"}, {Number: 8, Head: "bbbbbbb", Error: "GitHub refused: GitHub refused it."}}
 	if status != http.StatusOK || !reflect.DeepEqual(out.Approved, want) {
 		t.Fatalf("posted %d %+v", status, out)
 	}
 	if !reflect.DeepEqual(reviewer.posted, []github.ReviewSubmission{{CommitID: "aaaaaaa", Event: "APPROVE", Body: "Ship it"}}) {
 		t.Fatalf("GitHub got %+v", reviewer.posted)
 	}
-	if got := sent(7); len(got) != 2 || got[1].URL != want[0].URL {
+	// #7 was approved in baum at that head: posting it links that record
+	// rather than adding another.
+	if got := sent(7); len(got) != 1 || got[0].URL != want[0].URL || got[0].Note != "Looks right" {
 		t.Fatalf("recorded %+v", got)
 	}
 	if got := sent(8); len(got) != 1 || got[0].URL != "" {
@@ -314,6 +333,9 @@ func TestApproveStackAndGroup(t *testing.T) {
 		!reflect.DeepEqual(out.Skipped, []Skipped{{2, SkipChanged}, {3, SkipNotReviewed}}) {
 		t.Fatalf("stack %d %+v", status, out)
 	}
+	if got := sentOf(t, reviews, 1); len(got) != 1 || got[0].Unit == nil || got[0].Unit.Kind != "stack" {
+		t.Fatalf("stack approval recorded %+v", got)
+	}
 
 	mine, err := groups.Create(ctx, "acme/demo", "Mine", []int{4, 5})
 	if err != nil {
@@ -326,5 +348,215 @@ func TestApproveStackAndGroup(t *testing.T) {
 	status, out = approve(mine.ID, `{"version":1}`)
 	if status != http.StatusOK || !reflect.DeepEqual(out.Approved, []Approved{{Number: 4, Head: "h4"}, {Number: 5, Head: "h5"}}) {
 		t.Fatalf("group %d %+v", status, out)
+	}
+	if got := sentOf(t, reviews, 4); len(got) != 1 || got[0].Unit == nil || got[0].Unit.Kind != "group" {
+		t.Fatalf("group approval recorded %+v", got)
+	}
+}
+
+// approvalFixture is a unit of #7 and #8, open and reviewed at their heads,
+// served by an API with reviews and reviewer.
+func approvalFixture(t *testing.T, reviewer *fakeReviewer) (*API, *apiFixture, *uistate.Store, string) {
+	t.Helper()
+	ctx := context.Background()
+	groups := openStore(t)
+	reviews := &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
+	api := &API{Store: groups, Registry: fakeRegistry{}, Reviews: reviews, Reviewer: reviewer,
+		Index: func(context.Context) (reviewindex.Snapshot, error) {
+			return reviewindex.Snapshot{Entries: []reviewindex.Entry{
+				{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 7, HeadSHA: "a", State: "OPEN"}},
+				{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 8, HeadSHA: "b", State: "OPEN"}}}}, nil
+		}}
+	server := httptest.NewServer(api.Handler())
+	t.Cleanup(server.Close)
+	units, err := groups.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Pair", Members: []Member{
+		{Ref: PullRequestRef(7), Method: "test", Confidence: 1, Reason: "r"}, {Ref: PullRequestRef(8), Method: "test", Confidence: 1, Reason: "r"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := groups.Put(ctx, units[0].ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 7, HeadSHA: "a", ReviewVersion: 1}, ReviewedMember{Number: 8, HeadSHA: "b", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	return api, &apiFixture{server: server}, reviews, units[0].ID
+}
+
+func sentOf(t *testing.T, reviews *uistate.Store, number int) []sentReview {
+	t.Helper()
+	record, err := reviews.Read("review", "acme/demo#"+strconv.Itoa(number))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value struct {
+		Sent []sentReview `json:"sent"`
+	}
+	if len(record.Value) > 0 {
+		if err := json.Unmarshal(record.Value, &value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return value.Sent
+}
+
+func approveBody(t *testing.T, f *apiFixture, id, body string) Approval {
+	t.Helper()
+	status, raw := f.do(t, http.MethodPost, "/api/groups/"+id+"/approve", body)
+	var out Approval
+	if status != http.StatusOK || json.Unmarshal(raw, &out) != nil {
+		t.Fatalf("approve %d %s", status, raw)
+	}
+	return out
+}
+
+// A dry run answers what approving would do and writes nothing: no record,
+// no post to GitHub, no commit approval.
+func TestApproveDryRun(t *testing.T) {
+	reviewer := &fakeReviewer{}
+	_, f, reviews, id := approvalFixture(t, reviewer)
+	out := approveBody(t, f, id, `{"version":1,"github":true,"dry_run":true}`)
+	if !out.DryRun || !reflect.DeepEqual(out.Approved, []Approved{{Number: 7, Head: "a"}, {Number: 8, Head: "b"}}) || len(out.Skipped) != 0 {
+		t.Fatalf("dry run %+v", out)
+	}
+	if len(sentOf(t, reviews, 7)) != 0 || len(sentOf(t, reviews, 8)) != 0 || len(reviewer.posted) != 0 {
+		t.Fatalf("a dry run wrote: %+v", reviewer.posted)
+	}
+	// Once approved in baum only, a dry run that posts would post them, and
+	// one that does not would skip them.
+	approveBody(t, f, id, `{"version":1}`)
+	if out := approveBody(t, f, id, `{"version":1,"github":true,"dry_run":true}`); len(out.Approved) != 2 {
+		t.Fatalf("posting dry run %+v", out)
+	}
+	if out := approveBody(t, f, id, `{"version":1,"dry_run":true}`); len(out.Approved) != 0 || !reflect.DeepEqual(out.Skipped, []Skipped{{7, SkipApproved}, {8, SkipApproved}}) {
+		t.Fatalf("baum dry run %+v", out)
+	}
+}
+
+// A member the index does not list currently is merged or closed as Facts
+// reads it, then as the index's history has it; a covered one whose state
+// is known nowhere is unknown, not "not in this review".
+func TestApprovalPlanStates(t *testing.T) {
+	history := reviewindex.Entry{Historical: true, PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 12, HeadSHA: "h", State: "OPEN"}}
+	snapshot := reviewindex.Snapshot{Entries: []reviewindex.Entry{
+		{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 7, HeadSHA: "a", State: "OPEN"}},
+		history,
+		{Historical: true, PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 13, HeadSHA: "m", State: "MERGED"}},
+	}}
+	g := Group{Repository: "acme/demo", Members: []int{3, 4, 7, 12, 13, 14}}
+	reviewed := []ReviewedMember{{Number: 3, HeadSHA: "m"}, {Number: 4, HeadSHA: "c"}, {Number: 7, HeadSHA: "a"}, {Number: 12, HeadSHA: "h"}, {Number: 13, HeadSHA: "m"}, {Number: 14, HeadSHA: "x"}}
+	plan := approvalPlan(g, reviewed, snapshot, map[int]string{3: StateMerged, 4: StateClosed, 7: StateClosed})
+	got := map[int]string{}
+	for _, p := range plan {
+		got[p.number] = p.skip
+	}
+	want := map[int]string{3: SkipMerged, 4: SkipClosed, 7: "", 12: SkipUnknown, 13: SkipMerged, 14: SkipUnknown}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("plan %+v, want %+v", got, want)
+	}
+}
+
+// Approving reads the members' states from Facts, as the unit's view does:
+// a merged member the index no longer lists is merged.
+func TestApproveReadsFacts(t *testing.T) {
+	api, f, _, id := approvalFixture(t, &fakeReviewer{})
+	api.Store.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
+		return MemberFacts{Pulls: map[int]PullFacts{8: {State: StateMerged}}}, nil
+	}
+	index := api.Index
+	api.Index = func(ctx context.Context) (reviewindex.Snapshot, error) {
+		s, err := index(ctx)
+		s.Entries = s.Entries[:1]
+		return s, err
+	}
+	out := approveBody(t, f, id, `{"version":1,"dry_run":true}`)
+	if !reflect.DeepEqual(out.Skipped, []Skipped{{8, SkipMerged}}) {
+		t.Fatalf("approval %+v", out)
+	}
+}
+
+// Two approvals at once post each pull request to GitHub once and record
+// it once; approving again after a refusal posts it without adding a second
+// record.
+func TestApproveConcurrently(t *testing.T) {
+	reviewer := &fakeReviewer{fail: map[int]bool{}, before: func(int) { time.Sleep(50 * time.Millisecond) }}
+	_, f, reviews, id := approvalFixture(t, reviewer)
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			status, raw := f.do(t, http.MethodPost, "/api/groups/"+id+"/approve", `{"version":1,"github":true}`)
+			if status != http.StatusOK {
+				t.Errorf("approve %d %s", status, raw)
+			}
+		})
+	}
+	wg.Wait()
+	if len(reviewer.posted) != 2 {
+		t.Fatalf("GitHub got %d posts for two pull requests", len(reviewer.posted))
+	}
+	for _, n := range []int{7, 8} {
+		if got := sentOf(t, reviews, n); len(got) != 1 || got[0].URL == "" {
+			t.Fatalf("#%d recorded %+v", n, got)
+		}
+	}
+
+	// A refusal stays approved in baum; the retry posts it and links that
+	// record.
+	_, f, reviews, id = approvalFixture(t, reviewer)
+	reviewer.posted = nil
+	reviewer.fail[8] = true
+	out := approveBody(t, f, id, `{"version":1,"github":true}`)
+	if out.Approved[1].Error != "GitHub refused: GitHub refused it." {
+		t.Fatalf("refusal %+v", out)
+	}
+	reviewer.fail[8] = false
+	out = approveBody(t, f, id, `{"version":1,"github":true}`)
+	if !reflect.DeepEqual(out.Skipped, []Skipped{{7, SkipApproved}}) || len(out.Approved) != 1 || out.Approved[0].URL == "" {
+		t.Fatalf("retry %+v", out)
+	}
+	if got := sentOf(t, reviews, 8); len(got) != 1 || got[0].URL == "" {
+		t.Fatalf("#8 recorded %+v", got)
+	}
+}
+
+// A failure partway leaves the rest approved: baum's record is written
+// before posting, a member GitHub cannot be reached for says so, and review
+// records that cannot be read fail only the pull requests, each named.
+func TestApprovePartly(t *testing.T) {
+	reviewer := &fakeReviewer{down: map[int]bool{7: true}}
+	_, f, reviews, id := approvalFixture(t, reviewer)
+	reviewer.before = func(number int) {
+		if len(sentOf(t, reviews, number)) != 1 {
+			t.Errorf("#%d was posted before baum recorded it", number)
+		}
+	}
+	out := approveBody(t, f, id, `{"version":1,"github":true}`)
+	if !reflect.DeepEqual(out.Approved, []Approved{{Number: 7, Head: "a", Error: "baum could not reach GitHub."}, {Number: 8, Head: "b", URL: "https://github.com/acme/demo/pull/8#pullrequestreview-1"}}) {
+		t.Fatalf("approval %+v", out)
+	}
+	if got := sentOf(t, reviews, 7); len(got) != 1 || got[0].URL != "" {
+		t.Fatalf("#7 recorded %+v", got)
+	}
+
+	// A post GitHub takes whose link baum cannot record says so on its
+	// approval, not as a failure.
+	linkless := &fakeReviewer{}
+	_, f, reviews, id = approvalFixture(t, linkless)
+	linkless.before = func(number int) {
+		if number == 8 {
+			if err := os.WriteFile(reviews.Path, []byte("not a database"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	out = approveBody(t, f, id, `{"version":1,"github":true}`)
+	if len(out.Approved) != 2 || out.Approved[1].URL == "" || out.Approved[1].Note != "Approved on GitHub, but baum could not record its link." || len(out.Failed) != 0 {
+		t.Fatalf("unlinked %+v", out)
+	}
+
+	_, f, reviews, id = approvalFixture(t, &fakeReviewer{})
+	if err := os.WriteFile(reviews.Path, []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out = approveBody(t, f, id, `{"version":1}`)
+	if len(out.Approved) != 0 || len(out.Failed) != 2 || out.Failed[0].Number != 7 || out.Failed[1].Number != 8 || out.Failed[0].Error == "" {
+		t.Fatalf("unreadable records %+v", out)
 	}
 }

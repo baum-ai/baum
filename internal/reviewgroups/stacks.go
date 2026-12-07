@@ -299,7 +299,9 @@ SELECT id, repository, ?, '', name, '', '[]', created FROM groups g WHERE reposi
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	if _, err = replaceUnits(ctx, tx, repository, ScoperStack, units); err != nil {
+	// Stacks still leave out every pull request of the person's units, merged
+	// ones too (no done set).
+	if _, err = replaceUnits(ctx, tx, repository, ScoperStack, units, nil); err != nil {
 		return err
 	}
 	// A stack's unit changed when its members or placements last did.
