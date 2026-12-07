@@ -14,7 +14,22 @@ const SHOTS = process.env.UNITS_SHOTS ?? "";
 test.afterEach(async ({ page }) => {
   // A background read may still be in flight when the page closes.
   await page.unrouteAll({ behavior: "ignoreErrors" });
+  // The Pull requests list's units are off again for the specs that follow.
+  if (page.url().includes("/s/")) await listUnits(page, false);
 });
+
+/** Turns the Pull requests list's unit rows on or off, as Settings does. */
+async function listUnits(page: Page, on: boolean) {
+  await page.evaluate(
+    (on) =>
+      fetch("api/settings/appearance", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pull_request_units: on }),
+      }),
+    on,
+  );
+}
 
 const ID = "unit-e2e";
 const INTENT =
@@ -129,11 +144,6 @@ type Answers = {
 /** Adds `answers` to the fixture's: the unit joins its groups, and its own
  *  routes answer from it. A version is the fixture's saved review of #7. */
 async function routeUnit(page: Page, answers: Answers) {
-  const base = (route: Route) =>
-    route
-      .request()
-      .url()
-      .replace(/api\/.*$/, "");
   await page.route(
     (url) => url.pathname.endsWith("/api/groups"),
     async (route) => {
@@ -168,17 +178,24 @@ async function routeUnit(page: Page, answers: Answers) {
   );
   await page.route(
     (url) => url.pathname.endsWith(`/api/groups/${ID}/document`),
-    async (route) => {
-      const index = (await (await route.fetch({ url: `${base(route)}api/index` })).json()) as {
-        entries: { clone_id?: string; historical: boolean; pull_request: { number: number } }[];
-      };
-      const seven = index.entries.find((e) => e.pull_request.number === 7 && !e.historical);
-      const doc = await route.fetch({
-        url: `${base(route)}api/document?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
-      });
-      await route.fulfill({ json: await doc.json() });
-    },
+    async (route) => route.fulfill({ json: await savedReview(route) }),
   );
+}
+
+/** The fixture's saved review of #7, which the unit's routes answer with. */
+async function savedReview(route: Route) {
+  const base = route
+    .request()
+    .url()
+    .replace(/api\/.*$/, "");
+  const index = (await (await route.fetch({ url: `${base}api/index` })).json()) as {
+    entries: { clone_id?: string; historical: boolean; pull_request: { number: number } }[];
+  };
+  const seven = index.entries.find((e) => e.pull_request.number === 7 && !e.historical);
+  const doc = await route.fetch({
+    url: `${base}api/document?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
+  });
+  return doc.json();
 }
 
 async function signIn(page: Page) {
@@ -221,6 +238,26 @@ test("the lists show a unit as one row holding its pull requests", async ({ page
   await signIn(page);
   await go(page, "page=pulls");
   const row = page.locator(`[data-row-id="group:${ID}"]`);
+  // By default the Pull requests list shows a unit's pull requests one by one.
+  await expect(page.getByRole("link", { name: "Reuse the existing PR page" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "A branch behind its base" })).toBeVisible();
+  await expect(page.locator('[data-row-id^="group:unit-e2e"]')).toHaveCount(0);
+  await shoot(page, "unit-row-off");
+  // Settings › General turns its unit rows on.
+  await go(page, "page=settings&section=general");
+  const setting = page.getByRole("switch", { name: "Group review units" });
+  await expect(setting).not.toBeChecked();
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes("api/settings/appearance") &&
+      response.request().method() === "PUT" &&
+      response.ok(),
+  );
+  await setting.click();
+  await saved;
+  await expect(setting).toBeChecked();
+  await shoot(page, "unit-setting");
+  await go(page, "page=pulls");
   await expect(row.getByRole("link", { name: unitGroup({ versions: 1 }).name })).toBeVisible();
   await expect(row.getByText("Unit of 2")).toBeVisible();
   await expect(page.locator('[data-row-id="group:unit-e2e-newer"]')).toHaveCount(0);
@@ -237,8 +274,17 @@ test("the lists show a unit as one row holding its pull requests", async ({ page
   // inbox keeps for you.
   answers.groups = [unitGroup({ versions: 1 }, [8, 10, 11])];
   await go(page, "page=inbox");
-  const line = page.locator(".upnext-row", { hasText: "Unit of 3" });
-  await expect(line).toContainText("Review the pull requests of a session together");
+  const line = page.locator(".upnext-row", {
+    hasText: "Review the pull requests of a session together",
+  });
+  // Its badge names the kind; what its pull requests wait on counts them.
+  await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
+  await shoot(page, "unit-inbox-on");
+  // The inbox holds it whatever the Pull requests list's setting says.
+  await listUnits(page, false);
+  await page.reload();
+  await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
+  await shoot(page, "unit-inbox-off");
   await line.click();
   await expect(page.getByRole("link", { name: "Open the unit" })).toBeVisible();
   await expect(page.getByText(INTENT)).toBeVisible();
@@ -264,21 +310,45 @@ test("a unit counts what is left to review and lists its done work apart", async
   const answers: Answers = { groups: [group], unit };
   await routeUnit(page, answers);
   await signIn(page);
+  await listUnits(page, true);
   await go(page, "page=pulls");
   const row = page.locator(`[data-row-id="group:${ID}"]`);
   await expect(row.getByText("Unit of 1", { exact: true })).toBeVisible();
-  await expect(
-    row.getByText("acme/demo · 1 approved · 2 merged · #7, #11, #20, #21"),
-  ).toBeVisible();
+  // It lists the pull requests it holds; the merged ones are counted.
+  await expect(row.getByText("acme/demo · 1 approved · 2 merged · #7, #11")).toBeVisible();
   await shoot(page, "unit-done-row");
 
-  // The inbox's row counts what is left to review too.
+  // The inbox's row says what its pull requests wait on, then the done work.
+  // A person's group holds #10, which the unit's row names.
+  const mine = {
+    ...unitGroup({ versions: 0 }, [10]),
+    id: "mine-e2e",
+    name: "My group",
+    unit: undefined,
+  };
   answers.groups = [
-    { ...group, members: [8, 10, 11, 20, 21], unit: { ...group.unit, approved: [] } },
+    { ...group, members: [8, 10, 11, 20, 21], unit: { ...group.unit, approved: [11] } },
+    mine,
   ];
   await go(page, "page=inbox");
-  await expect(page.locator(".upnext-row", { hasText: "Unit of 3 · 2 merged" })).toBeVisible();
+  const line = page.locator(".upnext-row", { hasText: group.name });
+  await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
+  await expect(line.locator(".upnext-row-sub")).toHaveText(
+    /^\d.* · acme\/demo · #10 in another row · 1 approved · 2 merged$/,
+  );
   await shoot(page, "unit-done-inbox");
+  // Its panel leads with what is left to review and marks the done work.
+  await line.click();
+  await expect(page.locator(".upnext-panel-where")).toHaveText(
+    "acme/demo · 2 not yet approved · 1 approved · 2 merged",
+  );
+  const listed = page.locator(".upnext-members > li");
+  await expect(listed).toHaveCount(5);
+  await expect(listed.nth(3)).toContainText("#20 · Merged");
+  await expect(listed.nth(4)).toContainText("#21 · Merged");
+  await expect(listed.nth(2)).toContainText("#11 · Approved by you");
+  await expect(page.getByText(/baum has not read/)).toHaveCount(0);
+  await shoot(page, "unit-done-panel");
 
   answers.groups = [group];
 
@@ -319,11 +389,25 @@ test("a unit counts what is left to review and lists its done work apart", async
       await route.fulfill({ json: doc });
     },
   );
-  await go(page, `page=pulls&group=${ID}&pane=changes`);
-  const merged = page.locator("#review-section li", { hasText: "Merged" });
+  // The review reads as a pull request's: Overview, How it works with its
+  // sections (the done one muted and marked), then Files changed.
+  await go(page, `page=pulls&group=${ID}`);
+  const rail = page.locator("#review-rail");
+  await expect(rail.getByRole("button", { name: "Overview" })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "How it works" })).toBeVisible();
+  await expect(rail.getByRole("button", { name: /^Files changed/ })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
+  const merged = page.locator("#review-sections > div", { hasText: "Merged" });
   await expect(merged).toHaveCount(1);
   await expect(merged).toHaveClass(/opacity-60/);
-  await shoot(page, "unit-done-changes");
+  await shoot(page, "unit-done-overview");
+  await merged.getByRole("button").click();
+  await expect(page).toHaveURL(/pane=section/);
+  // Its page says it is done work, muted, beside the pull requests it covers.
+  const mark = page.locator("#review-section").getByText("Merged", { exact: true });
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveClass(/opacity-60/);
+  await shoot(page, "unit-done-section");
 });
 
 test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
@@ -354,7 +438,7 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(members.getByRole("link", { name: "Improve review navigation" })).toBeVisible();
   await expect(members.getByRole("link", { name: "Reuse the hosted PR page" })).toBeVisible();
   // No other unit holds its work: no list of other groupings.
-  await expect(members.getByText("Also grouped as")).toHaveCount(0);
+  await expect(members.getByText(/^Grouped \d+ other ways?$/)).toHaveCount(0);
   await shoot(page, "unit-members");
   await fold.click();
 
@@ -438,6 +522,131 @@ test("a unit's page shows its intent, members and review in each state", async (
   await expect(page).toHaveURL(/pr=7$/);
 });
 
+test("a unit's first review shows its draft as each stage is written", async ({ page }) => {
+  const answers: Answers = {
+    groups: [unitGroup({ versions: 0 })],
+    unit: unitView(OPEN),
+    jobs: [
+      {
+        id: "unit-job",
+        clone: "",
+        repository: "acme/demo",
+        pr: 0,
+        state: "running",
+        phase: "review",
+        calls: 2,
+        tokens: 1000,
+        repairs: 0,
+        actual_cost_usd: null,
+        group: ID,
+        draft: 1,
+      },
+    ],
+  };
+  await routeUnit(page, answers);
+  // The draft is the fixture's saved review, as the daemon serves a staged
+  // draft: never a version.
+  let drafts = 0;
+  await page.route(
+    (url) => url.pathname.endsWith("/api/jobs/unit-job/draft"),
+    async (route) => {
+      drafts++;
+      await route.fulfill({ json: { draft: 1, document: await savedReview(route) } });
+    },
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await expect(page.getByText("Draft — the review is still being written.")).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Generating a new version" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Generating the unit review" })).toHaveCount(0);
+  // A draft is no version: there is nothing to generate again yet.
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
+  expect(drafts).toBeGreaterThan(0);
+  await shoot(page, "unit-draft");
+});
+
+test("a unit with nothing to review of its own says why, without Generate", async ({ page }) => {
+  const answers: Answers = {
+    groups: [unitGroup({ versions: 0 })],
+    unit: unitView([
+      { number: 7, title: "Reuse the existing PR page", state: "merged" },
+      { number: 11, title: "A branch behind its base", state: "closed" },
+    ]),
+  };
+  await routeUnit(page, answers);
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  const generate = page.getByRole("button", { name: "Generate review" });
+
+  // Its one pull request left is merged: that review stands in.
+  await expect(page.getByRole("heading", { name: "One merged pull request" })).toBeVisible();
+  await expect(
+    page.getByText(/only open or merged pull request is #7, which is merged/),
+  ).toBeVisible();
+  await expect(generate).toHaveCount(0);
+  // The side pane starts folded on the Overview, as on a pull request's page.
+  await page.getByRole("button", { name: "Expand side pane" }).click();
+  await expect(
+    page.getByText("This unit has no review of its own: #7's review stands in for it."),
+  ).toBeVisible();
+
+  // Every pull request closed unmerged: nothing is left to review.
+  answers.unit = unitView(OPEN.map((p) => ({ ...p, state: "closed" })));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Nothing left to review" })).toBeVisible();
+  await expect(page.getByText(/review stands in/)).toHaveCount(0);
+  await expect(generate).toHaveCount(0);
+  await shoot(page, "unit-all-closed");
+
+  // Over a saved review it says so, and the review stays.
+  answers.groups = [unitGroup({ versions: 1 })];
+  await page.reload();
+  await expect(page.getByText(/so it has nothing left to review/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
+
+  // Commits without a pull request have no review yet.
+  answers.groups = [unitGroup({ versions: 0 }, [])];
+  answers.unit = { ...unitView([]), commits: COMMITS };
+  await page.reload();
+  await expect(page.getByText(/A review needs at least one pull request/)).toBeVisible();
+  await page.getByRole("button", { name: "Expand side pane" }).click();
+  await expect(
+    page.getByText("This pane fills in once a pull request joins the unit and it has a review."),
+  ).toBeVisible();
+  await expect(generate).toHaveCount(0);
+  await shoot(page, "unit-commits-only");
+});
+
+test("a unit's long intent folds to three lines and a long title wraps", async ({ page }) => {
+  const intent = "Write the feature text of several features at once. ".repeat(30);
+  const group = {
+    ...unitGroup({ versions: 1 }),
+    name: `Keep the head readable ${"x".repeat(80)}`,
+    unit: { kind: "feature", intent, scoper: "session" },
+  };
+  await routeUnit(page, { groups: [group], unit: unitView(OPEN) });
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  const text = page.getByText(intent.trim());
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await expect(more).toBeVisible();
+  const folded = (await text.boundingBox())!.height;
+  await more.click();
+  await expect(page.getByRole("button", { name: "Less", exact: true })).toBeVisible();
+  expect((await text.boundingBox())!.height).toBeGreaterThan(folded * 2);
+  await page.getByRole("button", { name: "Less", exact: true }).click();
+  await expect(more).toBeVisible();
+
+  // At a narrow width the title wraps inside the page.
+  await page.setViewportSize({ width: 420, height: 900 });
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toBeVisible();
+  expect(await title.evaluate((h) => h.scrollWidth <= h.clientWidth)).toBe(true);
+  await shoot(page, "unit-long");
+});
+
 test("a sprint unit marks its commits without a pull request", async ({ page }) => {
   const unit = { ...unitView(OPEN), commits: COMMITS };
   const answers: Answers = { groups: [unitGroup({ versions: 2 })], unit };
@@ -475,11 +684,9 @@ test("a sprint unit marks its commits without a pull request", async ({ page }) 
   );
   await page.getByRole("button", { name: "Approve unit…" }).click();
   const dialog = page.getByRole("dialog", { name: "Approve unit" });
-  await expect(
-    dialog.getByText("Its 2 commits without a pull request are approved in baum only.", {
-      exact: false,
-    }),
-  ).toBeVisible();
+  const preview = dialog.getByRole("list", { name: "Approval preview" });
+  await expect(preview.getByText("Will approve 73f2411 Update justfile")).toBeVisible();
+  await expect(preview.getByText("No pull request: approved in baum only")).toBeVisible();
   await dialog.getByRole("button", { name: "Approve" }).click();
   const result = dialog.getByRole("list", { name: "Approval" });
   await expect(result.getByText("Approved 73f2411 Update justfile")).toBeVisible();
@@ -573,7 +780,9 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
   await expect(members.getByText("Opened by session live-e2e.")).toHaveCount(2);
   // The fixture's sprint unit holds #3 and #7 too, and lost the choice.
   const sprint = members.locator(".local-unit-alternative");
-  await expect(members.getByText("Also grouped as")).toBeVisible();
+  // Folded shut until opened.
+  await expect(sprint).toBeHidden();
+  await members.getByText("Grouped 1 other way").click();
   await expect(sprint).toHaveCount(1);
   await expect(sprint.getByText("Sprint", { exact: true })).toBeVisible();
   await expect(sprint.getByText("Sprint 48")).toBeVisible();
@@ -675,6 +884,7 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     (route) => route.fulfill({ json: { unit: usedView } }),
   );
   await signIn(page);
+  await listUnits(page, true);
   await go(page, "page=pulls");
   await expect(page.locator(`[data-row-id="group:${ID}"]`)).toBeVisible();
 
@@ -682,7 +892,10 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   await page.getByRole("button", { name: "2 pull requests · 1 issue · 1 session" }).click();
   const members = page.getByRole("region", { name: "Unit members" });
   const others = members.locator(".local-unit-alternative");
-  await expect(members.getByText("Also grouped as")).toBeVisible();
+  const fold = members.getByText("Grouped 2 other ways");
+  await expect(others.first()).toBeHidden();
+  await shoot(page, "unit-alternatives-folded", fold);
+  await fold.click();
   await expect(others).toHaveCount(2);
   await expect(others.first()).toContainText("Sprint");
   await expect(others.first()).toContainText("Sprint 48");
@@ -717,8 +930,8 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     "\u201cSprint 48\u201d becomes your unit for its work, and \u201cReview the pull requests of a session together\u201d stays yours to switch back to.",
   );
   await expect(confirm).toContainText(
-    // The fixture's unit holds #7 too.
-    "It breaks up \u201cReuse the hosted review viewer\u201d and \u201cTidy the review header\u201d, which share its pull requests",
+    // The fixture's units hold #7 and #9 too.
+    "It breaks up \u201cReuse the hosted review viewer\u201d, \u201cApprove the fork's change\u201d and \u201cTidy the review header\u201d, which share its pull requests",
   );
   await shoot(page, "unit-use-confirm", confirm);
   expect(sent).toEqual([]);
@@ -729,6 +942,7 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   await expect(page.getByRole("heading", { level: 1, name: "Sprint 48" })).toBeVisible();
   await expect(page.getByText("Edited by you")).toBeVisible();
   await page.getByRole("button", { name: "3 pull requests" }).click();
+  await page.getByText("Grouped 1 other way").click();
   const left = page
     .getByRole("region", { name: "Unit members" })
     .locator(".local-unit-alternative");
@@ -802,6 +1016,19 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
     ],
   };
   await approve();
+  // The dialog first lists what approving would do, and says the review is
+  // out of date for the one that changed.
+  const preview = dialog.getByRole("list", { name: "Approval preview" });
+  await expect(preview.getByText("Will approve #7 Reuse the existing PR page")).toBeVisible();
+  await expect(
+    preview.getByText("Will skip #11 A branch behind its base: changed since this review"),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(
+      "This review is out of date for one pull request. Regenerate it to approve it.",
+    ),
+  ).toBeVisible();
+  expect(asked.at(-1)).toEqual({ version: 2, message: "", github: false, dry_run: true });
   await dialog.getByLabel("Summary (optional)").fill("The unit reads well.");
   await dialog.getByRole("button", { name: "Approve" }).click();
   await expect(result.getByText("Approved #7 Reuse the existing PR page")).toBeVisible();
@@ -825,7 +1052,11 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
         head_sha: "abc1234",
         url: "https://github.com/acme/demo/pull/7#pullrequestreview-1",
       },
-      { number: 11, head_sha: "abc1234", error: "GitHub refused the review." },
+      {
+        number: 11,
+        head_sha: "abc1234",
+        error: "GitHub refused: Resource not accessible by integration",
+      },
     ],
     skipped: [{ number: 12, reason: "not_reviewed" }],
   };
@@ -837,7 +1068,11 @@ test("approving a unit approves its pull requests, skipping and naming the rest"
     "href",
     "https://github.com/acme/demo/pull/7#pullrequestreview-1",
   );
-  await expect(result.getByText("Not on GitHub: GitHub refused the review.")).toBeVisible();
+  await expect(
+    result.getByText(
+      "Approved in baum only — GitHub refused: Resource not accessible by integration",
+    ),
+  ).toBeVisible();
   // One that joined the unit after its review is not in it.
   await expect(
     result.getByText("Skipped #12 Keep the review head readable: not in this review"),
@@ -1078,7 +1313,7 @@ test("merging a unit merges the picked pull requests in order and stops at a fai
   await expect(row(7)).toContainText("Required checks have not passed.");
   await expect(row(7)).toContainText("Not merged");
   await expect(row(11)).toContainText("Not tried");
-  await expect(dialog.getByText("Merging stopped at #7")).toBeVisible();
+  await expect(dialog.getByText("Nothing merged. Merging stopped at #7")).toBeVisible();
   expect(merged).toEqual([7]);
   await shoot(page, "unit-merge-stopped");
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -1105,6 +1340,236 @@ test("a unit without a review of its own still offers Merge…", async ({ page }
   await shoot(page, "unit-merge-no-review");
   await page.getByRole("button", { name: "Merge…" }).click();
   await expect(page.getByRole("dialog", { name: "Merge unit" })).toBeVisible();
+});
+
+/** Pull requests of their own for the merge dialog's tests, each `head` on
+ *  `base`, all open, approved and ready unless a test says. */
+type MergePR = { number: number; head: string; base: string; created: string };
+type MergeWorld = {
+  prs: (MergePR & { merged?: boolean })[];
+  /** Where GitHub says each merges into before any merge, when not `base`. */
+  answered?: Record<number, string>;
+  /** Refusals by pull request, in GitHub's words. */
+  refuse?: Record<number, string>;
+  /** How long each merge takes, in milliseconds. */
+  delay?: number;
+  merged: number[];
+};
+
+/** Routes a unit (or, with `stack`, a stack) of `w.prs` with no review: the
+ *  list and the unit read show each merge, and GitHub moves a stacked one
+ *  onto main once the one under it merged. Nothing reaches GitHub. */
+async function routeMerges(page: Page, w: MergeWorld, stack = false) {
+  const view = () =>
+    unitView(
+      w.prs.map((p) => ({
+        number: p.number,
+        title: `Merge test ${p.number}`,
+        state: p.merged ? "merged" : "open",
+      })),
+    );
+  await routeUnit(page, {
+    groups: [
+      {
+        ...unitGroup(
+          { versions: 0 },
+          w.prs.map((p) => p.number),
+        ),
+        stack,
+        ...(stack ? { unit: undefined } : {}),
+      } as ReturnType<typeof unitGroup>,
+    ],
+    unit: view(),
+  });
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/units/${ID}`),
+    (route) => route.fulfill({ json: { unit: view() } }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/api/index"),
+    async (route) => {
+      const response = await route.fetch();
+      const snapshot = (await response.json()) as Snapshot;
+      const template = snapshot.entries.find((e) => !e.historical)!;
+      const ours = new Set(w.prs.map((p) => p.number));
+      const entries: Entry[] = w.prs.map((p) => ({
+        ...template,
+        review: "approved",
+        checks: "passing",
+        merge: "ready",
+        historical: false,
+        pull_request: {
+          ...template.pull_request,
+          number: p.number,
+          title: `Merge test ${p.number}`,
+          url: `https://github.com/acme/demo/pull/${p.number}`,
+          repository: "acme/demo",
+          head_ref: p.head,
+          base_ref: p.base,
+          created_at: p.created,
+          head_sha: `merge-head-${p.number}`,
+          state: p.merged ? "MERGED" : "OPEN",
+          draft: false,
+          fork: false,
+          viewer_can_push: true,
+          review: "approved",
+          checks: "passing",
+          merge: "ready",
+        },
+      }));
+      await route.fulfill({
+        response,
+        json: {
+          ...snapshot,
+          entries: [
+            ...snapshot.entries.filter((e) => !ours.has(e.pull_request.number)),
+            ...entries,
+          ],
+        },
+      });
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/api/prs/merge-options"),
+    (route) => {
+      const n = Number(new URL(route.request().url()).searchParams.get("pr"));
+      const pr = w.prs.find((p) => p.number === n)!;
+      const base = w.answered?.[n] ?? pr.base;
+      const lower = w.prs.find((p) => p.head === base);
+      return route.fulfill({
+        json: {
+          methods: ["MERGE", "SQUASH"],
+          default: "SQUASH",
+          state: pr.merged ? "MERGED" : "OPEN",
+          draft: false,
+          head_sha: `merge-head-${n}`,
+          base_ref: lower?.merged ? "main" : base,
+          mergeable: "MERGEABLE",
+          merge_state_status: "CLEAN",
+        },
+      });
+    },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/api/prs/merge"),
+    async (route) => {
+      const { pr } = route.request().postDataJSON() as { pr: number };
+      if (w.delay) await new Promise((resolve) => setTimeout(resolve, w.delay));
+      const refusal = w.refuse?.[pr];
+      if (refusal)
+        return route.fulfill({ status: 422, json: { code: "blocked", message: refusal } });
+      w.merged.push(pr);
+      w.prs.find((p) => p.number === pr)!.merged = true;
+      return route.fulfill({ json: { merged: true } });
+    },
+  );
+}
+
+/** Three pull requests stacked on each other, #303 at the bottom. */
+const STACK: MergePR[] = [
+  { number: 301, head: "stack-top", base: "stack-middle", created: "2026-11-01T10:00:00Z" },
+  { number: 302, head: "stack-middle", base: "stack-bottom", created: "2026-11-02T10:00:00Z" },
+  { number: 303, head: "stack-bottom", base: "main", created: "2026-11-03T10:00:00Z" },
+];
+const mergeRows = (dialog: Locator) =>
+  dialog
+    .locator("[data-unit-merge]")
+    .evaluateAll((rows) => rows.map((r) => Number(r.getAttribute("data-unit-merge"))));
+
+for (const stack of [true, false])
+  test(`merging a whole ${stack ? "stack" : "unit without a review"} keeps the dialog through the last merge`, async ({
+    page,
+  }) => {
+    const w: MergeWorld = { prs: STACK.map((p) => ({ ...p })), merged: [], delay: 200 };
+    await routeMerges(page, w, stack);
+    await signIn(page);
+    await go(page, `page=pulls&group=${ID}`);
+    await page.getByRole("button", { name: "Merge…" }).click();
+    const dialog = page.getByRole("dialog", { name: stack ? "Merge stack" : "Merge unit" });
+    const row = (n: number) => dialog.locator(`[data-unit-merge="${n}"]`);
+    // Bottom up, each stacked one picked with the one under it, saying so.
+    await expect(row(301)).toContainText(
+      "Merges after #302, once GitHub moves it off #302's branch.",
+    );
+    await expect(row(302)).toContainText(
+      "Merges after #303, once GitHub moves it off #303's branch.",
+    );
+    expect(await mergeRows(dialog)).toEqual([303, 302, 301]);
+    for (const n of [301, 302, 303]) await expect(row(n).getByRole("checkbox")).toBeChecked();
+    await shoot(page, `${stack ? "stack" : "unit"}-merge-picked`);
+    await dialog.getByRole("button", { name: "Merge 3 pull requests" }).click();
+    for (const n of [303, 302, 301]) await expect(row(n)).toContainText("Merged");
+    expect(w.merged).toEqual([303, 302, 301]);
+    // The page has read the unit again, with nothing open: Merge… is gone,
+    // its dialog stays with the outcome.
+    await expect(page.getByRole("button", { name: "Merge…" })).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await shoot(page, `${stack ? "stack" : "unit"}-merged-all`);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+  });
+
+test("leaving the page while a unit merges keeps merging, and a toast says how it went", async ({
+  page,
+}) => {
+  const w: MergeWorld = {
+    prs: [
+      { number: 311, head: "leave-a", base: "main", created: "2026-11-01T10:00:00Z" },
+      { number: 312, head: "leave-b", base: "main", created: "2026-11-02T10:00:00Z" },
+      { number: 313, head: "leave-c", base: "main", created: "2026-11-03T10:00:00Z" },
+      { number: 314, head: "leave-d", base: "main", created: "2026-11-04T10:00:00Z" },
+    ],
+    refuse: { 313: "Required checks have not passed yet. Wait for them, then try again." },
+    delay: 700,
+    merged: [],
+  };
+  await routeMerges(page, w);
+  await signIn(page);
+  // Leaves for the list with its unit row, which is off by default.
+  await listUnits(page, true);
+  await go(page, "page=pulls");
+  await page.locator(`[data-row-id="group:${ID}"]`).getByRole("link").first().click();
+  await page.getByRole("button", { name: "Merge…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Merge unit" });
+  const merging = page.waitForRequest((request) => request.url().endsWith("/api/prs/merge"));
+  await dialog.getByRole("button", { name: "Merge 4 pull requests" }).click();
+  await merging;
+  // Back to the list in the app while #311 merges.
+  await page.evaluate(() => history.back());
+  await expect(dialog).toBeHidden();
+  const toast = page.locator(".local-toast");
+  await expect(toast).toContainText("Merged 2 of 4 pull requests on GitHub", { timeout: 10_000 });
+  await expect(toast).toContainText(
+    "#313 was not merged, so #314 was not tried: Required checks have not passed yet.",
+  );
+  expect(w.merged).toEqual([311, 312]);
+  await shoot(page, "unit-merge-left");
+});
+
+test("the merge dialog orders a unit by the bases GitHub answers", async ({ page }) => {
+  // Listed on main, GitHub says #321 is stacked on #322's branch.
+  const w: MergeWorld = {
+    prs: [
+      { number: 321, head: "answered-top", base: "main", created: "2026-11-01T10:00:00Z" },
+      { number: 322, head: "answered-bottom", base: "main", created: "2026-11-02T10:00:00Z" },
+    ],
+    answered: { 321: "answered-bottom" },
+    merged: [],
+  };
+  await routeMerges(page, w);
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "Merge…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Merge unit" });
+  const row = (n: number) => dialog.locator(`[data-unit-merge="${n}"]`);
+  await expect(row(321)).toContainText(
+    "Merges after #322, once GitHub moves it off #322's branch.",
+  );
+  expect(await mergeRows(dialog)).toEqual([322, 321]);
+  await expect(row(321).getByRole("checkbox")).toBeChecked();
+  await dialog.getByRole("button", { name: "Merge 2 pull requests" }).click();
+  await expect(row(321)).toContainText("Merged");
+  expect(w.merged).toEqual([322, 321]);
 });
 
 test("a unit's version menu says what each version covered", async ({ page }) => {
@@ -1139,7 +1604,10 @@ test("a unit's version menu says what each version covered", async ({ page }) =>
   await page.getByRole("button", { name: "Review version" }).click();
   const menu = page.getByRole("group", { name: "Review version options" });
   await expect(menu).toContainText("#7 at c0ffee1, #11 at beadfee · commits 1aea84f, 73f2411");
-  await expect(menu.getByRole("button", { name: "View v1" })).toContainText("#7 at abcdef0");
+  // Each note has the row's width under it, and describes its version.
+  await expect(menu.getByRole("button", { name: "View v1" })).toHaveAccessibleDescription(
+    "#7 at abcdef0",
+  );
   await shoot(page, "unit-versions");
 });
 
@@ -1349,13 +1817,8 @@ test("a person renames a unit, changes its members, combines it and splits it", 
 test("Edit unit opens the members at their controls, and Add says which unit a pull request is in", async ({
   page,
 }) => {
-  // #9 is in a scoper's unit, which it would leave; #10 is the only open
-  // work of a unit of the person's, which cannot give it up.
-  const scopers = {
-    ...unitGroup({ versions: 0 }, [9]),
-    id: "unit-e2e-scopers",
-    name: "Forks",
-  };
+  // #9 is in the fixture's approval unit, which it would leave; #10 is the
+  // only open work of a unit of the person's, which cannot give it up.
   const persons = {
     ...unitGroup({ versions: 0 }, [10, 3]),
     id: "unit-e2e-persons",
@@ -1363,7 +1826,7 @@ test("Edit unit opens the members at their controls, and Add says which unit a p
     unit: { kind: "feature", intent: "", scoper: "manual", merged: [3] },
   };
   const answers: Answers = {
-    groups: [unitGroup({ versions: 1 }, [7, 11, 3]), scopers, persons],
+    groups: [unitGroup({ versions: 1 }, [7, 11, 3]), persons],
     unit: unitView([...OPEN, { number: 3, title: "Extract the review header", state: "merged" }]),
   };
   await routeUnit(page, answers);
@@ -1382,7 +1845,9 @@ test("Edit unit opens the members at their controls, and Add says which unit a p
   await expect(add).toHaveAccessibleDescription(
     "Adding one that is in another unit moves it here.",
   );
-  await expect(add.locator("option", { hasText: "#9 " })).toHaveText(/\(in Forks\)$/);
+  await expect(add.locator("option", { hasText: "#9 " })).toHaveText(
+    /\(in Approve the fork's change\)$/,
+  );
   const kept = add.locator("option", { hasText: "#10 " });
   await expect(kept).toHaveText(/\(the last open work of Automatic reviews: combine it instead\)$/);
   await expect(kept).toHaveAttribute("disabled", "");
@@ -1441,4 +1906,168 @@ test("a unit combined into another says so and leads to it", async ({ page }) =>
   // A group that is gone otherwise says so.
   await go(page, "page=pulls&group=unit-e2e-missing");
   await expect(page.getByText("This review group no longer exists")).toBeVisible();
+});
+
+test("Settings chooses the agent and model of unit reviews, saved by the daemon", async ({
+  page,
+}) => {
+  await signIn(page);
+  await go(page, "page=settings&section=reviews");
+  const section = page.getByRole("region", { name: "Unit reviews" });
+  const agent = section.getByLabel("Agent", { exact: true });
+  // Until chosen, unit reviews follow the reviews' agent and model.
+  await expect(agent).toHaveValue("");
+  await expect(agent.locator("option:checked")).toHaveText(/^Same as reviews/);
+  await expect(section.getByLabel("Model", { exact: true })).toHaveCount(0);
+  // The save that carries a body, once the daemon answered it.
+  const saved = (body: string) =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/automatic") &&
+        response.request().method() === "PUT" &&
+        (response.request().postData() ?? "").includes(body),
+    );
+  await agent.selectOption("claude");
+  const chosen = saved('"unit_model":"claude-opus-5-5"');
+  await section.getByLabel("Model", { exact: true }).selectOption("claude-opus-5-5");
+  expect((await chosen).ok()).toBe(true);
+  await page.reload();
+  await expect(agent).toHaveValue("claude");
+  await expect(section.getByLabel("Model", { exact: true })).toHaveValue("claude-opus-5-5");
+  await shoot(page, "unit-settings", section);
+  // Following the reviews again keeps no model of its own.
+  const reset = saved('"unit_backend":""');
+  await agent.selectOption("");
+  expect((await reset).ok()).toBe(true);
+  await page.reload();
+  await expect(agent).toHaveValue("");
+  await expect(section.getByLabel("Model", { exact: true })).toHaveCount(0);
+});
+
+test("a unit of only the reader's own open pull requests cannot be approved", async ({ page }) => {
+  // #10 and #11 are the reader's own in the fixture.
+  const own = [
+    { number: 10, title: "An automatically reviewed change", state: "open" },
+    { number: 11, title: "A branch behind its base", state: "open" },
+  ];
+  await routeUnit(page, { groups: [unitGroup({ versions: 2 }, [10, 11])], unit: unitView(own) });
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  const button = page.getByRole("button", { name: "Approve unit…" });
+  await expect(button).toBeDisabled();
+  await expect(page.locator("span", { has: button })).toHaveAttribute(
+    "title",
+    "Every open pull request in this unit is your own, and GitHub doesn't let you approve your own pull request.",
+  );
+});
+
+test("approving a unit through the daemon previews, approves and links the unit", async ({
+  page,
+}) => {
+  await signIn(page);
+  const groups = (await (
+    await page.request.get(new URL("api/groups", page.url()).href)
+  ).json()) as {
+    groups: ReviewGroup[];
+  };
+  const unit = groups.groups.find((g) => g.name === "Approve the fork's change")!;
+  const reset = async () => {
+    // Leave #9's review record as the fixture had it for the other tests,
+    // after leaving the page, whose window would save it again.
+    const url = new URL("api/ui-state/review?key=acme%2Fdemo%239", page.url()).href;
+    const origin = new URL(url).origin;
+    await page.goto("about:blank");
+    const record = (await (await page.request.get(url)).json()) as { revision: number };
+    const written = await page.request.put(url, {
+      headers: { Origin: origin },
+      data: {
+        revision: record.revision,
+        mutation_id: `e2e-unit-approval:${Date.now()}`,
+        value: { comments: [], note: "", sent: [] },
+      },
+    });
+    expect(written.status()).toBe(200);
+  };
+  try {
+    await go(page, `page=pulls&group=${unit.id}`);
+    await page.getByRole("button", { name: "Approve unit…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Approve unit" });
+    const preview = dialog.getByRole("list", { name: "Approval preview" });
+    await expect(preview.getByText("Will approve #9 A fork requiring confirmation")).toBeVisible();
+    // Merged as the decision log knows it, and one known nowhere.
+    await expect(preview.getByText("Will skip #41 Name the fork's remote: merged")).toBeVisible();
+    await expect(
+      preview.getByText(/Will skip #40.*: its current state is not known/),
+    ).toBeVisible();
+    await shoot(page, "unit-approve-preview");
+    // Posting to GitHub asks again. The approval here stays in baum: the
+    // fixture's GitHub connection depends on the specs before (posting is
+    // covered by approve_test.go).
+    const github = dialog.getByRole("checkbox", {
+      name: /Also approve each pull request on GitHub/,
+    });
+    await github.check();
+    await expect(preview.getByText("Will approve #9 A fork requiring confirmation")).toBeVisible();
+    await github.uncheck();
+    await expect(preview.getByText("Will approve #9 A fork requiring confirmation")).toBeVisible();
+    await dialog.getByRole("button", { name: "Approve" }).click();
+    const result = dialog.getByRole("list", { name: "Approval", exact: true });
+    await expect(result.getByText("Approved #9 A fork requiring confirmation")).toBeVisible();
+    await expect(result.getByText("Skipped #41 Name the fork's remote: merged")).toBeVisible();
+    await shoot(page, "unit-approve-result");
+    await dialog.getByRole("button", { name: "Done" }).click();
+
+    // Nothing is left to approve: the preview says so and Approve is off.
+    await page.getByRole("button", { name: "Approve unit…" }).click();
+    await expect(
+      preview.getByText(
+        "Will skip #9 A fork requiring confirmation: already approved at this commit",
+      ),
+    ).toBeVisible();
+    await expect(dialog.getByText("Nothing in this unit can be approved now.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Approve" })).toBeDisabled();
+    await shoot(page, "unit-approve-nothing");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // The pull request's page says it was approved via the unit.
+    await go(page, "repository=acme%2Fdemo&pr=9");
+    await expect(page.locator("[data-review-button]").first()).toHaveAttribute(
+      "title",
+      /^You approved this via unit Approve the fork's change/,
+    );
+  } finally {
+    await reset();
+  }
+});
+
+test("a preview that could not be read is tried again", async ({ page }) => {
+  await routeUnit(page, { groups: [unitGroup({ versions: 2 })], unit: unitView(OPEN) });
+  let fail = true;
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/approve`),
+    (route) =>
+      fail
+        ? route.fulfill({
+            status: 503,
+            json: {
+              code: "unavailable",
+              message: "The pull requests' current state could not be read. Try again.",
+            },
+          })
+        : route.fulfill({
+            json: { version: 2, approved: [{ number: 7, head_sha: "abc1234" }], skipped: [] },
+          }),
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await page.getByRole("button", { name: "Approve unit…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve unit" });
+  await expect(
+    dialog.getByText("The pull requests' current state could not be read.", { exact: false }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Approve" })).toBeDisabled();
+  fail = false;
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect(dialog.getByText("Will approve #7 Reuse the existing PR page")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Approve" })).toBeEnabled();
 });

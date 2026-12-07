@@ -18,14 +18,20 @@ import (
 // PreferencesInput is the body of PUT /api/automatic: each field set is a
 // change, each nil one keeps the saved choice.
 type PreferencesInput struct {
-	Enabled      *bool   `json:"enabled,omitempty"`
-	Backend      *string `json:"backend,omitempty"`
-	Model        *string `json:"model,omitempty"`
-	FixBackend   *string `json:"fix_backend,omitempty"`
-	FixModel     *string `json:"fix_model,omitempty"`
-	Effort       *string `json:"effort,omitempty"`
-	FixEffort    *string `json:"fix_effort,omitempty"`
-	FixNetwork   *bool   `json:"fix_network,omitempty"`
+	Enabled    *bool   `json:"enabled,omitempty"`
+	Backend    *string `json:"backend,omitempty"`
+	Model      *string `json:"model,omitempty"`
+	FixBackend *string `json:"fix_backend,omitempty"`
+	FixModel   *string `json:"fix_model,omitempty"`
+	Effort     *string `json:"effort,omitempty"`
+	FixEffort  *string `json:"fix_effort,omitempty"`
+	FixNetwork *bool   `json:"fix_network,omitempty"`
+	// UnitBackend, UnitModel and UnitEffort choose the agent of the reviews
+	// of several pull requests (repos.Preferences.ResolveUnit); an empty
+	// UnitBackend follows the reviews again.
+	UnitBackend  *string `json:"unit_backend,omitempty"`
+	UnitModel    *string `json:"unit_model,omitempty"`
+	UnitEffort   *string `json:"unit_effort,omitempty"`
 	PullRequests *string `json:"pull_requests,omitempty"`
 	// Updates is how automatic reviews follow later pushes: always, on_open
 	// or on_change (repos.Preferences.Updates).
@@ -79,11 +85,30 @@ func EditPreferences(p repos.Preferences, input PreferencesInput) (repos.Prefere
 			next.FixModel = nil
 		}
 	}
+	if input.UnitBackend != nil {
+		if strings.TrimSpace(*input.UnitBackend) == "" {
+			// Back to the same agent as reviews.
+			next.UnitBackend, next.UnitModel, next.UnitEffort = nil, nil, nil
+		} else {
+			backend, err := config.ParseBackend(*input.UnitBackend)
+			if err != nil {
+				return p, err
+			}
+			next.UnitBackend = &backend
+		}
+	}
+	if input.UnitModel != nil {
+		model := strings.TrimSpace(*input.UnitModel)
+		next.UnitModel = &model
+		if model == "" && next.UnitBackend == nil {
+			next.UnitModel = nil
+		}
+	}
 	if input.FixNetwork != nil {
 		network := *input.FixNetwork
 		next.FixNetwork = &network
 	}
-	for _, e := range []struct{ input, target **string }{{&input.Effort, &next.Effort}, {&input.FixEffort, &next.FixEffort}} {
+	for _, e := range []struct{ input, target **string }{{&input.Effort, &next.Effort}, {&input.FixEffort, &next.FixEffort}, {&input.UnitEffort, &next.UnitEffort}} {
 		if *e.input == nil {
 			continue
 		}

@@ -960,11 +960,15 @@ the cost of a scan of the first record of every rollout in the store.
   branches and the pull requests' titles and branches, with where each
   appeared. A lower-case key opening a segment of a branch name
   (`paul/eng-123-fix`, as Linear writes it) counts too, but not one inside a
-  segment (`setup-go-7.1.0`). Prompts name many things shaped like keys
-  (`UTF-8`, `SHA-256`), so a key found only in prompts is kept when its prefix
-  is one the session's branches or pull requests use, or one the branches of
-  the repository's 500 most recent pull requests open with (their titles name
-  `DNS-01` as readily as issues).
+  segment (`setup-go-7.1.0`). Prompts and titles name many things shaped
+  like keys (`UTF-8`, `SHA-256`, `GPT-6`, `DNS-01`), so a key found only in
+  prompts or pull request titles is kept when its prefix is one the
+  session's branches or its pull requests' branches use, or one the branches
+  of the repository's 500 most recent pull requests open with (read under
+  the spelling the feature log activated it with). A team that writes keys
+  only in pull request titles, never in branches, gets no title keys here;
+  with Linear connected, the units API still lists them as `named_by`
+  (`reviewgroups` README).
 - **Decisions:** the session's current decisions.
 
 A signal that could not be read is null and named in `missing` with why:
@@ -1030,7 +1034,7 @@ leaves the signals the store holds (pull requests, commits, decisions).
   fails.
 - **Stored.** `session_scope` keeps, per session, the latest scope (kind,
   title, intent, other work, the numbers of the pull requests the session
-  created, the signals' issue keys, fingerprint, prompt version, model and
+  created, the signals' issue keys and branches, fingerprint, prompt version, model and
   time)
   and, for the latest fingerprint that gave none, the skip reason or the
   failures. `Store.SessionScope` reads it.
@@ -1045,8 +1049,14 @@ requests they opened or made commits in form a unit.
   (above) is in a unit. Sessions join through the pull requests they share:
   one they created (read from the transcript when the scope was extracted)
   or one holding a commit linked to them by more than a heuristic (Session
-  scope signals, above). Units are built around open work, as the Linear
-  scopers' are: joins stop at 8 sessions or 8 open pull requests
+  scope signals, above). A session with no pull request joins the unit
+  holding the open pull request opened from one of its branches (the
+  signals' branches, kept with the scope), only when no other unit's pull
+  requests, or sessions with pull requests, are on the branch: a branch
+  several units are on is a long-lived one and joins nothing. Such a
+  session's member reason says which branch and pull request it joined on
+  (confidence 0.8). Units are built around open work, as
+  the Linear scopers' are: joins stop at 8 sessions or 8 open pull requests
   (`reviewgroups.MaxUnitPullRequests`, the most one review reads), and
   merged or closed ones count toward neither; a pull request shared by
   units kept apart is in each. A unit of one session's work with more than
@@ -1070,9 +1080,11 @@ requests they opened or made commits in form a unit.
   split off by the unit call, leaves out keys only pull requests name; the
   units API lists those its own pull requests name. A key only branches name
   is left out when sessions of other units name it by branch too, as a
-  long-lived checkout branch does. The unit's reasons name the shared pull requests (or,
-  for a part of one session's work with none, say so) and where its title
-  and intent come from.
+  long-lived checkout branch does. The unit's reasons name the shared pull
+  requests, a session joined by its branch (or, for a part of one session's
+  work with none, say so) and where its title and intent come from. Reasons
+  name a session by its scope's title, as the member list does, else by the
+  start of its ID.
 - **Text.** A unit of one session without other work takes the session's
   scope, without a call. Any other unit (several sessions, or one session
   with `other_work`) makes one unit call with the published prompt
@@ -1096,9 +1108,9 @@ requests they opened or made commits in form a unit.
   their IDs. `reviewgroups.Store.ReplaceUnits` saves the result; once
   `UnitScopers` chose among the units, the store's `Changed` sends the app's
   decisions event, so an open pull request page reads its units again.
-- **Keys of older scopes.** A scope stored before its issue keys were kept
-  gets them on the next extraction pass that finds its session unchanged,
-  without a call.
+- **Keys of older scopes.** A scope stored before its issue keys or
+  branches were kept gets them on the next extraction pass that finds its
+  session unchanged, without a call.
 - **When.** The decision log's scheduler runs it, when the repository turns
   it on (Turning scopers on, below), for a session's
   repository after it extracted that session's scope or found it unchanged,
@@ -1120,13 +1132,21 @@ requests they opened or made commits in form a unit.
 `Project`, per Linear project (`linear_project`), as a
 `reviewgroups.Scoper`. It makes no model call.
 
-- **Work read.** The repository's open pull requests and those updated in
-  the last 30 days (`LinearWindow`), from the feature log's listing, and the
-  root sessions whose scope was extracted in that time. A pull request names
+- **Work read.** The repository's open pull requests and those merged and
+  updated in the last 30 days (`LinearWindow`), from the feature log's
+  listing, and the root sessions whose scope was extracted in that time; a
+  pull request closed unmerged is left out. A pull request names
   the issue keys in its branch (as Linear writes them, `paul/eng-12-cache`),
-  its title and its description's keys after Linear's closing words
+  its title, its description's keys after Linear's closing words
   (close, fix, resolve, complete in any form) or "Part of", each a list
-  separated by commas, "and" or "&" (8 keys at most); its description's other keys (a
+  separated by commas, "and" or "&", and its description's Linear
+  references: a line that is only issues, as Linear issue links
+  (`[KEY](link)` too) or, after a label "Linear:", "Linear issue:",
+  "Issue:", "Ticket:" or "Tracking:" (which a list bullet may lead), keys
+  too (8 keys at most each, the first in the description). A link in prose
+  ("Blocked by …") or in a list ("## Related") is none, and a key named
+  only by links, after closing words or as a reference, to another
+  workspace than the issue Linear answers is left out. Its description's other keys (a
   stack's dependencies, related work) count only when it names none of
   those. A session names its scope's issue keys (Session scope signals,
   "Issue keys"), its prompts' only when its branches and pull requests name
@@ -1140,14 +1160,15 @@ requests they opened or made commits in form a unit.
   requests (`pr_named`) and sessions (`session_named`) that name it; a
   project's holds the issues its pull requests name (`in_project`, 1) and the
   work naming any of them; an issue in no project is in no project unit. A
-  member named in a branch, title, closing words or pull request has
-  confidence 0.9, one named only in a description or prompts 0.7, and its
-  reason says which keys it names where. Work that names an issue only in
+  member named in a branch, title, closing words, Linear reference or pull
+  request has confidence 0.9, one named only in a description or prompts
+  0.7, and its reason says which keys it names where, the first 3 keys of
+  each place and how many more. Work that names an issue only in
   passing makes no unit: an issue (or project) gets one once a branch,
-  title, closing words or pull request names it.
+  title, closing words, Linear reference or pull request names it.
 - **Open work.** A unit is made only around an open pull request: an issue
-  or project whose pull requests are all merged or closed has none. Its
-  open pull requests are all in it; merged and closed ones of the window
+  or project whose pull requests are all merged has none. Its
+  open pull requests are all in it; merged ones of the window
   join, the latest first, as far as the unit has room (8 pull requests).
 - **Sub-issues.** The issues' parents are read too, a level a round (4 at
   most), so trees can be walked to their roots past a parent no work names.
@@ -1155,22 +1176,30 @@ requests they opened or made commits in form a unit.
   `linear.Issue.Parent`) names only the sub-issue, so a parent issue gets a
   unit only from work naming it alone.
 - **Packing.** A project's pull requests go to the sub-issue tree of their
-  first issue. Whole trees with open work, in root key order, are packed
-  into units of up to 8 open pull requests; a project that fits makes one
-  unit, with the merged pull requests of its other trees as room allows.
-  A project of several units titles each "Project: root issue title" (and
-  "and 2 more" for more trees). Only an issue, or tree, with more than 8
+  first issue. Whole trees with open work are packed into units of up to 8
+  open pull requests: trees with sub-issues first, then single issues, each
+  in root key order, and never a single issue in a unit with a tree. A
+  project that fits makes one unit, with the merged pull requests of its
+  other trees as room allows. A project of several units titles each
+  "Project – root issue title" (and "and 2 more" for more trees); its
+  reason names the single issues by key, and the trees by their root's key
+  when the unit lists the root, else by its title. Only an issue, or tree, with more than 8
   open pull requests is cut, into the fewest even parts of consecutive
   numbers of its open pull requests alone, titled "(1 of 2)" and so on.
   Each part holds the issues its pull requests name and the sessions naming
   any of them.
 - **Kind.** The kind most of the unit's sessions' scopes give (the first to
-  reach it on a tie), else `feature`.
+  reach it on a tie), else the one most of its issues' labels give (the
+  first label naming one: Bug, Defect, Regression or Incident a `fix`;
+  Feature, Improvement or Enhancement a `feature`; Refactor, Tech debt or
+  Cleanup a `refactor`; Chore, Maintenance, Docs or Documentation a `chore`;
+  Investigation, Spike or Research an `investigation`), else `feature`.
 - **Text.** The title is the issue's title (else its key) or the project's
-  name. The intent is the issue's or project's description, cut at a line
-  within 600 bytes (" …" marks the cut), else the issue's title or "The work
-  on the Linear project …". Both are text people wrote: a review quotes them.
-  The reasons name the window and the issues.
+  name. The intent is the issue's or project's description, Markdown that
+  the app renders, cut at a line within 600 bytes (" …" marks the cut),
+  else the issue's title or "The work on the Linear project …". Both are text people wrote: a review quotes them.
+  The reasons name the window and the issues, the first 3 and how many
+  more.
 - **Identity.** A unit keeps the ID of the current unit, else of the removed
   one, sharing most of its Linear issues, then of its pull requests: an
   issue's unit is its issue's, a project's unit keeps its ID as issues join
@@ -1181,14 +1210,16 @@ requests they opened or made commits in form a unit.
 
 ## Time-window scoper
 
-`WindowScoper` (`time_window`) makes a unit per sprint of the last 30 days
-(`LinearWindow`): the pull requests and the commits without a pull request
-that landed in it. It makes no model call.
+`WindowScoper` (`time_window`) makes a unit per sprint, of the sprint under
+way and the one before it: the pull requests and the commits without a pull
+request that landed in it. It reads their work from the start of the
+earlier, however far back that is. It makes no model call.
 
-- **Sprints.** With Linear connected (`linear.Provider.Cycles`), the cycles
-  of the first team, of the first three issue key prefixes the repository's
-  recent branches name, that has cycles overlapping the 30 days. Otherwise,
-  and when Linear is not connected, windows of the repository's
+- **Sprints.** With Linear connected (`linear.Provider.Cycles`), the last
+  two cycles of the first team, of the first three issue key prefixes the
+  repository's recent branches name, whose cycles of the last 16 weeks (two
+  of Linear's longest) reach into the last 30 days (`LinearWindow`).
+  Otherwise, and when Linear is not connected, windows of the repository's
   `unit_window_days` (`repos.Settings.WindowDays`, two weeks by default, 7 to
   28 days), starting on a Monday (UTC) every so many days, so a window keeps
   its dates from run to run. A failed Linear request fails the run, and the
@@ -1197,7 +1228,7 @@ that landed in it. It makes no model call.
   (`merged_in_window`, 1), and each open one, not a draft, last updated in
   it (`open_in_window`, 0.8). Bots' pull requests are left out.
 - **Commits without a pull request.** `Mainline` reads the default branch's
-  first-parent history in the 30 days (`LocalMainline`: fetched from the
+  first-parent history in the two sprints (`LocalMainline`: fetched from the
   first available clone's remote into `gitlocal.DefaultRef`, at most
   `gitlocal.MaxFirstParentCommits`). A commit is left out when a pull
   request holds it: a pull request's merge commit or one of its commits (the
@@ -1209,8 +1240,6 @@ that landed in it. It makes no model call.
   are members (`pushed_in_window`, 0.9), each with the day it landed; their
   subjects and authors are kept in `window_commit` for the unit's page
   (`UnitFacts`). A default branch that cannot be read fails the run.
-- **Recent sprints.** Only the sprint under way and the one before it make
-  units; older sprints of the 30 days make none.
 - **Linked work.** Inside a sprint, pull requests that share a link make a
   unit of their own: the sub-issue tree root of a Linear issue key their
   branch, title or closing words name, a root session that opened them or
@@ -1219,22 +1248,35 @@ that landed in it. It makes no model call.
   fork's head branch links nothing. Only keys Linear knows link, read with
   their ancestors through `Issues` (`linear.Provider.LookupIssues`); without
   Linear, keys of the teams the repository's branches name
-  (`issuePrefixes`). The unit is titled with the sprint and the issue most
-  of it names, with the issue's title, else the target branch, else its
-  first pull request's title, and a reason says what links its pull
-  requests. Pull requests no link joins that name issues of one Linear
-  project make a unit titled with the project.
-- **Units.** A sprint with no work makes no unit. The title is the sprint's
-  dates ("Nov 16 – Nov 29, 2026"), led by the cycle's name for a cycle; the
-  intent is the cycle's description, else what the unit holds ("2 pull
-  requests merged, 1 open pull request and 3 commits that landed on main
-  without a pull request"). The pull requests no link joins, with the
-  commits, make the sprint's other unit. A linked unit or the other unit of
-  more than 8 pull requests or 24 commits (`maxUnitCommits`: each commit's
-  evidence takes a share of the unit review's 64 KiB) is cut by time into
-  the fewest parts that fit, as even as the kind needing the most parts
-  comes, titled "(1 of 2)" and so on. Its kind is the one most of its pull
-  requests' sessions give, else `feature`.
+  (`issuePrefixes`). A reason says what links its pull requests. Pull
+  requests no link joins that name issues of one Linear project make the
+  project's unit.
+- **Units.** A sprint with no work makes no unit. The pull requests no link
+  joins, with the commits, make the sprint's other unit. A unit of more than
+  8 pull requests or 24 commits (`maxUnitCommits`: each commit's evidence
+  takes a share of the unit review's 64 KiB) is cut by time into the fewest
+  parts that fit, as even as the kind needing the most parts comes: merged
+  pull requests by when they merged, open ones by when they were opened (so
+  an update to one leaves the parts as they are; when it was last updated
+  only places it in a sprint), commits by when they landed. A reason says
+  how ("The sprint's other work (131 pull requests) is cut into 17 parts;
+  this is part 17."). Its kind is the one most of its pull requests'
+  sessions give, else `feature`.
+- **Titles and intents.** Each part is named from its own pull requests,
+  leading with the work, then the sprint's days, then its part: "WID-9
+  Sync the timeline · Nov 30 – Dec 13 (2 of 5)". The part ends the title, as
+  the chooser reads a split there (`reviewgroups.Choose`). A linked part is
+  named by the key of the issue most of its pull requests name, which the
+  Linear source reads, with the issue's title (without Linear, the title of
+  its first pull request naming it), else the target branch, else its first
+  pull request's title; a project's unit by the project; the other unit by
+  the cycle's name, else "Other work" beside other units, else the sprint's
+  dates alone ("Nov 16 – Nov 29, 2026"). The work is cut to 60 characters so
+  the dates and part stay in sight. The intent is the issue's description,
+  the project's, or for the other unit the cycle's; else what the unit
+  holds, naming its first three members ("2 pull requests merged and 3
+  commits that landed on main without a pull request. Among them:
+  “Cache sessions”, “Fix the typo” and 3 more.").
 - **Identity.** A unit keeps the ID of the current unit, else of the removed
   one, sharing most of its members.
 - `baum internal units <owner/name> --run time_window` runs it once through
@@ -1246,8 +1288,8 @@ that landed in it. It makes no model call.
 current version (Feature log, above) that has open pull requests. It makes
 no model call.
 
-- **Members.** The feature's open pull requests, not bots' (`in_feature`,
-  1). Its merged and closed ones are not members: the feature source reads
+- **Members.** The feature's open pull requests, not drafts or bots'
+  (`in_feature`, 1), as a sprint leaves them out. Its merged and closed ones are not members: the feature source reads
   the feature's other pull requests, with their summaries, as the unit
   review's context (Review unit sources). A feature merged into another
   makes none. A feature of more than 8 open pull requests is cut, as the
@@ -1268,8 +1310,8 @@ no model call.
 ## Turning scopers on
 
 A repository's settings turn on the scopers it runs, side by side
-(`repos.Settings.Scopers`: by default every one of `session`,
-`linear_issue`, `linear_project`, `time_window` and `feature`). Each keeps
+(`repos.Settings.Scopers`: by default `session`, `linear_issue` and
+`linear_project`; `time_window` and `feature` only when turned on). Each keeps
 its own units, so the same work can be in a unit of each; after every run
 the chooser picks one unit per piece of open work, and only the chosen ones
 are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
@@ -1287,9 +1329,13 @@ scheduler's units worker and readies a review's units:
   two of them may hold the same work before the choice. `RunScoper` chooses
   among the units also when its scoper failed after saving some. Turning one on again brings
   its units back under their IDs. A Linear scoper while Linear is not
-  connected (`linear.ErrNotConnected`) is skipped and keeps its units; a
-  scoper whose run fails otherwise, such as on a failed Linear request,
-  keeps its units, and the others still run.
+  connected or needs reconnecting (`linear.ErrNotConnected`) is skipped and
+  keeps its units; a scoper whose run fails otherwise, such as on a failed
+  Linear request or a locked credential store, keeps its units, and the
+  others still run. A person disconnecting Linear removes the Linear
+  scopers' units (`Disconnected`, which the daemon calls from
+  `linear.Provider.Disconnected`); connecting runs them again, and their
+  units come back under their IDs.
 - **When.** The scheduler runs the session scoper, when it is on, after a
   session's scope. A tile review's `EnsureUnits` extracts the missing
   scopes of its pull request's sessions and runs the session scoper when

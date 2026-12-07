@@ -38,7 +38,8 @@ its HTTP handler uses.
   still uses, read from the clones' git configuration on each listing, so
   updating the remote clears it; the alias itself stays.
 - `preferences(key, value)`: the global preferences as one JSON row. Its
-  `appearance` object (`theme`, `key_hints`, `page_modifier`) stores the device’s General
+  `appearance` object (`theme`, `key_hints`, `page_modifier`,
+  `pull_request_units`, …) stores the device’s General and Appearance
   settings independently of the daemon’s loopback port. Its
   `plan_usage.show` object maps `claude` and `codex` to the person's choice of
   showing that plan's usage; a missing plan follows the backends in use (see
@@ -198,13 +199,15 @@ only their `types`.
 
 `unit_scopers` lists the review unit scopers the repository runs side by
 side, of `UnitScopers` (`session`, `linear_issue`, `linear_project`,
-`time_window`, `feature`), stored in that order; absent (or `null`) is every
-one (`Scopers`), and `[]` is none. Stacks and a person's groups are units of
-their own scopers, which no setting turns off. A settings PUT without it
-keeps the stored set, and a set of every scoper is stored as absent, so a
-scoper added later is on too. An older app's `unit_scoper` (one name) only
-turns that scoper on: it never turns another off, and it is not stored;
-settings stored with it read as every scoper.
+`time_window`, `feature`), stored in that order; absent (or `null`) is the
+default set, `DefaultUnitScopers` (`session`, `linear_issue`,
+`linear_project`; `Scopers`), and `[]` is none. Stacks and a person's groups
+are units of their own scopers, which no setting turns off. A settings PUT
+without it keeps the stored set, and the default set is stored as absent, so
+a repository nobody set follows the default. An older app's `unit_scoper`
+(one name) only turns that scoper on: it never turns another off, and it is
+not stored; settings stored with it read as the default set and that
+scoper.
 An unknown name is refused with a 400. `unit_window_days` is the
 time-window scoper's window in days without Linear cycles (`WindowDays`: 14
 when absent, else 7 to 28); a PUT without it keeps the stored one.

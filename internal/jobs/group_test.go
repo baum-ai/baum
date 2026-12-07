@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
+	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/gitlocal"
+	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/store"
 )
@@ -474,6 +476,62 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	if err != nil || !slices.Equal(commits, []string{"c0ffee"}) || group.Commits != 1 ||
 		!strings.Contains(group.Evidence, "### commit c0ffee") || !strings.Contains(group.Evidence, "> Tune the cache") {
 		t.Fatalf("%v %v %+v", err, commits, group)
+	}
+}
+
+// A unit's review runs with the unit agent the person chose, and with the
+// reviews' agent until they choose one; a pull request's review keeps the
+// reviews' agent either way.
+func TestUnitReviewUsesTheUnitAgent(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	pr := func(n int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{{Title: "Ship notes", Members: []reviewgroups.Member{pr(1), pr(2)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Groups = groups
+	saveReview(t, clone.CommonDir, 1)
+	saveReview(t, clone.CommonDir, 2)
+	prepared := func(item Item) Prepared {
+		t.Helper()
+		p, _, err := local.Prepare(ctx, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	unit, single := Item{Clone: clone.ID, Group: units[0].ID}, Item{Clone: clone.ID, PR: 1}
+	if p := prepared(unit); p.Backend != "claude" || p.Model != "claude-sonnet-4-5" {
+		t.Fatalf("default unit agent %s %s", p.Backend, p.Model)
+	}
+	if _, err := registry.UpdatePreferences(ctx, func(p repos.Preferences) repos.Preferences {
+		backend, model, effort := config.BackendClaude, "claude-opus-5-5", "high"
+		p.UnitBackend, p.UnitModel, p.UnitEffort = &backend, &model, &effort
+		return p
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if p := prepared(unit); p.Backend != "claude" || p.Model != "claude-opus-5-5" {
+		t.Fatalf("chosen unit agent %s %s", p.Backend, p.Model)
+	}
+	if p := prepared(single); p.Model != "claude-sonnet-4-5" {
+		t.Fatalf("a pull request's review took the unit agent: %s", p.Model)
+	}
+	// Execute resolves the same agent for the run itself.
+	if cfg, err := local.resolveReview(ctx, true); err != nil || cfg.Model != "claude-opus-5-5" || cfg.Effort != "high" {
+		t.Fatalf("unit run config %+v %v", cfg, err)
+	}
+	if cfg, err := local.resolveReview(ctx, false); err != nil || cfg.Model != "claude-sonnet-4-5" || cfg.Effort != "" {
+		t.Fatalf("review run config %+v %v", cfg, err)
 	}
 }
 

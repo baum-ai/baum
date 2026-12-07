@@ -875,6 +875,28 @@ func TestHandlerSavesReviewChoices(t *testing.T) {
 	if prefs.FixNetwork == nil || prefs.FixNetworkAllowed() {
 		t.Fatalf("the reset cleared fix_network: %+v", prefs)
 	}
+	// The unit reviews' agent: chosen with its model and effort, refused
+	// without one or with an agent that can't review, and reset to the
+	// reviews'.
+	for _, body := range []string{`{"unit_model":"m"}`, `{"unit_effort":"high"}`, `{"unit_backend":"cursor-agent"}`} {
+		if code := put(h.scheduler, body); code != 400 {
+			t.Fatalf("%s: %d", body, code)
+		}
+	}
+	if code := put(h.scheduler, `{"unit_backend":"claude","unit_model":" claude-opus-5-5 ","unit_effort":"High"}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ = h.registry.Preferences(context.Background())
+	if prefs.UnitBackend == nil || string(*prefs.UnitBackend) != "claude" || *prefs.UnitModel != "claude-opus-5-5" || *prefs.UnitEffort != "high" {
+		t.Fatalf("unit agent %+v", prefs)
+	}
+	if code := put(h.scheduler, `{"unit_backend":"","unit_model":"","unit_effort":""}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ = h.registry.Preferences(context.Background())
+	if prefs.UnitBackend != nil || prefs.UnitModel != nil || prefs.UnitEffort != nil {
+		t.Fatalf("after following reviews %+v", prefs)
+	}
 }
 
 // Drafts get no automatic review; marking one ready for review is a trigger

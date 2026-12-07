@@ -249,6 +249,16 @@ ORDER BY updated_at DESC LIMIT 1`, repository).Scan(&branch)
 // recent pull requests' branches open with, as Linear names them. Titles are
 // left out: they name DNS-01 or ISO-8601 as readily as issues.
 func (s *Store) issuePrefixes(ctx context.Context, repository string) ([]string, error) {
+	// The feature log's spelling of the repository, read from its small sync
+	// table, lets the query use pull_request's key.
+	var stored string
+	err := s.db.QueryRowContext(ctx, `SELECT repository FROM pull_sync WHERE repository=? COLLATE NOCASE LIMIT 1`, repository).Scan(&stored)
+	switch {
+	case err == nil:
+		repository = stored
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
 	var prefixes []string
 	rows, err := s.db.QueryContext(ctx, `SELECT head_ref FROM pull_request WHERE repository=? ORDER BY updated_at DESC LIMIT 500`, repository)
 	if err != nil {
@@ -511,13 +521,15 @@ func mergePulls(a, b []ScopePull) []ScopePull {
 }
 
 // scopeIssueKeys are the issue keys in the prompts, the branches and the
-// pull requests' titles and branches, in the order first seen. Prompts name
-// many things shaped like keys (UTF-8, SHA-256, GPT-4), so a key read only
-// from a prompt is kept when the session's branches or pull requests, or
-// prefixes, the repository's, use its prefix.
+// pull requests' titles and branches, in the order first seen. Prompts and
+// titles name many things shaped like keys (UTF-8, SHA-256, GPT-6, DNS-01),
+// so a key read only from them is kept when the session's branches or its
+// pull requests' branches, or prefixes, the repository's, use its prefix.
 func scopeIssueKeys(sig ScopeSignals, prefixes []string) []ScopeIssueKey {
 	keys := []ScopeIssueKey{}
-	add := func(text, source string) {
+	// branched are the keys a branch names.
+	branched := map[string]bool{}
+	add := func(text, source string, branch bool) {
 		for _, ref := range bundle.ExtractReferences(text, source) {
 			if ref.Kind != bundle.ReferenceIssueKey {
 				continue
@@ -530,22 +542,23 @@ func scopeIssueKeys(sig ScopeSignals, prefixes []string) []ScopeIssueKey {
 			if !slices.Contains(keys[i].Sources, source) {
 				keys[i].Sources = append(keys[i].Sources, source)
 			}
+			branched[ref.Value] = branched[ref.Value] || branch
 		}
 	}
 	for _, p := range sig.Prompts {
-		add(p.Text, "prompt")
+		add(p.Text, "prompt", false)
 	}
 	for _, b := range sig.Branches {
-		add(bundle.BranchKeyText(b), "branch")
+		add(bundle.BranchKeyText(b), "branch", true)
 	}
 	for _, p := range sig.PullRequests {
-		add(p.Title, "pull_request")
-		add(bundle.BranchKeyText(p.HeadRef), "pull_request")
+		add(p.Title, "pull_request", false)
+		add(bundle.BranchKeyText(p.HeadRef), "pull_request", true)
 	}
 	known := slices.Clone(prefixes)
-	for _, k := range keys {
-		if !slices.Equal(k.Sources, []string{"prompt"}) {
-			known = append(known, keyPrefix(k.Key))
+	for key := range branched {
+		if branched[key] {
+			known = append(known, keyPrefix(key))
 		}
 	}
 	return slices.DeleteFunc(keys, func(k ScopeIssueKey) bool {

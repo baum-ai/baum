@@ -64,7 +64,8 @@ import {
   groupRows,
   groupKind,
   doneSection,
-  unitLabel,
+  unitLabelParts,
+  unitProgress,
   unitSettled,
   sameRepository,
   watchableFix,
@@ -101,6 +102,7 @@ import {
   mergeMethodLabel,
   mergeRefusal,
   MergeDialog,
+  sendMerge,
   type MergeOptions,
 } from "./merge";
 import { useModal } from "./modal";
@@ -127,6 +129,7 @@ import { reviewable, type ReviewEvent } from "./pending-review-model";
 import { cn } from "@baum/viewer/components/classnames";
 import { scrollToTop } from "@baum/viewer/components/scroller";
 import { minutesText, RiskCard, StackOverview } from "./stack-overview";
+import { UnitIntentText } from "./units";
 
 /** What the person does next about a pull request: read a review they were
  *  asked for, unblock their own, merge it, bring it up to date with its base,
@@ -901,7 +904,7 @@ type Row = {
 };
 /** A review group or stack listed as one row, with those of its members the
  *  list shows, in the group's order. */
-type GroupRow = { key: string; group: ReviewGroup; members: Row[] };
+type GroupRow = { key: string; group: ReviewGroup; members: Row[]; elsewhere: number[] };
 type Line = Row | GroupRow;
 const isGroup = (line: Line | undefined): line is GroupRow => !!line && "group" in line;
 
@@ -919,8 +922,12 @@ export function withGroups<S extends { rows: Row[] }>(
 ): (Omit<S, "rows"> & { lines: Line[] })[] {
   const owner = new Map<Row, GroupRow>();
   const rows = sections.flatMap((section) => section.rows);
-  for (const { group, members } of groupRows(groups, rows, (row) => row.entry.pull_request)) {
-    const line: GroupRow = { key: groupKey(group), group, members };
+  for (const { group, members, elsewhere } of groupRows(
+    groups,
+    rows,
+    (row) => row.entry.pull_request,
+  )) {
+    const line: GroupRow = { key: groupKey(group), group, members, elsewhere };
     for (const member of members) owner.set(member, line);
   }
   const placed = new Set<GroupRow>();
@@ -2243,13 +2250,21 @@ function UnreadBadge({ activity }: { activity?: Activity }) {
   );
 }
 
-/** A group's kind in words: "Stack of 3", "Unit of 3" or "Group of 2". */
-function groupName(group: ReviewGroup) {
-  // A unit counts what is left to review; its done work follows.
-  if (group.unit) return unitLabel(group);
+/** A group's kind, with its size but for a unit, whose row counts its pull
+ *  requests by what they wait on; then more about it: ["Stack of 3"],
+ *  ["Group of 2"], or a unit's ["Unit", "#7 in another row", "1 merged"]. */
+function groupName({ group, members, elsewhere }: GroupRow) {
+  if (group.unit) {
+    const [, ...more] = unitLabelParts(
+      group,
+      members.map((member) => member.entry.pull_request.number),
+      elsewhere,
+    );
+    return ["Unit", ...more];
+  }
   // A stack's merged and closed members still count: it is the stack it was.
   const size = group.members.length + (group.landed?.length ?? 0);
-  return `${groupKind(group)} of ${formatCount(size)}`;
+  return [`${groupKind(group)} of ${formatCount(size)}`];
 }
 
 /** What a group's shown members wait on, in words: "1 to merge and 2 to fix". */
@@ -2291,6 +2306,10 @@ function GroupListRow({
   const { group, members } = line;
   const hot = members.some((member) => (member.entry.risk_score?.score ?? 0) >= 5);
   const groupDot = groupDotState(group, review?.state);
+  // The kind leads as a badge, as in the Pull requests list; what the
+  // members wait on follows it, before what is cut first.
+  const [label, ...more] = groupName(line);
+  const sub = [memberKinds(members), group.repository, ...more].join(" · ");
   return (
     <div className="upnext-group-line">
       <button
@@ -2318,8 +2337,12 @@ function GroupListRow({
           </span>
           <span className="upnext-row-line">
             <ReviewDot state={groupDot} labelled={false} compact />
-            <span className="upnext-row-sub">
-              {[groupName(group), group.repository, memberKinds(members)].join(" · ")}
+            <Badge size="compact" className="flex-none">
+              {label}
+              <span className="sr-only">, </span>
+            </Badge>
+            <span className="upnext-row-sub" title={sub}>
+              {sub}
             </span>
           </span>
         </span>
@@ -3179,7 +3202,20 @@ function GroupPanel({
     );
   const landed = group.landed ?? [];
   const total = group.members.length + landed.length;
-  const merged = landed.filter((member) => member.state === "merged").length;
+  const progress = unitProgress(group);
+  const merged = group.unit
+    ? progress.merged.length
+    : landed.filter((member) => member.state === "merged").length;
+  const unitDone = (number: number) =>
+    !group.unit
+      ? null
+      : progress.merged.some((p) => p.number === number)
+        ? { text: "Merged", tone: "merged" }
+        : progress.closed.some((p) => p.number === number)
+          ? { text: "Closed", tone: "waiting" }
+          : progress.approved.some((p) => p.number === number)
+            ? { text: "Approved by you", tone: "merge" }
+            : null;
   const rows: {
     number: number;
     row?: Row;
@@ -3198,13 +3234,21 @@ function GroupPanel({
     })),
     ...group.members.flatMap((number) => {
       const row = members.find((member) => member.entry.pull_request.number === number);
-      if (row) return [{ number, row, entry: row.entry, state: memberState(row) }];
+      // A unit's done work shows as done, read or not.
+      const done = unitDone(number);
+      if (row) return [{ number, row, entry: row.entry, state: done ?? memberState(row) }];
       const entry = read(number);
+      if (done) return [{ number, entry, state: done }];
       return entry
         ? [{ number, entry, state: { text: "Nothing to do now", tone: "waiting" } }]
         : [];
     }),
   ];
+  // A unit leads with what is left to review, its done work after.
+  if (group.unit) {
+    const rank = (number: number) => (unitDone(number) ? 1 : 0);
+    rows.sort((a, b) => rank(a.number) - rank(b.number));
+  }
   const unread = total - rows.length;
   // A stack has no combined review: its panel is its overview.
   if (group.stack)
@@ -3260,7 +3304,17 @@ function GroupPanel({
       <div className="upnext-panel-meta">
         <span className="upnext-chip upnext-chip-waiting">{groupKind(group)}</span>
         <span className="upnext-panel-where">
-          {group.repository} · {plural(total, "pull request")}
+          {group.repository} ·{" "}
+          {group.unit
+            ? [
+                `${formatCount(progress.toReview.length)} not yet approved`,
+                progress.approved.length ? `${formatCount(progress.approved.length)} approved` : "",
+                merged ? `${formatCount(merged)} merged` : "",
+                progress.closed.length ? `${formatCount(progress.closed.length)} closed` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : plural(total, "pull request")}
         </span>
       </div>
       <h2 id="upnext-title" className="upnext-title">
@@ -3295,7 +3349,9 @@ function GroupPanel({
           </div>
         ) : null}
       </dl>
-      {group.unit?.intent ? <p className="upnext-why">{group.unit.intent}</p> : null}
+      {group.unit?.intent ? (
+        <UnitIntentText intent={group.unit.intent} className="upnext-why" />
+      ) : null}
       {review ? <p className="upnext-why">{review}</p> : null}
       <div className="upnext-actions">
         <Link href={href} className={cn("upnext-primary", PRIMARY)}>
@@ -3549,12 +3605,7 @@ export function MergeReadyDialog({
       if (merge.state !== "ready" || !merge.options) continue;
       set(index, { state: "merging" });
       try {
-        await request("api/prs/merge", {
-          repository: merge.entry.pull_request.repository,
-          pr: merge.entry.pull_request.number,
-          method: defaultMergeMethod(merge.options),
-          head_sha: merge.entry.pull_request.head_sha,
-        });
+        await sendMerge(merge.entry, defaultMergeMethod(merge.options));
         set(index, { state: "merged" });
         done++;
       } catch (e) {

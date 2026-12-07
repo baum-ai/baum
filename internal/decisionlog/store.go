@@ -127,7 +127,7 @@ func Open(path string, o OpenOptions) (*Store, error) {
 		err = migrateSearch(context.Background(), db)
 	}
 	if err == nil {
-		err = addScopeIssueKeys(db)
+		err = addScopeColumns(db)
 	}
 	if err == nil {
 		err = addLinkVersionColumn(context.Background(), db)

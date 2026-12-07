@@ -51,6 +51,7 @@ func TestMergePullRequest(t *testing.T) {
 		{"closed", "abc", "CLOSED", "SQUASH", merged, MergeNotOpen, 0},
 		{"method not allowed", "abc", "OPEN", "REBASE", merged, MergeMethod, 0},
 		{"head moved at GitHub", "abc", "OPEN", "MERGE", `{"errors":[{"type":"UNPROCESSABLE","message":"Head branch was modified. Review and try the merge again."}]}`, MergeHeadMoved, 1},
+		{"base moved at GitHub", "abc", "OPEN", "MERGE", `{"errors":[{"type":"UNPROCESSABLE","message":"Base branch was modified. Review and try the merge again."}]}`, MergeBaseMoved, 1},
 		{"conflicts", "abc", "OPEN", "MERGE", `{"errors":[{"type":"UNPROCESSABLE","message":"Pull request is not mergeable"}]}`, MergeConflict, 1},
 		{"workflow filename is not a scope error", "abc", "OPEN", "MERGE", `{"errors":[{"type":"UNPROCESSABLE","message":"Merge conflict in .github/workflows/scope.yml"}]}`, MergeConflict, 1},
 		{"checks", "abc", "OPEN", "MERGE", `{"errors":[{"type":"UNPROCESSABLE","message":"Required status check \"build\" is expected."}]}`, MergeBlocked, 1},

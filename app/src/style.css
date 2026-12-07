@@ -2617,6 +2617,30 @@ dialog.local-dialog-wide {
   font-size: var(--text-base);
   font-weight: 600;
 }
+/* A subheading and its line of detail, over the panel it introduces. */
+.settings-subhead-block {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.75rem;
+}
+.settings-subhead-block > * {
+  margin: 0;
+}
+/* A notice that belongs to the rows above it, inside their panel. */
+.settings-row-notice {
+  padding: 0 1.25rem 0.875rem;
+}
+/* A live region kept mounted for its next message: while empty it takes
+   back the section's gap so it leaves no space. */
+.settings-live:empty {
+  margin-top: -1rem;
+}
+.settings-row-notice:empty {
+  display: none;
+}
+.settings-row-notice + .settings-row {
+  border-top: 1px solid var(--border-subtle);
+}
 .settings-saved {
   margin: 0;
   font-size: var(--text-xs);
@@ -5606,7 +5630,8 @@ dialog form {
 }
 /* A fold opens from a chevron, as the app's other folds do, not the
    browser's triangle. */
-.local-fix-details > summary {
+.local-fix-details > summary,
+.local-unit-others > summary {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -5615,10 +5640,12 @@ dialog form {
   cursor: pointer;
   list-style: none;
 }
-.local-fix-details > summary::-webkit-details-marker {
+.local-fix-details > summary::-webkit-details-marker,
+.local-unit-others > summary::-webkit-details-marker {
   display: none;
 }
-.local-fix-details > summary::before {
+.local-fix-details > summary::before,
+.local-unit-others > summary::before {
   width: 5px;
   height: 5px;
   flex: none;
@@ -5628,14 +5655,24 @@ dialog form {
   transition: transform 0.15s ease-out;
   content: "";
 }
-.local-fix-details[open] > summary::before {
+.local-fix-details[open] > summary::before,
+.local-unit-others[open] > summary::before {
   transform: rotate(45deg);
 }
-.local-fix-details > summary:hover {
+.local-fix-details > summary:hover,
+.local-unit-others > summary:hover {
   color: var(--text-secondary);
 }
+/* Other groupings: one quiet line that opens the list. */
+.local-unit-others > summary {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
 @media (prefers-reduced-motion: reduce) {
-  .local-fix-details > summary::before {
+  .local-fix-details > summary::before,
+  .local-unit-others > summary::before {
     transition: none;
   }
 }
@@ -8202,6 +8239,9 @@ dialog.review-dialog {
   list-style: none;
   font-size: var(--text-sm);
 }
+.unit-approval-preview {
+  margin-top: 0.75rem;
+}
 .unit-approval-result li {
   display: flex;
   align-items: baseline;
@@ -8218,6 +8258,22 @@ dialog.review-dialog {
 .unit-merge-pick input {
   flex: none;
   margin-top: 0.2rem;
+}
+/* The approval preview's word: nothing to approve, own pull requests, an
+   outdated review. */
+.unit-approval-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--status-caution-bg);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+.unit-approval-note svg {
+  color: var(--status-caution);
 }
 /* Skipped rows keep the approved rows' icon column. */
 .unit-approval-spacer {

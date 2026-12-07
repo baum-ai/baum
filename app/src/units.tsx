@@ -1,10 +1,12 @@
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { cn, FOCUS_RING } from "@baum/viewer/components/classnames";
 import {
   ChevronRightIcon,
   CircleCheckIcon,
   MergeIcon,
   SessionsIcon,
 } from "@baum/viewer/components/icons";
+import { Markdown } from "@baum/viewer/components/markdown";
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
@@ -238,8 +240,9 @@ export function PartOf({
   number: number;
   /** Carried into a sibling's address, so its page leads back to the same place. */
   linkPrefix: string;
-  /** The unit the reader's approval on the current head came through. */
-  approvedVia?: string;
+  /** The unit the reader's approval on the current head came through, and
+   *  what it was approved as. */
+  approvedVia?: { id: string; kind?: string };
   /** Each unit's open pull requests the reader approved, by unit ID, as
    *  `api/groups` lists them. */
   approvals?: Record<string, number[]>;
@@ -253,7 +256,7 @@ export function PartOf({
           repository={repository}
           number={number}
           linkPrefix={linkPrefix}
-          approved={unit.id === approvedVia}
+          approved={unit.id === approvedVia?.id ? (approvedVia.kind ?? "unit") : undefined}
           approvedPulls={approvals[unit.id]}
         />
       ))}
@@ -367,7 +370,9 @@ function UnitFold({
   repository: string;
   number: number;
   linkPrefix: string;
-  approved: boolean;
+  /** What the reader's approval came through it as ("unit", "group" or
+   *  "stack"), when it did. */
+  approved?: string;
   /** Its open pull requests the reader approved. */
   approvedPulls?: number[];
 }) {
@@ -400,9 +405,9 @@ function UnitFold({
           </span>
         </button>
         {approved ? (
-          <span className="local-unit-approved" title="Approved via unit">
+          <span className="local-unit-approved" title={`Approved via ${approved}`}>
             <CircleCheckIcon size={13} className="flex-none" />
-            <span className="local-unit-approved-text">Approved via unit</span>
+            <span className="local-unit-approved-text">Approved via {approved}</span>
           </span>
         ) : null}
         <ViewerLink
@@ -429,7 +434,7 @@ function UnitFold({
           >
             {/* The line above may cut a long title short. */}
             <p className="text-base font-medium text-primary">{unit.title}</p>
-            <p className="text-base text-secondary">{unit.intent}</p>
+            <UnitIntentText intent={unit.intent} className="text-base text-secondary" />
           </UnitMembers>
         </section>
       ) : null}
@@ -560,7 +565,7 @@ export function UnitMembers({
                 <MemberWhy why={c}>
                   <Badge size="compact">No pull request</Badge>
                   {c.approved ? (
-                    <span className="local-unit-approved" title="Approved via unit, in baum">
+                    <span className="local-unit-approved" title="Approved in baum">
                       <CircleCheckIcon size={13} className="flex-none" />
                       <span className="local-unit-approved-text">Approved in baum</span>
                     </span>
@@ -639,69 +644,86 @@ export function UnitMembers({
         </UnitList>
       ) : null}
       {unit.alternatives?.length ? (
-        <UnitList label="Also grouped as">
-          {unit.alternatives.map((other) => (
-            <li key={other.id} className="local-unit-alternative">
-              <div className="local-group-member-title">
-                <span className="local-unit-this">
-                  <Badge size="compact" className="flex-none">
-                    {scoperLabel(other)}
-                  </Badge>
-                  <span className="local-unit-name" title={other.title}>
-                    {other.title || "Review unit"}
-                  </span>
-                </span>
-                <span className="local-group-member-state">
-                  {other.pull_requests.map((p) => {
-                    // A pull request this page's unit holds too.
-                    const shared = unit.pull_requests.some((q) => q.number === p.number);
-                    const mark = {
-                      title: shared ? `${p.title} · also in this unit` : p.title,
-                      className: shared ? "local-unit-shared" : undefined,
-                    };
-                    return p.review_page ? (
-                      <ViewerLink
-                        key={p.number}
-                        {...mark}
-                        href={appURL(
-                          `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
-                        )}
-                      >
-                        <PullNumber pull={p} approved={approved} />
-                        {shared ? <span className="sr-only"> (also in this unit)</span> : null}
-                      </ViewerLink>
-                    ) : (
-                      <span key={p.number} {...mark}>
-                        <PullNumber pull={p} approved={approved} />
-                        {shared ? <span className="sr-only"> (also in this unit)</span> : null}
-                      </span>
-                    );
-                  })}
-                  {other.chosen_over || other.choice ? (
-                    <span className="text-secondary">
-                      {!other.chosen_over
-                        ? other.choice
-                        : `${unit.scoper === "manual" ? "You" : "baum"} chose this page's unit instead.${other.chosen_why ? ` ${other.chosen_why}` : ""}`}
+        // Rarely wanted: folded shut under one line, opened to switch.
+        <details className="local-unit-list local-unit-others">
+          <summary>
+            Grouped {unit.alternatives.length}{" "}
+            {unit.alternatives.length === 1 ? "other way" : "other ways"}
+          </summary>
+          <ul className="local-group-members">
+            {unit.alternatives.map((other) => (
+              <li key={other.id} className="local-unit-alternative">
+                <div className="local-group-member-title">
+                  <span className="local-unit-this">
+                    <Badge size="compact" className="flex-none">
+                      {scoperLabel(other)}
+                    </Badge>
+                    <span className="local-unit-name" title={other.title}>
+                      {other.title || "Review unit"}
                     </span>
-                  ) : null}
-                </span>
-              </div>
-              {edit?.use ? (
-                <Button
-                  variant="secondary"
-                  size="tiny"
-                  disabled={Boolean(edit.removing)}
-                  onClick={() => edit.use?.(other.id)}
-                >
-                  {edit.removing === `use:${other.id}` ? "Switching…" : "Use this grouping"}
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </UnitList>
+                  </span>
+                  <span className="local-group-member-state">
+                    {other.pull_requests.map((p) => {
+                      // A pull request this page's unit holds too.
+                      const shared = unit.pull_requests.some((q) => q.number === p.number);
+                      const mark = {
+                        title: shared ? `${p.title} · also in this unit` : p.title,
+                        className: shared ? "local-unit-shared" : undefined,
+                      };
+                      return p.review_page ? (
+                        <ViewerLink
+                          key={p.number}
+                          {...mark}
+                          href={appURL(
+                            `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
+                          )}
+                        >
+                          <PullNumber pull={p} approved={approved} />
+                          {shared ? <span className="sr-only"> (also in this unit)</span> : null}
+                        </ViewerLink>
+                      ) : (
+                        <span key={p.number} {...mark}>
+                          <PullNumber pull={p} approved={approved} />
+                          {shared ? <span className="sr-only"> (also in this unit)</span> : null}
+                        </span>
+                      );
+                    })}
+                    {other.chosen_over || other.choice ? (
+                      <span className="text-secondary">
+                        {!other.chosen_over
+                          ? other.choice
+                          : `${unit.scoper === "manual" ? "You" : "baum"} chose this page's unit instead.${other.chosen_why ? ` ${other.chosen_why}` : ""}`}
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+                {edit?.use ? (
+                  <Button
+                    variant="secondary"
+                    size="tiny"
+                    disabled={Boolean(edit.removing)}
+                    onClick={() => edit.use?.(other.id)}
+                  >
+                    {edit.removing === `use:${other.id}` ? "Switching…" : "Use this grouping"}
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       {edit?.settings ? <footer className="local-group-foot">{edit.settings}</footer> : null}
     </>
+  );
+}
+
+/** A unit's intent as its scoper wrote it: a Linear issue's or project's
+ *  description is Markdown, rendered without raw HTML. */
+export function UnitIntentText({ intent, className }: { intent: string; className?: string }) {
+  return (
+    <Markdown html={false} className={className}>
+      {intent}
+    </Markdown>
   );
 }
 
@@ -742,7 +764,7 @@ export function UnitAbout({
   }, [editing, unit]);
   return (
     <div className="local-group-fold">
-      {intent ? <p className="text-base text-secondary">{intent}</p> : null}
+      {intent ? <UnitIntent text={intent} /> : null}
       <div className="local-unit-about">
         <button
           type="button"
@@ -803,6 +825,52 @@ export function UnitAbout({
             <LoadingStatus block>Loading the unit…</LoadingStatus>
           )}
         </section>
+      ) : null}
+    </div>
+  );
+}
+
+/** A unit's intent, held to three lines with the rest a click away: a
+ *  Linear unit's intent is its issue's or project's whole description, and
+ *  the review is under it. */
+function UnitIntent({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const id = useId();
+  // Whether the folded text runs past its three lines, measured as it is
+  // drawn and when the page's width changes; an open one keeps its Less.
+  useEffect(() => {
+    const element = body.current;
+    if (!element || open || typeof ResizeObserver === "undefined") return;
+    const check = () => setLong(element.scrollHeight > element.clientHeight + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text, open]);
+  return (
+    <div>
+      <div
+        ref={body}
+        id={id}
+        className={cn("text-base text-secondary [overflow-wrap:anywhere]", !open && "line-clamp-3")}
+      >
+        <UnitIntentText intent={text} />
+      </div>
+      {long || open ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((o) => !o)}
+          className={cn(
+            "cursor-pointer rounded-xs text-base text-link hover:underline",
+            FOCUS_RING,
+          )}
+        >
+          {open ? "Less" : "More"}
+        </button>
       ) : null}
     </div>
   );

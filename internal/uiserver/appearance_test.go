@@ -79,6 +79,13 @@ func TestAppearanceSurvivesNewDaemonOrigin(t *testing.T) {
 	if got := call(server, "PUT", `{"how_it_works":"pages"}`, 200); got.HowItWorks != "pages" {
 		t.Fatalf("how_it_works = %q, want pages", got.HowItWorks)
 	}
+	// The Pull requests list folds units only once that is chosen.
+	if got := call(server, "PUT", `{"pull_request_units":true}`, 200); !got.PullRequestUnits {
+		t.Fatal("pull_request_units = false, want true")
+	}
+	if got := call(server, "PUT", `{"pull_request_units":false}`, 200); got.PullRequestUnits {
+		t.Fatal("pull_request_units = true, want false")
+	}
 	if got := call(server, "PUT", `{"page_modifier":""}`, 200); !reflect.DeepEqual(got, appearanceSettings{LightTheme: "default-light", DarkTheme: "default-dark", Theme: "light", KeyHints: true, Sidebar: "folded", ReviewPage: "tiles", HowItWorks: "pages"}) {
 		t.Fatalf("page modifier back to the platform's: %#v", got)
 	}

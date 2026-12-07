@@ -161,9 +161,12 @@ export function IntegrationConnections() {
 }
 
 /** Offers to connect Linear when it is not connected, for a setting that
- *  needs it; renders nothing while it is connected or being read. */
+ *  needs it; renders nothing while it is connected or being read. `needed`
+ *  says what does not work until then. Where connecting cannot help (Linear
+ *  is not set up, or the credential store is locked) it says why instead. */
 export function LinearConnectPrompt({ needed }: { needed: string }) {
-  const [state, setState] = useState<Connection["state"] | null>(null);
+  const [linear, setLinear] = useState<Pick<Connection, "state" | "message"> | null>(null);
+  const state = linear?.state ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -178,10 +181,10 @@ export function LinearConnectPrompt({ needed }: { needed: string }) {
           "GET",
           abort.signal,
         );
-        const linear = Array.isArray(rows) ? rows.find((row) => row.id === "linear") : undefined;
+        const found = Array.isArray(rows) ? rows.find((row) => row.id === "linear") : undefined;
         if (abort.signal.aborted) return;
-        setState(linear?.state ?? "unavailable");
-        if (linear?.state === "pending") timer = setTimeout(read, 1500);
+        setLinear(found ?? { state: "unconfigured" });
+        if (found?.state === "pending") timer = setTimeout(read, 1500);
       } catch {
         /* The setting still saves; the prompt shows on the next read. */
       }
@@ -210,12 +213,20 @@ export function LinearConnectPrompt({ needed }: { needed: string }) {
     state === "pending"
       ? "Finish signing in to Linear in your browser."
       : state === "reconnect"
-        ? `Reconnect Linear: ${needed}`
-        : `Connect Linear: ${needed}`;
+        ? `Linear needs you to sign in again. ${needed}`
+        : state === "unconfigured"
+          ? `${linear?.message || "Linear isn't set up for this app."} ${needed}`
+          : state === "unavailable"
+            ? `${linear?.message || "Linear's sign-in can't be read."} ${needed}`
+            : needed;
   return (
     <Notice
       action={
-        state === "unconfigured" || state === "pending" ? null : (
+        state === "unconfigured" || state === "pending" ? null : state === "unavailable" ? (
+          <Button size="compact" onClick={() => setRevision((n) => n + 1)}>
+            Try again
+          </Button>
+        ) : (
           <Button size="compact" disabled={busy} onClick={() => void connect()}>
             {state === "reconnect" ? "Reconnect Linear" : "Connect Linear"}
           </Button>

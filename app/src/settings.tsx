@@ -7,6 +7,7 @@ import { ListRow } from "@baum/viewer/components/list-row";
 import { usePreferences, type HowItWorksChoice, type PageModifier } from "./preferences";
 import { PlanUsageSettings } from "./plan-usage-settings";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -46,6 +47,7 @@ import {
   type Automatic,
   type AutomaticStatus,
   type Clone,
+  DEFAULT_UNIT_SCOPERS,
   type UnitScoper,
   UNIT_SCOPERS,
   type Entry,
@@ -152,6 +154,11 @@ export type ReviewDefaults = {
   fix_effort?: string;
   /** Whether the fix agent's commands get network access; absent is on. */
   fix_network?: boolean;
+  /** The agent of reviews of several pull requests (units and groups); an
+   *  empty `unit_backend` follows the review's. */
+  unit_backend?: string;
+  unit_model?: string;
+  unit_effort?: string;
   /** The Claude Code configuration directories reviews and fixes run with;
    *  empty leaves it to the environment, which gives
    *  `default_claude_config_dir`. `claude_config_dirs` are the ones baum
@@ -1149,6 +1156,74 @@ function HowItWorksRow() {
   );
 }
 
+/** A choice of an agent of its own beside the reviews' (fixes, unit
+ *  reviews): the Agent row, "Same as reviews (agent · model)" or Claude Code
+ *  or Codex, and with one of its own the Model row with its effort. A new
+ *  agent starts on its first model and keeps the effort; following the
+ *  reviews again drops both. */
+function OwnAgentRows({
+  id,
+  defaults,
+  draft,
+  effortLabel,
+  agentDetail,
+  signedOut,
+  change,
+}: {
+  /** Prefixes the controls' ids: `<id>-agent`, `<id>-model`, `<id>-effort`. */
+  id: string;
+  defaults: ReviewDefaults;
+  draft: { backend: string; model: string; effort: string };
+  effortLabel: string;
+  agentDetail: ReactNode;
+  signedOut: readonly string[];
+  change: (next: { backend: string; model: string; effort: string }) => void;
+}) {
+  const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
+  const reviewAgent = [harnessName(shownBackend(defaults.backend)), reviewModel]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <>
+      <SettingRow pick label="Agent" htmlFor={`${id}-agent`} detail={agentDetail}>
+        <AgentSelect
+          id={`${id}-agent`}
+          value={draft.backend}
+          options={fixHarnesses}
+          same={`Same as reviews (${reviewAgent})`}
+          signedOut={signedOut}
+          onChange={(backend) =>
+            change({
+              backend,
+              model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
+              effort: backend ? draft.effort : "",
+            })
+          }
+        />
+      </SettingRow>
+      {draft.backend ? (
+        <SettingRow pick label="Model" htmlFor={`${id}-model`}>
+          <div className="settings-pick">
+            <ModelField
+              key={draft.backend}
+              id={`${id}-model`}
+              backend={draft.backend}
+              value={draft.model}
+              onChange={(model) => change({ ...draft, model })}
+            />
+            <EffortSelect
+              id={`${id}-effort`}
+              label={effortLabel}
+              value={draft.effort}
+              onChange={(effort) => change({ ...draft, effort })}
+            />
+          </div>
+        </SettingRow>
+      ) : null}
+    </>
+  );
+}
+
 /** The agent and model that fix pull requests: the review's, or one of the
  *  harnesses that can fix. */
 function FixesSection({
@@ -1198,8 +1273,6 @@ function FixesSection({
         : {}),
     });
   };
-  const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
-  const reviewAgent = [harnessName(review), reviewModel].filter(Boolean).join(" · ");
   return (
     <section aria-labelledby="settings-fixes-heading" className="settings-section">
       <SectionHead
@@ -1210,11 +1283,13 @@ function FixesSection({
       />
       {error ? <Alert>{error}</Alert> : null}
       <div className="local-panel settings-list">
-        <SettingRow
-          pick
-          label="Agent"
-          htmlFor="fix-agent"
-          detail={
+        <OwnAgentRows
+          id="fix"
+          defaults={defaults}
+          draft={draft}
+          effortLabel="Fix reasoning effort"
+          signedOut={signedOut}
+          agentDetail={
             !draft.backend && !fixHarnesses.includes(review) ? (
               <span className="settings-caution">
                 Reviews use {harnessName(review)}, which can't fix pull requests. Choose Claude Code
@@ -1226,43 +1301,16 @@ function FixesSection({
               "Fixes run in a temporary copy of the pull request's branch."
             )
           }
-        >
-          <AgentSelect
-            id="fix-agent"
-            value={draft.backend}
-            options={fixHarnesses}
-            same={`Same as reviews (${reviewAgent})`}
-            signedOut={signedOut}
-            onChange={(backend) =>
-              change({
-                backend,
-                model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
-                effort: backend ? draft.effort : "",
-                claude_config_dir: backend === "claude" ? draft.claude_config_dir : "",
-                codex_home: backend === "codex" ? draft.codex_home : "",
-              })
-            }
-          />
-        </SettingRow>
-        {draft.backend ? (
-          <SettingRow pick label="Model" htmlFor="fix-model">
-            <div className="settings-pick">
-              <ModelField
-                key={draft.backend}
-                id="fix-model"
-                backend={draft.backend}
-                value={draft.model}
-                onChange={(model) => change({ ...draft, model })}
-              />
-              <EffortSelect
-                id="fix-effort"
-                label="Fix reasoning effort"
-                value={draft.effort}
-                onChange={(effort) => change({ ...draft, effort })}
-              />
-            </div>
-          </SettingRow>
-        ) : null}
+          // A new agent keeps only its own account's directory.
+          change={(next) =>
+            change({
+              ...draft,
+              ...next,
+              claude_config_dir: next.backend === "claude" ? draft.claude_config_dir : "",
+              codex_home: next.backend === "codex" ? draft.codex_home : "",
+            })
+          }
+        />
         <SettingRow
           label="Network access"
           htmlFor="fix-network"
@@ -1289,6 +1337,67 @@ function FixesSection({
         {draft.backend
           ? "Fixes use this agent in every repository."
           : "Fixes follow the review agent."}
+      </p>
+    </section>
+  );
+}
+
+/** The agent and model that review several pull requests together, a review
+ *  unit's or a group's: the review's, or one of its own. The units themselves
+ *  are found by data extraction (below). */
+function UnitReviewsSection({
+  defaults,
+  changed,
+  signedOut = [],
+}: {
+  defaults: ReviewDefaults;
+  changed: () => Promise<void>;
+  /** Harnesses the desktop app found signed out. */
+  signedOut?: readonly string[];
+}) {
+  const savedBackend = defaults.unit_backend ?? "";
+  const saved = {
+    backend: savedBackend,
+    model: savedBackend ? defaults.unit_model || (modelPresets[savedBackend]?.[0] ?? "") : "",
+    effort: savedBackend ? (defaults.unit_effort ?? "") : "",
+  };
+  const key = JSON.stringify(saved);
+  const [draft, setDraft] = useState(saved);
+  const { save, error, status, failures } = useAutoSave(changed);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `saved`
+  useEffect(() => setDraft(saved), [key, failures]);
+  const change = (next: typeof saved) => {
+    setDraft(next);
+    save({ unit_backend: next.backend, unit_model: next.model, unit_effort: next.effort });
+  };
+  return (
+    <section aria-labelledby="settings-units-heading" className="settings-section">
+      <SectionHead
+        id="settings-units-heading"
+        title="Unit reviews"
+        detail="The agent that reviews several pull requests together: a review unit's or a group's review."
+        status={status}
+      />
+      {error ? <Alert>{error}</Alert> : null}
+      <div className="local-panel settings-list">
+        <OwnAgentRows
+          id="unit"
+          defaults={defaults}
+          draft={draft}
+          effortLabel="Unit review reasoning effort"
+          signedOut={signedOut}
+          agentDetail={
+            signedOut.includes(draft.backend) ? (
+              <SignedOutCaution backend={draft.backend} work="unit reviews" />
+            ) : null
+          }
+          change={change}
+        />
+      </div>
+      <p className="settings-footnote">
+        {draft.backend
+          ? "Unit reviews use this agent in every repository. Data extraction finds the units."
+          : "Unit reviews follow the review agent. Data extraction finds the units."}
       </p>
     </section>
   );
@@ -1884,7 +1993,7 @@ export function SettingsPage({
   const nav: { id: SettingsSection; sub: string; tone?: Tone; count?: number }[] = [
     {
       id: "general",
-      sub: "Keyboard and plan usage",
+      sub: "Keyboard, lists and plan usage",
     },
     {
       id: "appearance",
@@ -2082,6 +2191,11 @@ export function SettingsPage({
                       ? detectedHarnesses(setup.view.hooks.agents)
                       : undefined
                   }
+                  signedOut={signedOut}
+                />
+                <UnitReviewsSection
+                  defaults={defaults}
+                  changed={agentsChanged}
                   signedOut={signedOut}
                 />
                 {/* A new review harness changes what capture resolves to. */}
@@ -3202,32 +3316,56 @@ function RepositoryReviews({
             onChange={(event) => change({ decisions: event.target.checked })}
           />
         </SettingRow>
-        <SettingRow
-          label="Review units"
-          detail="Each grouping that is on makes its own units. Stacks and groups you make are always on."
-        />
+      </div>
+      <div className="settings-subhead-block">
+        <h3 id="repository-units-heading" className="settings-subhead">
+          Review units
+        </h3>
+        <p id="repository-units-detail" className="settings-row-detail">
+          Each grouping on makes its own units. Where they overlap, baum shows one per piece of
+          work, preferring the firmest link and whole units over parts; a unit's page lists the
+          others. Stacks and groups you make are always units.
+        </p>
+      </div>
+      <div
+        role="group"
+        aria-labelledby="repository-units-heading"
+        aria-describedby="repository-units-detail"
+        className="local-panel settings-list"
+      >
         {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
-          <SettingRow
-            key={scoper}
-            label={name}
-            htmlFor={`repository-unit-scoper-${scoper}`}
-            detail={detail}
-          >
-            <input
-              id={`repository-unit-scoper-${scoper}`}
-              type="checkbox"
-              role="switch"
-              className="local-switch"
-              checked={draft.scopers.includes(scoper)}
-              onChange={(event) =>
-                change({
-                  scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
-                    id === scoper ? event.target.checked : latest.current.scopers.includes(id),
-                  ),
-                })
+          <Fragment key={scoper}>
+            <SettingRow
+              label={name}
+              htmlFor={`repository-unit-scoper-${scoper}`}
+              detail={
+                !draft.decisions && (scoper === "session" || scoper === "feature")
+                  ? `${detail} Needs Capture decisions.`
+                  : detail
               }
-            />
-          </SettingRow>
+            >
+              <input
+                id={`repository-unit-scoper-${scoper}`}
+                type="checkbox"
+                role="switch"
+                className="local-switch"
+                checked={draft.scopers.includes(scoper)}
+                onChange={(event) =>
+                  change({
+                    scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
+                      id === scoper ? event.target.checked : latest.current.scopers.includes(id),
+                    ),
+                  })
+                }
+              />
+            </SettingRow>
+            {scoper === "linear_project" &&
+            (draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project")) ? (
+              <div className="settings-row-notice">
+                <LinearConnectPrompt needed="Linear issues and Linear projects make no units until Linear is connected." />
+              </div>
+            ) : null}
+          </Fragment>
         ))}
         {draft.scopers.includes("time_window") ? (
           <SettingRow
@@ -3250,18 +3388,25 @@ function RepositoryReviews({
           </SettingRow>
         ) : null}
       </div>
-      {draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project") ? (
-        <LinearConnectPrompt needed="this repository's Linear issue and project units need it." />
-      ) : null}
+      <p
+        id="repository-units-none"
+        role="status"
+        className="settings-row-detail settings-caution settings-live"
+      >
+        {draft.scopers.length === 0
+          ? "With every grouping off, only stacks and groups you make are units."
+          : null}
+      </p>
     </section>
   );
 }
 
-/** The scopers a repository runs, in the setting's order; the daemon
- *  stores every one as absent. */
+/** The scopers a repository runs, in the setting's order: the daemon
+ *  stores the default set as absent, and an older app's pick is on too. */
 function storedScopers(clone: Clone): UnitScoper[] {
-  const stored = clone.settings.unit_scopers;
-  return UNIT_SCOPERS.map((s) => s.id).filter((id) => !stored || stored.includes(id));
+  const stored = clone.settings.unit_scopers ?? DEFAULT_UNIT_SCOPERS;
+  const picked = clone.settings.unit_scoper;
+  return UNIT_SCOPERS.map((s) => s.id).filter((id) => id === picked || stored.includes(id));
 }
 
 /** What a repository has going on: its open pull requests, when baum last
@@ -3701,7 +3846,7 @@ function GeneralSection() {
       <SectionHead
         id="settings-general-heading"
         title="General"
-        detail="Keyboard and plan usage preferences on this device."
+        detail="Keyboard, lists and plan usage preferences on this device."
       />
       {error ? (
         <Alert>
@@ -3742,6 +3887,24 @@ function GeneralSection() {
             className="local-switch"
             checked={preferences.key_hints}
             onChange={(event) => update({ key_hints: event.target.checked })}
+          />
+        </SettingRow>
+      </div>
+      <h3 className="settings-subhead">Pull requests</h3>
+      <div className="local-panel settings-list">
+        <SettingRow
+          label="Group review units"
+          htmlFor="pull-request-units"
+          detail="Show the pull requests of a review unit as one row in the Pull requests list. The Inbox always does."
+        >
+          <input
+            id="pull-request-units"
+            disabled={!ready}
+            type="checkbox"
+            role="switch"
+            className="local-switch"
+            checked={preferences.pull_request_units}
+            onChange={(event) => update({ pull_request_units: event.target.checked })}
           />
         </SettingRow>
       </div>
