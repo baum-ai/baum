@@ -457,7 +457,7 @@ func TestApprovalPlanStates(t *testing.T) {
 // a merged member the index no longer lists is merged.
 func TestApproveReadsFacts(t *testing.T) {
 	api, f, _, id := approvalFixture(t, &fakeReviewer{})
-	api.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
+	api.Store.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
 		return MemberFacts{Pulls: map[int]PullFacts{8: {State: StateMerged}}}, nil
 	}
 	index := api.Index
