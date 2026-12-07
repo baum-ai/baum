@@ -400,13 +400,18 @@ units, and only the lookup of its units:
   for at most 2 seconds, then marked not read. A part that cannot be read is
   left out or marked as not read, and nothing fails the review.
 - **What.** For each unit (the three newest when there are more): its
-  kind, title and intent; its Linear issues through the Linear source,
+  kind, and its title and intent unless empty; its Linear issues through the Linear source,
   looking up besides the unit's own the keys the unit's pull requests'
   titles and branches name (this pull request's first), each issue as one
   quoted block (title, state, project, link and description, quoted once),
   or marked as not read with the parts Linear did not give; and its other
   pull requests (12 at most), each with its number, state and title from
-  the review index and its latest saved review's summary, or marked not
+  the review index ("open, approved in the app" when the reader approved
+  it at its head in the app), how its branches meet this pull request's
+  and what that means for merging (this one stacked on an open one that
+  merges first, on a merged one to retarget from, or on a closed one; one
+  stacked on this one; when something stacks, the others into the same
+  base branch), and its latest saved review's summary, or marked not
   reviewed. Never their code.
 - **Bounds.** It is masked like the bundle and kept within 32 KiB
   (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,
