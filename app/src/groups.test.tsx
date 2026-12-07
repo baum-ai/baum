@@ -306,6 +306,18 @@ it("asks for no review of a unit whose open pull requests the reader all approve
     inboxGroups([entry(1), entry(3)], [unit(approved)]).map((b) => [b.id, b.groups.length]);
   expect(placed([1])).toEqual([["requested", 1]]);
   expect(placed([1, 3])).toEqual([["other", 1]]);
+  // With the list's units off, its pull requests are rows of their own, and
+  // still ask for no review once the reader approved them all.
+  const loose = (approved: number[]) =>
+    inboxGroups([entry(1), entry(3)], [unit(approved)], [], false).map((b) => [
+      b.id,
+      b.rows.map((r) => r.pull_request.number),
+    ]);
+  expect(loose([1])).toEqual([
+    ["requested", [1]],
+    ["other", [3]],
+  ]);
+  expect(loose([1, 3])).toEqual([["other", [1, 3]]]);
   expect(unitLabel(unit([1]))).toBe("Unit of 1 · 1 approved · 1 merged");
   expect(unitLabel(unit([1, 3]))).toBe("Unit · 2 approved · 1 merged");
   expect(

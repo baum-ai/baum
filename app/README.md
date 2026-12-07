@@ -1586,33 +1586,34 @@ decision and status that most stand in the way ("Changes requested",
 "Conflict"), with their unresolved threads. A stack group, which baum made for
 stacked pull requests, shows the hosted list's stack icon and member count
 before its name instead of the badge, its riskiest pull request's risk, and
-neither the dot nor that line. A [review unit](../internal/reviewgroups/README.md#review-units)
-is listed the same way, with a "Unit of N" badge and "No unit review yet",
-only while **Group review units** (Settings › General, the device's
-`pull_request_units` preference, off by default) is on: off, `groupRows`
-leaves units out (`units: false`) and the list shows their pull requests one
-by one, groups and stacks as they are. It is always so in the Inbox (a "Unit" badge under its name, then what its pull
+neither the dot nor that line. A [review
+unit](../internal/reviewgroups/README.md#review-units) is listed the same way,
+with a "Unit of N" badge and "No unit review yet", only while **Group review
+units** (Settings › General, the device's `pull_request_units` preference, off
+by default) is on: off, `groupRows` leaves units out (`units: false`) and the
+list shows their pull requests one by one, groups and stacks as they are. It
+is always so in the Inbox (a "Unit" badge under its name, then what its pull
 requests wait on, which counts them, its repository, any of its pull requests
 to review that another row holds ("#7 in another row") and its done work; its
-panel adds the
-unit's intent, says how many are not yet approved and lists its pull requests that
-way round, the done ones marked "Approved by you", "Merged" or "Closed"). A
-unit's N is what its row holds left to review: its open pull requests the
-reader has not approved (`unitProgress`, from `unit.merged`, `closed` and
-`approved`), among those the row holds; those another row of the list holds
-follow by number, and its approved ones count only those the row holds ("#7 in another row"), then its done work ("Unit of 3 · #7
-in another row · 4 merged", on the Pull requests list at the start of the
-line under the name, before the pull requests the row holds). A unit whose open
-pull requests the reader all approved does not ask for their review: the
-Inbox leaves them out of Review and the Pull requests list out of Review
-requested (`unitSettled`). A pull request is held by one row only (`groupRows`,
-`src/api.ts`): a group the person made first, then a unit, the oldest first,
-then a stack. A unit takes a row only for two or more shown pull requests no
-other row holds, so a pull request in several units shows under the first of
-them, and a unit's lone shown pull request keeps its own row; its other units
-are on its page's "Part of" line. A stack keeps its row, for its merge order
-and overview, when all of a unit's shown pull requests are in it; that unit
-is reached from "Part of".
+panel adds the unit's intent, says how many are not yet approved and lists its
+pull requests that way round, the done ones marked "Approved by you", "Merged"
+or "Closed"). A unit's N is what its row holds left to review: its open pull
+requests the reader has not approved (`unitProgress`, from `unit.merged`,
+`closed` and `approved`), among those the row holds; those another row of the
+list holds follow by number, and its approved ones count only those the row
+holds ("#7 in another row"), then its done work ("Unit of 3 · #7 in another
+row · 4 merged", on the Pull requests list at the start of the line under the
+name, before the pull requests the row holds). A unit whose open pull requests
+the reader all approved does not ask for their review: the Inbox leaves them
+out of Review and the Pull requests list out of Review requested
+(`unitSettled`), its own rows too while the list shows no unit rows. A pull
+request is held by one row only (`groupRows`, `src/api.ts`): a group the
+person made first, then a unit, the oldest first, then a stack. A unit takes a
+row only for two or more shown pull requests no other row holds, so a pull
+request in several units shows under the first of them, and a unit's lone
+shown pull request keeps its own row; its other units are on its page's "Part
+of" line. A stack keeps its row, for its merge order and overview, when all of
+a unit's shown pull requests are in it; that unit is reached from "Part of".
 A stack's page (`?group=<id>` of a stack group) is its overview, under a bar
 with its name, the way back and Refresh: the Stack chip, repository and count,
 "Stacked on", the size and review time summed, Risk, What changed and the

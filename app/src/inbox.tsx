@@ -47,6 +47,7 @@ import {
   groupKind,
   unitLabelParts,
   unitSettled,
+  sameRepository,
   watchableFix,
   type Entry,
   type Job,
@@ -184,7 +185,16 @@ export function inboxGroups(
     const asked = !unitSettled(group);
     groups[Math.min(...members.map((row) => bucket(row, asked)))]!.groups.push(line);
   }
-  for (const row of rows) if (!grouped.has(row)) groups[bucket(row)]!.rows.push(row);
+  // A pull request of a settled unit asks for no review on its own row
+  // either, as when the list shows its units one by one.
+  const settled = reviewGroups.filter(unitSettled);
+  const asked = (row: Entry) =>
+    !settled.some(
+      (unit) =>
+        sameRepository(unit.repository, row.pull_request.repository) &&
+        unit.members.includes(row.pull_request.number),
+    );
+  for (const row of rows) if (!grouped.has(row)) groups[bucket(row, asked(row))]!.rows.push(row);
   // Saved history reads most recently reviewed first; a review without a
   // generation time goes last.
   const reviewed = (row: Entry) => Date.parse(row.latest?.generated_at ?? "") || 0;
