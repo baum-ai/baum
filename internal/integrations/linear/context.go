@@ -43,15 +43,10 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		text = append(text, c.Subject)
 	}
 	joined := strings.Join(text, "\n")
-	// The lock covers the credential only, so a slow query never holds up
-	// the page's lookups or another review.
-	p.mu.Lock()
-	if p.clientID == "" || p.reconnect || p.load(ctx) != nil {
-		p.mu.Unlock()
+	workspace, token, ok, err := p.access(ctx)
+	if !ok {
 		return nil, nil
 	}
-	workspace := p.credential.Workspace
-	p.mu.Unlock()
 	// Links name this workspace's issues. The branch and text only name
 	// candidates, kept when their team is one of the workspace's, so a Jira
 	// key or a version string is never looked up.
@@ -67,11 +62,6 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 	// A link names its workspace, so its identifier is not read again.
 	named = append(named, keys.FindAllString(links.ReplaceAllString(joined, ""), 64)...)
 	if len(linked)+len(named) == 0 {
-		return nil, nil
-	}
-	// The person may have disconnected or switched workspaces meanwhile.
-	current, token, ok, err := p.access(ctx)
-	if !ok || current != workspace {
 		return nil, nil
 	}
 	p.mu.Lock()
