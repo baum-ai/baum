@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button } from "@baum/viewer/components/ui";
-import { request, type Entry } from "./api";
+import { LocalRequestError, request, type Entry } from "./api";
 import { githubToast } from "./github-toast";
 import { useModal } from "./modal";
 import { useToast } from "./toast";
@@ -29,6 +29,11 @@ export function mergeMethodLabel(name: string) {
   return METHODS[name]?.label ?? name;
 }
 
+/** Why a pull request whose head moved on GitHub is not merged or updated:
+ *  in words that fit wherever it is offered, each with a Refresh. */
+export const HEAD_MOVED =
+  "The pull request has new commits since baum last refreshed. Refresh and review them first.";
+
 /** Why GitHub's current answer rules a merge out, or "" when nothing does. */
 export function mergeRefusal(options: MergeOptions, entry: Entry) {
   return options.state !== "OPEN"
@@ -36,7 +41,7 @@ export function mergeRefusal(options: MergeOptions, entry: Entry) {
     : options.draft
       ? "This pull request is a draft. Mark it ready for review on GitHub first."
       : options.head_sha !== entry.pull_request.head_sha
-        ? "The pull request has new commits since baum last refreshed. Refresh the inbox and review them first."
+        ? HEAD_MOVED
         : options.methods.length === 0
           ? "This repository allows no merge method."
           : "";
@@ -46,6 +51,32 @@ export function mergeRefusal(options: MergeOptions, entry: Entry) {
  *  for them when the repository allows it. */
 export function defaultMergeMethod(options: MergeOptions) {
   return options.methods.includes(options.default) ? options.default : (options.methods[0] ?? "");
+}
+
+/** How long to wait before trying a merge again once GitHub said its base
+ *  branch moved under it. */
+export const BASE_MOVED_PAUSE_MS = 2000;
+
+/** Merges `entry` on GitHub with `method`, only at the head the page showed.
+ *  When GitHub answers that the base branch moved under the merge, as it
+ *  does right after another merge into the same base, it tries once more
+ *  after a short pause. */
+export async function sendMerge(entry: Entry, method: string) {
+  const pr = entry.pull_request;
+  const send = () =>
+    request("api/prs/merge", {
+      repository: pr.repository,
+      pr: pr.number,
+      method,
+      head_sha: pr.head_sha,
+    });
+  try {
+    await send();
+  } catch (e) {
+    if (!(e instanceof LocalRequestError && e.code === "base_moved")) throw e;
+    await new Promise((resolve) => setTimeout(resolve, BASE_MOVED_PAUSE_MS));
+    await send();
+  }
 }
 
 /** Whether to offer Merge: an open pull request GitHub can merge, that is one
@@ -125,12 +156,7 @@ export function MergeDialog({
     setMerging(true);
     setError("");
     try {
-      await request("api/prs/merge", {
-        repository: pr.repository,
-        pr: pr.number,
-        method,
-        head_sha: pr.head_sha,
-      });
+      await sendMerge(entry, method);
       toast(githubToast(pr, "Merged on GitHub"));
       void merged();
       close();

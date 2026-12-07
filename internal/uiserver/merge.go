@@ -99,7 +99,7 @@ func mergeFailure(w http.ResponseWriter, err error) {
 	}
 	status := http.StatusBadGateway
 	switch refusal.Code {
-	case github.MergeHeadMoved, github.MergeConflict, github.MergeNotOpen:
+	case github.MergeHeadMoved, github.MergeBaseMoved, github.MergeConflict, github.MergeNotOpen:
 		status = http.StatusConflict
 	case github.MergeBlocked, github.MergeMethod:
 		status = http.StatusUnprocessableEntity
