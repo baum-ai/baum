@@ -4,10 +4,15 @@
 # the deb, file, xz); the shared libraries Electron's Chromium needs and Xvfb,
 # so the app and its Playwright harnesses run without a display of the host's;
 # jq, Python and the release's pinned minisign for updater signing and manifest
-# tests (scripts/updater-manifest-test.sh). Ubuntu 24.04 is the oldest
+# tests (scripts/updater-manifest-test.sh), and Go for gopls, one of the bundled
+# language servers. Ubuntu 24.04 is the oldest
 # distribution the app supports, and the release workflow builds the Linux
 # bundles in this image. Image index digests pin every architecture's image.
 FROM node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea AS node
+
+# Go, to build gopls for the bundled language servers (scripts/language-servers.mjs);
+# the module's own Go version does not matter here, gopls v0.24 needs 1.27.
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go
 
 FROM ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
 
@@ -51,6 +56,9 @@ ENV COREPACK_HOME=/opt/corepack \
     ELECTRON_CACHE=/cache/electron \
     electron_config_cache=/cache/electron \
     ELECTRON_BUILDER_CACHE=/cache/electron-builder
+COPY --from=go /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH \
+    GOTOOLCHAIN=local
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \

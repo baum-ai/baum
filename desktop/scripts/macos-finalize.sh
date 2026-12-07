@@ -117,7 +117,8 @@ done < <(find "$app" -type l -print0)
 main=$app/Contents/MacOS/baum
 sidecar=$app/Contents/Resources/bin/baum
 # One architecture per call: Xcode 27's lipo takes no more.
-for binary in "$main" "$sidecar"; do
+servers=$app/Contents/Resources/language-servers
+for binary in "$main" "$sidecar" "$servers/tsgo" "$servers/gopls" "$servers/rust-analyzer" "$servers/ty"; do
   for arch in arm64 x86_64; do
     lipo "$binary" -verify_arch "$arch"
   done
@@ -145,7 +146,7 @@ notarize_file() {
 
 # What to sign, deepest first: every Mach-O file (Electron's framework
 # binaries and dylibs, the helpers' executables, crashpad, Squirrel's ShipIt,
-# the bundled baum) and every nested .app and .framework bundle; then the app
+# the bundled baum and language servers) and every nested .app and .framework bundle; then the app
 # itself, which signs its main executable.
 signables=()
 while IFS= read -r -d '' path; do
@@ -162,7 +163,9 @@ done < <(for path in "${signables[@]}"; do
 done | sort -s -t $'\t' -k1,1nr)
 listed=$(printf '%s\n' "${ordered[@]}")
 for required in "$main" "$sidecar" "$app/Contents/Frameworks/Electron Framework.framework" \
-  "$app/Contents/Frameworks/baum Helper.app"; do
+  "$app/Contents/Frameworks/baum Helper.app" \
+  "$app/Contents/Resources/language-servers/tsgo" "$app/Contents/Resources/language-servers/gopls" \
+  "$app/Contents/Resources/language-servers/rust-analyzer" "$app/Contents/Resources/language-servers/ty"; do
   if ! grep -qxF "$required" <<<"$listed"; then
     echo "macos-finalize: ${required#"$work/"} is not among what is signed" >&2
     exit 1
