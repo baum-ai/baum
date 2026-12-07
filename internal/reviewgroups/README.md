@@ -361,11 +361,12 @@ Every grouping takes this route, a person's group and a stack too:
 
 The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
-in form a unit (see `internal/decisionlog`, "Session scoper"). A repository's
-settings turn on, beside it, Linear scopers (`linear_issue`, `linear_project`;
-`internal/decisionlog`, "Linear scopers"), the time-window scoper
-(`time_window`, "Time-window scoper" there), whose units hold commits without
-a pull request, or the feature scoper (`feature`, "Feature scoper" there);
+in form a unit (see `internal/decisionlog`, "Session scoper"). Beside it, the
+Linear scopers (`linear_issue`, `linear_project`; `internal/decisionlog`,
+"Linear scopers") are on by default, and a repository's settings turn on the
+time-window scoper (`time_window`, "Time-window scoper" there), whose units
+hold commits without a pull request, or the feature scoper (`feature`,
+"Feature scoper" there);
 each keeps its own units ("Turning scopers on" there), beside the group
 scopers' units.
 `baum internal units <owner/name>` prints a repository's units as JSON.

@@ -1310,8 +1310,8 @@ no model call.
 ## Turning scopers on
 
 A repository's settings turn on the scopers it runs, side by side
-(`repos.Settings.Scopers`: by default every one of `session`,
-`linear_issue`, `linear_project`, `time_window` and `feature`). Each keeps
+(`repos.Settings.Scopers`: by default `session`, `linear_issue` and
+`linear_project`; `time_window` and `feature` only when turned on). Each keeps
 its own units, so the same work can be in a unit of each; after every run
 the chooser picks one unit per piece of open work, and only the chosen ones
 are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks

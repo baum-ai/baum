@@ -583,7 +583,7 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Turning the session scoper off removes only its unit; on again (the
-	// default, every scoper), it comes back under its ID.
+	// default), it comes back under its ID.
 	issues.err = nil
 	f.registry.settings.UnitScopers = []string{LinearIssueScoperName}
 	scopers.Refresh(ctx, "o/r", true)
@@ -757,6 +757,13 @@ func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 	again, allAgain := run()
 	if !slices.EqualFunc(again, chosen, func(a, b reviewgroups.Unit) bool { return a.ID == b.ID && a.Choice == b.Choice }) || len(allAgain) != 3 {
 		t.Fatalf("a second run chose %+v, then %+v", chosen, again)
+	}
+	// The default set leaves features out: the next run removes the
+	// feature unit, and the issue units are chosen instead.
+	f.registry.settings.UnitScopers = nil
+	chosen, all = run()
+	if len(all) != 2 || len(chosen) != 2 || slices.ContainsFunc(all, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {
+		t.Fatalf("chosen %+v of %+v", chosen, all)
 	}
 }
 
