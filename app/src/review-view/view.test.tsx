@@ -1057,7 +1057,12 @@ describe("Code", () => {
   const headings = (container: HTMLElement) =>
     [...filesNav(container).querySelectorAll<HTMLElement>("p")].map((each) => each.textContent);
 
-  it("groups by type, folder or feature, from a switch above the list", async () => {
+  const directories = (container: HTMLElement) =>
+    [...filesNav(container).querySelectorAll<HTMLElement>("button[aria-expanded]")].map(
+      (each) => each.textContent,
+    );
+
+  it("groups as a tree, by type or by feature, from a switch above the list", async () => {
     const container = await page("pane=tile&tile=code");
     expect(
       [...switcher(container).querySelectorAll("button")].map((each) => [
@@ -1065,23 +1070,22 @@ describe("Code", () => {
         each.getAttribute("aria-pressed"),
       ]),
     ).toEqual([
-      ["Type", "true"],
-      ["Folder", "false"],
+      ["Tree", "true"],
+      ["Type", "false"],
       ["Feature", "false"],
     ]);
-    expect(headings(container)).toEqual(["Code", "Tests", "Docs"]);
-
-    await click(button(switcher(container), "Folder"));
-    expect(button(switcher(container), "Folder").getAttribute("aria-pressed")).toBe("true");
-    const folders = headings(container);
-    expect(folders.slice(0, 2)).toEqual(["oss", "internal"]);
-    expect(folders).toContain("remote");
-    expect(folders).not.toContain("Code");
-    // Under a folder, files are listed by name alone.
+    const folders = directories(container);
+    expect(folders).toEqual(["oss", "internal", "cli", "remote", "uiserver"]);
+    expect(headings(container)).not.toContain("Code");
+    // Under a directory, files are listed by name alone.
     expect(filesNav(container).textContent).toContain("relay.go");
     expect(
       filesNav(container).querySelector('[title="oss/internal/remote/relay.go"]'),
     ).not.toBeNull();
+
+    await click(button(switcher(container), "Type"));
+    expect(button(switcher(container), "Type").getAttribute("aria-pressed")).toBe("true");
+    expect(headings(container)).toEqual(["Code", "Tests", "Docs"]);
 
     await click(button(switcher(container), "Feature"));
     const features = headings(container);
@@ -1123,11 +1127,17 @@ describe("Code", () => {
 
   it("remembers the grouping for the next page", async () => {
     const container = await page("pane=tile&tile=code");
-    await click(button(switcher(container), "Folder"));
-    expect(localStorage.getItem("baum.review.fileGrouping")).toBe("folder");
+    await click(button(switcher(container), "Type"));
+    expect(localStorage.getItem("baum.review.fileGrouping")).toBe("type");
     act(() => root?.unmount());
     const again = await page("pane=tile&tile=code");
-    expect(button(switcher(again), "Folder").getAttribute("aria-pressed")).toBe("true");
+    expect(button(switcher(again), "Type").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("reads a stored folder grouping as the tree", async () => {
+    localStorage.setItem("baum.review.fileGrouping", "folder");
+    const container = await page("pane=tile&tile=code");
+    expect(button(switcher(container), "Tree").getAttribute("aria-pressed")).toBe("true");
   });
 
   it("keeps working where storage is refused", async () => {
@@ -1139,9 +1149,9 @@ describe("Code", () => {
     });
     try {
       const container = await page("pane=tile&tile=code");
+      expect(button(switcher(container), "Tree").getAttribute("aria-pressed")).toBe("true");
+      await click(button(switcher(container), "Type"));
       expect(button(switcher(container), "Type").getAttribute("aria-pressed")).toBe("true");
-      await click(button(switcher(container), "Folder"));
-      expect(button(switcher(container), "Folder").getAttribute("aria-pressed")).toBe("true");
     } finally {
       getItem.mockRestore();
       setItem.mockRestore();
@@ -1149,6 +1159,7 @@ describe("Code", () => {
   });
 
   it("lists the files grouped, generated ones folded", async () => {
+    localStorage.setItem("baum.review.fileGrouping", "type");
     const container = await page("pane=tile&tile=code");
     const list = panel(container).querySelector<HTMLElement>('nav[aria-label="Changed files"]')!;
     expect(list.textContent).toContain("Code");
@@ -1191,6 +1202,105 @@ describe("Code", () => {
     expect(file.querySelector("table")).toBeNull();
     await click(button(file, "Show the diff"));
     expect(file.querySelector("table")).not.toBeNull();
+  });
+
+  const type = (input: HTMLInputElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const press = (target: HTMLElement, key: string, init: KeyboardEventInit = {}) =>
+    act(async () => {
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
+      );
+    });
+  const searchField = (container: HTMLElement) =>
+    filesNav(container).querySelector<HTMLInputElement>(
+      'input[aria-label="Search changed files"]',
+    )!;
+
+  it("folds and unfolds a directory of the tree, with the arrows on its row", async () => {
+    const container = await page("pane=tile&tile=code&tile_item=oss%2FSECURITY.md");
+    const nav = filesNav(container);
+    const remote = button(nav, "remote");
+    expect(remote.getAttribute("aria-expanded")).toBe("true");
+    expect(nav.textContent).toContain("relay.go");
+    await click(remote);
+    expect(remote.getAttribute("aria-expanded")).toBe("false");
+    expect(nav.textContent).not.toContain("relay.go");
+    remote.focus();
+    await press(remote, "ArrowRight");
+    expect(remote.getAttribute("aria-expanded")).toBe("true");
+    await press(remote, "ArrowRight");
+    expect(window.document.activeElement?.textContent).toContain("devices.go");
+    await press(window.document.activeElement as HTMLElement, "ArrowLeft");
+    expect(window.document.activeElement).toBe(remote);
+    await press(remote, "ArrowLeft");
+    expect(remote.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps the open file's directories open", async () => {
+    const container = await page(
+      "pane=tile&tile=code&tile_item=oss%2Finternal%2Fremote%2Frelay.go",
+    );
+    const nav = filesNav(container);
+    await click(button(nav, "remote"));
+    expect(button(nav, "remote").getAttribute("aria-expanded")).toBe("true");
+    expect(nav.textContent).toContain("relay.go");
+  });
+
+  it("narrows every grouping to the files a search matches, and Enter opens one", async () => {
+    const container = await page("pane=tile&tile=code");
+    const nav = filesNav(container);
+    await type(searchField(container), "remote relay");
+    expect(nav.textContent).toContain("relay.go");
+    expect(nav.textContent).not.toContain("devices.go");
+    expect(directories(container)).toEqual(["oss/internal/remote"]);
+    await press(searchField(container), "Enter");
+    expect(search.get("tile_item")).toBe("oss/internal/remote/relay.go");
+    await click(button(switcher(container), "Type"));
+    expect(nav.textContent).toContain("relay.go");
+    expect(nav.textContent).not.toContain("devices.go");
+    await type(searchField(container), "zzz-nothing");
+    expect(nav.textContent).toContain("No files match");
+    await press(searchField(container), "Escape");
+    expect(searchField(container).value).toBe("");
+    expect(nav.textContent).toContain("devices.go");
+  });
+
+  it("moves through the matches with the arrows before Enter opens one", async () => {
+    const container = await page("pane=tile&tile=code");
+    await type(searchField(container), ".go");
+    const first = filesNav(container).querySelector("[data-cursor]")?.textContent;
+    await press(searchField(container), "ArrowDown");
+    const second = filesNav(container).querySelector("[data-cursor]")?.textContent;
+    expect(second).not.toBe(first);
+    await press(searchField(container), "ArrowUp");
+    expect(filesNav(container).querySelector("[data-cursor]")?.textContent).toBe(first);
+  });
+
+  it("finds in the open file on Ctrl+F, counting and stepping through the matches", async () => {
+    const container = await page("pane=tile&tile=code");
+    expect(container.querySelector('[role="search"]')).toBeNull();
+    await press(window.document.body, "f", { ctrlKey: true });
+    const bar = container.querySelector<HTMLElement>('[role="search"]')!;
+    expect(bar).not.toBeNull();
+    const input = bar.querySelector<HTMLInputElement>("input")!;
+    await type(input, "the");
+    const status = bar.querySelector('[role="status"]')!;
+    expect(status.textContent).toMatch(/^1 of \d+$/);
+    const total = Number(/of (\d+)/.exec(status.textContent!)![1]);
+    expect(total).toBeGreaterThan(1);
+    await press(input, "Enter");
+    expect(status.textContent).toBe(`2 of ${total}`);
+    await press(input, "Enter", { shiftKey: true });
+    await press(input, "Enter", { shiftKey: true });
+    expect(status.textContent).toBe(`${total} of ${total}`);
+    await type(input, "zzzzzz-nothing");
+    expect(status.textContent).toBe("No matches");
+    await press(input, "Escape");
+    expect(container.querySelector('[role="search"]')).toBeNull();
   });
 });
 
@@ -2269,7 +2379,7 @@ describe("j and k on Files changed", () => {
       steps.current?.item?.[direction]?.go();
     });
 
-  it.each(["Type", "Folder", "Feature"])(
+  it.each(["Tree", "Type", "Feature"])(
     "steps through the files in %s order and stops at the ends",
     async (mode) => {
       const container = await page("pane=tile&tile=code");
@@ -2303,14 +2413,14 @@ describe("j and k on Files changed", () => {
 
   it("follows a grouping switched on the page", async () => {
     const container = await page("pane=tile&tile=code");
+    const tree = listed(container);
+    await click(nav(container).querySelector<HTMLElement>(`li[title="${tree[0]}"] button`)!);
+    await click(button(nav(container).querySelector<HTMLElement>('[role="group"]')!, "Type"));
     const type = listed(container);
-    await click(nav(container).querySelector<HTMLElement>(`li[title="${type[0]}"] button`)!);
-    await click(button(nav(container).querySelector<HTMLElement>('[role="group"]')!, "Folder"));
-    const folder = listed(container);
-    expect(folder).not.toEqual(type);
-    await click(nav(container).querySelector<HTMLElement>(`li[title="${folder[1]}"] button`)!);
+    expect(type).not.toEqual(tree);
+    await click(nav(container).querySelector<HTMLElement>(`li[title="${type[1]}"] button`)!);
     await key("next");
-    expect(openFile(container)).toBe(folder[2]);
+    expect(openFile(container)).toBe(type[2]);
   });
 
   it("keeps marking blocks on a section", async () => {

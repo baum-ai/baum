@@ -14,6 +14,8 @@ export function NavRow({
   mono = false,
   muted = false,
   wideLine = false,
+  marks,
+  cursor = false,
   onSelect,
 }: {
   title: string;
@@ -26,6 +28,10 @@ export function NavRow({
   /** The line shows only while the list stands beside what it opens, so a
    *  list stacked over it on a narrow pane stays short. */
   wideLine?: boolean;
+  /** Indices of the title's characters a search matched (a mono title). */
+  marks?: ReadonlySet<number>;
+  /** The row a search's arrows are on, which Enter opens. */
+  cursor?: boolean;
   onSelect: () => void;
 }) {
   return (
@@ -33,6 +39,7 @@ export function NavRow({
       type="button"
       aria-pressed={active}
       aria-controls={controls}
+      data-cursor={cursor ? "" : undefined}
       title={mono ? undefined : title}
       onClick={onSelect}
       className={cn(
@@ -40,7 +47,9 @@ export function NavRow({
         FOCUS_RING,
         active
           ? "bg-surface-selected text-primary"
-          : "text-secondary hover:bg-surface-hover hover:text-primary",
+          : cursor
+            ? "bg-surface-hover text-primary"
+            : "text-secondary hover:bg-surface-hover hover:text-primary",
         muted && !active && "opacity-60",
       )}
     >
@@ -59,7 +68,7 @@ export function NavRow({
           active && !mono && "font-medium",
         )}
       >
-        {mono ? title : <InlineMarkdown>{title}</InlineMarkdown>}
+        {mono ? <Marked text={title} marks={marks} /> : <InlineMarkdown>{title}</InlineMarkdown>}
       </span>
       {aside ? (
         <span className={cn("flex-none text-xs text-tertiary", line && "row-span-2")}>{aside}</span>
@@ -74,5 +83,26 @@ export function NavRow({
         </span>
       ) : null}
     </button>
+  );
+}
+
+/** `text` with the characters at `marks` set apart, as a search's match. */
+function Marked({ text, marks }: { text: string; marks?: ReadonlySet<number> }) {
+  if (!marks || marks.size === 0) return text;
+  const runs: { text: string; marked: boolean }[] = [];
+  [...text].forEach((char, at) => {
+    const marked = marks.has(at);
+    const last = runs.at(-1);
+    if (last?.marked === marked) last.text += char;
+    else runs.push({ text: char, marked });
+  });
+  return runs.map((run, at) =>
+    run.marked ? (
+      <mark key={at} className="rounded-xs bg-status-caution-bg text-primary">
+        {run.text}
+      </mark>
+    ) : (
+      run.text
+    ),
   );
 }

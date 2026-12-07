@@ -2764,7 +2764,7 @@ error count. States are the `STATES` list at the top of the
 spec: the page as it opens (`landing`, the Overview), a
 detail (the first section) and its first hunk excerpt opened, and
 "Where this fits" (`context`), the section's Code and Tests views,
-Files changed grouped by type, folder and feature (`code`, `code-folder`,
+Files changed grouped by type, tree and feature (`code`, `code-folder`,
 `code-feature`), and the rail's Sessions and Commits pages and the first
 session (`sessions`, `session`, `commits`).
 `BAUM_APP_REAL_COMPOSITIONS` names a directory of presentations to serve in
@@ -3303,23 +3303,57 @@ builds the rail's model (the sections and the file list) from it.
   Overview keeps one column. The full review's check
   callouts and line counts are not shown.
 - **Files changed** (`code-tab.tsx`) lists every changed file beside the open
-  file, or above it when the review pane is narrow. The list scrolls on its own
-  in smaller panes so opening a file keeps its diff in view. **Group files by**
-  has three modes. **Type**
-  groups them as code, tests, docs, config and generated (folded, and a
-  generated file's diff waits for Show the diff). **Folder** groups them by
-  directory, a directory with no file of its own and one directory joined to it
-  (`oss/internal/jobs`), files by name under their folder. **Feature** groups
-  them by the sections that explain them (`ViewFile.sections`), in the
-  sections' order; a file explained by several sections is listed under each
-  (and marked in each), and the files no section explains come last under "Not
-  in a section". A row shows the file's name (and its folder, where the heading
-  does not) and its added and removed lines. The mode is kept in the
-  browser (`localStorage` `baum.review.fileGrouping`; when storage is refused it
-  holds for the page). The open file shows its hunks under a header that
-  names the sections explaining it, each a link; nothing is pinned under a
-  hunk, since a section's steps and risks are read in its Overview. A code
-  chip anywhere on the page opens its file here.
+  file, or above it when the review pane is narrow. Beside the diff the list
+  holds its place (`sticky`, as tall as the panel that scrolls it, with its own
+  scrollbar) while the diff scrolls, and scrolling the diff never moves it; the
+  open file's row is kept in view by scrolling the list alone. Opening a file,
+  from the list or with the keys, takes the diff back to its top. Above the
+  list a **search field** narrows it, in every grouping, to the files whose path
+  holds every space-separated word, each as a run of the path or as characters
+  in order (`rmgo` finds `remote.go`), without regard to case
+  (`file-search.ts`); the matched characters of a name are marked. A search
+  opens every directory of the tree that holds a match, hides the rest, and
+  says "No files match" when there is none. `/` (and `⌘P` on a Mac, where
+  Ctrl+P is the app's ↑) focuses the field; `↓` and `↑` move through the
+  matches, `Enter` opens the one marked (the first), and `Escape` clears the
+  field, then leaves it. **Group files by** has three modes, the choice kept in
+  the browser (`localStorage` `baum.review.fileGrouping`; when storage is
+  refused it holds for the page). **Tree**, the default (stored as `folder`,
+  as it was before it was a tree), draws the directories as rows that fold and
+  unfold (`file-tree.ts`): directories first by name, then the files by name,
+  a directory with no file of its own and one directory joined to it
+  (`oss/internal/jobs`), each level in from the one above with a quiet guide
+  down its side. The open file's directories stay open; the folds are kept
+  while the page is open. Its rows are buttons: a directory has `aria-expanded`,
+  `↑` and `↓` move between the rows on show, `→` opens a directory or goes into
+  it, `←` closes it or goes out to the one holding it (the page's own `j`/`k`
+  and arrow keys stay out of the way while a row has the focus). **Type**
+  groups the files as code, tests, docs, config and generated (folded, and a
+  generated file's diff waits for Show the diff; a search opens the group).
+  **Feature** groups them by the sections that explain them
+  (`ViewFile.sections`), in the sections' order; a file explained by several
+  sections is listed under each (and marked in each), and the files no section
+  explains come last under "Not in a section". A row shows the file's name (and
+  its folder, under Type and Feature) and its added and removed lines. `j` and
+  `k` step through the files in the order the list shows them. The open file
+  shows its hunks under a header that names the sections explaining it, each a
+  link; nothing is pinned under a hunk, since a section's steps and risks are
+  read in its Overview. A code chip anywhere on the page opens its file here.
+  `⌘F` (Ctrl+F elsewhere) opens a **find bar** pinned at the top of the diff's
+  column (`find-bar.tsx`): it searches the text of the open file's code lines,
+  not their numbers or +/− marks, counts the matches ("3 of 12"), and has
+  previous and next buttons, a match-case toggle and a close button. `Enter` and
+  `Shift+Enter` (or `⌘G`, and `⇧⌘G` from the bar, which elsewhere opens the pull
+  request on GitHub) go to the next and previous match, going round at the
+  ends, and `Escape` closes it. The matches are marked with the CSS Custom
+  Highlight API (`::highlight(code-find)` and `code-find-current` in
+  `style.css`, in palette tokens), so the diff is not touched; the current one
+  comes to the middle of the panel. The diff is read again when its DOM changes
+  (the syntax highlighter swaps the text after the first draw, debounced), when
+  the open file changes and when the query changes. A generated file that is
+  still folded says so in the bar. The highlights are cleared when the bar
+  closes. The pure parts (finding matches in lines, stepping, ranges over a
+  highlighted line's text nodes) are in `find-in-file.ts`.
 - **Tiles** always show their title. Flows, columns, sequences and tables are
   drawn by the page (`native-tiles.tsx`) in palette tones, with the tile's
   caption and citations, and lay themselves out by the room they have: lanes

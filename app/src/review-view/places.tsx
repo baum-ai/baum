@@ -34,6 +34,7 @@ import {
   type ViewPlace,
 } from "./model";
 import { readFileGrouping } from "./file-grouping";
+import { buildFileTree, treeFiles } from "./file-tree";
 import { askJump } from "./scroll-spy";
 import { ViewPane } from "./view-pane";
 
@@ -410,6 +411,7 @@ function stepsOf(
 
 /** The changed files in the order the file list shows them, each once. */
 function listedFiles(files: ViewFile[], grouping: FileGrouping, list: ListedSection[]): ViewFile[] {
+  if (grouping === "folder") return treeFiles(buildFileTree(files));
   const seen = new Set<string>();
   return groupFiles(files, grouping, list)
     .flatMap((group) => group.files)
