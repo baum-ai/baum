@@ -389,6 +389,8 @@ it("shows a unit's row with the pull requests it holds, their worst state and hi
       unit: { kind: "feature", intent: "", scoper: "session" },
     }),
   ];
+  // The Pull requests list folds units once the person turns that on.
+  answers["api/settings/appearance"] = { pull_request_units: true };
   await act(async () => root.render(<App />));
   const row = node.querySelector<HTMLElement>('[data-row-id="group:u1"]')!;
   expect(row.textContent).toContain("Unit of 2");
@@ -405,6 +407,49 @@ it("shows a unit's row with the pull requests it holds, their worst state and hi
   expect(mine.querySelector('[aria-label^="Risk"]')?.getAttribute("aria-label")).toBe(
     "Risk 4 of 5",
   );
+});
+
+it("lists a unit's pull requests one by one on the Pull requests list by default", async () => {
+  entries = [entry(7), entry(8), entry(9), entry(10)];
+  groups = [
+    group([7, 8], { id: "mine", name: "Mine" }),
+    group([8, 9, 10], {
+      id: "u1",
+      name: "Session work",
+      unit: { kind: "feature", intent: "", scoper: "session" },
+    }),
+  ];
+  await act(async () => root.render(<App />));
+  expect(node.querySelector('[data-row-id="group:mine"]')).not.toBeNull();
+  expect(node.querySelector('[data-row-id="group:u1"]')).toBeNull();
+  expect(node.textContent).not.toContain("Unit of");
+  expect(node.querySelector('[data-row-id="pr:clone:acme/demo:9"]')).not.toBeNull();
+  expect(node.querySelector('[data-row-id="pr:clone:acme/demo:10"]')).not.toBeNull();
+});
+
+it("folds units into rows on the Pull requests list only with the setting on", () => {
+  const rows = [entry(1), entry(2), entry(3), entry(4)];
+  const unit = group([2, 3, 4], {
+    id: "u1",
+    unit: { kind: "feature", intent: "", scoper: "session" },
+  });
+  const stack = group([3, 4], { id: "s1", stack: true });
+  const mine = group([1], { id: "mine" });
+  const lines = (units: boolean) =>
+    inboxGroups(rows, [unit, stack, mine], [], units).flatMap((b) =>
+      b.lines.map((line) =>
+        line.group
+          ? [line.group.group.id, line.group.members.map((m) => m.pull_request.number)]
+          : line.entry!.pull_request.number,
+      ),
+    );
+  // On, the unit holds what the person's group leaves it, before the stack.
+  expect(lines(true)).toEqual([
+    ["mine", [1]],
+    ["u1", [2, 3, 4]],
+  ]);
+  // Off, the person's group and the stack are as they would be without it.
+  expect(lines(false)).toEqual([["mine", [1]], 2, ["s1", [3, 4]]]);
 });
 
 it("shows on a stack's row what most stands in the way of its pull requests", async () => {

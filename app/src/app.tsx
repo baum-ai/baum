@@ -2336,6 +2336,7 @@ function Workspace({ url }: { url: UrlState }) {
                   live={live}
                   changed={reload}
                   groups={groups}
+                  units={preferences.pull_request_units}
                   fix={(entry) => void fix(entry)}
                   fixStarting={(entry) => fixState(entry).starting}
                   jobs={jobs}

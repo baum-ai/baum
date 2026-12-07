@@ -1884,7 +1884,7 @@ export function SettingsPage({
   const nav: { id: SettingsSection; sub: string; tone?: Tone; count?: number }[] = [
     {
       id: "general",
-      sub: "Keyboard and plan usage",
+      sub: "Keyboard, lists and plan usage",
     },
     {
       id: "appearance",
@@ -3701,7 +3701,7 @@ function GeneralSection() {
       <SectionHead
         id="settings-general-heading"
         title="General"
-        detail="Keyboard and plan usage preferences on this device."
+        detail="Keyboard, lists and plan usage preferences on this device."
       />
       {error ? (
         <Alert>
@@ -3742,6 +3742,24 @@ function GeneralSection() {
             className="local-switch"
             checked={preferences.key_hints}
             onChange={(event) => update({ key_hints: event.target.checked })}
+          />
+        </SettingRow>
+      </div>
+      <h3 className="settings-subhead">Pull requests</h3>
+      <div className="local-panel settings-list">
+        <SettingRow
+          label="Group review units"
+          htmlFor="pull-request-units"
+          detail="Show the pull requests of a review unit as one row in the Pull requests list. The Inbox always does."
+        >
+          <input
+            id="pull-request-units"
+            disabled={!ready}
+            type="checkbox"
+            role="switch"
+            className="local-switch"
+            checked={preferences.pull_request_units}
+            onChange={(event) => update({ pull_request_units: event.target.checked })}
           />
         </SettingRow>
       </div>

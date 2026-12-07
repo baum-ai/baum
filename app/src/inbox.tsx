@@ -106,6 +106,8 @@ export function inboxGroups(
   rows: Entry[],
   reviewGroups: ReviewGroup[] = [],
   sort: SortKey[] = [],
+  /** Whether review units take rows (`groupRows`). */
+  units = true,
 ): Group[] {
   const groups: Omit<Group, "lines">[] = [
     {
@@ -174,7 +176,7 @@ export function inboxGroups(
           ? own(row)
           : 4;
   const grouped = new Set<Entry>();
-  for (const line of groupRows(reviewGroups, rows, (row) => row.pull_request)) {
+  for (const line of groupRows(reviewGroups, rows, (row) => row.pull_request, { units })) {
     const { group, members } = line;
     for (const member of members) grouped.add(member);
     // Saved history is the lowest bucket, so the highest-priority member
@@ -230,6 +232,7 @@ export function Inbox({
   refresh,
   bulk,
   sort = [],
+  units = true,
 }: {
   rows: Entry[];
   /** The order within each bucket (`pr-sort.ts`); none keeps the buckets' own. */
@@ -245,6 +248,9 @@ export function Inbox({
   changed?: () => Promise<void>;
   /** Review groups; each with a shown member is one row. */
   groups?: ReviewGroup[];
+  /** Whether review units fold into rows too; off, a unit's pull requests
+   *  are listed one by one. */
+  units?: boolean;
   /** Starts the fix of a broken pull request at once. */
   fix?: (entry: Entry) => void;
   /** Whether a pull request's fix is on its way to the daemon. */
@@ -272,7 +278,7 @@ export function Inbox({
   const [expanded, setExpanded] = useState(new Set<string>());
   // Kept for when the list is drawn again, back from a row's review.
   const [focusedId, setFocusedId] = useLastRow("pulls", section);
-  const allGroups = inboxGroups(rows, reviewGroups, sort);
+  const allGroups = inboxGroups(rows, reviewGroups, sort, units);
   const rowIDs = allGroups.flatMap((group) => group.lines.map(lineId));
   const pagination = useListPage(pageScope, rowIDs.length, rowIDs.indexOf(focusedId ?? ""));
   let offset = 0;

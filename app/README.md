@@ -1588,7 +1588,10 @@ stacked pull requests, shows the hosted list's stack icon and member count
 before its name instead of the badge, its riskiest pull request's risk, and
 neither the dot nor that line. A [review unit](../internal/reviewgroups/README.md#review-units)
 is listed the same way, with a "Unit of N" badge and "No unit review yet",
-and so is it in the Inbox (a "Unit" badge under its name, then what its pull
+only while **Group review units** (Settings › General, the device's
+`pull_request_units` preference, off by default) is on: off, `groupRows`
+leaves units out (`units: false`) and the list shows their pull requests one
+by one, groups and stacks as they are. It is always so in the Inbox (a "Unit" badge under its name, then what its pull
 requests wait on, which counts them, its repository, any of its pull requests
 to review that another row holds ("#7 in another row") and its done work; its
 panel adds the
@@ -1939,7 +1942,10 @@ above the section so every section stays visible. The address includes the
 section, so a reload or Back keeps it, and the GitHub notice's **Open settings**
 goes straight to Connections. **General**, the default, offers the modifier
 held with `1` to `8` for the sidebar's pages, and whether holding Option (Alt
-elsewhere) shows keyboard shortcut hints; each names only the platform's key. **Appearance**
+elsewhere) shows keyboard shortcut hints; each names only the platform's key.
+Under **Pull requests**, **Group review units** (off by default) makes the Pull
+requests list fold a review unit's pull requests into one row, as the Inbox
+always does. **Appearance**
 (next, `src/settings-appearance.tsx`) has the **Theme mode** segmented control
 (System, Light or Dark, with a hint: System follows the operating system,
 otherwise the mode names which slot is used), then a row for each slot, **Light

@@ -378,12 +378,16 @@ export function groupKind(group: Pick<ReviewGroup, "stack" | "unit">) {
  *  pull requests no other row holds, so a pull request in several units, or
  *  a unit's lone shown pull request, stays where it is; and a stack keeps
  *  its row when every one of them is in it, for its merge order and
- *  overview. Such a unit is reached from its pull requests' "Part of". */
+ *  overview. Such a unit is reached from its pull requests' "Part of".
+ *  Without `units` (the Pull requests list unless the person turned its units
+ *  on) no unit takes a row; groups and stacks are as they were. */
 export function groupRows<R>(
   groups: ReviewGroup[],
   rows: R[],
   pullOf: (row: R) => { repository: string; number: number },
+  { units = true }: { units?: boolean } = {},
 ): { group: ReviewGroup; members: R[]; elsewhere: number[] }[] {
+  if (!units) groups = groups.filter((group) => !group.unit);
   const rank = (group: ReviewGroup) => (group.stack ? 2 : group.unit ? 1 : 0);
   const created = (group: ReviewGroup) => (group.unit ? Date.parse(group.created_at) || 0 : 0);
   const held = new Set<R>();

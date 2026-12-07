@@ -176,6 +176,10 @@ type AppearancePreferences struct {
 	// (every section on one scrolling page, which suits a mouse); empty is
 	// pages.
 	HowItWorks string `json:"how_it_works,omitempty"`
+	// PullRequestUnits is whether the Pull requests list folds a review
+	// unit's pull requests into one row, as the Inbox always does; off by
+	// default.
+	PullRequestUnits bool `json:"pull_request_units,omitempty"`
 	// LightTheme and DarkTheme are the ids of the themes used when Theme
 	// (system, light or dark) selects the light or the dark slot; empty is
 	// a built-in: default-light or default-dark. Any theme may sit in

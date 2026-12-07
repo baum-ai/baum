@@ -14,7 +14,22 @@ const SHOTS = process.env.UNITS_SHOTS ?? "";
 test.afterEach(async ({ page }) => {
   // A background read may still be in flight when the page closes.
   await page.unrouteAll({ behavior: "ignoreErrors" });
+  // The Pull requests list's units are off again for the specs that follow.
+  if (page.url().includes("/s/")) await listUnits(page, false);
 });
+
+/** Turns the Pull requests list's unit rows on or off, as Settings does. */
+async function listUnits(page: Page, on: boolean) {
+  await page.evaluate(
+    (on) =>
+      fetch("api/settings/appearance", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pull_request_units: on }),
+      }),
+    on,
+  );
+}
 
 const ID = "unit-e2e";
 const INTENT =
@@ -221,6 +236,26 @@ test("the lists show a unit as one row holding its pull requests", async ({ page
   await signIn(page);
   await go(page, "page=pulls");
   const row = page.locator(`[data-row-id="group:${ID}"]`);
+  // By default the Pull requests list shows a unit's pull requests one by one.
+  await expect(page.getByRole("link", { name: "Reuse the existing PR page" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "A branch behind its base" })).toBeVisible();
+  await expect(page.locator('[data-row-id^="group:unit-e2e"]')).toHaveCount(0);
+  await shoot(page, "unit-row-off");
+  // Settings › General turns its unit rows on.
+  await go(page, "page=settings&section=general");
+  const setting = page.getByRole("switch", { name: "Group review units" });
+  await expect(setting).not.toBeChecked();
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes("api/settings/appearance") &&
+      response.request().method() === "PUT" &&
+      response.ok(),
+  );
+  await setting.click();
+  await saved;
+  await expect(setting).toBeChecked();
+  await shoot(page, "unit-setting");
+  await go(page, "page=pulls");
   await expect(row.getByRole("link", { name: unitGroup({ versions: 1 }).name })).toBeVisible();
   await expect(row.getByText("Unit of 2")).toBeVisible();
   await expect(page.locator('[data-row-id="group:unit-e2e-newer"]')).toHaveCount(0);
@@ -242,6 +277,12 @@ test("the lists show a unit as one row holding its pull requests", async ({ page
   });
   // Its badge names the kind; what its pull requests wait on counts them.
   await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
+  await shoot(page, "unit-inbox-on");
+  // The inbox holds it whatever the Pull requests list's setting says.
+  await listUnits(page, false);
+  await page.reload();
+  await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
+  await shoot(page, "unit-inbox-off");
   await line.click();
   await expect(page.getByRole("link", { name: "Open the unit" })).toBeVisible();
   await expect(page.getByText(INTENT)).toBeVisible();
@@ -267,6 +308,7 @@ test("a unit counts what is left to review and lists its done work apart", async
   const answers: Answers = { groups: [group], unit };
   await routeUnit(page, answers);
   await signIn(page);
+  await listUnits(page, true);
   await go(page, "page=pulls");
   const row = page.locator(`[data-row-id="group:${ID}"]`);
   await expect(row.getByText("Unit of 1", { exact: true })).toBeVisible();
@@ -694,6 +736,7 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     (route) => route.fulfill({ json: { unit: usedView } }),
   );
   await signIn(page);
+  await listUnits(page, true);
   await go(page, "page=pulls");
   await expect(page.locator(`[data-row-id="group:${ID}"]`)).toBeVisible();
 
