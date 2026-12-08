@@ -326,7 +326,11 @@ export function FixDetails({ job, leadShown = false }: { job: Job; leadShown?: b
             : "What happened"}
       </summary>
       {outcomes.length ? <ThreadOutcomes job={job} /> : null}
-      {job.summary ? <p>{job.summary}</p> : null}
+      {job.summary ? (
+        <Markdown html={false} className="local-fix-details-said">
+          {job.summary}
+        </Markdown>
+      ) : null}
       {job.detail ? <pre>{job.detail}</pre> : null}
     </details>
   );

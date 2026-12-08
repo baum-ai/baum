@@ -290,7 +290,23 @@ it("says why a fix changed nothing, in the agent's words, not as a failure", asy
   expect(node.querySelector(".local-fix-details > summary")!.textContent).toBe(
     "What the agent did",
   );
-  expect(node.querySelector(".local-fix-details p")!.textContent).toBe("Nothing to fix.");
+  expect(node.querySelector(".local-fix-details-said")!.textContent).toBe("Nothing to fix.");
+  // What the agent said is markdown: bold, lists and code render as such.
+  await act(async () =>
+    root.render(
+      <FixDetails
+        job={{
+          ...job,
+          summary: "**What failed:** one test.\n\n- In `review-history.tsx`\n- Flaky",
+        }}
+      />,
+    ),
+  );
+  const said = node.querySelector(".local-fix-details-said")!;
+  expect(said.querySelector("strong")!.textContent).toBe("What failed:");
+  expect(said.querySelectorAll("li")).toHaveLength(2);
+  expect(said.querySelector("code")!.textContent).toBe("review-history.tsx");
+  expect(said.textContent).not.toContain("**");
 });
 
 it("starts a fix of the pull request alone, never from a conversation", async () => {

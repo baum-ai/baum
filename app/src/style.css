@@ -5720,12 +5720,24 @@ dialog form {
   font-size: var(--text-base);
   font-weight: 500;
 }
-.local-fix-details p,
-.local-fix-details pre {
+.local-fix-details > p,
+.local-fix-details > pre {
   margin: 0.25rem 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
+}
+/* What the agent said is markdown: its own paragraphs, lists and code. */
+.local-fix-details-said {
+  margin-top: 0.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.local-fix-details-said > :first-child {
+  margin-top: 0;
+}
+.local-fix-details-said > :last-child {
+  margin-bottom: 0;
 }
 /* A pull request's fix runs: one line folded, a run a line open. */
 .local-fix-runs {
