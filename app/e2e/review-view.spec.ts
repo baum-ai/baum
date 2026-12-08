@@ -146,19 +146,21 @@ test("a code tile draws its hunk's diff, folds a long one and opens its file", a
   expect(errors).toEqual([]);
 });
 
-test("Files changed groups by type, folder or feature, and remembers it", async ({ page }) => {
+test("Files changed groups as a tree, by type or by feature, and remembers it", async ({
+  page,
+}) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, `${PR7}${PLACES.find(([name]) => name === "code")![1]}`);
   const files = page.getByRole("navigation", { name: "Changed files" });
   const by = page.getByRole("group", { name: "Group files by" });
-  await expect(by.getByRole("button", { name: "Type" })).toHaveAttribute("aria-pressed", "true");
-  await expect(files.getByText("Tests", { exact: true })).toBeVisible();
-  await by.getByRole("button", { name: "Folder" }).click();
-  await expect(files.getByText("oss", { exact: true })).toBeVisible();
+  await expect(by.getByRole("button", { name: "Tree" })).toHaveAttribute("aria-pressed", "true");
+  await expect(files.getByRole("button", { name: "oss", exact: true })).toBeVisible();
   await expect(files.getByText("Tests", { exact: true })).toHaveCount(0);
+  await by.getByRole("button", { name: "Type" }).click();
+  await expect(files.getByText("Tests", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(by.getByRole("button", { name: "Folder" })).toHaveAttribute("aria-pressed", "true");
+  await expect(by.getByRole("button", { name: "Type" })).toHaveAttribute("aria-pressed", "true");
   await by.getByRole("button", { name: "Feature" }).click();
   await expect(files.getByText("Pairing", { exact: true })).toBeVisible();
   await files
@@ -168,6 +170,178 @@ test("Files changed groups by type, folder or feature, and remembers it", async 
   await expect(page).toHaveURL(/tile_item=oss%2Finternal%2Fremote%2Frelay\.go/);
   expect(await overflows(page)).toBe(false);
   expect(errors).toEqual([]);
+});
+
+test.describe("Files changed navigation", () => {
+  const CODE = `${PR7}&pane=tile&tile=code`;
+
+  test("the list holds its place while the diff scrolls", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 560 });
+    await open(page, CODE);
+    const files = page.getByRole("navigation", { name: "Changed files" });
+    await files
+      .getByRole("button", { name: /^remote\.go/ })
+      .first()
+      .click();
+    await expect(page.getByRole("article", { name: /remote\.go diff/ })).toBeVisible();
+    // Where the list is, against the panel that scrolls it, after a frame
+    // (its height follows the scroll on the next one).
+    const at = (to: "top" | "bottom") =>
+      files.evaluate(async (nav, to) => {
+        let scroller: HTMLElement | null = nav.parentElement;
+        while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY))
+          scroller = scroller.parentElement;
+        if (!scroller) return null;
+        // Partway down: at the very end, its column ending pushes the list up.
+        scroller.scrollTo({ top: to === "top" ? 0 : 600 });
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const panel = scroller.getBoundingClientRect();
+        const list = nav.getBoundingClientRect();
+        return {
+          scrolled: scroller.scrollTop,
+          top: list.top - panel.top,
+          bottom: list.bottom,
+          panelBottom: Math.min(panel.bottom, window.innerHeight),
+        };
+      }, to);
+    // Before the page scrolls, the list already ends on screen, so its last
+    // rows are reached by scrolling it alone.
+    const before = await at("top");
+    expect(before).not.toBeNull();
+    expect(before!.bottom).toBeLessThanOrEqual(before!.panelBottom + 1);
+    // Scrolled down, the list is pinned under the review's bar, whole within
+    // the panel.
+    const after = await at("bottom");
+    expect(after!.scrolled).toBeGreaterThan(100);
+    expect(Math.abs(after!.top - 48)).toBeLessThanOrEqual(4);
+    expect(after!.bottom).toBeLessThanOrEqual(after!.panelBottom + 1);
+  });
+
+  test("the sections rail ends on screen before the page scrolls", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 520 });
+    await open(page, PR7);
+    const rail = page.locator("#review-rail");
+    await expect(rail).toBeVisible();
+    await expect
+      .poll(() =>
+        rail.evaluate((nav) => {
+          let scroller: HTMLElement | null = nav.parentElement;
+          while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY))
+            scroller = scroller.parentElement;
+          const bottom = Math.min(
+            scroller?.getBoundingClientRect().bottom ?? window.innerHeight,
+            window.innerHeight,
+          );
+          return {
+            fits: nav.getBoundingClientRect().bottom <= bottom + 1,
+            scrolls: nav.scrollHeight > nav.clientHeight,
+          };
+        }),
+      )
+      .toEqual({ fits: true, scrolls: true });
+    // Scrolled to its last row, the way to fold it is still at its top.
+    await rail.evaluate((nav) => nav.scrollTo({ top: nav.scrollHeight }));
+    const collapse = rail.getByRole("button", { name: "Collapse sections" });
+    const [box, railBox] = [await collapse.boundingBox(), await rail.boundingBox()];
+    expect(box!.y - railBox!.y).toBeLessThan(40);
+    await collapse.click();
+    await expect(page.getByRole("button", { name: "Expand sections" })).toBeVisible();
+  });
+
+  test("a directory of the tree folds and unfolds, with the keys too", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, CODE);
+    const files = page.getByRole("navigation", { name: "Changed files" });
+    const dir = files.getByRole("button", { name: "uiserver", exact: true });
+    await expect(dir).toHaveAttribute("aria-expanded", "true");
+    // The open file's directories stay open; open a file elsewhere first.
+    await files
+      .getByRole("button", { name: /^relay\.go/ })
+      .first()
+      .click();
+    const test = files.getByRole("button", { name: /^remote_test\.go/ });
+    await expect(test).toBeVisible();
+    await dir.click();
+    await expect(dir).toHaveAttribute("aria-expanded", "false");
+    await expect(test).toHaveCount(0);
+    await dir.press("ArrowRight");
+    await expect(dir).toHaveAttribute("aria-expanded", "true");
+    await dir.press("ArrowDown");
+    await expect(page.locator(":focus")).toContainText("remote");
+    await page.keyboard.press("ArrowLeft");
+    await expect(dir).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(dir).toHaveAttribute("aria-expanded", "false");
+    // The arrows moved the focus and nothing else: the open file is the same.
+    await expect(page).toHaveURL(/tile_item=oss%2Finternal%2Fremote%2Frelay\.go/);
+  });
+
+  test("a search narrows the list and Enter opens the match", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, CODE);
+    const files = page.getByRole("navigation", { name: "Changed files" });
+    await expect(files).toBeVisible();
+    await page.keyboard.press("/");
+    const search = files.getByRole("searchbox", { name: "Search changed files" });
+    await expect(search).toBeFocused();
+    await search.fill("remote test");
+    await expect(files.getByRole("button", { name: /^remote_test\.go/ })).toBeVisible();
+    await expect(files.getByRole("button", { name: /^relay\.go/ })).toHaveCount(0);
+    await search.press("Enter");
+    await expect(page).toHaveURL(/tile_item=oss%2Finternal%2Fuiserver%2Fremote_test\.go/);
+    await search.fill("zzzz");
+    await expect(files.getByText("No files match")).toBeVisible();
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await search.press("Escape");
+    await expect(search).not.toBeFocused();
+  });
+
+  test("Ctrl+F finds in the open file, counts the matches and steps through them", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 700 });
+    await open(page, CODE);
+    const files = page.getByRole("navigation", { name: "Changed files" });
+    await files
+      .getByRole("button", { name: /^remote\.go/ })
+      .first()
+      .click();
+    await expect(page.getByRole("article", { name: /remote\.go diff/ })).toBeVisible();
+    await page.keyboard.press("Control+f");
+    const bar = page.getByRole("search", { name: "Find in file" });
+    const input = bar.getByRole("searchbox");
+    await expect(input).toBeFocused();
+    await input.fill("e");
+    const status = bar.getByRole("status");
+    await expect(status).toHaveText(/^1 of \d+$/);
+    const total = Number((await status.textContent())!.split(" of ")[1]);
+    expect(total).toBeGreaterThan(1);
+    await input.press("Enter");
+    await expect(status).toHaveText(`2 of ${total}`);
+    await input.press("Shift+Enter");
+    await expect(status).toHaveText(`1 of ${total}`);
+    await bar.getByRole("button", { name: "Next match" }).click();
+    await expect(status).toHaveText(`2 of ${total}`);
+    // The matches are marked with the highlight registry.
+    const marked = await page.evaluate(() => ({
+      all: CSS.highlights.get("code-find-0")?.size ?? 0,
+      current: CSS.highlights.get("code-find-current-0")?.size ?? 0,
+    }));
+    expect(marked).toEqual({ all: total, current: 1 });
+    await expect(bar).toBeInViewport();
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.screenshot({ path: join(SHOTS, "find-in-file.png"), animations: "disabled" });
+    }
+    await bar.getByRole("button", { name: "Match case" }).click();
+    await input.fill("Func");
+    await expect(status).toHaveText("No matches");
+    await input.press("Escape");
+    await expect(bar).toHaveCount(0);
+    expect(await page.evaluate(() => CSS.highlights.size)).toBe(0);
+  });
 });
 
 test("a section's views switch, keep their place in the address and reset per section", async ({

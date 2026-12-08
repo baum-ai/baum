@@ -17,7 +17,7 @@ export function readFileGrouping(): FileGrouping {
   } catch {
     // Storage is missing: the choice held for the page, if any.
   }
-  return held ?? "type";
+  return held ?? "folder";
 }
 
 export function setFileGrouping(next: FileGrouping) {

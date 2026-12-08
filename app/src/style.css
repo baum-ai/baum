@@ -8412,3 +8412,19 @@ dialog.tile-import-dialog .local-dialog-actions {
   padding-bottom: 1.5rem;
   background: var(--surface-popup);
 }
+
+/* The matches of Files changed's find bar, marked with the CSS Custom
+   Highlight API (review-view/find-in-file.ts): every match, and the one the
+   bar is on. */
+::highlight(code-find-0),
+::highlight(code-find-1) {
+  background-color: color-mix(in srgb, var(--status-caution) 45%, transparent);
+  color: var(--text-primary);
+}
+/* The current match is solid, so it stands out from the others even on an
+   added or removed line's tint. */
+::highlight(code-find-current-0),
+::highlight(code-find-current-1) {
+  background-color: var(--status-caution);
+  color: var(--surface-card);
+}
