@@ -59,7 +59,7 @@ import { ListSection, type ListTone } from "./list";
 import { ListPagination, useListPage } from "./list-pagination";
 import { LiveBadge, useNow } from "./live";
 import { LoadingStatus, NineDots } from "./nine-dots";
-import { canMerge, MergeDialog, readyToMerge } from "./merge";
+import { canMerge, MergeDialog, needsFix, readyToMerge } from "./merge";
 import { groupDotState, ReviewDot, reviewDotState } from "./review-dot";
 import {
   GITHUB_KEY_LABEL,
@@ -72,7 +72,13 @@ import {
   useLastRow,
   useShortcuts,
 } from "./shortcuts";
-import { MergeReadyDialog, useSavedReview, type SavedReviews } from "./up-next";
+import {
+  MergeReadyDialog,
+  stackBases,
+  upNextKey,
+  useSavedReview,
+  type SavedReviews,
+} from "./up-next";
 import { SMALL } from "./action-classes";
 import { sortBy, type SortKey } from "./pr-sort";
 
@@ -109,6 +115,9 @@ export function inboxGroups(
   sort: SortKey[] = [],
   /** Whether review units take rows (`groupRows`). */
   units = true,
+  /** Every pull request listed, filtered or not: a stack's open base hidden
+   *  by a filter still holds the ones above it. Defaults to `rows`. */
+  all: Entry[] = rows,
 ): Group[] {
   const groups: Omit<Group, "lines">[] = [
     {
@@ -160,12 +169,11 @@ export function inboxGroups(
       groups: [],
     },
   ];
+  // Ready to merge is Up next's: nothing for the author to fix, no checks
+  // running and no open pull request of its stack lying under it.
+  const stackedOn = stackBases(all, reviewGroups);
   const own = (row: Entry) =>
-    row.review === "changes_requested" || row.checks === "failing" || row.merge === "conflict"
-      ? 1
-      : readyToMerge(row)
-        ? 2
-        : 3;
+    needsFix(row) ? 1 : readyToMerge(row) && !stackedOn.has(upNextKey(row.pull_request)) ? 2 : 3;
   // `asked`: the reader's review is asked for; a unit whose open pull
   // requests they all approved asks for none.
   const bucket = (row: Entry, asked = true) =>
@@ -227,6 +235,7 @@ export function inboxGroups(
 }
 export function Inbox({
   rows,
+  entries = rows,
   pageScope = "",
   cloneFor,
   selection,
@@ -245,6 +254,9 @@ export function Inbox({
   units = true,
 }: {
   rows: Entry[];
+  /** Every pull request listed, before the filter: where a stack member's
+   *  open base is found when the filter hides it. Defaults to `rows`. */
+  entries?: Entry[];
   /** The order within each bucket (`pr-sort.ts`); none keeps the buckets' own. */
   sort?: SortKey[];
   pageScope?: string;
@@ -288,7 +300,7 @@ export function Inbox({
   const [expanded, setExpanded] = useState(new Set<string>());
   // Kept for when the list is drawn again, back from a row's review.
   const [focusedId, setFocusedId] = useLastRow("pulls", section);
-  const allGroups = inboxGroups(rows, reviewGroups, sort, units);
+  const allGroups = inboxGroups(rows, reviewGroups, sort, units, entries);
   const rowIDs = allGroups.flatMap((group) => group.lines.map(lineId));
   const pagination = useListPage(pageScope, rowIDs.length, rowIDs.indexOf(focusedId ?? ""));
   let offset = 0;
@@ -445,7 +457,16 @@ export function Inbox({
       return next;
     });
   const selected = rows.filter((row) => selection.has(rowKey(row)));
-  const mergeable = selected.filter(canMerge);
+  // A pull request stacked on an open one would merge into that one's branch,
+  // which Up next avoids; one held by two clones merges once.
+  const stackedOnOpen = stackBases(entries, reviewGroups);
+  const mergeable = [
+    ...new Map(
+      selected
+        .filter((row) => canMerge(row) && !stackedOnOpen.has(upNextKey(row.pull_request)))
+        .map((row) => [upNextKey(row.pull_request), row]),
+    ).values(),
+  ];
   // A row's actions, behind its ⋯ and a right click on it: what its keys do,
   // with the key beside each.
   const menu = useContextMenu();

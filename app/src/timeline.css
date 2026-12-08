@@ -58,7 +58,13 @@
   min-height: 0;
   padding-bottom: 0;
 }
+/* As the Inbox: the list scrolls, the page never does, and the list is
+   positioned so what is placed absolutely in it scrolls and clips with it. */
+.local-main:has(.timeline-log) {
+  overflow: clip;
+}
 .timeline-log > [role="tabpanel"]:not([hidden]) {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

@@ -408,6 +408,54 @@ describe("the Overview", () => {
     expect(card.querySelector('li[data-check="point"]')).toBeNull();
   });
 
+  it("lists the steps after merging first, counted beside the verdict, each with what to do and where", async () => {
+    const withSteps: ReviewV2 = {
+      ...REVIEW_1303,
+      summary: {
+        ...REVIEW_1303.summary,
+        verdict: {
+          decision: "approve",
+          text: "Safe to merge, then two setup steps.",
+          points: [
+            { text: "Merge the relay first." },
+            {
+              text: "Add the repository secret",
+              when: "after",
+              detail: "`RELAY_TOKEN`; until then pairing fails.",
+              link: {
+                label: "Actions secrets",
+                url: "https://github.com/acme/demo/settings/secrets/actions",
+              },
+            },
+            {
+              text: "Start one run by hand",
+              when: "after",
+              link: { label: "Elsewhere", url: "https://evil.example/acme/demo" },
+            },
+          ],
+        },
+      },
+    };
+    const container = await page("", review1303(withSteps));
+    const card = panel(container).querySelector<HTMLElement>('[aria-label="Risk"]')!;
+    expect(card.textContent).toContain("2 steps after merging");
+    const rows = [...card.querySelectorAll<HTMLElement>("li[data-check]")];
+    expect(rows.slice(0, 2).map((row) => row.dataset.check)).toEqual(["after", "point"]);
+    // The steps are one group under one label.
+    expect(rows[0]!.textContent?.match(/After merging/g)).toHaveLength(1);
+    const steps = [...rows[0]!.querySelectorAll<HTMLElement>("li[data-step]")];
+    expect(steps).toHaveLength(2);
+    expect(steps[0]!.textContent).toContain("Add the repository secret");
+    expect(steps[0]!.querySelector("code")?.textContent).toBe("RELAY_TOKEN");
+    expect(steps[0]!.querySelector("input[type=checkbox]")).not.toBeNull();
+    expect(steps[0]!.querySelector("a")?.getAttribute("href")).toBe(
+      "https://github.com/acme/demo/settings/secrets/actions",
+    );
+    // A link outside the pull request's repository is not shown.
+    expect(steps[1]!.querySelector("a")).toBeNull();
+    expect(rows[1]!.textContent).toContain("Before merging");
+  });
+
   it("says what was asked against what the pull request does, linking the prompt", async () => {
     const container = await page();
     const asked = panel(container).querySelector<HTMLElement>('[aria-label="What was asked"]')!;
@@ -2063,6 +2111,68 @@ describe("a section's body", () => {
     expect(cells[1]?.className).toContain("tabular-nums");
     const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
     expect(tints.map((each) => each.dataset.tint)).toEqual(["0", "0", "1", "0"]);
+  });
+
+  it("gives a table's columns their own tints, so no two values share a colour", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["phone", "Open", "Closed"],
+          ["daemon", "Open", "Closed"],
+          ["hello", "Shut", "Rejected"],
+          ["budget", "Open", "Closed"],
+        ],
+      },
+    });
+    const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
+    expect(tints.map((each) => `${each.textContent} ${each.dataset.tint}`)).toEqual([
+      "Open 0",
+      "Closed 2",
+      "Open 0",
+      "Closed 2",
+      "Shut 1",
+      "Rejected 3",
+      "Open 0",
+      "Closed 2",
+    ]);
+  });
+
+  it("doesn't tint a table whose columns share a value", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["Unset", "No limit", "The file's limit"],
+          ["0", "No limit", "No limit"],
+          ["1 to 240 minutes", "Its minutes", "Its minutes"],
+          ["Out of range", "No limit", "The file's limit"],
+        ],
+      },
+    });
+    expect(container.querySelectorAll(".table-tint")).toHaveLength(0);
+  });
+
+  it("leaves a column untinted when the table has no tints left for it", async () => {
+    const table = tileOf("dg_relay_runs");
+    const container = await card({
+      ...table,
+      data: {
+        ...(table.data as object),
+        rows: [
+          ["a", "One", "Four"],
+          ["b", "Two", "Five"],
+          ["c", "Three", "Four"],
+          ["d", "One", "Five"],
+        ],
+      },
+    });
+    const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
+    expect(tints.map((each) => each.textContent)).toEqual(["One", "Two", "Three", "One"]);
   });
 
   it("makes a flow's steps with a detail clickable and shows the clicked step's detail", async () => {

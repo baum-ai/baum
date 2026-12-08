@@ -97,7 +97,8 @@ working tree's history. Unplaced, too:
 - every command of a call that mentions `GIT_DIR`, `GIT_WORK_TREE`,
   `GIT_COMMON_DIR` or a `GIT_CONFIG` variable, which agentcmd does not follow,
   also when spelled with JSON, JavaScript or `$'...'` escapes;
-- a Windows path in a `workdir`.
+- a Windows path in a `workdir` read on macOS or Linux. On Windows, a drive or
+  UNC path (`C:\repo`, `C:/repo`, `\\host\share\repo`) is placed.
 
 A directory inside a nested repository (a
 submodule, or a clone within the working tree: a `.git` entry below the working

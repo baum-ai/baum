@@ -87,17 +87,9 @@ func decode(raw []byte, kind, key string) (Record, error) {
 	}
 	var record Record
 	if keep(kind) > 0 {
-		var records map[string]*struct {
-			Record
-			At *int64 `json:"at"`
-		}
-		if json.Unmarshal(raw, &records) != nil || records == nil {
-			return Record{}, ErrUnreadable
-		}
-		for review, item := range records {
-			if !valid(kind, review) || item == nil || item.At == nil || validRecord(kind, item.Record) != nil {
-				return Record{}, ErrUnreadable
-			}
+		records, err := keyedRecords(raw, kind)
+		if err != nil {
+			return Record{}, err
 		}
 		item, found := records[key]
 		if !found {
@@ -117,6 +109,29 @@ func decode(raw []byte, kind, key string) (Record, error) {
 		return Record{}, ErrUnreadable
 	}
 	return record, nil
+}
+
+// keyedRecords reads a keyed kind's records. A record that is not valid is
+// left out, so it reads as never saved and the next save replaces it, instead
+// of making every other record unreadable. Only a row that is not a JSON
+// object of records is unreadable.
+func keyedRecords(raw []byte, kind string) (map[string]retained, error) {
+	var items map[string]json.RawMessage
+	if json.Unmarshal(raw, &items) != nil || items == nil {
+		return nil, ErrUnreadable
+	}
+	records := make(map[string]retained, len(items))
+	for key, data := range items {
+		var item struct {
+			Record
+			At *int64 `json:"at"`
+		}
+		if !valid(kind, key) || json.Unmarshal(data, &item) != nil || item.At == nil || validRecord(kind, item.Record) != nil {
+			continue
+		}
+		records[key] = retained{item.Record, *item.At}
+	}
+	return records, nil
 }
 func (s *Store) Read(kind, key string) (Record, error) {
 	if !valid(kind, key) {
@@ -197,8 +212,11 @@ func (s *Store) Replace(kind, key string, revision int, mutation string, value j
 			return json.Marshal(next)
 		}
 		records := map[string]retained{}
-		if len(raw) != 0 && (json.Unmarshal(raw, &records) != nil || records == nil) {
-			return nil, ErrUnreadable
+		if len(raw) != 0 {
+			var err error
+			if records, err = keyedRecords(raw, kind); err != nil {
+				return nil, err
+			}
 		}
 		now := time.Now()
 		if s.Now != nil {
@@ -252,8 +270,11 @@ func validate(kind string, raw []byte) error {
 			Held    *map[string]*string `json:"held"`
 			// Archived is absent from records saved before archiving existed.
 			Archived map[string]*int64 `json:"archived"`
+			// Steps are the after-merge steps ticked done, by pull request,
+			// each by its text; absent from records saved before them.
+			Steps map[string][]*string `json:"steps"`
 		}
-		if json.Unmarshal(raw, &value) != nil || value.Day == nil || !dayKey.MatchString(*value.Day) || value.Seen == nil || value.Snoozed == nil || value.Held == nil || len(*value.Seen) > 2000 || len(*value.Snoozed) > 2000 || len(*value.Held) > 2000 || len(value.Archived) > 2000 {
+		if json.Unmarshal(raw, &value) != nil || value.Day == nil || !dayKey.MatchString(*value.Day) || value.Seen == nil || value.Snoozed == nil || value.Held == nil || len(*value.Seen) > 2000 || len(*value.Snoozed) > 2000 || len(*value.Held) > 2000 || len(value.Archived) > 2000 || len(value.Steps) > 2000 {
 			return ErrInvalid
 		}
 		if _, err := time.Parse("2006-1-2", *value.Day); err != nil {
@@ -264,7 +285,7 @@ func validate(kind string, raw []byte) error {
 				return ErrInvalid
 			}
 			switch *item.Kind {
-			case "review", "merge", "fix", "update", "clone":
+			case "review", "merge", "fix", "update", "clone", "setup":
 			default:
 				return ErrInvalid
 			}
@@ -282,6 +303,16 @@ func validate(kind string, raw []byte) error {
 		for key, at := range value.Archived {
 			if len(key) > 300 || at == nil || *at < 0 {
 				return ErrInvalid
+			}
+		}
+		for key, done := range value.Steps {
+			if len(key) > 300 || len(done) > 20 {
+				return ErrInvalid
+			}
+			for _, text := range done {
+				if text == nil || *text == "" || len(*text) > 2000 {
+					return ErrInvalid
+				}
 			}
 		}
 	case "review":

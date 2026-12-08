@@ -991,6 +991,11 @@ function shortcutGroups(
           short: "review",
         },
         {
+          keys: ["d"],
+          label: "Show the pull request description",
+          short: "description",
+        },
+        {
           keys: ["a"],
           label: "Ask an agent about the pull request in the session panel",
           short: "ask",

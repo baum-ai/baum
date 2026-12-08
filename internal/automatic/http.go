@@ -29,13 +29,19 @@ type PreferencesInput struct {
 	// UnitBackend, UnitModel and UnitEffort choose the agent of the reviews
 	// of several pull requests (repos.Preferences.ResolveUnit); an empty
 	// UnitBackend follows the reviews again.
-	UnitBackend  *string `json:"unit_backend,omitempty"`
-	UnitModel    *string `json:"unit_model,omitempty"`
-	UnitEffort   *string `json:"unit_effort,omitempty"`
-	PullRequests *string `json:"pull_requests,omitempty"`
+	UnitBackend *string `json:"unit_backend,omitempty"`
+	UnitModel   *string `json:"unit_model,omitempty"`
+	UnitEffort  *string `json:"unit_effort,omitempty"`
+	// FixBots replaces the bots fixes act on (repos.FixBots); no logins go
+	// back to every bot.
+	FixBots      *repos.FixBots `json:"fix_bots,omitempty"`
+	PullRequests *string        `json:"pull_requests,omitempty"`
 	// Updates is how automatic reviews follow later pushes: always, on_open
 	// or on_change (repos.Preferences.Updates).
 	Updates *string `json:"updates,omitempty"`
+	// MaxLines is the largest pull request, in changed lines, reviewed
+	// automatically; 0 is no limit (repos.Preferences.AutomaticMaxLines).
+	MaxLines *int `json:"max_lines,omitempty"`
 	// The Claude Code configuration directories of reviews and fixes; empty
 	// goes back to the environment's. The route checks each with
 	// agentdirs.Agent.Choose before the save.
@@ -108,6 +114,21 @@ func EditPreferences(p repos.Preferences, input PreferencesInput) (repos.Prefere
 		network := *input.FixNetwork
 		next.FixNetwork = &network
 	}
+	if input.FixBots != nil {
+		bots := repos.FixBots{Mode: input.FixBots.Mode}
+		seen := map[string]bool{}
+		for _, login := range input.FixBots.Logins {
+			login = strings.TrimSpace(login)
+			if login != "" && !seen[strings.ToLower(login)] {
+				seen[strings.ToLower(login)] = true
+				bots.Logins = append(bots.Logins, login)
+			}
+		}
+		if len(bots.Logins) == 0 {
+			bots = repos.FixBots{}
+		}
+		next.FixBots = bots
+	}
 	for _, e := range []struct{ input, target **string }{{&input.Effort, &next.Effort}, {&input.FixEffort, &next.FixEffort}, {&input.UnitEffort, &next.UnitEffort}} {
 		if *e.input == nil {
 			continue
@@ -141,6 +162,11 @@ func EditPreferences(p repos.Preferences, input PreferencesInput) (repos.Prefere
 		next.Updates = *input.Updates
 		if next.Updates == repos.UpdatesAlways {
 			next.Updates = ""
+		}
+	}
+	if input.MaxLines != nil {
+		if err := next.SetAutomaticLineLimit(*input.MaxLines); err != nil {
+			return p, err
 		}
 	}
 	if err := next.ValidateChange(p); err != nil {

@@ -7,7 +7,8 @@
 // installed (../app); `just third-party-notices` does that in Docker. The
 // bundles contain the runtime packages the sources import and everything those
 // packages depend on, not the test, lint and build tooling. The roots are the
-// viewer's peer dependencies; vite and tailwindcss are added alone because
+// viewer's peer dependencies and each package's own dependencies (the local
+// app's, as the viewer has none); vite and tailwindcss are added alone because
 // small parts of them (the preload helper, the CSS reset) end up in the output.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -50,8 +51,14 @@ for (const dir of projects) {
     }).toString(),
   );
   const top = { ...listing[0].dependencies, ...listing[0].devDependencies };
-  for (const name of roots) {
+  // A package's own runtime dependencies are bundled too, such as the local
+  // app's list virtualiser; the viewer, linked into the app, is skipped.
+  const own = Object.keys(
+    JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).dependencies ?? {},
+  );
+  for (const name of [...roots, ...own]) {
     if (!top[name]) throw new Error(`${dir}: ${name} is not installed`);
+    if (!top[name].path || String(top[name].version).startsWith("link:")) continue;
     add(name, top[name]);
     walk(top[name].dependencies);
   }

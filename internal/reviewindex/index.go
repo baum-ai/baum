@@ -67,16 +67,18 @@ type Entry struct {
 	RiskScore json.RawMessage `json:"risk_score"`
 	// Historical includes saved reviews outside the current discovered inbox.
 	// Their state is UNKNOWN unless the saved document already says closed/merged.
-	Historical        bool   `json:"historical"`
-	Stale             bool   `json:"stale"`
-	StoreError        string `json:"store_error,omitempty"`
-	Review            string `json:"review"`
-	Merge             string `json:"merge"`
-	Unresolved        *int   `json:"unresolved"`
-	UnresolvedCapped  bool   `json:"unresolved_capped"`
-	ReviewMinutes     *int   `json:"review_minutes"`
-	Checks            string `json:"checks"`
-	MetadataFetchedAt string `json:"metadata_fetched_at,omitempty"`
+	Historical       bool   `json:"historical"`
+	Stale            bool   `json:"stale"`
+	StoreError       string `json:"store_error,omitempty"`
+	Review           string `json:"review"`
+	Merge            string `json:"merge"`
+	Unresolved       *int   `json:"unresolved"`
+	UnresolvedCapped bool   `json:"unresolved_capped"`
+	ReviewMinutes    *int   `json:"review_minutes"`
+	// AfterSteps are the latest review's steps to do after merging (store.Summary.AfterSteps).
+	AfterSteps        []string `json:"after_steps,omitempty"`
+	Checks            string   `json:"checks"`
+	MetadataFetchedAt string   `json:"metadata_fetched_at,omitempty"`
 	// ObservedAt is when the observation applied to the entry was fetched, and
 	// is empty without one. The app counts its age; the index does not, so it
 	// does not change with time alone.
@@ -217,6 +219,9 @@ func (s *Service) readPart(ctx context.Context, now time.Time, g *group) (p *par
 	stale := false
 	discovered := map[int]discovery.PullRequest{}
 	observations := map[int]discovery.Observation{}
+	// viewer is the signed-in login discovery last read for the repository,
+	// to tell whether a pull request no longer discovered is the person's.
+	viewer := ""
 	var fetched time.Time
 	if g.picked {
 		if s.Discovery == nil {
@@ -235,6 +240,7 @@ func (s *Service) readPart(ctx context.Context, now time.Time, g *group) (p *par
 			snapshot, err := read(ctx, parsed)
 			stale = err != nil || snapshot.Stale
 			fetched = snapshot.FetchedAt
+			viewer = snapshot.Viewer
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, false, ctx.Err()
@@ -293,9 +299,12 @@ func (s *Service) readPart(ctx context.Context, now time.Time, g *group) (p *par
 				if state != "CLOSED" && state != "MERGED" {
 					state = "UNKNOWN"
 				}
-				pr = discovery.PullRequest{Repository: identity, Number: summary.Key.Number, Title: summary.Title, State: state}
+				// Discovery lists open pull requests only; the author of
+				// one it no longer lists is the one its review stored.
+				pr = discovery.PullRequest{Repository: identity, Number: summary.Key.Number, Title: summary.Title, State: state,
+					Author: summary.Author, AuthoredByMe: summary.Author != "" && strings.EqualFold(summary.Author, viewer)}
 			}
-			entry := Entry{PullRequest: pr, CloneID: clone.ID, Status: "no_review", VersionCount: summary.VersionCount, Latest: summary.Latest, Kept: summary.Kept, RiskScore: summary.RiskScore, ReviewMinutes: summary.ReviewMinutes, Historical: !found, Stale: stale || !found}
+			entry := Entry{PullRequest: pr, CloneID: clone.ID, Status: "no_review", VersionCount: summary.VersionCount, Latest: summary.Latest, Kept: summary.Kept, RiskScore: summary.RiskScore, ReviewMinutes: summary.ReviewMinutes, AfterSteps: summary.AfterSteps, Historical: !found, Stale: stale || !found}
 			if summary.Latest != nil {
 				entry.Status = "outdated"
 				if !found || pr.HeadSHA == "" {

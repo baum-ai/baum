@@ -28,7 +28,8 @@ directory.
 ## What you write
 
 ```
-{ summary, verdict: { decision, text, points: [ { text, section } ] },
+{ summary, verdict: { decision, text,
+    points: [ { text, section, when, detail, link: { label, url } } ] },
   risk_why, screenshots, videos, diagram,
   intent: [ { session, prompt, asked, got } ] }
 ```
@@ -42,14 +43,29 @@ directory.
   before approval, `request_changes` for a concrete defect, a change a
   reviewer asked for that the code still lacks included. `text` is one short line,
   at most 120 characters, saying what to do: one sentence is best, two
-  short ones are fine. `points` are only what blocks
-  the merge (merge another pull request first, make a decision, fix
-  something): at most three, each one plain sentence of at most 200
-  characters saying what the problem is and what to do, with the `section`
-  that covers it (null when none does). A suggestion or a later improvement
-  is never a point, and most reviews have none. Judge the code and the
-  decisions in it, never checks or review progress: the page shows those
-  live.
+  short ones are fine. `points` are what must happen around the merge, at
+  most three, and most reviews have none:
+  - `when` `before`: what blocks the merge (merge another pull request
+    first, make a decision, fix something). One plain sentence of at most
+    200 characters saying what the problem is and what to do.
+  - `when` `after`: a step a person must take once it is merged, without
+    which the change does nothing or breaks: add a secret or a setting the
+    code reads, run a migration or backfill, start a workflow once, deploy
+    or configure something outside the repository. `text` is the step as a
+    short instruction ("Add the repository secrets"); `detail` names
+    exactly what (the secret, setting, command or file, as the code spells
+    it) and says what happens until it is done, in at most 300 characters.
+    Take every name from the code; never guess one. Ordinary deploys,
+    releases and steps the code does by itself are never points.
+  - `section` is the section that covers it, null when none does.
+    `detail` is null when the text says it all. `link` is where the step is
+    done, only a page of this pull request's own repository on github.com
+    (its secrets or variables settings, a workflow's page to run it); null
+    otherwise.
+  When there are after steps, the verdict's `text` says so ("Safe to
+  merge, then two setup steps."). A suggestion or a later improvement is
+  never a point. Judge the code and the decisions in it, never checks or
+  review progress: the page shows those live.
 - `risk_why`: at most two sentences and 260 characters: why the score is
   what it is, what could go wrong and what limits it. The host computes the
   score from the levels.

@@ -17,11 +17,28 @@ uses to remove the Linear scopers' units; an authorization that only needs
 reconnecting, or a locked credential store, does not. To revoke the grant at Linear, remove baum in
 Linear's application settings.
 
-Issue lookup recognizes explicit Linear issue URLs for the connected workspace
-in a PR description. Only issue identifiers are sent to Linear. Successful
-lookups are cached in daemon memory for five minutes and cleared on account
-changes. Run `just oss-go test -race ./internal/integrations/...` to exercise
-callback handling, refresh and lookup with a simulated Linear API.
+Issue lookup on the PR page recognizes explicit Linear issue URLs for the
+connected workspace in a PR description. Review generation also reads issue
+identifiers (`TEAM-123`) in the PR title, description and commit subjects, and
+in the branch name in any case, but only those whose team key is one of the
+workspace's teams, so another tracker's keys and version strings are never
+looked up. The team keys are read at most hourly; if they can't be read,
+linked URLs are still looked up and the review notes the rest as unavailable.
+Each identifier is its own request, six at a time, because one that names no
+issue fails its whole request. Up to 30 identifiers are looked up and the
+first twelve issues found are kept, with their descriptions and up to 50
+comments. A long discussion keeps its newest comments and drops the earliest.
+Only issue identifiers are sent to Linear. Successful page lookups are cached
+in daemon memory for five minutes and cleared on account changes. Opening one
+linked issue in the app also reads that issue's description, state, labels
+and first 50 comments by its identifier (`Issue`, served as
+`GET /api/prs/issue?id=linear:DEMO-12`). That read is not cached, and it needs
+the identifier to look like one and the returned URL to be on linear.app. An
+unknown issue answers 404 and a failed read, such as during an outage, 502.
+Both reads share one query and hold the provider's lock only while they get the
+token, so a slow Linear never holds up another read. Run
+`just oss-go test -race ./internal/integrations/...` to exercise callback
+handling, refresh and lookup with a simulated Linear API.
 
 `LookupIssues` reads many issues at once for the [Linear
 scopers](../../decisionlog/README.md#linear-scopers): keys read in the last

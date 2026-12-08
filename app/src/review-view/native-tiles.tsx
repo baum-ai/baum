@@ -5,6 +5,7 @@ import {
   type RefObject,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -17,14 +18,21 @@ import { Badge, Toggle } from "@baum/viewer/components/ui";
 import type {
   ColumnItem,
   ColumnsData,
+  DecisionData,
+  DecisionRow,
   FlowData,
   FlowStep,
+  GraphData,
+  PathData,
+  PathExit,
+  PathStep,
   SequenceData,
   TableCell,
   TableData,
   Tone,
 } from "./model";
 import { toneOf } from "./document";
+import { arrangeGraph } from "./graph-layout";
 import { isRecord, isString } from "../tiles/types";
 
 /** The diagrams and tables the view call writes, drawn by the page itself:
@@ -469,45 +477,69 @@ export function FlowDiagram({ data }: { data: FlowData }) {
         {legend}
       </div>
     );
-  // Every detail sits in the same cell, only the shown one visible, so the
-  // area keeps the height of the tallest and nothing under it moves as the
-  // mouse passes over the steps.
-  const showing = opened?.more?.trim() ? opened : undefined;
+  const showing = opened?.more?.trim() && shown ? `${shown[0]}:${shown[1]}` : null;
   return (
     <div className="grid min-w-0 gap-2.5">
       {grid}
       {legend}
-      <div
-        aria-live={peeked ? "off" : "polite"}
-        data-flow-more=""
-        className="grid max-w-[72ch] text-base text-secondary"
-      >
-        <p
-          aria-hidden={showing ? true : undefined}
-          className={cn("col-start-1 row-start-1 text-xs text-tertiary", showing && "invisible")}
-        >
-          Click a step for its detail, or hover over it.
-        </p>
-        {data.lanes.flatMap((lane, at) =>
-          lane.steps.map((step, position) =>
-            step.more?.trim() ? (
-              <div
-                key={`${at}:${position}`}
-                aria-hidden={step === showing ? undefined : true}
-                className={cn(
-                  "col-start-1 row-start-1 space-y-1.5 border-t border-subtle pt-2.5",
-                  step !== showing && "invisible",
-                )}
-              >
-                <InlineMarkdown className="block font-semibold text-primary">
-                  {step.title}
-                </InlineMarkdown>
-                <InlineMarkdown className="block">{step.more}</InlineMarkdown>
-              </div>
-            ) : null,
+      <MoreArea
+        entries={data.lanes.flatMap((lane, at) =>
+          lane.steps.flatMap((step, position) =>
+            step.more?.trim()
+              ? [{ key: `${at}:${position}`, title: step.title, more: step.more }]
+              : [],
           ),
         )}
-      </div>
+        showing={showing}
+        peeked={peeked !== null}
+      />
+    </div>
+  );
+}
+
+/** The detail of the step a diagram's reader points at or clicks, shown
+ *  under the diagram. Every detail sits in the same cell, only the shown one
+ *  visible, so the area keeps the height of the tallest and nothing under it
+ *  moves as the mouse passes over the steps. */
+function MoreArea({
+  entries,
+  showing,
+  peeked,
+}: {
+  entries: { key: string; title: string; more: string }[];
+  /** The key of the entry shown, if any. */
+  showing: string | null;
+  /** Whether the mouse, not a click, chose it: a reader hears the clicked one. */
+  peeked: boolean;
+}) {
+  const shown = entries.some((entry) => entry.key === showing) ? showing : null;
+  return (
+    <div
+      aria-live={peeked ? "off" : "polite"}
+      data-flow-more=""
+      className="grid max-w-[72ch] text-base text-secondary"
+    >
+      <p
+        aria-hidden={shown ? true : undefined}
+        className={cn("col-start-1 row-start-1 text-xs text-tertiary", shown && "invisible")}
+      >
+        Click a step for its detail, or hover over it.
+      </p>
+      {entries.map((entry) => (
+        <div
+          key={entry.key}
+          aria-hidden={entry.key === shown ? undefined : true}
+          className={cn(
+            "col-start-1 row-start-1 space-y-1.5 border-t border-subtle pt-2.5",
+            entry.key !== shown && "invisible",
+          )}
+        >
+          <InlineMarkdown className="block font-semibold text-primary">
+            {entry.title}
+          </InlineMarkdown>
+          <InlineMarkdown className="block">{entry.more}</InlineMarkdown>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1510,27 +1542,63 @@ const PLACEHOLDER = /^(?:[-–—−]|n\/?a|tbd|none)$/i;
  *  row), `quantity` (every cell a number, right-aligned in tabular figures),
  *  `chips` (a few short values repeated down the column, each tinted with
  *  its own colour) or plain text. */
-type ColumnKind = { kind: "label" | "quantity" | "text" } | { kind: "chips"; values: string[] };
+type ColumnKind =
+  | { kind: "label" | "quantity" | "text" }
+  | { kind: "chips"; tints: Map<string, number> };
 
-/** How many tints a column has, given in order of each value's first row. */
+/** How many tints a table has. Its columns share them, so no two values in
+ *  one table have the same colour. */
 const CHIP_TINTS = 4;
 
-function kindOf(data: TableData, position: number): ColumnKind {
-  if (position === 0 && data.columns.length > 1) return { kind: "label" };
-  const texts = data.rows.map((row) => cellText(row[position]).trim()).filter(Boolean);
-  if (texts.length === 0) return { kind: "text" };
-  const numbers = texts.filter((text) => !PLACEHOLDER.test(text));
-  if (numbers.length > 0 && numbers.every(isQuantity)) return { kind: "quantity" };
+/** A column's distinct values, in order of first row, when they are a few
+ *  short values repeated down it; otherwise null. */
+function repeatedValues(texts: string[]): string[] | null {
   const values = [...new Set(texts)];
-  if (
-    texts.length >= 4 &&
+  return texts.length >= 4 &&
     values.length >= 2 &&
     values.length <= CHIP_TINTS &&
     values.length < texts.length &&
     values.every((value) => value.length <= 32)
-  )
-    return { kind: "chips", values };
-  return { kind: "text" };
+    ? values
+    : null;
+}
+
+/** How each column draws its cells. Tints are given across the table, in
+ *  column order, so a value has one colour wherever it is. A table whose
+ *  columns share a value (outcomes compared across cases) has no tints: the
+ *  colours mean nothing there but would read as good and bad. */
+function kindsOf(data: TableData): ColumnKind[] {
+  const texts = data.columns.map((_, position) =>
+    data.rows.map((row) => cellText(row[position]).trim()).filter(Boolean),
+  );
+  const kinds: (ColumnKind | { kind: "repeated"; values: string[] })[] = texts.map(
+    (column, position) => {
+      if (position === 0 && data.columns.length > 1) return { kind: "label" };
+      if (column.length === 0) return { kind: "text" };
+      const numbers = column.filter((text) => !PLACEHOLDER.test(text));
+      if (numbers.length > 0 && numbers.every(isQuantity)) return { kind: "quantity" };
+      const values = repeatedValues(column);
+      return values ? { kind: "repeated", values } : { kind: "text" };
+    },
+  );
+  // The column each value was first seen in, to spot one in two columns.
+  const columnOf = new Map<string, number>();
+  let shared = false;
+  texts.forEach((column, position) => {
+    if (kinds[position]?.kind === "label") return;
+    for (const text of column) {
+      const first = columnOf.get(text);
+      if (first === undefined) columnOf.set(text, position);
+      else if (first !== position) shared = true;
+    }
+  });
+  const tints = new Map<string, number>();
+  return kinds.map((kind) => {
+    if (kind.kind !== "repeated") return kind;
+    if (shared || tints.size + kind.values.length > CHIP_TINTS) return { kind: "text" };
+    for (const value of kind.values) tints.set(value, tints.size);
+    return { kind: "chips", tints };
+  });
 }
 
 /** A repeated value, tinted so it reads apart from the column's other
@@ -1553,7 +1621,7 @@ export function TableDiagram({ data }: { data: TableData }) {
   const [all, setAll] = useState(false);
   // Rows the pull request didn't change are faded while this is on.
   const [focused, setFocused] = useState(false);
-  const kinds = data.columns.map((_, position) => kindOf(data, position));
+  const kinds = kindsOf(data);
   const changed = data.rows.map(rowChanged);
   const toggle = changed.some(Boolean) && changed.some((each) => !each);
   const columns: Column<Row>[] = data.columns.map((column, position) => {
@@ -1571,7 +1639,7 @@ export function TableDiagram({ data }: { data: TableData }) {
         const text = cellText(cell).trim();
         const body =
           kind.kind === "chips" && text && (typeof cell === "string" || !cell.was) ? (
-            <Chip text={text} tint={Math.max(0, kind.values.indexOf(text))} />
+            <Chip text={text} tint={kind.tints.get(text) ?? 0} />
           ) : kind.kind === "quantity" ? (
             <span className="font-medium text-primary">
               <Cell cell={cell} />
@@ -1648,6 +1716,625 @@ export function TableDiagram({ data }: { data: TableData }) {
   );
 }
 
+// ---------- path ----------
+
+const isInt = (value: unknown): value is number => Number.isInteger(value);
+const optString = (value: unknown) => value === undefined || isString(value);
+
+/** The width in pixels of an element, as it is laid out and as it changes;
+ *  0 until measured. */
+function useWidth(root: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const measure = () => setWidth(element.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [root]);
+  return width;
+}
+
+export function validPath(data: unknown): data is PathData {
+  if (!isRecord(data) || !Array.isArray(data.steps) || data.steps.length < 2) return false;
+  const count = data.steps.length;
+  const step = (value: unknown) => isInt(value) && value >= 1 && value <= count;
+  const list = (value: unknown, each: (item: Record<string, unknown>) => boolean) =>
+    value === undefined ||
+    (Array.isArray(value) && value.every((item) => isRecord(item) && each(item)));
+  const { band } = data;
+  return (
+    data.steps.every((each) => isRecord(each) && isString(each.title) && optString(each.more)) &&
+    list(
+      data.exits,
+      (exit) =>
+        step(exit.after) && isString(exit.label) && isString(exit.outcome) && optString(exit.why),
+    ) &&
+    list(
+      data.skips,
+      (skip) =>
+        step(skip.from) &&
+        step(skip.to) &&
+        (skip.to as number) > (skip.from as number) &&
+        isString(skip.label) &&
+        optString(skip.note),
+    ) &&
+    (band === undefined ||
+      (isRecord(band) &&
+        step(band.from) &&
+        step(band.to) &&
+        (band.to as number) >= (band.from as number) &&
+        isString(band.label)))
+  );
+}
+
+/** What a way out of a path is called, in its colour: critical for a
+ *  failure, positive for a good end, the primary ink otherwise. */
+const EXIT_INK: Record<Tone, string> = {
+  plain: "text-primary",
+  new: "text-primary",
+  good: "text-status-positive",
+  bad: "text-status-critical",
+  muted: "text-secondary",
+  missing: "text-status-critical",
+};
+
+/** Room a path's step needs in a line: narrower than this it is a list. */
+const PATH_COLUMN_PX = 104;
+
+type Press = { pressed?: boolean; onPress?: () => void; onPeek?: (on: boolean) => void };
+
+/** A step's name over its dot: a button that opens the step's detail when
+ *  it has one. */
+function StepName({ step, press }: { step: PathStep; press: Press }) {
+  const tone = toneOf(step.tone);
+  const name = (
+    <InlineMarkdown className={cn("text-base leading-snug font-medium", INK[tone])}>
+      {step.title}
+    </InlineMarkdown>
+  );
+  if (!press.onPress) return <span className="px-1">{name}</span>;
+  return (
+    <button
+      type="button"
+      aria-pressed={press.pressed ?? false}
+      onClick={press.onPress}
+      onPointerEnter={(event) => event.pointerType === "mouse" && press.onPeek?.(true)}
+      onPointerLeave={() => press.onPeek?.(false)}
+      className={cn(
+        "cursor-pointer rounded-sm px-1 hover:bg-surface-hover",
+        FOCUS_RING,
+        press.pressed && "ring-1 ring-(--border-strong)",
+      )}
+    >
+      {name}
+    </button>
+  );
+}
+
+/** The arrowhead at the foot of a drop or the top of a skip's leg. */
+function DropHead({ up = false }: { up?: boolean }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 10 10"
+      className={cn("size-2 shrink-0 text-(--border-strong)", up && "rotate-180")}
+    >
+      <path d="M0 0 L10 0 L5 10 Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** One way out of a path: its name in its colour, then why and where it
+ *  ends up. */
+function ExitText({ exit }: { exit: PathExit }) {
+  return (
+    <span className="grid min-w-0 gap-0.5 [overflow-wrap:anywhere]">
+      <InlineMarkdown
+        className={cn("text-base leading-snug font-semibold", EXIT_INK[toneOf(exit.tone)])}
+      >
+        {exit.label}
+      </InlineMarkdown>
+      {exit.why ? (
+        <InlineMarkdown className="text-xs leading-snug text-secondary">{exit.why}</InlineMarkdown>
+      ) : null}
+      <InlineMarkdown className="text-xs leading-snug text-secondary">
+        {exit.outcome}
+      </InlineMarkdown>
+    </span>
+  );
+}
+
+/** The path as one line: each step a dot on it with its name above, each
+ *  exit a dashed drop under its step, each skip a dashed bracket under the
+ *  line, and the band a thicker stretch of it. */
+function PathLine({ data, press }: { data: PathData; press: (at: number) => Press }) {
+  const count = data.steps.length;
+  const exits = data.exits ?? [];
+  const skips = data.skips ?? [];
+  const { band } = data;
+  // Rows: 1 names, 2 the line, 3 the band's label, 4 exits, 5 skips.
+  return (
+    <div
+      className="grid min-w-0"
+      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
+    >
+      {data.steps.map((step, at) => (
+        <div
+          key={at}
+          data-step={at + 1}
+          style={{ gridColumn: at + 1, gridRow: 1 }}
+          className="flex min-w-0 flex-col items-center justify-end gap-0.5 px-0.5 pb-1.5 text-center [overflow-wrap:anywhere]"
+        >
+          {toneOf(step.tone) === "new" ? (
+            <span className="text-xs leading-none font-semibold text-status-info">New</span>
+          ) : null}
+          <StepName step={step} press={press(at)} />
+        </div>
+      ))}
+      <div style={{ gridColumn: "1 / -1", gridRow: 2 }} className="relative h-5">
+        <span aria-hidden className="absolute inset-x-0 top-1/2 border-t-2 border-strong" />
+        <svg
+          aria-hidden
+          viewBox="0 0 10 10"
+          className="absolute top-1/2 right-0 size-2.5 -translate-y-1/2 text-(--border-strong)"
+        >
+          <path d="M0 0 L10 5 L0 10 Z" fill="currentColor" />
+        </svg>
+        {band ? (
+          <span
+            aria-hidden
+            data-band=""
+            style={{
+              left: `${((band.from - 0.5) / count) * 100}%`,
+              width: `${((band.to - band.from) / count) * 100}%`,
+            }}
+            className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-status-info"
+          />
+        ) : null}
+        {data.steps.map((step, at) => {
+          const fresh = toneOf(step.tone) === "new";
+          return (
+            <span
+              key={at}
+              aria-hidden
+              style={{ left: `${((at + 0.5) / count) * 100}%` }}
+              className={cn(
+                "absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2",
+                fresh
+                  ? "size-3.5 border-status-info bg-status-info"
+                  : "size-3 border-strong bg-surface-card",
+              )}
+            />
+          );
+        })}
+      </div>
+      {band ? (
+        <p
+          data-band-label=""
+          style={{ gridColumn: `${band.from} / ${band.to + 1}`, gridRow: 3 }}
+          className="pt-1 text-center text-xs leading-snug font-medium text-status-info [overflow-wrap:anywhere]"
+        >
+          <InlineMarkdown>{band.label}</InlineMarkdown>
+        </p>
+      ) : null}
+      {data.steps.map((_, at) => {
+        const here = exits.filter((exit) => exit.after === at + 1);
+        if (here.length === 0) return null;
+        return (
+          <ul
+            key={at}
+            data-exits={at + 1}
+            style={{ gridColumn: at + 1, gridRow: 4 }}
+            className="flex min-w-0 flex-col items-center px-0.5 pt-1"
+          >
+            <li aria-hidden className="flex flex-col items-center">
+              <span className="h-4 border-l-2 border-dashed border-strong" />
+              <DropHead />
+            </li>
+            {here.map((exit, position) => (
+              <li
+                key={position}
+                data-exit={at + 1}
+                className="mt-1.5 min-w-0 text-center first:mt-1"
+              >
+                <ExitText exit={exit} />
+              </li>
+            ))}
+          </ul>
+        );
+      })}
+      {skips.map((skip, position) => {
+        const span = skip.to - skip.from + 1;
+        // Beside a drop from the same step, or one that arrives at it, the
+        // bracket's leg moves over so the two don't share a line.
+        const nudgeFrom = exits.some((exit) => exit.after === skip.from);
+        const nudgeTo = exits.some((exit) => exit.after === skip.to);
+        return (
+          <div
+            key={position}
+            data-skip={`${skip.from}:${skip.to}`}
+            style={{ gridColumn: `${skip.from} / ${skip.to + 1}`, gridRow: "4 / 6" }}
+            className="relative flex min-w-0 flex-col pt-1"
+          >
+            <div
+              aria-hidden
+              style={{
+                marginLeft: `calc(${50 / span}% + ${nudgeFrom ? 12 : 0}px)`,
+                marginRight: `calc(${50 / span}% + ${nudgeTo ? 12 : 0}px)`,
+              }}
+              className="relative min-h-6 flex-1 rounded-b-xl border-x-2 border-b-2 border-dashed border-strong"
+            >
+              <span className="absolute -top-1 -right-[5px]">
+                <DropHead up />
+              </span>
+            </div>
+            <div className="px-2 pt-1.5 text-center [overflow-wrap:anywhere]">
+              <InlineMarkdown className="block text-base leading-snug font-semibold text-primary">
+                {skip.label}
+              </InlineMarkdown>
+              {skip.note ? (
+                <InlineMarkdown className="block text-xs leading-snug text-secondary">
+                  {skip.note}
+                </InlineMarkdown>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The path as a numbered list for a narrow pane: a row for each step with
+ *  what leaves it under it, the band a shaded block round its rows. */
+function PathList({ data, press }: { data: PathData; press: (at: number) => Press }) {
+  const exits = data.exits ?? [];
+  const skips = data.skips ?? [];
+  const { band } = data;
+  const row = (at: number) => {
+    const step = data.steps[at]!;
+    const tone = toneOf(step.tone);
+    const here = exits.filter((exit) => exit.after === at + 1);
+    const leaving = skips.filter((skip) => skip.from === at + 1);
+    return (
+      <li key={at} data-step={at + 1} className="grid min-w-0 gap-1">
+        <div className="flex items-start gap-2">
+          <StepNumber at={at} tone={tone === "new" ? "plain" : tone} />
+          <Box
+            title={step.title}
+            tone={tone === "new" ? "plain" : tone}
+            change={tone === "new" ? "added" : null}
+            className="flex-1"
+            {...press(at)}
+          />
+        </div>
+        {here.length + leaving.length > 0 ? (
+          <ul className="ml-7 grid gap-1 text-xs text-secondary">
+            {here.map((exit, position) => (
+              <li
+                key={`e${position}`}
+                data-exit={at + 1}
+                className="border-l-2 border-dashed border-strong pl-2"
+              >
+                <ExitText exit={exit} />
+              </li>
+            ))}
+            {leaving.map((skip, position) => (
+              <li
+                key={`s${position}`}
+                data-skip={`${skip.from}:${skip.to}`}
+                className="border-l-2 border-dashed border-strong pl-2"
+              >
+                <InlineMarkdown className="block text-base leading-snug font-semibold text-primary">
+                  {skip.label}
+                </InlineMarkdown>
+                <span className="block leading-snug">
+                  Skips to step {skip.to}
+                  {skip.note ? (
+                    <>
+                      {" "}
+                      · <InlineMarkdown>{skip.note}</InlineMarkdown>
+                    </>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </li>
+    );
+  };
+  const rows = data.steps.map((_, at) => at);
+  const before = band ? rows.slice(0, band.from - 1) : rows;
+  const inside = band ? rows.slice(band.from - 1, band.to) : [];
+  const after = band ? rows.slice(band.to) : [];
+  return (
+    <ol className="grid min-w-0 gap-2">
+      {before.map(row)}
+      {band ? (
+        <li data-band="" className="grid gap-2 rounded-md bg-surface-wash p-2">
+          <InlineMarkdown className="text-xs font-medium text-status-info">
+            {band.label}
+          </InlineMarkdown>
+          <ol className="grid gap-2">{inside.map(row)}</ol>
+        </li>
+      ) : null}
+      {after.map(row)}
+    </ol>
+  );
+}
+
+export function PathDiagram({ data }: { data: PathData }) {
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  // The step whose detail shows under the path: the one the mouse is over,
+  // else the one clicked.
+  const [picked, setPicked] = useState<number | null>(null);
+  const [peeked, setPeeked] = useState<number | null>(null);
+  useEffect(() => setPeeked(null), [data]);
+  const wide = width >= Math.max(448, data.steps.length * PATH_COLUMN_PX);
+  const press = (at: number): Press =>
+    data.steps[at]?.more?.trim()
+      ? {
+          pressed: picked === at,
+          onPress: () => setPicked((now) => (now === at ? null : at)),
+          onPeek: (on) => setPeeked((now) => (on ? at : now === at ? null : now)),
+        }
+      : {};
+  const entries = data.steps.flatMap((step, at) =>
+    step.more?.trim() ? [{ key: String(at), title: step.title, more: step.more }] : [],
+  );
+  const shown = peeked ?? picked;
+  return (
+    <div className="grid min-w-0 gap-2.5">
+      <div ref={root} data-wide={wide || undefined} className="min-w-0">
+        {wide ? <PathLine data={data} press={press} /> : <PathList data={data} press={press} />}
+      </div>
+      {entries.length > 0 ? (
+        <MoreArea
+          entries={entries}
+          showing={shown === null ? null : String(shown)}
+          peeked={peeked !== null}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+// ---------- graph ----------
+
+export function validGraph(data: unknown): data is GraphData {
+  if (
+    !isRecord(data) ||
+    !Array.isArray(data.nodes) ||
+    data.nodes.length < 2 ||
+    !Array.isArray(data.edges) ||
+    data.edges.length < 1
+  )
+    return false;
+  const count = data.nodes.length;
+  const node = (value: unknown) => isInt(value) && value >= 0 && value < count;
+  return (
+    data.nodes.every((each) => isRecord(each) && isString(each.title) && optString(each.note)) &&
+    data.edges.every(
+      (edge) =>
+        isRecord(edge) &&
+        node(edge.from) &&
+        node(edge.to) &&
+        edge.from !== edge.to &&
+        optString(edge.label) &&
+        (edge.dashed === undefined || typeof edge.dashed === "boolean"),
+    )
+  );
+}
+
+/** An edge label's colour by the edge's tone. */
+const EDGE_LABEL: Record<Tone, string> = {
+  plain: "text-secondary",
+  new: "text-status-info",
+  good: "text-status-positive",
+  bad: "text-status-critical",
+  muted: "text-tertiary",
+  missing: "text-status-critical",
+};
+
+/** Boxes and arrows between them in layers (`graph-layout.ts`): left to
+ *  right when the tile has the room, else top to bottom. A box has the size
+ *  its text needs and the picture the size of its boxes, so nothing is
+ *  clipped or scaled. */
+export function GraphDiagram({ data }: { data: GraphData }) {
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  const geometry = useMemo(() => arrangeGraph(data, width), [data, width]);
+  return (
+    <div ref={root} className="min-w-0 overflow-x-auto">
+      <div
+        data-graph={geometry.horizontal ? "across" : "down"}
+        className="relative mx-auto"
+        style={{ width: geometry.width, height: geometry.height }}
+      >
+        <svg
+          aria-hidden
+          width={geometry.width}
+          height={geometry.height}
+          className="absolute inset-0 overflow-visible"
+        >
+          {geometry.edges.map((edge, at) => {
+            const source = data.edges[at]!;
+            const tone = toneOf(source.tone);
+            const tip = edge.points[edge.points.length - 1]!;
+            return (
+              <g
+                key={at}
+                data-edge={`${source.from}:${source.to}`}
+                data-back={edge.back || undefined}
+              >
+                <g
+                  className={STROKE[tone]}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path
+                    d={edge.points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x} ${p.y}`).join(" ")}
+                    strokeDasharray={source.dashed ? "5 4" : undefined}
+                  />
+                  <path
+                    d="M-7 -4 L0 0 L-7 4"
+                    transform={`translate(${tip.x} ${tip.y}) rotate(${edge.angle})`}
+                  />
+                </g>
+                {edge.label ? (
+                  <text
+                    textAnchor={edge.label.anchor}
+                    fontSize={12}
+                    fontWeight={500}
+                    stroke="var(--surface-card)"
+                    strokeWidth={3}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                    className={cn("fill-current", EDGE_LABEL[tone])}
+                  >
+                    {edge.label.lines.map((line, row) => (
+                      <tspan key={row} x={edge.label!.x} y={edge.label!.y + row * 14}>
+                        {line}
+                      </tspan>
+                    ))}
+                  </text>
+                ) : null}
+              </g>
+            );
+          })}
+        </svg>
+        {data.nodes.map((node, at) => {
+          const rect = geometry.nodes[at]!;
+          const tone = toneOf(node.tone);
+          return (
+            <div
+              key={at}
+              data-node={at}
+              className="absolute"
+              style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
+            >
+              <Box
+                title={node.title}
+                note={node.note}
+                tone={tone === "new" ? "plain" : tone}
+                change={tone === "new" ? "added" : null}
+                className="h-full"
+              />
+            </div>
+          );
+        })}
+      </div>
+      {/* What the arrows say, for a screen reader. */}
+      <ul className="sr-only">
+        {data.edges.map((edge, at) => (
+          <li key={at}>
+            {data.nodes[edge.from]?.title} to {data.nodes[edge.to]?.title}
+            {edge.label ? `: ${edge.label}` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// ---------- decision ----------
+
+export function validDecision(data: unknown): data is DecisionData {
+  return (
+    isRecord(data) &&
+    optString(data.subject) &&
+    Array.isArray(data.rows) &&
+    data.rows.length >= 2 &&
+    data.rows.every(
+      (row) =>
+        isRecord(row) &&
+        isString(row.when) &&
+        isString(row.then) &&
+        optString(row.when_note) &&
+        optString(row.then_note),
+    )
+  );
+}
+
+/** An outcome's colour by its tone. */
+const OUTCOME_INK: Record<Tone, string> = {
+  plain: "text-primary",
+  new: "text-primary",
+  good: "text-status-positive",
+  bad: "text-status-critical",
+  muted: "text-secondary",
+  missing: "text-status-critical",
+};
+
+type DecisionLine = { key: string; at: number; row: DecisionRow };
+
+/** Which outcome a condition picks: the conditions in the order they are
+ *  checked, each with what happens when it is the first to hold. */
+export function DecisionDiagram({ data }: { data: DecisionData }) {
+  const heading = (text: string) => (
+    <InlineMarkdown className="font-bold text-primary">{text}</InlineMarkdown>
+  );
+  const columns: Column<DecisionLine>[] = [
+    {
+      key: "order",
+      header: <span className="sr-only">Checked</span>,
+      className: "w-10 tabular-nums text-tertiary",
+      cell: (line) => <span>{line.at + 1}</span>,
+    },
+    {
+      key: "when",
+      header: heading(data.subject?.trim() || "When"),
+      cell: ({ row }) => (
+        <span className="grid gap-0.5">
+          <InlineMarkdown className="font-medium text-primary">{row.when}</InlineMarkdown>
+          {row.when_note ? (
+            <InlineMarkdown className="text-xs text-secondary">{row.when_note}</InlineMarkdown>
+          ) : null}
+        </span>
+      ),
+    },
+    {
+      key: "then",
+      header: heading("then"),
+      cell: ({ row }) => {
+        const tone = toneOf(row.tone);
+        return (
+          <span className="grid justify-items-start gap-0.5">
+            {tone === "new" ? <ChangePill change="added" /> : null}
+            <InlineMarkdown className={cn("font-medium", OUTCOME_INK[tone])}>
+              {row.then}
+            </InlineMarkdown>
+            {row.then_note ? (
+              <InlineMarkdown className="text-xs text-secondary">{row.then_note}</InlineMarkdown>
+            ) : null}
+          </span>
+        );
+      },
+    },
+  ];
+  return (
+    <div className="space-y-2">
+      <Table
+        columns={columns}
+        rows={data.rows.map((row, at) => ({ key: String(at), at, row }))}
+        rowKey={(line) => line.key}
+        density="compact"
+        framed={false}
+        minWidth={360}
+      />
+    </div>
+  );
+}
+
 /** The native tile types, by type, with the check of their data. */
 export const NATIVE: Record<
   string,
@@ -1660,4 +2347,10 @@ export const NATIVE: Record<
     draw: (data) => <SequenceDiagram data={data as SequenceData} />,
   },
   table: { valid: validTable, draw: (data) => <TableDiagram data={data as TableData} /> },
+  path: { valid: validPath, draw: (data) => <PathDiagram data={data as PathData} /> },
+  graph: { valid: validGraph, draw: (data) => <GraphDiagram data={data as GraphData} /> },
+  decision: {
+    valid: validDecision,
+    draw: (data) => <DecisionDiagram data={data as DecisionData} />,
+  },
 };

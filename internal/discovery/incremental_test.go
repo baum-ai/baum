@@ -1032,3 +1032,131 @@ func TestGatewayErrorKeepsTheSweepCursor(t *testing.T) {
 		t.Fatalf("sweep progress dropped: %+v", cache.Sweep)
 	}
 }
+
+// What the app records (a merge, a thread count) and Observe do not wait for
+// a poll of the same repository that is waiting on GitHub, and that poll,
+// though it read the pull requests before, leaves them recorded.
+func TestAppRecordsDoNotWaitForAPoll(t *testing.T) {
+	h := newHub()
+	h.add("acme/app", &hubPR{number: 1, updated: minutes(-25), threads: 2})
+	h.add("acme/app", &hubPR{number: 2, updated: minutes(-20)})
+	h.add("acme/app", &hubPR{number: 3, updated: minutes(-15)})
+	s, now := hubService(t, h)
+	if _, err := s.PollNow(context.Background(), appRepo); err != nil {
+		t.Fatal(err)
+	}
+	// The next poll reads 1 and 3 again, open and with both threads.
+	h.change("acme/app", 1, func(pr *hubPR) { pr.updated = minutes(0) })
+	h.change("acme/app", 3, func(pr *hubPR) { pr.updated = minutes(0) })
+	*now = minutes(1)
+	waiting, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h.before = func(*http.Request, hubQuery) (*http.Response, error) {
+		once.Do(func() {
+			close(waiting)
+			<-release
+		})
+		return nil, nil
+	}
+	polled := make(chan Snapshot, 1)
+	go func() {
+		got, err := s.PollNow(context.Background(), appRepo)
+		if err != nil {
+			t.Error(err)
+		}
+		polled <- got
+	}()
+	<-waiting
+	recorded := make(chan error, 1)
+	go func() {
+		if err := s.Merged(context.Background(), appRepo, 3, "head3"); err != nil {
+			recorded <- err
+			return
+		}
+		if moved, err := s.Unresolved(context.Background(), appRepo, 1, 1); err != nil || !moved {
+			recorded <- fmt.Errorf("unresolved moved=%v: %v", moved, err)
+			return
+		}
+		recorded <- s.Observe(context.Background(), appRepo, Observation{Number: 2, HeadSHA: "head2", State: "OPEN", FetchedAt: minutes(1)})
+	}()
+	select {
+	case err := <-recorded:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("the app's records waited for the poll")
+	}
+	close(release)
+	got := <-polled
+	if slices.Contains(numbersOf(got), 3) {
+		t.Fatalf("the poll listed the merged pull request again: %v", numbersOf(got))
+	}
+	if pr := got.PullRequests[0]; pr.Number != 1 || pr.Unresolved == nil || *pr.Unresolved != 1 {
+		t.Fatalf("pull request %d has %v threads, want the app's 1", pr.Number, pr.Unresolved)
+	}
+	cached, err := s.Cached(context.Background(), appRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[int]string{}
+	for _, o := range cached.Observations {
+		states[o.Number] = o.State
+	}
+	if slices.Contains(numbersOf(cached), 3) || states[3] != "MERGED" || states[2] != "OPEN" {
+		t.Fatalf("cached %v, observations %v", numbersOf(cached), states)
+	}
+}
+
+// A repository's first poll has no cache document yet: what the app records
+// while it reads GitHub still reaches what the poll writes.
+func TestAppRecordsDuringAFirstPollReachItsSnapshot(t *testing.T) {
+	h := newHub()
+	h.add("acme/app", &hubPR{number: 1, updated: minutes(-25), threads: 2})
+	h.add("acme/app", &hubPR{number: 3, updated: minutes(-15)})
+	s, _ := hubService(t, h)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	h.before = func(_ *http.Request, q hubQuery) (*http.Response, error) {
+		if q.repo == "acme/app" && q.cursor == "" {
+			once.Do(func() { close(started) })
+			<-release
+		}
+		return nil, nil
+	}
+	type result struct {
+		snapshot Snapshot
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		snapshot, err := s.PollNow(context.Background(), appRepo)
+		done <- result{snapshot, err}
+	}()
+	<-started
+	if err := s.Merged(context.Background(), appRepo, 3, "head3"); err != nil {
+		t.Fatalf("merged during the first poll: %v", err)
+	}
+	if _, err := s.Unresolved(context.Background(), appRepo, 1, 1); err != nil {
+		t.Fatalf("unresolved during the first poll: %v", err)
+	}
+	close(release)
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if slices.Contains(numbersOf(got.snapshot), 3) {
+		t.Fatalf("the first poll listed the merged pull request open: %v", numbersOf(got.snapshot))
+	}
+	var one *PullRequest
+	for i, pr := range got.snapshot.PullRequests {
+		if pr.Number == 1 {
+			one = &got.snapshot.PullRequests[i]
+		}
+	}
+	if one == nil || one.Unresolved == nil || *one.Unresolved != 1 {
+		t.Fatalf("thread count %+v, want the app's 1", one)
+	}
+}

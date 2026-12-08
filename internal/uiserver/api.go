@@ -71,6 +71,10 @@ type LocalAPI struct {
 	// GitHubReads serves /api/prs/threads, /api/prs/timeline and /api/issue:
 	// read-only GitHub answers for baum's MCP tools.
 	GitHubReads http.Handler
+	// LinkedIssues serves GET /api/prs/issues and /api/prs/issue: the issues
+	// linked to a pull request, GitHub's and the connected trackers'
+	// (LinkedIssuesHandler).
+	LinkedIssues http.Handler
 	// Groups serves /api/groups: review groups and their combined reviews
 	// (internal/reviewgroups).
 	Groups http.Handler
@@ -258,6 +262,9 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.Handle("GET /api/prs/threads", reads)
 	mux.Handle("GET /api/prs/timeline", reads)
 	mux.Handle("GET /api/issue", reads)
+	linkedIssues := provider(a.LinkedIssues, "linked_issues_unavailable")
+	mux.Handle("GET /api/prs/issues", linkedIssues)
+	mux.Handle("GET /api/prs/issue", linkedIssues)
 	mux.Handle("POST /api/prs/resolve-thread", update)
 	mux.Handle("GET /api/prs/failing-checks", update)
 	mux.Handle("GET /api/prs/checks", update)
@@ -322,6 +329,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 		fixBackend, fixModel, fixEffort, fixClaudeDir, fixCodexHome := "", "", "", "", ""
 		fixNetwork := true
 		unitBackend, unitModel, unitEffort := "", "", ""
+		fixBots := fixBotsBody{Mode: repos.FixBotsExcept, Logins: []string{}}
 		concurrency := repos.MaxJobConcurrency
 		prefs, prefsErr := a.Registry.Preferences(r.Context())
 		if prefsErr == nil {
@@ -340,6 +348,12 @@ func (a LocalAPI) Handler() *LocalHandler {
 			if prefs.UnitBackend != nil {
 				unit := prefs.ResolveUnit(cfg)
 				unitBackend, unitModel, unitEffort = string(unit.Backend), unit.Model, unit.Effort
+			}
+			if len(prefs.FixBots.Logins) > 0 {
+				fixBots = fixBotsBody{Mode: prefs.FixBots.Mode, Logins: prefs.FixBots.Logins}
+				if fixBots.Mode == "" {
+					fixBots.Mode = repos.FixBotsExcept
+				}
 			}
 			if prefs.FixBackend != nil && prefs.FixClaudeConfigDir != nil {
 				fixClaudeDir = *prefs.FixClaudeConfigDir
@@ -365,13 +379,16 @@ func (a LocalAPI) Handler() *LocalHandler {
 			FixNetwork     bool              `json:"fix_network"`
 			// The agent of reviews of several pull requests (units and
 			// groups); all empty while it follows the reviews'.
-			UnitBackend    string `json:"unit_backend"`
-			UnitModel      string `json:"unit_model"`
-			UnitEffort     string `json:"unit_effort"`
-			JobConcurrency int    `json:"job_concurrency"`
-			// The time limits in force, in whole minutes.
-			ReviewTimeLimit int `json:"review_time_limit_minutes"`
-			RunTimeLimit    int `json:"run_time_limit_minutes"`
+			UnitBackend    string      `json:"unit_backend"`
+			UnitModel      string      `json:"unit_model"`
+			UnitEffort     string      `json:"unit_effort"`
+			FixBots        fixBotsBody `json:"fix_bots"`
+			JobConcurrency int         `json:"job_concurrency"`
+			// The time limits in force, in whole minutes; a session time
+			// limit of 0 is no limit.
+			ReviewTimeLimit  int `json:"review_time_limit_minutes"`
+			RunTimeLimit     int `json:"run_time_limit_minutes"`
+			SessionTimeLimit int `json:"session_time_limit_minutes"`
 			// The Claude Code configuration directories chosen for reviews
 			// and fixes, empty for the environment's; the one the
 			// environment gives, and every one baum knows, to choose from.
@@ -391,16 +408,19 @@ func (a LocalAPI) Handler() *LocalHandler {
 			// the config file's alone: not what a run started now would use
 			// once they can be read again.
 			PreferencesUnavailable bool `json:"preferences_unavailable,omitempty"`
-		}{cfg.Backend, cfg.Model, cfg.Budgets, cfg.Caps, cfg.AgentEnv, source, fixBackend, fixModel, cfg.Effort, fixEffort, fixNetwork, unitBackend, unitModel, unitEffort, concurrency,
-			minutes(cfg.Budgets.ReviewTimeout), minutes(cfg.Budgets.RunTimeout),
+		}{cfg.Backend, cfg.Model, cfg.Budgets, cfg.Caps, cfg.AgentEnv, source, fixBackend, fixModel, cfg.Effort, fixEffort, fixNetwork, unitBackend, unitModel, unitEffort, fixBots, concurrency,
+			minutes(cfg.Budgets.ReviewTimeout), minutes(cfg.Budgets.RunTimeout), minutes(cfg.Budgets.SessionTimeout),
 			cfg.ClaudeConfigDir, fixClaudeDir, defaultAgentDir(cfg, agentdirs.Claude), agentdirs.Claude.All(""),
 			cfg.CodexHome, fixCodexHome, defaultAgentDir(cfg, agentdirs.Codex), agentdirs.Codex.All(""), userHome(), prefsErr != nil})
 	})
-	// The time limits apply to runs that start after the change.
+	// The time limits apply to runs that start after the change. The
+	// session time limit is optional: left out, it keeps the saved one; 0 is
+	// no limit.
 	mux.HandleFunc("PUT /api/settings/time-limits", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			ReviewTimeLimit int `json:"review_time_limit_minutes"`
-			RunTimeLimit    int `json:"run_time_limit_minutes"`
+			ReviewTimeLimit  int  `json:"review_time_limit_minutes"`
+			RunTimeLimit     int  `json:"run_time_limit_minutes"`
+			SessionTimeLimit *int `json:"session_time_limit_minutes"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 		d := json.NewDecoder(r.Body)
@@ -409,19 +429,20 @@ func (a LocalAPI) Handler() *LocalHandler {
 			http.Error(w, "invalid JSON request", http.StatusBadRequest)
 			return
 		}
-		if err := checkTimeLimits(input.ReviewTimeLimit, input.RunTimeLimit); err != nil {
+		if err := checkTimeLimits(input.ReviewTimeLimit, input.RunTimeLimit, input.SessionTimeLimit); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		prefs, err := a.updatePreferences(r.Context(), nil, func(p repos.Preferences) repos.Preferences {
-			return setTimeLimits(p, input.ReviewTimeLimit, input.RunTimeLimit)
+			return setTimeLimits(p, input.ReviewTimeLimit, input.RunTimeLimit, input.SessionTimeLimit)
 		})
 		if err != nil {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
 		budgets := prefs.Resolve(a.Config).Budgets
-		writeJSON(w, map[string]int{"review_time_limit_minutes": minutes(budgets.ReviewTimeout), "run_time_limit_minutes": minutes(budgets.RunTimeout)})
+		writeJSON(w, map[string]int{"review_time_limit_minutes": minutes(budgets.ReviewTimeout), "run_time_limit_minutes": minutes(budgets.RunTimeout),
+			"session_time_limit_minutes": minutes(budgets.SessionTimeout)})
 	})
 	mux.HandleFunc("GET /api/settings/panel", a.getPanel)
 	mux.HandleFunc("PUT /api/settings/panel", a.putPanel)
@@ -780,3 +801,10 @@ func (w noStore) Write(b []byte) (int, error) {
 }
 
 func (w noStore) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// fixBotsBody is repos.FixBots as GET /api/settings reports it: both fields
+// always there, an empty list as [].
+type fixBotsBody struct {
+	Mode   string   `json:"mode"`
+	Logins []string `json:"logins"`
+}

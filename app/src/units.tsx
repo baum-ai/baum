@@ -12,7 +12,7 @@ import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
 import { appURL, request, splitDone, UNIT_SCOPERS, type PR } from "./api";
 import { DecisionsRevision } from "./decisions";
-import { LinearIcon } from "./integrations";
+import { LinearIcon } from "./linked-issues";
 import { LoadingStatus } from "./nine-dots";
 
 /** Why a member is in its unit, as the scoper or source that added it says. */

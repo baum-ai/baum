@@ -582,7 +582,7 @@ func TestVerdictPointNamesASection(t *testing.T) {
 		t.Errorf("findings: %q", findings)
 	}
 	r, findings := checkOverview(reply, facts, sections, nil, true)
-	if strings.Contains(findings, "sec_gone") || len(r.Verdict.Points) != 1 || r.Verdict.Points[0].Section != "" {
+	if strings.Contains(findings, "sec_gone") || len(r.Verdict.Points) != 2 || r.Verdict.Points[0].Section != "" {
 		t.Errorf("last pass: %q %+v", findings, r.Verdict)
 	}
 }
@@ -869,5 +869,27 @@ func TestRevisionRechecksOnce(t *testing.T) {
 	}
 	if items := doc.Sections[0].Body[1].Items; items[0].Text != "Defaults are **5 attempts**." {
 		t.Errorf("the second pass was not taken: %+v", items)
+	}
+}
+
+// An after-merge point keeps a link into the pull request's repository;
+// a link anywhere else is dropped without sending the reply back.
+func TestVerdictPointLinkStaysInTheRepository(t *testing.T) {
+	facts := newFacts(testBundle(), nil)
+	sections := []reviewv2.Section{{ID: "sec_api", Kind: reviewv2.KindLogical, Hunks: []string{hunkA}}}
+	r, findings := checkOverview([]byte(overviewReplyJSON), facts, sections, nil, false)
+	if findings != "" || len(r.Verdict.Points) != 2 {
+		t.Fatalf("findings: %q %+v", findings, r.Verdict)
+	}
+	before, after := r.Verdict.Points[0], r.Verdict.Points[1]
+	if before.After() || before.When != "" || !after.After() || after.Detail == "" || after.Link == nil || after.Link.Label != "Run workflow" {
+		t.Errorf("points: %+v %+v", before, after)
+	}
+	for _, url := range []string{"https://evil.example/acme/jobs", "https://github.com/acme/jobsx/settings", "http://github.com/acme/jobs"} {
+		reply := []byte(strings.Replace(overviewReplyJSON, "https://github.com/acme/jobs/actions/workflows/migrate.yml", url, 1))
+		r, findings := checkOverview(reply, facts, sections, nil, false)
+		if findings != "" || r.Verdict.Points[1].Link != nil {
+			t.Errorf("%s: %q %+v", url, findings, r.Verdict.Points[1].Link)
+		}
 	}
 }

@@ -245,6 +245,8 @@ func (c *Backend) run(ctx context.Context, request agent.Request, kind runKind, 
 	if err := cmd.Start(); err != nil {
 		return result, err
 	}
+	// A daemon that crashes leaves the group to be killed at its next start.
+	defer proc.Track(cmd)()
 	// A person's own session may run at the service tier their config.toml
 	// chooses, which Codex's events never name, so its speed is unknown.
 	speed := func() *string {

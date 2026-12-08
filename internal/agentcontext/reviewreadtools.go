@@ -46,7 +46,7 @@ func (s *Server) reviewReadTools() []Tool {
 	}, {
 		Name: "issue",
 		Description: "A GitHub issue of the repository by number: title, state, author, body, labels, comments and the pull requests linked to it. References in a pull request's description or commits (#123) may name one; a number that is a pull request is not found here (read it with pull_request). " +
-			"Only GitHub issues: baum has no Linear or other tracker integration.",
+			"Only GitHub issues: issues from a connected tracker, such as Linear, that a review's pull request links to are in its input.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"repository":{"type":"string","description":"The repository as owner/name. Defaults to the page's, or the review's or action's own."},` +
 			`"number":{"type":"integer","minimum":1,"description":"The issue number."}},"required":["number"],"additionalProperties":false}`),

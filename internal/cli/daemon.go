@@ -70,6 +70,7 @@ import (
 	"github.com/baum-ai/baum/internal/notices"
 	"github.com/baum-ai/baum/internal/planusage"
 	"github.com/baum-ai/baum/internal/pricing"
+	"github.com/baum-ai/baum/internal/proc"
 	"github.com/baum-ai/baum/internal/prupdate"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
@@ -443,6 +444,15 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			return daemon.App{}, err
 		}
 		state := filepath.Dir(database)
+		// Agents a crashed daemon left running are killed before the queue
+		// opens and retries their jobs, so a pull request never gets two.
+		agentGroups := filepath.Join(state, "agent-groups.json")
+		if killed, err := proc.KillOrphans(agentGroups); err != nil {
+			log.Warn("agents a previous daemon left running were not all stopped", "error", err)
+		} else if len(killed) > 0 {
+			log.Warn("stopped agents a previous daemon left running", "process_groups", killed)
+		}
+		proc.RecordGroups(agentGroups)
 		// Jobs are priced with the newest verified list, so reinstall the
 		// downloaded one before workers start.
 		if err := pricing.LoadPersisted(state); err != nil {
@@ -519,7 +529,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		// The Linear connection, which the integrations routes manage and a
 		// review unit's review reads its Linear issues through.
 		linearProvider := linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
-		executor := &jobs.Local{Registry: registry, Groups: groups, Reviews: &uistate.Store{Path: database}, UnitSources: []reviewgroups.Source{linear.NewSource(linearProvider)}, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
+		executor := &jobs.Local{Registry: registry, Groups: groups, Reviews: &uistate.Store{Path: database}, Context: integrations.Context{linearProvider}, UnitSources: []reviewgroups.Source{linear.NewSource(linearProvider)}, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
 			Attributions: &commitattribution.Store{}}
 		// The tiles a person added that a version has no data for are
 		// filled beside the queue.
@@ -927,7 +937,8 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			ensurer = unitScopers
 		}
 		executor.UnitContext = reviewUnitContext(groups, ensurer, index.Snapshot, latestReview(registry), executor.Reviews, linear.NewSource(linearProvider))
-		local := uiserver.LocalAPI{Integrations: integrations.Handler(linearProvider), Drafts: drafts, TileChecks: tileChecks.Handler(), TileImportCheck: tileChecks.ImportCheck, Console: consoleRoutes, GitHubAuth: githubConnection.Handler(), Registry: registry, Config: cfg, PRs: uiserver.DiscoveryHandler(registry, askedRefresh{discover, worker.Asked}, changed), Index: inboxQueue.CountHandler(index.Handler()), Inbox: inboxQueue.Handler(), Jobs: queue.Handler(), Chat: uiserver.ChatHandler(registry, queue), Background: worker.Handler(), Automatic: scheduler.Handler(), Live: liveAPI, AgentRequests: requestsAPI, Clones: clones.Handler(), GitHubRepositories: pickList.Handler(), CurrentName: currentName(githubClient), PlanUsage: plans.Handler(), PlanUsageCached: func() []json.RawMessage {
+		githubReads := &githubreads.Service{Client: githubClient}
+		local := uiserver.LocalAPI{Integrations: integrations.Handler(linearProvider), LinkedIssues: uiserver.LinkedIssuesHandler(registry, githubReads, linearProvider), Drafts: drafts, TileChecks: tileChecks.Handler(), TileImportCheck: tileChecks.ImportCheck, Console: consoleRoutes, GitHubAuth: githubConnection.Handler(), Registry: registry, Config: cfg, PRs: uiserver.DiscoveryHandler(registry, askedRefresh{discover, worker.Asked}, changed), Index: inboxQueue.CountHandler(index.Handler()), Inbox: inboxQueue.Handler(), Jobs: queue.Handler(), Chat: uiserver.ChatHandler(registry, queue), Background: worker.Handler(), Automatic: scheduler.Handler(), Live: liveAPI, AgentRequests: requestsAPI, Clones: clones.Handler(), GitHubRepositories: pickList.Handler(), CurrentName: currentName(githubClient), PlanUsage: plans.Handler(), PlanUsageCached: func() []json.RawMessage {
 			var cached []json.RawMessage
 			for _, plan := range plans.Cached() {
 				if raw, err := json.Marshal(plan); err == nil {
@@ -935,7 +946,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				}
 			}
 			return cached
-		}, Analytics: insights.Handler(), Timeline: timeline, Merge: uiserver.MergeHandler(registry, actions.RecordMerges(githubClient), mergedPullRequest, changed), Review: uiserver.ReviewHandler(registry, githubClient, changed), Update: uiserver.UpdateHandler(registry, actions.RecordUpdates(prupdate.Service{Client: githubClient, Cache: panelCache, Counted: countedThreads, Clone: availableClone}), refreshRepository, changed), GitHubReads: uiserver.GitHubReadsHandler(registry, &githubreads.Service{Client: githubClient}), Changed: settingsChanged,
+		}, Analytics: insights.Handler(), Timeline: timeline, Merge: uiserver.MergeHandler(registry, actions.RecordMerges(githubClient), mergedPullRequest, changed), Review: uiserver.ReviewHandler(registry, githubClient, changed), Update: uiserver.UpdateHandler(registry, actions.RecordUpdates(prupdate.Service{Client: githubClient, Cache: panelCache, Counted: countedThreads, Clone: availableClone}), refreshRepository, changed), GitHubReads: uiserver.GitHubReadsHandler(registry, githubReads), Changed: settingsChanged,
 			UIState:   uiState.Handler(),
 			Inboxes:   inboxesAPI.Handler(),
 			Groups:    groupsAPI.Handler(),

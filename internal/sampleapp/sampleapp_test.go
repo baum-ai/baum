@@ -66,6 +66,14 @@ func TestWorkspaceServesEveryPage(t *testing.T) {
 		get(path, nil)
 	}
 
+	var description struct {
+		Body string `json:"body"`
+		URL  string `json:"url"`
+	}
+	get("api/prs/description?repository="+repo+"&pr=12", &description)
+	if !strings.Contains(description.Body, "Notes can carry tags") || !strings.HasSuffix(description.URL, "/pull/12") {
+		t.Fatalf("description of #12 = %+v", description)
+	}
 	var document struct {
 		Sections []struct{ ID string } `json:"sections"`
 	}

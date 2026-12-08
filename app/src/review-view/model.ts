@@ -18,8 +18,16 @@ import {
 import { isRecord, isString } from "../tiles/types";
 import { fromV1 } from "./from-v1";
 
-import type { Tone } from "./document";
-export type { ReviewV2, V2Block, V2Point, V2Section, V2Risk, ViewTile } from "./document";
+import type { Tone, V2VerdictPoint } from "./document";
+export type {
+  ReviewV2,
+  V2Block,
+  V2Point,
+  V2Section,
+  V2Risk,
+  V2VerdictPoint,
+  ViewTile,
+} from "./document";
 
 export type { Tone } from "./document";
 
@@ -64,6 +72,38 @@ export type SequenceData = Captioned & {
  *  change (`was`, drawn struck through). */
 export type TableCell = string | { text: string; was?: string };
 export type TableData = Captioned & { columns: string[]; rows: TableCell[][] };
+
+/** One thing's path: a step is a station on a line, and an exit leaves the
+ *  path after step `after` (from 1) and ends it. A skip leaves after step
+ *  `from` and rejoins at step `to` (`to > from + 1`); the band marks the
+ *  steps `from` to `to` (inclusive) that share something. */
+export type PathStep = { title: string; more?: string; tone?: Tone };
+export type PathExit = { after: number; label: string; why?: string; outcome: string; tone?: Tone };
+export type PathSkip = { from: number; to: number; label: string; note?: string };
+export type PathBand = { from: number; to: number; label: string };
+export type PathData = Captioned & {
+  steps: PathStep[];
+  exits?: PathExit[];
+  skips?: PathSkip[];
+  band?: PathBand;
+};
+
+/** Boxes and arrows between them, which may fan in, fan out or point back.
+ *  Edges name nodes by their index from 0. */
+export type GraphNode = { title: string; note?: string; tone?: Tone };
+export type GraphEdge = { from: number; to: number; label?: string; tone?: Tone; dashed?: boolean };
+export type GraphData = Captioned & { nodes: GraphNode[]; edges: GraphEdge[] };
+
+/** Which outcome a condition picks: the rows in the order they are checked,
+ *  the first match winning. */
+export type DecisionRow = {
+  when: string;
+  when_note?: string;
+  then: string;
+  then_note?: string;
+  tone?: Tone;
+};
+export type DecisionData = Captioned & { subject?: string; rows: DecisionRow[] };
 
 /** "Where this fits": the review's context, listed before its sections. */
 export const CONTEXT_ID = "context";
@@ -191,7 +231,10 @@ const TIER_ORDER = ["critical", "high", "medium", "low"];
  *  tier's risks in the review's order), the low ones apart, since most risks
  *  are low and the list is for what needs a look. */
 export function decisionChecks(review: ReviewV2): {
-  points: { text: string; section?: string }[];
+  /** What blocks the merge. */
+  points: V2VerdictPoint[];
+  /** The steps to take once it is merged, listed first. */
+  after: V2VerdictPoint[];
   risks: CheckedRisk[];
   low: CheckedRisk[];
 } {
@@ -207,11 +250,24 @@ export function decisionChecks(review: ReviewV2): {
     return at < 0 ? TIER_ORDER.length : at;
   };
   const sorted = open.toSorted((a, b) => rank(a) - rank(b));
+  const points = review.summary.verdict?.points ?? [];
   return {
-    points: review.summary.verdict?.points ?? [],
+    points: points.filter((point) => point.when !== "after"),
+    after: points.filter((point) => point.when === "after"),
     risks: sorted.filter((each) => each.risk.tier !== "low"),
     low: sorted.filter((each) => each.risk.tier === "low"),
   };
+}
+
+/** Whether url is an https link into the GitHub repository `owner/name`:
+ *  the only links a verdict step shows, as the daemon keeps
+ *  (`reviewv2.RepositoryLink`). */
+export function repositoryLink(url: string, repository: string): boolean {
+  if (!repository) return false;
+  const prefix = `https://github.com/${repository}`;
+  if (!url.toLowerCase().startsWith(prefix.toLowerCase()) || /[\s"'<>\\]/.test(url)) return false;
+  const rest = url.slice(prefix.length);
+  return rest === "" || /^[/#?]/.test(rest);
 }
 
 // ---------- the sections list ----------

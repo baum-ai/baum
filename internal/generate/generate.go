@@ -205,7 +205,10 @@ type Result struct {
 	// Document is the finished, strictly valid document. Nil on any failure.
 	Document []byte
 	Metadata store.Metadata
-	Outcome  agent.Outcome
+	// Author is the login of the pull request's author from the bundle,
+	// stored with the version (store.Version.Author).
+	Author  string
+	Outcome agent.Outcome
 	// RunDir is the run directory when KeepRunDir kept it.
 	RunDir string
 	// Elapsed is the wall time of the run.
@@ -242,7 +245,10 @@ type Draft struct {
 // Run executes the pipeline. The run directory is removed on every path
 // unless Options.KeepRunDir is set.
 func Run(ctx context.Context, o Options) (result Result, err error) {
-	started := time.Now()
+	// Elapsed is wall-clock time, without the monotonic reading: that clock
+	// stops while the computer sleeps, and a run across a sleep would record
+	// less than it took (background reads the start back from it).
+	started := time.Now().Round(0)
 	defer func() { result.Elapsed = time.Since(started) }()
 	// Written for every outcome, early failures included.
 	defer func() {
@@ -388,6 +394,21 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		label += ", model " + o.Model
 	}
 	progress("running %s", label)
+	if o.Group == nil && o.Budgets.WallClock > 0 {
+		// A large pull request takes longer to read and write about: its
+		// limit grows with its size, as a group's does with its members.
+		sized := SizedWallClock(o.Budgets.WallClock, b.ChangedLines())
+		if sized != o.Budgets.WallClock {
+			progress("%d changed line(s): time limit %s", b.ChangedLines(), sized.Round(time.Second))
+		}
+		// A call may take the whole run when the pass timeout allowed it
+		// before (the app sets it to at least the limit); a shorter one
+		// stays as it was set.
+		if o.PassTimeout >= o.Budgets.WallClock {
+			o.PassTimeout = max(o.PassTimeout, sized)
+		}
+		o.Budgets.WallClock = sized
+	}
 	runCtx, cancel := ctx, context.CancelFunc(func() {})
 	if o.Budgets.WallClock > 0 {
 		runCtx, cancel = context.WithTimeout(ctx, o.Budgets.WallClock)
@@ -554,6 +575,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		Backend: o.Backend.Name(), BackendVersion: o.BackendVersion, Model: stored.Review.Generator.Model, Schema: stored.Schema,
 		SchemaRevision: stored.Review.Generator.SchemaRevision, PromptVersion: stored.Review.Generator.PromptVersion, PromptDigest: promptDigest, PromptSource: o.PromptSource,
 		Policy: stored.Review.Generator.ReviewMD, GeneratedAt: stored.Review.GeneratedAt, Elapsed: time.Since(started), Calls: outcome.Calls, Tokens: outcome.Tokens}
+	result.Author = b.PullRequest.AuthorLogin
 	if o.Continue != nil {
 		// The version keeps the provenance of the run that wrote it.
 		if stored.Review.Version != o.Continue.Metadata.Version || stored.Review.GeneratedAt != o.Continue.Metadata.GeneratedAt {

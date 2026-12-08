@@ -169,6 +169,9 @@ export type Entry = GitHubState & {
     recorded_cost_usd: number | null;
   } | null;
   risk_score: { score: number | null; status: string } | null;
+  /** The latest review's verdict points to do after merging, by their text
+   *  (`when: "after"`); absent when there are none, and from an older daemon. */
+  after_steps?: string[];
   /** A newer head the latest review was found to still cover: with
    *  automatic reviews set to On change, the agent read what it changed and
    *  kept the review, which is then current at that head. Absent when there
@@ -605,6 +608,9 @@ export type Automatic = {
   /** What a push to a reviewed pull request does; absent from older daemons,
    *  which review every push. */
   updates?: "always" | "on_open" | "on_change";
+  /** The largest pull request (additions plus deletions) reviewed
+   *  automatically; 0 is no limit. Absent from older daemons. */
+  max_lines?: number;
   repositories: AutomaticStatus[];
 };
 const jobReasons: Record<string, string> = {
@@ -764,6 +770,8 @@ export function automaticNotice(status: AutomaticStatus): string | null {
       return null;
     case "isolation_confirmation_required":
       return "A pull request was not generated automatically: it comes from a fork or an author without known write access, which always needs your confirmation.";
+    case "too_large":
+      return "A pull request was over the automatic size limit; start its review yourself.";
     case "unavailable":
       return "A pull request was not generated automatically: GitHub or the local clone was unavailable after several attempts.";
     default:
@@ -1720,14 +1728,18 @@ export function fixEligible(entry: Entry): boolean {
 /** The fix a pull request offers, or null: only an open pull request whose
  *  branch is in the repository itself (not a fork), in a repository the
  *  signed-in account may push to, with a merge conflict, failing checks or,
- *  on the person's own pull request, unresolved review threads. The daemon
+ *  on the person's own pull request, unresolved review threads or a review
+ *  requesting changes. The daemon
  *  checks all of it again against GitHub before anything runs. */
 export function fixLabel(entry: Entry): string | null {
   if (!fixEligible(entry)) return null;
   const pr = entry.pull_request;
   const conflicts = entry.merge === "conflict";
   const checks = entry.checks === "failing";
-  const threads = pr.authored_by_me && (entry.unresolved ?? 0) > 0;
+  // A review that requests changes counts as review comments even with no
+  // unresolved thread: its summary is the agent's task.
+  const threads =
+    pr.authored_by_me && ((entry.unresolved ?? 0) > 0 || entry.review === "changes_requested");
   return conflicts || checks || threads ? fixName({ conflicts, checks, threads }) : null;
 }
 const threadOutcomes: Record<ThreadOutcome["outcome"], string> = {

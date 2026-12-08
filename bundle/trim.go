@@ -70,6 +70,59 @@ func capAttachments(bundle *Bundle, caps Caps) {
 	}
 }
 
+// Context item bodies: each is cut to MaxContextBodyBytes, and an item whose
+// text would take the total past MaxContextBytes keeps only its title.
+const (
+	MaxContextBodyBytes = 8000
+	MaxContextBytes     = 24000
+)
+
+// capContext bounds the context items' bodies. Fit runs it, after redaction,
+// so a cut cannot leave part of a secret unmasked.
+func capContext(bundle *Bundle) {
+	cut, dropped, total := 0, 0, 0
+	for i := range bundle.Context {
+		body := &bundle.Context[i].Body
+		if len(*body) > MaxContextBodyBytes {
+			*body = CutText(*body, MaxContextBodyBytes)
+			cut++
+		}
+		if total+len(*body) > MaxContextBytes {
+			*body = ""
+			dropped++
+		}
+		total += len(*body)
+	}
+	if cut > 0 {
+		bundle.Truncated = append(bundle.Truncated, fmt.Sprintf("text of %d linked item(s) capped to its leading %d bytes", cut, MaxContextBodyBytes))
+	}
+	if dropped > 0 {
+		bundle.Truncated = append(bundle.Truncated, fmt.Sprintf("text of %d linked item(s) omitted past %d bytes in all; their titles are kept", dropped, MaxContextBytes))
+	}
+}
+
+// CutText keeps text's leading limit bytes, ending at a paragraph break in
+// the second half when there is one.
+func CutText(text string, limit int) string {
+	const marker = "\n[…]"
+	text = strings.ToValidUTF8(text[:limit-len(marker)], "")
+	if i := strings.LastIndex(text, "\n\n"); i > limit/2 {
+		text = text[:i]
+	}
+	return text + marker
+}
+
+// cutContextBody empties the last context item body left, for the byte fit.
+func cutContextBody(bundle *Bundle) bool {
+	for i := len(bundle.Context) - 1; i >= 0; i-- {
+		if bundle.Context[i].Body != "" {
+			bundle.Context[i].Body = ""
+			return true
+		}
+	}
+	return false
+}
+
 // ApplyCaps enforces the count ceilings, after sorting, so the same rows in
 // any order produce the same selection: sessions by confidence then earliest
 // start; comments to the newest N plus every review verdict. It does not cap
@@ -214,6 +267,7 @@ func Fit(bundle *Bundle, caps Caps) error {
 	fitDiffIndex(bundle, caps.MaxDiffIndexBytes)
 	capPatches(bundle, caps)
 	capAttachments(bundle, caps)
+	capContext(bundle)
 	if err := fitContent(bundle, caps); err != nil {
 		return err
 	}
@@ -243,6 +297,7 @@ func fitContent(bundle *Bundle, caps Caps) error {
 		{cutLowerPriorityValidations, "validation items omitted (inconclusive and earlier-commit checks first) to fit the size limit"},
 		{cutCommandEvents, "command paraphrases omitted to fit the size limit"},
 		{cutOldestComments, "older comments omitted to fit the size limit; review verdicts are kept"},
+		{cutContextBody, "text of linked items omitted to fit the size limit; their titles are kept"},
 		{cutGeneratedOrVendoredPatches, "generated and vendored patch text omitted to fit the size limit"},
 		{cutSupersededDecisions, "superseded session decisions omitted to fit the size limit; current decisions are kept"},
 	}

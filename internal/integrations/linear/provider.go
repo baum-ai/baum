@@ -61,6 +61,7 @@ type Provider struct {
 	// Disconnected after a person disconnects, not when Linear only needs
 	// reconnecting or the credential store is locked.
 	Connected, Disconnected func()
+	teams                   *teamKeys
 }
 
 func New(ctx context.Context, clientID string) *Provider {

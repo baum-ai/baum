@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/baum-ai/baum/sessions/traceprocessing"
@@ -207,6 +208,8 @@ func (b *builder) finalizeTools() {
 				status = session.StatusError
 			case evidence.ok:
 				status = session.StatusOK
+			case use.Verb == session.VerbExecute && evidence.outputSeen:
+				status = commandOutputStatus(outputText(evidence.output))
 			}
 			use.Status = status
 			output := map[string]any{}
@@ -269,6 +272,43 @@ func capturedCommitSHA(evidence *toolEvidence) bool {
 		}
 	}
 	return false
+}
+
+// commandOutputStatus reads a command's status from the text Codex returned
+// to the model, for rollouts that keep no completion event: Codex 0.172 and
+// later save exec_command_end only in their paginated history mode, and never
+// the output's success flag, so this text is the only record of how the
+// command ended. A finished command's text starts with a header that names
+// its exit code ("Exit code: N" for the shell tool, "Process exited with
+// code N" for exec_command) before the "Output:" line; a command Codex could
+// not run reads "execution error: ...". Anything else stays unknown.
+func commandOutputStatus(text string) session.ToolStatus {
+	if strings.HasPrefix(text, "execution error:") {
+		return session.StatusError
+	}
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line == "Output:" {
+			break
+		}
+		code, ok := strings.CutPrefix(line, "Exit code: ")
+		if !ok {
+			code, ok = strings.CutPrefix(line, "Process exited with code ")
+		}
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(code)
+		switch {
+		case err != nil:
+			return session.StatusUnknown
+		case n == 0:
+			return session.StatusOK
+		default:
+			return session.StatusError
+		}
+	}
+	return session.StatusUnknown
 }
 
 func outputText(raw json.RawMessage) string {

@@ -51,13 +51,19 @@ its HTTP handler uses.
   `review_time_limit_minutes` and `run_time_limit_minutes`, when set (1 to
   `MaxTimeLimit`, 240), replace the config file's `review_timeout` and
   `run_timeout` in `Preferences.Resolve`; a value out of range keeps the
-  file's and does not block saving other preferences. Its `panel` object
+  file's and does not block saving other preferences. Its
+  `session_time_limit_minutes`, when set (0 for no limit, or 1 to 240),
+  replaces the config file's `session_timeout`, which bounds each turn of the
+  session panel and is no limit by default. Its `panel` object
   (`agent`, `model`, `mode`, `position`) is the session panel's defaults;
   `ResolvePanel` fills what is unset from the fix agent, `auto` and `bottom`
   (see "Session panel conversations" in `ARCHITECTURE.md`). Its `labs`
   object turns experimental features on, each off by default:
   `tile_reviews` arranges every new review of one pull request as tiles
-  (`generate.Options.Tiles`; `LabsPreferences.TileReviewsOn`).
+  (`generate.Options.Tiles`; `LabsPreferences.TileReviewsOn`). `sync` is a
+  hidden lab for unreleased desktop sync: it has no switch in the app and the
+  in-app agent neither sees nor proposes it. `baum internal labs set sync on`
+  turns it on, and sync code asks only `LabsPreferences.SyncOn`.
   `UpdatePreferences` edits them in one transaction that holds the write lock
   from its start; `UpdatePreferencesIf` is the same with an edit that may
   refuse, rolling back and writing nothing. A chat's proposal of a setting is

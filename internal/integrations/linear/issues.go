@@ -2,6 +2,7 @@ package linear
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,9 @@ import (
 	"github.com/baum-ai/baum/internal/integrations"
 )
 
+// keyPattern is a Linear issue identifier, as in DEMO-12.
+var keyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*-[0-9]+$`)
+
 var links = regexp.MustCompile(`(?i)https://linear\.app/([a-z0-9_-]+)/issue/([a-z][a-z0-9_]*-[0-9]+)\b`)
 
 // cachedIssue is a read issue, or an issue Linear did not find (found false).
@@ -28,6 +32,8 @@ type cachedIssue struct {
 	at    time.Time
 }
 
+// query posts a GraphQL query. An identifier that names no issue is
+// errNotFound; an outage, a rate limit or any other error is errRequest.
 func (p *Provider) query(ctx context.Context, token, query string, vars any, data any) error {
 	b, err := json.Marshal(map[string]any{"query": query, "variables": vars})
 	if err != nil {
@@ -51,13 +57,13 @@ func (p *Provider) query(ctx context.Context, token, query string, vars any, dat
 		Data   json.RawMessage
 		Errors []struct{ Message string }
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out) != nil {
 		return errRequest
 	}
-	if len(out.Errors) == 1 && strings.HasPrefix(out.Errors[0].Message, "Entity not found") {
+	if resp.StatusCode < 500 && len(out.Errors) == 1 && strings.HasPrefix(out.Errors[0].Message, "Entity not found") {
 		return errNotFound
 	}
-	if len(out.Errors) > 0 || json.Unmarshal(out.Data, data) != nil {
+	if resp.StatusCode != 200 || len(out.Errors) > 0 || json.Unmarshal(out.Data, data) != nil {
 		return errRequest
 	}
 	return nil
@@ -112,7 +118,7 @@ type Issue struct {
 }
 
 // issueFields are the fields of an issue a read asks Linear for.
-const issueFields = `identifier title description url state{name} project{id name description} parent{identifier} labels(first:10){nodes{name}}`
+const issueFields = `identifier title description url state{name type} project{id name description} parent{identifier} labels(first:10){nodes{name}}`
 
 // ReadIssues reads the issues of the connected workspace named by keys (such
 // as WID-12). It returns those it could read by upper-case key; a key it
@@ -209,7 +215,7 @@ func (p *Provider) read(ctx context.Context, key string) (Issue, error) {
 // linearIssue is an issue as Linear answers issueFields.
 type linearIssue struct {
 	Identifier, Title, Description, URL string
-	State                               struct{ Name string }
+	State                               struct{ Name, Type string }
 	Project                             *struct{ ID, Name, Description string }
 	Parent                              *struct{ Identifier string }
 	Labels                              struct{ Nodes []struct{ Name string } }
@@ -221,7 +227,7 @@ func (i linearIssue) issue() (Issue, bool) {
 	if err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil || i.Identifier == "" {
 		return Issue{}, false
 	}
-	issue := Issue{Issue: integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name}, Description: truncate(i.Description)}
+	issue := Issue{Issue: integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name, StateType: i.State.Type}, Description: truncate(i.Description)}
 	if i.Project != nil {
 		issue.Project, issue.ProjectID, issue.ProjectDescription = i.Project.Name, i.Project.ID, truncate(i.Project.Description)
 	}
@@ -439,4 +445,118 @@ func truncate(description string) string {
 		cut--
 	}
 	return description[:cut] + "\n[Description truncated.]"
+}
+
+// detailFields are what an issue read asks Linear for.
+const detailFields = `identifier title url description createdAt creator{name} state{name type} labels{nodes{name}} comments(first:50,orderBy:createdAt){nodes{body createdAt url user{name}}}`
+
+// detailNode is an issue as Linear answers detailFields.
+type detailNode struct {
+	Identifier, Title, URL, Description string
+	CreatedAt                           time.Time
+	Creator                             *struct{ Name string }
+	State                               struct{ Name, Type string }
+	Labels                              struct{ Nodes []struct{ Name string } }
+	Comments                            struct{ Nodes []commentNode }
+}
+
+type commentNode struct {
+	Body, URL string
+	CreatedAt time.Time
+	User      *struct{ Name string }
+}
+
+// access returns the connected workspace and a token for it, holding p.mu
+// only meanwhile, so a slow query never holds up another read. ok is false
+// when Linear is not connected or needs reconnecting.
+func (p *Provider) access(ctx context.Context) (workspace, token string, ok bool, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.clientID == "" || p.reconnect || p.load(ctx) != nil {
+		return "", "", false, nil
+	}
+	token, err = p.token(ctx)
+	if err == errReconnect {
+		p.reconnect = true
+		p.cache = nil
+	}
+	return p.credential.Workspace, token, true, err
+}
+
+// refused marks the connection for reconnecting when Linear refused token
+// and it is still the current one: the person may have connected again
+// meanwhile.
+func (p *Provider) refused(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if current := cmp.Or(p.rotated, p.credential); current != nil && current.Access == token {
+		p.reconnect = true
+		p.cache = nil
+	}
+}
+
+// fetchIssue reads one issue by upper-case key, without p.mu. An issue
+// whose link is not Linear's is errNotFound.
+func (p *Provider) fetchIssue(ctx context.Context, token, key string) (*detailNode, error) {
+	var data struct{ Issue *detailNode }
+	err := p.query(ctx, token, `query($id:String!){issue(id:$id){`+detailFields+`}}`, map[string]string{"id": key}, &data)
+	if err == errReconnect {
+		p.refused(token)
+	}
+	if err != nil {
+		return nil, err
+	}
+	i := data.Issue
+	if i == nil || i.Identifier == "" {
+		return nil, errNotFound
+	}
+	if u, err := url.Parse(i.URL); err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil {
+		return nil, errNotFound
+	}
+	return i, nil
+}
+
+// Issue reads one issue of the connected workspace with its description and
+// its first 50 comments. An unknown issue, or Linear not connected, is
+// integrations.ErrIssueNotFound; a failed read is
+// integrations.ErrIssueUnavailable.
+func (p *Provider) Issue(ctx context.Context, key string) (integrations.IssueDetail, error) {
+	none := integrations.IssueDetail{}
+	if !keyPattern.MatchString(key) {
+		return none, integrations.ErrIssueNotFound
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	_, token, ok, err := p.access(ctx)
+	if !ok {
+		return none, integrations.ErrIssueNotFound
+	}
+	var i *detailNode
+	if err == nil {
+		i, err = p.fetchIssue(ctx, token, strings.ToUpper(key))
+	}
+	if err == errNotFound {
+		return none, integrations.ErrIssueNotFound
+	}
+	if err != nil {
+		return none, integrations.ErrIssueUnavailable
+	}
+	detail := integrations.IssueDetail{
+		Issue:     integrations.Issue{Key: i.Identifier, Title: i.Title, URL: i.URL, State: i.State.Name, StateType: i.State.Type},
+		CreatedAt: i.CreatedAt, Body: i.Description, Labels: []string{}, Comments: []integrations.IssueComment{},
+	}
+	if i.Creator != nil {
+		detail.Author = i.Creator.Name
+	}
+	for _, l := range i.Labels.Nodes {
+		detail.Labels = append(detail.Labels, l.Name)
+	}
+	for _, c := range i.Comments.Nodes {
+		comment := integrations.IssueComment{Body: c.Body, CreatedAt: c.CreatedAt, URL: c.URL}
+		if c.User != nil {
+			comment.Author = c.User.Name
+		}
+		detail.Comments = append(detail.Comments, comment)
+	}
+	return detail, nil
 }

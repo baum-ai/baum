@@ -249,6 +249,8 @@ func (c *Backend) run(ctx context.Context, request agent.Request, args, env []st
 	if err := cmd.Start(); err != nil {
 		return result, err
 	}
+	// A daemon that crashes leaves the group to be killed at its next start.
+	defer proc.Track(cmd)()
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 65536), 8<<20)
 	type usage = claudeUsage

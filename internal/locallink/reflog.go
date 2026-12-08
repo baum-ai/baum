@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -659,6 +660,16 @@ var commandEngine = sync.OnceValues(func() (*agentcmd.Engine, error) {
 	return agentcmd.New(agentcmd.Config{Rules: standard.Rules(), Native: nativestd.Bindings()})
 })
 
+// hostPathFlavor is this host's path syntax. On Windows it makes agentcmd
+// read a Codex workdir such as C:\repo as absolute, in slash form (C:/repo),
+// instead of joining it onto the session's directory.
+var hostPathFlavor = func() model.PathFlavor {
+	if runtime.GOOS == "windows" {
+		return model.PathWindows
+	}
+	return model.PathPOSIX
+}()
+
 // boundTools are the shell tools agentcmd reads natively: Claude Code's Bash,
 // and Codex's exec_command, shell and code-mode exec, each with its own
 // workdir.
@@ -700,7 +711,7 @@ func analyzeCall(ctx context.Context, name string, input json.RawMessage, base s
 	if err != nil {
 		return model.Analysis{}, false
 	}
-	execution := model.ExecutionContext{Namespace: model.Namespace{Kind: model.NamespaceHost}}
+	execution := model.ExecutionContext{Namespace: model.Namespace{Kind: model.NamespaceHost}, PathFlavor: hostPathFlavor}
 	if base != "" {
 		execution.WorkingDir = model.KnownFact(filepath.ToSlash(base), "transcript")
 	}
@@ -934,7 +945,8 @@ func writeDirsOf(analysis model.Analysis) []string {
 }
 
 // hostDir is a resolved directory as a path of this host. agentcmd resolves
-// in slash form, so a backslash means a Windows path it took as relative, and
+// in slash form (C:/repo on Windows), so a backslash means a path it could not
+// resolve, and
 // a "~", "$" or "+" segment one it joined literally (`workdir: "~/r"`,
 // `pushd +1`); those are unknown.
 func hostDir(resolved string) (string, bool) {

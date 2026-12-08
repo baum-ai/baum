@@ -222,6 +222,59 @@ func TestArchivedPullRequestsLeaveEveryInbox(t *testing.T) {
 	}
 }
 
+func TestAMergedPullRequestWithStepsLeftComesBack(t *testing.T) {
+	merged := func(mutate func(*reviewindex.Entry)) reviewindex.Entry {
+		return mine(1, func(e *reviewindex.Entry) {
+			e.PullRequest.State = "merged"
+			e.AfterSteps = []string{"Add the secrets", "Run the workflow"}
+			if mutate != nil {
+				mutate(e)
+			}
+		})
+	}
+	follow := func(done ...string) Snoozes {
+		return Snoozes{Steps: map[string][]string{"acme/a#1": done}}
+	}
+	saved := []inboxes.Inbox{{ID: "setup", Query: "waiting=setup"}}
+	got := Build([]reviewindex.Entry{merged(nil)}, nil, nil, follow("Add the secrets"), saved, now)
+	if got.Count != 1 || len(got.Items) != 1 || got.Items[0].Kind != Setup || !got.Items[0].Queued() {
+		t.Fatalf("setup item: %+v", got)
+	}
+	if got.Inboxes[0].Count != 1 {
+		t.Fatalf("waiting=setup inbox: %+v", got.Inboxes)
+	}
+	// A historical entry, the way a merged pull request is indexed, counts too.
+	hist := merged(func(e *reviewindex.Entry) { e.Historical = true })
+	if got := Count([]reviewindex.Entry{hist}, nil, nil, follow(), now); got != 1 {
+		t.Fatalf("historical merged counted %d", got)
+	}
+	for name, c := range map[string]struct {
+		entry    reviewindex.Entry
+		snoozes  Snoozes
+		wantItem bool
+	}{
+		"all ticked":    {merged(nil), follow("Run the workflow", "Add the secrets", "Gone"), false},
+		"not followed":  {merged(nil), Snoozes{}, false},
+		"no steps":      {merged(func(e *reviewindex.Entry) { e.AfterSteps = nil }), follow(), false},
+		"closed":        {merged(func(e *reviewindex.Entry) { e.PullRequest.State = "CLOSED" }), follow(), false},
+		"archived":      {merged(nil), Snoozes{Steps: follow().Steps, Archived: map[string]int64{"acme/a#1": 1}}, true},
+		"snoozed until": {merged(nil), Snoozes{Steps: follow().Steps, Snoozed: map[string]int64{"acme/a#1": now.UnixMilli() + 1000}}, true},
+	} {
+		items := Items([]reviewindex.Entry{c.entry}, nil, nil, c.snoozes, now)
+		if (len(items) == 1) != c.wantItem {
+			t.Fatalf("%s: items %+v", name, items)
+		}
+		if n := Count([]reviewindex.Entry{c.entry}, nil, nil, c.snoozes, now); n != 0 {
+			t.Fatalf("%s: counted %d", name, n)
+		}
+	}
+	// An open pull request that is followed is unaffected.
+	open := mine(2, func(e *reviewindex.Entry) { e.AfterSteps = []string{"x"} })
+	if items := Items([]reviewindex.Entry{open}, nil, nil, Snoozes{Steps: map[string][]string{"acme/a#2": nil}}, now); items[0].Kind != Waiting {
+		t.Fatalf("open: %+v", items)
+	}
+}
+
 func TestParseSnoozes(t *testing.T) {
 	for _, raw := range []string{"", "null"} {
 		if s, err := ParseSnoozes(json.RawMessage(raw)); err != nil || s.Snoozed != nil || s.Held != nil {

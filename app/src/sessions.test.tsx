@@ -13,7 +13,13 @@ import {
   type AgentRequests,
   type LiveSession,
 } from "./api";
-import { forgetFoldedSections, LiveSessionCard, needsYou, SessionsPage } from "./sessions";
+import {
+  forgetFoldedSections,
+  LiveSessionCard,
+  needsYou,
+  SessionReplyBar,
+  SessionsPage,
+} from "./sessions";
 import { resetSessionPanel, useSessionPanel } from "./session-panel-state";
 import { ToastProvider } from "./toast";
 import { useActionsKey } from "./context-menu";
@@ -1612,4 +1618,35 @@ it("tags a panel session in a pull request's sessions and opens it in the panel"
   expect(seen.state!.open).toBe(true);
   expect(seen.state!.conversation).toBe("conv1");
   resetSessionPanel();
+});
+
+it("keeps a typed reply when the session changes state and its field is swapped", async () => {
+  const bar = (s: LiveSession) =>
+    act(async () =>
+      root.render(
+        <ToastProvider>
+          <SessionReplyBar session={s} />
+        </ToastProvider>,
+      ),
+    );
+  const running = session({ session_id: "draft-1", state: "running" });
+  await bar(running);
+  await act(async () => {
+    const input = node.querySelector<HTMLInputElement>("input")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      input,
+      "A long follow-up",
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // The turn ends: the box for a running session becomes the reply.
+  await bar({ ...running, state: "idle", messageable: true });
+  expect(node.querySelector<HTMLInputElement>("input")!.value).toBe("A long follow-up");
+  await bar(running);
+  expect(node.querySelector<HTMLInputElement>("input")!.value).toBe("A long follow-up");
+  // Gone while the session cannot take a message, and back when it can.
+  await bar({ ...running, state: "ended" });
+  expect(node.querySelector("input")).toBeNull();
+  await bar(running);
+  expect(node.querySelector<HTMLInputElement>("input")!.value).toBe("A long follow-up");
 });

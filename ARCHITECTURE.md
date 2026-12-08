@@ -96,6 +96,17 @@ implementation of each source:
 | sessions | coding-agent sessions linked to the pull request's commits | `sessions` and `linkage` over the home directory and Entire checkpoints |
 | attachments | images referenced in the description | GitHub: the user's token reads the rendered body, whose image URLs GitHub has signed, and the images download from those URLs without credentials |
 | previous version | the last stored document for this pull request | the local version store |
+| context | issues in connected services that the pull request links to, with their comments | each connected `integrations.ContextSource` (Linear), at the same time; desktop only |
+
+Context is optional. A service that is not connected adds nothing, and one
+that fails adds a `truncated` note without failing the assembly. Each item's
+text is capped to `MaxContextBodyBytes`, and an item whose text would take
+the total past `MaxContextBytes` keeps its title only. The byte fit empties item text,
+last first, before it cuts generated patches. Prompts treat items as the
+intent and the decisions people took, to check the change against, not as a
+description of the code; baum.review/2 tile calls get their titles only.
+A new service implements `ContextSource` and is
+added to the daemon's `integrations.Context`.
 
 A source that has nothing returns an empty result, and the bundle records in
 `sources` which inputs existed. Missing evidence is reported as missing,
@@ -213,7 +224,11 @@ requests a read made (`CountRequests`).
   bundle says so. Its content is capped and passed through unparsed and
   unredacted.
 - Hunk IDs hash the path and the changed lines only, so a hunk keeps its ID
-  across pushes and rebases that do not change it.
+  across pushes and rebases that do not change it. A textless file (binary,
+  mode-only, rename-only, or its patch omitted) is one entry whose ID hashes
+  the path, the rename source and the file's blob IDs and modes (the
+  compared commits when the comparison has no blob IDs), so it changes
+  whenever the file's change does.
 - Redaction runs after reference extraction and before trimming, on every
   free-text and URL field, with the `redact` engine: secrets and e-mail
   addresses are masked in place over the whole text of each field, so a key
@@ -254,8 +269,8 @@ requests a read made (`CountRequests`).
   `generator.truncated` note with its count. Past `max_diff_files` changed
   files, assembly does not read a file's patch: generated and vendored files
   are the first left unread, each is one textless entry (`file_limit`) with
-  the comparison's line counts and an ID hashed from the path and the
-  file's blob IDs and modes (the compared commits when the comparison has
+  the comparison's line counts and an ID hashed from the path, the rename
+  source and the file's blob IDs and modes (the compared commits when the comparison has
   no blob IDs), and one note gives their count. Like a hunk ID, either ID
   changes whenever the file's change does, so a later version reuses a
   section's details only for unchanged code. The
@@ -263,9 +278,12 @@ requests a read made (`CountRequests`).
   tree's pass takes it, while the budget lasts. Only the
   patch-byte limit (`max_diff_patch_bytes`) still fails assembly.
 - The checkout has `head/` and `merge-base/` trees, read-only, without Git
-  metadata. Files over the size limit, binary files (a NUL byte in the first
-  8000 bytes, as git decides; a compared file the diff holds as text is kept,
-  since the export applies working-tree-encoding) and submodule contents are
+  metadata. Files hold their committed bytes: the tree's `.gitattributes`
+  is not applied (no `export-ignore`, `export-subst`, line-ending, `ident`
+  or `working-tree-encoding` conversion), so a pull request cannot change
+  what the agent reads. Files over the size limit, binary files (a NUL byte
+  in the first 8000 bytes, as git decides; a compared file the diff holds as
+  text is always kept) and submodule contents are
   omitted with a reason; their hunks stay in the index and must still be placed. The
   compared paths are exported first, at the head and then at the merge base,
   and the rest of the head tree fills what the total byte and file budgets
@@ -643,8 +661,8 @@ has two parts.
   `context`, `media`, `everything_else`, `prose`, `table`, `diagram` and
   `code` (`tiles.Builtins` gives each a title, a use-when line and whether a
   document has at most one). These are the v1 composition types; the types
-  the review page draws and chat's `add_tile` takes are `flow`, `columns`,
-  `sequence`, `table`, `code` and `images`. A custom type may have none of
+  the review page draws and chat's `add_tile` takes are `path`, `graph`,
+  `decision`, `sequence`, `table`, `columns`, `flow`, `code` and `images`. A custom type may have none of
   these names, nor a library type's, nor `custom` (`tilelibrary.ReservedNames`, which the tile
   guide lists, kept equal by a test). A single tile's ID is its
   type, and a change tile's ID is its change's, which is its section's, so
@@ -1094,8 +1112,8 @@ label: the served definition is marked by its digest (`library.IsBuiltin`),
 never by data.
 
 **Built-in added tiles.** A `native` added tile is a type the review page
-draws with its own components: `flow`, `columns`, `sequence`, `table`,
-`code` and `images` (`uiserver.NativeAddTypes`, the same list as
+draws with its own components: `path`, `graph`, `decision`, `sequence`,
+`table`, `columns`, `flow`, `code` and `images` (`uiserver.NativeAddTypes`, the same list as
 `agentcontext.BuiltinTypes`). Its ID is `added_<type>_<10 hex>`, so a page
 may have several of one type, and its digest is `native`. It always has
 the data the session panel's agent wrote, for the latest version, and
@@ -2095,10 +2113,10 @@ review header, index, stats, risk score, section derived facts, anchors and
 IDs, merged into its `$defs` (`schema.CompileReview2`,
 `ValidateReview2`); its revision is `$defs/v2SchemaRevision/const`
 (`Review2Revision`), recorded in `review.generator.schema_revision`. Native
-tile types have their data shape: `flow`, `columns`, `sequence` and `table`
-are `tiles/view`'s shapes without `caption` and `source`, which a tile
-carries beside its data as `caption` and `cites` (a test keeps the two
-equal), and `code` is `{hunk, lines?, focus?, text?}`. Any other type (a library,
+tile types have their data shape: `path`, `graph`, `decision`, `flow`,
+`columns`, `sequence` and `table` are `tiles/view`'s shapes without `caption`
+and `source`, which a tile carries beside its data as `caption` and `cites`
+(a test keeps the last four equal to the composition's), and `code` is `{hunk, lines?, focus?, text?}`. Any other type (a library,
 saved or dedicated type drawn in a frame from `definition`, or a converted
 `v1_table`, `v1_code` or `v1_prose` exhibit) has an open object. The schema
 holds no text limits beyond generous bounds: converted `baum.review/1` versions
@@ -2124,7 +2142,24 @@ summary (a prose block) and behaviour steps (a points block, each point
 `**Title.** Text` with the step's cites). `Complete`, `Read`, `FromV1` and the
 tile routes (`/api/tiles`) all apply `EnsureBodies`.
 
-A flow step has an optional `more` (at most 300 characters: the detail shown
+A `path` (`view.PathData`) is what happens to one thing: 2 to 7 `steps`
+(a title of at most 40 characters, an optional `more` and a tone), up to 5
+`exits` (the step it leaves `after`, counted from 1, a `label`, an optional
+`why`, an `outcome` and a tone), up to 2 `skips` (`from` a step `to` one at
+least two later, with a `label` and an optional `note`) and an optional
+`band` that names what a run of steps shares. A `graph` (`view.GraphData`)
+is 2 to 10 `nodes` (title, optional note, tone) and 1 to 14 `edges` between
+them by index from 0, each with an optional `label`, a tone and `dashed`;
+edges may point back, and every node has an edge. A `decision`
+(`view.DecisionData`) is an optional `subject` and 2 to 8 `rows` in the order
+checked, each a `when` and a `then` with optional notes and a tone for the
+outcome. An exit, skip, band or edge that names a step or node the tile does
+not have is dropped and counted (`view.FixNativeItem`). The map chooses
+between the types from each one's use line (`view.NativeUseWhen`) and the
+"Choosing a tile's type" part of its prompt; `flow` is offered last, for
+what no other type fits.
+
+A flow or path step has an optional `more` (at most 300 characters: the detail shown
 when the step is opened) and a table cell is either a string or
 `{"text", "was"}` (each at most 120 characters; `was` is the value before the
 change). `view.Cell` encodes as a plain string when it has no `was`, so data
@@ -2599,15 +2634,15 @@ hosted service does, with its private prompts. `StaticPrompts` is a fixed
 implementation for tests and simple hosts. The prompt is per backend because
 each backend submits its result differently. `UnitPrompts` is the staged
 prompt of a review of several pull requests, a review group's or a review
-unit's (`unit-review-public-v2`): the staged review's prompts with
+unit's (`unit-review-public-v3`): the staged review's prompts with
 `review-unit-public-v2.md` after the shared text, which says how its bundle,
 per-member checkout and `members.json` differ, what the review leads with,
 that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
-`prompt.V2Prompts` (`review-v2-public-v4`) embeds the shared text and one
-text per level (`review-map-v2.md`, `review-section-v3.md`,
-`review-context-v3.md`, `review-tile-v1.md` with a part per native type, and
+`prompt.V2Prompts` (`review-v2-public-v7`) embeds the shared text and one
+text per level (`review-map-v3.md`, `review-section-v4.md`,
+`review-context-v3.md`, `review-tile-v2.md` with a part per native type, and
 `review-overview-v4.md`). The shared text asks for a review whose length
 follows the size and risk of the change: a brief's (one section of at most
 60 changed lines at level 1 or 2) is about 150 words, with "Where this fits"
@@ -2627,7 +2662,7 @@ says how to use the review units the pull request is in, as the tile
 overview does; the outline is sent it, after the source excerpts and the unit
 context (`agent.StagedRun.UnitContext`), only when the pull request is in a
 unit. The module's `prompt.StagedPrompts`
-(`review-staged-public-v7`) embeds `review-shared-public-v1.md` (the stages
+(`review-staged-public-v8`) embeds `review-shared-public-v1.md` (the stages
 and what each writes, so none repeats another, plus the ground rules,
 inputs, checks, anchors, writing and calibration of `review-public-v6.md`)
 and `review-outline-public-v1.md`, `review-details-public-v1.md` and
@@ -4392,7 +4427,8 @@ attributes and replace refs cannot change the output, and its refs,
 configuration and worktree registrations are left as they were. An export is
 the hosted service's own command, `git archive --format=tar
 --worktree-attributes`, so it is the same archive: the clone's attributes and
-filters are not applied.
+filters are not applied, nor are the exported commit's own `.gitattributes`,
+so every file holds its committed bytes.
 
 The clone is written to only when it lacks a pull request commit: generation
 jobs fetch the head from
@@ -4434,7 +4470,20 @@ GIF and APNG animations, JPEGs with EXIF data (whose orientation would be
 lost) and images above 24 million pixels are kept as captured, and an image
 past the count limit is dropped before it is decoded.
 Content is matched against description images before resizing, so a session
-copy of a description image still merges with it. Origins
+copy of a description image still merges with it. When linked sessions read
+the same part of a file again after more work (a screenshot taken again), the
+newest read (by the tool use's time, then order) replaces each earlier one
+that files were edited after (`sessionimages.Source.EditsBefore`), or that
+another linked session made. Reads of one path with no edit between them are
+different screenshots saved to the same path, and all are kept. A replaced
+capture is dropped, and so is a description image with its bytes and those of
+no current capture (the description has not caught up yet), but only once a
+current capture of that file is attached: when a limit leaves that capture
+out, the description's copy stays. The reader keys a tool result's images
+by the SHA-256 of the one path the tool read and the part it asked for
+(`pages`, `offset`, `limit`), so reads of different pages of a PDF never
+replace each other (`sessionimages.Source.File`); the path itself is never
+kept. Origins
 of sessions removed during fitting are pruned; an image with no remaining
 source is omitted before the archive is written. Session-only images use
 attachment-ID source anchors, never a fabricated PR-body source. Saved versions
@@ -5102,7 +5151,8 @@ live outside it (see "Fix jobs" and below).
 
 `Service.Cached` resolves the local credential and reads disk without network
 access. Disk data is stale until a successful poll in the running service.
-`Service.Poll` serializes polls, honors its next deadline, and backs off unchanged
+`Service.Poll` serializes a repository's polls (polls of different repositories
+run at once), honors its next deadline, and backs off unchanged
 data from 30 seconds to 15 minutes, respecting GitHub's polling interval and rate
 reset. GraphQL has no ETag; only REST metadata uses conditional requests.
 `Service.PollNow` skips the deadline but not the budgets; the app's refresh
@@ -5172,7 +5222,8 @@ workflow changes need workflow access, which is opt-in, and offers merging on
 GitHub or Settings' Reconnect with workflow access.
 After a merge GitHub accepted, the daemon records it (`discovery.Service.Merged`:
 the pull request leaves the cached open ones and is observed `MERGED` at the
-merged head, with no read) and publishes an index change, so the inbox shows
+merged head, with no read; it does not wait for a poll of the repository under
+way, which applies the record again to what it read before it saves) and publishes an index change, so the inbox shows
 it merged at once rather than when the background refresh next reads it. It
 then answers, and runs `Service.PollNow` for the repository in the background,
 publishing another index change when that read succeeds: on a busy repository
@@ -5319,7 +5370,11 @@ then in the repository's first available clone fetches the head (when
 missing) and the base tip into `refs/baum/pull/<N>/` and runs `git merge-tree
 --write-tree --name-only -z` in the private mirror (`gitlocal.Repo.Conflicts`),
 which touches neither the working tree nor any branch; `files` is empty when
-the merge is clean. It needs git 2.38 or newer. Without an available clone with
+the merge is clean. A clean merge of two commits with more than one merge
+base (`git merge-base --all`) also answers `several_merge_bases: true`: git
+merges the bases into one ancestor first, while GitHub can report conflicts
+for such a pair until the base is merged into the head. It needs git 2.38 or
+newer. Without an available clone with
 a remote naming the repository it answers `no_clone` (`422`).
 
 `POST /api/prs/rerun-job` takes `{repository, pr, head_sha, job_id}`,
@@ -5454,12 +5509,15 @@ once more at shutdown after the workers stop.
 A run's time limit is its only bound by default: `budgets.review_timeout` (10
 minutes) for a review of a pull request and `budgets.run_timeout`
 (30 minutes) for every other agent run, a fix, a question to a review's agent
-or a feature build. A group's or a review unit's review reads every member,
+or a feature build. A turn of the session panel has its own,
+`budgets.session_timeout`, which is zero, no limit, by default (see "Session
+panel conversations"). A group's or a review unit's review reads every member,
 so its limit is the review limit plus half of it for each member after the
 first, at most three times the review limit (`groupReviewTimeout`: 15 minutes for two members by default, 30 for
 five or more). The preferences' `review_time_limit_minutes` and
-`run_time_limit_minutes` (`PUT api/settings/time-limits`, 1–240) replace the
-config file's (`Preferences.Resolve`). `max_calls` and `max_tokens` are zero,
+`run_time_limit_minutes` (`PUT api/settings/time-limits`, 1–240) and
+`session_time_limit_minutes` (0, no limit, or 1–240; left out of the PUT, the
+saved one stays) replace the config file's (`Preferences.Resolve`). `max_calls` and `max_tokens` are zero,
 no limit, unless the config file sets them; `agent.Exceeds` and the backends
 treat a zero call or token budget as none, and Claude Code gets `--max-turns`
 only with a call budget.
@@ -6270,6 +6328,23 @@ is left behind and logged, so a stop ends well inside the client's 35 s wait.
 The client waits until the lock is free.
 SIGINT and SIGTERM stop it the same way.
 
+A daemon that crashes or is killed cannot cancel its jobs, and the next start
+retries an interrupted automatic job, so it first stops the agents the crash
+left running. Each agent CLI runs in its own process group (`internal/proc`),
+which the daemon records with its leader's start time, the boot, the daemon's
+session id and, on Linux, its pid namespace in `agent-groups.json` in its
+state directory while the agent runs. On start, before the queue opens, it
+kills each recorded group of this boot and pid namespace whose leader is still
+that process, or whose leader is gone while a live member of the group is
+still in the recorded session, and removes the file. Agents keep the daemon's
+session, while a reused pid's group in someone's terminal is in another
+session; a group it cannot check is left running rather than risk killing
+another program. On Linux the agent CLI also gets `SIGKILL` as soon as the
+daemon dies (`Pdeathsig`); macOS has no such signal, so there an agent runs on
+until the next start. A subprocess that leaves the agent's group or session
+is not stopped: Codex can run sandboxed tool commands in their own session,
+and those can outlive a crash.
+
 ### Environment
 
 Whatever started it (an agent hook with the agent's environment, the desktop
@@ -6371,7 +6446,11 @@ it and `Queue.SubmitAutomatic` decides each job.
   answer ends the job `completed` with reason `no_significant_change` and the
   agent's reason as its `summary` (`jobs.UnchangedError`); no version is
   written and `notices` publishes nothing. An empty diff is unchanged without
-  a call. Anything triage cannot decide (no Completer, no saved version, a
+  a call. Before a review is kept, the pull request is assembled without a
+  model call and its attachment IDs compared with the saved version's
+  `index.attachments`: an image the saved version lacks (a screenshot a
+  linked session took again, a new description image) writes the review, and
+  so does an assembly that fails. Anything triage cannot decide (no Completer, no saved version, a
   diff too large or unreadable, a failed call or reply) writes the review.
   Off is still the master switch (`automatic`). The check's system prompt is
   `prompt.Triage` (`review-triage-public-v1.md`, `IDReviewTriage`), which a
@@ -7463,9 +7542,10 @@ closed or whose directory is gone, saves the page it came from, and runs the age
 prompt, the conversation's session resumed and the daemon's `/api/mcp` as its
 MCP server (`Options.MCPURL`, read at each turn, since the app server listens
 only after the daemon's application starts). The agent backend is built once per agent, model,
-executable and agent environment, so its version check runs once. The run
-time limit (`run_timeout`, as Settings resolves it; 30 minutes by default)
-bounds each turn. `Stop` cancels it, which kills the agent's whole process
+executable and agent environment, so its version check runs once. The session
+time limit (`session_timeout`, as Settings resolves it), when set, bounds each
+turn; by default there is none, since the person watches the turn and can stop
+it, and the fix time limit (`run_timeout`) does not apply. `Stop` cancels it, which kills the agent's whole process
 group on Unix, and the conversation goes back to `idle` with the reason; a
 turn over the limit fails naming it. When the agent cannot find the session
 to resume (`agent.ErrSessionNotFound`), the turn fails saying so, the stored

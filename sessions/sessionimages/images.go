@@ -6,7 +6,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,8 +39,18 @@ type Source struct {
 	TurnID         string
 	ToolUseID      string
 	ToolName       string
-	Position       int
-	Timestamp      *time.Time
+	// File is an opaque key of the one file the tool read and the part of it
+	// it asked for (the hex SHA-256 of its path and range), so a later read
+	// of the same file and part can be told apart from another; empty when
+	// the tool read no single file.
+	File string
+	// EditsBefore counts the tool uses in the session that edited a file
+	// before this read, set with File. Two reads of one file with an edit
+	// between them show the work at different points; with none, they show
+	// different things written to the same path.
+	EditsBefore int
+	Position    int
+	Timestamp   *time.Time
 }
 
 type Image struct {
@@ -180,6 +192,27 @@ func (r *reader) index(g *session.Graph) {
 			}
 		}
 	}
+	// The file a tool use read, when it read exactly one, and the tool uses
+	// that edited a file.
+	read := map[string]string{}
+	edited := map[string]bool{}
+	for _, touch := range g.FileTouches {
+		if touch.ToolUseID == nil || !reachable[touch.SessionID] {
+			continue
+		}
+		if touch.Kind == session.TouchEdit {
+			edited[*touch.ToolUseID] = true
+			continue
+		}
+		if touch.Kind != session.TouchRead {
+			continue
+		}
+		if path, seen := read[*touch.ToolUseID]; seen && path != touch.Path {
+			read[*touch.ToolUseID] = ""
+		} else if !seen {
+			read[*touch.ToolUseID] = touch.Path
+		}
+	}
 	inputs := map[string]session.UserInput{}
 	for _, input := range g.UserInputs {
 		if reachable[input.SessionID] {
@@ -224,11 +257,57 @@ func (r *reader) index(g *session.Graph) {
 			}
 			source := r.source(use.SessionID, use.UserInputID, use.Timestamp)
 			source.Kind, source.ToolUseID, source.ToolName = ToolResult, use.ID, use.Name
+			if path := read[use.ID]; path != "" {
+				sum := sha256.Sum256([]byte(path + "\x00" + readRange(use.Input)))
+				source.File = hex.EncodeToString(sum[:])
+				source.EditsBefore = editsBefore(g.ToolUses, edited, use)
+			}
 			if v.VendorIDKind == "tool_use.id" || v.VendorIDKind == "call_id" || v.VendorIDKind == "item.id" {
 				f.tools[v.VendorID] = entity{source: source}
 			}
 		}
 	}
+}
+
+// editsBefore counts the reachable tool uses that edited a file before use:
+// by their times when both have one, else by their order in the graph.
+func editsBefore(uses []session.ToolUse, edited map[string]bool, use session.ToolUse) int {
+	n, earlier := 0, true
+	for _, u := range uses {
+		if u.ID == use.ID {
+			earlier = false
+			continue
+		}
+		if !edited[u.ID] {
+			continue
+		}
+		if u.Timestamp != nil && use.Timestamp != nil {
+			if u.Timestamp.Before(*use.Timestamp) {
+				n++
+			}
+		} else if earlier {
+			n++
+		}
+	}
+	return n
+}
+
+// readRange is the part of a file a read asked for (a PDF's pages, a text
+// file's offset and limit), so that reads of different parts of one file get
+// different keys: only a read of the same part replaces an earlier one.
+func readRange(input json.RawMessage) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(input, &fields) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, name := range []string{"pages", "offset", "limit"} {
+		b.WriteString(name)
+		b.WriteByte('=')
+		b.Write(bytes.TrimSpace(fields[name]))
+		b.WriteByte(';')
+	}
+	return b.String()
 }
 
 func (r *reader) source(owner, input string, at *time.Time) Source {

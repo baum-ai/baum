@@ -32,6 +32,8 @@ const (
 	MaxVerdictSentences = 2
 	MaxVerdictPoints    = 3
 	MaxPointText        = 200
+	MaxVerdictDetail    = 300
+	MaxLinkLabel        = 40
 	MaxRiskWhy          = 260
 	MaxRiskWhySentences = 2
 	MaxIntent           = 3
@@ -46,18 +48,21 @@ const (
 )
 
 // The native tile types: drawn by the app, with the data shapes of
-// tiles/view (flow, columns, sequence, table) and the code excerpt the host
-// fills.
+// tiles/view (path, graph, decision, sequence, table, columns, flow) and
+// the code excerpt the host fills.
 const (
 	TypeFlow     = view.TypeFlow
 	TypeColumns  = view.TypeColumns
 	TypeSequence = view.TypeSequence
 	TypeTable    = view.TypeTable
+	TypePath     = view.TypePath
+	TypeGraph    = view.TypeGraph
+	TypeDecision = view.TypeDecision
 	TypeCode     = "code"
 )
 
 // NativeTypes are the native tile types.
-var NativeTypes = []string{TypeFlow, TypeColumns, TypeSequence, TypeTable, TypeCode}
+var NativeTypes = append(slices.Clone(view.NativeTypes), TypeCode)
 
 // The section kinds.
 const (
@@ -443,10 +448,10 @@ func CheckTile(t Tile, refs *Refs) []string {
 	f.text(where+".title", t.Title, textRule{limit: MaxTileTitle, required: true, line: true})
 	f.text(where+".caption", t.Caption, textRule{limit: MaxCaption, sentences: 2, line: true})
 	f.cites(where+".cites", t.Cites, 0, refs)
-	switch t.Type {
-	case TypeFlow, TypeColumns, TypeSequence, TypeTable:
+	switch {
+	case slices.Contains(view.NativeTypes, t.Type):
 		f.nativeData(where+".data", t.Type, t.Data, refs)
-	case TypeCode:
+	case t.Type == TypeCode:
 		f.codeData(where+".data", t.Data, refs)
 	default:
 		var object map[string]json.RawMessage
@@ -469,10 +474,10 @@ func (f *findings) nativeData(where, typ string, data json.RawMessage, refs *Ref
 	}
 	counts := report.Counts()
 	if n := counts[view.FixCut]; n > 0 {
-		f.add(where, "%d of its texts are over their limits (titles of steps 60 and items 80, notes 80, labels and headings 24 to 40, sequence text 80, cells 120)", n)
+		f.add(where, "%d of its texts are over their limits (titles of steps and boxes 40 to 60 and items 80, notes 60 to 80, labels and headings 24 to 40, sequence and decision text 80, cells 120)", n)
 	}
 	if n := counts[view.FixNativeItem]; n > 0 {
-		f.add(where, "%d of its rows are not as long as its columns, or past the limit of rows", n)
+		f.add(where, "%d of its rows, ways out, skips or arrows do not fit: a row not as long as its columns or past the limit, or one that names a step or box it does not have", n)
 	}
 	if n := counts[view.FixAnchor]; n > 0 {
 		f.add(where, "%d of its source citations name no hunk of this pull request", n)
@@ -556,6 +561,16 @@ func CheckOverview(summary Summary, overview Overview, sections []Section, tiles
 			f.text(at, p.Text, textRule{limit: MaxPointText, sentences: 2, required: true, line: true})
 			if p.Section != "" && !slices.ContainsFunc(sections, func(s Section) bool { return s.ID == p.Section }) {
 				f.add(at+".section", "%q is not a section of the review", p.Section)
+			}
+			if p.When != "" && !slices.Contains(PointWhens, p.When) {
+				f.add(at+".when", "%q is not one of %s", p.When, strings.Join(PointWhens, ", "))
+			}
+			f.text(at+".detail", p.Detail, textRule{limit: MaxVerdictDetail, sentences: 3, line: true})
+			if l := p.Link; l != nil {
+				f.text(at+".link.label", l.Label, textRule{limit: MaxLinkLabel, required: true, line: true})
+				if !strings.HasPrefix(l.URL, "https://github.com/") {
+					f.add(at+".link.url", "%q is not a link on github.com", l.URL)
+				}
 			}
 		}
 	}

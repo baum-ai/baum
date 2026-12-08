@@ -57,7 +57,8 @@ func (s *Service) publish(e Event) {
 }
 
 // turn runs one turn of c's session and records how it ended. ctx is the
-// turn's own, which Stop and Shutdown cancel; the run time limit bounds it.
+// turn's own, which Stop and Shutdown cancel; the session time limit, when
+// set, bounds it.
 func (s *Service) turn(ctx context.Context, c Conversation, message string, l *live) {
 	defer s.turns.Done()
 	defer close(l.done)
@@ -113,9 +114,9 @@ func (s *Service) turn(ctx context.Context, c Conversation, message string, l *l
 		current.State, current.Error = StateFailed, ReasonStopping
 	case sessionGone:
 		current.State, current.Error = StateFailed, ReasonSessionGone
-	case errors.Is(err, context.DeadlineExceeded):
+	case l.limit > 0 && errors.Is(err, context.DeadlineExceeded):
 		current.State = StateFailed
-		current.Error = fmt.Sprintf("The answer took longer than the run time limit of %s and was stopped; the limit is in Settings.", limitText(l.limit))
+		current.Error = fmt.Sprintf("The answer took longer than the session time limit of %s and was stopped; the limit is in Settings.", limitText(l.limit))
 	default:
 		current.State, current.Error = StateFailed, bounded(err.Error(), maxError)
 	}
@@ -167,7 +168,7 @@ func (s *Service) turn(ctx context.Context, c Conversation, message string, l *l
 	s.publish(Event{Conversation: c.ID, Kind: EventFinished, State: current.State, CostUSD: cost})
 }
 
-// limitText is a run time limit as the turn's failure names it.
+// limitText is a session time limit as the turn's failure names it.
 func limitText(d time.Duration) string {
 	if d%time.Minute == 0 {
 		return fmt.Sprintf("%d minutes", int(d/time.Minute))
@@ -185,15 +186,17 @@ func (s *Service) converse(ctx context.Context, c Conversation, message string, 
 			return agent.Result{}, "", err
 		}
 	}
-	limit := time.Duration(cfg.Budgets.RunTimeout)
-	if limit <= 0 {
-		limit = config.DefaultRunTimeout
-	}
+	// No session time limit, the default, leaves the turn to run until it
+	// ends or the person stops it.
+	limit := max(time.Duration(cfg.Budgets.SessionTimeout), 0)
 	s.mu.Lock()
 	l.limit = limit
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
+	if limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
 	backend, name, err := s.backend(c.Agent, c.Model, cfg)
 	if err != nil {
 		return agent.Result{}, "", err

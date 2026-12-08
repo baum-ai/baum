@@ -55,6 +55,20 @@ var controlTypes = map[string]bool{
 	"worktree-state":        true,
 	"relocated":             true,
 	"pr-link":               true,
+	// Bookkeeping Claude Code 2.1.309 to 2.1.332 write that baum has no use
+	// for. They are named here so the transcript schema check
+	// (sessions/transcriptcheck) reports only types nobody has looked at.
+	"session-owner":             true,
+	"atis-latch":                true,
+	"isolation-latch":           true,
+	"cost-state":                true,
+	"tools-used":                true,
+	"api-request":               true,
+	"api-request-blob":          true,
+	"api-request-shape":         true,
+	"artifact-autoreact-ledger": true,
+	"artifact-comment-monitor":  true,
+	"frame-link":                true,
 }
 
 // Line is one JSONL record, classified and decoded as far as the model defines.

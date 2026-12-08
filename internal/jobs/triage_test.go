@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -28,6 +29,8 @@ const savedReview = `{"summary":{"title":"Add retries","text":"Jobs back off and
 type fakeVersions struct {
 	head string
 	err  error
+	// document is the saved review, savedReview when empty.
+	document string
 	// kept is the head KeepHead recorded, as version@head.
 	kept string
 }
@@ -36,7 +39,8 @@ func (f *fakeVersions) Latest(context.Context, store.Key) (store.Version, error)
 	if f.err != nil {
 		return store.Version{}, f.err
 	}
-	return store.Version{Metadata: store.Metadata{Head: f.head, Version: 3}, Document: []byte(savedReview)}, nil
+	document := cmp.Or(f.document, savedReview)
+	return store.Version{Metadata: store.Metadata{Head: f.head, Version: 3}, Document: []byte(document)}, nil
 }
 
 func (f *fakeVersions) KeepHead(_ context.Context, _ store.Key, version int, head, base, _ string, _ time.Time) error {
@@ -148,6 +152,41 @@ func TestTriage(t *testing.T) {
 				if !tc.diff.fetched {
 					t.Fatal("the new head was not fetched before the diff")
 				}
+			}
+		})
+	}
+}
+
+// A review about to be kept is written instead when it would show an image
+// the saved one lacks: a screenshot the session took again, or a new one in
+// the description. Images the saved review has and the new one lacks keep it.
+func TestTriageWritesForNewImages(t *testing.T) {
+	const withImages = `{"summary":{"title":"Add retries","text":"Jobs back off."},"sections":[],"index":{"attachments":[{"id":"att_old1"},{"id":"att_old2"}]}}`
+	onChange := repos.Preferences{Automatic: true, Updates: repos.UpdatesOnChange}
+	for name, tc := range map[string]struct {
+		diff   string
+		images []string
+		err    error
+		// kept is whether the saved review is kept.
+		kept bool
+	}{
+		"same images":        {diff: "x", images: []string{"att_old1", "att_old2"}, kept: true},
+		"fewer images":       {diff: "x", images: []string{"att_old2"}, kept: true},
+		"no images":          {diff: "x", kept: true},
+		"new screenshot":     {diff: "x", images: []string{"att_old1", "att_new"}},
+		"replaced":           {diff: "x", images: []string{"att_new"}},
+		"same tree, new one": {diff: "\n", images: []string{"att_new"}},
+		"unreadable":         {diff: "x", err: errors.New("github down")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			versions := fakeVersions{head: reviewedHead, document: withImages}
+			c := &completerBackend{reply: `{"regenerate":false,"reason":"Only rewords the README."}`}
+			p := Prepared{Item: Item{PR: 7}, Repository: "org/repo", HeadSHA: newHead, BaseSHA: reviewedHead}
+			attachments := func(context.Context) ([]string, error) { return tc.images, tc.err }
+			err := triage(context.Background(), triageInput{prefs: onChange, versions: &versions, key: store.Key{Repository: "org/repo", Number: 7}, clone: &fakeDiffs{diff: tc.diff}, p: p, backend: c, system: "decide", attachments: attachments})
+			var unchanged *UnchangedError
+			if kept := errors.As(err, &unchanged); kept != tc.kept || (versions.kept != "") != tc.kept {
+				t.Fatalf("triage returned %v (kept %q), want kept %v", err, versions.kept, tc.kept)
 			}
 		})
 	}

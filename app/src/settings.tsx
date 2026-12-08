@@ -96,7 +96,7 @@ import {
   ChevronLeftIcon,
 } from "@baum/viewer/components/icons";
 import { DecisionsDisclosure, harnesses, harnessName, signIn } from "./desktop/reviews";
-import { effortLabels } from "./model-effort";
+import { effortLabels, supportedEffort } from "./model-effort";
 import {
   describeCommand,
   commandMissing,
@@ -159,6 +159,9 @@ export type ReviewDefaults = {
   unit_backend?: string;
   unit_model?: string;
   unit_effort?: string;
+  /** Whose bot comments fixes act on: every bot except the listed ones, or
+   *  only the listed ones; no logins is every bot. */
+  fix_bots?: { mode: "except" | "only"; logins: string[] };
   /** The Claude Code configuration directories reviews and fixes run with;
    *  empty leaves it to the environment, which gives
    *  `default_claude_config_dir`. `claude_config_dirs` are the ones baum
@@ -649,6 +652,13 @@ function SignedOutCaution({ backend, work }: { backend: string; work: string }) 
 
 const CUSTOM = "\u0000custom";
 
+/** The sizes offered for the largest pull request reviewed automatically, in
+ *  changed lines; 0 is no limit. A limit set elsewhere is listed as well. */
+const LINE_LIMITS = [1000, 5000, 10000, 25000, 50000, 100000, 0];
+const DEFAULT_MAX_LINES = 10000;
+const lineLimitLabel = (lines: number) =>
+  lines === 0 ? "No limit" : `${lines.toLocaleString("en-US")} lines`;
+
 const scopes: { value: PullRequests; label: string }[] = [
   { value: "all", label: "All" },
   { value: "both", label: "Mine and requested" },
@@ -946,7 +956,7 @@ function EffortSelect({
 
 /** The global review settings: whether baum reviews on its own, which pull
  *  requests, and the agent, model and effort that write reviews. */
-function ReviewsSection({
+export function ReviewsSection({
   automatic,
   defaults,
   changed,
@@ -961,19 +971,27 @@ function ReviewsSection({
   /** Harnesses the desktop app found signed out. */
   signedOut?: readonly string[];
 }) {
-  const saved: ReviewSettings & { effort: string; claude_config_dir: string; codex_home: string } =
-    {
-      ...withModel({
-        backend: shownBackend(defaults.backend),
-        model: defaults.backend === "auto" ? "" : defaults.model,
-        automatic: automatic.enabled,
-        updates: automatic.updates ?? "always",
-        pull_requests: (automatic.pull_requests ?? "both") as PullRequests,
-      }),
-      effort: defaults.effort ?? "",
-      claude_config_dir: defaults.claude_config_dir ?? "",
-      codex_home: defaults.codex_home ?? "",
-    };
+  const saved: ReviewSettings & {
+    effort: string;
+    auto: boolean;
+    claude_config_dir: string;
+    codex_home: string;
+    max_lines: number;
+  } = {
+    // "auto" shows with the model it would start with, but stays auto.
+    ...withModel({
+      backend: shownBackend(defaults.backend),
+      model: defaults.backend === "auto" ? "" : defaults.model,
+      automatic: automatic.enabled,
+      updates: automatic.updates ?? "always",
+      pull_requests: (automatic.pull_requests ?? "both") as PullRequests,
+    }),
+    max_lines: automatic.max_lines ?? DEFAULT_MAX_LINES,
+    effort: defaults.effort ?? "",
+    auto: defaults.backend === "auto" || !defaults.backend,
+    claude_config_dir: defaults.claude_config_dir ?? "",
+    codex_home: defaults.codex_home ?? "",
+  };
   const key = JSON.stringify(saved);
   const [draft, setDraft] = useState(saved);
   const { save, error, status, failures } = useAutoSave(changed);
@@ -983,15 +1001,21 @@ function ReviewsSection({
   useEffect(() => setDraft(saved), [key, failures]);
   const change = (patch: Partial<typeof saved>) => {
     const next = { ...draft, ...patch };
+    // Picking an agent or a model ends auto; any other change leaves it.
+    if (patch.backend !== undefined || patch.model !== undefined) next.auto = false;
+    // A new agent or model may not offer the effort that was chosen.
+    next.effort = supportedEffort(next.backend, next.model, next.effort);
     setDraft(next);
     save({
       enabled: next.automatic,
       // Never leaves what a push does as it was.
       ...(next.automatic ? { updates: next.updates } : {}),
-      backend: next.backend,
-      model: next.model,
+      backend: next.auto ? "auto" : next.backend,
+      model: next.auto ? "" : next.model,
       effort: next.effort,
       pull_requests: next.pull_requests,
+      // Sent only when it changes, so a daemon without the limit never sees it.
+      ...(next.max_lines !== saved.max_lines ? { max_lines: next.max_lines } : {}),
       // Sent only when they change, so other saves never touch them.
       ...(next.claude_config_dir !== saved.claude_config_dir
         ? { claude_config_dir: next.claude_config_dir }
@@ -999,7 +1023,10 @@ function ReviewsSection({
       ...(next.codex_home !== saved.codex_home ? { codex_home: next.codex_home } : {}),
     });
   };
-  const harness = harnesses.find((h) => h.id === draft.backend);
+  // "auto" has no tile; it shows as the harness it runs first, and stays auto
+  // until the person picks one.
+  const shown = shownBackend(draft.backend);
+  const harness = harnesses.find((h) => h.id === shown);
   const mode = reviewMode(draft.automatic, draft.updates as Updates);
   return (
     <section aria-labelledby="settings-reviews-heading" className="settings-section">
@@ -1070,6 +1097,34 @@ function ReviewsSection({
             </select>
           </SettingRow>
         ) : null}
+        {draft.automatic ? (
+          <SettingRow
+            pick
+            label="Largest pull request to review automatically"
+            htmlFor="review-max-lines"
+            detail="Counts added and deleted lines. A larger pull request is reviewed only when you start it."
+          >
+            <select
+              id="review-max-lines"
+              className={cn(SELECT_FIELD, "settings-select settings-model-pick")}
+              value={draft.max_lines}
+              onChange={(event) => change({ max_lines: Number(event.target.value) })}
+            >
+              {(LINE_LIMITS.includes(draft.max_lines)
+                ? LINE_LIMITS
+                : [
+                    ...LINE_LIMITS.filter((n) => n > 0 && n < draft.max_lines),
+                    draft.max_lines,
+                    ...LINE_LIMITS.filter((n) => n === 0 || n > draft.max_lines),
+                  ]
+              ).map((lines) => (
+                <option key={lines} value={lines}>
+                  {lineLimitLabel(lines)}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
+        ) : null}
       </div>
       <h3 className="settings-subhead">Agent and model</h3>
       <div className="local-panel settings-list">
@@ -1078,8 +1133,8 @@ function ReviewsSection({
           label="Agent"
           htmlFor="review-agent"
           detail={
-            signedOut.includes(draft.backend) ? (
-              <SignedOutCaution backend={draft.backend} work="reviews" />
+            signedOut.includes(shown) ? (
+              <SignedOutCaution backend={shown} work="reviews" />
             ) : harness ? (
               `Uses ${harness.detail.replace(/^Your/, "your")}.`
             ) : null
@@ -1087,7 +1142,7 @@ function ReviewsSection({
         >
           <AgentSelect
             id="review-agent"
-            value={draft.backend}
+            value={shown}
             options={harnesses.map((h) => h.id)}
             signedOut={signedOut}
             onChange={(backend) => change({ backend, model: modelPresets[backend]?.[0] ?? "" })}
@@ -1097,9 +1152,9 @@ function ReviewsSection({
           <div className="settings-pick">
             <ModelField
               // A new harness lists other models, so the field starts over.
-              key={draft.backend}
+              key={shown}
               id="review-model"
-              backend={draft.backend}
+              backend={shown}
               value={draft.model}
               onChange={(model) => change({ model })}
             />
@@ -1112,11 +1167,11 @@ function ReviewsSection({
           </div>
         </SettingRow>
         <AccountAdvanced
-          id={draft.backend === "codex" ? "review-codex-home" : "review-claude-config-dir"}
-          backend={draft.backend}
-          value={draft[accountField(draft.backend)]}
+          id={shown === "codex" ? "review-codex-home" : "review-claude-config-dir"}
+          backend={shown}
+          value={draft[accountField(shown)]}
           defaults={defaults}
-          onChange={(dir) => change({ [accountField(draft.backend)]: dir })}
+          onChange={(dir) => change({ [accountField(shown)]: dir })}
         />
       </div>
       <p className="settings-footnote">
@@ -1258,6 +1313,24 @@ function FixesSection({
     setNetwork(fix_network);
     save({ fix_network });
   };
+  const savedBots = {
+    mode: defaults.fix_bots?.mode ?? "except",
+    logins: defaults.fix_bots?.logins ?? [],
+  };
+  const botsKey = JSON.stringify(savedBots);
+  const [botMode, setBotMode] = useState(savedBots.mode);
+  const [botText, setBotText] = useState(savedBots.logins.join(", "));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `botsKey` stands for `savedBots`
+  useEffect(() => {
+    setBotMode(savedBots.mode);
+    setBotText(savedBots.logins.join(", "));
+  }, [botsKey, failures]);
+  const saveBots = (mode: string, text: string) => {
+    const logins = text.split(/[\s,]+/).filter(Boolean);
+    setBotText(logins.join(", "));
+    if (mode === savedBots.mode && logins.join(",") === savedBots.logins.join(",")) return;
+    save({ fix_bots: { mode, logins } });
+  };
   const change = (next: typeof saved) => {
     setDraft(next);
     save({
@@ -1324,6 +1397,40 @@ function FixesSection({
             checked={network}
             onChange={(event) => changeNetwork(event.target.checked)}
           />
+        </SettingRow>
+        <SettingRow
+          pick
+          label="Review bots"
+          htmlFor="fix-bots-logins"
+          detail="Whose bot comments fixes act on. With no logins every bot counts, such as Copilot and CodeRabbit."
+        >
+          <div className="settings-pick">
+            <select
+              id="fix-bots-mode"
+              aria-label="Which bots fixes act on"
+              className={cn(SELECT_FIELD, "settings-select")}
+              value={botMode}
+              onChange={(event) => {
+                setBotMode(event.target.value as "except" | "only");
+                saveBots(event.target.value, botText);
+              }}
+            >
+              <option value="except">Every bot except…</option>
+              <option value="only">Only these bots…</option>
+            </select>
+            <input
+              id="fix-bots-logins"
+              className={cn(INPUT_FIELD, "settings-select")}
+              placeholder="login, login"
+              spellCheck={false}
+              value={botText}
+              onChange={(event) => setBotText(event.target.value)}
+              onBlur={() => saveBots(botMode, botText)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") saveBots(botMode, botText);
+              }}
+            />
+          </div>
         </SettingRow>
         <AccountAdvanced
           id={draft.backend === "codex" ? "fix-codex-home" : "fix-claude-config-dir"}
@@ -2306,6 +2413,12 @@ export function SettingsPage({
 /** The most jobs the daemon runs at once (repos.MaxJobConcurrency). */
 const MAX_JOB_CONCURRENCY = 4;
 
+/** GET api/settings/labs. `sync` is for later work: no switch shows it. */
+export interface LabsSettings {
+  tile_reviews?: boolean;
+  sync?: boolean;
+}
+
 /** The labs switch that arranges new reviews as tiles: one more model call
  *  after a review is written chooses which tiles lead. Off by default. */
 function TileReviewsRow() {
@@ -2313,7 +2426,7 @@ function TileReviewsRow() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    request<{ tile_reviews?: boolean }>("api/settings/labs").then(
+    request<LabsSettings>("api/settings/labs").then(
       (labs) => setOn(labs.tile_reviews ?? false),
       (e) => setError(errorText(e)),
     );
@@ -2355,7 +2468,7 @@ function TileReviewsRow() {
         type="checkbox"
         role="switch"
         className="local-switch"
-        disabled={on === null}
+        disabled={on === null || saving}
         checked={on ?? false}
         onChange={(event) => void choose(event.target.checked)}
       />
@@ -2410,7 +2523,7 @@ function JobConcurrencyRow() {
       <select
         id="job-concurrency"
         className={cn(SELECT_FIELD, "settings-select")}
-        disabled={value === null}
+        disabled={value === null || saving}
         value={value ?? MAX_JOB_CONCURRENCY}
         onChange={(e) => void choose(Number(e.target.value))}
       >
@@ -2424,20 +2537,27 @@ function JobConcurrencyRow() {
   );
 }
 
-type TimeLimits = { review_time_limit_minutes: number; run_time_limit_minutes: number };
+type TimeLimits = {
+  review_time_limit_minutes: number;
+  run_time_limit_minutes: number;
+  /** 0 is no limit. */
+  session_time_limit_minutes: number;
+};
 
-/** The daemon's defaults (config.DefaultReviewTimeout, DefaultRunTimeout). */
+/** The daemon's defaults (config.DefaultReviewTimeout, DefaultRunTimeout;
+ *  the session panel has no limit unless one is set). */
 const DEFAULT_TIME_LIMITS: TimeLimits = {
   review_time_limit_minutes: 10,
   run_time_limit_minutes: 30,
+  session_time_limit_minutes: 0,
 };
 
 /** The minutes offered, up to repos.MaxTimeLimit. */
 const TIME_LIMIT_CHOICES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
 
-/** How long a review, and any other agent run, may take before it stops.
- *  Runs have no call or token limit; a change applies to runs started after
- *  it. */
+/** How long a review, a fix or other agent run, and a turn of the session
+ *  panel may take before it stops. Runs have no call or token limit; a
+ *  change applies to runs started after it. */
 function TimeLimitRows() {
   const [value, setValue] = useState<TimeLimits | null>(null);
   const [saving, setSaving] = useState(false);
@@ -2451,6 +2571,8 @@ function TimeLimitRows() {
             settings.review_time_limit_minutes ?? DEFAULT_TIME_LIMITS.review_time_limit_minutes,
           run_time_limit_minutes:
             settings.run_time_limit_minutes ?? DEFAULT_TIME_LIMITS.run_time_limit_minutes,
+          session_time_limit_minutes:
+            settings.session_time_limit_minutes ?? DEFAULT_TIME_LIMITS.session_time_limit_minutes,
         }),
       (e) => setError({ key: "review_time_limit_minutes", text: errorText(e) }),
     );
@@ -2472,11 +2594,18 @@ function TimeLimitRows() {
       setSaving(false);
     }
   }
-  const row = (key: keyof TimeLimits, id: string, label: string, detail: string) => {
+  const row = (
+    key: keyof TimeLimits,
+    id: string,
+    label: string,
+    detail: string,
+    noLimit = false,
+  ) => {
     const current = value?.[key] ?? DEFAULT_TIME_LIMITS[key];
-    const choices = TIME_LIMIT_CHOICES.includes(current)
-      ? TIME_LIMIT_CHOICES
-      : [...TIME_LIMIT_CHOICES, current].sort((a, b) => a - b);
+    const offered = noLimit ? [0, ...TIME_LIMIT_CHOICES] : TIME_LIMIT_CHOICES;
+    const choices = offered.includes(current)
+      ? offered
+      : [...offered, current].sort((a, b) => a - b);
     return (
       <SettingRow
         label={label}
@@ -2486,13 +2615,13 @@ function TimeLimitRows() {
         <select
           id={id}
           className={cn(SELECT_FIELD, "settings-select")}
-          disabled={value === null}
+          disabled={value === null || saving}
           value={current}
           onChange={(e) => void choose(key, Number(e.target.value))}
         >
           {choices.map((minutes) => (
             <option key={minutes} value={minutes}>
-              {minutes} min
+              {minutes === 0 ? "No limit" : `${minutes} min`}
             </option>
           ))}
         </select>
@@ -2512,6 +2641,13 @@ function TimeLimitRows() {
         "run-time-limit",
         "Fix time limit",
         "How long a fix or a question to a review's agent may run before it stops. Feature builds save progress between separately bounded steps.",
+      )}
+      {row(
+        "session_time_limit_minutes",
+        "session-time-limit",
+        "Session time limit",
+        "How long one answer in the session panel may run before it stops. With no limit, it runs until it finishes or you stop it.",
+        true,
       )}
     </>
   );

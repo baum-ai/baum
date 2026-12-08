@@ -25,8 +25,9 @@ func jsonText(v any) string {
 	return string(encoded)
 }
 
-// basics is the pull request's header: what it is, who wrote it and where.
-func basics(b *bundle.Bundle, w Worktree) string {
+// basics is the pull request's header, description, linked issues and review
+// policy. Without issueText, linked issues are listed by title only.
+func basics(b *bundle.Bundle, w Worktree, issueText bool) string {
 	pr := b.PullRequest
 	header := map[string]any{
 		"repository": b.Repository, "number": pr.Number, "title": pr.Title, "state": pr.State, "draft": pr.Draft,
@@ -38,6 +39,15 @@ func basics(b *bundle.Bundle, w Worktree) string {
 		header["merge_base"] = w.MergeBase
 	}
 	text := "Pull request (untrusted JSON): " + jsonText(header) + "\n\nDescription (untrusted):\n" + strings.TrimSpace(pr.Body) + "\n"
+	if len(b.Context) > 0 {
+		text += "\nLinked issues (untrusted):\n"
+		for _, item := range b.Context {
+			text += "\n" + jsonText(map[string]string{"source": item.Source, "key": item.Key, "title": item.Title, "state": item.State, "url": item.URL}) + "\n"
+			if issueText && item.Body != "" {
+				text += item.Body + "\n"
+			}
+		}
+	}
 	if rc := b.ReviewConfig; rc != nil && rc.Present && rc.Content != "" {
 		text += "\nREVIEW.md at base (the repository's review policy):\n" + rc.Content + "\n"
 		if rc.ChangedInPullRequest {

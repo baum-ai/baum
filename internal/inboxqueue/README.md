@@ -16,13 +16,14 @@ over the daemon's state, read on each request:
 - the review groups, since a stacked pull request with an open member under it
   is not ready to merge;
 - the ui-state `inbox` record, whose snoozes (until a time, or while the head
-  stays the one it was held on) hide a pull request, and whose archives
-  (`archived`) hide one for good;
+  stays the one it was held on) hide a pull request, whose archives
+  (`archived`) hide one for good, and whose `steps` say which merged pull
+  requests the person follows and which of their steps are ticked;
 - the saved inboxes (`internal/inboxes`).
 
 ## Kinds
 
-Each open pull request is one item with a kind, which is also what an inbox's
+Each open pull request, and each merged one with steps left, is one item with a kind, which is also what an inbox's
 `waiting=` filter reads:
 
 - `review`, or `clone` when it needs a clone: the user's review is requested,
@@ -33,6 +34,11 @@ Each open pull request is one item with a kind, which is also what an inbox's
   push to);
 - `fix` with `fixing` set: their own that an agent is fixing now, which is not
   in the queue;
+- `setup`: a merged pull request (the entry may be historical) whose
+  after-merge steps the person follows (its key is in the ui-state `inbox`
+  record's `steps`) with some step of the latest review's `after_steps` not
+  ticked yet; archive and snooze apply as for any item, and it matches
+  `waiting=setup`;
 - `other`: someone else's that waits on nothing from them;
 - `""`: their own that waits on others.
 
@@ -40,7 +46,7 @@ Each open pull request is one item with a kind, which is also what an inbox's
 
 The total (`count`, and `{"waiting":N}` on `GET /api/index?view=waiting`) is
 the number of distinct items in the queue, neither snoozed nor archived: `review`, `clone`, and
-`fix`, `merge` and `update` without `fixing`. It is the same number as the
+`fix`, `merge` and `update` without `fixing`, and `setup`. It is the same number as the
 total on the app's sidebar Inbox heading, and this package is where that
 definition is kept. Saved inboxes play no part: the total includes pull
 requests that match no inbox, counts one in several inboxes once, and ignores

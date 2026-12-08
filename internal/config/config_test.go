@@ -61,10 +61,11 @@ func TestDefaultBudgetsAreTimeLimitsOnly(t *testing.T) {
 
 func TestBudgetsAreValidated(t *testing.T) {
 	cases := map[string]string{
-		"negative calls":     "[budgets]\nmax_calls = -1\n",
-		"negative tokens":    "[budgets]\nmax_tokens = -5\n",
-		"zero review limit":  "[budgets]\nreview_timeout = \"0s\"\n",
-		"negative run limit": "[budgets]\nrun_timeout = \"-1m\"\n",
+		"negative calls":         "[budgets]\nmax_calls = -1\n",
+		"negative tokens":        "[budgets]\nmax_tokens = -5\n",
+		"zero review limit":      "[budgets]\nreview_timeout = \"0s\"\n",
+		"negative run limit":     "[budgets]\nrun_timeout = \"-1m\"\n",
+		"negative session limit": "[budgets]\nsession_timeout = \"-1m\"\n",
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {

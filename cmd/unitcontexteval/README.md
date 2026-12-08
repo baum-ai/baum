@@ -28,7 +28,7 @@ Everything it reads is local, so it needs no GitHub token:
 It runs Claude Code with your sign-in, as the desktop app does, so run it on
 the host. Each pull request gets version 1, written without the unit
 context, and version 2, written with it, with the same prompt
-(`review-v2-public-v4`, or `review-staged-public-v7`) and no reuse between
+(`prompt.V2Version`, or `prompt.StagedVersion`) and no reuse between
 them. It stops starting reviews
 once the priced cost reaches `-max-cost-usd`: the cap is checked before
 each review, so the last one can pass it by its own cost. `-with-only` writes

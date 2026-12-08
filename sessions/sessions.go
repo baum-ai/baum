@@ -21,15 +21,10 @@ import (
 
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/workstats"
-	"github.com/baum-ai/baum/sessions/claudesession"
-	"github.com/baum-ai/baum/sessions/claudetranscript"
-	"github.com/baum-ai/baum/sessions/codexsession"
 	"github.com/baum-ai/baum/sessions/codextranscript"
 	"github.com/baum-ai/baum/sessions/collector"
 	"github.com/baum-ai/baum/sessions/collector/entire"
 	"github.com/baum-ai/baum/sessions/collector/model"
-	"github.com/baum-ai/baum/sessions/cursorsession"
-	"github.com/baum-ai/baum/sessions/cursortranscript"
 	"github.com/baum-ai/baum/sessions/session"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
@@ -532,69 +527,11 @@ func mapSession(s collector.Session) (*session.Graph, []string, error) {
 // mapSessionWith is mapSession reading transcripts through t, or decoding
 // each whole, with every line kept as read, when t is nil.
 func mapSessionWith(s collector.Session, t *tailCache) (*session.Graph, []string, error) {
-	switch s.Source {
-	case vendors.ClaudeCode:
-		var tree *claudetranscript.Tree
-		var err error
-		if t != nil {
-			tree, err = claudetranscript.DecodeLocalFilesWith(model.Files(s.Files), t.claude)
-		} else {
-			tree, err = claudetranscript.DecodeLocalFiles(model.Files(s.Files))
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("reading Claude Code transcripts: %w", err)
-		}
-		// Nothing reads the transcript's surveyed shape here, and the survey
-		// re-reads every line, so it is skipped.
-		graph, report, err := claudesession.BuildWith(tree, claudesession.BuildOptions{})
-		if err != nil {
-			return nil, nil, fmt.Errorf("mapping Claude Code session: %w", err)
-		}
-		if !report.Lines.Balanced() {
-			return nil, nil, fmt.Errorf("%w: %d of %d transcript lines", ErrUnbalanced, report.Lines.Accounted(), report.Lines.Total)
-		}
-		return graph, report.Notes, nil
-	case vendors.Codex:
-		var tree *codextranscript.Tree
-		var err error
-		if t != nil {
-			tree, err = codextranscript.DecodeFilesWith(model.Files(s.Files), t.codex)
-		} else {
-			tree, err = codextranscript.DecodeLocalFiles(model.Files(s.Files))
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("reading Codex rollouts: %w", err)
-		}
-		graph, report, err := codexsession.Build(tree)
-		if err != nil {
-			return nil, nil, fmt.Errorf("mapping Codex session: %w", err)
-		}
-		switch {
-		case !report.Records.Balanced():
-			return nil, nil, fmt.Errorf("%w: %d of %d rollout records", ErrUnbalanced, report.Records.Accounted(), report.Records.Total)
-		case report.UnsupportedTurns > 0:
-			return nil, nil, fmt.Errorf("%w: %d unsupported turns", ErrUnbalanced, report.UnsupportedTurns)
-		}
-		return graph, report.Notes, nil
-	case vendors.Cursor:
-		if len(s.Files) == 0 || s.Files[0].Data == nil {
-			return nil, nil, errors.New("the Cursor session carries no composer tree")
-		}
-		tree, err := cursortranscript.DecodeTreePayload(s.Files[0].Data)
-		if err != nil {
-			return nil, nil, fmt.Errorf("reading Cursor tree: %w", err)
-		}
-		graph, report, err := cursorsession.Build(tree)
-		if err != nil {
-			return nil, nil, fmt.Errorf("mapping Cursor session: %w", err)
-		}
-		if !report.Bubbles.Balanced() {
-			return nil, nil, fmt.Errorf("%w: %d of %d Cursor bubbles", ErrUnbalanced, report.Bubbles.Accounted(), report.Bubbles.Total)
-		}
-		return graph, report.Notes, nil
-	default:
-		return nil, nil, fmt.Errorf("no mapper for %q sessions", s.Source)
+	mapped, err := inspectWith(s, t, false)
+	if err != nil {
+		return nil, nil, err
 	}
+	return mapped.Graph, mapped.Notes, nil
 }
 
 // HasTranscript reports whether a graph records anything the agent did: a

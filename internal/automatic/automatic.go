@@ -208,7 +208,10 @@ type Overview struct {
 	PullRequests string `json:"pull_requests"`
 	// Updates is how automatic reviews follow later pushes: always, on_open
 	// or on_change (repos.Preferences.ReviewUpdates).
-	Updates      string   `json:"updates"`
+	Updates string `json:"updates"`
+	// MaxLines is the largest pull request, in changed lines, reviewed
+	// automatically; 0 is no limit (repos.Preferences.AutomaticLineLimit).
+	MaxLines     int      `json:"max_lines"`
 	Repositories []Status `json:"repositories"`
 }
 
@@ -236,6 +239,10 @@ type prState struct {
 	Requested bool   `json:"requested"`
 	TeamKnown bool   `json:"team_known"`
 	Draft     bool   `json:"draft,omitempty"`
+	// Lines is how many lines the pull request changes (additions plus
+	// deletions) in the latest snapshot; one over the automatic size limit
+	// gets no automatic review (tooLarge).
+	Lines int `json:"lines,omitempty"`
 	// Eligible is whether the latest snapshot allowed an automatic job.
 	Eligible bool `json:"eligible,omitempty"`
 	// Updated is when GitHub last saw activity on the PR, as the latest
@@ -487,6 +494,17 @@ func (s *Scheduler) enable(name string) *repoState {
 // the preferences narrow or widen that to every pull request or to the saved
 // inboxes (v.covers), and it is not a draft, not from a fork and not by an
 // author without known write access.
+// lines is how many lines a pull request changes, as GitHub counts them.
+func lines(pr discovery.PullRequest) int { return pr.Additions + pr.Deletions }
+
+// tooLarge reports whether a pull request changing n lines is over the
+// automatic size limit (repos.Preferences.AutomaticLineLimit). Its review
+// takes long enough, and costs enough, that the person starts it.
+func tooLarge(n int, prefs repos.Preferences) bool {
+	limit := prefs.AutomaticLineLimit()
+	return limit > 0 && n > limit
+}
+
 func eligible(pr discovery.PullRequest, v view) bool {
 	return v.covers(pr) && !pr.Draft && !pr.Fork && pr.AuthorHasWrite != nil && *pr.AuthorHasWrite
 }
@@ -547,7 +565,7 @@ func (s *Scheduler) Observe(ctx context.Context, snapshot discovery.Snapshot) {
 			// A run interrupted before this baseline (before an off, say) is
 			// not retried for the head it recorded: re-enabling catches up on
 			// nothing.
-			rs.PRs[pr.Number] = &prState{Head: pr.HeadSHA, Retried: pr.HeadSHA, Requested: pr.ReviewRequestedFromMe, TeamKnown: pr.TeamMembershipKnown, Draft: pr.Draft, Eligible: eligible(pr, v), Updated: pr.UpdatedAt}
+			rs.PRs[pr.Number] = &prState{Head: pr.HeadSHA, Retried: pr.HeadSHA, Requested: pr.ReviewRequestedFromMe, TeamKnown: pr.TeamMembershipKnown, Draft: pr.Draft, Lines: lines(pr), Eligible: eligible(pr, v), Updated: pr.UpdatedAt}
 		}
 		rs.AwaitingBaseline = false
 		s.save()
@@ -570,6 +588,7 @@ func (s *Scheduler) Observe(ctx context.Context, snapshot discovery.Snapshot) {
 		// Marking a draft ready for review counts as a trigger.
 		ready := previous.Head != "" && previous.Draft && !pr.Draft
 		previous.Head, previous.Requested, previous.TeamKnown, previous.Draft = pr.HeadSHA, pr.ReviewRequestedFromMe, pr.TeamMembershipKnown, pr.Draft
+		previous.Lines = lines(pr)
 		previous.Eligible, previous.Updated = eligible(pr, v), pr.UpdatedAt
 		switch {
 		case (newHead || newRequest || ready) && previous.Eligible && pr.HeadSHA != previous.Done:
@@ -670,7 +689,12 @@ func (s *Scheduler) CatchUp(ctx context.Context, n int) error {
 		for _, pr := range snapshot.PullRequests {
 			if eligible(pr, v) {
 				eligibleIn[name] = append(eligibleIn[name], pr)
-				candidates = append(candidates, candidate{name, pr})
+				// One over the size limit is not caught up: it would not
+				// be reviewed automatically, and a smaller one takes its
+				// place.
+				if !tooLarge(lines(pr), v.prefs) {
+					candidates = append(candidates, candidate{name, pr})
+				}
 			}
 		}
 	}
@@ -749,6 +773,8 @@ type work struct {
 	head    string
 	trigger string
 	waiting time.Time
+	// lines is how many lines the pull request changes (prState.Lines).
+	lines int
 }
 
 // Pass submits every pending job that is due. Exposed for tests.
@@ -846,7 +872,7 @@ func (s *Scheduler) Pass(ctx context.Context) {
 		}
 		for number, pr := range rs.PRs {
 			if pr.Pending != "" && !now.Before(pr.RetryAt) {
-				due = append(due, work{name, r, number, pr.Pending, pr.Trigger, pr.Waiting})
+				due = append(due, work{name, r, number, pr.Pending, pr.Trigger, pr.Waiting, pr.Lines})
 			}
 		}
 	}
@@ -920,6 +946,10 @@ func (s *Scheduler) submit(ctx context.Context, v view, w work, now time.Time) (
 	var job jobs.Job
 	head, rerr := reviewed(ctx, w.repo.clone, w.number)
 	switch {
+	case tooLarge(w.lines, v.prefs):
+		// Over the size limit: a person starts its review. It is not
+		// tried again until a new head (or request) makes it pending.
+		err = &jobs.NotAutomaticError{Reason: jobs.ReasonTooLarge}
 	case rerr == nil && head == w.head:
 		err = jobs.ErrDuplicate
 	case rerr == nil && head != "" && v.prefs.ReviewUpdates() == repos.UpdatesOnOpen:
@@ -943,6 +973,7 @@ func (s *Scheduler) submit(ctx context.Context, v view, w work, now time.Time) (
 	}
 	result := carryOn
 	notice := rs.Notice
+	before := *pr
 	var notAutomatic *jobs.NotAutomaticError
 	var notAllowed *jobs.NotAllowedError
 	quiet := false
@@ -986,8 +1017,12 @@ func (s *Scheduler) submit(ctx context.Context, v view, w work, now time.Time) (
 		s.log().Warn("automatic review not queued", "repository", w.name, "pr", w.number, "attempt", pr.Attempts, "error", err)
 	}
 	announce := notice != rs.Notice || (result == stopRepository && !quiet)
-	rs.Notice = notice
-	s.save()
+	// A pull request whose job is still running is submitted again on every
+	// pass, and changes nothing: the state is written only when it changed.
+	if *pr != before || notice != rs.Notice {
+		rs.Notice = notice
+		s.save()
+	}
 	status := s.status(w.name, w.repo, rs)
 	s.unlockState()
 	if announce {
@@ -1025,7 +1060,7 @@ func (s *Scheduler) Overview(ctx context.Context) (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
-	o := Overview{Enabled: v.prefs.Automatic, PullRequests: cmp.Or(v.prefs.PullRequests, "both"), Updates: v.prefs.ReviewUpdates(), Repositories: []Status{}}
+	o := Overview{Enabled: v.prefs.Automatic, PullRequests: cmp.Or(v.prefs.PullRequests, "both"), Updates: v.prefs.ReviewUpdates(), MaxLines: v.prefs.AutomaticLineLimit(), Repositories: []Status{}}
 	names := make([]string, 0, len(v.repos))
 	for name := range v.repos {
 		names = append(names, name)

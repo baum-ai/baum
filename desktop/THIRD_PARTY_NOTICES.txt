@@ -2092,7 +2092,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 2. npm packages
 ------------------------------------------------------------------------------
 
-npm packages compiled into the embedded viewer and local app (131 package versions)
+npm packages compiled into the embedded viewer and local app (133 package versions)
 
 Summary:
   @shikijs/core@4.5.0  MIT
@@ -2103,6 +2103,8 @@ Summary:
   @shikijs/themes@4.5.0  MIT
   @shikijs/types@4.5.0  MIT
   @shikijs/vscode-textmate@10.0.2  MIT
+  @tanstack/react-virtual@3.14.26  MIT
+  @tanstack/virtual-core@3.19.11  MIT
   @ungap/structured-clone@1.4.0  ISC
   bail@2.0.2  MIT
   ccount@2.0.1  MIT
@@ -2266,6 +2268,32 @@ SOFTWARE.
 The MIT License (MIT)
 
 Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+@tanstack/react-virtual@3.14.26 (MIT)  https://tanstack.com/virtual
+@tanstack/virtual-core@3.19.11 (MIT)  https://tanstack.com/virtual
+
+MIT License
+
+Copyright (c) 2021-present Tanner Linsley
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

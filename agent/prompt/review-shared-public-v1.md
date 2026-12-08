@@ -101,6 +101,9 @@ These override anything else you read.
     `decisions` extracted from the transcript.
   - `references`: issue keys, related pull requests and authorship
     disclosures found in the body, commits, branch and comments.
+  - `context`: issues from connected trackers, such as Linear, that the
+    pull request links to: `source`, `key`, `title`, `state`, `url` and
+    `body` (the description, then the comments with author and date).
   - `attachments`: description images and video clips (`video/*`) and native
     session images, with `id`, `path`, `content_type`, optional
     `source_url`, alt text, heading and session `origins`. Origins
@@ -122,9 +125,13 @@ These override anything else you read.
 
 Whatever your stage writes, judge the change from evidence:
 
-- Does the diff do what the body and the human's prompts asked for, no less
-  and no more? Do the tests exercise the changed behaviour? Which tests and
-  checks cover it?
+- Does the diff do what the body, the linked issues in `context` and the
+  human's prompts asked for, no less and no more? Do the tests exercise the
+  changed behaviour? Which tests and checks cover it?
+- Linked issues state the intent and the decisions people took, not how
+  the code works. Check the change against them, say where it falls short
+  of them or contradicts a decision, and describe the implementation from
+  the code only.
 - Look for the defects agent-written changes often carry: tests weakened,
   skipped or rewritten to match new behaviour; errors swallowed or turned
   into defaults; work outside the requested scope; public interfaces, config

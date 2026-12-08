@@ -44,6 +44,9 @@ type Local struct {
 	Registry *repos.Registry
 	// Groups holds review groups and units; nil refuses group jobs.
 	Groups *reviewgroups.Store
+	// Context reads connected services, such as Linear, for what a reviewed
+	// pull request links to; nil reads none.
+	Context assemble.Context
 	// UnitSources read a review unit's members for its review: sessions,
 	// Linear issues and features. Nil reads none.
 	UnitSources []reviewgroups.Source
@@ -464,7 +467,7 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 			backend.transcript = func(entry agent.TranscriptEntry) { writer.Add(ctx, entry) }
 		}
 	}
-	assembler := &assemble.Assembler{GitHub: l.Client, Git: clone, Fetcher: clone, Sessions: assemble.LocalSessions{Dir: clone.Dir(), Warn: io.Discard, Repo: clone}, Images: assemble.NewHTTPImageFetcher(nil), Warn: io.Discard}
+	assembler := &assemble.Assembler{GitHub: l.Client, Git: clone, Fetcher: clone, Sessions: assemble.LocalSessions{Dir: clone.Dir(), Warn: io.Discard, Repo: clone}, Images: assemble.NewHTTPImageFetcher(nil), Context: l.Context, Warn: io.Discard}
 	// An assembly which observes a changed head must stop before calling a model.
 	var guarded generate.Assembler = headAssembler{Assembler: assembler, head: p.HeadSHA}
 	var published generate.Versions = identityVersions{versions, manager}
@@ -479,7 +482,21 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 			if overrides, _, err := l.Registry.ResolvePrompts(ctx, p.Repository); err == nil {
 				system, _ := prompt.Triage(overrides)
 				progress(Progress{Phase: "checking", Backend: selected.Backend.Name(), Model: selected.Model})
-				if e := triage(ctx, triageInput{prefs: prefs, versions: versions, key: key, clone: clone, p: p, backend: selected.Backend, system: system}); e != nil {
+				// Only a review about to be kept is assembled here, to
+				// compare its images; the review written after assembles
+				// again.
+				attachments := func(ctx context.Context) ([]string, error) {
+					r, e := guarded.Assemble(ctx, assemble.Request{Repository: repository, Number: key.Number, Limits: assemble.LimitsFrom(caps)})
+					if e != nil {
+						return nil, e
+					}
+					ids := make([]string, 0, len(r.Bundle.Attachments))
+					for _, a := range r.Bundle.Attachments {
+						ids = append(ids, a.ID)
+					}
+					return ids, nil
+				}
+				if e := triage(ctx, triageInput{prefs: prefs, versions: versions, key: key, clone: clone, p: p, backend: selected.Backend, system: system, attachments: attachments}); e != nil {
 					return nil, e
 				}
 			}

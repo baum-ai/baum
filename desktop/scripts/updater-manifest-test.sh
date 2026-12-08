@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Tests scripts/updater-sign.sh and scripts/updater-manifest.sh with a
 # throwaway, password-protected key: a correctly signed release passes, and
-# every kind of tampering fails verification. Needs jq, minisign and base64
-# (the desktop-electron image has them); MINISIGN names another minisign, such
-# as the pinned one Check installs on macOS and Windows.
+# every kind of tampering fails verification. Needs jq, minisign, base64 and
+# Python 3 (the desktop-electron image has them); MINISIGN names another
+# minisign, such as the pinned one Check installs on macOS and Windows.
 set -euo pipefail
 
 scripts=$(cd "$(dirname "$0")" && pwd)
@@ -231,25 +231,48 @@ pass env PATH="$work/crlf-tools:$PATH" MINISIGN="$work/crlf-tools/minisign" "$ma
 # The bridge release: installed Tauri copies must parse latest.json, and the
 # macOS archive must hold the Electron app as the Tauri updater installs it.
 bridge=$work/bridge
-mkdir -p "$bridge/app/baum.app/Contents/MacOS" "$bridge/app/baum.app/Contents/Resources"
-echo exe >"$bridge/app/baum.app/Contents/MacOS/baum"
-chmod 0755 "$bridge/app/baum.app/Contents/MacOS/baum"
+mkdir -p "$bridge"
+# bridge_archive ROOT_STYLE EXECUTABLE_MODE WITH_ASAR
+# Set modes in the tar headers rather than relying on chmod on the host.
+bridge_archive() {
+  local python=python3
+  case "$(uname -s)" in
+    MINGW* | MSYS*) python=python ;;
+  esac
+  "$python" - "$@" >"$bridge/baum-desktop-darwin-universal.app.tar.gz" <<'PYTHON'
+import io
+import sys
+import tarfile
+
+root_style, mode, with_asar = sys.argv[1:]
+root = "./baum.app" if root_style == "dot" else "baum.app"
+
+
+def add(archive, name, data, permissions):
+    entry = tarfile.TarInfo(f"{root}/{name}")
+    entry.mode = permissions
+    entry.size = len(data)
+    archive.addfile(entry, io.BytesIO(data))
+
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as archive:
+    add(archive, "Contents/MacOS/baum", b"exe\n", int(mode, 8))
+    if with_asar == "yes":
+        add(archive, "Contents/Resources/app.asar", b"asar\n", 0o644)
+PYTHON
+}
 # bridge_manifest VERSION PUB_DATE
 bridge_manifest() {
   jq -n --arg url "$base/baum-desktop-darwin-universal.app.tar.gz" --arg version "$1" --arg date "$2" \
     '{version: $version, pub_date: $date, platforms: {"darwin-aarch64": {url: $url, signature: ""}}}' >"$bridge/latest.json"
 }
 bridge_manifest 1.2.3 2026-11-25T10:00:00Z
-tar -czf "$bridge/baum-desktop-darwin-universal.app.tar.gz" -C "$bridge/app" baum.app
+bridge_archive plain 0755 no
 fail "a macOS archive of the Tauri app" "it is not the Electron app" "$manifest" electron "$bridge"
-echo asar >"$bridge/app/baum.app/Contents/Resources/app.asar"
-tar -czf "$bridge/baum-desktop-darwin-universal.app.tar.gz" -C "$bridge/app" ./baum.app
+bridge_archive dot 0755 yes
 fail "an archive whose root is not baum.app" "outside a top-level baum.app" "$manifest" electron "$bridge"
-chmod 0644 "$bridge/app/baum.app/Contents/MacOS/baum"
-tar -czf "$bridge/baum-desktop-darwin-universal.app.tar.gz" -C "$bridge/app" baum.app
+bridge_archive plain 0644 yes
 fail "an archive whose executable lost its mode" "is not executable" "$manifest" electron "$bridge"
-chmod 0755 "$bridge/app/baum.app/Contents/MacOS/baum"
-tar -czf "$bridge/baum-desktop-darwin-universal.app.tar.gz" -C "$bridge/app" baum.app
+bridge_archive plain 0755 yes
 pass "$manifest" electron "$bridge"
 bridge_manifest 1.2 2026-11-25T10:00:00Z
 fail "a version tauri-plugin-updater cannot parse" "not a semantic version" "$manifest" electron "$bridge"

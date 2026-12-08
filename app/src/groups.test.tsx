@@ -502,6 +502,41 @@ it("sorts a group's row by the review time it shows", () => {
   ).toEqual([5, "g1"]);
 });
 
+it("puts a pull request in Ready to merge only when Up next would", () => {
+  const mine = (number: number, extra: Partial<Entry> = {}): Entry => {
+    const base = entry(number);
+    return {
+      ...base,
+      merge: "ready",
+      ...extra,
+      pull_request: { ...base.pull_request, authored_by_me: true, review_requested_from_me: false },
+    };
+  };
+  const rows = [
+    mine(10),
+    mine(11, { unresolved: 2 }),
+    mine(12, { checks: "running" }),
+    mine(13, { review: "changes_requested" }),
+    mine(14),
+  ];
+  // 14 is stacked on 10, which must merge first.
+  rows[0]!.pull_request.head_ref = "base";
+  rows[4]!.pull_request.base_ref = "base";
+  const buckets = inboxGroups(rows, [group([10, 14], { stack: true })]);
+  const ids = (id: string) =>
+    buckets
+      .find((b) => b.id === id)
+      ?.rows.map((r) => r.pull_request.number)
+      .sort();
+  // The stack's lowest pull request (10) is ready; 14 is not loose in Ready to merge.
+  expect(ids("ready")).toEqual([]);
+  expect(buckets.find((b) => b.id === "ready")?.groups[0]?.group.id).toBe("g1");
+  expect(ids("changes")).toEqual([11, 13]);
+  expect(ids("mine")).toEqual([12]);
+  const loose = inboxGroups(rows.slice(0, 4));
+  expect(loose.find((b) => b.id === "ready")?.rows.map((r) => r.pull_request.number)).toEqual([10]);
+});
+
 it("renders a group as one row with its members nested when expanded", async () => {
   entries = [entry(1), entry(2), entry(3)];
   groups = [group([2, 3], { outdated: true, version_count: 1 })];

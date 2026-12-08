@@ -9,6 +9,9 @@ export type Conflicts = {
   base_ref: string;
   base_sha: string;
   files: string[];
+  /** A clean merge whose branches share more than one merge base: git merges
+   *  it, and GitHub can go on reporting conflicts until the base is merged in. */
+  several_merge_bases?: boolean;
 };
 
 type Read = { conflicts?: Conflicts; error?: string };
@@ -68,10 +71,18 @@ export function ConflictingFiles({
   }
   const { files, base_ref: base } = read.conflicts;
   if (files.length === 0) {
-    return (
+    const target = base ? <code>{base}</code> : "its base";
+    // GitHub still says "conflicts" here. With one merge base it has yet to
+    // look again; with several it does not merge the pair as git does, and
+    // waiting changes nothing.
+    return read.conflicts.several_merge_bases ? (
       <p className="upnext-threads upnext-block-sub">
-        The branch now merges into {base ? <code>{base}</code> : "its base"} without conflicts;
-        GitHub has not caught up yet.
+        git merges the branch into {target} without conflicts, but GitHub reports conflicts because
+        the two share more than one merge base. Merge {target} into the branch and push to clear it.
+      </p>
+    ) : (
+      <p className="upnext-threads upnext-block-sub">
+        The branch now merges into {target} without conflicts; GitHub has not caught up yet.
       </p>
     );
   }

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { expectPanesScrollAlone } from "./pane-scroll";
 
 // The fixture daemon publishes its launch URL in its credential file.
 async function launchURL(): Promise<string> {
@@ -81,6 +82,7 @@ test("only the timeline's list scrolls; the panel, name and filters stay", async
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   expect((await frame.boundingBox())?.y).toBe(before);
   await expect(page.getByRole("heading", { name: "Timeline" })).toBeInViewport();
+  await expectPanesScrollAlone(page, '.timeline-log > [role="tabpanel"]:not([hidden])');
 });
 
 test("the keys back to the first feature bring its month back", async ({ page }) => {

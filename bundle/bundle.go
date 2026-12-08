@@ -25,6 +25,10 @@ type Bundle struct {
 	Threads    []Thread    `json:"threads"`
 	Sessions   []Session   `json:"sessions"`
 	References []Reference `json:"references"`
+	// Context holds what connected services, such as an issue tracker, say
+	// about the work the pull request links to: the intent and the decisions
+	// people took. Empty when no service is connected or none links.
+	Context []ContextItem `json:"context,omitempty"`
 	// Attachments are captured images, with description images first and native
 	// session images carrying their recorded origins.
 	// The byte fit counts them and never trims them.
@@ -101,6 +105,15 @@ type Commit struct {
 	// the comparison for Additions and Deletions; not part of the encoded
 	// bundle.
 	Parents []string `json:"-"`
+}
+
+// ChangedLines is how many lines the diff adds and removes.
+func (b *Bundle) ChangedLines() int {
+	n := 0
+	for _, h := range b.Diff {
+		n += h.Additions + h.Deletions
+	}
+	return n
 }
 
 // Hunk is one entry of the diff index.
@@ -335,6 +348,21 @@ type CommandEntry struct {
 	Program  string `json:"program"`
 	Category string `json:"category"`
 	Target   string `json:"target,omitempty"`
+}
+
+// ContextItem is one item a connected service holds that the pull request
+// links to, such as an issue, as its people wrote it.
+type ContextItem struct {
+	// Source names the service, such as "linear"; Kind what the item is,
+	// such as "issue".
+	Source string `json:"source"`
+	Kind   string `json:"kind"`
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	State  string `json:"state,omitempty"`
+	URL    string `json:"url,omitempty"`
+	// Body is the item's text with its discussion, capped by Fit.
+	Body string `json:"body,omitempty"`
 }
 
 // Reference is one extracted reference, extracted before redaction and

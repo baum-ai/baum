@@ -315,7 +315,7 @@ func (c *Client) query(ctx context.Context, host, operation string, q any, varia
 		}
 		wait, resumeAt, limited, retry := c.retryWait(err, attempt)
 		switch {
-		case limited && (!retry || attempt >= c.maxRetries || wait > c.maxWait):
+		case limited && (!retry || attempt >= c.maxRetries || wait > c.maxWait || outlastsDeadline(ctx, wait, c.now())):
 			return &RateLimitedError{ResumeAt: resumeAt, Err: err}
 		case !retry || attempt >= c.maxRetries:
 			if graphQLErrorType(err, "NOT_FOUND") {
@@ -360,6 +360,14 @@ func graphQLErrorType(err error, kind string) bool {
 		}
 	}
 	return false
+}
+
+// outlastsDeadline is whether waiting wait would run past ctx's deadline. The
+// request would then end in DeadlineExceeded, which hides the rate limit from
+// callers that pause on it, so it is reported as the limit at once.
+func outlastsDeadline(ctx context.Context, wait time.Duration, now time.Time) bool {
+	deadline, ok := ctx.Deadline()
+	return ok && wait > deadline.Sub(now)
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

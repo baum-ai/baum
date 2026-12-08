@@ -376,7 +376,7 @@ test("makes an inbox from a template, edits it, hides its count and deletes it w
       response.url().endsWith("/api/inboxes") &&
       response.request().postDataJSON().inboxes.length === 2,
   );
-  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await page.locator(".local-toast").getByRole("button", { name: "Undo" }).click();
   expect((await restored).ok()).toBe(true);
   await expect(inboxLink).toBeVisible();
   // It was saved by the daemon, not just drawn.

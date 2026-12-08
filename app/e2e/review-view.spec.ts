@@ -325,6 +325,41 @@ test("Where this fits opens a file whole beside the context when wide, in a dial
   expect(errors).toEqual([]);
 });
 
+test("Where this fits draws a long file's lines as they scroll into view", async ({ page }) => {
+  const errors = watchErrors(page);
+  // 5,000 lines, the widest in the middle, so the code's width must not
+  // depend on which lines are drawn.
+  const lines = Array.from({ length: 5_000 }, (_, n) =>
+    n === 2_500 ? `\t// ${"wide ".repeat(60)}` : `\tline${n + 1} := ${n}`,
+  );
+  await page.route(/\/api\/file\?/, (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path")!;
+    return route.fulfill({ json: { path, content: lines.join("\n"), truncated: false } });
+  });
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await open(page, `${PR7}&pane=section&section=context`);
+  await page.getByRole("button", { name: "daemon.go" }).click();
+  const code = page
+    .locator("[data-context-file]")
+    .getByRole("region", { name: "Contents of oss/internal/cli/daemon.go" });
+  await expect(code).toContainText("line1 := 0");
+  const drawn = () => code.locator(".local-file-line").count();
+  expect(await drawn()).toBeLessThan(300);
+  const width = await code.evaluate((box) => box.scrollWidth);
+  await code.evaluate((box) => {
+    box.scrollTop = box.scrollHeight;
+  });
+  await expect(code).toContainText("line5000 := 4999");
+  expect(await drawn()).toBeLessThan(300);
+  expect(await code.evaluate((box) => box.scrollWidth)).toBe(width);
+  // The row heights the list counts are the rows the page draws.
+  const last = code.locator(".local-file-line").last();
+  await expect(last.locator(".local-file-number")).toHaveText("5000");
+  const bottom = await code.evaluate((box) => box.getBoundingClientRect().bottom);
+  expect((await last.boundingBox())!.y).toBeLessThan(bottom);
+  expect(errors).toEqual([]);
+});
+
 test("a section keeps the reading measure until its side column opens, then takes the whole pane", async ({
   page,
 }) => {
@@ -886,16 +921,109 @@ test("k back to the first block, and to the first place, shows the review's head
   await expect.poll(top).toBe(0);
 });
 
-test("shows the linked issue beneath the pull request title", async ({ page }) => {
-  // Other tests disconnect the fixture's GitHub account. Supply its PR
-  // description here and exercise the daemon's provider registry and resolver.
-  await page.route("**/api/prs/description?*", (route) =>
-    route.fulfill({ json: { body: "Tracks https://linear.app/acme/issue/DEMO-42" } }),
+test("lists linked GitHub and Linear issues in the rail and opens one in the app", async ({
+  page,
+}) => {
+  const issues = [
+    {
+      id: "github:acme/demo#12",
+      provider: "github",
+      key: "#12",
+      title: "Reviews lose their place on reload",
+      state: "open",
+      url: "https://github.com/acme/demo/issues/12",
+      repository: "acme/demo",
+      number: 12,
+      closes: true,
+    },
+    {
+      id: "linear:DEMO-42",
+      provider: "linear",
+      key: "DEMO-42",
+      title: "Improve review navigation",
+      state: "In progress",
+      state_type: "started",
+      url: "https://linear.app/acme/issue/DEMO-42",
+    },
+  ];
+  await page.route("**/api/prs/issues?*", (route) => route.fulfill({ json: issues }));
+  await page.route("**/api/prs/issue?*", (route) => {
+    const id = new URL(route.request().url()).searchParams.get("id");
+    const issue = issues.find((each) => each.id === id)!;
+    return route.fulfill({
+      json: {
+        ...issue,
+        author: "sam",
+        created_at: "2026-11-30T10:00:00Z",
+        body: "Reloading the page **forgets** the section being read.",
+        labels: ["bug"],
+        comments_total: 1,
+        comments: [
+          {
+            author: "alex",
+            body: "Seen on the Files tab too.",
+            created_at: "2026-12-01T09:00:00Z",
+            url: "https://github.com/acme/demo/issues/12#issuecomment-1",
+          },
+        ],
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, PR7);
+  const rail = page.locator("#review-rail");
+  const group = rail.getByRole("button", { name: /^Linked issues/ });
+  await expect(group).toBeVisible();
+  // Each issue is a row of the group, below Commits.
+  const github = rail.getByRole("button", { name: /#12 Reviews lose their place on reload/ });
+  await expect(github).toBeVisible();
+  await expect(
+    rail.getByRole("button", { name: /DEMO-42 Improve review navigation/ }),
+  ).toBeVisible();
+  // The group lists them all in the pane.
+  await group.click();
+  const pane = page.locator("#review-section");
+  await expect(pane.getByRole("heading", { name: "Linked issues" })).toBeVisible();
+  await expect(pane.getByText("Closes on merge")).toBeVisible();
+  await expect(pane.getByText("In progress")).toBeVisible();
+  // An issue opens in the app, with its description and comments, and a way
+  // out to its tracker.
+  await github.click();
+  await expect(page).toHaveURL(/pane=issue&issue=github%3Aacme%2Fdemo%2312/);
+  await expect(
+    pane.getByRole("heading", { name: "Reviews lose their place on reload" }),
+  ).toBeVisible();
+  await expect(pane.getByText("forgets")).toBeVisible();
+  await expect(pane.getByText("Seen on the Files tab too.")).toBeVisible();
+  await expect(pane.getByRole("link", { name: "Open in GitHub" })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/demo/issues/12",
   );
-  await signedIn(page, PR7);
-  const issue = page.getByRole("link", { name: /DEMO-42 Improve review navigation/ });
-  await expect(issue).toHaveAttribute("href", "https://linear.app/acme/issue/DEMO-42");
-  await expect(issue).toContainText("In progress");
+  // The header no longer carries the issues.
+  await expect(page.locator(".local-group-link", { hasText: "DEMO-42" })).toHaveCount(0);
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(SHOTS, `linked-issue-${scheme}.png`) });
+    }
+    await group.click();
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(SHOTS, "linked-issues-light.png") });
+  }
+});
+
+test("leaves the rail without a Linked issues row when the pull request links none", async ({
+  page,
+}) => {
+  await page.route("**/api/prs/issues?*", (route) => route.fulfill({ json: [] }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, PR7);
+  const rail = page.locator("#review-rail");
+  await expect(rail.getByRole("button", { name: /^Commits/ })).toBeVisible();
+  await expect(rail.getByRole("button", { name: /^Linked issues/ })).toHaveCount(0);
 });
 
 test("a failed disconnect keeps the connection and can be tried again", async ({ page }) => {
@@ -977,4 +1105,114 @@ test("j and k step through a section's files, and read through one taller than t
     })
     .toBe(true);
   await expect(file).toHaveAttribute("data-review-block-active", "");
+});
+
+test("shows the pull request description on demand from the header button or d", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const assetUrl =
+    "https://github.com/user-attachments/assets/0f3b8c1e-5a4d-4e6f-9a7b-1c2d3e4f5a6b";
+  const attachmentId = "att_0123456789abcdef0123456789abcdef";
+  // 1x1 PNG served for the extracted PR description attachment.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await page.route(`**/api/attachments/${attachmentId}*`, (route) =>
+    route.fulfill({ contentType: "image/png", body: png }),
+  );
+  const longBody = [
+    "## Why",
+    "",
+    "Reviewers sometimes want the **author's original description**.",
+    "",
+    `![pairing-light](${assetUrl})`,
+    "",
+    ...Array.from(
+      { length: 24 },
+      (_, i) => `- Detail item ${i + 1}: enough content to make the description scroll smoothly.`,
+    ),
+  ].join("\n");
+  let reads = 0;
+  await page.route("**/api/prs/description?*", (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        body: longBody,
+        url: "https://github.com/acme/demo/pull/7",
+      },
+    });
+  });
+  await open(page, PR7, {
+    document: {
+      ...REVIEW_1303,
+      index: {
+        ...REVIEW_1303.index,
+        attachments: [
+          {
+            id: attachmentId,
+            position: 1,
+            source_url: assetUrl,
+            content_type: "image/png",
+            width: 320,
+            height: 240,
+            alt: "pairing-light",
+          },
+        ],
+      },
+    },
+  });
+  const trigger = page.getByRole("button", { name: "PR description" });
+  await expect(trigger).toBeVisible();
+  // The description is not shown inline by default.
+  await expect(page.getByText("author's original description")).toHaveCount(0);
+  const beforeOpen = reads;
+
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Description of #7" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Why" })).toBeVisible();
+  await expect(dialog.getByText("author's original description")).toBeVisible();
+  const img = dialog.getByRole("img", { name: "pairing-light" });
+  await expect(img).toBeVisible();
+  await expect
+    .poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(dialog.getByRole("link", { name: /View on GitHub/ })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/demo/pull/7",
+  );
+  expect(reads).toBeGreaterThan(beforeOpen);
+
+  // Close is not focused on open; the scrollable body takes focus so j/k scroll it.
+  const closeButton = dialog.getByRole("button", { name: "Close" });
+  const scroller = dialog.getByRole("document");
+  await expect(closeButton).not.toBeFocused();
+  await expect(scroller).toBeFocused();
+  const scrollTop = () => scroller.evaluate((el) => el.scrollTop);
+  expect(await scrollTop()).toBe(0);
+  await page.keyboard.press("j");
+  await expect.poll(scrollTop).toBeGreaterThan(0);
+  const afterDown = await scrollTop();
+  await page.keyboard.press("k");
+  await expect.poll(scrollTop).toBeLessThan(afterDown);
+
+  // Escape closes it and returns focus to the button.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  // Pressing d opens it from anywhere on the review page, and clicking the backdrop closes it.
+  await page.keyboard.press("d");
+  await expect(dialog).toBeVisible();
+  await expect(closeButton).not.toBeFocused();
+  await page.mouse.click(10, 10);
+  await expect(dialog).toHaveCount(0);
+
+  // Narrow viewport keeps no horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(trigger).toBeVisible();
+  expect(await overflows(page)).toBe(false);
 });

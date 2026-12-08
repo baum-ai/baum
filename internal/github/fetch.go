@@ -288,8 +288,19 @@ func (f partReader) reviewRequests(ctx context.Context) ([]reviewRequest, error)
 	})
 }
 
+// errCommitsTruncated is GitHub listing fewer commits than the pull request
+// has: it ends a pull request's commit list at 250 whatever hasNextPage says.
+// The commits read are kept, and the part is recorded unavailable so the list
+// is not taken for complete.
+type errCommitsTruncated struct{ read, total int }
+
+func (e *errCommitsTruncated) Error() string {
+	return fmt.Sprintf("GitHub listed %d of the pull request's %d commits", e.read, e.total)
+}
+
 func (f partReader) commits(ctx context.Context) ([]commitNode, error) {
-	return paginate(nil, func(cursor *string) ([]commitNode, pageInfo, error) {
+	total := 0
+	commits, err := paginate(nil, func(cursor *string) ([]commitNode, pageInfo, error) {
 		var q commitsQuery
 		if err := f.client.query(ctx, f.repo.Host, "PullRequestCommits", &q, f.variables(cursor)); err != nil {
 			return nil, pageInfo{}, err
@@ -301,12 +312,17 @@ func (f partReader) commits(ctx context.Context) ([]commitNode, error) {
 		if pr.HeadRefOID != f.head {
 			return nil, pageInfo{}, ErrHeadMoved
 		}
+		total = pr.Commits.TotalCount
 		nodes := make([]commitNode, 0, len(pr.Commits.Nodes))
 		for _, node := range pr.Commits.Nodes {
 			nodes = append(nodes, node.Commit)
 		}
 		return nodes, pr.Commits.PageInfo, nil
 	})
+	if err == nil && total > len(commits) {
+		return commits, &errCommitsTruncated{read: len(commits), total: total}
+	}
+	return commits, err
 }
 
 func (f partReader) comments(ctx context.Context) ([]issueComment, error) {

@@ -34,12 +34,14 @@ func logStarted(log *slog.Logger, j Job) {
 }
 
 // logFinished records how a job ended: a failed or interrupted one as a
-// warning, with the executor's error.
+// warning, with the executor's error. Its duration runs from started to the
+// job's UpdatedAt, both wall-clock times, so like the job's record and its
+// agent's process it counts time the computer slept.
 func logFinished(log *slog.Logger, j Job, started time.Time, err error) {
 	if log == nil {
 		return
 	}
-	attrs := append(jobAttrs(j), "state", j.State, "duration", time.Since(started).Round(time.Second), "calls", j.Calls, "tokens", j.Tokens)
+	attrs := append(jobAttrs(j), "state", j.State, "duration", j.UpdatedAt.Sub(started).Round(time.Second), "calls", j.Calls, "tokens", j.Tokens)
 	if j.Reason != "" {
 		attrs = append(attrs, "reason", j.Reason)
 	}

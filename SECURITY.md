@@ -101,7 +101,9 @@ decoded-byte limits. Unsupported or missing images are nonfatal diagnostics.
 Image bytes are sniffed as PNG/JPEG/GIF/WebP and session images above 40 million
 pixels are rejected. The shared capture limit is 20 images of at most 10 MiB
 each by default; description images come first and identical bytes share one
-copy while retaining their origins. Session images longer than 1568 px on a
+copy while retaining their origins. A file (or the same pages of it) a
+session read again after editing files contributes only its newest read,
+matched by a hash of its path and range. Session images longer than 1568 px on a
 side and at most 24 million pixels are decoded and re-encoded at that size
 when the result is smaller; colour profiles are not carried over. Saved
 versions share one stored copy of identical image bytes.
@@ -731,7 +733,11 @@ once per author per read of the threads) and trusts `write`, `maintain` and
 the owning organisation, whatever their access to this repository, and
 `COLLABORATOR` includes read and triage access. Comments by apps' bot accounts
 (review bots such as Copilot or CodeRabbit) are kept: an app is installed by
-someone who administers the repository. What a bot writes can follow from
+someone who administers the repository. Settings › Fixes narrows this for
+everyone's repositories: a list of bot logins to leave out, or the only bots to
+trust (logins compare without case or a `[bot]` suffix); with no list every bot
+is kept. The setting never trusts anyone more: it applies only to bots, and
+people still need push access. What a bot writes can follow from
 what it read, so its comments reach the agent like everyone's, as untrusted
 data under the rules below, and the workflow and credential checks apply to
 what the fix pushes. A permission GitHub does not answer
