@@ -3061,13 +3061,7 @@ function AgentEnvSection() {
         agent_env_masked?: Record<string, string>;
       }>("api/settings/agent-env", { agent_env: current, keep }, "PUT");
       load(answer.agent_env ?? current, answer.agent_env_masked ?? {});
-      setSource(
-        rows.length
-          ? "app"
-          : Object.keys(answer.agent_env ?? {}).length
-            ? "file"
-            : "",
-      );
+      setSource(rows.length ? "app" : Object.keys(answer.agent_env ?? {}).length ? "file" : "");
       setDone(true);
     } catch (e) {
       setError(errorText(e));

@@ -1945,10 +1945,14 @@ it("moves through Settings' sections and their controls from the keyboard", asyn
   expect(document.activeElement).toBe(again);
 });
 it("names the model a job ran, the one its calls reported for the agent's default", () => {
-  const attempts = [{ model: "" }, { model: "claude-opus-5-5" }] as NonNullable<Job["accounting"]>["attempts"];
+  const attempts = [{ model: "" }, { model: "claude-opus-5-5" }] as NonNullable<
+    Job["accounting"]
+  >["attempts"];
   const job = (model: string, accounting?: Job["accounting"]) => ({ model, accounting }) as Job;
   expect(jobModel(job("gpt-6-luna"))).toBe("gpt-6-luna");
-  expect(jobModel(job("", { usage: {} as never, charged_tokens: 0, attempts }))).toBe("claude-opus-5-5");
+  expect(jobModel(job("", { usage: {} as never, charged_tokens: 0, attempts }))).toBe(
+    "claude-opus-5-5",
+  );
   expect(jobModel(job(""))).toBe("");
 });
 it("edits the environment agents run with and shows server errors inline", async () => {

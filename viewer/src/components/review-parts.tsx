@@ -65,7 +65,10 @@ export function TierBadge({
 }) {
   if (unwritten && tier === "unrated" && risks === 0)
     return (
-      <Badge tone={tone ?? tierTone(tier)} title="The risks are found when the details are written.">
+      <Badge
+        tone={tone ?? tierTone(tier)}
+        title="The risks are found when the details are written."
+      >
         Risks not known yet
       </Badge>
     );
