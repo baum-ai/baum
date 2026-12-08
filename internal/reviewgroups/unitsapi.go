@@ -56,8 +56,10 @@ type UnitsAPI struct {
 	// lately. A key Linear did not find is in neither. Nil reads none.
 	Cached func(keys []string) (map[string]integrations.Issue, []string)
 	// Issues reads Linear issues by key from Linear, answering those it read
-	// by upper-case key, for POST /api/units/issues; nil reads none.
-	Issues func(ctx context.Context, keys []string) map[string]integrations.Issue
+	// by upper-case key and the keys whose request to Linear failed, for
+	// POST /api/units/issues; nil reads none. A key Linear does not know,
+	// or any key while Linear is not connected, is in neither.
+	Issues func(ctx context.Context, keys []string) (map[string]integrations.Issue, []string)
 	// Failures answers what failed in the last run of a repository's
 	// scopers, by scoper, for GET /api/units/scopers; nil answers none.
 	Failures func(repository string) map[string]string
@@ -387,9 +389,9 @@ const namedConfidence = 0.9
 
 // readIssues answers POST /api/units/issues {"keys":[...]}: the Linear issues
 // Linear reads of at most maxIssueReads keys, by upper-case key, and as
-// unread the keys Linear could not be read for (not connected, or a failed
-// request: Cached still has no answer for them). A key Linear does not know
-// is in neither.
+// unread the keys whose request to Linear failed, which the page offers to
+// read again. A key Linear does not know, or any key while Linear is not
+// connected, is in neither.
 func (h *UnitsAPI) readIssues(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Keys []string `json:"keys"`
@@ -397,19 +399,13 @@ func (h *UnitsAPI) readIssues(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	keys := req.Keys[:min(len(req.Keys), maxIssueReads)]
-	read := map[string]integrations.Issue{}
-	if h.Issues != nil && len(keys) > 0 {
-		read = h.Issues(r.Context(), keys)
-	}
-	unread := []string{}
-	if h.Cached != nil && len(keys) > 0 {
-		_, missing := h.Cached(keys)
-		for _, key := range missing {
-			if _, ok := read[key]; !ok {
-				unread = append(unread, key)
-			}
+	read, unread := map[string]integrations.Issue{}, []string{}
+	if h.Issues != nil && len(req.Keys) > 0 {
+		found, failed := h.Issues(r.Context(), req.Keys[:min(len(req.Keys), maxIssueReads)])
+		if found != nil {
+			read = found
 		}
+		unread = append(unread, failed...)
 	}
 	respond(w, http.StatusOK, map[string]any{"issues": read, "unread": unread})
 }

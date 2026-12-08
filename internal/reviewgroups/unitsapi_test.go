@@ -56,11 +56,12 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 				"DEMO-42": {Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42"},
 			}, []string{"DEMO-99", "DEMO-41"}
 		},
-		Issues: func(_ context.Context, keys []string) map[string]integrations.Issue {
+		// The request for DEMO-99 failed.
+		Issues: func(_ context.Context, keys []string) (map[string]integrations.Issue, []string) {
 			if !reflect.DeepEqual(keys, []string{"DEMO-99", "DEMO-41"}) {
 				t.Errorf("issues read for %v", keys)
 			}
-			return map[string]integrations.Issue{"DEMO-41": {Key: "DEMO-41", Title: "Header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"}}
+			return map[string]integrations.Issue{"DEMO-41": {Key: "DEMO-41", Title: "Header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"}}, []string{"DEMO-99"}
 		}}
 	get := func(query string) (int, map[string][]UnitView) {
 		rec := httptest.NewRecorder()
@@ -104,12 +105,8 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 		t.Errorf("no pr: %d", code)
 	}
 
-	// The page reads the pending issues from Linear. The read failed for
-	// DEMO-99, which nothing answers yet: it is unread, for the page to
-	// retry.
-	api.Cached = func(keys []string) (map[string]integrations.Issue, []string) {
-		return nil, []string{"DEMO-99"}
-	}
+	// The page reads the pending issues from Linear. The request for DEMO-99
+	// failed: it is unread, for the page to retry.
 	rec := httptest.NewRecorder()
 	api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/units/issues", strings.NewReader(`{"keys":["DEMO-99","DEMO-41"]}`)))
 	var read struct {
@@ -118,6 +115,15 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &read); err != nil || rec.Code != http.StatusOK || len(read.Issues) != 1 || read.Issues["DEMO-41"].Title != "Header" || !reflect.DeepEqual(read.Unread, []string{"DEMO-99"}) {
 		t.Errorf("issues read: %d %s", rec.Code, rec.Body)
+	}
+
+	// Without Linear connected nothing is read and nothing failed: a title
+	// naming UTF-8 lists no issue and no error.
+	api.Issues = func(context.Context, []string) (map[string]integrations.Issue, []string) { return nil, nil }
+	rec = httptest.NewRecorder()
+	api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/units/issues", strings.NewReader(`{"keys":["UTF-8"]}`)))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"issues":{},"unread":[]}` {
+		t.Errorf("not connected: %d %s", rec.Code, rec.Body)
 	}
 }
 

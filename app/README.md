@@ -1879,8 +1879,7 @@ the background once the line is drawn (`POST api/units/issues`, "Reading
 from Linear…" meanwhile), so the line never waits on Linear and its count is
 what opening it lists: an issue a pull request's branch or title only names
 counts while it is read, and drops out when Linear finds no such issue. When
-Linear could not be read for some (`unread`: not connected, or a failed
-request), they stay listed under "Some issues could not be read from
+a request to Linear failed for some (`unread`), they stay listed under "Some issues could not be read from
 Linear." with Retry, which reads them again. A
 session opens its transcript. Each line starts
 closed. The units are read again when the pull request changes and on the

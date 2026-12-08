@@ -119,8 +119,9 @@ var fixtureLinearIssues = map[string]integrations.Issue{
 	"DEMO-42": {Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL},
 }
 
-// fixtureUnitIssues reads DEMO-41 and DEMO-42, as a connected Linear would.
-func fixtureUnitIssues(_ context.Context, keys []string) map[string]integrations.Issue {
+// fixtureUnitIssues reads DEMO-41 and DEMO-42, as a connected Linear would;
+// no request fails.
+func fixtureUnitIssues(_ context.Context, keys []string) (map[string]integrations.Issue, []string) {
 	out := map[string]integrations.Issue{}
 	for _, key := range keys {
 		fixtureLinearRead.Store(key, true)
@@ -128,7 +129,7 @@ func fixtureUnitIssues(_ context.Context, keys []string) map[string]integrations
 			out[key] = issue
 		}
 	}
-	return out
+	return out, nil
 }
 
 // approvalUnitTitle names the fixture's unit for approving through the real

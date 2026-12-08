@@ -844,9 +844,9 @@ first, each a `UnitView` whose `choice` says which unit was chosen over it,
 with `chosen_over` when that is this one and `chosen_why` the rule that decided (none when a person's change decided).
 `POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
 answers `{"issues":{KEY: {key, title, state, url}}, "unread":[KEY]}` with
-those it read and, as `unread`, those Linear could not be read for (not
-connected or a failed request), which the page offers to read again; a key
-Linear does not know is in neither. The
+those it read and, as `unread`, those whose request to Linear failed,
+which the page offers to read again; a key Linear does not know, and any
+key while Linear is not connected, is in neither. The
 daemon mounts both beside `/api/groups`.
 
 `PATCH` goes through `API.Update`, which a chat's proposal to rename a group
