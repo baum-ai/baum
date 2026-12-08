@@ -4,7 +4,7 @@ import { Alert, Button } from "@baum/viewer/components/ui";
 import { Empty } from "@baum/viewer/components/states";
 import { ChevronLeftIcon } from "@baum/viewer/components/icons";
 import { SMALL } from "./action-classes";
-import { appURL, backTo, LocalRequestError, request } from "./api";
+import { appURL, backTo, LocalRequestError, request, type ReviewGroup } from "./api";
 import { useModal } from "./modal";
 import { PageBar } from "./shell";
 
@@ -169,10 +169,24 @@ export function ConfirmDialog({
   close: () => void;
 }) {
   const dialog = useModal();
+  const id = useId();
+  // Named and described for assistive technology, which does not always
+  // take a modal dialog's role from the element.
   return (
-    <dialog ref={dialog} onCancel={close} aria-label={title}>
-      <h2 className="text-lg font-semibold">{title}</h2>
-      <p className="my-3">{children}</p>
+    <dialog
+      ref={dialog}
+      onCancel={close}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-text`}
+    >
+      <h2 id={`${id}-title`} className="text-lg font-semibold">
+        {title}
+      </h2>
+      <p id={`${id}-text`} className="my-3">
+        {children}
+      </p>
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="compact" disabled={pending} onClick={close}>
           Cancel
@@ -188,6 +202,29 @@ export function ConfirmDialog({
       </div>
     </dialog>
   );
+}
+
+/** A group the list does not hold, read by its ID while `id` is set: a
+ *  unit no longer shown whose saved reviews its page still shows (read
+ *  only), or one the list has not caught up with yet. Undefined while
+ *  read, null when the daemon has none. Read again with `revision`. */
+export function useUnlistedGroup(id: string, revision: unknown) {
+  const [read, setRead] = useState<{ id: string; group: ReviewGroup | null }>();
+  useEffect(() => {
+    if (!id) return;
+    const abort = new AbortController();
+    request<ReviewGroup>(`api/groups/${encodeURIComponent(id)}`, undefined, "GET", abort.signal)
+      .then((group) => {
+        // Only an answer that is this group counts.
+        const found = group?.id === id && typeof group.repository === "string" ? group : null;
+        if (!abort.signal.aborted) setRead({ id, group: found });
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setRead((r) => (r?.id === id ? r : { id, group: null }));
+      });
+    return () => abort.abort();
+  }, [id, revision]);
+  return id && read?.id === id ? read.group : undefined;
 }
 
 /** The page of a group id the daemon does not have, or no longer has. A

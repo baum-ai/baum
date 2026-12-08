@@ -535,5 +535,14 @@ func (s *Store) UseUnit(ctx context.Context, id, from string) (Group, []Unit, er
 	if err != nil {
 		return Group{}, nil, err
 	}
+	// The units the person kept before, sharing the work, now name id as
+	// the unit chosen over them, as Choose would.
+	if len(taken) > 0 {
+		held, args := holding(taken)
+		if _, err := tx.ExecContext(ctx, `UPDATE units SET choice=? WHERE repository=? AND id<>? AND chosen=0 AND taken_from<>'' AND deleted=0 AND `+held,
+			append([]any{chosenOver(u) + " " + personWins, u.Repository, u.ID}, args...)...); err != nil {
+			return Group{}, nil, err
+		}
+	}
 	return u.Group(), replaced, tx.Commit()
 }

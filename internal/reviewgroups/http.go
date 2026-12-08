@@ -101,6 +101,9 @@ type View struct {
 	Approved []int      `json:"approved,omitempty"`
 	Overview *Overview  `json:"overview,omitempty"`
 	Unit     *UnitAbout `json:"unit,omitempty"`
+	// ReadOnly is a unit no longer shown (Store.Saved): its page shows its
+	// saved reviews and changes nothing.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // UnitAbout is what a review unit's view adds to a group's: its kind, intent
@@ -428,7 +431,7 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *API) get(w http.ResponseWriter, r *http.Request) {
-	g, unit, err := h.Store.Reviewable(r.Context(), r.PathValue("id"))
+	g, unit, saved, err := h.readable(r.Context(), r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -438,7 +441,20 @@ func (h *API) get(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	v.ReadOnly = saved
 	respond(w, http.StatusOK, v)
+}
+
+// readable reads what the routes that read a group's page and saved
+// reviews answer: a group or a shown unit (Reviewable), else a unit no
+// longer shown with saved versions (Store.Saved, saved true).
+func (h *API) readable(ctx context.Context, id string) (Group, *Unit, bool, error) {
+	g, unit, err := h.Store.Reviewable(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		g, unit, err = h.Store.Saved(ctx, id)
+		return g, unit, err == nil, err
+	}
+	return g, unit, false, err
 }
 
 // pickedRepository is the registry's identity of a picked repository, by
@@ -673,7 +689,7 @@ func (h *API) remove(w http.ResponseWriter, r *http.Request) {
 
 func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	g, _, err := h.Store.Reviewable(r.Context(), id)
+	g, _, _, err := h.readable(r.Context(), id)
 	if err != nil {
 		fail(w, err)
 		return
@@ -697,7 +713,7 @@ func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 // to read.
 func (h *API) version(w http.ResponseWriter, r *http.Request) (Group, store.Version, bool) {
 	id := r.PathValue("id")
-	g, _, err := h.Store.Reviewable(r.Context(), id)
+	g, _, _, err := h.readable(r.Context(), id)
 	if err == nil && g.Stack {
 		err = ErrStackOverview
 	}

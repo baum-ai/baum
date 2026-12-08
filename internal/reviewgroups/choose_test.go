@@ -348,13 +348,49 @@ func TestUsingAnotherGrouping(t *testing.T) {
 }
 
 func TestChooseLeavesAPersonsUnitTheyChoseAgainst(t *testing.T) {
+	// The person used "Between" over "Mine before", then "Mine now" over
+	// "Between": the unit kept first names the unit chosen now, not
+	// "Between".
 	before := candidate("m", ScoperManual, "Mine before", 1, 2)
-	before.TakenFrom, before.Chosen, before.Choice = "feature", false, `"Mine now" (Linear issue, yours) was chosen over it.`
+	before.TakenFrom, before.Chosen, before.Choice = "feature", false, `"Between" (sprint, yours) was chosen over it. A unit a person changed wins.`
+	between := candidate("b", ScoperManual, "Between", 1, 2)
+	between.TakenFrom, between.Chosen, between.Choice = "time_window", false, `"Mine now" (Linear issue, yours) was chosen over it. A unit a person changed wins.`
 	now := candidate("n", ScoperManual, "Mine now", 1, 2)
 	now.TakenFrom = "linear_issue"
-	got := Choose([]Unit{before, now, candidate("s", "session", "Session", 2)}, openPulls(1, 2))
-	if ids := chosenIDs(got); !slices.Equal(ids, []string{"n"}) || got[0].Choice != before.Choice ||
-		got[1].Choice != `A person changed it. Chosen over "Session" (agent session).` {
+	// One whose open work is done names no unit.
+	done := candidate("d", ScoperManual, "Done", 3)
+	done.TakenFrom, done.Chosen, done.Choice = "session", false, before.Choice
+	got := Choose([]Unit{before, between, now, candidate("s", "session", "Session", 2), done}, openPulls(1, 2))
+	if ids := chosenIDs(got); !slices.Equal(ids, []string{"n"}) ||
+		got[0].Choice != between.Choice || got[1].Choice != between.Choice || got[4].Choice != keptChoice ||
+		got[2].Choice != `A person changed it. Chosen over "Mine before" (feature, yours), "Between" (sprint, yours), "Session" (agent session).` {
+		t.Fatalf("chosen %v: %+v", ids, got)
+	}
+}
+
+// A unit holding only merged work keeps the choice made before: a new
+// unit holding some of that work never takes it, however it scores, and
+// one not chosen stays so. Only a person's unit takes its work.
+func TestChooseKeepsTheChoiceOfAUnitWithNoOpenWork(t *testing.T) {
+	session := candidate("s", "session", "Session", 1, 2, 3)
+	session.Choice = "No other unit holds its work."
+	issue := candidate("i", "linear_issue", "Issue", 3)
+	lost := candidate("l", "feature", "Lost", 1)
+	lost.Chosen, lost.Choice = false, `"Session" (agent session) was chosen over it. The firmer link wins: agent session.`
+	got := Choose([]Unit{session, issue, lost}, openPulls())
+	stays := `"Session" (agent session) was chosen over it. The unit chosen before stays.`
+	if ids := chosenIDs(got); !slices.Equal(ids, []string{"s"}) || got[2].Choice != stays || got[1].Choice != stays {
+		t.Fatalf("chosen %v: %+v", ids, got)
+	}
+	// A second run keeps it, now that the issue has a choice too.
+	if again := Choose(got, openPulls()); !slices.Equal(chosenIDs(again), []string{"s"}) {
+		t.Fatalf("a second run chose %v", chosenIDs(again))
+	}
+	// A unit of the person's holding its work wins over it.
+	mine := candidate("m", ScoperManual, "Mine", 2, 4)
+	mine.TakenFrom = "feature"
+	got = Choose([]Unit{session, mine}, openPulls(4))
+	if ids := chosenIDs(got); !slices.Equal(ids, []string{"m"}) || got[0].Choice != chosenOver(mine)+" "+personWins {
 		t.Fatalf("chosen %v: %+v", ids, got)
 	}
 }
@@ -539,5 +575,92 @@ func TestChooseNamesTheDecidingRule(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Using a third grouping after a second: the unit kept first names the
+// unit chosen now at once, not the one it replaced.
+func TestUsingAGroupingAgainRenamesWhatTheKeptUnitsLostTo(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	pulls := []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}
+	var ids []string
+	for _, scoper := range []string{"linear_issue", "session", "feature"} {
+		saved, err := s.ReplaceUnits(ctx, "acme/widgets", scoper, []Unit{{Title: scoper, Members: pulls}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, saved[0].ID)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.UseUnit(ctx, ids[1], ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.UseUnit(ctx, ids[2], ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	units, err := s.Candidates(ctx, "acme/widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"feature" (feature, yours) was chosen over it. ` + personWins
+	for _, u := range units {
+		if u.ID != ids[2] && u.Choice != want {
+			t.Errorf("%s: choice %q, want %q", u.Title, u.Choice, want)
+		}
+	}
+	// The next choice says the same.
+	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2)); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := s.Candidates(ctx, "acme/widgets")
+	for _, u := range again {
+		if u.ID != ids[2] && u.Choice != want {
+			t.Errorf("after choosing: %s: choice %q", u.Title, u.Choice)
+		}
+	}
+}
+
+// A settled unit not chosen comes back once the unit chosen over it is
+// gone; of two chosen ones sharing done work, one stays chosen; a firmer
+// one chosen before keeps its done work by that rule, not by firmness.
+func TestChooseSettledUnitsKeepDoneWorkInOneUnit(t *testing.T) {
+	issue := candidate("i", "linear_issue", "Issue", 1, 2)
+	issue.Choice = "No other unit holds its work."
+	session := candidate("s", "session", "Session", 1, 2)
+	session.Chosen, session.Choice = false, chosenOver(issue)+" The firmer link wins: Linear issue."
+	if got := Choose([]Unit{issue, session}, openPulls()); !slices.Equal(chosenIDs(got), []string{"i"}) {
+		t.Fatalf("with its winner: %v", chosenIDs(got))
+	}
+	// The issue unit is removed: the session unit is chosen again.
+	if got := Choose([]Unit{session}, openPulls()); !slices.Equal(chosenIDs(got), []string{"s"}) || got[0].Choice != "No other unit holds its work." {
+		t.Fatalf("without its winner: %+v", got)
+	}
+	// Both chosen, sharing #2: the better ranked keeps it.
+	both := candidate("s", "session", "Session", 2, 3)
+	both.Choice = "No other unit holds its work."
+	got := Choose([]Unit{both, issue}, openPulls())
+	if !slices.Equal(chosenIDs(got), []string{"i"}) || got[0].Choice != chosenOver(issue)+" The firmer link wins: Linear issue." {
+		t.Fatalf("two chosen: %+v", got)
+	}
+	// A project chosen before keeps its done work from a new, firmer issue
+	// unit: done work stays where it was chosen.
+	project := candidate("p", "linear_project", "Project", 4)
+	project.Choice = "No other unit holds its work."
+	got = Choose([]Unit{project, candidate("n", "linear_issue", "New issue", 4)}, openPulls())
+	if !slices.Equal(chosenIDs(got), []string{"p"}) || got[1].Choice != chosenOver(project)+" The unit chosen before stays." {
+		t.Fatalf("less firm: %+v", got)
+	}
+	// Two chosen before, as firm and as big: the older keeps it, and the
+	// choice says so rather than that it was chosen before.
+	older := candidate("o", "session", "Older", 5)
+	older.Choice = "No other unit holds its work."
+	newer := candidate("y", "session", "Newer", 5)
+	newer.Choice, newer.CreatedAt = older.Choice, older.CreatedAt.Add(time.Hour)
+	got = Choose([]Unit{newer, older}, openPulls())
+	if !slices.Equal(chosenIDs(got), []string{"o"}) || got[0].Choice != chosenOver(older)+" The unit made first wins." {
+		t.Fatalf("as firm: %+v", got)
 	}
 }

@@ -88,7 +88,7 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	wantIssues := []UnitIssue{
 		{Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42", Why: Why{"prompt", 0.9, "Named."}},
 		{Key: "DEMO-99", Pending: true, Why: Why{"prompt", 0.9, "Named."}},
-		{Key: "DEMO-41", Pending: true, Why: Why{"named_by", 1, "Named by the branch or title of #3."}},
+		{Key: "DEMO-41", Pending: true, Why: Why{"named_by", 0.9, "Named by the branch or title of #3."}},
 	}
 	if !reflect.DeepEqual(u.Issues, wantIssues) {
 		t.Errorf("issues = %+v", u.Issues)
@@ -213,8 +213,8 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
 		t.Errorf("missing unit: %d %s", rec.Code, rec.Body)
 	}
-	// A unit its scoper dropped says it was a unit, unless it has saved
-	// reviews.
+	// A unit its scoper dropped says it was a unit; one with saved reviews
+	// still opens, read only.
 	dropped, err := s.ReplaceUnits(ctx, "acme/demo", "linear", []Unit{{Title: "Gone", Members: []Member{{Ref: PullRequestRef(31)}}}, {Title: "Reviewed", Members: []Member{{Ref: PullRequestRef(32)}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -225,11 +225,35 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if _, err := s.ReplaceUnits(ctx, "acme/demo", "linear", nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ id, code string }{{dropped[0].ID, "unit_removed"}, {dropped[1].ID, "not_found"}} {
-		rec = httptest.NewRecorder()
-		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+c.id, nil))
-		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"`+c.code+`"`) {
-			t.Errorf("removed unit %s: %d %s", c.id, rec.Code, rec.Body)
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+dropped[0].ID, nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"unit_removed"`) {
+		t.Errorf("removed unit: %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+dropped[1].ID, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+dropped[1].ID+`"`) {
+		t.Errorf("removed unit with saved reviews: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestUnitsAPIAnswersWhatFailedInTheScopersLastRuns(t *testing.T) {
+	api := &UnitsAPI{Store: openStore(t)}
+	read := func() string {
+		rec := httptest.NewRecorder()
+		api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/scopers?repository=acme/demo", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+	if got := read(); got != `{"failures":{}}` {
+		t.Fatal(got)
+	}
+	api.Failures = func(repository string) map[string]string {
+		return map[string]string{"time_window": repository + ": no default branch"}
+	}
+	if got := read(); got != `{"failures":{"time_window":"acme/demo: no default branch"}}` {
+		t.Fatal(got)
 	}
 }

@@ -56,7 +56,13 @@ var catchAllTitle = regexp.MustCompile(` and \d+ more$`)
 //
 //   - A unit a person took over is always chosen, before the others, so a
 //     unit competing with it never is; unless the person chose another
-//     unit over it (Store.UseUnit), which leaves it as it is.
+//     unit over it (Store.UseUnit), which stays not chosen and records the
+//     unit now chosen over it.
+//   - A unit holding no open work that an earlier choice decided keeps
+//     that choice while it can: one chosen goes right after the person's
+//     units (ranked among such units), so done work stays where it was and
+//     a new unit never takes it; one not chosen goes last, and is chosen
+//     again once no chosen unit holds any of its work (its winner removed).
 //   - The others are taken best score first, and a unit is chosen unless it
 //     competes with one chosen before it. Ties go to the firmer scoper, then
 //     the older unit, then the lower ID, so the choice is the same every
@@ -92,20 +98,28 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	}
 	scores := make([]float64, len(out))
 	covers := make([]float64, len(out))
-	var people, rest []int
+	// settled are the units holding no open work that an earlier choice
+	// decided, chosen (kept) and not (lost).
+	var people, kept, rest, kept0, lost []int
 	for i, u := range out {
-		// A unit of the person's that another of theirs was chosen over
-		// ("Use this grouping") stays as it is.
-		if u.TakenFrom != "" && !u.Chosen {
-			continue
-		}
-		if u.TakenFrom != "" {
+		if u.TakenFrom != "" && u.Chosen {
 			people = append(people, i)
 			continue
 		}
 		covers[i] = coverage(u, live[i], firmest, issues)
 		scores[i] = score(u, covers[i])
-		rest = append(rest, i)
+		switch {
+		// A unit of the person's that another of theirs was chosen over
+		// ("Use this grouping") stays not chosen.
+		case u.TakenFrom != "":
+			kept = append(kept, i)
+		case settled(u, live[i], all[i]) && u.Chosen:
+			kept0 = append(kept0, i)
+		case settled(u, live[i], all[i]):
+			lost = append(lost, i)
+		default:
+			rest = append(rest, i)
+		}
 	}
 	// A whole unit (not a sprint, a split or a catch-all) with two or more
 	// open pull requests that holds all of another unit's open work and
@@ -126,13 +140,16 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 			}
 		}
 	}
-	slices.SortStableFunc(rest, func(a, b int) int {
+	rank := func(a, b int) int {
 		return cmp.Or(
 			cmp.Compare(scores[b], scores[a]),
 			cmp.Compare(firmness[out[b].Scoper], firmness[out[a].Scoper]),
 			out[a].CreatedAt.Compare(out[b].CreatedAt),
 			strings.Compare(out[a].ID, out[b].ID))
-	})
+	}
+	slices.SortStableFunc(rest, rank)
+	slices.SortStableFunc(kept0, rank)
+	slices.SortStableFunc(lost, rank)
 	// takenLive and takenAll name the chosen unit holding each piece of
 	// work, of its open work and of all of it.
 	takenLive, takenAll := map[Ref]int{}, map[Ref]int{}
@@ -140,7 +157,10 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	for i := range winner {
 		winner[i] = -1
 	}
-	for _, i := range append(people, rest...) {
+	// A settled unit chosen goes before the others, so a new unit holding
+	// some of its done work never takes it; one not chosen goes last, so it
+	// is chosen again only when no chosen unit holds any of its work.
+	for _, i := range slices.Concat(people, kept0, rest, lost) {
 		if out[i].TakenFrom == "" {
 			against, refs := takenLive, live[i]
 			if len(live[i]) == 0 {
@@ -167,6 +187,20 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 			if _, ok := takenLive[ref]; !ok {
 				takenLive[ref] = i
 			}
+		}
+	}
+	// A unit the person kept names the chosen unit now holding its open
+	// work, so its choice never names one chosen no more.
+	for _, i := range kept {
+		for _, ref := range live[i] {
+			if j, ok := takenLive[ref]; ok {
+				winner[i] = j
+				break
+			}
+		}
+		out[i].Choice = keptChoice
+		if winner[i] >= 0 {
+			out[i].Choice = chosenOver(out[winner[i]]) + " " + why(units, winner[i], i, live, covers)
 		}
 	}
 	for i := range out {
@@ -199,8 +233,18 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 // can find the choices naming it by this prefix.
 func chosenOver(u Unit) string { return describe(u) + " was chosen over it." }
 
+// settled reports whether u, with its open work live and all its work all,
+// holds only done work and was decided by an earlier choice.
+func settled(u Unit, live, all []Ref) bool {
+	return len(live) == 0 && len(all) > 0 && u.Choice != ""
+}
+
 // personWins is the rule by which a unit a person changed is chosen.
 const personWins = "A unit a person changed wins."
+
+// keptChoice is the choice of a unit the person kept whose open work no
+// chosen unit holds.
+const keptChoice = "You chose another grouping over it."
 
 // why names the rule by which units[w] was chosen over units[l], from the
 // part of their scores that decided it, as Choose ranks them; covers are
@@ -212,6 +256,9 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 	switch {
 	case won.TakenFrom != "":
 		return personWins
+	case len(live[w]) == 0 && won.Chosen && won.Choice != "" && (!lost.Chosen || lost.Choice == ""):
+		// Done work stays in the unit chosen for it before.
+		return "The unit chosen before stays."
 	case won.Scoper == "linear_issue" && lost.Scoper == "linear_project":
 		return "A Linear issue wins over its project."
 	case contains(won, live[w], live[l]):
@@ -231,7 +278,7 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 		return "The unit grouping more of the work wins."
 	case firmer > 0 && firmer+more > 0:
 		return "The firmer link wins: " + cmp.Or(scoperNames[won.Scoper], won.Scoper) + "."
-	case won.Chosen && won.Choice != "":
+	case won.Chosen && won.Choice != "" && (!lost.Chosen || lost.Choice == ""):
 		return "The unit chosen before stays."
 	case won.CreatedAt.Before(lost.CreatedAt):
 		return "The unit made first wins."

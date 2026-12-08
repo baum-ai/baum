@@ -132,6 +132,7 @@ import { CommandText, useCopy } from "./desktop/terminal-setup";
 import { useModal } from "./modal";
 import { ReportProblemDialog } from "./report-problem";
 import { LoadingStatus } from "./nine-dots";
+import { useVisibleInterval } from "./visible-interval";
 import { isCustom, PromptList, promptsNeedAttention } from "./prompt-editor";
 import { AppearanceSection } from "./settings-appearance";
 import { TileLibrarySection } from "./settings-tiles";
@@ -2337,6 +2338,7 @@ export function SettingsPage({
                   key={defaults.backend}
                   defaults={defaults}
                   agents={agents}
+                  automaticOn={automatic.enabled}
                 />
               </>
             ) : (
@@ -2745,15 +2747,25 @@ function ZoomSection() {
   );
 }
 
+/** What extraction and the groupings that read it say while automatic
+ *  reviews are off globally (Never), which pauses them (the tray's pause
+ *  turns it off too). */
+const PAUSED_EXTRACTION =
+  "Paused while Review pull requests automatically is Never: pick another choice above to extract again.";
+
 /** Data extraction, decision capture and the feature log: the switch, the
  *  agent and the model, saved as they change like the review settings. */
 function DecisionSettingsSection({
   defaults,
   agents = {},
+  automaticOn = true,
 }: {
   defaults: ReviewDefaults;
   /** Agents the desktop app found not installed or signed out. */
   agents?: AgentStates;
+  /** Whether automatic reviews are on: off, the global switch pauses
+   *  extraction too. */
+  automaticOn?: boolean;
 }) {
   const [saved, setSaved] = useState<DecisionSettings | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -2825,7 +2837,12 @@ function DecisionSettingsSection({
         <SettingRow
           label="Extract decisions and features"
           htmlFor="decisions-enabled"
-          detail="Shows the decisions beside each pull request and the features in Timeline."
+          detail={
+            <>
+              Shows the decisions beside each pull request and the features in Timeline.
+              {automaticOn ? null : <span className="settings-caution"> {PAUSED_EXTRACTION}</span>}
+            </>
+          }
         >
           <input
             id="decisions-enabled"
@@ -2839,7 +2856,14 @@ function DecisionSettingsSection({
         <SettingRow
           label="Extract session goals"
           htmlFor="decisions-scope"
-          detail="Reads what each agent session set out to do, in every repository, to group its pull requests into review units. Turned off, existing session units stay but are no longer updated. A repository's Agent sessions grouping only hides its session units."
+          detail={
+            <>
+              Reads what each agent session set out to do, in every repository, to group its pull
+              requests into review units. Turned off, existing session units stay but are no longer
+              updated. A repository's Agent sessions grouping only hides its session units.
+              {automaticOn ? null : <span className="settings-caution"> {PAUSED_EXTRACTION}</span>}
+            </>
+          }
         >
           <input
             id="decisions-scope"
@@ -3451,6 +3475,10 @@ function RepositoryReviews({
     });
   };
   const notice = status ? automaticNotice(status) : null;
+  const failures = useScoperFailures(clone.repository, storedKey);
+  // The global switch off pauses decision capture and session goals, which
+  // the session and feature groupings read.
+  const paused = automatic !== null && !automatic.enabled;
   return (
     <section aria-labelledby="repository-reviews-heading" className="settings-section">
       <SectionHead
@@ -3500,7 +3528,12 @@ function RepositoryReviews({
         <SettingRow
           label="Capture decisions"
           htmlFor="repository-decisions"
-          detail="Read the decisions of agent sessions in this repository."
+          detail={
+            <>
+              Read the decisions of agent sessions in this repository.
+              {paused ? <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span> : null}
+            </>
+          }
         >
           <input
             id="repository-decisions"
@@ -3534,9 +3567,22 @@ function RepositoryReviews({
               label={name}
               htmlFor={`repository-unit-scoper-${scoper}`}
               detail={
-                !draft.decisions && (scoper === "session" || scoper === "feature")
-                  ? `${detail} Needs Capture decisions.`
-                  : detail
+                <>
+                  {/* Both groupings read decision capture: off says so,
+                      else the global switch's pause does. */}
+                  {!draft.decisions && (scoper === "session" || scoper === "feature")
+                    ? `${detail} Needs Capture decisions.`
+                    : detail}
+                  {paused && draft.decisions && (scoper === "session" || scoper === "feature") ? (
+                    <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span>
+                  ) : null}
+                  {draft.scopers.includes(scoper) && failures[scoper] ? (
+                    <span className="settings-caution" role="status">
+                      {" "}
+                      Its last run failed: {failures[scoper]}
+                    </span>
+                  ) : null}
+                </>
               }
             >
               <input
@@ -3594,6 +3640,32 @@ function RepositoryReviews({
       </p>
     </section>
   );
+}
+
+/** What the repository settings say while automatic reviews are off
+ *  globally (Never). */
+const PAUSED_IN_SETTINGS = "Paused while automatic reviews are set to Never in Settings › Reviews.";
+
+/** What failed in the last run of each of a repository's unit scopers, by
+ *  scoper: read with its settings and every 10 seconds while shown, as the
+ *  scopers run in the background after a change. A failed read, or an
+ *  older daemon, has none. */
+function useScoperFailures(repository: string, revision: string) {
+  const [failures, setFailures] = useState<Record<string, string>>({});
+  const read = useCallback(
+    () =>
+      request<{ failures?: Record<string, string> }>(
+        `api/units/scopers?repository=${encodeURIComponent(repository)}`,
+      )
+        .then((answer) => setFailures(answer.failures ?? {}))
+        .catch(() => setFailures({})),
+    [repository],
+  );
+  useEffect(() => {
+    void read();
+  }, [read, revision]);
+  useVisibleInterval(() => void read(), 10_000);
+  return failures;
 }
 
 /** The scopers a repository runs, in the setting's order: the daemon

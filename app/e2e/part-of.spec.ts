@@ -26,10 +26,10 @@ test("a pull request in a unit shows it, with each member and why it is there", 
   const toggle = unitToggles(page);
   await expect(toggle).toHaveCount(1);
   await expect(toggle).toHaveText(
-    // DEMO-42 was read from Linear lately and DEMO-99 is a member; DEMO-41,
-    // which #3's branch names, counts once Linear has read it, which starts
-    // at once, folded or not, so the count does not change on opening.
-    /Feature\s*Reuse the hosted review viewer\s*2 to review · 1 merged · 3 issues/,
+    // The badge leads with what grouped the unit. DEMO-42 was read from
+    // Linear lately and DEMO-99 is a member; DEMO-41, which #3's branch
+    // names, counts before Linear reads it.
+    /Agent session · Feature\s*Reuse the hosted review viewer\s*2 to review · 1 merged · 3 issues/,
   );
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
@@ -57,8 +57,8 @@ test("a pull request in a unit shows it, with each member and why it is there", 
     "href",
     "https://linear.app/acme/issue/DEMO-42",
   );
-  // The issues not read lately were read: DEMO-41 joined and Linear did not
-  // find DEMO-99, which keeps its key.
+  // Opening the unit reads the issues not read lately: DEMO-41 is read and
+  // Linear does not find DEMO-99, which keeps its key. The count stays.
   await expect(toggle).toHaveText(/2 to review · 1 merged · 3 issues/);
   await expect(unit.getByRole("link", { name: "Extract the review header" })).toHaveCount(2);
   await expect(unit.getByText("DEMO-99")).toBeVisible();
@@ -93,7 +93,7 @@ test("a pull request in several units lists each, and one in none shows no strip
   // Units made together have no order between them.
   const fix = unitToggles(page).filter({ hasText: "Keep the review head readable when narrow" });
   await expect(fix).toHaveText(
-    /Fix\s*Keep the review head readable when narrow\s*1 to review · 1 merged/,
+    /Agent session · Fix\s*Keep the review head readable when narrow\s*1 to review · 1 merged/,
   );
   await fix.click();
   const unit = page.getByRole("region", { name: "Unit Keep the review head readable when narrow" });

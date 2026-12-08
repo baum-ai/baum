@@ -28,7 +28,7 @@ import {
   type ViewerLinkProps,
 } from "@baum/viewer/navigation";
 import { CloneActions, type FoundClones } from "./repositories";
-import { ConfirmDialog, GroupMissing, NameDialog } from "./group-dialogs";
+import { ConfirmDialog, GroupMissing, NameDialog, useUnlistedGroup } from "./group-dialogs";
 import { Inbox, UpdatedAgo } from "./inbox";
 import { ListSection } from "./list";
 import {
@@ -1094,6 +1094,13 @@ function Workspace({ url }: { url: UrlState }) {
   // reads, so what changes meanwhile is counted on coming back.
   const pullPage = page === "inbox" || page === "pulls";
   const openGroup = pullPage && groupId ? groups.find((group) => group.id === groupId) : undefined;
+  // A group page the list does not hold reads its group alone: a unit no
+  // longer shown keeps its saved reviews readable.
+  const listedGroup = groupId ? groups.find((group) => group.id === groupId) : undefined;
+  const unlistedGroup = useUnlistedGroup(
+    groupId && !listedGroup && !loading && !groupsError ? groupId : "",
+    revision,
+  );
   const activity = usePullActivity(
     snapshot.entries,
     conversations.loaded && !conversations.error ? conversations.list : null,
@@ -2073,7 +2080,7 @@ function Workspace({ url }: { url: UrlState }) {
             <ManageInboxesPage {...inboxPageProps} />
           ) : groupId ? (
             (() => {
-              const group = groups.find((g) => g.id === groupId);
+              const group = listedGroup ?? unlistedGroup;
               return group ? (
                 // A unit's page reads its members again on the decisions
                 // event, as the pull request page's "Part of" does.
@@ -2112,7 +2119,7 @@ function Workspace({ url }: { url: UrlState }) {
                     }
                   />
                 </DecisionsRevision.Provider>
-              ) : loading ? (
+              ) : loading || (unlistedGroup === undefined && !groupsError) ? (
                 <LoadingStatus block>Loading review group…</LoadingStatus>
               ) : groupsError ? (
                 <section>

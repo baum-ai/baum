@@ -506,7 +506,12 @@ reviews, approves or merges units (`Units` with no scoper, `AllUnits`,
 `UnitsOfPullRequest`, `UnitsOfSession`, `Unit`, `Reviewable`) reads chosen
 units alone, so they get no list row, "Part of" line, automatic review,
 approval or merge. Saving a review reads any live unit, so a review
-that finishes after its unit lost the choice is kept. Groups (stacks and the person's groups) are not choices:
+that finishes after its unit lost the choice is kept. A unit no longer
+shown, not chosen or removed, that has saved versions stays readable
+(`Store.Saved`): `GET /api/groups/{id}` answers it with `read_only` true,
+and its `versions`, `document`, `patch` and `file` routes and
+`GET /api/units/{id}` answer as for a shown unit, so its page shows its
+saved reviews and changes nothing. Groups (stacks and the person's groups) are not choices:
 they are always shown, as before.
 
 - Two units compete when they share open work (an open pull request, or a
@@ -552,6 +557,22 @@ they are always shown, as before.
   Linear project wins nothing by size over work its issues' units hold."
   where it lost to a unit holding less (a sprint's "A sprint wins nothing
   by size over work a firmer unit holds.").
+- A unit holding only merged or closed pull requests that an earlier
+  choice decided keeps that choice while it can. One chosen is taken right
+  after the person's units (ranked among such units, so of two sharing done
+  work one stays chosen), and a new unit sharing that work never takes it
+  ("The unit chosen before stays."); only a unit a person changed does. One
+  not chosen is taken last, so it is chosen again once no chosen unit holds
+  any of its work, as when the unit chosen over it was removed. So done
+  work stays where it was chosen, even a settled Linear project's from a
+  new issue unit: the one exception to an issue unit winning over its
+  project. Each piece of done work is in one chosen unit among the units
+  without open work; a unit with open work competes on that work only and
+  may share a merged pull request with a settled unit.
+- A unit of the person's that another was chosen over with `use` records
+  the unit now holding its open work ("You chose another grouping over
+  it." when none does), so its choice never names a unit chosen no more;
+  `use` updates those sharing the work it took at once.
 - A unit without a pull request or commit competes with none and is
   chosen.
 
@@ -803,7 +824,8 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
   asking Linear, so the units never wait on it. A member Linear did not find
   keeps its key with the rest empty. An issue key a member pull request's
   branch or title names is added when Linear found it, with method
-  `named_by` and a reason naming the pull requests, so text like `UTF-8`
+  `named_by`, confidence 0.9 (as the Linear scopers weigh a branch or
+  title), and a reason naming the pull requests, so text like `UTF-8`
   adds nothing. A key not read lately is `pending`, with its key only.
 - `sessions`, by root session ID, with the `agent` and scope `title` the
   decision log holds, empty when it holds none.
@@ -817,9 +839,9 @@ Each unit has its `choice` too, naming units by title and scoper ("…
 person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answers
 `{"unit":UnitView}`, one chosen unit as its page shows it,
 `{"combined_into":{"id","title"}}` for a unit combined into one that is
-shown, `unit_removed` (404) for a unit removed otherwise that has no saved
-review version, so the app names it
-a unit, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
+shown, a unit no longer shown that has saved versions (`Store.Saved`, without
+`alternatives`), `unit_removed` (404) for a unit removed otherwise that has no
+saved review version, so the app names it a unit, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
 live units not chosen that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,
 with `chosen_over` when that is this one and `chosen_why` the rule that decided (none when a person's change decided).

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/baum-ai/baum/internal/integrations/linear"
@@ -39,6 +41,39 @@ type UnitScopers struct {
 	// at its last refresh after a change, to tell what the next change
 	// turned on or changed.
 	seen map[string]seenSettings
+
+	// failed is what failed in each repository's scopers' last runs, by
+	// repository (lower case), then scoper (Failures). Its own lock, so
+	// reading it never waits on a run.
+	failedMu sync.Mutex
+	failed   map[string]map[string]string
+}
+
+// Failures returns the scopers of repository whose last run failed, with
+// what failed, by name; a run that succeeds, or skips a Linear scoper while
+// Linear is not connected, clears its scoper's.
+func (u *UnitScopers) Failures(repository string) map[string]string {
+	u.failedMu.Lock()
+	defer u.failedMu.Unlock()
+	return maps.Clone(u.failed[strings.ToLower(repository)])
+}
+
+// ran records how scoper name's run of repository went (Failures).
+func (u *UnitScopers) ran(repository, name string, err error) {
+	u.failedMu.Lock()
+	defer u.failedMu.Unlock()
+	repository = strings.ToLower(repository)
+	if err == nil || errors.Is(err, linear.ErrNotConnected) {
+		delete(u.failed[repository], name)
+		return
+	}
+	if u.failed == nil {
+		u.failed = map[string]map[string]string{}
+	}
+	if u.failed[repository] == nil {
+		u.failed[repository] = map[string]string{}
+	}
+	u.failed[repository][name] = err.Error()
 }
 
 // seenSettings is what a refresh after a change records of a repository's
@@ -103,7 +138,11 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 		return err
 	}
 	// A run that failed after saving its units still has them chosen among.
-	return errors.Join(runner.Run(ctx, repository), u.choose(ctx, repository, before))
+	err = runner.Run(ctx, repository)
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		u.ran(repository, name, err)
+	}
+	return errors.Join(err, u.choose(ctx, repository, before))
 }
 
 // run reads, under the lock, the scopers the repository turns on, runs
@@ -144,7 +183,11 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 			continue
 		}
 		// Connecting Linear runs its scopers (the daemon's Refresh).
-		if err := runner.Run(ctx, repository); err != nil && !errors.Is(err, linear.ErrNotConnected) {
+		err := runner.Run(ctx, repository)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			u.ran(repository, name, err)
+		}
+		if err != nil && !errors.Is(err, linear.ErrNotConnected) {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}

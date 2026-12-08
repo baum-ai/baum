@@ -844,6 +844,9 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			Issues: func(ctx context.Context, keys []string) map[string]integrations.Issue {
 				return plainIssues(linearProvider.ReadIssues(ctx, keys))
 			}}
+		if unitScopers != nil {
+			unitsAPI.Failures = unitScopers.Failures
+		}
 		if decisionStore != nil {
 			insights.Captures = decisionStore.Ledger
 			insights.Pulls = decisionStore.PullFlow

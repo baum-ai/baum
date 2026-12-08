@@ -541,16 +541,28 @@ func TestLinearScoperListsAFewKeysInAReason(t *testing.T) {
 
 func TestClosingKeysReadListsAfterLinearsClosingWords(t *testing.T) {
 	for text, want := range map[string]string{
-		"Fixes WID-1, WID-2 and WID-3.":                         "WID-1\nWID-2\nWID-3",
-		"Completes https://linear.app/acme/issue/WID-4/a-title": "WID-4",
-		"Closing: wid-5 & WID-6":                                "WID-5\nWID-6",
-		"Part of WID-7. Depends on WID-8, see WID-9.":           "WID-7",
-		"Resolving WID-10\nRelated: WID-11":                     "WID-10",
-		"prefixes WID-12; fixing nothing":                       "",
+		"Fixes WID-1, WID-2 and WID-3.":                                                                 "WID-1\nWID-2\nWID-3",
+		"Completes https://linear.app/acme/issue/WID-4/a-title":                                         "WID-4",
+		"Closing: wid-5 & WID-6":                                                                        "WID-5\nWID-6",
+		"Part of WID-7. Depends on WID-8, see WID-9.":                                                   "WID-7",
+		"Resolving WID-10\nRelated: WID-11":                                                             "WID-10",
+		"prefixes WID-12; fixing nothing":                                                               "",
+		"Fixes [WID-13](https://linear.app/acme/issue/WID-13/a-title)":                                  "WID-13",
+		"Part of [WID-14](https://linear.app/acme/issue/WID-14)":                                        "WID-14",
+		"Closes [WID-15](https://example.com/x) and [WID-16](https://linear.app/a/issue/WID-16).":       "WID-15\nWID-16",
+		"Fixes WID-17, [WID-18](https://linear.app/a/issue/WID-18) & https://linear.app/a/issue/WID-19": "WID-17\nWID-18\nWID-19",
+		"Resolves [The title, and more](https://linear.app/a/issue/WID-20/the-title)":                   "WID-20",
+		"Fixes [docs](https://example.com/WID-21)":                                                      "",
 	} {
 		if got := closingKeys(text); got != want {
 			t.Errorf("%q: %q, want %q", text, got, want)
 		}
+	}
+	// A link to a Linear issue keeps its workspace; a key linked elsewhere
+	// is written out.
+	got := closingRefs("Fixes [WID-1](https://linear.app/acme/issue/WID-1/t), [WID-2](https://example.com/2)")
+	if want := []issueRef{{"WID-1", "acme"}, {"WID-2", ""}}; !slices.Equal(got, want) {
+		t.Errorf("%+v, want %+v", got, want)
 	}
 }
 
@@ -597,11 +609,18 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	if got := count(); !maps.Equal(got, map[string]int{SessionScoperName: 1}) {
 		t.Fatal(got)
 	}
+	// The settings say why: what failed in its last run.
+	if failed := scopers.Failures("O/R"); len(failed) != 1 || !strings.Contains(failed[LinearIssueScoperName], linear.ErrUnavailable.Error()) {
+		t.Fatalf("failures %v", failed)
+	}
 	issues.err = nil
 	scopers.Refresh(ctx, "o/r", false, RefreshScopers...)
 	both := map[string]int{SessionScoperName: 1, LinearIssueScoperName: 2}
 	if got := count(); !maps.Equal(got, both) {
 		t.Fatal(got)
+	}
+	if failed := scopers.Failures("o/r"); len(failed) != 0 {
+		t.Fatalf("failures after a run that worked %v", failed)
 	}
 	before, _ := units.Units(ctx, "o/r", "")
 	// Linear disconnected: its scoper is skipped on a review, and nothing
