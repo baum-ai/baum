@@ -32,30 +32,30 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-// A failed Linear read is not retried while the unit stays open, so it
-// cannot loop, and is tried again when the unit is opened next.
-test("a failed issue read is tried again when the unit opens again, once", async () => {
+// A failed Linear read is not retried on its own, so it cannot loop: it
+// says it failed, and Retry reads it again, once.
+test("a failed issue read is tried again on Retry, once", async () => {
   const node = document.createElement("div");
   const root = createRoot(node);
   const result = { current: undefined as ReturnType<typeof useUnitIssues> | undefined };
-  const Probe = ({ active }: { active: boolean }) => {
-    result.current = useUnitIssues(unit, active);
+  const Probe = () => {
+    result.current = useUnitIssues(unit);
     return null;
   };
-  const render = async (active: boolean) => {
-    await act(async () => root.render(<Probe active={active} />));
+  const render = async () => {
+    await act(async () => root.render(<Probe />));
     for (let i = 0; i < 5; i++) await act(async () => await new Promise((r) => setTimeout(r, 0)));
   };
-  await render(false);
-  expect(reads).toBe(0);
-  await render(true);
+  await render();
   expect(reads).toBe(1);
-  await render(true);
+  expect(result.current?.failed).toBe(true);
+  await render();
   expect(reads).toBe(1);
   fail = false;
-  await render(false);
-  await render(true);
+  await act(async () => result.current!.retry());
+  await render();
   expect(reads).toBe(2);
+  expect(result.current?.failed).toBe(false);
   expect(result.current?.issues.map((issue) => issue.title)).toEqual(["Read"]);
   await act(async () => root.unmount());
 });

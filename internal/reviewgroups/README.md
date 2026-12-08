@@ -99,7 +99,9 @@ groups in step (`Store.SyncStacks`):
   which leaves every list like a deleted one and keeps its versions and
   summary.
 - The person's choices win. A pull request in a group the person made, or in
-  a stack group the person deleted, takes no part in stacks. Renaming a
+  a stack group the person deleted, takes no part in stacks. A pull request
+  the person added to a unit they changed leaves its stack's unit; renaming,
+  removing or splitting a unit takes nothing from a stack. Renaming a
   stack group or changing its members makes it the person's (`stack` false,
   its unit the `manual` scoper's), so sync no longer changes or dissolves it,
   and it becomes a group with a combined review, generated on request.
@@ -295,9 +297,9 @@ A person **changes a unit** of any scoper but the group scopers' through the
 group routes (`edit.go`). Each change takes the unit over: it moves to the
 `manual` scoper with `taken_from` naming the scoper it came from, every member
 becomes the person's (keeping its method and reason) and its reasons gain one
-saying a person changed it; a change of members replaces the scoper's
-reasons with that one, as they were about the members it had. Its kind and
-intent stay. A unit's `choice` that names it as chosen over that unit
+saying a person changed it, which replaces the scoper's reasons, as they
+were about the unit it made (its members, title and intent). Each member
+keeps why it is in the unit. Its kind and intent stay. A unit's `choice` that names it as chosen over that unit
 follows it, renamed or the person's. It is still a unit,
 looked up, reviewed, generated automatically and approved as before, unlike a
 group of the person's.
@@ -846,7 +848,10 @@ live units not chosen that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,
 with `chosen_over` when that is this one and `chosen_why` the rule that decided (none when a person's change decided).
 `POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
-answers `{"issues":{KEY: {key, title, state, url}}}` with those it read. The
+answers `{"issues":{KEY: {key, title, state, url}}, "unread":[KEY]}` with
+those it read and, as `unread`, those whose request to Linear failed,
+which the page offers to read again; a key Linear does not know, and any
+key while Linear is not connected, is in neither. The
 daemon mounts both beside `/api/groups`.
 
 `PATCH` goes through `API.Update`, which a chat's proposal to rename a group

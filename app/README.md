@@ -1496,6 +1496,10 @@ the title below 72rem. The list is drawn as the Up next design's live table,
 with the shared palette on the app's type scale. The page bar says
 when the list last read the daemon ("Updated just now", then how long ago,
 with the exact time as a tooltip), with a turning mark while a refresh runs.
+While GitHub could not refresh a repository it says instead when GitHub was
+last read for the oldest of them ("GitHub read 20 min ago", or "Not read
+from GitHub yet"), its mark a caution, and names each with its time as a
+tooltip.
 A row's menu (its ⋯, a right click or ⌘.) holds Peek, Merge… on a ready row
 or the fix it offers, the fix's transcript, Generate or Regenerate review,
 Select and Open on GitHub, each with its key. Peek (or `Space` on the focused row) opens
@@ -1537,7 +1541,8 @@ reviews. Unknown team membership
 remains explicit. Refresh events share the active read and queue one follow-up,
 so a completed inbox snapshot is shown even while more updates arrive.
 Cached discovery keeps the inbox readable when refresh fails;
-one notice covers every repository GitHub could not refresh, says whether
+one notice covers every repository GitHub could not refresh (named, up to
+three, else counted), says whether
 GitHub is disconnected or needs attention, and links to Settings' Connections; another
 covers an exhausted GitHub allowance. Neither appears merely because the cache
 is old, and one pull request's details failing to read
@@ -1741,12 +1746,13 @@ to 8; one in another unit is marked "(in <unit>)" and moves here once the
 person confirms in a dialog naming that unit, and one
 that is the last open work of a unit of the person's is marked and cannot
 be picked: they combine that unit instead), **Rename**, **Combine…** (pick
-another unit of the repository from the lists; its members join this one,
-which keeps its name and review history, and it goes away) and **Split…**
+another unit of the repository with open work, listed by title with its
+open pull requests and narrowed by a filter on title or number; its members
+join this one, which keeps its name and review history, and it goes away)
+and **Split…**
 (name a new unit and pick the members that move to it, merged and closed
-pull requests marked, then go on to its page). Remove on each member (while
-the unit holds more than one; an issue key a pull request only names is no
-member) shows on hover or when its row has the focus. A name longer than
+pull requests marked, then go on to its page). Remove on each member (an
+issue key a pull request only names is no member) shows on hover or when its row has the focus. A name longer than
 80 characters is kept as typed and refused with how much it is over. The
 head's kind badge names the scoper that grouped the unit ("Grouped by Agent
 session"). The address of a unit combined into another says "This unit was
@@ -1825,8 +1831,9 @@ request's page names an approval given this way "via unit", "via group" or
 "via stack", as it was given.
 
 A unit with an open pull request offers **Merge…** beside Regenerate and
-Approve unit, and on its own while the unit has no review yet: merging does
-not depend on the unit review (`src/unit-merge.tsx`). A person's group and a
+Approve unit, and on its own while the unit has no review yet or none of its
+own (one pull request): merging does not depend on the unit review
+(`src/unit-merge.tsx`). A person's group and a
 stack are units too (read by their ID from `api/units/<id>`) and take the same
 dialogs, named for them: a group's page offers **Approve group…** at its
 latest combined review and **Merge…**; a stack's page bar offers **Approve
@@ -1867,9 +1874,9 @@ they end. A dialog the reader closed gets no toast.
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
 each: "Part of", a pill naming what grouped the unit and its kind
-("Linear issue · Fix"), its title and how many pull requests and Linear
-issues it holds, counting the issues its pull requests name before Linear
-reads them. A pull request in no unit has no such
+("Linear issue · Fix", a feature of the Features grouping "Feature", a unit
+the person changed "Edited by you · Fix"), its title and how many pull
+requests and Linear issues it holds. A pull request in no unit has no such
 line. "Open unit", at the line's end, opens the unit's page (above). The
 line itself opens (and closes) the unit, a long title cut and whole on
 hover: its full title, intent and why it was formed, then its pull requests,
@@ -1878,10 +1885,13 @@ Linear issues and sessions, each with its state and why it is in the unit
 confidence). This pull request is marked and not linked; a sibling the app lists
 opens its review page, keeping the way back, and another opens GitHub. A
 Linear issue opens in Linear; one Linear could not read shows its key and
-"Not read from Linear". Issues Linear has not answered lately are read only
-when their unit is opened (`POST api/units/issues`, "Reading from Linear…"
-meanwhile), so the line never waits on Linear; an issue a pull request's
-branch or title only names is counted and listed once Linear finds it. A
+"Not read from Linear". Issues Linear has not answered lately are read in
+the background once the line is drawn (`POST api/units/issues`, "Reading
+from Linear…" meanwhile), so the line never waits on Linear and its count is
+what opening it lists: an issue a pull request's branch or title only names
+counts while it is read, and drops out when Linear finds no such issue. When
+a request to Linear failed for some (`unread`), they stay listed under "Some issues could not be read from
+Linear." with Retry, which reads them again. A
 session opens its transcript. Each line starts
 closed. The units are read again when the pull request changes and on the
 decisions event, which the daemon sends once it chose among new or changed units.

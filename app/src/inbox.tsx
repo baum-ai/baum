@@ -698,20 +698,53 @@ function useChangedRows(rows: Entry[]) {
 }
 
 /** When the list last read the daemon, kept current while the page is open;
- *  its mark turns while a read is under way. */
-export function UpdatedAgo({ at, busy }: { at: number | null; busy: boolean }) {
+ *  its mark turns while a read is under way. While GitHub could not refresh
+ *  some repositories (`failing`, each with when GitHub was last read for
+ *  it, null when never), it says when GitHub was last read for the oldest
+ *  of them instead, marked as a caution, and names each on hover. */
+export function UpdatedAgo({
+  at,
+  busy,
+  failing = [],
+}: {
+  at: number | null;
+  busy: boolean;
+  failing?: { repository: string; at: number | null }[];
+}) {
   const now = useNow(5_000);
   if (at == null && !busy) return null;
+  const ago = (time: number) =>
+    now - time < 10_000 ? "just now" : formatRelative(new Date(time).toISOString(), now);
+  const times = failing.map((f) => f.at);
+  const oldest = times.includes(null) ? null : Math.min(...(times as number[]));
+  const title =
+    failing.length > 0
+      ? failing
+          .map(
+            (f) =>
+              `${f.repository}: ${f.at == null ? "not read from GitHub yet" : `read from GitHub ${ago(f.at)}`}, retrying`,
+          )
+          .join("\n")
+      : at == null
+        ? undefined
+        : new Date(at).toLocaleString();
   return (
-    <span className="inbox-updated" title={at == null ? undefined : new Date(at).toLocaleString()}>
+    <span className="inbox-updated" title={title}>
       {busy ? (
         <NineDots size={12} tone="text" />
       ) : (
-        <span aria-hidden="true" className="inbox-updated-mark" />
+        <span
+          aria-hidden="true"
+          className={failing.length > 0 ? "inbox-updated-mark is-failing" : "inbox-updated-mark"}
+        />
       )}
       {busy || at == null
         ? "Updating…"
-        : `Updated ${now - at < 10_000 ? "just now" : formatRelative(new Date(at).toISOString(), now)}`}
+        : failing.length > 0
+          ? oldest == null
+            ? "Not read from GitHub yet"
+            : `GitHub read ${ago(oldest)}`
+          : `Updated ${ago(at)}`}
     </span>
   );
 }

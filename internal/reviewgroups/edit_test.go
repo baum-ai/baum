@@ -730,7 +730,9 @@ func TestAChangeOfMembersReplacesTheScopersReasons(t *testing.T) {
 	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return &name, nil, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if u, _ := s.Unit(ctx, first.ID); !slices.Equal(u.Reasons, append(slices.Clone(scopers), takenReason)) {
+	// A scoper's reasons may name its title ("The title and intent are the
+	// feature's."): a rename replaces them too.
+	if u, _ := s.Unit(ctx, first.ID); !slices.Equal(u.Reasons, []string{takenReason}) {
 		t.Fatalf("renamed: reasons %q", u.Reasons)
 	}
 	if _, err := s.UpdateWith(ctx, first.ID, func(g Group) (*string, []int, error) { return nil, append(g.Members, 4), nil }); err != nil {

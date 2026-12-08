@@ -1028,14 +1028,16 @@ function GroupReviewPage({
           // A unit with open pull requests is approved as a whole beside it,
           // and its pull requests merged, with or without a review.
           // Merge… stays mounted once nothing is open, so its dialog outlives
-          // the last merge.
+          // the last merge. A unit with no review of its own (one pull
+          // request) is merged here too.
           beside:
-            !readOnly && (doc || unit) && !unreviewable && !(group.unit && !unit) ? (
+            !readOnly && (doc || unit) && !(group.unit && !unit) ? (
               <div className="flex flex-wrap items-center gap-2">
-                {doc ? regenerate : null}
+                {doc && !unreviewable ? regenerate : null}
                 {/* Only the latest review, on screen, is approved. */}
                 {unit &&
                 doc &&
+                !unreviewable &&
                 !history.selection &&
                 doc.review.version === group.latest?.version &&
                 (unit.pull_requests.some((p) => p.state === "open") ||

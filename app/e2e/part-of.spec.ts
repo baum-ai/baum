@@ -28,7 +28,7 @@ test("a pull request in a unit shows it, with each member and why it is there", 
   await expect(toggle).toHaveText(
     // The badge leads with what grouped the unit. DEMO-42 was read from
     // Linear lately and DEMO-99 is a member; DEMO-41, which #3's branch
-    // names, counts before Linear reads it.
+    // names, counts while Linear reads it, and once it is read.
     /Agent session · Feature\s*Reuse the hosted review viewer\s*2 to review · 1 merged · 3 issues/,
   );
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -57,8 +57,9 @@ test("a pull request in a unit shows it, with each member and why it is there", 
     "href",
     "https://linear.app/acme/issue/DEMO-42",
   );
-  // Opening the unit reads the issues not read lately: DEMO-41 is read and
-  // Linear does not find DEMO-99, which keeps its key. The count stays.
+  // The issues not read lately are read once the unit is drawn: DEMO-41 is
+  // read and Linear does not find DEMO-99, which keeps its key. The count
+  // stays.
   await expect(toggle).toHaveText(/2 to review · 1 merged · 3 issues/);
   await expect(unit.getByRole("link", { name: "Extract the review header" })).toHaveCount(2);
   await expect(unit.getByText("DEMO-99")).toBeVisible();

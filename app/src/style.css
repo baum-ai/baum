@@ -1474,6 +1474,9 @@ select.local-field {
   border-radius: 50%;
   background: var(--status-positive);
 }
+.inbox-updated-mark.is-failing {
+  background: var(--status-caution);
+}
 .merge-methods {
   display: grid;
   gap: 0.5rem;
@@ -5410,6 +5413,15 @@ dialog.local-message-reader[open] {
 }
 .local-unit-member {
   grid-template-columns: minmax(2rem, auto) minmax(0, 1fr);
+}
+/* Linear could not be read for some of a unit's issues: Retry beside it. */
+.local-unit-read-failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.75rem 0.65rem 1rem;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .local-unit-this {
   display: flex;

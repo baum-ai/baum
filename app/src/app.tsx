@@ -457,6 +457,8 @@ function Workspace({ url }: { url: UrlState }) {
     {
       repository: string;
       stale: boolean;
+      /** When GitHub was last read for it. */
+      fetched_at?: string;
       error?: string;
       rate: { remaining: number | null; reset: string };
     }[]
@@ -1346,6 +1348,11 @@ function Workspace({ url }: { url: UrlState }) {
       ...rates.filter((r) => r.error).map((r) => r.repository),
     ]),
   ];
+  // When GitHub was last read for each of them, for Pull requests' bar.
+  const unsyncedSince = unsynced.map((repository) => {
+    const at = Date.parse(rates.find((r) => r.repository === repository)?.fetched_at ?? "");
+    return { repository, at: at > 0 ? at : null };
+  });
   // A failed refresh is already in the notice above.
   const limited = rates.filter((r) => !r.error && r.rate.remaining === 0);
   // Reads the repositories' pull requests from GitHub at once rather than
@@ -2264,7 +2271,11 @@ function Workspace({ url }: { url: UrlState }) {
                 title="Pull requests"
                 actions={
                   <>
-                    <UpdatedAgo at={updatedAt} busy={loading || refreshing > 0} />
+                    <UpdatedAgo
+                      at={updatedAt}
+                      busy={loading || refreshing > 0}
+                      failing={unsyncedSince}
+                    />
                     <button
                       type="button"
                       aria-label="Keyboard shortcuts"
@@ -3021,8 +3032,11 @@ function JobRow({
   );
 }
 
+/** Repositories in words: up to three by name ("acme/a and acme/b"), more
+ *  counted. */
 function repositoryList(names: string[]) {
-  return names.length === 1 ? names[0] : `${names.length} repositories`;
+  if (names.length > 3) return `${names.length} repositories`;
+  return names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 function syncNotice(github: GitHubConnection | null, repositories: string[]) {

@@ -844,8 +844,9 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				found, unread := linearProvider.CachedIssues(keys)
 				return plainIssues(found), unread
 			},
-			Issues: func(ctx context.Context, keys []string) map[string]integrations.Issue {
-				return plainIssues(linearProvider.ReadIssues(ctx, keys))
+			Issues: func(ctx context.Context, keys []string) (map[string]integrations.Issue, []string) {
+				found, failed := linearProvider.ReadIssuesFailed(ctx, keys)
+				return plainIssues(found), failed
 			}}
 		if unitScopers != nil {
 			unitsAPI.Failures = unitScopers.Failures

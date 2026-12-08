@@ -308,18 +308,21 @@ function UnitMergeDialog({
   const checking = rows.some((row) => row.checking);
   // Where each now merges into, as GitHub answered when the dialog opened.
   const under = (row: Row) => stackedOn(row.entry!, open, row.options?.base_ref || undefined);
+  // The rows whose first pick is made: the reader's picks stand over it.
+  const considered = useRef(new Set<number>());
   // Once every answer is in, the rows follow the bases GitHub answered, and
-  // the first time, those GitHub reports ready start picked: a stacked one
-  // when the one under it is, to merge once GitHub has moved it off that
-  // one's branch.
+  // those GitHub reports ready start picked, the first time each can be
+  // picked (one a Retry answered too): a stacked one when the one under it
+  // is, to merge once GitHub has moved it off that one's branch.
   useEffect(() => {
     if (checking || running || finished) return;
     const sorted = arrange(rows);
     setRows(sorted);
-    if (picked) return;
-    const start = new Set<number>();
+    const start = new Set(picked ?? []);
     for (const row of sorted) {
-      if (!row.entry || row.why || !readyToMerge(row.entry)) continue;
+      if (!row.entry || row.why || considered.current.has(row.member.number)) continue;
+      considered.current.add(row.member.number);
+      if (!readyToMerge(row.entry)) continue;
       const n = under(row)?.pull_request.number;
       if (n == null || start.has(n)) start.add(row.member.number);
     }

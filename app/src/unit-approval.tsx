@@ -210,10 +210,21 @@ export function ApprovalLines({
 /** The preview's word before confirming: that nothing would be approved,
  *  that the reader's own pull requests are skipped, and that the review is
  *  out of date for some. */
-function PreviewNotes({ preview, noun }: { preview: UnitApprovalResult; noun: ApprovalNoun }) {
+export function PreviewNotes({
+  preview,
+  noun,
+}: {
+  preview: UnitApprovalResult;
+  noun: ApprovalNoun;
+}) {
   const reasons = preview.skipped.map((s) => s.reason);
   const own = reasons.filter((r) => r === "own").length;
-  const outdated = reasons.filter((r) => r === "changed" || r === "not_reviewed").length;
+  const changed = reasons.filter((r) => r === "changed").length;
+  const unreviewed = reasons.filter((r) => r === "not_reviewed").length;
+  const outdated = changed + unreviewed;
+  const prs = (n: number, verb: string) =>
+    n === 1 ? `One pull request ${verb}` : `${n} pull requests ${verb === "has" ? "have" : verb}`;
+  const them = (n: number) => (n === 1 ? "it" : "them");
   const none = preview.approved.length + (preview.approved_commits?.length ?? 0) === 0;
   const notes = [
     none ? `Nothing in this ${noun} can be approved now.` : "",
@@ -222,10 +233,15 @@ function PreviewNotes({ preview, noun }: { preview: UnitApprovalResult; noun: Ap
         ? "One pull request is your own: GitHub doesn't let you approve your own pull request, so it is skipped."
         : `${own} pull requests are your own: GitHub doesn't let you approve your own pull requests, so they are skipped.`
       : "",
-    outdated
-      ? noun === "stack"
-        ? `${outdated === 1 ? "One pull request has" : `${outdated} pull requests have`} no review of its latest commits. Review ${outdated === 1 ? "it" : "them"} again to approve ${outdated === 1 ? "it" : "them"}.`
-        : `This review is out of date for ${outdated === 1 ? "one pull request" : `${outdated} pull requests`}. Regenerate it to approve ${outdated === 1 ? "it" : "them"}.`
+    noun !== "stack" && outdated
+      ? `This review is out of date for ${outdated === 1 ? "one pull request" : `${outdated} pull requests`}. Regenerate it to approve ${them(outdated)}.`
+      : "",
+    // A stack approves each at its own latest review.
+    noun === "stack" && changed
+      ? `${prs(changed, "has")} new commits since ${changed === 1 ? "its" : "their"} review. Review ${them(changed)} again to approve ${them(changed)}.`
+      : "",
+    noun === "stack" && unreviewed
+      ? `${prs(unreviewed, "has")} no review yet. Review ${them(unreviewed)} to approve ${them(unreviewed)}.`
       : "",
   ].filter(Boolean);
   if (!notes.length) return null;

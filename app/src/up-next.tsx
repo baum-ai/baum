@@ -2451,7 +2451,16 @@ function GroupListRow({
   // The kind leads as a badge, as in the Pull requests list; what the
   // members wait on follows it, before what is cut first.
   const [label, ...more] = groupName(line);
-  const sub = [memberKinds(members), group.repository, ...more].join(" · ");
+  // A unit's pull requests the reader approved are counted as approved, not
+  // also as what they wait on.
+  const approved = group.unit ? (group.unit.approved ?? []) : [];
+  const sub = [
+    memberKinds(members.filter((m) => !approved.includes(m.entry.pull_request.number))),
+    group.repository,
+    ...more,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div className="upnext-group-line">
       <button
