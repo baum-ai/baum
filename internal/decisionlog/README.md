@@ -398,7 +398,12 @@ marking the features they placed sessions in:
 - once after the linking rules change (`LinkVersion` rises, recorded as
   `pull_sync.link_version`), every commit since the repository's activation,
   so commits past the 7 days get the links the new rules find. Older
-  commits keep the links they had.
+  commits keep the links they had. When a pull request's commit range
+  cannot be read from the clone, the version stays unrecorded and the next
+  daily re-links read every commit since activation again, until one reads
+  every range or three have not (`pull_sync.link_failures`, as
+  `FeaturePathTries`); the version is then recorded and the unread ranges
+  are left out.
 
 A 15-minute re-link without fresh commits reads no session when its commits,
 the session stores it reads (`sessions.Discovery`'s fingerprint) and the
@@ -890,8 +895,9 @@ paths as a build does.
 
 - `pull_request`, `pull_commit`, `pull_sync`: the listed pull requests with
   their paths at a head and failed reads, their commits, and the listing's
-  ETag, cursor, activation, last full re-link, history listing and the
-  linking rules' version of the last re-link since activation.
+  ETag, cursor, activation, last full re-link, history listing, the
+  linking rules' version of the last re-link since activation and the
+  re-links under newer rules that could not read every commit range.
 - `session_commit`: each session linked to a commit, with the method and
   confidence.
 - `feature_judgment`, `feature_decision`, `feature_reconcile`,
@@ -1145,8 +1151,8 @@ requests they opened or made commits in form a unit.
   "Issue:", "Ticket:" or "Tracking:" (which a list bullet may lead), keys
   too (8 keys at most each, the first in the description). A link in prose
   ("Blocked by …") or in a list ("## Related") is none, and a key named
-  only by links, after closing words or as a reference, to another
-  workspace than the issue Linear answers is left out. Its description's other keys (a
+  only by links, after closing words or as a reference, none of them to
+  the workspace of the issue Linear answers, is left out. Its description's other keys (a
   stack's dependencies, related work) count only when it names none of
   those. A session names its scope's issue keys (Session scope signals,
   "Issue keys"), its prompts' only when its branches and pull requests name
