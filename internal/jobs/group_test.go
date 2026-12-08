@@ -477,6 +477,15 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 		!strings.Contains(group.Evidence, "### commit c0ffee") || !strings.Contains(group.Evidence, "> Tune the cache") {
 		t.Fatalf("%v %v %+v", err, commits, group)
 	}
+	// When the other sources fill the evidence, the commit is not read, so
+	// it is not recorded as reviewed either.
+	local.UnitSources = []reviewgroups.Source{unitSource{
+		{Member: reviewgroups.SessionRef("s1"), Title: "Session s1", Text: reviewgroups.Quote(strings.Repeat("a", reviewgroups.MaxUnitEvidence))},
+	}}
+	group, commits, err = local.groupRequest(ctx, p, versions, oneCommit{})
+	if err != nil || len(commits) != 0 || group.Commits != 0 || strings.Contains(group.Evidence, "### commit c0ffee") {
+		t.Fatalf("a full budget: %v %v %d", err, commits, group.Commits)
+	}
 }
 
 // A unit's review runs with the unit agent the person chose, and with the
