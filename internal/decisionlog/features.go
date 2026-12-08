@@ -465,16 +465,19 @@ func (w *FeatureWorker) Index(ctx context.Context, repository, dir string, fresh
 	}
 	lookback := now.Add(-FeatureLookback)
 	// Commits older than the lookback keep the links they got. Under newer
-	// rules, those since activation are linked again once.
+	// rules, those since activation are linked again: at once, and while a
+	// range could not be read, by the daily re-link, FeaturePathTries times
+	// at most.
 	rules := state.LinkVersion < LinkVersion
 	if rules && state.ActivatedAt.Before(lookback) {
 		lookback = state.ActivatedAt
 	}
-	full = full || rules || now.Sub(state.RelinkedAt) >= FeatureRelinkEvery
+	full = full || (rules && state.LinkFailures == 0) || now.Sub(state.RelinkedAt) >= FeatureRelinkEvery
 	w.mu.Lock()
 	window := full || now.Sub(w.windowLinked[repository]) >= FeatureQuiet
 	w.mu.Unlock()
 	report.Full = full
+	unread := false
 	commits := map[string]gitlocal.Commit{}
 	add := func(c gitlocal.Commit, since time.Time) {
 		if at, err := time.Parse(time.RFC3339, c.CommittedAt); err == nil && !at.Before(since) {
@@ -512,6 +515,7 @@ func (w *FeatureWorker) Index(ctx context.Context, repository, dir string, fresh
 						_ = clone.Close()
 						return report, err
 					}
+					unread = true
 					continue
 				}
 				for _, c := range read {
@@ -567,8 +571,16 @@ func (w *FeatureWorker) Index(ctx context.Context, repository, dir string, fresh
 		w.linked[repository] = inputs
 	}
 	w.linkMu.Unlock()
-	if err == nil && rules {
-		err = w.Store.SetLinkVersion(ctx, repository, LinkVersion)
+	if err == nil && rules && full {
+		done := !unread
+		if unread {
+			if done, err = w.Store.LinkVersionFailed(ctx, repository); done {
+				w.logger().Warn("feature log: re-link under new rules left unreadable commit ranges out", "repository", repository)
+			}
+		}
+		if err == nil && done {
+			err = w.Store.SetLinkVersion(ctx, repository, LinkVersion)
+		}
 	}
 	if err != nil {
 		return report, err

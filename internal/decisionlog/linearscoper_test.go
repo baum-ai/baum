@@ -422,6 +422,38 @@ func TestLinearScoperCountsLinearReferencesInADescriptionAsFirm(t *testing.T) {
 	}
 }
 
+// A key linked in several workspaces counts when one of them is the
+// connected one ("w"), whichever link comes last.
+func TestLinearScoperKeepsEveryLinkedWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{"Linear: https://linear.app/w/issue/WID-6, https://linear.app/other/issue/WID-6", true},
+		{"Linear: https://linear.app/other/issue/WID-6, https://linear.app/w/issue/WID-6", true},
+		{"Fixes https://linear.app/other/issue/WID-6\n\nhttps://linear.app/W/issue/WID-6", true},
+		{"Linear: https://linear.app/other/issue/WID-6, https://linear.app/third/issue/WID-6", false},
+		{"Fixes https://linear.app/other/issue/WID-6 and WID-6", true},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			ctx := context.Background()
+			f, units, issues := newLinearFixture(t)
+			issues.issues["WID-6"] = linearIssue("WID-6", "Two workspaces", "", "", "")
+			pull(t, f, 50, "open", "Both", tc.body, "both", f.clock.now)
+			if err := (&LinearScoper{Store: f.store, Units: units, Linear: issues}).Run(ctx, "o/r"); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := units.Units(ctx, "o/r", LinearIssueScoperName)
+			found := slices.ContainsFunc(got, func(u reviewgroups.Unit) bool {
+				return u.Title == "Two workspaces" && slices.Contains(unitMembers(u), "p50")
+			})
+			if found != tc.want {
+				t.Fatalf("p50 in WID-6's unit: %v, want %v; units %+v", found, tc.want, got)
+			}
+		})
+	}
+}
+
 func TestLinearReferencesReadLinesOfIssuesAlone(t *testing.T) {
 	cases := map[string][]issueRef{}
 	cases["Linear: WID-1719"] = []issueRef{{"WID-1719", ""}}

@@ -109,9 +109,9 @@ type linearMention struct {
 	// open is a pull request that is open; kind is a session scope's kind.
 	open bool
 	kind reviewgroups.Kind
-	// workspace is the Linear workspace of the links a pull request names
-	// the key in alone, "" for none.
-	workspace string
+	// workspaces are the Linear workspaces of the links a pull request
+	// names the key in alone, none for any workspace.
+	workspaces []string
 }
 
 // Scope returns a unit per Linear issue (or project) an open pull request
@@ -136,10 +136,12 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 	if err != nil {
 		return nil, err
 	}
-	// A link to another workspace's issue names none of the connected one's.
+	// Links to other workspaces' issues name none of the connected one's.
 	mentions = slices.DeleteFunc(mentions, func(m linearMention) bool {
 		issue, ok := issues[m.key]
-		return ok && m.workspace != "" && !strings.EqualFold(m.workspace, workspaceOf(issue.URL))
+		return ok && len(m.workspaces) > 0 && !slices.ContainsFunc(m.workspaces, func(ws string) bool {
+			return strings.EqualFold(ws, workspaceOf(issue.URL))
+		})
 	})
 	// Work that names an issue and one of its sub-issues is the sub-issue's.
 	named := map[reviewgroups.Ref][]string{}
@@ -732,17 +734,19 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=? AND merged_
 		closes, links := closingRefs(body), linearReferences(body)
 		add(refKeys(closes), "closes", maxBodyKeys)
 		add(refKeys(links), "link", maxBodyKeys)
-		// A key a description names only by links keeps their workspace;
+		// A key a description names only by links keeps their workspaces;
 		// one it writes out, or a branch or title names, keeps none.
-		linked := map[string]string{}
+		linked, written := map[string][]string{}, map[string]bool{}
 		for _, r := range append(closes, links...) {
-			if ws, ok := linked[r.key]; !ok || ws != "" {
-				linked[r.key] = r.workspace
+			if r.workspace == "" {
+				written[r.key] = true
+			} else {
+				linked[r.key] = append(linked[r.key], r.workspace)
 			}
 		}
 		for key, i := range named {
-			if !slices.ContainsFunc(out[i].where, func(w string) bool { return w != "closes" && w != "link" }) {
-				out[i].workspace = linked[key]
+			if !written[key] && !slices.ContainsFunc(out[i].where, func(w string) bool { return w != "closes" && w != "link" }) {
+				out[i].workspaces = linked[key]
 			}
 		}
 		// A description's other keys (a stack's dependencies, related work)
