@@ -66,7 +66,7 @@ import {
   doneSection,
   unitLabelParts,
   unitProgress,
-  unitSettled,
+  groupSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -209,6 +209,15 @@ export function upNextKey(pr: Pick<Entry["pull_request"], "repository" | "number
 const isOpen = (entry: Entry) =>
   !entry.historical &&
   (!entry.pull_request.state || entry.pull_request.state.toUpperCase() === "OPEN");
+
+/** The groups that ask the reader for no review (`groupSettled`), a group's
+ *  and a stack's read with their members `entries` lists open. */
+export function settledGroups(groups: ReviewGroup[], entries: Entry[]) {
+  const open = new Set(entries.filter(isOpen).map((entry) => upNextKey(entry.pull_request)));
+  return groups.filter((group) =>
+    groupSettled(group, (number) => open.has(upNextKey({ repository: group.repository, number }))),
+  );
+}
 
 const isMerged = (entry: Entry) => entry.pull_request.state?.toUpperCase() === "MERGED";
 
@@ -407,14 +416,12 @@ export function upNext(
   const others: Entry[] = [];
   const fixing: { entry: Entry; job: Job }[] = [];
   const stackedOn = stackBases([...best.values()], groups);
-  // A unit whose open pull requests the reader all approved asks for no
-  // review of them.
+  // A unit, group or stack whose open pull requests the reader all approved
+  // asks for no review of them.
   const settled = new Set(
-    groups
-      .filter(unitSettled)
-      .flatMap((group) =>
-        group.members.map((number) => upNextKey({ repository: group.repository, number })),
-      ),
+    settledGroups(groups, [...best.values()]).flatMap((group) =>
+      group.members.map((number) => upNextKey({ repository: group.repository, number })),
+    ),
   );
   for (const [key, entry] of best) {
     const own = kindOf(entry, jobs, steps);

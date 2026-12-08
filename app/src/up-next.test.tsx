@@ -164,6 +164,33 @@ it("asks for no review of a unit's pull requests once the reader approved them a
   expect(asked([1, 2])).toEqual([]);
 });
 
+it("asks for no review of a group's or stack's pull requests once the reader approved them all", () => {
+  const settled = (stack: boolean, approved: number[]): ReviewGroup => ({
+    id: "g1",
+    repository: "acme/demo",
+    name: "Group",
+    members: [1, 2],
+    stack,
+    approved,
+    created_at: "",
+    updated_at: "",
+    version_count: 0,
+    latest: null,
+    risk_score: null,
+    reviewed: [],
+    outdated: false,
+  });
+  const entries = [requested(1), requested(2)];
+  const asked = (group: ReviewGroup) =>
+    upNext(entries, [], [], [group]).items.map((item) => item.entry.pull_request.number);
+  expect(asked(settled(false, [1]))).toEqual([1, 2]);
+  expect(asked(settled(false, [1, 2]))).toEqual([]);
+  expect(asked(settled(true, [1, 2]))).toEqual([]);
+  // A member that merged or is not listed open does not count.
+  const mine = { ...settled(false, [1, 2]), members: [1, 2, 3] };
+  expect(asked(mine)).toEqual([]);
+});
+
 it("holds a unit's pull requests in one row, whatever the Pull requests list's setting", () => {
   // The Inbox has no setting for units: `withGroups` always folds them.
   const unit: ReviewGroup = {

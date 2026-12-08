@@ -307,6 +307,25 @@ it("places a group in its highest-priority bucket and nests its shown members", 
   ]);
 });
 
+it("asks for no review of a group or stack whose pull requests the reader all approved", () => {
+  const placed = (extra: Partial<ReviewGroup>) =>
+    inboxGroups([entry(1), entry(3)], [group([1, 3], extra)]).map((b) => [b.id, b.groups.length]);
+  expect(placed({ approved: [1] })).toEqual([["requested", 1]]);
+  expect(placed({ approved: [1, 3] })).toEqual([["other", 1]]);
+  expect(placed({ stack: true, approved: [1] })).toEqual([["requested", 1]]);
+  expect(placed({ stack: true, approved: [1, 3] })).toEqual([["other", 1]]);
+  // A person's group keeps a member that merged: only the open ones count.
+  const merged = { ...entry(5), pull_request: { ...entry(5).pull_request, state: "MERGED" } };
+  const withMerged = (approved: number[]) =>
+    inboxGroups([entry(1), entry(3)], [group([1, 3, 5], { approved })], [], true, [
+      entry(1),
+      entry(3),
+      merged,
+    ]).map((b) => [b.id, b.groups.length]);
+  expect(withMerged([1])).toEqual([["requested", 1]]);
+  expect(withMerged([1, 3])).toEqual([["other", 1]]);
+});
+
 it("asks for no review of a unit whose open pull requests the reader all approved", () => {
   const unit = (approved: number[]) =>
     group([1, 3, 7], {

@@ -121,6 +121,10 @@ type Summary struct {
 	// ReviewedCommits are the commits without a pull request a unit's
 	// latest version read, by SHA.
 	ReviewedCommits []string `json:"reviewed_commits,omitempty"`
+	// ReviewedApproved are the open members a unit's latest version read as
+	// approved by the reader (done work); nil for a version made before
+	// versions recorded them.
+	ReviewedApproved []int `json:"reviewed_approved,omitempty"`
 }
 
 // Store keeps group definitions and versions in the application database.
@@ -639,6 +643,7 @@ func decodeSummary(count int, metadata, summary []byte) (Summary, error) {
 		out.Reviewed = stored.Members
 	}
 	out.ReviewedCommits = stored.Commits
+	out.ReviewedApproved = stored.Approved
 	return out, nil
 }
 
@@ -648,6 +653,9 @@ type versionSummary struct {
 	Members   []ReviewedMember `json:"members"`
 	RiskScore json.RawMessage  `json:"risk_score,omitempty"`
 	Commits   []string         `json:"commits,omitempty"`
+	// Approved is never omitted, so a version without it is one made before
+	// versions recorded it (Summary.ReviewedApproved).
+	Approved []int `json:"approved"`
 }
 
 // Put appends v only while previous is still the latest version of the
@@ -655,13 +663,14 @@ type versionSummary struct {
 // document must be the group's: a review of its repository with a stack, at
 // version previous+1.
 func (s *Store) Put(ctx context.Context, id string, previous int, v store.Version) error {
-	return s.put(ctx, id, previous, v, nil)
+	return s.put(ctx, id, previous, v, nil, nil)
 }
 
-// put is Put recording the commits without a pull request the version read.
+// put is Put recording the commits without a pull request the version read,
+// and the open members it read as approved.
 // It reads live units, chosen or not, so a review that finishes after its
 // unit lost the choice is still kept.
-func (s *Store) put(ctx context.Context, id string, previous int, v store.Version, commits []string) error {
+func (s *Store) put(ctx context.Context, id string, previous int, v store.Version, commits []string, approved []int) error {
 	g, _, err := s.reviewable(ctx, liveUnits, id)
 	if err != nil {
 		return err
@@ -691,7 +700,10 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	if err != nil {
 		return err
 	}
-	summary, err := json.Marshal(versionSummary{Members: doc.Stack.Members, RiskScore: doc.Summary.RiskScore, Commits: commits})
+	if approved == nil {
+		approved = []int{}
+	}
+	summary, err := json.Marshal(versionSummary{Members: doc.Stack.Members, RiskScore: doc.Summary.RiskScore, Commits: commits, Approved: approved})
 	if err != nil {
 		return err
 	}
@@ -754,6 +766,9 @@ type Publisher struct {
 	// Commits are the unit's commits without a pull request the review
 	// read, recorded with the version.
 	Commits []string
+	// Approved are the open members the review read as approved by the
+	// reader, recorded with the version.
+	Approved []int
 }
 
 // Latest implements generate.Versions.
@@ -772,21 +787,30 @@ func (Publisher) FinishRun(context.Context, int64, string) error { return nil }
 
 // Put implements generate.Versions.
 func (p Publisher) Put(ctx context.Context, _ store.Key, previous, next store.Version) error {
-	return p.Store.put(ctx, p.Group, previous.Metadata.Version, next, p.Commits)
+	return p.Store.put(ctx, p.Group, previous.Metadata.Version, next, p.Commits, p.Approved)
 }
 
 // UnitOutdated is Outdated for a review unit, whose review leaves out the
 // pull requests that closed unmerged and keeps those that merged: a member
 // left (reviewed but no longer in members), a reviewed member closed
 // unmerged (in closed), an open member joined (its head known but not
-// reviewed) or a member's current head differs from the head reviewed. A
-// member that merged, or whose head is unknown, changes nothing until the
-// unit is reviewed again.
-func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string, closed map[int]bool) bool {
+// reviewed), a member's current head differs from the head reviewed, or
+// the reader's approvals of reviewed open members changed while one is left
+// to review, so the review's done and open work is no longer the reader's.
+// verdicts holds each open member with a known head: SkipApproved when the
+// reader approved it at that head, SkipChangesRequested or SkipOwn when a
+// unit approval would leave it (asked changes on, or the reader's own), and
+// "" when it is left to review; wasApproved are those the review read as
+// approved (nil when the version did not record them). Once the reader
+// approved every member they can, as approving the unit does, nothing is
+// left to review again. A member that merged, or whose head is unknown,
+// changes nothing until the unit is reviewed again.
+func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string, closed map[int]bool, verdicts map[int]string, wasApproved []int) bool {
 	if len(reviewed) == 0 {
 		return false
 	}
 	covered := map[int]bool{}
+	approvals, left := false, false
 	for _, member := range reviewed {
 		covered[member.Number] = true
 		if !slices.Contains(members, member.Number) || closed[member.Number] {
@@ -795,13 +819,17 @@ func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string
 		if head := heads[member.Number]; head != "" && !strings.EqualFold(head, member.HeadSHA) {
 			return true
 		}
+		if verdict, open := verdicts[member.Number]; open {
+			left = left || verdict == ""
+			approvals = approvals || (verdict == SkipApproved) != slices.Contains(wasApproved, member.Number)
+		}
 	}
 	for _, number := range members {
 		if heads[number] != "" && !covered[number] {
 			return true
 		}
 	}
-	return false
+	return wasApproved != nil && approvals && left
 }
 
 // Outdated reports whether a group review that covered reviewed no longer

@@ -543,7 +543,13 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		}
 		assembler.Images = nil
 		guarded = assembler
-		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group, Commits: commits}, manager}
+		var approved []int
+		for _, m := range group.Members {
+			if m.Done == reviewgroups.StatusApproved {
+				approved = append(approved, m.Number)
+			}
+		}
+		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group, Commits: commits, Approved: approved}, manager}
 		key.Number = group.Members[0].Number
 	}
 	name := selected.Backend.Name()
