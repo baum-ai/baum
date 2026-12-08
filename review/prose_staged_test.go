@@ -106,30 +106,6 @@ func stagedAsSinglePass(t *testing.T, outline, section []byte) []byte {
 	return encodeJSON(t, root)
 }
 
-func TestAStoredOutlineIsPreparedWithoutTheProseRules(t *testing.T) {
-	v, err := sharedValidator()
-	checkNoError(t, err)
-	b := stagedBundle()
-	noisy := stagedOutlineReply(t, func(outline map[string]any) {
-		summary := outline["summary"].(map[string]any)
-		summary["text"] = "The Open-source module check was still in progress when the bundle was taken; see rsk_old."
-		summary["recommendation"] = map[string]any{"decision": "look_first", "text": "I read rsk_old.", "refs": []any{"rsk_old"}}
-	})
-	if _, findings := v.PrepareOutline(noisy, b, t.TempDir()); findings == "" {
-		t.Fatal("a newly written outline with old noise was accepted")
-	}
-	prepared, findings := v.PrepareStoredOutline(noisy, b, t.TempDir())
-	checkEqual(t, "", findings)
-	// The continued outline still takes the context and details stages.
-	_, findings = v.PrepareContext(prepared, []byte(`{"context":{"area":{"text":"The parser.","refs":[]}}}`), b, t.TempDir())
-	checkEqual(t, "", findings)
-	// Structure is still checked.
-	broken := stagedOutlineReply(t, func(outline map[string]any) { delete(outline, "sections") })
-	if _, findings := v.PrepareStoredOutline(broken, b, t.TempDir()); findings == "" {
-		t.Error("a stored outline without sections was accepted")
-	}
-}
-
 func TestReusedDetailsKeepTheWordingRulesButNotIDResolution(t *testing.T) {
 	v, err := sharedValidator()
 	checkNoError(t, err)
@@ -153,32 +129,6 @@ func TestReusedDetailsKeepTheWordingRulesButNotIDResolution(t *testing.T) {
 		if _, findings := prepare(outline, details(noisy), b, t.TempDir()); !strings.Contains(findings, "still in progress") {
 			t.Errorf("%s details with run-state wording: findings %q", name, findings)
 		}
-	}
-}
-
-// A continued run's stored outline is unchecked, and a details reply cannot
-// change its section titles or assessments: the details of its sections are
-// checked without them.
-func TestDetailsDoNotCheckTheOutlinesTitleAndAssessment(t *testing.T) {
-	v, err := sharedValidator()
-	checkNoError(t, err)
-	b := stagedBundle()
-	noisy := stagedOutlineReply(t, func(outline map[string]any) {
-		section := outline["sections"].([]any)[0].(map[string]any)
-		section["title"] = "ENG" + "-1893: Parser"
-		section["assessment"].(map[string]any)["reasons"] = []any{map[string]any{"text": "The check was still in progress.", "anchors": []any{map[string]any{"type": "hunk", "id": testHunk}}}}
-	})
-	outline, findings := v.PrepareStoredOutline(noisy, b, t.TempDir())
-	checkEqual(t, "", findings)
-	details := encodeJSON(t, stagedDetails("sec_parser", testHunk))
-	for name, prepare := range map[string]func([]byte, []byte, *bundlepkg.Bundle, string) ([]byte, string){"fresh": v.PrepareSectionDetails, "reused": v.PrepareReusedSectionDetails} {
-		if _, findings := prepare(outline, details, b, t.TempDir()); findings != "" {
-			t.Errorf("%s details rejected for the outline's title or assessment: %s", name, findings)
-		}
-	}
-	// Written fresh, the same outline is rejected.
-	if _, findings := v.PrepareOutline(noisy, b, t.TempDir()); !strings.Contains(findings, "ticket key") || !strings.Contains(findings, "still in progress") {
-		t.Errorf("a new outline with a noisy title and assessment: findings %q", findings)
 	}
 }
 

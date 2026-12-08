@@ -266,9 +266,12 @@ func TestGroupRunStopsWhenAMemberHeadMoved(t *testing.T) {
 func TestUnitRunReusesMemberSections(t *testing.T) {
 	f := newFixture(t)
 	// #7's own review: sec_changes covers its first hunk, sec_rest the rest.
-	f.backend.RunFunc = generatetest.StagedReplies(nil)
+	f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
+		doc, err := generatetest.V2ReplyWith(request, true)
+		return agent.Result{Document: doc, Model: "stub-model", Calls: 1, Tokens: 100}, err
+	}
 	single := f.options(t)
-	single.Staged, single.Budgets.MaxCalls = true, 16
+	single.Budgets.MaxCalls = 16
 	own, err := generate.Run(context.Background(), single)
 	if err != nil {
 		t.Fatalf("member review: %v\n%s", err, f.progress.String())
@@ -361,8 +364,8 @@ func TestUnitRunReusesMemberSections(t *testing.T) {
 	if err := json.Unmarshal(result.Document, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "The whole change. Details are in #7's review." ||
-		doc.Sections[1].Summary.Text != "The rest of the change. Details are in #7's review." || !slices.Equal(result.ReusedSections, []string{reused, "sec_rest"}) || !slices.Contains(doc.Sections[1].PullRequests, 8) {
+	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "Changes the first file. Details are in #7's review." ||
+		doc.Sections[1].Summary.Text != "Changes the rest of the files. Details are in #7's review." || !slices.Equal(result.ReusedSections, []string{reused, "sec_rest"}) || !slices.Contains(doc.Sections[1].PullRequests, 8) {
 		t.Errorf("sections %+v", doc.Sections)
 	}
 	f.requireClean(t)

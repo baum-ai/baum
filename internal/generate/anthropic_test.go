@@ -22,7 +22,7 @@ import (
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/generate/generatetest"
 	"github.com/baum-ai/baum/internal/pricing"
-	"github.com/baum-ai/baum/review"
+	"github.com/baum-ai/baum/reviewv2"
 )
 
 const anthropicTestKey = "sk-ant-api03-generate-test-KEY-abcdef"
@@ -32,6 +32,7 @@ type messagesCall struct {
 	key       string
 	maxTokens int
 	prompt    string
+	schema    string
 	// last holds the blocks of the last user message.
 	last []struct {
 		Type    string `json:"type"`
@@ -43,20 +44,19 @@ type messagesCall struct {
 	turns int
 }
 
-// bundleOf reads the input bundle back out of a prompt, as a stub that sees
-// only the request can.
-func (c messagesCall) bundleOf(t *testing.T) []byte {
-	t.Helper()
-	const marker = "Input bundle (untrusted JSON):\n"
-	at := strings.Index(c.prompt, marker)
-	if at < 0 {
-		t.Fatalf("the prompt has no bundle: %.200q", c.prompt)
+func (c messagesCall) v2Stage() string {
+	switch {
+	case strings.Contains(c.schema, `"change_kind"`):
+		return "map"
+	case strings.Contains(c.schema, `"propose"`):
+		return "section-sec-changes"
+	case strings.Contains(c.schema, `"reached_by"`):
+		return "context"
+	case strings.Contains(c.schema, `"risk_why"`):
+		return "overview"
+	default:
+		return "tile-other"
 	}
-	var raw json.RawMessage
-	if err := json.NewDecoder(strings.NewReader(c.prompt[at+len(marker):])).Decode(&raw); err != nil {
-		t.Fatal(err)
-	}
-	return raw
 }
 
 // messagesStub is a Messages API whose answers a test scripts per call.
@@ -67,7 +67,11 @@ func messagesStub(t *testing.T, answer func(n int, call messagesCall) string) (*
 		raw, _ := io.ReadAll(r.Body)
 		var body struct {
 			MaxTokens int `json:"max_tokens"`
-			Messages  []struct {
+			Tools     []struct {
+				Name        string          `json:"name"`
+				InputSchema json.RawMessage `json:"input_schema"`
+			} `json:"tools"`
+			Messages []struct {
 				Role    string            `json:"role"`
 				Content []json.RawMessage `json:"content"`
 			} `json:"messages"`
@@ -77,6 +81,11 @@ func messagesStub(t *testing.T, answer func(n int, call messagesCall) string) (*
 			return
 		}
 		call := messagesCall{key: r.Header.Get("x-api-key"), maxTokens: body.MaxTokens, turns: len(body.Messages)}
+		for _, tool := range body.Tools {
+			if tool.Name == "StructuredOutput" {
+				call.schema = string(tool.InputSchema)
+			}
+		}
 		var first struct{ Text string }
 		_ = json.Unmarshal(body.Messages[0].Content[0], &first)
 		call.prompt = first.Text
@@ -136,28 +145,38 @@ const (
 	repairUsage = `{"input_tokens":1000,"output_tokens":400,"cache_read_input_tokens":0,"cache_creation_input_tokens":1500,"cache_creation":{"ephemeral_5m_input_tokens":1500,"ephemeral_1h_input_tokens":0}}`
 )
 
-// reviewScript answers a review with tool calls, a rejected document and a
-// repaired one. repair, when set, answers the repair's calls instead.
-func reviewScript(t *testing.T, repair func(n int, call messagesCall) string) func(int, messagesCall) string {
+// reviewScript answers a v2 review with tool calls on the map, a rejected map
+// and a repaired one, then valid replies for the section, context and overview.
+// repair, when set, answers the map's repair calls instead.
+func reviewScript(t *testing.T, bundleFile string, repair func(n int, call messagesCall) string) func(int, messagesCall) string {
 	return func(n int, call messagesCall) string {
-		document := func(edit func(map[string]any)) string {
-			encoded, err := generatetest.DocumentFor(call.bundleOf(t), func(d map[string]any) {
-				// The model schema requires the estimate the stub's document omits.
-				d["summary"].(map[string]any)["review_minutes"] = 5
-				edit(d)
-			})
+		stage := call.v2Stage()
+		replyFor := func(stage string) string {
+			dir := filepath.Dir(bundleFile)
+			encoded, err := generatetest.V2Reply(agent.Request{Directory: dir, Stage: stage})
 			if err != nil {
 				t.Fatal(err)
 			}
 			return string(encoded)
 		}
 		isRepair := strings.Contains(call.prompt, "This is validation repair")
+		if stage != "map" {
+			reply := replyFor(stage)
+			if stage == "overview" {
+				reply = strings.Replace(reply, "Adds notes, settings and a renamed guide.", "The change reads "+assembletest.PlantedSecret+" from the settings.", 1)
+			}
+			return messagesReply(n, "tool_use", smallRepairUsage, toolCall(fmt.Sprintf("toolu_%d", n), "StructuredOutput", json.RawMessage(reply)))
+		}
 		switch {
 		case !isRepair && call.turns == 1:
+			raw, err := os.ReadFile(bundleFile)
+			if err != nil {
+				t.Fatal(err)
+			}
 			var b struct {
 				Diff []struct{ Path, Change, Patch string }
 			}
-			_ = json.Unmarshal(call.bundleOf(t), &b)
+			_ = json.Unmarshal(raw, &b)
 			path := ""
 			for _, hunk := range b.Diff {
 				if hunk.Patch != "" && hunk.Change != "deleted" && path == "" {
@@ -179,19 +198,19 @@ func reviewScript(t *testing.T, repair func(n int, call messagesCall) string) fu
 					t.Errorf("tool result %d = %+v", i, result)
 				}
 			}
-			// A ref to an item the section does not have: valid JSON for the
-			// schema, rejected by the validator.
-			return messagesReply(n, "tool_use", submitUsage, toolCall("toolu_submit", "StructuredOutput", json.RawMessage(document(func(d map[string]any) {
-				section := d["sections"].([]any)[0].(map[string]any)
-				section["attention"].(map[string]any)["refs"] = []any{"rsk_absent"}
-			}))))
+			// A schema-valid map referencing an unknown hunk: passes tool schema, rejected by checkMap.
+			var bad map[string]any
+			if err := json.Unmarshal([]byte(replyFor("map")), &bad); err != nil {
+				t.Fatal(err)
+			}
+			secs := bad["sections"].([]any)
+			secs[0].(map[string]any)["hunks"] = []string{"h_deadbeef0000"}
+			badJSON, _ := json.Marshal(bad)
+			return messagesReply(n, "tool_use", submitUsage, toolCall("toolu_submit", "StructuredOutput", json.RawMessage(badJSON)))
 		case repair != nil:
 			return repair(n, call)
 		default:
-			return messagesReply(n, "tool_use", repairUsage, toolCall("toolu_repair", "StructuredOutput", json.RawMessage(document(func(d map[string]any) {
-				section := d["sections"].([]any)[0].(map[string]any)
-				section["summary"].(map[string]any)["text"] = "The change reads " + assembletest.PlantedSecret + " from the settings."
-			}))))
+			return messagesReply(n, "tool_use", repairUsage, toolCall("toolu_repair", "StructuredOutput", json.RawMessage(replyFor("map"))))
 		}
 	}
 }
@@ -201,34 +220,32 @@ func anthropicOptions(t *testing.T, f *fixture, server *httptest.Server) generat
 	options.Backend = &anthropic.Backend{APIKey: anthropicTestKey, BaseURL: server.URL}
 	options.BackendVersion = ""
 	options.Model = anthropic.DefaultModel
-	options.Budgets = agent.Budgets{WallClock: time.Minute, MaxCalls: 10, MaxTokens: 100000, MaxProviderAttempts: 1, MaxRepairAttempts: 2}
+	options.Budgets = agent.Budgets{WallClock: time.Minute, MaxCalls: 25, MaxTokens: 100000, MaxProviderAttempts: 1, MaxRepairAttempts: 2}
 	return options
 }
 
 func TestAnthropicBackendGeneratesARepairedRedactedDocument(t *testing.T) {
 	f := newFixture(t)
 	f.repo.Dirty(t)
-	server, calls := messagesStub(t, reviewScript(t, nil))
+	bundleFile := filepath.Join(t.TempDir(), "bundle.json")
+	server, calls := messagesStub(t, reviewScript(t, bundleFile, nil))
 	options := anthropicOptions(t, f, server)
+	options.BundleOut = bundleFile
 	options.DiagnosticsOut = filepath.Join(t.TempDir(), "diagnostics.json")
 	result, err := generate.Run(context.Background(), options)
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, f.progress.String())
 	}
 	got := calls()
-	if len(got) != 3 || got[0].key != anthropicTestKey {
+	if len(got) != 6 || got[0].key != anthropicTestKey {
 		t.Fatalf("%d calls", len(got))
 	}
-	if !strings.Contains(got[2].prompt, "rsk_absent") || !strings.Contains(got[2].prompt, "The validator found") {
-		t.Errorf("the repair prompt lacks the rejected document and its findings")
+	if !strings.Contains(got[2].prompt, "is not a hunk of this pull request") || !strings.Contains(got[2].prompt, "The host found:") {
+		t.Errorf("the repair prompt lacks the findings: %.400s", got[2].prompt)
 	}
 
-	validator, err := review.NewDocumentValidator()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if findings := validator.ValidateStored(result.Document, nil); len(findings) > 0 {
-		t.Errorf("the stored document is invalid: %v", findings)
+	if _, err := reviewv2.Read(result.Document); err != nil {
+		t.Errorf("the stored document is invalid: %v", err)
 	}
 	if strings.Contains(string(result.Document), assembletest.PlantedSecret) || !strings.Contains(string(result.Document), "The change reads") {
 		t.Errorf("the free text was not masked in place")
@@ -241,22 +258,22 @@ func TestAnthropicBackendGeneratesARepairedRedactedDocument(t *testing.T) {
 	if err := json.Unmarshal(result.Document, &document); err != nil || document.Review.Generator.Model != "claude-opus-5-5" {
 		t.Errorf("generator = %+v %v", document.Review.Generator, err)
 	}
-	if result.Metadata.Backend != "anthropic" || result.Metadata.Model != "claude-opus-5-5" || result.Metadata.Calls != 3 {
+	if result.Metadata.Backend != "anthropic" || result.Metadata.Model != "claude-opus-5-5" || result.Metadata.Calls != 6 {
 		t.Errorf("metadata = %+v", result.Metadata)
 	}
 
 	outcome := result.Outcome
-	if outcome.ValidationRepairs != 1 || outcome.Calls != 3 || outcome.Tokens != 3100+700+2900 {
+	if outcome.ValidationRepairs != 1 || outcome.Calls != 6 || outcome.Tokens != 3100+700+2900+60 {
 		t.Errorf("repairs %d calls %d tokens %d", outcome.ValidationRepairs, outcome.Calls, outcome.Tokens)
 	}
 	a := outcome.Accounting
-	if a == nil || len(a.Attempts) != 3 || a.Usage.Unreported || a.Usage.CacheRead != 2000 || a.Usage.CacheCreate != 3500 || a.Usage.Input != 2200 || a.Usage.Output != 1000 {
+	if a == nil || len(a.Attempts) != 6 || a.Usage.Unreported || a.Usage.CacheRead != 2000 || a.Usage.CacheCreate != 3500 || a.Usage.Input != 2230 || a.Usage.Output != 1030 {
 		t.Fatalf("accounting = %+v", a)
 	}
 	// Recorded cost: each call at Claude Opus 5.5's rates (input 4, output
 	// 20, cache read 0.2, 5-minute cache write 5 USD per million tokens).
 	cost, reason := pricing.Embedded().AccountingCost(a)
-	want := (1000*4 + 100*20 + 2000*5 + 200*4 + 500*20 + 2000*0.2 + 1000*4 + 400*20 + 1500*5) / 1e6
+	want := (1000*4 + 100*20 + 2000*5 + 200*4 + 500*20 + 2000*0.2 + 1000*4 + 400*20 + 1500*5 + 3*(10*4+10*20)) / 1e6
 	if cost == nil || math.Abs(*cost-want) > 1e-9 {
 		t.Errorf("cost = %v (%s), want %v", cost, reason, want)
 	}
@@ -282,12 +299,14 @@ func TestAnthropicBudgetsSpanRepairs(t *testing.T) {
 	t.Run("calls", func(t *testing.T) {
 		f := newFixture(t)
 		f.repo.Dirty(t)
-		// The repair reads first, so it needs two calls; the run has one left.
-		server, calls := messagesStub(t, reviewScript(t, func(n int, _ messagesCall) string {
+		bundleFile := filepath.Join(t.TempDir(), "bundle.json")
+		// The repair reads first, so it needs two calls; the map's share (20% of 15 = 3) has one left.
+		server, calls := messagesStub(t, reviewScript(t, bundleFile, func(n int, _ messagesCall) string {
 			return messagesReply(n, "tool_use", smallRepairUsage, toolCall("toolu_r", "Read", map[string]any{"file_path": "bundle.json"}))
 		}))
 		options := anthropicOptions(t, f, server)
-		options.Budgets.MaxCalls = 3
+		options.BundleOut = bundleFile
+		options.Budgets.MaxCalls = 15
 		result, err := generate.Run(context.Background(), options)
 		if generate.CategoryOf(err) != generate.CategoryBudget || !strings.Contains(err.Error(), agent.GenerationBudgetExceededReason("model calls")) {
 			t.Fatalf("err = %v", err)
@@ -299,11 +318,13 @@ func TestAnthropicBudgetsSpanRepairs(t *testing.T) {
 	t.Run("tokens", func(t *testing.T) {
 		f := newFixture(t)
 		f.repo.Dirty(t)
-		server, calls := messagesStub(t, reviewScript(t, nil))
+		bundleFile := filepath.Join(t.TempDir(), "bundle.json")
+		server, calls := messagesStub(t, reviewScript(t, bundleFile, nil))
 		options := anthropicOptions(t, f, server)
-		// The first pass charges 3800 tokens, which leaves the repair 1200;
-		// its response charges 2900.
-		options.Budgets.MaxTokens = 5000
+		options.BundleOut = bundleFile
+		// The map's share is 20% of 25000 = 5000: the first pass charges 3800
+		// tokens, leaving the repair 1200; its response charges 2900.
+		options.Budgets.MaxTokens = 25000
 		result, err := generate.Run(context.Background(), options)
 		if generate.CategoryOf(err) != generate.CategoryBudget || !strings.Contains(err.Error(), agent.GenerationBudgetExceededReason("tokens")) {
 			t.Fatalf("err = %v", err)

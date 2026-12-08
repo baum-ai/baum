@@ -935,7 +935,20 @@ func (o *orchestration) complete(doc reviewv2.Document) (reviewv2.Document, erro
 	if complete == nil {
 		complete = reviewv2.Complete
 	}
-	return complete(doc, o.run.CompleteInput)
+	in := o.run.CompleteInput
+	o.mu.Lock()
+	model := o.out.Model
+	o.mu.Unlock()
+	if model != "" && len(in.Generator) > 0 {
+		var gen map[string]any
+		if json.Unmarshal(in.Generator, &gen) == nil {
+			gen["model"] = model
+			if encoded, err := json.Marshal(gen); err == nil {
+				in.Generator = encoded
+			}
+		}
+	}
+	return complete(doc, in)
 }
 
 // publish asks for a draft of the document so far; the drafts goroutine

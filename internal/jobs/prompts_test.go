@@ -37,12 +37,12 @@ func setOverride(t *testing.T, registry *repos.Registry, repository string, id p
 // runReview publishes a review of the fixture pull request with the prompts
 // resolved for repository, and returns the backend's requests and the stored
 // metadata.
-func runReview(t *testing.T, registry *repos.Registry, repository string, staged bool) ([]agent.Request, store.Metadata) {
+func runReview(t *testing.T, registry *repos.Registry, repository string) ([]agent.Request, store.Metadata) {
 	t.Helper()
 	ctx := context.Background()
-	backend := &generatetest.Backend{Version: "9.9.9", RunFunc: generatetest.StagedReplies(nil)}
+	backend := &generatetest.Backend{Version: "9.9.9"}
 	o := reviewOptions(t, backend)
-	o.Staged, o.Budgets.MaxCalls = staged, 16
+	o.Budgets.MaxCalls = 16
 	local := &Local{Registry: registry}
 	if err := local.applyPrompts(ctx, repository, &o); err != nil {
 		t.Fatal(err)
@@ -70,11 +70,11 @@ func requestsMention(requests []agent.Request, marker string) bool {
 
 func TestReviewUsesTheRepositorysPrompts(t *testing.T) {
 	registry, clone := registeredClone(t)
-	setOverride(t, registry, clone.Repository, prompt.IDReviewStagedShared, "STAGED-REPO-MARKER")
+	setOverride(t, registry, clone.Repository, prompt.IDReviewV2Shared, "V2-REPO-MARKER")
 
-	requests, metadata := runReview(t, registry, clone.Repository, true)
-	if !requestsMention(requests, "STAGED-REPO-MARKER") {
-		t.Fatalf("staged prompts lack the override: %d requests", len(requests))
+	requests, metadata := runReview(t, registry, clone.Repository)
+	if !requestsMention(requests, "V2-REPO-MARKER") {
+		t.Fatalf("v2 prompts lack the override: %d requests", len(requests))
 	}
 	if !strings.HasSuffix(metadata.PromptVersion, prompt.CustomSuffix) || metadata.PromptSource != "repository" {
 		t.Fatalf("metadata %q %q", metadata.PromptVersion, metadata.PromptSource)
@@ -86,22 +86,22 @@ func TestReviewUsesTheRepositorysPrompts(t *testing.T) {
 
 func TestReviewUsesTheGlobalPromptsInAnotherRepository(t *testing.T) {
 	registry, _ := registeredClone(t)
-	setOverride(t, registry, "", prompt.IDReviewStagedShared, "GLOBAL-MARKER")
-	requests, metadata := runReview(t, registry, "someone/else", true)
+	setOverride(t, registry, "", prompt.IDReviewV2Shared, "GLOBAL-MARKER")
+	requests, metadata := runReview(t, registry, "someone/else")
 	if !requestsMention(requests, "GLOBAL-MARKER") || metadata.PromptSource != "global" || !strings.HasSuffix(metadata.PromptVersion, prompt.CustomSuffix) {
 		t.Fatalf("%q %q", metadata.PromptVersion, metadata.PromptSource)
 	}
 }
 
 // An override of a prompt the review does not use leaves it built in and
-// unmarked: a one-pass review takes none.
+// unmarked.
 func TestReviewWithoutCustomPromptsIsUnmarked(t *testing.T) {
 	registry, clone := registeredClone(t)
-	_, before := runReview(t, registry, clone.Repository, false)
+	_, before := runReview(t, registry, clone.Repository)
 	setOverride(t, registry, clone.Repository, prompt.IDFix, "FIX-ONLY-MARKER")
 	setOverride(t, registry, clone.Repository, prompt.IDReviewStagedShared, "STAGED-ONLY-MARKER")
 	setOverride(t, registry, clone.Repository, prompt.IDReviewGroup, "GROUP-ONLY-MARKER")
-	requests, after := runReview(t, registry, clone.Repository, false)
+	requests, after := runReview(t, registry, clone.Repository)
 	if requestsMention(requests, "STAGED-ONLY-MARKER") || requestsMention(requests, "GROUP-ONLY-MARKER") || after.PromptSource != "" || after.PromptVersion != before.PromptVersion || strings.HasSuffix(after.PromptVersion, prompt.CustomSuffix) {
 		t.Fatalf("%q %q (was %q)", after.PromptVersion, after.PromptSource, before.PromptVersion)
 	}
@@ -111,7 +111,7 @@ func TestGroupReviewUsesTheRepositorysPrompts(t *testing.T) {
 	registry, clone := registeredClone(t)
 	setOverride(t, registry, clone.Repository, prompt.IDReviewGroup, "GROUP-MARKER")
 	local := &Local{Registry: registry}
-	o := generate.Options{Group: &generate.Group{}, Staged: true}
+	o := generate.Options{Group: &generate.Group{}}
 	if err := local.applyPrompts(context.Background(), clone.Repository, &o); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestGroupReviewUsesTheRepositorysPrompts(t *testing.T) {
 }
 
 func TestPromptSourcePrefersTheRepository(t *testing.T) {
-	ids := prompt.ReviewIDs(false, true)
+	ids := prompt.V2ReviewIDs()
 	overrides := prompt.Overrides{ids[0]: "a", ids[1]: "b"}
 	sources := map[prompt.ID]repos.PromptSource{ids[0]: repos.PromptSourceGlobal, ids[1]: repos.PromptSourceRepository}
 	if got := promptSourceOf(ids, overrides, sources); got != "repository" {
@@ -132,7 +132,7 @@ func TestPromptSourcePrefersTheRepository(t *testing.T) {
 	if got := promptSourceOf(ids, overrides, sources); got != "global" {
 		t.Fatal(got)
 	}
-	if got := promptSourceOf(prompt.ReviewIDs(false, false), overrides, sources); got != "" {
+	if got := promptSourceOf(prompt.UnitReviewIDs(), overrides, sources); got != "" {
 		t.Fatal(got)
 	}
 }

@@ -229,19 +229,15 @@ func (q *Queue) Handler() http.Handler {
 	// polls it while a review generates.
 	mux.HandleFunc("GET /api/jobs/{id}/draft", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		draft, composition, revision, ok := q.DraftLayout(id)
+		draft, revision, ok := q.Draft(id)
 		if !ok {
 			drafts.drop(id)
 			http.Error(w, http.StatusText(404), 404)
 			return
 		}
 		if r.URL.Query().Get("tiles") == "1" {
-			// The draft's tile view: a missing context is still being
-			// written, so it is a pending context tile. A review whose tiles
-			// are arranged is laid out by the template until the
-			// composition lands, then by the composition.
 			job, _ := q.Find(id)
-			body, err := drafts.get(q, id, revision, draft, composition, q.addedOf(job))
+			body, err := drafts.get(q, id, revision, draft, nil, q.addedOf(job))
 			if err != nil {
 				http.Error(w, http.StatusText(500), 500)
 				return

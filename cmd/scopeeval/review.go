@@ -319,7 +319,7 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	limit := time.Duration(u.cfg.Budgets.ReviewTimeout)
 	limit += time.Duration(min(len(group.Members)-1, 4)) * limit / 2
 	result, err := generate.Run(ctx, generate.Options{
-		Group: group, Staged: true, StagedPrompts: prompt.UnitPrompts{Overrides: u.overrides}, PriceList: u.prices,
+		Group: group, StagedPrompts: prompt.UnitPrompts{Overrides: u.overrides}, PriceList: u.prices,
 		Assembler: assembler, Request: assemble.Request{Repository: u.repository, Limits: assemble.LimitsFrom(u.caps)},
 		Backend: u.selected.Backend, BackendVersion: u.selected.Version, Model: u.selected.Model,
 		Budgets:     agent.Budgets{WallClock: limit, MaxCalls: u.cfg.Budgets.MaxCalls, MaxTokens: u.cfg.Budgets.MaxTokens, MaxProviderAttempts: 3, MaxRepairAttempts: 2},

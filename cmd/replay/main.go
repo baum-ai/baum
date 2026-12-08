@@ -111,9 +111,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		backend                = fs.String("backend", "claude", "claude or codex")
 		model                  = fs.String("model", "", "model; empty is the agent's own")
 		effort                 = fs.String("effort", "", "reasoning effort; empty is the agent's own")
-		staged                 = fs.Bool("staged", true, "write the review in stages, as the desktop app does")
-		noStaged               = fs.Bool("no-staged", false, "write the review in one pass (wins over --staged)")
-		reuse                  = fs.Bool("reuse", false, "reuse the previous version's section details as the pipeline does; by default every section is generated")
+		reuse                  = fs.Bool("reuse", false, "reuse the previous version's unchanged sections as the pipeline does; by default every section is generated")
 		claudeDir              = fs.String("claude-config-dir", "", "CLAUDE_CONFIG_DIR for Claude Code, as the app sets it; default is the ambient login")
 		codexHome              = fs.String("codex-home", "", "CODEX_HOME for Codex, as the app sets it; default is the ambient login")
 		resumeAnyway           = fs.Bool("resume-anyway", false, "with --resume, continue a run whose saved settings differ")
@@ -126,7 +124,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		noTranscript           = fs.Bool("no-transcript", false, "do not keep the agent's transcript")
 		caseFile               = fs.String("case-file", "", "file with one case id per line (# starts a comment); like --case")
 		detector               = fs.String("detector", "", "keep cases a structural detector matches: schema, api, any or none")
-		generatorName          = fs.String("generator", "review", "what to generate: "+strings.Join(replay.GeneratorNames(), ", "))
+		generatorName          = fs.String("generator", "v2", "what to generate: "+strings.Join(replay.GeneratorNames(), ", "))
 		detectorReport         = fs.Bool("detector-report", false, "write the case ids by kind of detector evidence into <out>/<name>/detectors (for labelling a sample)")
 		chain                  = fs.Bool("chain", false, "replay each pull request's revisions in order, each reading the previous one's generated document as its previous version")
 		images, threads, prev  triState
@@ -138,7 +136,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs.Var(&sizes, "size", "size bucket xs, s, m, l or xl; repeatable or comma separated")
 	fs.Var(&agentEnv, "agent-env", "KEY=VALUE set for the agent, as the app's agent_env does; repeatable")
 	fs.Var(&genOptions, "generator-option", "KEY=VALUE for the generator; repeatable (the review generator takes none)")
-	fs.Var(&overrides, "prompt-override", "<id>=<file> replaces a staged prompt; repeatable. ids: "+promptIDs())
+	fs.Var(&overrides, "prompt-override", "<id>=<file> replaces a review prompt; repeatable. ids: "+promptIDs())
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -150,9 +148,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if *resume && *name == "" {
 		return errors.New("--resume needs --name")
-	}
-	if *noStaged {
-		*staged = false
 	}
 	d, err := replay.OpenDataset(*dataset)
 	if err != nil {
@@ -180,7 +175,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		sel.ShuffleSeed = &n
 	}
-	genConfig := replay.GeneratorConfig{Staged: *staged, Reuse: *reuse}
+	genConfig := replay.GeneratorConfig{Reuse: *reuse}
 	settings := replay.Settings{Backend: config.Backend(*backend), Model: *model, Effort: *effort, TimeLimit: *timeLimit, NoTranscript: *noTranscript,
 		ClaudeConfigDir: *claudeDir, CodexHome: *codexHome}
 	for _, kv := range agentEnv {
@@ -248,7 +243,7 @@ func noPositional(fs *flag.FlagSet, args []string) error {
 
 func promptIDs() string {
 	var ids []string
-	for _, id := range prompt.ReviewIDs(false, true) {
+	for _, id := range prompt.V2ReviewIDs() {
 		ids = append(ids, string(id))
 	}
 	return strings.Join(ids, ", ")

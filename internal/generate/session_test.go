@@ -8,17 +8,16 @@ import (
 )
 
 // A review keeps no agent session: no call persists one, the stored version
-// records none and the run directory goes, for a single pull request, a
-// staged review and a group alike.
+// records none and the run directory goes, for a single pull request and a
+// group alike.
 func TestReviewsKeepNoSession(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		options func(*testing.T, *fixture) generate.Options
 	}{
-		{"single", func(t *testing.T, f *fixture) generate.Options { return f.options(t) }},
-		{"staged", func(t *testing.T, f *fixture) generate.Options {
+		{"single", func(t *testing.T, f *fixture) generate.Options {
 			o := f.options(t)
-			o.Staged, o.Budgets.MaxCalls = true, 16
+			o.Budgets.MaxCalls = 16
 			return o
 		}},
 		{"group", func(t *testing.T, f *fixture) generate.Options { return f.groupOptions(t) }},

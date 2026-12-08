@@ -5,41 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/agent/prompt"
-	"github.com/baum-ai/baum/internal/assemble"
-	"github.com/baum-ai/baum/internal/store"
-	"github.com/baum-ai/baum/review"
 	"github.com/baum-ai/baum/sessions"
 )
-
-// continuing is the staged run that completes a saved version (Options.
-// Continue): its outline and context, and the version itself, refitted to
-// the diff just assembled, for the details it reuses. The pull request must
-// still be at the version's head, base and merge base.
-func continuing(saved store.Version, assembled assemble.Result) (agent.StagedRun, error) {
-	m := saved.Metadata
-	if assembled.Head != m.Head || assembled.Base != m.Base || assembled.MergeBase != m.MergeBase {
-		return agent.StagedRun{}, fmt.Errorf("the pull request moved since version %d was generated; generate a new version", m.Version)
-	}
-	outline, context, err := review.StoredOutline(saved.Document)
-	if err != nil {
-		return agent.StagedRun{}, fmt.Errorf("version %d: %w", m.Version, err)
-	}
-	reuse, err := review.PreviousVersionOf(saved.Document, m.Version)
-	if err != nil {
-		return agent.StagedRun{}, fmt.Errorf("version %d: %w", m.Version, err)
-	}
-	// Its anchors are fitted to the diff as a previous version's are.
-	fitted := assembled.Bundle
-	fitted.Previous = reuse
-	if err := review.FitPreviousHunkAnchors(&fitted); err != nil {
-		return agent.StagedRun{}, fmt.Errorf("version %d: %w", m.Version, err)
-	}
-	return agent.StagedRun{Outline: outline, Context: context, Reuse: reuse}, nil
-}
 
 // drafts starts the goroutine that turns a staged run's drafts into what
 // OnDraft receives, through prepare (masking and completion; false skips the

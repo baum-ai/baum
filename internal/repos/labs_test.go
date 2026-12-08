@@ -9,7 +9,7 @@ func TestLabsSyncIsOffByDefault(t *testing.T) {
 	}
 	on := true
 	l.Sync = &on
-	if !l.SyncOn() || l.TileReviewsOn() {
+	if !l.SyncOn() {
 		t.Fatalf("labs %+v", l)
 	}
 }

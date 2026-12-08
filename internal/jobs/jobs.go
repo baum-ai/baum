@@ -332,12 +332,9 @@ type Progress struct {
 	// Backend and Model, when Backend is set, are the agent the run selected
 	// with the current settings, which replace the job's prepared ones.
 	Backend, Model string
-	// Draft, when set, is a staged review's latest draft (generate.Options.
-	// OnDraft), which the queue holds in memory until the job ends, and
-	// DraftComposition its layout (generate.Draft.Composition), nil for
-	// none.
-	Draft            []byte
-	DraftComposition []byte
+	// Draft, when set, is a running review's latest draft (generate.Options.
+	// OnDraft), which the queue holds in memory until the job ends.
+	Draft []byte
 	// FailedSections and ContextFailed, once Gaps is set, are what the
 	// published review lacks (see Job).
 	Gaps           bool
@@ -854,33 +851,26 @@ func (q *Queue) ActiveFixes() []Job {
 	return out
 }
 
-// heldDraft is a running staged review's latest draft and its layout.
+// heldDraft is a running review's latest draft.
 type heldDraft struct {
-	document, composition []byte
+	document []byte
 }
 
-// Draft is the latest draft of a running staged review and the count it is
+// Draft is the latest draft of a running review and the count it is
 // (Job.Draft), or false when the job has none now.
 func (q *Queue) Draft(jobID string) ([]byte, int, bool) {
-	draft, _, revision, ok := q.DraftLayout(jobID)
-	return draft, revision, ok
-}
-
-// DraftLayout is Draft with the draft's layout (Progress.DraftComposition),
-// nil for none.
-func (q *Queue) DraftLayout(jobID string) (draft, composition []byte, revision int, ok bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	held, ok := q.drafts[jobID]
 	if !ok {
-		return nil, nil, 0, false
+		return nil, 0, false
 	}
 	for _, j := range q.jobs {
 		if j.ID == jobID {
-			return held.document, held.composition, j.Draft, true
+			return held.document, j.Draft, true
 		}
 	}
-	return nil, nil, 0, false
+	return nil, 0, false
 }
 func (q *Queue) Estimate(ctx context.Context, items []Item, mode string) (Estimate, error) {
 	return q.estimate(ctx, items, mode, false)
@@ -1561,7 +1551,7 @@ func (q *Queue) worker() {
 					job.Backend, job.Model = p.Backend, p.Model
 				}
 				if p.Draft != nil {
-					q.drafts[j.ID] = heldDraft{p.Draft, p.DraftComposition}
+					q.drafts[j.ID] = heldDraft{p.Draft}
 					job.Draft++
 				}
 				if p.Gaps {

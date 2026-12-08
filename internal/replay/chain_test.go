@@ -17,7 +17,6 @@ import (
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/generate/generatetest"
 	"github.com/baum-ai/baum/internal/replay"
-	"github.com/baum-ai/baum/review"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -159,9 +158,8 @@ func TestChainsAreGroupedAndOrdered(t *testing.T) {
 func TestChainsReadTheBundleWithoutAnIndex(t *testing.T) {
 	src := assembleSource(t)
 	d := newDataset(t, src)
-	prev, _ := review.PreviousVersionOf(mustDocument(t, src), 3)
 	later := src.result.Bundle
-	later.Previous = prev
+	later.Previous = &bundle.PreviousVersion{Version: 3, Sections: []bundle.PreviousSection{{ID: "sec_prev", Content: json.RawMessage(`{}`)}}}
 	encoded, _ := json.Marshal(later)
 	d.addCaseJSON(t, "x-later", map[string]any{"repository": "", "number": 0}, append(encoded, '\n'))
 	d.addCaseJSON(t, "y-first", map[string]any{"repository": "", "number": 0}, src.result.JSON)
@@ -178,7 +176,7 @@ func mustDocument(t *testing.T, src source) []byte {
 	d := newDataset(t, src)
 	d.addCase(t, "doc", nil)
 	ds, _ := replay.OpenDataset(d.dir)
-	runner, err := replay.NewRunner(ctx(), staged(&generatetest.Backend{RunFunc: generatetest.StagedReplies(nil)}))
+	runner, err := replay.NewRunner(ctx(), v2Settings(&generatetest.Backend{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,16 +197,12 @@ func chainDataset(t *testing.T) (*dataset, source, []byte) {
 	d := newDataset(t, src)
 	frozen := mustDocument(t, src)
 	withFrozen := func(title string) []byte {
-		previous, err := review.PreviousVersionOf(frozen, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i := range previous.Sections {
-			previous.Sections[i].ID = "sec_frozen_" + string(rune('a'+i))
-		}
 		b := src.result.Bundle
 		b.PullRequest.Title = title
-		b.Previous = previous
+		b.Previous = &bundle.PreviousVersion{
+			Version:  1,
+			Sections: []bundle.PreviousSection{{ID: "sec_frozen_a", Content: json.RawMessage(`{}`)}},
+		}
 		encoded, _ := json.Marshal(b)
 		return append(encoded, '\n')
 	}
@@ -229,25 +223,29 @@ func chainDataset(t *testing.T) (*dataset, source, []byte) {
 	return d, src, frozen
 }
 
-// bundleSeen records the distinct bundles the agent was handed, in order, and
-// answers like the stub does.
+// bundleSeen records the distinct bundles and map prompts the agent was handed,
+// in order, and answers like the stub does.
 type bundleSeen struct {
-	bundles [][]byte
+	bundles    [][]byte
+	mapPrompts []string
 	// fail names the bundle title whose cases fail.
 	fail string
 }
 
 func (s *bundleSeen) backend() *generatetest.Backend {
-	replies := generatetest.StagedReplies(nil)
-	return &generatetest.Backend{RunFunc: func(c context.Context, r agent.Request, n int) (agent.Result, error) {
+	return &generatetest.Backend{RunFunc: func(_ context.Context, r agent.Request, _ int) (agent.Result, error) {
 		raw, _ := os.ReadFile(filepath.Join(r.Directory, "bundle.json"))
 		if len(s.bundles) == 0 || !bytes.Equal(s.bundles[len(s.bundles)-1], raw) {
 			s.bundles = append(s.bundles, raw)
 		}
+		if r.Stage == "map" {
+			s.mapPrompts = append(s.mapPrompts, r.Prompt)
+		}
 		if s.fail != "" && bytes.Contains(raw, []byte(`"title":"`+s.fail+`"`)) {
 			return agent.Result{Calls: 1}, os.ErrDeadlineExceeded
 		}
-		return replies(c, r, n)
+		doc, err := generatetest.V2Reply(r)
+		return agent.Result{Document: doc, Model: "stub-model", Calls: 1, Tokens: 100}, err
 	}}
 }
 
@@ -291,13 +289,13 @@ func TestChainFeedsEachRevisionThePreviousOutput(t *testing.T) {
 	seen := &bundleSeen{}
 	before := snapshot(t, d.dir)
 	outDir := t.TempDir()
-	summary, printed, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: staged(seen.backend()),
+	summary, printed, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: v2Settings(seen.backend()),
 		Selection: replay.Selection{IDs: []string{"r-a", "r-b", "r-c"}}})
 	if err != nil || summary.Totals.OK != 3 {
 		t.Fatalf("%v %+v\n%s", err, summary.Totals, printed)
 	}
-	if len(seen.bundles) != 3 {
-		t.Fatalf("the agent read %d distinct bundles, want 3", len(seen.bundles))
+	if len(seen.bundles) != 3 || len(seen.mapPrompts) != 3 {
+		t.Fatalf("the agent read %d distinct bundles and %d maps, want 3", len(seen.bundles), len(seen.mapPrompts))
 	}
 	cases := filepath.Join(outDir, "run", "cases")
 	doc := func(id string) []byte {
@@ -311,20 +309,24 @@ func TestChainFeedsEachRevisionThePreviousOutput(t *testing.T) {
 	if ids := previousIDs(t, seen.bundles[0]); ids != nil {
 		t.Errorf("the first revision has a previous version: %v", ids)
 	}
-	// The second reads the first's output, not the frozen previous version.
+	// Later revisions carry the previous output in the map prompt, not the frozen previous version.
 	for n, from := range []string{"r-a", "r-b"} {
-		got := previousIDs(t, seen.bundles[n+1])
-		if !slices.Equal(got, sectionIDs(t, doc(from))) || slices.Contains(got, "sec_frozen_a") {
-			t.Errorf("revision %d read previous sections %v, want those of %s: %v", n+2, got, from, sectionIDs(t, doc(from)))
+		prompt := seen.mapPrompts[n+1]
+		for _, id := range sectionIDs(t, doc(from)) {
+			if !strings.Contains(prompt, id) {
+				t.Errorf("revision %d map prompt lacks section %s from %s", n+2, id, from)
+			}
+		}
+		if strings.Contains(prompt, "sec_frozen_a") {
+			t.Errorf("revision %d map prompt still carries the frozen previous version", n+2)
 		}
 	}
 	// The version numbers count the revisions, and the digest is the bundle's.
-	var second struct{ Previous struct{ Version int } }
-	_ = json.Unmarshal(seen.bundles[1], &second)
-	third := struct{ Previous struct{ Version int } }{}
-	_ = json.Unmarshal(seen.bundles[2], &third)
-	if second.Previous.Version != 1 || third.Previous.Version != 2 {
-		t.Errorf("previous versions %d and %d", second.Previous.Version, third.Previous.Version)
+	var second, third struct{ Review struct{ Version int } }
+	_ = json.Unmarshal(doc("r-b"), &second)
+	_ = json.Unmarshal(doc("r-c"), &third)
+	if second.Review.Version != 2 || third.Review.Version != 3 {
+		t.Errorf("versions %d and %d", second.Review.Version, third.Review.Version)
 	}
 	sum := sha256.Sum256(bytes.TrimSuffix(seen.bundles[1], []byte("\n")))
 	if out, _ := replay.ReadOutcome(filepath.Join(cases, "r-b")); out.BundleDigest != hex.EncodeToString(sum[:]) || out.BundleDigest == "" {
@@ -338,7 +340,7 @@ func TestChainFeedsEachRevisionThePreviousOutput(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &record) != nil {
 		t.Fatal(err)
 	}
-	if len(record.Revisions) != 3 || record.Revisions[1].CaseID != "r-b" || record.Revisions[1].PreviousFrom != "r-a" || record.Revisions[0].PreviousFrom != "" || record.Stopped != "" || record.Order == "" {
+	if len(record.Revisions) != 3 || record.Revisions[1].CaseID != "r-b" || record.Revisions[1].PreviousFrom != "r-a" || record.Revisions[1].PreviousVersion != 1 || record.Revisions[2].PreviousVersion != 2 || record.Revisions[0].PreviousFrom != "" || record.Stopped != "" || record.Order == "" {
 		t.Errorf("%+v", record)
 	}
 	for _, name := range []string{"01-r-a", "02-r-b", "03-r-c"} {
@@ -348,7 +350,7 @@ func TestChainFeedsEachRevisionThePreviousOutput(t *testing.T) {
 	}
 	var pair replay.PairRecord
 	raw, err = os.ReadFile(filepath.Join(outDir, "run", "chains", "acme~demo-7", record.Revisions[2].Pair))
-	if err != nil || json.Unmarshal(raw, &pair) != nil || pair.From != "r-b" || pair.To != "r-c" || pair.Values["sections_next"] == 0 {
+	if err != nil || json.Unmarshal(raw, &pair) != nil || pair.From != "r-b" || pair.To != "r-c" || pair.Values[replay.MetricV2SectionsPrevious] == 0 {
 		t.Errorf("pair %+v %v", pair, err)
 	}
 	var manifest replay.Manifest
@@ -364,7 +366,7 @@ func TestFailedRevisionEndsItsChain(t *testing.T) {
 	ds, _ := replay.OpenDataset(d.dir)
 	seen := &bundleSeen{fail: "r-b"}
 	outDir := t.TempDir()
-	summary, printed, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: staged(seen.backend())})
+	summary, printed, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: v2Settings(seen.backend())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,12 +395,12 @@ func TestFailedRevisionEndsItsChain(t *testing.T) {
 	// Resumed, the chain continues from the revision that succeeded, and the
 	// next one reads that revision's stored document.
 	good := &bundleSeen{}
-	summary, _, err = execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Resume: true, Settings: staged(good.backend())})
+	summary, _, err = execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Resume: true, Settings: v2Settings(good.backend())})
 	if err != nil || summary.Totals.Failed != 0 || summary.Totals.Skipped != 0 || summary.Totals.Resumed != 3 || summary.Totals.OK != 2 {
 		t.Fatalf("%v %+v", err, summary.Totals)
 	}
 	first, _ := os.ReadFile(filepath.Join(outDir, "run", "cases", "r-a", "document.json"))
-	if len(good.bundles) == 0 || !slices.Equal(previousIDs(t, good.bundles[0]), sectionIDs(t, first)) {
+	if len(good.mapPrompts) == 0 || !strings.Contains(good.mapPrompts[0], sectionIDs(t, first)[0]) {
 		t.Errorf("the resumed revision did not read the earlier revision's document")
 	}
 }

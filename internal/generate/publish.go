@@ -39,10 +39,13 @@ func Publish(ctx context.Context, versions Versions, key store.Key, o Options, c
 	}
 	if err == nil {
 		o.Request.Previous, err = review.PreviousVersionOf(latest.Document, latest.Metadata.Version)
-		if o.V2 != nil {
+		if o.Group == nil {
 			// A baum.review/2 run reads its previous version itself; the
 			// bundle carries a baum.review/1 one's sections when it can.
-			v := *o.V2
+			var v V2
+			if o.V2 != nil {
+				v = *o.V2
+			}
 			v.Previous, v.PreviousVersion = latest.Document, latest.Metadata.Version
 			o.V2 = &v
 			if err != nil {

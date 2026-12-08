@@ -1,14 +1,13 @@
 # unitcontexteval
 
-`unitcontexteval` writes the tile review (baum.review/2), or with
-`-staged` the staged review (baum.review/1), of real pull requests twice, without and with the review unit context a review reads
+`unitcontexteval` writes the tile review (`baum.review/2`) of real pull requests twice, without and with the review unit context a review reads
 when its pull request is in a unit (`assemble.UnitContext`), so a person can
 read the two on the desktop app's review page. It is developer tooling, not
 part of the `baum` binary.
 
 ```sh
 go run ./cmd/unitcontexteval -cases <set.json> -clone <clone> -out <dir> -prs 1364,1427 \
-  [-linear <issues.json>] [-model <name>] [-max-cost-usd 10] [-db <app.sqlite>] [-staged]
+  [-linear <issues.json>] [-model <name>] [-max-cost-usd 10] [-db <app.sqlite>]
 ```
 
 Everything it reads is local, so it needs no GitHub token:
@@ -28,7 +27,7 @@ Everything it reads is local, so it needs no GitHub token:
 It runs Claude Code with your sign-in, as the desktop app does, so run it on
 the host. Each pull request gets version 1, written without the unit
 context, and version 2, written with it, with the same prompt
-(`prompt.V2Version`, or `prompt.StagedVersion`) and no reuse between
+(`prompt.V2Version`) and no reuse between
 them. It stops starting reviews
 once the priced cost reaches `-max-cost-usd`: the cap is checked before
 each review, so the last one can pass it by its own cost. `-with-only` writes
@@ -37,10 +36,9 @@ that only it reads against an earlier run's review without.
 
 The output directory is a dataset for the real-reviews fixture
 (`oss/app/README.md`, "Real reviews"): `reviews/local/<repo>.versions.sqlite`,
-`index/pulls.jsonl` and `state/local/app.sqlite` with the pull requests'
-rows only. `work/` keeps each review's overview input
-(`<number>-with.overview-input.txt`), where the unit context is; for a
-staged review, the unit context the outline read, unmasked. Add the
+(`index/pulls.jsonl` and `state/local/app.sqlite` with the pull requests'
+rows only). `work/` keeps each review's overview input
+(`<number>-with.overview-input.txt`), where the unit context is. Add the
 repository's mirror, then take the pictures, from the repository root:
 
 ```sh
@@ -48,7 +46,6 @@ git clone --mirror <clone> <dir>/repos/<owner>-<name>.git
 just real-review-screens <dir> tiles 'owner/name#1364@1,owner/name#1364@2'
 ```
 
-Staged reviews take `full` in place of `tiles`. The page's version history
-switches between the two. The directory holds
+The page's version history switches between the two. The directory holds
 repository code, descriptions and Linear text: keep it out of version
 control.

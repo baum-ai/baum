@@ -17,7 +17,6 @@ import (
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/generate/generatetest"
 	"github.com/baum-ai/baum/internal/replay"
-	"github.com/baum-ai/baum/review"
 )
 
 func fakeBackends(b *generatetest.Backend) generate.Backends {
@@ -26,21 +25,21 @@ func fakeBackends(b *generatetest.Backend) generate.Backends {
 
 func ctx() context.Context { return context.Background() }
 
-// pricedReplies answers every stage as the stub does, under a model the price
+// pricedReplies answers every v2 call as the stub does, under a model the price
 // list knows and with usage it can price.
-func pricedReplies(answer generatetest.Answer) func(context.Context, agent.Request, int) (agent.Result, error) {
-	inner := generatetest.StagedReplies(answer)
-	return func(c context.Context, r agent.Request, n int) (agent.Result, error) {
-		result, err := inner(c, r, n)
+func pricedReplies() func(context.Context, agent.Request, int) (agent.Result, error) {
+	return func(_ context.Context, r agent.Request, _ int) (agent.Result, error) {
+		doc, err := generatetest.V2Reply(r)
 		speed, hour, size := "standard", int64(0), int64(1000)
-		result.Model = "claude-opus-5-5"
-		result.Usage = agent.Usage{Input: 100000, Output: 20000, Speed: &speed, CacheCreate1h: &hour, MinPrompt: &size, MaxPrompt: &size}
-		return result, err
+		return agent.Result{
+			Document: doc, Model: "claude-opus-5-5", Calls: 1, Tokens: 100,
+			Usage: agent.Usage{Input: 100000, Output: 20000, Speed: &speed, CacheCreate1h: &hour, MinPrompt: &size, MaxPrompt: &size},
+		}, err
 	}
 }
 
-func staged(b *generatetest.Backend) replay.Settings {
-	return replay.Settings{Generator: &replay.ReviewGenerator{Staged: true}, Backends: fakeBackends(b)}
+func v2Settings(b *generatetest.Backend) replay.Settings {
+	return replay.Settings{Generator: &replay.V2Generator{}, Backends: fakeBackends(b)}
 }
 
 func TestLoadCaseKeepsTheBundleBytesAndItsDigest(t *testing.T) {
@@ -71,81 +70,73 @@ func TestLoadCaseKeepsTheBundleBytesAndItsDigest(t *testing.T) {
 // sees the saved bundle byte for byte and the saved trees, and the files of the
 // run are written without touching the dataset.
 func TestRunGeneratesFromTheSavedCase(t *testing.T) {
-	for _, stagedRun := range []bool{true, false} {
-		name := map[bool]string{true: "staged", false: "one pass"}[stagedRun]
-		t.Run(name, func(t *testing.T) {
-			src := assembleSource(t)
-			d := newDataset(t, src)
-			d.addCase(t, "acme-demo-7-aaaa", nil)
-			ds, _ := replay.OpenDataset(d.dir)
-			c, err := ds.LoadCase(ctx(), "acme-demo-7-aaaa")
-			if err != nil {
-				t.Fatal(err)
-			}
-			seen := map[string]string{}
-			var bundleSeen []byte
-			var imagesSeen int
-			backend := &generatetest.Backend{Version: "9.9.9"}
-			replies := generatetest.StagedReplies(nil)
-			backend.RunFunc = func(cx context.Context, r agent.Request, n int) (agent.Result, error) {
-				if n == 0 {
-					bundleSeen, _ = os.ReadFile(filepath.Join(r.Directory, "bundle.json"))
-					for _, root := range []string{"head", "merge-base"} {
-						_ = filepath.WalkDir(filepath.Join(r.Directory, root), func(path string, e os.DirEntry, err error) error {
-							if err == nil && e.Type().IsRegular() {
-								rel, _ := filepath.Rel(r.Directory, path)
-								content, _ := os.ReadFile(path)
-								seen[filepath.ToSlash(rel)] = string(content)
-							}
-							return nil
-						})
-					}
-					entries, _ := os.ReadDir(filepath.Join(r.Directory, "attachments"))
-					imagesSeen = len(entries)
-				}
-				return replies(cx, r, n)
-			}
-			before := snapshot(t, d.dir)
-			out := t.TempDir()
-			settings := replay.Settings{Generator: &replay.ReviewGenerator{Staged: stagedRun}, Backends: fakeBackends(backend), OutputDir: out}
-			runner, err := replay.NewRunner(ctx(), settings)
-			if err != nil {
-				t.Fatal(err)
-			}
-			outcome, err := runner.Run(ctx(), c)
-			if err != nil || !outcome.OK() {
-				t.Fatalf("%v %+v", err, outcome)
-			}
-			if !bytes.Equal(bundleSeen, src.result.JSON) {
-				t.Error("the agent did not read the saved bundle bytes")
-			}
-			if !maps(seen, src.trees) {
-				t.Errorf("the agent saw %d files, the case has %d, or their content differs", len(seen), len(src.trees))
-			}
-			if imagesSeen != len(src.images) {
-				t.Errorf("images %d", imagesSeen)
-			}
-			if outcome.BundleDigest != c.Digest || outcome.Backend != "claude" || outcome.Calls == 0 || !outcome.DocumentValid || len(outcome.CallLog) == 0 {
-				t.Errorf("outcome %+v", outcome)
-			}
-			if !stagedRun && len(outcome.CallLog) != 1 {
-				t.Errorf("one pass made %d calls", len(outcome.CallLog))
-			}
-			for _, file := range []string{"document.json", "outcome.json", "progress.log", "diagnostics.json", "transcript.jsonl"} {
-				if _, err := os.Stat(filepath.Join(out, file)); err != nil && file != "transcript.jsonl" {
-					t.Errorf("missing %s", file)
-				}
-			}
-			var document struct {
-				Review struct{ Repository string }
-			}
-			raw, _ := os.ReadFile(filepath.Join(out, "document.json"))
-			if err := json.Unmarshal(raw, &document); err != nil || document.Review.Repository != "acme/demo" || !bytes.Equal(raw, outcome.Document) {
-				t.Errorf("document: %v %q", err, document.Review.Repository)
-			}
-			unchanged(t, d.dir, before)
-		})
+	src := assembleSource(t)
+	d := newDataset(t, src)
+	d.addCase(t, "acme-demo-7-aaaa", nil)
+	ds, _ := replay.OpenDataset(d.dir)
+	c, err := ds.LoadCase(ctx(), "acme-demo-7-aaaa")
+	if err != nil {
+		t.Fatal(err)
 	}
+	seen := map[string]string{}
+	var bundleSeen []byte
+	var imagesSeen int
+	backend := &generatetest.Backend{Version: "9.9.9"}
+	backend.RunFunc = func(_ context.Context, r agent.Request, n int) (agent.Result, error) {
+		if n == 0 {
+			bundleSeen, _ = os.ReadFile(filepath.Join(r.Directory, "bundle.json"))
+			for _, root := range []string{"head", "merge-base"} {
+				_ = filepath.WalkDir(filepath.Join(r.Directory, root), func(path string, e os.DirEntry, err error) error {
+					if err == nil && e.Type().IsRegular() {
+						rel, _ := filepath.Rel(r.Directory, path)
+						content, _ := os.ReadFile(path)
+						seen[filepath.ToSlash(rel)] = string(content)
+					}
+					return nil
+				})
+			}
+			entries, _ := os.ReadDir(filepath.Join(r.Directory, "attachments"))
+			imagesSeen = len(entries)
+		}
+		doc, err := generatetest.V2Reply(r)
+		return agent.Result{Document: doc, Model: "stub-model", Calls: 1, Tokens: 100}, err
+	}
+	before := snapshot(t, d.dir)
+	out := t.TempDir()
+	settings := replay.Settings{Generator: &replay.V2Generator{}, Backends: fakeBackends(backend), OutputDir: out}
+	runner, err := replay.NewRunner(ctx(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := runner.Run(ctx(), c)
+	if err != nil || !outcome.OK() {
+		t.Fatalf("%v %+v", err, outcome)
+	}
+	if !bytes.Equal(bundleSeen, src.result.JSON) {
+		t.Error("the agent did not read the saved bundle bytes")
+	}
+	if !maps(seen, src.trees) {
+		t.Errorf("the agent saw %d files, the case has %d, or their content differs", len(seen), len(src.trees))
+	}
+	if imagesSeen != len(src.images) {
+		t.Errorf("images %d", imagesSeen)
+	}
+	if outcome.BundleDigest != c.Digest || outcome.Backend != "claude" || outcome.Calls == 0 || !outcome.DocumentValid || len(outcome.CallLog) == 0 {
+		t.Errorf("outcome %+v", outcome)
+	}
+	for _, file := range []string{"document.json", "outcome.json", "progress.log", "diagnostics.json", "transcript.jsonl"} {
+		if _, err := os.Stat(filepath.Join(out, file)); err != nil && file != "transcript.jsonl" {
+			t.Errorf("missing %s", file)
+		}
+	}
+	var document struct {
+		Review struct{ Repository string }
+	}
+	raw, _ := os.ReadFile(filepath.Join(out, "document.json"))
+	if err := json.Unmarshal(raw, &document); err != nil || document.Review.Repository != "acme/demo" || !bytes.Equal(raw, outcome.Document) {
+		t.Errorf("document: %v %q", err, document.Review.Repository)
+	}
+	unchanged(t, d.dir, before)
 }
 
 func maps(a, b map[string]string) bool {
@@ -284,9 +275,9 @@ func TestExecuteWritesTheRun(t *testing.T) {
 	d.addCase(t, "c1", nil)
 	d.addCase(t, "c2", nil)
 	ds, _ := replay.OpenDataset(d.dir)
-	backend := &generatetest.Backend{Version: "9.9.9", RunFunc: generatetest.StagedReplies(nil)}
-	override := "Replace the outline guidance.\n"
-	settings := replay.Settings{Backends: fakeBackends(backend), Generator: &replay.ReviewGenerator{Staged: true, PromptOverrides: prompt.Overrides{prompt.IDReviewStagedOutline: override}}}
+	backend := &generatetest.Backend{Version: "9.9.9"}
+	override := "Replace the map guidance.\n"
+	settings := replay.Settings{Backends: fakeBackends(backend), Generator: &replay.V2Generator{PromptOverrides: prompt.Overrides{prompt.IDReviewMap: override}}}
 	outDir := t.TempDir()
 	summary, printed, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Settings: settings, Concurrency: 2})
 	if err != nil {
@@ -306,7 +297,7 @@ func TestExecuteWritesTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	gs := manifest.GeneratorSettings
-	if manifest.Backend != "claude" || manifest.BackendVersion != "9.9.9" || manifest.Generator != "review" || gs["staged"] != true || gs["reuse"] != false ||
+	if manifest.Backend != "claude" || manifest.BackendVersion != "9.9.9" || manifest.Generator != "v2" || gs["reuse"] != false ||
 		!strings.HasSuffix(gs["prompt_version"].(string), prompt.CustomSuffix) || gs["prompt_digest"] == "" || len(gs["prompt_overrides"].([]any)) != 1 || manifest.DatasetIndexSHA256 == "" ||
 		!slices.Equal(manifest.CaseIDs, []string{"c1", "c2"}) || manifest.ToolCommit == "" {
 		t.Errorf("manifest %+v", manifest)
@@ -336,8 +327,8 @@ func TestExecuteReportsABrokenCaseAndGoesOn(t *testing.T) {
 	d.addCase(t, "c2", nil)
 	_ = os.Remove(filepath.Join(d.dir, "cases", "c1", "bundle.json"))
 	ds, _ := replay.OpenDataset(d.dir)
-	backend := &generatetest.Backend{RunFunc: generatetest.StagedReplies(nil)}
-	summary, printed, err := execute(t, replay.Plan{Dataset: ds, Settings: staged(backend)})
+	backend := &generatetest.Backend{}
+	summary, printed, err := execute(t, replay.Plan{Dataset: ds, Settings: v2Settings(backend)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,32 +344,33 @@ func TestResumeSkipsCasesThatSucceeded(t *testing.T) {
 	d.addCase(t, "c2", nil)
 	ds, _ := replay.OpenDataset(d.dir)
 	outDir := t.TempDir()
-	// The first run's second case fails: the backend breaks after one staged case.
+	// The first run's second case fails: the backend breaks after one v2 case (4 calls).
 	failing := true
-	backend := &generatetest.Backend{RunFunc: func(cx context.Context, r agent.Request, n int) (agent.Result, error) {
-		if failing && n >= 3 {
+	backend := &generatetest.Backend{RunFunc: func(_ context.Context, r agent.Request, n int) (agent.Result, error) {
+		if failing && n >= 4 {
 			return agent.Result{Calls: 1}, os.ErrDeadlineExceeded
 		}
-		return generatetest.StagedReplies(nil)(cx, r, n)
+		doc, err := generatetest.V2Reply(r)
+		return agent.Result{Document: doc, Model: "stub-model", Calls: 1, Tokens: 100}, err
 	}}
-	first, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Settings: staged(backend)})
+	first, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Settings: v2Settings(backend)})
 	if err != nil || first.Totals.OK != 1 || first.Totals.Failed != 1 {
 		t.Fatalf("%v %+v", err, first.Totals)
 	}
 	failing = false
 	calls := len(backend.Requests)
-	second, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Resume: true, Settings: staged(backend)})
+	second, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Resume: true, Settings: v2Settings(backend)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.Totals.Resumed != 1 || second.Totals.OK != 1 || second.Totals.Cases != 2 {
 		t.Errorf("%+v", second.Totals)
 	}
-	if ran := len(backend.Requests) - calls; ran != 3 {
-		t.Errorf("the second run made %d model calls, want the 3 of the one staged case that failed", ran)
+	if ran := len(backend.Requests) - calls; ran != 4 {
+		t.Errorf("the second run made %d model calls, want the 4 of the one case that failed", ran)
 	}
 	// Without --resume the finished case runs again.
-	third, _, _ := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Settings: staged(backend)})
+	third, _, _ := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Settings: v2Settings(backend)})
 	if third.Totals.Resumed != 0 || third.Totals.OK != 2 {
 		t.Errorf("%+v", third.Totals)
 	}
@@ -391,8 +383,8 @@ func TestCostGuardStopsStartingCases(t *testing.T) {
 		d.addCase(t, id, nil)
 	}
 	ds, _ := replay.OpenDataset(d.dir)
-	backend := &generatetest.Backend{RunFunc: pricedReplies(nil)}
-	summary, printed, err := execute(t, replay.Plan{Dataset: ds, Settings: staged(backend), MaxCostUSD: 0.01})
+	backend := &generatetest.Backend{RunFunc: pricedReplies()}
+	summary, printed, err := execute(t, replay.Plan{Dataset: ds, Settings: v2Settings(backend), MaxCostUSD: 0.01})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,22 +435,21 @@ func TestDryRunCallsNoModel(t *testing.T) {
 
 func TestSettingsAreChecked(t *testing.T) {
 	backend := &generatetest.Backend{}
-	review := func(g *replay.ReviewGenerator) replay.Settings {
+	v2 := func(g *replay.V2Generator) replay.Settings {
 		return replay.Settings{Backends: fakeBackends(backend), Generator: g}
 	}
 	for name, tc := range map[string]struct {
 		settings replay.Settings
 		want     string
 	}{
-		"one pass has no prompts": {review(&replay.ReviewGenerator{PromptOverrides: prompt.Overrides{prompt.IDReviewStagedOutline: "x\n"}}), "needs a staged run"},
-		"unknown prompt":          {review(&replay.ReviewGenerator{Staged: true, PromptOverrides: prompt.Overrides{"nope": "x\n"}}), "not a staged review prompt"},
-		"fix prompt":              {review(&replay.ReviewGenerator{Staged: true, PromptOverrides: prompt.Overrides{prompt.IDFix: "x\n"}}), "not a staged review prompt"},
-		"empty prompt":            {review(&replay.ReviewGenerator{Staged: true, PromptOverrides: prompt.Overrides{prompt.IDReviewStagedOutline: " "}}), "must not be empty"},
-		"effort":                  {replay.Settings{Backends: fakeBackends(backend), Effort: "huge"}, "effort"},
-		"cursor":                  {replay.Settings{Backends: fakeBackends(backend), Backend: config.BackendCursorAgent}, "does not run jobs"},
-		"cap":                     {replay.Settings{Backends: fakeBackends(backend), Caps: map[string]int{"nope": 1}}, "unknown cap"},
-		"agent env":               {replay.Settings{Backends: fakeBackends(backend), AgentEnv: map[string]string{"bad name": "1"}}, "agent environment"},
-		"broken backend":          {replay.Settings{Backends: fakeBackends(&generatetest.Backend{CheckErr: os.ErrNotExist})}, "file does not exist"},
+		"unknown prompt": {v2(&replay.V2Generator{PromptOverrides: prompt.Overrides{"nope": "x\n"}}), "not a baum.review/2 prompt"},
+		"fix prompt":     {v2(&replay.V2Generator{PromptOverrides: prompt.Overrides{prompt.IDFix: "x\n"}}), "not a baum.review/2 prompt"},
+		"empty prompt":   {v2(&replay.V2Generator{PromptOverrides: prompt.Overrides{prompt.IDReviewMap: " "}}), "must not be empty"},
+		"effort":         {replay.Settings{Backends: fakeBackends(backend), Effort: "huge"}, "effort"},
+		"cursor":         {replay.Settings{Backends: fakeBackends(backend), Backend: config.BackendCursorAgent}, "does not run jobs"},
+		"cap":            {replay.Settings{Backends: fakeBackends(backend), Caps: map[string]int{"nope": 1}}, "unknown cap"},
+		"agent env":      {replay.Settings{Backends: fakeBackends(backend), AgentEnv: map[string]string{"bad name": "1"}}, "agent environment"},
+		"broken backend": {replay.Settings{Backends: fakeBackends(&generatetest.Backend{CheckErr: os.ErrNotExist})}, "file does not exist"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := replay.NewRunner(ctx(), tc.settings); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -477,10 +468,14 @@ func TestAFailedGenerationIsAnOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := &generatetest.Backend{RunFunc: generatetest.StagedReplies(func(stage string, _ agent.Request) (agent.Result, error, bool) {
-		return agent.Result{Calls: 1}, os.ErrPermission, stage == agent.StageOutline
-	})}
-	runner, err := replay.NewRunner(ctx(), staged(backend))
+	backend := &generatetest.Backend{RunFunc: func(_ context.Context, r agent.Request, _ int) (agent.Result, error) {
+		if r.Stage == "map" {
+			return agent.Result{Calls: 1}, os.ErrPermission
+		}
+		doc, err := generatetest.V2Reply(r)
+		return agent.Result{Document: doc, Model: "stub-model", Calls: 1, Tokens: 100}, err
+	}}
+	runner, err := replay.NewRunner(ctx(), v2Settings(backend))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,75 +490,47 @@ func TestFailedSectionsAreReported(t *testing.T) {
 	d := newDataset(t, src)
 	d.addCase(t, "c1", nil)
 	ds, _ := replay.OpenDataset(d.dir)
-	backend := &generatetest.Backend{RunFunc: generatetest.StagedReplies(generatetest.WithoutSection("sec_rest"))}
-	summary, printed, err := execute(t, replay.Plan{Dataset: ds, Settings: staged(backend)})
+	backend := &generatetest.Backend{RunFunc: func(_ context.Context, r agent.Request, _ int) (agent.Result, error) {
+		if r.Stage == "section-sec-rest" {
+			return agent.Result{Calls: 1}, os.ErrPermission
+		}
+		doc, err := generatetest.V2ReplyWith(r, true)
+		return agent.Result{Document: doc, Model: "stub-model", Calls: 1, Tokens: 100}, err
+	}}
+	summary, printed, err := execute(t, replay.Plan{Dataset: ds, Settings: v2Settings(backend)})
 	if err != nil || summary.Totals.OK != 1 || !slices.Equal(summary.Rows[0].Notes, []string{"sec_rest"}) || !strings.Contains(printed, "sec_rest") {
 		t.Errorf("%v %+v\n%s", err, summary.Rows, printed)
 	}
 }
 
-// withPrevious is the source bundle with a previous version made from a
-// document the pipeline wrote for it, as the app carries one, with or without
-// the images the bundle offers.
-func withPrevious(t *testing.T, src source, document []byte, images bool) []byte {
-	t.Helper()
-	previous, err := review.PreviousVersionOf(document, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := src.result.Bundle
-	b.Previous = previous
-	if !images {
-		b.Attachments = nil
-	}
-	encoded, err := json.Marshal(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return append(encoded, '\n')
-}
-
 // By default every section is generated whatever the previous version holds;
-// with Reuse the pipeline reuses the previous details, except that a saved
-// bundle cannot say which images the previous version was offered, so a bundle
-// that offers any is never reused.
+// with Reuse the v2 pipeline reuses unchanged sections from the previous
+// document carried by Next.
 func TestReuseOfPreviousDetailsIsExplicit(t *testing.T) {
 	src := assembleSource(t)
 	d := newDataset(t, src)
-	d.addCase(t, "plain", nil)
+	d.addCase(t, "first", nil)
+	d.addCase(t, "second", nil)
 	ds, _ := replay.OpenDataset(d.dir)
-	backend := &generatetest.Backend{RunFunc: generatetest.StagedReplies(nil)}
-	first, _, err := execute(t, replay.Plan{Dataset: ds, Settings: staged(backend), Selection: replay.Selection{IDs: []string{"plain"}}})
-	if err != nil || first.Totals.OK != 1 {
-		t.Fatalf("%v %+v", err, first.Totals)
-	}
-	runner, _ := replay.NewRunner(ctx(), staged(backend))
-	c, _ := ds.LoadCase(ctx(), "plain")
-	out, err := runner.Run(ctx(), c)
-	if err != nil || !out.OK() {
-		t.Fatal(err, out.Error)
-	}
-	document := out.Document
-	d.addCaseJSON(t, "prev-images", nil, withPrevious(t, src, document, true))
-	d.addCaseJSON(t, "prev-only", nil, withPrevious(t, src, document, false))
-	ds, _ = replay.OpenDataset(d.dir)
+	firstDoc := mustDocument(t, src)
 	for _, tc := range []struct {
-		id          string
 		reuse       bool
 		calls       int
 		description string
 	}{
-		{"prev-only", false, 3, "previous, no images, default: everything generated"},
-		{"prev-only", true, 2, "previous, no images, reuse: details reused"},
-		{"prev-images", false, 3, "previous and images, default"},
-		{"prev-images", true, 3, "previous and images, reuse: images block reuse"},
+		{false, 4, "default: every section generated"},
+		{true, 3, "reuse: unchanged section skipped"},
 	} {
-		settings := replay.Settings{Backends: fakeBackends(&generatetest.Backend{RunFunc: generatetest.StagedReplies(nil)}), Generator: &replay.ReviewGenerator{Staged: true, Reuse: tc.reuse}}
-		runner, err := replay.NewRunner(ctx(), settings)
+		g := &replay.V2Generator{Reuse: tc.reuse}
+		c, err := ds.LoadCase(ctx(), "second")
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, err := ds.LoadCase(ctx(), tc.id)
+		if _, err := g.Next(c, firstDoc); err != nil {
+			t.Fatal(err)
+		}
+		settings := replay.Settings{Backends: fakeBackends(&generatetest.Backend{}), Generator: g}
+		runner, err := replay.NewRunner(ctx(), settings)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -631,7 +598,7 @@ func TestInterruptionLeavesNothingBehind(t *testing.T) {
 	}}
 	outDir := t.TempDir()
 	var out bytes.Buffer
-	summary, err := replay.Execute(cancelCtx, replay.Plan{Dataset: ds, OutDir: outDir, Name: "run", Settings: staged(backend), Out: &out})
+	summary, err := replay.Execute(cancelCtx, replay.Plan{Dataset: ds, OutDir: outDir, Name: "run", Settings: v2Settings(backend), Out: &out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,7 +619,7 @@ func TestCostGuardWithoutACostStops(t *testing.T) {
 	}
 	ds, _ := replay.OpenDataset(d.dir)
 	// The stub's model is not in the price list.
-	summary, printed, err := execute(t, replay.Plan{Dataset: ds, Settings: staged(&generatetest.Backend{RunFunc: generatetest.StagedReplies(nil)}), MaxCostUSD: 5})
+	summary, printed, err := execute(t, replay.Plan{Dataset: ds, Settings: v2Settings(&generatetest.Backend{}), MaxCostUSD: 5})
 	if err != nil || summary.Totals.OK != 1 || summary.Totals.Skipped != 2 || !strings.Contains(summary.Stopped, "has no cost") {
 		t.Errorf("%v %+v stopped=%q\n%s", err, summary.Totals, summary.Stopped, printed)
 	}
@@ -667,19 +634,19 @@ func TestResumeKeepsItsSettingsAndItsSpend(t *testing.T) {
 	ds, _ := replay.OpenDataset(d.dir)
 	outDir := t.TempDir()
 	priced := func() replay.Settings {
-		return replay.Settings{Backends: fakeBackends(&generatetest.Backend{RunFunc: pricedReplies(nil)}), Generator: &replay.ReviewGenerator{Staged: true}}
+		return replay.Settings{Backends: fakeBackends(&generatetest.Backend{RunFunc: pricedReplies()}), Generator: &replay.V2Generator{}}
 	}
 	if _, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Settings: priced(), Selection: replay.Selection{IDs: []string{"c1"}}}); err != nil {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*replay.Settings){
-		"model":  func(s *replay.Settings) { s.Model = "sonnet" },
-		"effort": func(s *replay.Settings) { s.Effort = "low" },
-		"reuse":  func(s *replay.Settings) { s.Generator = &replay.ReviewGenerator{Staged: true, Reuse: true} },
+		"model":       func(s *replay.Settings) { s.Model = "sonnet" },
+		"effort":      func(s *replay.Settings) { s.Effort = "low" },
+		"reuse":       func(s *replay.Settings) { s.Generator = &replay.V2Generator{Reuse: true} },
+		"concurrency": func(s *replay.Settings) { s.Generator = &replay.V2Generator{Concurrency: 2} },
 		"prompt": func(s *replay.Settings) {
-			s.Generator = &replay.ReviewGenerator{Staged: true, PromptOverrides: prompt.Overrides{prompt.IDReviewStagedOutline: "Other.\n"}}
+			s.Generator = &replay.V2Generator{PromptOverrides: prompt.Overrides{prompt.IDReviewMap: "Other.\n"}}
 		},
-		"staged": func(s *replay.Settings) { s.Generator = &replay.ReviewGenerator{} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := priced()
