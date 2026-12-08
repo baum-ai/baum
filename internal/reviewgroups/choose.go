@@ -221,7 +221,12 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 	case isCatchAll(lost) && !isCatchAll(won):
 		return "A Linear project packing several issues loses to a narrower unit."
 	// Coverage or firmness decided only when it outweighs the other: else
-	// the bonus of the unit chosen before did.
+	// the bonus of the unit chosen before did. A sprint or a Linear project
+	// that got no coverage (coverage) may hold more work than the winner.
+	case more > 0 && more+firmer > 0 && more >= firmer && covers[l] == 0 && len(live[l]) > 0 && lost.Scoper == "time_window":
+		return "A sprint wins nothing by size over work a firmer unit holds."
+	case more > 0 && more+firmer > 0 && more >= firmer && covers[l] == 0 && len(live[l]) > 0 && lost.Scoper == "linear_project":
+		return "A Linear project wins nothing by size over work its issues' units hold."
 	case more > 0 && more+firmer > 0 && more >= firmer:
 		return "The unit grouping more of the work wins."
 	case firmer > 0 && firmer+more > 0:

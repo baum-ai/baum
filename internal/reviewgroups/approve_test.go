@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -627,6 +628,14 @@ func TestApprovalsOutdateAUnitReview(t *testing.T) {
 	if !outdated() {
 		t.Fatal("an approval with work left kept the unit current")
 	}
+	// #8's head is briefly unknown: it is left out, not counted as left to
+	// review.
+	listed := entries
+	entries = slices.DeleteFunc(slices.Clone(entries), func(e reviewindex.Entry) bool { return e.PullRequest.Number == 8 })
+	if outdated() {
+		t.Fatal("a member with an unknown head outdated the unit")
+	}
+	entries = listed
 	// Approving the unit approves #8 too and skips #9 and #11: nothing is
 	// left that a new review would read differently.
 	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+id+"/approve", `{"version":1,"message":""}`); status != http.StatusOK {

@@ -273,9 +273,11 @@ feature, a Linear issue), with pull requests as members.
   unmerged (by the members' states `Store.Facts` reads, as the unit page
   shows them), an open member joined, an open member's head moved, or the
   reader approved or withdrew the approval of a reviewed open member while
-  one is still left to review (approving the unit leaves none, so it does
-  not outdate its review; a version made before approvals were recorded
-  ignores them); a member that merged changes nothing until the unit is
+  one is still left to review. Left to review is an open member with a known
+  head that the reader neither approved, asked changes on nor authored: those
+  a unit approval skips. So approving the unit leaves none and does not
+  outdate its review; a member whose head is unknown is left out, and a
+  version made before approvals were recorded ignores them; a member that merged changes nothing until the unit is
   reviewed again. A commit member that joined or left outdates it too.
 
 A person **changes a unit** of any scoper but the group scopers' through the
@@ -533,7 +535,10 @@ they are always shown, as before.
   into the single pull requests a firmer scoper holds. Units are raised
   fewest open pull requests first, so a raise carries to the units that
   hold them. A Linear project holding an issue unit's open work is never
-  raised, so it never wins over that issue unit.
+  raised, so it never wins over that issue unit; its choice then reads "A
+  Linear project wins nothing by size over work its issues' units hold."
+  where it lost to a unit holding less (a sprint's "A sprint wins nothing
+  by size over work a firmer unit holds.").
 - A unit without a pull request or commit competes with none and is
   chosen.
 

@@ -82,6 +82,22 @@ func TestChooseScoring(t *testing.T) {
 		open:   openPulls(1, 2),
 		chosen: []string{"f"},
 	}, {
+		name: "a project holding all of a feature's work and more wins",
+		units: []Unit{
+			candidate("f", "feature", "Feature", 1, 2),
+			candidate("p", "linear_project", "Project", 1, 2, 3),
+		},
+		open:   openPulls(1, 2, 3),
+		chosen: []string{"p"},
+	}, {
+		name: "a project holding all of a session's work and more wins",
+		units: []Unit{
+			candidate("s", "session", "Session", 1, 2),
+			candidate("p", "linear_project", "Project", 1, 2, 3),
+		},
+		open:   openPulls(1, 2, 3),
+		chosen: []string{"p"},
+	}, {
 		name: "a project holding an issue unit's work is not raised by holding more",
 		units: []Unit{
 			candidate("i", "linear_issue", "Issue", 1),
@@ -499,6 +515,8 @@ func TestChooseNamesTheDecidingRule(t *testing.T) {
 		{"firmer", []Unit{candidate("f", "feature", "F", 1, 2), candidate("i", "linear_issue", "I", 1, 2)}, "f", "The firmer link wins: Linear issue."},
 		{"issue over project", []Unit{candidate("i", "linear_issue", "I", 1), candidate("p", "linear_project", "P", 1, 2, 3, 4, 5)}, "p", "A Linear issue wins over its project."},
 		{"holds all", []Unit{candidate("i", "linear_issue", "I", 1), candidate("f", "feature", "F", 1, 2)}, "i", "A unit holding all of another's open work and more wins."},
+		{"project without size", []Unit{candidate("p", "linear_project", "P", 1, 2, 3, 4, 5, 6), candidate("i", "linear_issue", "I", 6), candidate("f", "feature", "F", 2, 3)}, "p", "A Linear project wins nothing by size over work its issues' units hold."},
+		{"sprint without size", []Unit{candidate("w", "time_window", "W", 1, 2, 3, 4, 5, 6), candidate("i", "linear_issue", "I", 6), candidate("f", "feature", "F", 2, 3)}, "w", "A sprint wins nothing by size over work a firmer unit holds."},
 		{"cut", []Unit{candidate("s", "feature", "F (1 of 2)", 1, 2), candidate("p", "linear_project", "P", 1, 3)}, "s", "A unit cut by count or time loses to a whole unit."},
 		{"catch-all", []Unit{candidate("c", "linear_project", "P and 2 more", 1, 2), candidate("f", "feature", "F", 1, 3)}, "c", "A Linear project packing several issues loses to a narrower unit."},
 		{"more work", []Unit{candidate("i", "linear_issue", "I", 1, 2), candidate("f", "feature", "F", 2, 3, 4, 5)}, "i", "The unit grouping more of the work wins."},
