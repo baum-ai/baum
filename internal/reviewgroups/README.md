@@ -266,12 +266,17 @@ feature, a Linear issue), with pull requests as members.
   older units, and those made before automatic generation was enabled for
   the repository, wait for their next change.
 - Each version records the members it covers, with the head and the saved
-  review version it read, and the commit members it read
-  (`Summary.ReviewedCommits`). `UnitOutdated` is a unit review's outdated
-  state: a member left, a reviewed member closed unmerged (by the members'
-  states `Store.Facts` reads, as the unit page shows them), an open member
-  joined, or an open member's head moved; a member that merged changes
-  nothing until the unit is reviewed again. A commit member that joined or left outdates it too.
+  review version it read, the commit members it read
+  (`Summary.ReviewedCommits`) and the open members it read as approved
+  (`Summary.ReviewedApproved`, from `Prepared.Done`). `UnitOutdated` is a
+  unit review's outdated state: a member left, a reviewed member closed
+  unmerged (by the members' states `Store.Facts` reads, as the unit page
+  shows them), an open member joined, an open member's head moved, or the
+  reader approved or withdrew the approval of a reviewed open member while
+  one is still left to review (approving the unit leaves none, so it does
+  not outdate its review; a version made before approvals were recorded
+  ignores them); a member that merged changes nothing until the unit is
+  reviewed again. A commit member that joined or left outdates it too.
 
 A person **changes a unit** of any scoper but the group scopers' through the
 group routes (`edit.go`). Each change takes the unit over: it moves to the
@@ -476,7 +481,7 @@ When several scopers give the same work a unit, one of them is **chosen**
 sees and reviews each piece of open work once. Each unit records whether it
 was chosen and why (`chosen`, `choice`: "Chosen over …", or which unit was
 chosen over it and the rule that decided, such as "The firmer link wins:
-Linear issue.", "A unit holding all of another's open work and more wins.",
+Linear issue.", "A Linear issue wins over its project.",
 "A unit cut by count or time loses to a whole unit." or "The unit
 grouping more of the work wins."; `chosenOver` builds its first sentence,
 so a change to the winning unit can find these choices by it). Units that were not chosen are kept, with their IDs, and
@@ -508,7 +513,9 @@ they are always shown, as before.
     the most a unit holds (8, `MaxUnitPullRequests`), so a unit that groups
     more of the work outweighs a firmer one holding a single pull request.
     A sprint, a slice of time rather than of the work, gets no coverage
-    while a firmer unit holds any of its open work;
+    while a firmer unit holds any of its open work, and a Linear project
+    none while a Linear issue unit holds any of it, so an issue unit always
+    wins over its project unit, even with one pull request;
   - −12 for a split, a unit a scoper cut by count or by time (a title
     ending "(3 of 21)"): as much as all of coverage, so a whole unit holding
     the same work beats a part cut from one;
@@ -519,12 +526,6 @@ they are always shown, as before.
     back and forth. A new unit is stored chosen, so new work is never
     hidden, but has no choice recorded yet and gets no bonus.
 
-  A whole unit (not a sprint, a split or a catch-all) with two or more
-  open pull requests that holds all of another unit's open work and more
-  scores at least 0.5 more than that unit, so coherent work is not shattered
-  into the single pull requests a firmer scoper holds. Units are raised
-  fewest open pull requests first, so a raise carries to the units that
-  hold them.
 - A unit without a pull request or commit competes with none and is
   chosen.
 
@@ -730,7 +731,7 @@ Behind the daemon's authenticated host. JSON is decoded strictly; errors are
 | `GET /api/groups/{id}/patch?version=&path=&hunk=` | `{"patch": string or null}` |
 
 `Group` is `{id, repository, name, members, stack, landed, created_at, updated_at,
-version_count, latest, risk_score, reviewed, outdated, overview?}`: `latest` is the
+version_count, latest, risk_score, reviewed, outdated, approved?, overview?}`: `latest` is the
 latest version's metadata (or null), `reviewed` the members it covered with
 their heads, and `outdated` as above. A stack group reports no versions
 (`version_count` 0, `latest` null, `reviewed` empty, never `outdated`), its
@@ -738,7 +739,10 @@ their heads, and `outdated` as above. A stack group reports no versions
 `{riskiest, reviewed, summary, current}`, the riskiest member's number (absent
 when no review has a score), how many open members have a saved review, the
 stack summary (or null) and whether that summary read every open member's
-latest saved review. Its `versions` route answers `[]` and its `document`,
+latest saved review. A group or a stack adds `approved`, its members the
+reader approved from the app at their current head (absent when none), so
+the app asks for no review of one whose open members are all approved. Its
+`versions` route answers `[]` and its `document`,
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
 A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
 members) adds `unit`: `{kind, intent, scoper, commits, merged, closed,
@@ -747,7 +751,8 @@ and `closed` its pull requests that merged or closed unmerged (as `Store.Facts`
 reads them), and `approved` its other ones the reader approved from the app
 at their current head (their review records' standing verdict): the app
 counts what is left to review from these. It adds `reviewed_commits`, those
-its latest version read; the list holds, after the groups, every live unit with a pull
+its latest version read, and `reviewed_approved`, the open members its latest
+version read as approved (absent when none); the list holds, after the groups, every live unit with a pull
 request the review index lists.
 
 `GET /api/units?repository=&pr=` (`UnitsAPI`) answers `{"units":[UnitView]}`,

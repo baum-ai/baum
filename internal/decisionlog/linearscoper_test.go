@@ -748,10 +748,10 @@ func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 		all, _ = units.Candidates(ctx, "o/r")
 		return chosen, all
 	}
-	// The feature unit holds both open pull requests, each of which an
-	// issue unit holds alone: the whole work wins.
+	// Each open pull request is in one issue unit, which holds it more
+	// firmly than the feature unit holding both.
 	chosen, all := run()
-	if len(all) != 3 || len(chosen) != 1 || chosen[0].Scoper != FeatureScoperName {
+	if len(all) != 3 || len(chosen) != 2 || chosen[0].Scoper != LinearIssueScoperName || chosen[1].Scoper != LinearIssueScoperName {
 		t.Fatalf("chosen %+v of %+v", chosen, all)
 	}
 	again, allAgain := run()
@@ -759,7 +759,7 @@ func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 		t.Fatalf("a second run chose %+v, then %+v", chosen, again)
 	}
 	// The default set leaves features out: the next run removes the
-	// feature unit, and the issue units are chosen instead.
+	// feature unit, and the issue units stay chosen.
 	f.registry.settings.UnitScopers = nil
 	chosen, all = run()
 	if len(all) != 2 || len(chosen) != 2 || slices.ContainsFunc(all, func(u reviewgroups.Unit) bool { return u.Scoper != LinearIssueScoperName }) {

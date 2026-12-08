@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -130,9 +131,13 @@ func TestGroupVersionsAreFencedAndKeyedByGroup(t *testing.T) {
 		t.Fatalf("no version yet: %v", err)
 	}
 	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 2}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1}}
-	publisher := Publisher{Store: s, Group: g.ID}
+	publisher := Publisher{Store: s, Group: g.ID, Approved: []int{8}}
 	if err := publisher.Put(ctx, store.Key{}, store.Version{}, groupReview(t, "acme/demo", 1, reviewed...)); err != nil {
 		t.Fatal(err)
+	}
+	// The version records the members it read as approved.
+	if summary, err := s.Summary(ctx, g.ID); err != nil || !reflect.DeepEqual(summary.ReviewedApproved, []int{8}) {
+		t.Fatalf("approved members %+v %v", summary, err)
 	}
 	if err := s.Put(ctx, g.ID, 0, groupReview(t, "acme/demo", 1, reviewed...)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second version 1: %v", err)
@@ -151,7 +156,7 @@ func TestGroupVersionsAreFencedAndKeyedByGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary, err := s.Summary(ctx, g.ID)
-	if err != nil || summary.VersionCount != 2 || summary.Latest.Version != 2 || len(summary.Reviewed) != 1 || !strings.Contains(string(summary.RiskScore), `"score":3`) {
+	if err != nil || summary.VersionCount != 2 || summary.Latest.Version != 2 || len(summary.Reviewed) != 1 || !strings.Contains(string(summary.RiskScore), `"score":3`) || summary.ReviewedApproved == nil || len(summary.ReviewedApproved) != 0 {
 		t.Fatalf("summary %+v %v", summary, err)
 	}
 	summaries, err := s.Summaries(ctx)
@@ -208,6 +213,42 @@ func TestOutdated(t *testing.T) {
 		if got := Outdated(test.members, test.reviewed, test.heads); got != test.want {
 			t.Errorf("%s: outdated %v, want %v", name, got, test.want)
 		}
+	}
+}
+
+// A unit review is outdated by what changed the work it read; an approval
+// counts when the version recorded the approvals it read and work is left
+// to review.
+func TestUnitOutdated(t *testing.T) {
+	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaa"}, {Number: 8, HeadSHA: "bbb"}, {Number: 9, HeadSHA: "ccc"}}
+	members := []int{7, 8, 9}
+	heads := map[int]string{7: "aaa", 8: "bbb", 9: "ccc"}
+	for name, test := range map[string]struct {
+		members     []int
+		heads       map[int]string
+		closed      map[int]bool
+		approved    map[int]bool
+		wasApproved []int
+		want        bool
+	}{
+		"current":                        {members, heads, nil, map[int]bool{7: false, 8: true, 9: false}, []int{8}, false},
+		"a member approved since":        {members, heads, nil, map[int]bool{7: true, 8: true, 9: false}, []int{8}, true},
+		"an approval withdrawn":          {members, heads, nil, map[int]bool{7: false, 8: false, 9: false}, []int{8}, true},
+		"every open member approved":     {members, heads, nil, map[int]bool{7: true, 8: true, 9: true}, []int{}, false},
+		"approvals not recorded":         {members, heads, nil, map[int]bool{7: true, 8: true, 9: false}, nil, false},
+		"an approved member merged":      {members, map[int]string{7: "aaa", 9: "ccc"}, nil, map[int]bool{7: false, 9: false}, []int{8}, false},
+		"a member closed unmerged":       {members, heads, map[int]bool{8: true}, nil, []int{}, true},
+		"a head moved":                   {members, map[int]string{7: "zzz", 8: "bbb", 9: "ccc"}, nil, nil, []int{}, true},
+		"an open member joined":          {[]int{7, 8, 9, 10}, map[int]string{7: "aaa", 10: "ddd"}, nil, nil, []int{}, true},
+		"a joined member's head unknown": {[]int{7, 8, 9, 10}, heads, nil, nil, []int{}, false},
+		"a member left":                  {[]int{7, 8}, heads, nil, nil, []int{}, true},
+	} {
+		if got := UnitOutdated(test.members, reviewed, test.heads, test.closed, test.approved, test.wasApproved); got != test.want {
+			t.Errorf("%s: outdated %v, want %v", name, got, test.want)
+		}
+	}
+	if UnitOutdated(members, nil, heads, nil, map[int]bool{7: true}, []int{}) {
+		t.Error("a unit never reviewed is outdated")
 	}
 }
 

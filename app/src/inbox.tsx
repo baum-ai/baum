@@ -46,7 +46,7 @@ import {
   groupRows,
   groupKind,
   unitLabelParts,
-  unitSettled,
+  groupSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -174,8 +174,8 @@ export function inboxGroups(
   const stackedOn = stackBases(all, reviewGroups);
   const own = (row: Entry) =>
     needsFix(row) ? 1 : readyToMerge(row) && !stackedOn.has(upNextKey(row.pull_request)) ? 2 : 3;
-  // `asked`: the reader's review is asked for; a unit whose open pull
-  // requests they all approved asks for none.
+  // `asked`: the reader's review is asked for; a unit, group or stack whose
+  // open pull requests they all approved asks for none.
   const bucket = (row: Entry, asked = true) =>
     row.historical
       ? 5
@@ -190,17 +190,17 @@ export function inboxGroups(
     for (const member of members) grouped.add(member);
     // Saved history is the lowest bucket, so the highest-priority member
     // puts the group there only when every shown member is historical.
-    const asked = !unitSettled(group);
+    const asked = !groupSettled(group);
     groups[Math.min(...members.map((row) => bucket(row, asked)))]!.groups.push(line);
   }
-  // A pull request of a settled unit asks for no review on its own row
-  // either, as when the list shows its units one by one.
-  const settled = reviewGroups.filter(unitSettled);
+  // A pull request of a settled unit, group or stack asks for no review on
+  // its own row either, as when the list shows its units one by one.
+  const settled = reviewGroups.filter(groupSettled);
   const asked = (row: Entry) =>
     !settled.some(
-      (unit) =>
-        sameRepository(unit.repository, row.pull_request.repository) &&
-        unit.members.includes(row.pull_request.number),
+      (group) =>
+        sameRepository(group.repository, row.pull_request.repository) &&
+        group.members.includes(row.pull_request.number),
     );
   for (const row of rows) if (!grouped.has(row)) groups[bucket(row, asked(row))]!.rows.push(row);
   // Saved history reads most recently reviewed first; a review without a

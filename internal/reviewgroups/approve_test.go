@@ -154,6 +154,14 @@ func TestApproveUnit(t *testing.T) {
 		t.Fatalf("view %d %s", status, raw)
 	}
 	api.Store.Facts = nil
+	// A group the person made names its members the reader approved too.
+	mine, err := groups.Create(ctx, "acme/demo", "Mine", []int{7, 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := f.do(t, http.MethodGet, "/api/groups/"+mine.ID, ""); status != http.StatusOK || json.Unmarshal(raw, &view) != nil || !reflect.DeepEqual(view.Approved, []int{7}) {
+		t.Fatalf("group %d %s", status, raw)
+	}
 
 	// Posted to GitHub: the approval not yet there is posted at the covered
 	// head, and a refusal is reported on its member.

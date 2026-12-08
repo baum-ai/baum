@@ -297,6 +297,15 @@ it("places a group in its highest-priority bucket and nests its shown members", 
   ]);
 });
 
+it("asks for no review of a group or stack whose pull requests the reader all approved", () => {
+  const placed = (extra: Partial<ReviewGroup>) =>
+    inboxGroups([entry(1), entry(3)], [group([1, 3], extra)]).map((b) => [b.id, b.groups.length]);
+  expect(placed({ approved: [1] })).toEqual([["requested", 1]]);
+  expect(placed({ approved: [1, 3] })).toEqual([["other", 1]]);
+  expect(placed({ stack: true, approved: [1] })).toEqual([["requested", 1]]);
+  expect(placed({ stack: true, approved: [1, 3] })).toEqual([["other", 1]]);
+});
+
 it("asks for no review of a unit whose open pull requests the reader all approved", () => {
   const unit = (approved: number[]) =>
     group([1, 3, 7], {

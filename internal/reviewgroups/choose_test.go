@@ -66,14 +66,21 @@ func TestChooseScoring(t *testing.T) {
 		open:   openPulls(1, 2, 3, 4, 5, 6, 7, 8),
 		chosen: []string{"s"},
 	}, {
-		name: "a whole unit holding all of a firmer unit's work and more wins",
+		name: "an issue unit wins over its project unit, even with one pull request",
 		units: []Unit{
-			candidate("i", "linear_issue", "Issue", 1, 2, 3),
-			candidate("p", "linear_project", "Project", 1, 2, 3, 4),
-			candidate("w", "time_window", "Week", 1, 2, 3, 4, 5),
+			candidate("i", "linear_issue", "Issue", 1),
+			candidate("p", "linear_project", "Project", 1, 2, 3, 4, 5, 6),
 		},
-		open:   openPulls(1, 2, 3, 4, 5),
-		chosen: []string{"p"},
+		open:   openPulls(1, 2, 3, 4, 5, 6),
+		chosen: []string{"i"},
+	}, {
+		name: "a unit holding all of a firmer unit's work and more does not win by holding it",
+		units: []Unit{
+			candidate("i", "linear_issue", "Issue", 1),
+			candidate("f", "feature", "Feature", 1, 2),
+		},
+		open:   openPulls(1, 2),
+		chosen: []string{"i"},
 	}, {
 		name: "a split loses to the whole",
 		units: []Unit{
@@ -127,7 +134,7 @@ func TestChooseScoring(t *testing.T) {
 
 func TestChooseRecordsWhy(t *testing.T) {
 	got := Choose([]Unit{candidate("p", "linear_project", "Project", 1, 2), candidate("i", "linear_issue", "Issue", 1, 2)}, openPulls(1, 2))
-	if got[1].Choice != `Chosen over "Project" (Linear project).` || got[0].Choice != `"Issue" (Linear issue) was chosen over it. The firmer link wins: Linear issue.` {
+	if got[1].Choice != `Chosen over "Project" (Linear project).` || got[0].Choice != `"Issue" (Linear issue) was chosen over it. A Linear issue wins over its project.` {
 		t.Fatalf("choices %q, %q", got[0].Choice, got[1].Choice)
 	}
 	if again := Choose(got, openPulls(1, 2)); !slices.Equal(chosenIDs(again), []string{"i"}) || again[1].Choice != got[1].Choice {
@@ -274,7 +281,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 		t.Fatal(err)
 	}
 	chosen, _ := s.Unit(ctx, issue.ID)
-	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (Linear issue) was chosen over it. The firmer link wins: Linear issue.` {
+	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (Linear issue) was chosen over it. A Linear issue wins over its project.` {
 		t.Fatalf("alternatives %+v %v", alts, err)
 	}
 
@@ -480,15 +487,14 @@ func TestChooseNamesTheDecidingRule(t *testing.T) {
 		lost  string
 		rule  string
 	}{
-		{"firmer", []Unit{candidate("p", "linear_project", "P", 1, 2), candidate("i", "linear_issue", "I", 1, 2)}, "p", "The firmer link wins: Linear issue."},
-		{"holds all", []Unit{candidate("i", "linear_issue", "I", 1), candidate("f", "feature", "F", 1, 2)}, "i", "A unit holding all of another's open work and more wins."},
+		{"firmer", []Unit{candidate("f", "feature", "F", 1, 2), candidate("i", "linear_issue", "I", 1, 2)}, "f", "The firmer link wins: Linear issue."},
+		{"issue over project", []Unit{candidate("i", "linear_issue", "I", 1), candidate("p", "linear_project", "P", 1, 2, 3, 4, 5)}, "p", "A Linear issue wins over its project."},
 		{"cut", []Unit{candidate("s", "feature", "F (1 of 2)", 1, 2), candidate("p", "linear_project", "P", 1, 3)}, "s", "A unit cut by count or time loses to a whole unit."},
 		{"catch-all", []Unit{candidate("c", "linear_project", "P and 2 more", 1, 2), candidate("f", "feature", "F", 1, 3)}, "c", "A Linear project packing several issues loses to a narrower unit."},
 		{"more work", []Unit{candidate("i", "linear_issue", "I", 1, 2), candidate("f", "feature", "F", 2, 3, 4, 5)}, "i", "The unit grouping more of the work wins."},
 		{"chosen before", []Unit{candidate("a", "feature", "After", 1, 2), sticky}, "a", "The unit chosen before stays."},
 		// The bonus outweighs more work of a firmer unit, and a firmer link
-		// with less work. (A feature holding all of the session's work would
-		// win by holding it all.)
+		// with less work.
 		{"chosen before over more work", []Unit{stickyFeature, candidate("l", "linear_issue", "L", 1, 5)}, "l", "The unit chosen before stays."},
 		{"chosen before over a firmer link", []Unit{stickySession, candidate("l", "feature", "L", 1, 3, 6)}, "l", "The unit chosen before stays."},
 		{"made first", []Unit{later, candidate("e", "feature", "Earlier", 1, 2)}, "l", "The unit made first wins."},

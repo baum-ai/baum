@@ -66,7 +66,7 @@ import {
   doneSection,
   unitLabelParts,
   unitProgress,
-  unitSettled,
+  groupSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -407,11 +407,11 @@ export function upNext(
   const others: Entry[] = [];
   const fixing: { entry: Entry; job: Job }[] = [];
   const stackedOn = stackBases([...best.values()], groups);
-  // A unit whose open pull requests the reader all approved asks for no
-  // review of them.
+  // A unit, group or stack whose open pull requests the reader all approved
+  // asks for no review of them.
   const settled = new Set(
     groups
-      .filter(unitSettled)
+      .filter(groupSettled)
       .flatMap((group) =>
         group.members.map((number) => upNextKey({ repository: group.repository, number })),
       ),

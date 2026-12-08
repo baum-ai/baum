@@ -1648,10 +1648,11 @@ requests the reader has not approved (`unitProgress`, from `unit.merged`,
 list holds follow by number, and its approved ones count only those the row
 holds ("#7 in another row"), then its done work ("Unit of 3 · #7 in another
 row · 4 merged", on the Pull requests list at the start of the line under the
-name, before the pull requests the row holds). A unit whose open pull requests
-the reader all approved does not ask for their review: the Inbox leaves them
+name, before the pull requests the row holds). A unit, group or stack whose
+open pull requests the reader all approved (a group's and a stack's from the
+daemon's `approved`) does not ask for their review: the Inbox leaves them
 out of Review and the Pull requests list out of Review requested
-(`unitSettled`), its own rows too while the list shows no unit rows. A pull
+(`groupSettled`), its own rows too while the list shows no unit rows. A pull
 request is held by one row only (`groupRows`, `src/api.ts`): a group the
 person made first, then a unit, the oldest first, then a stack. A unit takes a
 row only for two or more shown pull requests no other row holds, so a pull

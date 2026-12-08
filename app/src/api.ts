@@ -244,6 +244,10 @@ export type ReviewGroup = {
   /** The members the latest version covered, with the heads it read. */
   reviewed: { number: number; head_sha: string; review_version: number }[];
   outdated: boolean;
+  /** A group's or a stack's members the reader approved at their current
+   *  head; a unit's are `unit.approved`. Absent when none, and from an older
+   *  daemon. */
+  approved?: number[];
   /** A stack's overview, in place of a combined review; absent for a group a
    *  person made (and from an older daemon). */
   overview?: StackOverviewData;
@@ -290,8 +294,10 @@ export function parseGroups(body: unknown): ReviewGroup[] {
     : [];
 }
 /** A unit's pull requests by what is left: those still to review (open and
- *  not approved by the reader), and its done work, approved or merged. */
-export function unitProgress(group: Pick<ReviewGroup, "members" | "unit">) {
+ *  not approved by the reader), and its done work, approved or merged. A
+ *  group's or a stack's are all open (a stack's landed ones are not members),
+ *  with its approved ones. */
+export function unitProgress(group: Pick<ReviewGroup, "members" | "unit" | "approved">) {
   const merged = group.unit?.merged ?? [];
   const closed = group.unit?.closed ?? [];
   return splitDone(
@@ -299,7 +305,7 @@ export function unitProgress(group: Pick<ReviewGroup, "members" | "unit">) {
       number,
       state: merged.includes(number) ? "merged" : closed.includes(number) ? "closed" : "open",
     })),
-    group.unit?.approved ?? [],
+    group.unit?.approved ?? group.approved ?? [],
   );
 }
 
@@ -338,11 +344,11 @@ export function doneSection(
     : null;
 }
 
-/** A unit that asks the reader for no review: it has open pull requests and
- *  the reader approved them all. */
-export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
+/** A unit, group or stack that asks the reader for no review: it has open
+ *  pull requests and the reader approved them all. */
+export function groupSettled(group: Pick<ReviewGroup, "members" | "unit" | "approved">) {
   const { open, toReview } = unitProgress(group);
-  return !!group.unit && open.length > 0 && toReview.length === 0;
+  return open.length > 0 && toReview.length === 0;
 }
 
 /** A unit's label by what is left to review, then its done work:
