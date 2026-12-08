@@ -401,9 +401,10 @@ marking the features they placed sessions in:
   commits keep the links they had. When a pull request's commit range
   cannot be read from the clone, the version stays unrecorded and the next
   daily re-links read every commit since activation again, until one reads
-  every range or three have not (`pull_sync.link_failures`, as
-  `FeaturePathTries`); the version is then recorded and the unread ranges
-  are left out.
+  every range or three have not (`pull_sync.link_failures` under
+  `link_failed_version`, as `FeaturePathTries`); the version is then
+  recorded and the unread ranges are left out. A newer version starts the
+  count again.
 
 A 15-minute re-link without fresh commits reads no session when its commits,
 the session stores it reads (`sessions.Discovery`'s fingerprint) and the
@@ -786,8 +787,9 @@ with no estimate, as every requested run does.
   paths of every pull request due, as a sync does, and, before it places
   any, links to this machine's sessions those of the commits it read that
   were made in the last 7 days (`FeatureLookback`), as a sync links its
-  fresh commits; older commits are linked only by the one-time pass over
-  every commit since activation that follows a rules change (`LinkVersion`).
+  fresh commits; older commits are linked only by the pass over every
+  commit since activation that follows a rules change (`LinkVersion`),
+  repeated by up to two daily re-links while a commit range cannot be read.
 - **No cap.** As for a requested review, there is no spending cap and
   nothing about the price stops a build: a model with no price runs as any
   other, and the build runs to the end. Costs are recorded at API prices

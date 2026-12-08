@@ -1020,14 +1020,37 @@ func TestFeatureIndexRetriesNewRulesAfterAnUnreadableRange(t *testing.T) {
 	}
 }
 
-// A store from before link_version and link_failures gets the columns.
+// Failures under an earlier LinkVersion leave the current one its
+// immediate re-link and every try.
+func TestFeatureIndexRelinksAtOnceAfterFailuresUnderEarlierRules(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, &clock{time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)})
+	if _, err := s.Activate(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	// Two failed tries under the version before, then the rules changed again.
+	if _, err := s.db.Exec(`UPDATE pull_sync SET link_version=?, link_failures=2, link_failed_version=? WHERE repository='o/r'`, LinkVersion-2, LinkVersion-1); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.Activate(ctx, "o/r"); err != nil || st.LinkFailures != 0 {
+		t.Fatalf("%+v, %v; want no failures under the current version", st, err)
+	}
+	if done, err := s.LinkVersionFailed(ctx, "o/r"); err != nil || done {
+		t.Fatalf("%v, %v; want the first of FeaturePathTries", done, err)
+	}
+	if st, err := s.Activate(ctx, "o/r"); err != nil || st.LinkFailures != 1 {
+		t.Fatalf("%+v, %v; want one failure", st, err)
+	}
+}
+
+// A store from before link_version and its failures gets the columns.
 func TestOpenAddsLinkVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "decisions", "decisions.sqlite")
 	s, err := Open(path, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, column := range []string{"link_version", "link_failures"} {
+	for _, column := range []string{"link_version", "link_failures", "link_failed_version"} {
 		if _, err := s.db.Exec(`ALTER TABLE pull_sync DROP COLUMN ` + column); err != nil {
 			t.Fatal(err)
 		}
