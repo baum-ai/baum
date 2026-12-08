@@ -696,7 +696,10 @@ prepared and run as below, with its kind, intent and evidence.
    line, cut to 80 characters; `members`: number, head SHA and member review
    version) and each section's `pull_requests`, the members whose hunks the
    section lists. A previous version's sections are carried without their
-   `pull_requests`, which are named again from their hunks.
+   `pull_requests`, which are named again from their hunks. A previous
+   section none of whose hunks is in the diff any more (a member left, or it
+   was already obsolete) is not carried at all, so it does not stay in every
+   later version as an obsolete section with its old risks.
 5. `Store.Put` stores the version of the group or unit. A review never
    renames a group.
 

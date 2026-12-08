@@ -109,3 +109,29 @@ func TestMergeGroupMarksDoneMembers(t *testing.T) {
 		t.Errorf("#9 marked done:\n%s", body)
 	}
 }
+
+// A previous section none of whose hunks is in the diff any more, such as
+// one of a member that left the unit or one already obsolete, is not carried
+// into the next version; one that keeps a hunk is.
+func TestMergeGroupLeavesOutPreviousSectionsWhoseHunksAreGone(t *testing.T) {
+	b := bundle.Bundle{Repository: "acme/widgets", PullRequest: bundle.PullRequest{Number: 7, Title: "PR 7"}, Diff: []bundle.Hunk{
+		{ID: "h_000000000001", Path: "a.go", Change: "modified", Role: bundle.RoleCode, StartLine: 1, LineCount: 1, Additions: 1},
+	}, Sources: bundle.Sources{}}
+	previous := &bundle.PreviousVersion{Version: 3, Sections: []bundle.PreviousSection{
+		{ID: "sec_kept", HunkContentHashes: []string{"h_000000000001", "h_00000000dead"}, Content: []byte(`{"id":"sec_kept","pull_requests":[7]}`)},
+		{ID: "sec_left", HunkContentHashes: []string{"h_00000000dead"}, Content: []byte(`{"id":"sec_left"}`)},
+		{ID: "sec_obsolete", Content: []byte(`{"id":"sec_obsolete","hunks":[]}`)},
+	}}
+	merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Unit"},
+		[]assemble.GroupMember{{Number: 7, Result: assemble.Result{Bundle: b, Head: "head", Base: "base", MergeBase: "base"}}}, previous, bundle.Caps{MaxBytes: 1 << 20}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := merged.Bundle.Previous
+	if got == nil || len(got.Sections) != 1 || got.Sections[0].ID != "sec_kept" || string(got.Sections[0].Content) != `{"id":"sec_kept"}` {
+		t.Fatalf("previous sections %+v", got)
+	}
+	if len(previous.Sections) != 3 {
+		t.Fatalf("the given version changed: %+v", previous.Sections)
+	}
+}

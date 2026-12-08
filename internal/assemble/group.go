@@ -234,7 +234,7 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	for i, member := range members {
 		numbers[i] = member.Number
 	}
-	if b.Previous, err = groupPrevious(previous); err != nil {
+	if b.Previous, err = groupPrevious(previous, b.Diff); err != nil {
 		return GroupResult{}, fmt.Errorf("previous group review: %w", err)
 	}
 	b.Sources["previous_version"] = b.Previous != nil
@@ -279,13 +279,21 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 // groupPrevious carries the group's latest version into the next one without
 // its sections' pull requests: the stages validate sections without the
 // document's stack, and the host names a section's members again from its
-// hunks.
-func groupPrevious(previous *bundle.PreviousVersion) (*bundle.PreviousVersion, error) {
+// hunks. A section none of whose hunks is in diff any more is left out: a
+// unit's members come and go, so it would stay as an obsolete section, its
+// details and risks copied, in every later version.
+func groupPrevious(previous *bundle.PreviousVersion, diff []bundle.Hunk) (*bundle.PreviousVersion, error) {
 	if previous == nil {
 		return nil, nil
 	}
+	current := map[string]bool{}
+	for _, hunk := range diff {
+		current[hunk.ID] = true
+	}
 	carried := *previous
-	carried.Sections = slices.Clone(previous.Sections)
+	carried.Sections = slices.DeleteFunc(slices.Clone(previous.Sections), func(section bundle.PreviousSection) bool {
+		return !slices.ContainsFunc(section.HunkContentHashes, func(id string) bool { return current[id] })
+	})
 	for index, section := range carried.Sections {
 		if len(section.Content) == 0 {
 			continue
