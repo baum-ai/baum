@@ -1006,7 +1006,7 @@ describe("grouping the changed files", () => {
     file("oss/go.sum", [], "Generated"),
   ];
   const shape = (rows: ReturnType<typeof groupFiles>) =>
-    rows.map((row) => [row.title, row.depth, row.files.map((each) => each.path)]);
+    rows.map((row) => [row.title, row.files.map((each) => each.path)]);
 
   it("by type: Code, Tests, Docs, Config and Generated, empty groups left out", () => {
     const rows = groupFiles(files, "type", sections);
@@ -1015,49 +1015,19 @@ describe("grouping the changed files", () => {
     expect(groupFiles([file("a.go")], "type", sections).map((row) => row.title)).toEqual(["Code"]);
   });
 
-  it("by folder: compact directories, files by name under their folder", () => {
-    expect(shape(groupFiles(files, "folder", sections))).toEqual([
-      ["Repository root", 0, ["go.mod"]],
-      // oss holds files of its own, so it stands and its folders nest in it.
-      ["oss", 0, ["oss/go.sum", "oss/README.md"]],
-      ["internal", 1, []],
-      [
-        "jobs",
-        2,
-        ["oss/internal/jobs/queue.go", "oss/internal/jobs/run.go", "oss/internal/jobs/z_test.go"],
-      ],
-      ["remote", 2, ["oss/internal/remote/relay.go"]],
-    ]);
-  });
-
-  it("by folder: a chain of folders with one folder each is one heading", () => {
-    expect(
-      shape(
-        groupFiles(
-          [file("oss/internal/jobs/run.go"), file("oss/internal/jobs/queue.go")],
-          "folder",
-          sections,
-        ),
-      ),
-    ).toEqual([
-      ["oss/internal/jobs", 0, ["oss/internal/jobs/queue.go", "oss/internal/jobs/run.go"]],
-    ]);
-  });
-
   it("by feature: the sections in order, a file under each of its sections, the rest last", () => {
     const rows = groupFiles(files, "feature", sections);
     expect(shape(rows)).toEqual([
-      ["Pairing", 0, ["oss/internal/jobs/run.go", "oss/internal/jobs/queue.go"]],
+      ["Pairing", ["oss/internal/jobs/run.go", "oss/internal/jobs/queue.go"]],
       [
         "Relay",
-        0,
         [
           "oss/internal/jobs/queue.go",
           "oss/internal/jobs/z_test.go",
           "oss/internal/remote/relay.go",
         ],
       ],
-      ["Not in a section", 0, ["oss/README.md", "go.mod", "oss/go.sum"]],
+      ["Not in a section", ["oss/README.md", "go.mod", "oss/go.sum"]],
     ]);
     // Sections that explain no file have no heading.
     expect(rows.map((row) => row.title)).not.toContain("Nothing changed here");

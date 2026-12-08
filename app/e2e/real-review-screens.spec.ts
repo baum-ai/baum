@@ -174,7 +174,8 @@ async function openFiles({ page, address }: Context, grouping: string) {
     ))
   )
     return false;
-  await expect(by.getByRole("button", { name: new RegExp(`^${grouping}$`, "i") })).toHaveAttribute(
+  const label = grouping === "folder" ? "Tree" : grouping;
+  await expect(by.getByRole("button", { name: new RegExp(`^${label}$`, "i") })).toHaveAttribute(
     "aria-pressed",
     "true",
   );

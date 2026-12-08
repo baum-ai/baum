@@ -172,6 +172,7 @@ export function ViewPane({
             list={list}
             idPrefix={prefix}
             context={context}
+            historical={historical}
           />
         )}
       </div>
