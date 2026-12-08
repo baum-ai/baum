@@ -1126,9 +1126,11 @@ it("saves each review setting as it changes", async () => {
   const puts = stubAutomatic();
   await act(async () => root.render(<App />));
   const section = () => node.querySelector('[aria-labelledby="settings-reviews-heading"]')!;
-  // "auto" shows as the harness it runs first, with that harness's default model.
+  // "auto" shows as the harness it runs first, at that agent's own default model.
   expect(node.querySelector<HTMLSelectElement>("#review-agent")!.value).toBe("claude");
-  expect(node.querySelector<HTMLSelectElement>("#review-model")!.value).toBe("claude-haiku-5-5");
+  const reviewModel = node.querySelector<HTMLSelectElement>("#review-model")!;
+  expect(reviewModel.value).toBe("");
+  expect(reviewModel.selectedOptions[0]!.textContent).toBe("Agent default");
   const global = node.querySelector<HTMLSelectElement>("#review-automatic")!;
   // A daemon that sends no `updates` reviews every push.
   expect([...global.options].map((o) => o.textContent)).toEqual([
@@ -1177,9 +1179,9 @@ it("saves each review setting as it changes", async () => {
       pull_requests: "all",
     },
   });
-  // A new agent starts at its default model.
+  // A new agent starts at its default model, saved as none.
   await choose(node.querySelector<HTMLSelectElement>("#review-agent")!, "codex");
-  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "gpt-6-luna" });
+  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "" });
   // A custom model saves once the field is left, not on every key.
   await choose(node.querySelector<HTMLSelectElement>("#review-model")!, "\u0000custom");
   const count = puts.length;

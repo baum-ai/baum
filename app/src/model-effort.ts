@@ -12,9 +12,10 @@ export const effortLabels: Record<string, string> = {
 
 /** CLI capabilities, rather than API-only reasoning settings. See the model
  *  and effort references in the desktop README. Models baum does not know
- *  get the standard levels; the agent handles one a model lacks. */
+ *  get the standard levels, as does none (the agent's default); the agent
+ *  handles one a model lacks. */
 export function modelEfforts(backend: string, model: string): readonly string[] {
-  if (!model.trim() || (backend !== "claude" && backend !== "codex")) return [];
+  if (backend !== "claude" && backend !== "codex") return [];
   if (backend === "codex" && ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra"].includes(model))
     return delegated;
   return standard;

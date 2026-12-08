@@ -119,7 +119,6 @@ import {
   signedOutHarnesses,
   modelName,
   modelPresets,
-  withModel,
   type PullRequests,
   modeSettings,
   reviewMode,
@@ -982,14 +981,13 @@ export function ReviewsSection({
     codex_home: string;
     max_lines: number;
   } = {
-    // "auto" shows with the model it would start with, but stays auto.
-    ...withModel({
-      backend: shownBackend(defaults.backend),
-      model: defaults.backend === "auto" ? "" : defaults.model,
-      automatic: automatic.enabled,
-      updates: automatic.updates ?? "always",
-      pull_requests: (automatic.pull_requests ?? "both") as PullRequests,
-    }),
+    // "auto" shows as the harness it would start with, but stays auto. No
+    // model is the agent's default, which is what runs.
+    backend: shownBackend(defaults.backend),
+    model: defaults.backend === "auto" ? "" : defaults.model,
+    automatic: automatic.enabled,
+    updates: automatic.updates ?? "always",
+    pull_requests: (automatic.pull_requests ?? "both") as PullRequests,
     max_lines: automatic.max_lines ?? DEFAULT_MAX_LINES,
     effort: defaults.effort ?? "",
     auto: defaults.backend === "auto" || !defaults.backend,
@@ -1149,7 +1147,7 @@ export function ReviewsSection({
             value={shown}
             options={harnesses.map((h) => h.id)}
             signedOut={signedOut}
-            onChange={(backend) => change({ backend, model: modelPresets[backend]?.[0] ?? "" })}
+            onChange={(backend) => change({ backend, model: "" })}
           />
         </SettingRow>
         <SettingRow pick label="Model" htmlFor="review-model">
@@ -1160,6 +1158,7 @@ export function ReviewsSection({
               id="review-model"
               backend={shown}
               value={draft.model}
+              agentDefault
               onChange={(model) => change({ model })}
             />
             <EffortSelect

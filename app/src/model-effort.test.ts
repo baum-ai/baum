@@ -27,8 +27,9 @@ it("offers the standard levels for unknown and custom models", () => {
   expect(modelEfforts("claude", "gpt-6-astra")).toEqual(["low", "medium", "high", "xhigh", "max"]);
 });
 
-it("leaves an empty model and retired agents at the agent's default", () => {
-  expect(modelEfforts("codex", "")).toEqual([]);
+it("offers the standard levels for the agent's default model, and none for other agents", () => {
+  // No model is the agent's default, which takes the standard levels.
+  expect(modelEfforts("codex", "")).toEqual(["low", "medium", "high", "xhigh", "max"]);
   expect(modelEfforts("cursor-agent", "custom-model")).toEqual([]);
   expect(supportedEffort("codex", "gpt-6-luna", "ultra")).toBe("");
   expect(supportedEffort("codex", "gpt-6.1-sol", "ultra")).toBe("ultra");

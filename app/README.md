@@ -2176,7 +2176,9 @@ review page below). Its rows: whether reviews run automatically,
 for which pull requests (a select of authored, requested, both, all open
 pull requests in the repository, or "In my inboxes": those held by an inbox
 whose own **Review automatically** switch is on), the **Agent** (Claude Code or Codex) and the
-**Model**, a select of the agent's models with a custom name (saved when its
+**Model**, a select of "Agent default" (no model: the agent runs its own
+default, which is what an empty saved model and `auto` show, and where a newly
+chosen agent starts), the agent's models and a custom name (saved when its
 field is left or Enter is pressed) beside the reasoning effort ("Default
 effort", which leaves it to the agent, then Low, Medium or High; a higher level
 selected in onboarding stays visible). The rows of choices (`SettingRow`'s
@@ -2198,8 +2200,7 @@ reviews (agent · model)" (the default) or Claude Code or Codex, then a model
 and a reasoning effort, sent as `fix_backend`, `fix_model` and `fix_effort`
 (`""` returns to the reviews', effort included) and reported by `GET
 api/settings`. Its Model list starts with "Agent default", an empty
-`fix_model`: the agent then runs its own default model, so a chosen agent
-starts there and an empty saved model shows as that, never as a preset. A chosen fix agent applies in every repository. A
+`fix_model`, as the reviews' Model has. A chosen fix agent applies in every repository. A
 **Network access** switch (on by default) is sent alone as `fix_network` and
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
