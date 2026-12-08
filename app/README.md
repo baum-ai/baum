@@ -2317,9 +2317,9 @@ and push a fix: NAME/value rows (names `^[A-Za-z_][A-Za-z0-9_]*$`, no duplicates
 [...]}`; an empty object clears the app's value). `GET api/settings` returns
 `agent_env`, `agent_env_masked` and `agent_env_source` (`app`, or `file`
 while the config file's `[agent_env]` applies, which the section notes).
-Neither route ever answers with a secret's value: a variable whose name's
-last word is a key, token, secret, password, credential or auth (so
-`MAX_THINKING_TOKENS` and `SSH_AUTH_SOCK` stay shown) or whose value holds a
+Neither route ever answers with a secret's value: a variable whose name
+says secret or password, has a key, token or credential word, or ends in
+auth (so `MAX_THINKING_TOKENS` and `SSH_AUTH_SOCK` stay shown) or whose value holds a
 secret the redactor finds is answered with an empty value, and `agent_env_masked` says
 it is set ("set", or "ends in" its last four characters when it is long). Its
 row shows that in the empty value field; typing replaces the value, removing
