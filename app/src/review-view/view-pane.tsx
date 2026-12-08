@@ -6,6 +6,7 @@ import { reviewRefs, type ReviewDocument } from "@baum/viewer/review-document";
 import { useContextMenu } from "../context-menu";
 import { useTileHost } from "../tiles/host";
 import { tileSourceOf, type TileContext } from "../tiles/types";
+import { CodeIntelContext, useCodeIntel } from "./code-intel-api";
 import { CodeTab } from "./code-tab";
 import { usePreferences } from "../preferences";
 import { HowItWorks } from "./how-it-works";
@@ -101,97 +102,104 @@ export function ViewPane({
   const builtIn = servedReview(snapshot) === null && place.tab !== "code";
   const host = useTileHost();
   const menu = useContextMenu();
+  // The daemon reads code at the head being reviewed, so an earlier version's
+  // diffs have no code intelligence.
+  const hosted = useCodeIntel();
   return (
-    <ReviewFilesProvider files={reviewFiles}>
-      {/* A right click anywhere in the current version comments on what is
+    <CodeIntelContext.Provider value={historical ? null : hosted}>
+      <ReviewFilesProvider files={reviewFiles}>
+        {/* A right click anywhere in the current version comments on what is
           under it (a menu of its own, a tile's, comes first); an earlier
           version takes none. */}
-      <div
-        className="@container min-w-0 flex-1"
-        data-comment-off={historical ? "" : undefined}
-        onContextMenu={(event) => {
-          const target = event.target as Element;
-          if (event.defaultPrevented || historical || !host.commentAt) return;
-          // A link keeps the browser's menu (Copy link, Open).
-          if (target.closest("a[href]")) return;
-          const start = host.commentAt(target);
-          if (!start) return;
-          const text = window.getSelection()?.toString() ?? "";
-          menu.open(
-            event,
-            [
-              { label: "Comment", hint: "c", onSelect: start },
-              ...(text
-                ? [{ label: "Copy", onSelect: () => void navigator.clipboard?.writeText(text) }]
-                : []),
-            ],
-            "Review",
-            true,
-          );
-        }}
-      >
-        {builtIn ? (
-          context.builtInPane(
-            snapshot,
-            historical,
-            place.tab === "sections" ? { kind: "section", id: place.section } : { kind: "summary" },
-            selectionOf({ tab: "code", file: null }),
-          )
-        ) : place.tab === "overview" ? (
-          <OverviewTab
-            document={snapshot}
-            review={review}
-            list={list}
-            ctx={ctx}
-            idPrefix={prefix}
-            historical={historical}
-            context={context}
-          />
-        ) : place.tab === "sections" && onePage && !context.comparing ? (
-          // How it works is one scrolling page; two versions compared keep
-          // a page per section, so the two panes stay side by side.
-          <HowItWorks
-            document={snapshot}
-            review={review}
-            list={list}
-            section={place.section}
-            item={place.item}
-            sectionView={place.view}
-            ctx={ctx}
-            idPrefix={prefix}
-            context={context}
-            historical={historical}
-          />
-        ) : place.tab === "sections" ? (
-          <SectionsTab
-            document={snapshot}
-            review={review}
-            list={list}
-            section={place.section}
-            item={place.item}
-            sectionView={place.view}
-            ctx={ctx}
-            idPrefix={prefix}
-            context={context}
-            historical={historical}
-          />
-        ) : (
-          <CodeTab
-            document={snapshot}
-            files={files}
-            file={file}
-            target={target}
-            list={list}
-            idPrefix={prefix}
-            context={context}
-            historical={historical}
-          />
-        )}
-      </div>
-      {/* On the body: the tab panel is a size container, which would hold
+        <div
+          className="@container min-w-0 flex-1"
+          data-comment-off={historical ? "" : undefined}
+          onContextMenu={(event) => {
+            const target = event.target as Element;
+            if (event.defaultPrevented || historical || !host.commentAt) return;
+            // A link keeps the browser's menu (Copy link, Open).
+            if (target.closest("a[href]")) return;
+            const start = host.commentAt(target);
+            if (!start) return;
+            const text = window.getSelection()?.toString() ?? "";
+            menu.open(
+              event,
+              [
+                { label: "Comment", hint: "c", onSelect: start },
+                ...(text
+                  ? [{ label: "Copy", onSelect: () => void navigator.clipboard?.writeText(text) }]
+                  : []),
+              ],
+              "Review",
+              true,
+            );
+          }}
+        >
+          {builtIn ? (
+            context.builtInPane(
+              snapshot,
+              historical,
+              place.tab === "sections"
+                ? { kind: "section", id: place.section }
+                : { kind: "summary" },
+              selectionOf({ tab: "code", file: null }),
+            )
+          ) : place.tab === "overview" ? (
+            <OverviewTab
+              document={snapshot}
+              review={review}
+              list={list}
+              ctx={ctx}
+              idPrefix={prefix}
+              historical={historical}
+              context={context}
+            />
+          ) : place.tab === "sections" && onePage && !context.comparing ? (
+            // How it works is one scrolling page; two versions compared keep
+            // a page per section, so the two panes stay side by side.
+            <HowItWorks
+              document={snapshot}
+              review={review}
+              list={list}
+              section={place.section}
+              item={place.item}
+              sectionView={place.view}
+              ctx={ctx}
+              idPrefix={prefix}
+              context={context}
+              historical={historical}
+            />
+          ) : place.tab === "sections" ? (
+            <SectionsTab
+              document={snapshot}
+              review={review}
+              list={list}
+              section={place.section}
+              item={place.item}
+              sectionView={place.view}
+              ctx={ctx}
+              idPrefix={prefix}
+              context={context}
+              historical={historical}
+            />
+          ) : (
+            <CodeTab
+              document={snapshot}
+              files={files}
+              file={file}
+              target={target}
+              list={list}
+              idPrefix={prefix}
+              context={context}
+              historical={historical}
+            />
+          )}
+        </div>
+        {/* On the body: the tab panel is a size container, which would hold
           the menu's fixed box inside it. */}
-      {menu.menu ? createPortal(menu.menu, document.body) : null}
-    </ReviewFilesProvider>
+        {menu.menu ? createPortal(menu.menu, document.body) : null}
+      </ReviewFilesProvider>
+    </CodeIntelContext.Provider>
   );
 }
 

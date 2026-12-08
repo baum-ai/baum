@@ -3527,35 +3527,40 @@ builds the rail's model (the sections and the file list) from it.
   scrollbar) while the diff scrolls, and scrolling the diff never moves it; the
   open file's row is kept in view by scrolling the list alone. Opening a file,
   from the list or with the keys, takes the diff back to its top. Above the
-  list a **search field** narrows it, in every grouping, to the files whose path
+  list a **search field** narrows it to the files whose path
   holds every space-separated word, each as a run of the path or as characters
   in order (`rmgo` finds `remote.go`), without regard to case
   (`file-search.ts`); the matched characters of a name are marked. A search
   opens every directory of the tree that holds a match, hides the rest, and
-  says "No files match" when there is none. `/` (and `⌘P` on a Mac, where
+  says "No files match" when there is none. A **Clear search** button at the
+  field's end, while it holds text, empties it and leaves the focus there. `/` (and `⌘P` on a Mac, where
   Ctrl+P is the app's ↑) focuses the field; `↓` and `↑` move through the
   matches, `Enter` opens the one marked (the first), and `Escape` clears the
-  field, then leaves it. **Group files by** has three modes, the choice kept in
-  the browser (`localStorage` `baum.review.fileGrouping`; when storage is
-  refused it holds for the page). **Tree**, the default (stored as `folder`,
-  as it was before it was a tree), draws the directories as rows that fold and
-  unfold (`file-tree.ts`): directories first by name, then the files by name,
-  a directory with no file of its own and one directory joined to it
-  (`oss/internal/jobs`), each level in from the one above with a quiet guide
-  down its side. Opening a file opens the directories that hold it, and the
-  reader may close them after; the folds are kept per pull request while the
-  page is open, also across other tabs, and a search holds every directory with
-  a match open without recording a fold. Its rows are buttons: a directory has `aria-expanded`,
-  `↑` and `↓` move between the rows on show, `→` opens a directory or goes into
-  it, `←` closes it or goes out to the one holding it (the page's own `j`/`k`
-  and arrow keys stay out of the way while a row has the focus). **Type**
-  groups the files as code, tests, docs, config and generated (folded, and a
-  generated file's diff waits for Show the diff; a search opens the group).
-  **Feature** groups them by the sections that explain them
-  (`ViewFile.sections`), in the sections' order; a file explained by several
-  sections is listed under each (and marked in each), and the files no section
-  explains come last under "Not in a section". A row shows the file's name (and
-  its folder, under Type and Feature) and its added and removed lines. `j` and
+  field, then leaves it. Beside the search, a **filter** button opens a menu
+  (`file-filter-menu.tsx`) of the kinds of file the pull request has (code,
+  tests, docs, config, generated) and the sections that explain its files,
+  then "Not in a section", each with its count and ticked while its files
+  show. A click turns one on or off; **Only** on the row under the pointer
+  (`o` from the keys) shows it alone, and **Show all** turns every one back
+  on. A file shows while its kind does and any of its sections does
+  (`keptFiles` in `model.ts`). The kinds left out are kept in the browser
+  (`localStorage` `baum.review.hiddenFileKinds`; when storage is refused they
+  hold for the page), so they are the same on the next pull request; the
+  sections left out are the pull request's own, kept while the page is open
+  (`file-filter.ts`). The icon is lit, and its label says how many files show,
+  while any are left out; a filter that leaves none says "No files match" with
+  **Show all files**. The list is a tree that folds and unfolds
+  (`file-tree.ts`): directories first by name, then the files by name, a
+  directory with no file of its own and one directory joined to it
+  (`oss/internal/jobs`), each level indented from the one above. Opening a
+  file opens the directories that hold it, and the reader may close them
+  after; the folds are kept per pull request while the page is open, also
+  across other tabs, and a search holds every directory with a match open
+  without recording a fold. Its rows are buttons: a directory has
+  `aria-expanded`, `↑` and `↓` move between the rows on show, `→` opens a
+  directory or goes into it, `←` closes it or goes out to the one holding it
+  (the page's own `j`/`k` and arrow keys stay out of the way while a row has
+  the focus). A row shows the file's name and its added and removed lines. `j` and
   `k` step through the files in the order the list shows them. The open file
   shows its hunks under a header that names the sections explaining it, each a
   link; nothing is pinned under a hunk, since a section's steps and risks are
@@ -3580,7 +3585,9 @@ builds the rail's model (the sections and the file list) from it.
   **Code intelligence** (`code-intel-*.ts(x)`, `code-token.ts`, `code-place.ts`):
   the daemon's `api/intel/*` routes (see the daemon's README) answer for the
   head being reviewed, so the diff's lines with a new-side number (context and
-  added) and the whole-file view are interactive; removed lines are not, and
+  added) and the whole-file view are interactive, in Files changed and in a
+  section's Code, Tests and Docs views (and the Overview's diffs), whose
+  places open in Files changed; removed lines are not, and
   an earlier version, a draft and the sample review have none. The page reads
   the line and the name under the pointer from the DOM (the caret position in
   the row's code cell, then the identifier around it: letters, digits, `_` and
@@ -3618,7 +3625,10 @@ builds the rail's model (the sections and the file list) from it.
   (outside the repository), so Back returns to the place left, at the scroll it
   was left at. A status line above the file search says, per language of the pull
   request, installing, starting, indexing, ready or unavailable (the reason in
-  its tooltip), read again every 2 s while one is not ready; when a language
+  its tooltip), read again every 2 s while one is not ready. A language says
+  ready for 4 s after it becomes ready, then goes from the line (and the line
+  with it once every language has), once per review while the page is open, so
+  coming back to the tab does not say it again; the other states stay. When a language
   server or its toolchain is missing (`missing: true`), it shows a **Set up**
   link to Settings › Reviews (`#language-support`). Settings › Reviews includes
   a **Language support** section (`settings-language-support.tsx`, backed by
@@ -3731,11 +3741,11 @@ builds the rail's model (the sections and the file list) from it.
   (and `Shift+J`/`Shift+K`) step through the rail's rows: the
   Overview, each section, then Files changed, where `→` goes on from file to
   file, then the viewer's Decisions, Sessions and Commits. On Files changed `j`/`k` (`↓`/`↑`)
-  open the next and previous file in the list as it is grouped (Type, Folder or
-  Feature, following a switch made on the page; a file under several sections
-  is taken at its first place) and do nothing at the first and last file
-  (`ReviewPlaceSteps.item`, `listedFiles` in `places.tsx`); the grouping is one
-  shared choice (`useFileGrouping`, `readFileGrouping` in `file-grouping.ts`).
+  open the next and previous file of the tree, among the files the filter
+  leaves (following a change made on the page), and do nothing at the first
+  and last file; from a file the filter leaves out, `j` opens the first
+  (`ReviewPlaceSteps.item`, `fileItemSteps` in `places.tsx`); the filter is one
+  shared choice (`useFileFilter`, `readFileFilter` in `file-filter.ts`).
   Elsewhere they mark blocks as above. Ctrl+]
   opens the side pane and gives it the keys (`h`/`l` move between its tabs). Escape and `u` leave the pull request. The session
   panel's focus names the tab: on the

@@ -90,6 +90,9 @@
 .sort-menu-rows,
 .filter-menu-sub {
   display: grid;
+  /* One column no wider than the panel, so a long label ends in an ellipsis
+     rather than widening every row and scrolling the list sideways. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   max-height: min(26rem, calc(100vh - 12rem));
   padding: 0.3rem;
@@ -568,4 +571,47 @@
 .sort-menu-key {
   color: var(--text-secondary);
   font-family: var(--font-mono);
+}
+
+/* Files changed's filter: the kinds and sections of files, each ticked while
+   its files show, with "Only" on the row under the pointer or the keys. */
+.file-filter-heading {
+  margin: 0;
+  padding: 0.45rem 0.55rem 0.2rem;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.contents + .contents > .file-filter-heading {
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 0.6rem;
+}
+.file-filter-only {
+  flex: none;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  visibility: hidden;
+}
+.filter-menu-row.active > .file-filter-only {
+  visibility: visible;
+}
+.file-filter-only:hover {
+  color: var(--text-primary);
+}
+.file-filter-reset {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.file-filter-reset:hover {
+  text-decoration: underline;
 }
