@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useState } from "react";
 
 import {
   colourDefinitions,
@@ -25,21 +25,28 @@ export const RepositoryColourDefinitions = createContext<ColourDefinitions | und
  *  definitions in `lines` first, then the repository's. The first render
  *  resolves literals only (`resolveStatically`), the same on the server and
  *  the client; after it, the browser computes every colour CSS can write
- *  (`resolveInPage`). `lines` should keep its identity between renders. */
+ *  (`resolveInPage`), before the page is painted. */
 export function useColourVariables(lines: readonly string[]): ColourVariables {
   const repository = useContext(RepositoryColourDefinitions);
+  // By the lines' text, not the array: a view may build its lines anew on
+  // every render (a file view its hunks), and each new set of definitions
+  // would draw the literal colours again until the browser's come back, so
+  // the swatches would flicker.
+  const text = lines.join("\n");
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  const same = useMemo(() => lines, [text]);
   const definitions = useMemo(() => {
-    const own = colourDefinitions(lines);
+    const own = colourDefinitions(same);
     for (const [name, value] of repository ?? []) if (!own.has(name)) own.set(name, value);
     return own;
-  }, [lines, repository]);
-  const names = useMemo(() => variableNames(lines), [lines]);
+  }, [same, repository]);
+  const names = useMemo(() => variableNames(same), [same]);
   const literal = useMemo(() => resolveStatically(definitions), [definitions]);
   const [computed, setComputed] = useState<{
     definitions: ColourDefinitions;
     colours: ColourVariables;
   } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (names.size === 0) return;
     setComputed({ definitions, colours: resolveInPage(definitions, names) });
   }, [definitions, names]);

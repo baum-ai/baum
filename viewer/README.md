@@ -831,7 +831,9 @@ up to it renders plain.
   defined twice keeps its first definition; with several themes, that is
   usually the light one. The first render resolves literals and chains of
   `var()` only (`resolveStatically`), the same on the server and the client.
-  After it, the browser computes the rest (`resolveInPage`): the definitions
+  After it, before the page is painted, the browser computes the rest
+  (`resolveInPage`), again only when the lines' text changes, not when a
+  view builds the same lines anew, so the swatches never flicker: the definitions
   go on a hidden element, each name is read as a child's computed
   `background-color`, so `color-mix()`, named colours and anything else CSS
   can write resolve, and the element is removed. A name a definition uses
