@@ -249,7 +249,11 @@ export function SectionBody({
           {section.derived.state === "stale" ? (
             <Badge tone="neutral">No longer in the code</Badge>
           ) : section.derived.review_score === undefined ? (
-            <TierBadge tier={section.derived.risk_tier} risks={section.risks.length} />
+            <TierBadge
+              tier={section.derived.risk_tier}
+              risks={section.risks.length}
+              unwritten={detailsOf(section) !== "complete"}
+            />
           ) : null}
         </div>
         <CardHeader size="pane" title={<InlineMarkdown>{section.title}</InlineMarkdown>} />

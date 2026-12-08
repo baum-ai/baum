@@ -1920,6 +1920,14 @@ test("Edit unit opens the members at their controls, and Add says which unit a p
   await expect(
     members.getByText("Adding one that is in another unit moves it here."),
   ).toBeVisible();
+  // Picking one from another unit names that unit and asks first.
+  await add.selectOption("9");
+  const move = page.getByRole("dialog", { name: "Move #9 to this unit?" });
+  await expect(move).toContainText(
+    "#9 is in \u201cApprove the fork's change\u201d. Adding it here takes it out of that unit",
+  );
+  await move.getByRole("button", { name: "Cancel" }).click();
+  await expect(move).toBeHidden();
 
   // Remove shows once its row holds the keyboard's focus.
   const remove = members.getByRole("button", { name: "Remove #11" });

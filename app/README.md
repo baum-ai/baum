@@ -1581,7 +1581,9 @@ reads its jobs) for `fixJobs`; Inbox and Up next find `t`'s fix transcript among
 current jobs, so there it is the latest fix's. The Jobs page lists the running jobs from the current
 jobs and finished ones a page of 50 at a time (`GET api/jobs?limit=&before=`, **Load older jobs**),
 starting again from the newest page when the jobs change more than a page since; a transcript page
-for a job the current jobs lack reads it with `GET api/jobs/{id}`. Existing reviews stay readable
+for a job the current jobs lack reads it with `GET api/jobs/{id}`. Each row shows the job's
+tokens, its cost when known, and the model it ran: the one chosen, else, for the agent's default,
+the one its calls reported (`jobModel`). Existing reviews stay readable
 while regeneration runs. A PR page uses the queue’s active job for that
 repository and PR across registered clones, showing queued/running progress
 and cancellation even before its first document exists. Duplicate generation
@@ -1595,6 +1597,9 @@ saved version shows the draft in the viewer as soon as there is one, with
 sections still being written reading "Writing details…" and a notice that it
 is a draft; before that it keeps the facts view. A page with a saved version
 keeps showing it until the new one is saved; it offers no view of the draft.
+The job's line above it names its step in words: gathering the evidence,
+mapping the changes, writing the sections or the context, and checking
+what the agent wrote (`reviewPhase`).
 A draft is never a version: no version menu or
 retry, and nothing is read or written under its number. A version published
 without some sections' details or without its context says so in a notice
@@ -1722,7 +1727,8 @@ of" line counts approvals as the unit's page does.
 The person changes a unit in that panel (`src/unit-edit.tsx`); **Edit unit**
 beside the folded line opens it with the focus on its controls, which head
 the members: **Add pull request** (an open pull request of the repository, up
-to 8; one in another unit is marked "(in <unit>)" and moves here, and one
+to 8; one in another unit is marked "(in <unit>)" and moves here once the
+person confirms in a dialog naming that unit, and one
 that is the last open work of a unit of the person's is marked and cannot
 be picked: they combine that unit instead), **Rename**, **Combine…** (pick
 another unit of the repository from the lists; its members join this one,
@@ -1761,11 +1767,13 @@ it, and goes on to its page, where the unit left is one of its
 alternatives. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
-"Generating the unit review"). A first review shows its draft as each stage
+which says it is generated once its pull requests' reviews are done only
+while automatic reviews are on for the repository, and "Generating the unit
+review"). A first review shows its draft as each stage
 is written (`useJobDraft`, `api/jobs/{id}/draft`), as a pull request's page
 does; a saved version stays on screen while a new one is written. An
 outdated unit says pull requests joined or
-left it or got new commits. Its version menu says under each version which
+left it or got new commits, until a new version is being generated. Its version menu says under each version which
 pull requests it covered, at which head, and the commits without a pull
 request it read (`versionNote`, from `api/groups/{id}/versions`), on a line
 of its own under the version's row. A unit with fewer than two open or merged pull
@@ -1852,10 +1860,11 @@ Linear issues and sessions, each with its state and why it is in the unit
 confidence). This pull request is marked and not linked; a sibling the app lists
 opens its review page, keeping the way back, and another opens GitHub. A
 Linear issue opens in Linear; one Linear could not read shows its key and
-"Not read from Linear". Issues Linear has not answered lately are read only
-when their unit is opened (`POST api/units/issues`, "Reading from Linear…"
-meanwhile), so the line never waits on Linear; an issue a pull request's
-branch or title only names is counted and listed once Linear finds it. A
+"Not read from Linear". Issues Linear has not answered lately are read in
+the background once the unit's line shows (`POST api/units/issues`,
+"Reading from Linear…" meanwhile), so the line never waits on Linear and
+counts the same issues whether it was opened or not; an issue a pull
+request's branch or title only names is counted and listed once Linear finds it. A
 session opens its transcript. Each line starts
 closed. The units are read again when the pull request changes and on the
 decisions event, which the daemon sends once it chose among new or changed units.
@@ -2262,7 +2271,10 @@ says in two sentences what is sent, what never is, and that it needs the
 hooks. In the desktop app, the agent selects of Reviews, Fixes
 and Data extraction label a CLI that reports no sign-in "(not signed in)",
 and while the agent a section uses is one, its row says that section's jobs
-will fail and how to sign in. **Connections** holds the GitHub connection and, in the
+will fail and how to sign in. An agent whose key the environment for agents
+sets (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
+for Claude Code, `OPENAI_API_KEY` or `CODEX_API_KEY` for Codex) counts as
+signed in (`baum hooks status`). **Connections** holds the GitHub connection and, in the
 desktop app, the Agent hooks card with installation, enablement, update
 (to the latest plugin, without removing it first; shown with the installed
 plugin version) and removal for each agent. **This computer** holds the diagnostics, the background
@@ -2286,11 +2298,18 @@ update and removal) and Zoom, and the environment for agents. Home paths are
 displayed with `~`. **Environment for agents** (`AgentEnvSection`) edits
 variables set for every agent baum runs and for the git commands that commit
 and push a fix: NAME/value rows (names `^[A-Za-z_][A-Za-z0-9_]*$`, no duplicates, at most
-32) saved with `PUT api/settings/agent-env` (`{"agent_env": {...}}`; an empty
-object clears the app's value). `GET api/settings` returns `agent_env` and
-`agent_env_source` (`app`, or `file` while the config file's `[agent_env]`
-applies, which the section notes). `~` and `$VARS` are expanded; the values
-are stored on this computer, so no secrets belong there.
+32) saved with `PUT api/settings/agent-env` (`{"agent_env": {...}, "keep":
+[...]}`; an empty object clears the app's value). `GET api/settings` returns
+`agent_env`, `agent_env_masked` and `agent_env_source` (`app`, or `file`
+while the config file's `[agent_env]` applies, which the section notes).
+Neither route ever answers with a secret's value: a variable whose name looks
+secret (a key, token, password or credential) or whose value holds one the
+redactor finds is answered with an empty value, and `agent_env_masked` says
+it is set ("set", or "ends in" its last four characters when it is long). Its
+row shows that in the empty value field; typing replaces the value, removing
+the row clears it, and a row left empty is sent in `keep`, which keeps the
+value in force. Other values, such as paths, are shown. `~` and `$VARS` are
+expanded; the values are stored on this computer.
 Automatic reviews are on by default. "Review pull requests automatically" is a
 choice of four: Never, On open, On change and Always (default). Never is the
 master switch (the desktop tray's pause sets it): it stops automatic generation

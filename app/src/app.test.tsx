@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { inboxGroups } from "./inbox";
-import { App } from "./app";
+import { App, jobModel } from "./app";
 import { ReviewSettingsForm } from "./desktop/reviews";
 import { useLocation } from "./location";
 import { appBase, cost, filtered, type Entry, type Clone, type Job } from "./api";
@@ -1943,6 +1943,13 @@ it("moves through Settings' sections and their controls from the keyboard", asyn
   expect(location.search).toBe("?page=settings&section=reviews");
   await key("Enter");
   expect(document.activeElement).toBe(again);
+});
+it("names the model a job ran, the one its calls reported for the agent's default", () => {
+  const attempts = [{ model: "" }, { model: "claude-opus-5-5" }] as NonNullable<Job["accounting"]>["attempts"];
+  const job = (model: string, accounting?: Job["accounting"]) => ({ model, accounting }) as Job;
+  expect(jobModel(job("gpt-6-luna"))).toBe("gpt-6-luna");
+  expect(jobModel(job("", { usage: {} as never, charged_tokens: 0, attempts }))).toBe("claude-opus-5-5");
+  expect(jobModel(job(""))).toBe("");
 });
 it("edits the environment agents run with and shows server errors inline", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=computer");

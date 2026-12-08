@@ -808,3 +808,35 @@ func TestLocalWithoutAnAvailableCloneNeedsOne(t *testing.T) {
 		t.Fatalf("removed clone, execute: %v", e)
 	}
 }
+
+// A staged review's phase says which stage its calls write, in words, and
+// the sections stay the phase while the context is written beside them.
+func TestStagedReviewPhasesNameTheStage(t *testing.T) {
+	var phases []string
+	started, release := make(chan struct{}), make(chan struct{})
+	b := &trackedBackend{Backend: &generatetest.Backend{RunFunc: func(_ context.Context, r agent.Request, _ int) (agent.Result, error) {
+		if r.Stage == agent.StageDetails {
+			close(started)
+			<-release
+		}
+		return agent.Result{Calls: 1}, nil
+	}}, progress: func(p Progress) { phases = append(phases, p.Phase) }}
+	if _, err := b.Run(context.Background(), agent.Request{Stage: agent.StageOutline}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = b.Run(context.Background(), agent.Request{Stage: agent.StageDetails})
+	}()
+	<-started
+	if _, err := b.Run(context.Background(), agent.Request{Stage: agent.StageContext}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	<-done
+	want := []string{"Mapping the changes", "validating", "Writing the sections", "Writing the sections", "Writing the sections", "validating"}
+	if !slices.Equal(phases, want) {
+		t.Fatalf("phases %q, want %q", phases, want)
+	}
+}

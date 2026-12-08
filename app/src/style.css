@@ -2120,12 +2120,25 @@ dialog.local-dialog-wide {
   color: var(--text-tertiary);
 }
 .local-job-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.125rem;
+  min-width: 0;
   text-align: right;
   white-space: nowrap;
   padding-top: 0.125rem;
   font-size: var(--text-xs);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+.local-job-figure > :not(:first-child) {
+  color: var(--text-tertiary);
+}
+.local-job-model {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .local-job-timing {
   display: flex;
@@ -2233,6 +2246,9 @@ dialog.local-dialog-wide {
   }
   .local-job-figure {
     grid-column: 2 / -1;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.5rem;
     text-align: left;
   }
   .local-job-usage {

@@ -1944,6 +1944,21 @@ export function useJobDraft(
   }, [job?.id, count, tiles, key]);
   return draft;
 }
+/** The steps of a review job the daemon names by a word, in words; a staged
+ *  or tile review names its other steps in words itself. */
+const reviewPhases: Record<string, string> = {
+  assembling: "Gathering the evidence",
+  validating: "Checking what the agent wrote",
+  publishing: "Saving the new version",
+};
+
+/** What a running review job is doing, in words: a unit's or group's
+ *  checks its pull requests. */
+export function reviewPhase(job: Job) {
+  if (job.phase === "preparing" && job.group) return "Checking the pull requests";
+  return reviewPhases[job.phase] ?? phases[job.phase] ?? job.phase;
+}
+
 /** A new version being generated above the review the reader is on. */
 export function ReviewJob({
   job,
@@ -1964,7 +1979,7 @@ export function ReviewJob({
           {job.state === "queued" ? "New version queued" : "Generating a new version"}
           {/* The title already says it generates; another phase is news. */}
           {job.state === "running" && job.phase && job.phase !== "generating" ? (
-            <span className="font-normal text-tertiary"> · {phases[job.phase] ?? job.phase}</span>
+            <span className="font-normal text-tertiary"> · {reviewPhase(job)}</span>
           ) : null}
         </p>
         {started || saved ? (

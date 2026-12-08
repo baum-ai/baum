@@ -887,6 +887,8 @@ type trackedBackend struct {
 	// review runs several at once. liveAt is when it was last reported.
 	live   map[int][]agent.UsageAttempt
 	runs   int
+	// running counts the calls in progress.
+	running int
 	liveAt time.Time
 	phase  string
 	// transcript, when set, keeps every call's steps, each call marked by a
@@ -909,7 +911,14 @@ func (b *trackedBackend) Run(ctx context.Context, r agent.Request) (agent.Result
 	b.mu.Lock()
 	b.runs++
 	run := b.runs
-	b.report(cmp.Or(b.level, "generating"), nil)
+	// A staged review's context is written beside its sections, which stay
+	// the phase while they are written.
+	step := cmp.Or(b.level, stagedStep(r.Stage))
+	if b.running > 0 && r.Stage == agent.StageContext {
+		step = b.phase
+	}
+	b.running++
+	b.report(step, nil)
 	id := ""
 	if b.transcript != nil && r.Transcript == nil {
 		b.marked++
@@ -959,6 +968,7 @@ func (b *trackedBackend) Run(ctx context.Context, r agent.Request) (agent.Result
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.live, run)
+	b.running--
 	b.calls += result.Calls
 	b.tokens += result.Tokens
 	next := &agent.Accounting{}
@@ -968,8 +978,28 @@ func (b *trackedBackend) Run(ctx context.Context, r agent.Request) (agent.Result
 	}
 	next.Add(result, e != nil)
 	b.accounting = next
-	b.report("validating", nil)
+	// Its reply is checked while no other call runs; otherwise the phase
+	// stays the other call's.
+	if b.running == 0 {
+		b.report("validating", nil)
+	} else {
+		b.report(b.phase, nil)
+	}
 	return result, e
+}
+
+// stagedStep is what a call of a staged review does, in words, the job's
+// phase while it runs: "generating" for a review in one pass.
+func stagedStep(stage string) string {
+	switch stage {
+	case agent.StageOutline:
+		return "Mapping the changes"
+	case agent.StageDetails:
+		return "Writing the sections"
+	case agent.StageContext:
+		return "Writing the context"
+	}
+	return "generating"
 }
 
 // callName is a call's name in a review's transcript: its stage, or the

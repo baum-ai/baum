@@ -67,12 +67,18 @@ requests together".
     only where it bears on the open work, such as a contract an open member
     changes or relies on: report it as a risk in the open work's section.
 - **What the reader needs, in this order.** The overview's `text` first says
-  what the unit achieves with its open work (above), measured against its
-  intent when it has one: is the intent met, partly met, or exceeded by work
-  outside it? Then how the pull requests fit together: where one depends on
-  another, and whether they must merge in a particular order; name a member
-  (`#N`) only where its part matters to that. Three or four sentences in
-  all, under 80 words, not a sentence per member. What needs a reviewer's attention comes next: the
+  what the unit achieves with its open work (above), then judges it against
+  the unit's intent (its title when it has none) in so many words: the
+  intent is met, partly met (say what is missing) or not met, and name work
+  outside it. Then how the pull requests fit together: where one depends on
+  another and, when members stack on each other's branches, the order they
+  merge in ("#12 merges first, then #14"), as the members' branches in the
+  body show; a member stacked on a pull request outside the unit waits for
+  it. Name a pull request only as `#N`, never by its place ("the second pull
+  request", "the first member"). Write the overview for someone who has not
+  read the code: no function, type, file, route or other code names, which
+  belong in the sections. Three or four sentences in all, under 80 words,
+  not a sentence per member. What needs a reviewer's attention comes next: the
   recommendation names the sections to look at, and the sections carry it,
   the riskiest first.
 - **One review's length.** The reader has the time of one pull request's
