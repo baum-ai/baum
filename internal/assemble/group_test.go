@@ -135,3 +135,41 @@ func TestMergeGroupLeavesOutPreviousSectionsWhoseHunksAreGone(t *testing.T) {
 		t.Fatalf("the given version changed: %+v", previous.Sections)
 	}
 }
+
+// A previous section that placed a collapsed file is kept: its hunk is the
+// collapsed entry's ID, or one of the hunks Fit collapsed into it.
+func TestMergeGroupKeepsPreviousSectionsOfACollapsedFile(t *testing.T) {
+	var diff []bundle.Hunk
+	for i := range 40 {
+		diff = append(diff, bundle.Hunk{
+			ID: fmt.Sprintf("h_%012x", i), Path: "yarn.lock", Change: "modified", Role: bundle.RoleGenerated,
+			StartLine: 10 * (i + 1), LineCount: 2, Additions: 1, Deletions: 1, DiffURL: bundle.HunkDiffURL("yarn.lock", 10*(i+1)),
+		})
+	}
+	merge := func(previous *bundle.PreviousVersion) assemble.GroupResult {
+		b := bundle.Bundle{Repository: "acme/widgets", PullRequest: bundle.PullRequest{Number: 7, Title: "7"}, Diff: slices.Clone(diff), Sources: bundle.Sources{}}
+		merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Unit"},
+			[]assemble.GroupMember{{Number: 7, Result: assemble.Result{Bundle: b, Head: "head", Base: "base", MergeBase: "base"}}},
+			previous, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return merged
+	}
+	fitted := merge(nil).Bundle.Diff
+	if len(fitted) != 1 || fitted[0].TextlessReason != bundle.CollapsedReason {
+		t.Fatalf("yarn.lock not collapsed: %+v", fitted)
+	}
+	got := merge(&bundle.PreviousVersion{Version: 2, Sections: []bundle.PreviousSection{
+		{ID: "sec_collapsed", HunkContentHashes: []string{fitted[0].ID}},
+		{ID: "sec_hunk", HunkContentHashes: []string{"h_000000000003"}},
+		{ID: "sec_gone", HunkContentHashes: []string{"h_00000000dead"}},
+	}}).Bundle.Previous
+	var ids []string
+	for _, section := range got.Sections {
+		ids = append(ids, section.ID)
+	}
+	if !slices.Equal(ids, []string{"sec_collapsed", "sec_hunk"}) {
+		t.Fatalf("previous sections %v, want [sec_collapsed sec_hunk]", ids)
+	}
+}

@@ -2089,10 +2089,14 @@ function Workspace({ url }: { url: UrlState }) {
                     revision={revision}
                     changed={reload}
                     others={groups}
-                    automatic={Boolean(
-                      automatic?.repositories.find((r) => r.repository === group.repository)
-                        ?.enabled,
-                    )}
+                    automatic={
+                      automatic
+                        ? Boolean(
+                            automatic.repositories.find((r) => r.repository === group.repository)
+                              ?.enabled,
+                          )
+                        : undefined
+                    }
                     refresh={(press) =>
                       refreshFrom(
                         [

@@ -266,9 +266,10 @@ export function PartOf({
 
 /** A unit's Linear issues as its page shows them. Issues not read from
  *  Linear lately are read in the background, so the page never waits on
- *  Linear, and the count is the same whether the unit was opened or not.
+ *  Linear, and the count is the same whether the unit was opened or not; a
+ *  failed read is tried again when the unit is opened (`active`).
  *  `count` leaves out a key a pull request only named until Linear read it. */
-export function useUnitIssues(unit: Unit | null) {
+export function useUnitIssues(unit: Unit | null, active: boolean) {
   const all = unit?.issues ?? [];
   const pending = all.filter((issue) => issue.pending).map((issue) => issue.key);
   // What Linear answered for these pending keys; a refetch that brings other
@@ -281,6 +282,9 @@ export function useUnitIssues(unit: Unit | null) {
   } | null>(null);
   const read = answered?.keys === pendingKeys ? answered.issues : null;
   const wantsRead = pending.length > 0 && read === null;
+  useEffect(() => {
+    if (active) setAnswered((a) => (a?.failed ? null : a));
+  }, [active]);
   useEffect(() => {
     if (!wantsRead) return;
     const abort = new AbortController();
@@ -376,7 +380,7 @@ function UnitFold({
   const [open, setOpen] = useState(false);
   const id = useId();
   const kind = kindLabel[unit.kind];
-  const { issues, count: issueCount } = useUnitIssues(unit);
+  const { issues, count: issueCount } = useUnitIssues(unit, open);
   return (
     <div className="local-group-fold local-unit">
       <div className="local-unit-line">
@@ -751,7 +755,7 @@ export function UnitAbout({
   const [editing, setEditing] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const id = useId();
-  const { issues, count: issueCount } = useUnitIssues(unit);
+  const { issues, count: issueCount } = useUnitIssues(unit, open);
   useEffect(() => {
     if (!editing || !unit) return;
     const controls = panel.current?.querySelector<HTMLElement>(".local-unit-edit");

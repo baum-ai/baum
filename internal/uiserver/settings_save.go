@@ -100,8 +100,9 @@ func (a LocalAPI) saveJobConcurrency(ctx context.Context, n int, check func(repo
 }
 
 // secretEnvName matches a variable name that holds a secret by convention:
-// an API key, token, password or credential.
-var secretEnvName = regexp.MustCompile(`(?i)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|^AUTH|_AUTH($|_))`)
+// its last word is a key, token, secret, password, credential or auth, so
+// MAX_THINKING_TOKENS, SSH_AUTH_SOCK and GOPRIVATE stay shown.
+var secretEnvName = regexp.MustCompile(`(?i)(^|_)(API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH)$`)
 
 // maskAgentEnv is the agent environment as the Settings routes answer it:
 // a variable that looks secret (its name, or a secret the redactor finds in
@@ -118,8 +119,8 @@ func maskAgentEnv(ctx context.Context, env map[string]string) (shown, masked map
 		}
 		shown[name] = ""
 		masked[name] = "set"
-		if len(value) >= 16 {
-			masked[name] = "ends in " + value[len(value)-4:]
+		if runes := []rune(value); len(runes) >= 16 {
+			masked[name] = "ends in " + string(runes[len(runes)-4:])
 		}
 	}
 	return shown, masked

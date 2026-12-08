@@ -138,7 +138,8 @@ type GroupPageProps = {
   /** Every group and unit, for the units a unit can be combined with. */
   others?: ReviewGroup[];
   /** Whether automatic reviews are on for the group's repository, which
-   *  reviews a unit once its members' reviews are done. */
+   *  reviews a unit once its members' reviews are done; undefined until the
+   *  setting has loaded. */
   automatic?: boolean;
 };
 
@@ -287,7 +288,7 @@ function GroupReviewPage({
   changed,
   refresh,
   others = [],
-  automatic = false,
+  automatic,
 }: GroupPageProps) {
   // The refresh key works before the head and its button are drawn.
   usePageRefreshAction(refresh);
@@ -1095,9 +1096,11 @@ function GroupReviewPage({
               <p>
                 A unit's review says what its pull requests achieve against its intent, how they fit
                 together and what needs attention.{" "}
-                {automatic
-                  ? "It is generated once its pull requests' own reviews are done; generate it now to start it."
-                  : "Automatic reviews are off for this repository, so generate it to start it."}
+                {automatic === undefined
+                  ? "Generate it to start it."
+                  : automatic
+                    ? "It is generated once its pull requests' own reviews are done; generate it now to start it."
+                    : "Automatic reviews are off for this repository, so generate it to start it."}
               </p>
               <Button size="compact" disabled={busy} onClick={() => void generate()}>
                 {busy ? "Starting…" : "Generate review"}

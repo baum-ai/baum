@@ -1768,7 +1768,8 @@ alternatives. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
 which says it is generated once its pull requests' reviews are done only
-while automatic reviews are on for the repository, and "Generating the unit
+while automatic reviews are on for the repository, says they are off only
+once the setting has loaded, and "Generating the unit
 review"). A first review shows its draft as each stage
 is written (`useJobDraft`, `api/jobs/{id}/draft`), as a pull request's page
 does; a saved version stays on screen while a new one is written. An
@@ -1863,7 +1864,8 @@ Linear issue opens in Linear; one Linear could not read shows its key and
 "Not read from Linear". Issues Linear has not answered lately are read in
 the background once the unit's line shows (`POST api/units/issues`,
 "Reading from Linear…" meanwhile), so the line never waits on Linear and
-counts the same issues whether it was opened or not; an issue a pull
+counts the same issues whether it was opened or not; a failed read is tried
+again when the unit is opened. An issue a pull
 request's branch or title only names is counted and listed once Linear finds it. A
 session opens its transcript. Each line starts
 closed. The units are read again when the pull request changes and on the
@@ -2302,9 +2304,10 @@ and push a fix: NAME/value rows (names `^[A-Za-z_][A-Za-z0-9_]*$`, no duplicates
 [...]}`; an empty object clears the app's value). `GET api/settings` returns
 `agent_env`, `agent_env_masked` and `agent_env_source` (`app`, or `file`
 while the config file's `[agent_env]` applies, which the section notes).
-Neither route ever answers with a secret's value: a variable whose name looks
-secret (a key, token, password or credential) or whose value holds one the
-redactor finds is answered with an empty value, and `agent_env_masked` says
+Neither route ever answers with a secret's value: a variable whose name's
+last word is a key, token, secret, password, credential or auth (so
+`MAX_THINKING_TOKENS` and `SSH_AUTH_SOCK` stay shown) or whose value holds a
+secret the redactor finds is answered with an empty value, and `agent_env_masked` says
 it is set ("set", or "ends in" its last four characters when it is long). Its
 row shows that in the empty value field; typing replaces the value, removing
 the row clears it, and a row left empty is sent in `keep`, which keeps the
