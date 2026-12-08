@@ -369,3 +369,76 @@ describe("baum.compare", () => {
     expect(out.now.textContent).toBe("<img src=x onerror=alert(1)> y");
   });
 });
+
+describe("right click", () => {
+  const rightClick = (f: Frame, target: Element) => {
+    const event = new f.window.MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 10.4,
+      clientY: 20.6,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const menus = (f: Frame) => f.sent.filter((message) => message.kind === "menu");
+  const KEY = '["hunk","h_0123456789ab",[12,14]]';
+
+  it("tells the page the diff line under it", async () => {
+    const f = await shown("detail", "({ data }) => baum.diff(data.hunk)");
+    expect((f.root().querySelector("baum-diff") as HTMLElement).dataset.key).toBe(KEY);
+    const rows = [...f.root().querySelectorAll("baum-diff tr[data-kind]")] as HTMLElement[];
+    expect(rows.map((row) => [row.dataset.old, row.dataset.new])).toEqual([
+      ["12", "12"],
+      ["13", undefined],
+      [undefined, "13"],
+      [undefined, "14"],
+    ]);
+    expect(rightClick(f, rows[0]!.lastElementChild!).defaultPrevented).toBe(true);
+    rightClick(f, rows[1]!);
+    rightClick(f, rows[2]!);
+    expect(menus(f)).toEqual([
+      { protocol: "baum.tile/1", kind: "menu", x: 10, y: 21, key: KEY, line: 12, side: "RIGHT" },
+      { protocol: "baum.tile/1", kind: "menu", x: 10, y: 21, key: KEY, line: 13, side: "LEFT" },
+      { protocol: "baum.tile/1", kind: "menu", x: 10, y: 21, key: KEY, line: 13, side: "RIGHT" },
+    ]);
+  });
+
+  it("tells the page the nearest citation it resolved", async () => {
+    const f = await shown(
+      "detail",
+      `({ data }) => baum.html\`<section><h3>Widgets</h3><p>\${baum.cite(data.hunk)}</p></section><section><h3>Docs</h3>\${baum.cite({ type: "file", path: "docs/api.md" })}</section>\``,
+    );
+    expect(chip(f).dataset.key).toBe(KEY);
+    const [first, second] = [...f.root().querySelectorAll("h3")];
+    rightClick(f, chip(f).firstElementChild);
+    rightClick(f, first!);
+    rightClick(f, second!);
+    expect(menus(f).map((message) => message.key)).toEqual([KEY, KEY, '["file","docs/api.md"]']);
+  });
+
+  it("names no citation the page did not resolve", async () => {
+    const f = await shown(
+      "detail",
+      `() => baum.html\`<p>\${baum.cite({ type: "hunk", id: "h_aaaaaaaaaaaa" })}</p>\``,
+    );
+    expect(chip(f).dataset.key).toBeUndefined();
+    rightClick(f, chip(f));
+    expect(menus(f)).toEqual([{ protocol: "baum.tile/1", kind: "menu", x: 10, y: 21 }]);
+  });
+
+  it("keeps the browser's menu on a field and on selected text", async () => {
+    const f = await shown("detail", "() => baum.html`<input><p>Some text</p>`");
+    expect(rightClick(f, f.root().querySelector("input")!).defaultPrevented).toBe(false);
+    const text = f.root().querySelector("p")!;
+    f.window.getSelection()!.selectAllChildren(text);
+    expect(rightClick(f, text).defaultPrevented).toBe(false);
+    expect(menus(f)).toEqual([]);
+  });
+
+  it("keeps it in a glance", async () => {
+    const f = await shown("glance", "({ data }) => baum.cite(data.hunk)");
+    expect(rightClick(f, chip(f)).defaultPrevented).toBe(false);
+    expect(menus(f)).toEqual([]);
+  });
+});

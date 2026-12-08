@@ -32,7 +32,7 @@ import type {
   Tone,
 } from "./model";
 import { toneOf } from "./document";
-import { arrangeGraph } from "./graph-layout";
+import { arrangeGraph, edgePath, measuredKey } from "./graph-layout";
 import { isRecord, isString } from "../tiles/types";
 
 /** The diagrams and tables the view call writes, drawn by the page itself:
@@ -2145,11 +2145,45 @@ const EDGE_LABEL: Record<Tone, string> = {
 /** Boxes and arrows between them in layers (`graph-layout.ts`): left to
  *  right when the tile has the room, else top to bottom. A box has the size
  *  its text needs and the picture the size of its boxes, so nothing is
- *  clipped or scaled. */
+ *  clipped or scaled. A box's height is estimated from its text; where the
+ *  drawn text needs more, the box is measured and the graph laid out again
+ *  before it is painted. */
 export function GraphDiagram({ data }: { data: GraphData }) {
   const root = useRef<HTMLDivElement>(null);
   const width = useWidth(root);
-  const geometry = useMemo(() => arrangeGraph(data, width), [data, width]);
+  // Heights measured for this data only: new text starts from the estimate.
+  const [measured, setMeasured] = useState<{ data: GraphData; heights: Map<string, number> }>(
+    () => ({ data, heights: new Map() }),
+  );
+  const heights = measured.data === data ? measured.heights : undefined;
+  const geometry = useMemo(() => arrangeGraph(data, width, heights), [data, width, heights]);
+  const [fonts, setFonts] = useState(0);
+  useEffect(() => {
+    let live = true;
+    document.fonts?.ready.then(() => live && setFonts((n) => n + 1));
+    return () => {
+      live = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const picture = root.current;
+    if (!picture || width === 0) return;
+    const more = new Map<string, number>();
+    picture.querySelectorAll<HTMLElement>("[data-node]").forEach((element) => {
+      const at = Number(element.dataset.node);
+      const box = element.firstElementChild as HTMLElement | null;
+      const rect = geometry.nodes[at];
+      if (!box || !rect) return;
+      // The text and padding, and the border the box's height counts.
+      const need = box.scrollHeight + box.offsetHeight - box.clientHeight;
+      if (need > rect.h + 0.5) more.set(measuredKey(rect.w, at), Math.ceil(need));
+    });
+    if (more.size === 0) return;
+    setMeasured((last) => ({
+      data,
+      heights: new Map([...(last.data === data ? last.heights : []), ...more]),
+    }));
+  }, [geometry, data, width, fonts]);
   return (
     <div ref={root} className="min-w-0 overflow-x-auto">
       <div
@@ -2163,51 +2197,60 @@ export function GraphDiagram({ data }: { data: GraphData }) {
           height={geometry.height}
           className="absolute inset-0 overflow-visible"
         >
-          {geometry.edges.map((edge, at) => {
-            const source = data.edges[at]!;
+          {geometry.edges.map((edge) => {
+            const source = data.edges[edge.at]!;
             const tone = toneOf(source.tone);
             const tip = edge.points[edge.points.length - 1]!;
             return (
               <g
-                key={at}
+                key={edge.at}
                 data-edge={`${source.from}:${source.to}`}
                 data-back={edge.back || undefined}
+                className={STROKE[tone]}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
               >
-                <g
-                  className={STROKE[tone]}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.5}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <path
+                  d={edgePath(edge.points)}
+                  strokeDasharray={source.dashed ? "5 4" : undefined}
+                />
+                <path
+                  d="M-7 -4 L0 0 L-7 4"
+                  transform={`translate(${tip.x} ${tip.y}) rotate(${edge.angle})`}
+                />
+              </g>
+            );
+          })}
+          {/* Labels over every line: each sits on its own line, in the room
+              the layout keeps clear of boxes and other lines. */}
+          {geometry.edges.map((edge) => {
+            if (!edge.label) return null;
+            const { box, lines, x, y } = edge.label;
+            return (
+              <g key={edge.at} data-edge-label={edge.at}>
+                <rect
+                  x={box.x}
+                  y={box.y}
+                  width={box.w}
+                  height={box.h}
+                  rx={4}
+                  fill="var(--surface-card)"
+                />
+                <text
+                  textAnchor="middle"
+                  fontSize={12}
+                  fontWeight={500}
+                  className={cn("fill-current", EDGE_LABEL[toneOf(data.edges[edge.at]!.tone)])}
                 >
-                  <path
-                    d={edge.points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x} ${p.y}`).join(" ")}
-                    strokeDasharray={source.dashed ? "5 4" : undefined}
-                  />
-                  <path
-                    d="M-7 -4 L0 0 L-7 4"
-                    transform={`translate(${tip.x} ${tip.y}) rotate(${edge.angle})`}
-                  />
-                </g>
-                {edge.label ? (
-                  <text
-                    textAnchor={edge.label.anchor}
-                    fontSize={12}
-                    fontWeight={500}
-                    stroke="var(--surface-card)"
-                    strokeWidth={3}
-                    strokeLinejoin="round"
-                    paintOrder="stroke"
-                    className={cn("fill-current", EDGE_LABEL[tone])}
-                  >
-                    {edge.label.lines.map((line, row) => (
-                      <tspan key={row} x={edge.label!.x} y={edge.label!.y + row * 14}>
-                        {line}
-                      </tspan>
-                    ))}
-                  </text>
-                ) : null}
+                  {lines.map((line, row) => (
+                    <tspan key={row} x={x} y={y + row * 14}>
+                      {line}
+                    </tspan>
+                  ))}
+                </text>
               </g>
             );
           })}

@@ -2173,7 +2173,7 @@ function ReviewWorkspace<F extends ReviewFile>({
                   // column beside the pane, under the head's bar.
                   className={cn(
                     "fixed inset-x-0 bottom-0 z-(--z-sheet) max-h-[80dvh] min-w-0 overflow-x-hidden overflow-y-auto border-t border-default bg-surface-card px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-overlay",
-                    "wide:sticky wide:inset-x-auto wide:top-12 wide:bottom-auto wide:z-auto wide:h-[calc(100cqh-3rem)] wide:max-h-none wide:self-start wide:border-t-0 wide:bg-transparent wide:shadow-none",
+                    "wide:sticky wide:inset-x-auto wide:top-12 wide:bottom-auto wide:z-auto wide:h-(--review-visible) wide:max-h-none wide:self-start wide:border-t-0 wide:bg-transparent wide:shadow-none",
                     railFolded
                       ? "wide:flex wide:flex-col wide:items-center wide:px-0 wide:py-2"
                       : "wide:block wide:p-4",
@@ -2205,7 +2205,9 @@ function ReviewWorkspace<F extends ReviewFile>({
                       />
                     </div>
                     {places ? (
-                      <div className="mb-1 hidden justify-end wide:flex">
+                      // Held at the rail's top as its rows scroll, on the
+                      // workspace's colour, so the way to fold it never scrolls away.
+                      <div className="hidden justify-end wide:sticky wide:-top-4 wide:z-1 wide:-mx-4 wide:-mt-4 wide:flex wide:bg-surface-card wide:px-4 wide:pt-4 wide:pb-1">
                         <IconButton
                           ref={collapseRail}
                           label="Collapse sections"

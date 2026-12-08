@@ -127,6 +127,7 @@ A pull request or group:
 - `[`: collapse or expand the list of sections on the left. `]`: collapse or expand the code beside a section's Overview.
 - `h`, `l`: previous and next of a section's views (Code, Tests, Session, Docs).
 - `⌃]` on a Mac, `Ctrl+]` elsewhere: toggle the right-hand sidebar, which then takes the keys; in it, `h`, `l` go through Details, Activity and Comments, and `Escape` gives the keys back.
+- On Files changed: `/` (or `⌘P` on a Mac) searches the changed files, `↑`, `↓` pick one and `Enter` opens it; `Mod+F` finds in the open file, and `Enter`, `Shift+Enter` or `Mod+G` step through the matches.
 - `u`, `Escape`: back to the list.
 
 Sessions and transcripts:

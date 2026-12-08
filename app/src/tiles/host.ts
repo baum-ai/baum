@@ -7,9 +7,11 @@ import type { Tile } from "./types";
 export type TileHost = {
   /** The current document is a draft still being written. */
   draft: boolean;
-  /** Starts a comment on a tile; absent where the pull request takes no
-   *  review. */
-  comment?: (tile: string) => void;
+  /** What a comment started at an element of the review page (a tile, a
+   *  diff line in it, a risk, any block) would be on, as `commentAt` reads
+   *  it there and then: the way to start it, or null where nothing takes a
+   *  comment. Absent where the pull request takes no review. */
+  commentAt?: (at: Element) => (() => void) | null;
   /** Asks the session panel about a tile. */
   ask?: (tile: Tile) => void;
   /** Opens the session panel about a custom tile with "Save this tile to my

@@ -1501,8 +1501,15 @@ when it grows ten times in a second by the same amount), `error {code,
 message, line?, column?, blocked?}` (`script_error`, `unhandled_rejection`,
 `console_error`, `csp_violation` with the scheme and host only,
 `render_failed`, `timeout`, `layout_loop`; at most 10 of each), `jump {key}`, `ask`,
-`open`, and `key {key, shift}` for Escape, u, j, k, the arrows, `[`, `]` and
-`?` from a detail when the tile did not handle them and no field has focus.
+`open`, `key {key, shift}` for Escape, u, j, k, the arrows, `[`, `]` and
+`?` from a detail when the tile did not handle them and no field has focus,
+and `menu {x, y, key?, line?, side?}` for a right click in a detail the tile
+did not handle, off a field and with no text selected: the point in the
+frame, and the citation under it (`baum-cite` and `baum-diff` carry the key
+of one the page resolved as `data-key`): on a diff row its line, the new
+side's for an added or unchanged line, else the old side's; else the
+nearest chip or diff around it, else the first one in the smallest part
+around it that has one.
 An `init` with `check` (sent only by the render check's runner) settles on
 the frame's fonts and a message turn instead of two animation frames, since
 a hidden window runs none, and the runner may then send `measure`, which a
@@ -1570,6 +1577,9 @@ are rules for whoever writes the page's side:
 - Honour `jump`, `ask`, `open` and `key` only while that iframe is
   `document.activeElement`. A `jump` key must be one the page resolved for
   that frame and marked navigable.
+- Open a menu for `menu` only from a detail with the pointer over that
+  iframe and a user activation, at a point inside it, and use its key only
+  if the page resolved it for that frame.
 - Cap every string (1 KiB) and show tile-supplied text only as text.
   `error.message` and `blocked` are written by the author and may hold review
   data: they go to the local UI and the render check's result, nowhere else.
@@ -1657,7 +1667,15 @@ written (`pending`) is drawn as built-in ones are, without a frame.
   tile, a tile its detail; anything else is ignored. A forwarded key (the
   whitelist in `SECURITY.md`) is dispatched on the iframe element as a
   `keydown` with only the key's name and Shift, so the page's own keys act
-  on it. `open` is ignored: only a glance would send it.
+  on it. `open` is ignored: only a glance would send it. A `menu` counts
+  from a detail with the pointer over its element and a user activation
+  (the right click gives one), at a point within its box: the page marks
+  the iframe with the code under it (`menuMarks`: a cited hunk's line as
+  `data-comment-place`, else the hunk as `data-comment-cites`, only for a
+  hunk key the page resolved for that frame), dispatches a `contextmenu` on
+  it at that point, so the tile's menu opens there with Comment on that
+  code (`comment-at.ts`, which also checks the line is in the pull
+  request's diff), and removes the marks.
 - **Failure.** A frame that sends no `hello` within 5 seconds is mounted
   again once after the page read its tile routes again (`TileHost.reread`;
   frames silent together share one reading), then shows "This tile couldn't

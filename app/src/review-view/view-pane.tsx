@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { ReviewFilesProvider } from "@baum/viewer/components/code-file-link";
 import type { ReviewPlaceContext } from "@baum/viewer/components/review-viewer";
 import { reviewRefs, type ReviewDocument } from "@baum/viewer/review-document";
+import { useContextMenu } from "../context-menu";
+import { useTileHost } from "../tiles/host";
 import { tileSourceOf, type TileContext } from "../tiles/types";
 import { CodeTab } from "./code-tab";
 import { usePreferences } from "../preferences";
@@ -85,9 +88,37 @@ export function ViewPane({
   // A baum.review/1 version keeps its own Summary and section pages (the
   // viewer's), in this rail; the Files changed list is the same for both.
   const builtIn = servedReview(snapshot) === null && place.tab !== "code";
+  const host = useTileHost();
+  const menu = useContextMenu();
   return (
     <ReviewFilesProvider files={reviewFiles}>
-      <div className="@container min-w-0 flex-1">
+      {/* A right click anywhere in the current version comments on what is
+          under it (a menu of its own, a tile's, comes first); an earlier
+          version takes none. */}
+      <div
+        className="@container min-w-0 flex-1"
+        data-comment-off={historical ? "" : undefined}
+        onContextMenu={(event) => {
+          const target = event.target as Element;
+          if (event.defaultPrevented || historical || !host.commentAt) return;
+          // A link keeps the browser's menu (Copy link, Open).
+          if (target.closest("a[href]")) return;
+          const start = host.commentAt(target);
+          if (!start) return;
+          const text = window.getSelection()?.toString() ?? "";
+          menu.open(
+            event,
+            [
+              { label: "Comment", hint: "c", onSelect: start },
+              ...(text
+                ? [{ label: "Copy", onSelect: () => void navigator.clipboard?.writeText(text) }]
+                : []),
+            ],
+            "Review",
+            true,
+          );
+        }}
+      >
         {builtIn ? (
           context.builtInPane(
             snapshot,
@@ -141,9 +172,13 @@ export function ViewPane({
             list={list}
             idPrefix={prefix}
             context={context}
+            historical={historical}
           />
         )}
       </div>
+      {/* On the body: the tab panel is a size container, which would hold
+          the menu's fixed box inside it. */}
+      {menu.menu ? createPortal(menu.menu, document.body) : null}
     </ReviewFilesProvider>
   );
 }
