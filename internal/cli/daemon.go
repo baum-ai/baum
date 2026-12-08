@@ -959,8 +959,9 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			Groups:    groupsAPI.Handler(),
 			Units:     unitsAPI.Handler(),
 			Decisions: decisionsAPI, Facts: pageFacts, Log: log,
-			DecisionsChanged:   decisionsChanged(ctx, registry, func() *decisionlog.UnitScopers { return unitScopers }, func() { _ = server.Publish("decisions", struct{}{}) }),
-			ConcurrencyChanged: func(n int) { _ = queue.SetConcurrency(n) },
+			DecisionsChanged:        func() { _ = server.Publish("decisions", struct{}{}) },
+			DecisionSettingsChanged: decisionSettingsChanged(ctx, registry, func() *decisionlog.UnitScopers { return unitScopers }),
+			ConcurrencyChanged:      func(n int) { _ = queue.SetConcurrency(n) },
 			DecisionModel: func(ctx context.Context, prefs repos.Preferences) uiserver.DecisionModel {
 				e := decisionlog.EffectiveModel(ctx, cfg, prefs, generate.Backends{}, nil)
 				return uiserver.DecisionModel{Backend: e.Backend, Undetermined: e.Undetermined, Model: e.Model, Ignored: e.Ignored}
@@ -1588,13 +1589,13 @@ func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisi
 	}
 }
 
-// decisionsChanged follows a saved change of the decision capture settings:
-// it tells the app, and has each picked repository's units follow it, as
-// session scope turned on runs the session scoper again (refreshUnits).
+// decisionSettingsChanged follows a saved change of the global decision
+// capture settings: each picked repository's units follow it, as session
+// scope turned on runs the session scoper again (refreshUnits). A
+// repository's settings change refreshes them itself (settingsChanged).
 // scopers is nil while decision capture is off.
-func decisionsChanged(ctx context.Context, registry *repos.Registry, scopers func() *decisionlog.UnitScopers, publish func()) func() {
+func decisionSettingsChanged(ctx context.Context, registry *repos.Registry, scopers func() *decisionlog.UnitScopers) func() {
 	return func() {
-		publish()
 		if s := scopers(); s != nil {
 			go refreshUnits(ctx, registry, s, true)
 		}

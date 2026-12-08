@@ -143,6 +143,10 @@ type LocalAPI struct {
 	// capture does: its settings or a repository's. The daemon publishes the
 	// app's decisions event with it.
 	DecisionsChanged func()
+	// DecisionSettingsChanged, when set, is called after a save of the
+	// global decision capture settings alone (not a repository's), after
+	// DecisionsChanged. The daemon has the review units follow it.
+	DecisionSettingsChanged func()
 	// ConcurrencyChanged, when set, applies a new job concurrency
 	// (repos.Preferences.JobConcurrency) to the running queue.
 	ConcurrencyChanged func(int)

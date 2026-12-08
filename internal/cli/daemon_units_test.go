@@ -75,7 +75,8 @@ func TestTurningSessionGoalsOnRescopesSessionUnits(t *testing.T) {
 	}
 	published := 0
 	handler := uiserver.LocalAPI{Registry: registry, Config: config.Default(),
-		DecisionsChanged: decisionsChanged(ctx, registry, func() *decisionlog.UnitScopers { return scopers }, func() { published++ })}.Handler()
+		DecisionsChanged:        func() { published++ },
+		DecisionSettingsChanged: decisionSettingsChanged(ctx, registry, func() *decisionlog.UnitScopers { return scopers })}.Handler()
 	defer handler.Close()
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest("PUT", "http://local/api/settings/decisions", strings.NewReader(`{"enabled":true,"scope":true,"backend":"","model":""}`)))
