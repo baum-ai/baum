@@ -9,6 +9,7 @@ import { PlanUsageSettings } from "./plan-usage-settings";
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -75,6 +76,7 @@ import {
 } from "./repositories";
 import { MenuButton, useContextMenu, type MenuItem } from "./context-menu";
 import { ListSection } from "./list";
+import { DecisionsRevision } from "./decisions";
 import { IntegrationConnections, LinearConnectPrompt } from "./integrations";
 import { GitHubConnectionSection } from "./github-connection";
 import { OrganizationAccessNotice } from "./organization-access";
@@ -3488,14 +3490,24 @@ function RepositoryReviews({
   };
   const notice = status ? automaticNotice(status) : null;
   const failures = useScoperFailures(clone.repository, storedKey);
-  // Whether Extract session goals is on in Settings › Reviews.
-  const [goals, setGoals] = useState(true);
+  // Why session goals are not read in Settings › Reviews: data extraction
+  // or Extract session goals off; "" while they are. Read again on the
+  // decision capture settings' events.
+  const decisionEvents = useContext(DecisionsRevision);
+  const [goalsOff, setGoalsOff] = useState("");
   useEffect(() => {
     request<{ decisions?: DecisionSettings }>("api/settings/decisions").then(
-      (settings) => setGoals(settings.decisions?.scope ?? true),
+      (settings) =>
+        setGoalsOff(
+          settings.decisions?.enabled === false
+            ? "Data extraction"
+            : settings.decisions?.scope === false
+              ? "Extract session goals"
+              : "",
+        ),
       () => {},
     );
-  }, []);
+  }, [decisionEvents]);
   // The global switch off pauses decision capture and session goals, which
   // the session and feature groupings read.
   const paused = automatic !== null && !automatic.enabled;
@@ -3596,8 +3608,12 @@ function RepositoryReviews({
                   {paused && draft.decisions && (scoper === "session" || scoper === "feature") ? (
                     <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span>
                   ) : null}
-                  {scoper === "session" && draft.decisions && !paused && !goals ? (
-                    <span className="settings-caution"> {GOALS_OFF_IN_SETTINGS}</span>
+                  {scoper === "session" && draft.decisions && !paused && goalsOff ? (
+                    <span className="settings-caution">
+                      {" "}
+                      {goalsOff} is off in Settings › Reviews: only sessions whose goal was already
+                      read make units.
+                    </span>
                   ) : null}
                   {draft.scopers.includes(scoper) && failures[scoper] ? (
                     <span className="settings-caution" role="status">
@@ -3668,8 +3684,6 @@ function RepositoryReviews({
 /** What the repository settings say while automatic reviews are off
  *  globally (Never). */
 const PAUSED_IN_SETTINGS = "Paused while automatic reviews are set to Never in Settings › Reviews.";
-const GOALS_OFF_IN_SETTINGS =
-  "Extract session goals is off in Settings › Reviews: only sessions whose goal was already read make units.";
 
 /** What failed in the last run of each of a repository's unit scopers, by
  *  scoper: read with its settings and every 10 seconds while shown, as the

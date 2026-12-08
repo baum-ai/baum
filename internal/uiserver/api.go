@@ -365,7 +365,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 				source = "app"
 			}
 		}
-		env, masked := maskAgentEnv(r.Context(), cfg.AgentEnv)
+		env, masked := maskAgentEnv(r.Context(), cfg.AgentEnv, prefs.AgentEnvHidden)
 		writeJSON(w, struct {
 			Backend config.Backend `json:"backend"`
 			Model   string         `json:"model"`
@@ -492,12 +492,17 @@ func (a LocalAPI) Handler() *LocalHandler {
 		}
 		var invalid error
 		prefs, err := a.Registry.UpdatePreferencesIf(r.Context(), func(p repos.Preferences) (repos.Preferences, error) {
-			env, err := keepAgentEnv(input.AgentEnv, input.Keep, input.Renamed, p.Resolve(a.Config).AgentEnv)
+			env, hidden, err := keepAgentEnv(input.AgentEnv, input.Keep, input.Renamed, p.Resolve(a.Config).AgentEnv)
 			if err != nil {
 				invalid = err
 				return p, err
 			}
-			return setAgentEnv(p, env), nil
+			p = setAgentEnv(p, env)
+			p.AgentEnvHidden = nil
+			if len(p.AgentEnv) > 0 {
+				p.AgentEnvHidden = hidden
+			}
+			return p, nil
 		})
 		if invalid != nil {
 			http.Error(w, invalid.Error(), http.StatusBadRequest)
@@ -507,7 +512,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		env, masked := maskAgentEnv(r.Context(), prefs.Resolve(a.Config).AgentEnv)
+		env, masked := maskAgentEnv(r.Context(), prefs.Resolve(a.Config).AgentEnv, prefs.AgentEnvHidden)
 		writeJSON(w, map[string]map[string]string{"agent_env": env, "agent_env_masked": masked})
 	})
 	// How many jobs run at once applies to the running queue at once

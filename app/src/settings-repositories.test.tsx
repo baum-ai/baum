@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { formatDateTime } from "@baum/viewer/components/format";
 import type { Automatic, Entry, Job, Repository } from "./api";
+import { DecisionsRevision } from "./decisions";
 import { RepositoriesPage, RepositoryPage } from "./settings";
 
 let root: Root;
@@ -318,4 +319,40 @@ it("says what all groupings off means and which groupings need decision capture"
     .filter((row) => row.textContent?.includes("Needs Capture decisions."))
     .map((row) => row.querySelector(".settings-row-label")!.textContent);
   expect(details).toEqual(["Agent sessions", "Features"]);
+});
+
+it("says on Agent sessions when session goals are not read, and follows the setting", async () => {
+  let decisions = { enabled: true, scope: false };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(String(url).includes("api/settings/decisions") ? { decisions } : {}),
+    ),
+  );
+  const draw = (tick: number) =>
+    act(async () =>
+      root.render(
+        <DecisionsRevision.Provider value={tick}>
+          <RepositoryPage
+            name="acme/api"
+            repositories={[repository("acme/api")]}
+            loading={false}
+            automatic={null}
+            changed={async () => {}}
+            section="reviews"
+            setSection={() => {}}
+            Link={(props) => <a {...props} />}
+          />
+        </DecisionsRevision.Provider>,
+      ),
+    );
+  const row = () => node.querySelector("#repository-unit-scoper-session")!.closest(".settings-row")!;
+  await draw(0);
+  expect(row().textContent).toContain("Extract session goals is off in Settings › Reviews");
+  decisions = { enabled: false, scope: true };
+  await draw(1);
+  expect(row().textContent).toContain("Data extraction is off in Settings › Reviews");
+  decisions = { enabled: true, scope: true };
+  await draw(2);
+  expect(row().textContent).not.toContain("is off in Settings");
 });

@@ -958,7 +958,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			Groups:    groupsAPI.Handler(),
 			Units:     unitsAPI.Handler(),
 			Decisions: decisionsAPI, Facts: pageFacts, Log: log,
-			DecisionsChanged:   func() { _ = server.Publish("decisions", struct{}{}) },
+			DecisionsChanged:   decisionsChanged(ctx, registry, func() *decisionlog.UnitScopers { return unitScopers }, func() { _ = server.Publish("decisions", struct{}{}) }),
 			ConcurrencyChanged: func(n int) { _ = queue.SetConcurrency(n) },
 			DecisionModel: func(ctx context.Context, prefs repos.Preferences) uiserver.DecisionModel {
 				e := decisionlog.EffectiveModel(ctx, cfg, prefs, generate.Backends{}, nil)
@@ -1584,6 +1584,19 @@ func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisi
 	}
 	for _, r := range rows {
 		scopers.Refresh(ctx, r.Repository, changed, always...)
+	}
+}
+
+// decisionsChanged follows a saved change of the decision capture settings:
+// it tells the app, and has each picked repository's units follow it, as
+// session scope turned on runs the session scoper again (refreshUnits).
+// scopers is nil while decision capture is off.
+func decisionsChanged(ctx context.Context, registry *repos.Registry, scopers func() *decisionlog.UnitScopers, publish func()) func() {
+	return func() {
+		publish()
+		if s := scopers(); s != nil {
+			go refreshUnits(ctx, registry, s, true)
+		}
 	}
 }
 

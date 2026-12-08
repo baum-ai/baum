@@ -320,6 +320,10 @@ type Preferences struct {
 	// AgentEnv, when it sets any variable, replaces the config file's
 	// agent_env (config.Config.AgentEnv).
 	AgentEnv map[string]string `json:"agent_env,omitempty"`
+	// AgentEnvHidden are the names of AgentEnv whose values the Settings
+	// routes keep hidden whatever the name: values kept from a hidden
+	// variable, also under a new name.
+	AgentEnvHidden []string `json:"agent_env_hidden,omitempty"`
 	// Appearance survives daemon restarts and changes to its loopback origin.
 	Appearance AppearancePreferences `json:"appearance,omitzero"`
 	// Decisions configures local decision capture.

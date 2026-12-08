@@ -1361,7 +1361,8 @@ scheduler's units worker and readies a review's units:
   a repository's last run that have no units, the time-window scoper
   when the sprint length changed, and the session scoper when session
   scope turned on, so its unit calls are made (each also when the change is
-  the first since the daemon started); Linear connecting runs the
+  the first since the daemon started; a save of the decision capture
+  settings is such a change too); Linear connecting runs the
   Linear and time-window scopers too. When the daemon starts, a refresh
   that runs no scoper removes the units of the scopers each repository has
   off, such as sprints and features after the default turned them off. Every 15 minutes the daemon runs the

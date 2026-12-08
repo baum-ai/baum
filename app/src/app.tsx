@@ -1874,6 +1874,8 @@ function Workspace({ url }: { url: UrlState }) {
               </div>
             </section>
           ) : page === "repositories" && openRepository ? (
+            // Its Reviews section follows the global data extraction settings.
+            <DecisionsRevision.Provider value={decisionsTick}>
             <RepositoryPage
               name={openRepository}
               repositories={picked}
@@ -1890,6 +1892,7 @@ function Workspace({ url }: { url: UrlState }) {
               }
               Link={LocalLink}
             />
+            </DecisionsRevision.Provider>
           ) : page === "repositories" ? (
             <RepositoriesPage
               repositories={picked}

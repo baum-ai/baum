@@ -465,7 +465,19 @@ func TestLocalAPIAgentEnvironmentMasksSecrets(t *testing.T) {
 	if env := saved(); len(env) != 2 || env["CLAUDE_API_KEY"] != apiKey || env["CLAUDE_CONFIG_DIR"] != "~/.claude" {
 		t.Fatalf("saved %v", env)
 	}
-	if code, _, raw := call("PUT", "/api/settings/agent-env", `{"agent_env":{"CLAUDE_CONFIG_DIR":"~/.claude"},"renamed":{"ANTHROPIC_API_KEY":"CLAUDE_API_KEY"}}`); code != 200 {
+	// Under a name that does not look secret, a kept value stays hidden.
+	for _, path := range []string{"PUT", "GET"} {
+		var a answer
+		if path == "PUT" {
+			_, a, _ = call("PUT", "/api/settings/agent-env", `{"agent_env":{"CLAUDE_CONFIG_DIR":"~/.claude"},"renamed":{"STASHED":"CLAUDE_API_KEY"}}`)
+		} else {
+			_, a, _ = call("GET", "/api/settings", "")
+		}
+		if a.AgentEnv["STASHED"] != "" || a.AgentEnvMasked["STASHED"] != "ends in wxyz" {
+			t.Fatalf("%s answered the renamed value: %+v", path, a)
+		}
+	}
+	if code, _, raw := call("PUT", "/api/settings/agent-env", `{"agent_env":{"CLAUDE_CONFIG_DIR":"~/.claude"},"renamed":{"ANTHROPIC_API_KEY":"STASHED"}}`); code != 200 {
 		t.Fatalf("renaming back = %d %s", code, raw)
 	}
 	// A replaced value is the one given.
@@ -473,7 +485,8 @@ func TestLocalAPIAgentEnvironmentMasksSecrets(t *testing.T) {
 		t.Fatalf("replacing = %d, %v", code, saved())
 	}
 	for _, body := range []string{`{"agent_env":{},"keep":["NOT_SET"]}`, `{"agent_env":{"ANTHROPIC_API_KEY":"x"},"keep":["ANTHROPIC_API_KEY"]}`,
-		`{"agent_env":{},"renamed":{"B":"NOT_SET"}}`, `{"agent_env":{"B":"x"},"renamed":{"B":"ANTHROPIC_API_KEY"}}`} {
+		`{"agent_env":{},"renamed":{"B":"NOT_SET"}}`, `{"agent_env":{"B":"x"},"renamed":{"B":"ANTHROPIC_API_KEY"}}`,
+		`{"agent_env":{},"keep":["ANTHROPIC_API_KEY"],"renamed":{"ANTHROPIC_API_KEY":"ANTHROPIC_API_KEY"}}`} {
 		if code, _, _ := call("PUT", "/api/settings/agent-env", body); code != 400 {
 			t.Errorf("%s = %d", body, code)
 		}

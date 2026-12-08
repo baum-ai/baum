@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"sync"
 
 	"github.com/baum-ai/baum/internal/config"
@@ -63,6 +64,14 @@ func setAgentEnv(p repos.Preferences, env map[string]string) repos.Preferences {
 		env = nil
 	}
 	p.AgentEnv = env
+	// A hidden value removed or replaced is no longer kept hidden.
+	p.AgentEnvHidden = slices.DeleteFunc(slices.Clone(p.AgentEnvHidden), func(name string) bool {
+		_, set := env[name]
+		return !set
+	})
+	if len(p.AgentEnvHidden) == 0 {
+		p.AgentEnvHidden = nil
+	}
 	return p
 }
 
@@ -115,11 +124,13 @@ var pathEnvName = regexp.MustCompile(`(?i)_(PATH|FILE|DIR)$`)
 // its value) has its value left out, and masked says it is set, by its last
 // four characters when it is long enough to keep them hidden. Every other
 // value, such as a path, is shown, so it can be edited.
-func maskAgentEnv(ctx context.Context, env map[string]string) (shown, masked map[string]string) {
+// hidden names variables kept hidden whatever their name or value
+// (repos.Preferences.AgentEnvHidden).
+func maskAgentEnv(ctx context.Context, env map[string]string, hidden []string) (shown, masked map[string]string) {
 	shown, masked = map[string]string{}, map[string]string{}
 	engine, _ := redact.Shared()
 	for name, value := range env {
-		if !secretEnvValue(ctx, engine, name, value) {
+		if !(value != "" && slices.Contains(hidden, name)) && !secretEnvValue(ctx, engine, name, value) {
 			shown[name] = value
 			continue
 		}
@@ -157,9 +168,10 @@ func secretEnvValue(ctx context.Context, engine *redact.Engine, name, value stri
 // variable of keep set to its value in current, the environment in force,
 // and each variable of renamed set to the value in current of the name it
 // had, so a value the Settings routes never showed is kept, also under a
-// new name, without the app sending it back.
-func keepAgentEnv(env map[string]string, keep []string, renamed map[string]string, current map[string]string) (map[string]string, error) {
-	next := maps.Clone(env)
+// new name, without the app sending it back. hidden are the names whose
+// values it kept, which stay hidden.
+func keepAgentEnv(env map[string]string, keep []string, renamed map[string]string, current map[string]string) (next map[string]string, hidden []string, err error) {
+	next = maps.Clone(env)
 	if next == nil {
 		next = map[string]string{}
 	}
@@ -168,17 +180,22 @@ func keepAgentEnv(env map[string]string, keep []string, renamed map[string]strin
 		from = map[string]string{}
 	}
 	for _, name := range keep {
+		if _, both := from[name]; both {
+			return nil, nil, fmt.Errorf("%s is both kept and the new name of a renamed variable", name)
+		}
 		from[name] = name
 	}
 	for name, old := range from {
 		value, ok := current[old]
 		if !ok {
-			return nil, fmt.Errorf("%s is not set, so its value cannot be kept", old)
+			return nil, nil, fmt.Errorf("%s is not set, so its value cannot be kept", old)
 		}
 		if _, given := next[name]; given {
-			return nil, fmt.Errorf("%s is both given and kept", name)
+			return nil, nil, fmt.Errorf("%s is both given and kept", name)
 		}
 		next[name] = value
+		hidden = append(hidden, name)
 	}
-	return next, config.ValidateAgentEnv(next)
+	slices.Sort(hidden)
+	return next, hidden, config.ValidateAgentEnv(next)
 }

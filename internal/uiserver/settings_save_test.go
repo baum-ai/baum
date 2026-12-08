@@ -46,7 +46,7 @@ func TestMaskAgentEnvHidesSecretsAndShowsSettings(t *testing.T) {
 		{"PATH", "/usr/local/bin:/usr/bin", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			shown, masked := maskAgentEnv(context.Background(), map[string]string{c.name: c.value})
+			shown, masked := maskAgentEnv(context.Background(), map[string]string{c.name: c.value}, nil)
 			if masked[c.name] != c.masked {
 				t.Fatalf("masked = %q, want %q", masked[c.name], c.masked)
 			}

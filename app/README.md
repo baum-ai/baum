@@ -2343,7 +2343,9 @@ it is set ("set", or "ends in" its last four characters when it is long). Its
 row shows that in the empty value field; typing replaces the value, removing
 the row clears it, and a row left empty is sent in `keep`, which keeps the
 value in force; renamed and left empty, it is sent in `renamed`, so the value
-moves to the new name. Other values, such as paths, are shown. `~` and `$VARS` are
+moves to the new name (a name both kept and renamed to is refused). A value
+kept either way stays hidden under any name (`agent_env_hidden` in the
+preferences) until it is replaced or removed. Other values, such as paths, are shown. `~` and `$VARS` are
 expanded; the values are stored on this computer.
 Automatic reviews are on by default. "Review pull requests automatically" is a
 choice of four: Never, On open, On change and Always (default). Never is the
