@@ -2723,11 +2723,11 @@ function ZoomSection() {
   );
 }
 
-/** What extraction and the groupings that read it say while the global
- *  Automatic reviews switch is off, which pauses them (the tray's pause
+/** What extraction and the groupings that read it say while automatic
+ *  reviews are off globally (Never), which pauses them (the tray's pause
  *  turns it off too). */
 const PAUSED_EXTRACTION =
-  "Paused while Automatic reviews are off: turn them on above to extract again.";
+  "Paused while Review pull requests automatically is Never: pick another choice above to extract again.";
 
 /** Data extraction, decision capture and the feature log: the switch, the
  *  agent and the model, saved as they change like the review settings. */
@@ -3603,9 +3603,9 @@ function RepositoryReviews({
   );
 }
 
-/** What the repository settings say while the global Automatic reviews
- *  switch is off. */
-const PAUSED_IN_SETTINGS = "Paused while Automatic reviews are off in Settings › Reviews.";
+/** What the repository settings say while automatic reviews are off
+ *  globally (Never). */
+const PAUSED_IN_SETTINGS = "Paused while automatic reviews are set to Never in Settings › Reviews.";
 
 /** What failed in the last run of each of a repository's unit scopers, by
  *  scoper: read with its settings and every 10 seconds while shown, as the
