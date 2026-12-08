@@ -3584,6 +3584,57 @@ builds the rail's model (the sections and the file list) from it.
   still folded says so in the bar. The highlights are cleared when the bar
   closes. The pure parts (finding matches in lines, stepping, ranges over a
   highlighted line's text nodes) are in `find-in-file.ts`.
+  **Code intelligence** (`code-intel-*.ts(x)`, `code-token.ts`, `code-place.ts`):
+  the daemon's `api/intel/*` routes (see the daemon's README) answer for the
+  head being reviewed, so the diff's lines with a new-side number (context and
+  added) and the whole-file view are interactive; removed lines are not, and
+  an earlier version, a draft and the sample review have none. The page reads
+  the line and the name under the pointer from the DOM (the caret position in
+  the row's code cell, then the identifier around it: letters, digits, `_` and
+  `$` of any script, as a UTF-16 index), so the diff's own components know
+  nothing of it. On supported languages, a name hovered for 400 ms highlights
+  the token and shows a compact **Loading…** status pill with `NineDots` if the
+  language server takes more than 150 ms to answer (avoiding flashes on words
+  without hover info such as string literals or comments), and then shows the
+  language server's hover (markdown, rendered without raw HTML) with
+  **Definition** and **References** and, under ⋯, **Type definition** and
+  **Implementations**. If the language server reports unavailable (starting,
+  missing server or missing toolchain), a compact status note says why—with a
+  **Set up** link to Settings › Reviews › Language support when a server or
+  toolchain is missing—and dismisses when the pointer leaves. Holding `⌘` (Ctrl
+  elsewhere) underlines the name under the pointer, and `⌘`-click goes to its
+  definition; a right click offers Comment (on that line, as anywhere in the
+  review) and then the same actions; with a word selected in a
+  line, `F12` goes to the definition, `⇧F12` finds references and `⌥F12` peeks
+  at the definitions. One definition in a changed file opens it in Files
+  changed at the line, which scrolls to the middle and flashes; a line outside
+  the diff, or a file this pull request does not change, opens the **file
+  view**; several definitions, and any references, open a **peek panel** under
+  the line, grouped by file with the target line marked (`↑`, `↓`, `Enter`,
+  `Escape`; "Showing the first 500" when the daemon cut the list). A file
+  outside the repository (a dependency, or the language's library) opens read-only in
+  the file view, labelled "Outside this repository" with the daemon's display
+  path, without navigation of its own; one with no preview is listed by name
+  only. When the daemon cannot answer (no server, no `go` or `cargo`) a small
+  note says why. The file view is the whole file at the head (`repository-file.tsx`,
+  virtualised and highlighted) scrolled to and flashing the line, with the
+  lines this pull request added tinted; a changed file's header has **View
+  whole file**, and the file view's, **View the diff**. Its place is in the
+  address as the Files changed `tile_item`: `path` (the diff), `path#L42` (the
+  diff at a line), `file:path#L42` (the whole file) and `external:/abs/path#L42`
+  (outside the repository), so Back returns to the place left, at the scroll it
+  was left at. A status line above the file search says, per language of the pull
+  request, installing, starting, indexing, ready or unavailable (the reason in
+  its tooltip), read again every 2 s while one is not ready; when a language
+  server or its toolchain is missing (`missing: true`), it shows a **Set up**
+  link to Settings › Reviews (`#language-support`). Settings › Reviews includes
+  a **Language support** section (`settings-language-support.tsx`, backed by
+  `api/settings/language-servers`) showing each supported server and letting the
+  person download (or remove) pinned servers into baum's own state folder
+  (`<state>/language-servers`), separate from `PATH`. The languages are
+  TypeScript and JavaScript, Go, Rust and Python; Go needs the `go` command and
+  Rust `cargo` on the machine.
+  Names are marked with `::highlight(code-intel-token)` and `code-intel-link`.
 - **Tiles** always show their title. Flows, columns, sequences and tables are
   drawn by the page (`native-tiles.tsx`) in palette tones, with the tile's
   caption and citations, and lay themselves out by the room they have: lanes

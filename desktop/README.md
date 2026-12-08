@@ -2012,6 +2012,72 @@ installer. Snapshots reuse a cached Linux build image, pnpm store and
 Electron and electron-builder downloads; release builds use none of them.
 Those snapshot bundles are kept as workflow artifacts for 14 days.
 
+### Bundled language servers
+
+The bundles carry four language servers for the daemon's code intelligence.
+They are native programs, because the packaged app's `runAsNode` fuse is off
+and nothing Node-based could run:
+
+| Server | Version | Source | Licence |
+| --- | --- | --- | --- |
+| `tsgo` (TypeScript 7, `tsgo --lsp --stdio`) | 7.0.2 | the `@typescript/typescript-<os>-<cpu>` packages of `typescript@7` on npm | Apache-2.0 |
+| `gopls` (`gopls serve`) | v0.24.0 | built from `golang.org/x/tools/gopls` with `CGO_ENABLED=0` | BSD-3-Clause |
+| `rust-analyzer` | 2026-11-30 | rust-lang/rust-analyzer release assets | MIT OR Apache-2.0 |
+| `ty` (`ty server`) | 1.2.0 | astral-sh/ty release assets | MIT |
+
+They land in `Resources/language-servers/` (`<name>`, `<name>.exe` on
+Windows), beside `Resources/bin/baum`; the daemon looks there;
+`BAUM_LANGUAGE_SERVERS` overrides the directory and `PATH` is the fallback. `tsgo` needs the `lib*.d.ts` files
+of its package in its own directory (it stops with "this executable may be
+misplaced" without `lib.d.ts`), so those sit in the same directory and `tsgo`
+must be started by its real path, not through a link.
+
+`language-servers.json` pins every version, every download URL and the
+SHA-256 of every downloaded file, and the module hash of gopls.
+`scripts/language-servers.mjs TARGET [OUT]` (Node.js only, no tar or unzip)
+stages them for a Rust target triple (`aarch64-apple-darwin`,
+`x86_64-apple-darwin`, `universal-apple-darwin`, `aarch64-unknown-linux-gnu`,
+`x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`) and refuses a download
+or a module that does not match. `bundle.sh` runs it into
+`target/electron-stage/language-servers`, where `electron-builder.mjs` takes
+them (`extraResources`), and then checks the unpacked app has them. gopls has
+no release binaries, so it is built with the Go toolchain the manifest
+names (`gopls.toolchain`, Go 1.27.4; gopls v0.24 needs 1.27) through
+`GOTOOLCHAIN`, whatever Go is installed: the Docker image already has that
+release (pinned in `Dockerfile`), and anywhere else, such as the CI image
+that builds baum with Go 1.26 or the macOS and Windows runners, the go
+command fetches it and checks it against the Go checksum database. The universal macOS binaries are the two architectures joined with
+`lipo`, like `bin/baum`, and `x64ArchFiles` tells electron-builder they are
+already universal.
+
+Downloads and the gopls build are cached in `LANGUAGE_SERVERS_CACHE` (default
+`target/language-servers-cache`), so bundling again fetches nothing. The
+snapshot workflow keeps that cache, and Go's caches, with the other desktop
+downloads, keyed on `language-servers.json`; `just desktop::` commands keep
+them in `$BAUM_DEV_CACHE_DIR/language-servers`.
+
+On macOS `macos-finalize.sh` signs every Mach-O file in the app, so these are
+signed and notarised with the hardened runtime like `bin/baum`, and refuses to
+go on if one is missing. Approximate size added, uncompressed (the installers
+compress them to roughly half): about 135 MB on macOS per architecture and
+270 MB in the universal app, 150 MB on Linux x86-64, 135 MB on Linux arm64 and
+145 MB on Windows.
+
+To bump a server, change its `version` and URLs in `language-servers.json`,
+download each file and put its `shasum -a 256` in `sha256` (for gopls, the
+`Sum` of `go mod download -json golang.org/x/tools/gopls@VERSION`, as
+`moduleSum`), run `scripts/language-servers.mjs` for a target, update
+`../third_party/language-servers.txt` (the licences, and its "Versions covered
+by this file" line, which `just third-party-notices` checks against the
+manifest) and run `just third-party-notices`. gopls's licences come from
+`go version -m` of the built binary and the Go module cache; the others from
+the package or the release's tag.
+
+An unpackaged app (`just desktop::dev`, `run`) bundles nothing: the daemon
+finds the same names on `PATH` (install `tsgo`, `gopls`, `rust-analyzer`, `ty`
+yourself) or in `BAUM_LANGUAGE_SERVERS`, and reports a language as
+unavailable when its server is missing.
+
 ### Files on a release
 
 | File | What it is |

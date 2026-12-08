@@ -301,6 +301,25 @@ describe("places", () => {
       id: "a.go",
     });
     expect(commentSelection({ kind: "tile", id: CODE_PLACE })).toEqual({ kind: "summary" });
+    // A whole file the pull request does not change, or one outside the
+    // repository, is the general comment.
+    const changed = (path: string) => path === "a.go";
+    expect(
+      commentSelection({ kind: "tile", id: CODE_PLACE, item: "file:b.go#L3" }, changed),
+    ).toEqual({
+      kind: "summary",
+    });
+    expect(
+      commentSelection({ kind: "tile", id: CODE_PLACE, item: "file:a.go#L3" }, changed),
+    ).toEqual({
+      kind: "file",
+      id: "a.go",
+    });
+    expect(
+      commentSelection({ kind: "tile", id: CODE_PLACE, item: "external:/x/y.go" }, changed),
+    ).toEqual({
+      kind: "summary",
+    });
     expect(commentSelection({ kind: "section", id: "sec_relay" })).toEqual({
       kind: "section",
       id: "sec_relay",

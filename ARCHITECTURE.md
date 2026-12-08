@@ -3315,7 +3315,7 @@ fixture review is `internal/tileview/testdata/view-example.json`.
 `internal/viewserver` is the reference host used by package integrations and
 viewer tests. The desktop uses its handlers behind the authenticated local
 application boundary. The standalone CLI launcher has been removed.
-The server has ten API routes and an asset fallback:
+The server has fourteen API routes and an asset fallback:
 
 | Route | Serves |
 | --- | --- |
@@ -3329,6 +3329,10 @@ The server has ten API routes and an asset fallback:
 | `GET /api/commit?oid=` | one of those commits' message body and changed files, as below; `no-store` |
 | `GET /api/commit-patch?oid=&path=` | the patch of one file one of those commits changed, as below; `no-store` |
 | `GET /api/file?path=` | one file the document cites, as it is at the document's head, as below; `no-store` |
+| `GET /api/intel/status` | the code intelligence state of each language among the document's changed files, as below; `no-store` |
+| `POST /api/intel/query` | go to definition, type definition, implementations, references or hover at a position of a file at the head, as below; `no-store` |
+| `GET /api/intel/file?path=` | any file at the document's head, in `/api/file`'s shape; `no-store` |
+| `GET /api/intel/external?path=` | a file outside the repository that a code intelligence answer named, in `/api/file`'s shape; `no-store` |
 | `GET /api/css-variables` | the CSS custom properties the repository's style files define at the document's head, as below; `no-store` |
 | any other `GET` | the embedded file of that name, or `index.html` for a path that names none, so the app's own URLs work as deep links |
 
@@ -3337,7 +3341,8 @@ is looked up in the embedded file system and never reaches the disk. A request
 whose `Host` is not the bound `127.0.0.1:port` or `localhost:port` is refused
 with 403, which stops DNS rebinding. Every response carries a `'self'`-only
 Content-Security-Policy, `nosniff` and `no-referrer`; there are no CORS
-headers, and any method but `GET` and `HEAD` gets 405. An unknown `/api/` path
+headers, and any method but `GET` and `HEAD` gets 405, apart from
+`POST /api/intel/query`. An unknown `/api/` path
 is 404.
 
 ### Hunk evidence in saved documents
@@ -3700,6 +3705,44 @@ file in the app (see the app README). `GET /api/file?path=<path>` answers
   registered clone; it shares the group's patch reads' pool and a 20-second
   limit.
 
+### Code intelligence
+
+The desktop review's Files changed tab asks language servers about the
+review's head (`internal/codeintel`, whose README has the servers, the
+workspaces and the safety rules). The viewer serves it through
+`viewserver.Options.IntelStatus`, `IntelQuery` and `IntelExternal`, which the
+app's per-document viewer cache wires to the daemon's `codeintel.Manager`; the
+app routes the four paths to the viewer as it does `/api/file`, but gives the
+request slot back once it has the viewer, since a query may wait thirty
+seconds. `POST /api/intel/query` goes through the app's same-origin JSON check
+like every other `POST`.
+
+- `GET /api/intel/status` is `{"head","languages":[{"id","label","state","detail","missing"}]}`
+  for the languages among the hunks' paths (`typescript`, `go`, `rust`,
+  `python`), `state` one of `installing`, `preparing`, `starting`, `indexing`,
+  `ready`, `unavailable` and `failed` (`missing: true` when the server binary
+  or required toolchain is absent so the UI can link to Settings). Reading it
+  starts preparing the workspace and the servers. Without a manager, and for
+  the sample, it is `{"head","languages":[],"unavailable":"<reason>"}`.
+- `GET /api/settings/language-servers`, `POST /api/settings/language-servers/{id}/install`
+  and `DELETE /api/settings/language-servers/{id}` report each supported
+  language server's status and source (`bundled`, `downloaded`, `path`, `env`),
+  download pinned servers into baum's app-specific `<state>/language-servers`
+  directory (checksum-verified against the embedded manifest), and remove
+  downloaded servers.
+- `POST /api/intel/query` takes `{"kind","path","line","character"}` (`line`
+  1-based, `character` in UTF-16 code units) and answers
+  `{"locations":[...],"truncated":false}`, `{"hover":{"markdown","range"}|null}`
+  or `{"unavailable":"<reason>"}`. A body that is not such a query is 400, a
+  path the head does not have as a text file 404.
+- `GET /api/intel/file?path=` reads any repository path at the head with
+  `Options.File`, with `/api/file`'s bounds. Requests share a read in flight
+  but no answer is kept, since any file may be asked for; a path that is not
+  clean and relative is 404.
+- `GET /api/intel/external?path=` reads an absolute path only when a query
+  returned it as a `dependency` or `external` location with a preview within
+  the last hour (only files under trusted directories get one, see the
+  package README); anything else is 404.
 ### CSS custom properties
 
 Code in the review shows a colour swatch beside `var(--name)` whatever file

@@ -9,8 +9,13 @@
 // transcript of one of them, GET /api/patch, the patch of one file the
 // document cites, through Options.Patch, and GET /api/commit and
 // GET /api/commit-patch, one linked commit's message, changed files and file
-// patches, through Options.Commit and Options.CommitPatch, and GET /api/file,
-// one file the document cites as it is at the head, through Options.File.
+// patches, through Options.Commit and Options.CommitPatch, GET /api/file,
+// one file the document cites as it is at the head, through Options.File, and
+// the code intelligence routes (intel.go): GET /api/intel/status and
+// POST /api/intel/query through Options.IntelStatus and Options.IntelQuery,
+// GET /api/intel/file, any file at the head, through Options.File, and
+// GET /api/intel/external, a file outside the repository an answer named,
+// through Options.IntelExternal.
 // Host checking, security headers and routing are fixed here; a host such as
 // the daemon's app server extends it through Mux and Use.
 package viewserver
@@ -92,9 +97,17 @@ type Options struct {
 	Commit      CommitFunc
 	CommitPatch CommitPatchFunc
 	// File reads one file at the document's head from this machine, for
-	// GET /api/file. It is called on demand, only for a path the document
-	// cites. Unset, every file is unavailable.
+	// GET /api/file, only for a path the document cites, and for
+	// GET /api/intel/file, for any path. It is called on demand. Unset,
+	// every file is unavailable.
 	File FileFunc
+	// IntelStatus, IntelQuery and IntelExternal answer the code
+	// intelligence routes: GET /api/intel/status, POST /api/intel/query and
+	// GET /api/intel/external. Unset, and for the sample, code intelligence
+	// is unavailable.
+	IntelStatus   IntelStatusFunc
+	IntelQuery    IntelQueryFunc
+	IntelExternal IntelExternalFunc
 	// CustomProperties reads the CSS custom properties of the style files at
 	// the document's head, for GET /api/css-variables. It is called on
 	// demand. Unset, there are none.
@@ -160,6 +173,9 @@ type Server struct {
 	// answers, replaced with the document too. They share patchSlots.
 	files     map[string]struct{}
 	fileReads *patchCache
+	// intelReads share a GET /api/intel/file read while it runs and keep
+	// nothing after: any file at the head may be asked for.
+	intelReads *patchCache
 
 	// customProperties is the answer of GET /api/css-variables, replaced with
 	// the document too. It shares patchSlots.
@@ -238,6 +254,7 @@ func New(opts Options) (*Server, error) {
 	s.patches = &patchCache{jobs: map[string]*patchJob{}}
 	s.commits = &patchCache{jobs: map[string]*patchJob{}}
 	s.fileReads = &patchCache{jobs: map[string]*patchJob{}}
+	s.intelReads = &patchCache{jobs: map[string]*patchJob{}}
 	s.customProperties = &patchCache{jobs: map[string]*patchJob{}}
 	s.patchSlots = make(chan struct{}, maxConcurrentPatches)
 
@@ -252,6 +269,10 @@ func New(opts Options) (*Server, error) {
 	s.mux.HandleFunc("GET /api/commit", s.handleCommit)
 	s.mux.HandleFunc("GET /api/commit-patch", s.handleCommitPatch)
 	s.mux.HandleFunc("GET /api/file", s.handleFile)
+	s.mux.HandleFunc("GET /api/intel/status", s.handleIntelStatus)
+	s.mux.HandleFunc("POST /api/intel/query", s.handleIntelQuery)
+	s.mux.HandleFunc("GET /api/intel/file", s.handleIntelFile)
+	s.mux.HandleFunc("GET /api/intel/external", s.handleIntelExternal)
 	s.mux.HandleFunc("GET /api/css-variables", s.handleCustomProperties)
 	s.mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	s.mux.HandleFunc("GET /", s.handleAsset)
@@ -537,6 +558,7 @@ func (s *Server) setDocument(document []byte) {
 	s.commits = &patchCache{jobs: map[string]*patchJob{}}
 	s.files = files
 	s.fileReads = &patchCache{jobs: map[string]*patchJob{}}
+	s.intelReads = &patchCache{jobs: map[string]*patchJob{}}
 	s.customProperties = &patchCache{jobs: map[string]*patchJob{}}
 	s.mu.Unlock()
 	s.hub.broadcast()

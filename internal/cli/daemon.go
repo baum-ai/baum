@@ -42,6 +42,7 @@ import (
 	"github.com/baum-ai/baum/internal/background"
 	"github.com/baum-ai/baum/internal/chat"
 	"github.com/baum-ai/baum/internal/clonefind"
+	"github.com/baum-ai/baum/internal/codeintel"
 	"github.com/baum-ai/baum/internal/commitattribution"
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/console"
@@ -977,6 +978,14 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				return agentplugins.New().CodexTrust(ctx, dirs)
 			}),
 			Diagnostics: uiDiagnostics, Version: version(), Added: added, Fills: tileFills, TileTypes: tileLibrary}
+		// Code intelligence on a review's head: worktrees and language
+		// servers, started when a review page asks.
+		codeIntel := codeintel.New(codeintel.Options{
+			Dir:        filepath.Join(state, "code-intel"),
+			ServersDir: filepath.Join(state, "language-servers"),
+			Log:        log,
+		})
+		local.CodeIntel = codeIntel
 		api := local.Handler()
 		// The tour's sample project, written when first asked for.
 		sample := &sampleapp.Workspace{Dir: filepath.Join(state, "sample"), Own: api}
@@ -1179,6 +1188,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			Close: func() {
 				sample.Close()
 				api.Close()
+				codeIntel.Close()
 				_ = tileChecks.Close()
 				groupsAPI.Close()
 				unsubscribe()

@@ -20,6 +20,7 @@ import (
 	"github.com/baum-ai/baum/internal/addedtiles"
 	"github.com/baum-ai/baum/internal/agentdirs"
 	"github.com/baum-ai/baum/internal/agentplugins"
+	"github.com/baum-ai/baum/internal/codeintel"
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/doctor"
 	"github.com/baum-ai/baum/internal/repos"
@@ -121,6 +122,11 @@ type LocalAPI struct {
 	// Sessions are the session stores a pull request page's linked sessions
 	// are read from; the zero value reads this computer's default stores.
 	Sessions sessions.Options
+	// CodeIntel answers a saved review's code intelligence routes
+	// (/api/intel/status, /api/intel/query, /api/intel/external) with
+	// language servers run on the review's head. Without it they report code
+	// intelligence unavailable; /api/intel/file works either way.
+	CodeIntel *codeintel.Manager
 	// Facts builds what GET /api/facts answers: a pull request's facts for
 	// its page while it has no saved review (internal/facts). Without it the
 	// route reports the capability unavailable.
@@ -215,6 +221,7 @@ func (h *LocalHandler) Close() { h.documents.close() }
 func (a LocalAPI) Handler() *LocalHandler {
 	cache := newDocumentCache()
 	cache.sessions = a.Sessions
+	cache.intel = a.CodeIntel
 	mux := http.NewServeMux()
 	registry := a.Registry.HandlerWith(a.CurrentName)
 	mutate := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -457,6 +464,9 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.HandleFunc("PUT /api/settings/decisions", a.putDecisionSettings)
 	mux.HandleFunc("GET /api/settings/labs", a.getLabs)
 	mux.HandleFunc("PUT /api/settings/labs", a.putLabs)
+	mux.HandleFunc("GET /api/settings/language-servers", a.getLanguageServers)
+	mux.HandleFunc("POST /api/settings/language-servers/{id}/install", a.installLanguageServer)
+	mux.HandleFunc("DELETE /api/settings/language-servers/{id}", a.removeLanguageServer)
 	// Custom prompts; a run resolves them when it starts, so no change
 	// notification is needed.
 	mux.HandleFunc("GET /api/settings/prompts", func(w http.ResponseWriter, r *http.Request) {
@@ -597,46 +607,17 @@ func (a LocalAPI) Handler() *LocalHandler {
 		}
 		writeJSON(w, versions)
 	})
-	document := func(w http.ResponseWriter, r *http.Request) {
-		if !acquire(r.Context(), cache.requests) {
-			return
+	// viewed serves a request with the document's viewer. hold keeps one of
+	// the request slots while the viewer answers; a code intelligence
+	// request, which may wait half a minute on a language server, gives its
+	// slot back once it has the viewer so it never holds up the page's reads.
+	viewed := func(hold bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			serveViewed(a, cache, hold, w, r)
 		}
-		defer func() { <-cache.requests }()
-		read, ok := a.selectReview(w, r)
-		if !ok {
-			return
-		}
-		// The store revision names the document without reading it, so a
-		// kept viewer answers without the document being read or hashed.
-		viewer, release, found, err := cache.cached(r.Context(), read.revisionKey())
-		if !found && err == nil {
-			version, ok := read.version(r.Context(), w)
-			if !ok {
-				return
-			}
-			viewer, release, err = cache.get(r.Context(), read.clone, version.Document, revisionKey(read.clone, read.store, read.key, version.Metadata.Version, version.Revision))
-		}
-		if err != nil {
-			if r.Context().Err() == nil {
-				apiError(w, err)
-			}
-			return
-		}
-		defer release()
-		// The version asked for is the document the viewer serves, so the
-		// viewer answers it as its own.
-		routed := r.Clone(r.Context())
-		query := routed.URL.Query()
-		query.Del("version")
-		routed.URL.RawQuery = query.Encode()
-		// The viewer tags the document for a client that stores and revalidates
-		// it. The app keeps the ETag itself and no answer goes through the
-		// webview's HTTP cache, so /api/document is no-store.
-		if r.URL.Path == "/api/document" {
-			w = noStore{w}
-		}
-		viewer.Mux().ServeHTTP(w, routed)
 	}
+	document := viewed(true)
+	intel := viewed(false)
 	mux.HandleFunc("GET /api/document", document)
 	mux.HandleFunc("GET /api/tiles", a.tilesHandler(cache.requests, new(tileview.Cache)))
 	mux.HandleFunc("GET /api/tile-types/{name}/preview", a.tileTypePreview)
@@ -650,6 +631,10 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.HandleFunc("GET /api/commit", document)
 	mux.HandleFunc("GET /api/commit-patch", document)
 	mux.HandleFunc("GET /api/file", document)
+	mux.HandleFunc("GET /api/intel/status", intel)
+	mux.HandleFunc("POST /api/intel/query", intel)
+	mux.HandleFunc("GET /api/intel/file", intel)
+	mux.HandleFunc("GET /api/intel/external", intel)
 	mux.HandleFunc("GET /api/css-variables", document)
 	a.factsRoutes(mux, cache)
 	a.cloneRoutes(mux)

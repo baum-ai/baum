@@ -134,6 +134,7 @@ import { ReportProblemDialog } from "./report-problem";
 import { LoadingStatus } from "./nine-dots";
 import { isCustom, PromptList, promptsNeedAttention } from "./prompt-editor";
 import { AppearanceSection } from "./settings-appearance";
+import { LanguageSupportSection } from "./settings-language-support";
 import { TileLibrarySection } from "./settings-tiles";
 import { tileLibrary } from "./tile-library";
 
@@ -2300,6 +2301,7 @@ export function SettingsPage({
                   }
                   signedOut={signedOut}
                 />
+                <LanguageSupportSection />
                 <UnitReviewsSection
                   defaults={defaults}
                   changed={agentsChanged}

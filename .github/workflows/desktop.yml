@@ -158,19 +158,22 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/desktop-cache
-          key: desktop-downloads-${{ matrix.platform }}-${{ hashFiles('desktop/pnpm-lock.yaml') }}
+          key: desktop-downloads-${{ matrix.platform }}-${{ hashFiles('desktop/pnpm-lock.yaml', 'desktop/language-servers.json') }}
           restore-keys: desktop-downloads-${{ matrix.platform }}-
 
       - name: Use the download caches
         run: |
           cache=$RUNNER_TEMP/desktop-cache
-          mkdir -p "$cache/pnpm-store" "$cache/electron" "$cache/electron-builder"
+          mkdir -p "$cache/pnpm-store" "$cache/electron" "$cache/electron-builder" "$cache/language-servers"
           {
             echo "DESKTOP_CACHE=$cache"
             echo "PNPM_STORE_DIR=$cache/pnpm-store"
             echo "ELECTRON_CACHE=$cache/electron"
             echo "electron_config_cache=$cache/electron"
             echo "ELECTRON_BUILDER_CACHE=$cache/electron-builder"
+            echo "LANGUAGE_SERVERS_CACHE=$cache/language-servers/servers"
+            echo "GOCACHE=$cache/language-servers/go-build"
+            echo "GOMODCACHE=$cache/language-servers/go-mod"
           } >>"$GITHUB_ENV"
 
       # Linux bundles are built on Ubuntu 24.04, the oldest supported
@@ -204,6 +207,8 @@ jobs:
         run: |
           docker run --rm --volume "$PWD:/oss" --workdir /oss/desktop \
             --volume "$DESKTOP_CACHE:/cache" --env PNPM_STORE_DIR=/cache/pnpm-store \
+            --env LANGUAGE_SERVERS_CACHE=/cache/language-servers/servers \
+            --env GOCACHE=/cache/language-servers/go-build --env GOMODCACHE=/cache/language-servers/go-mod \
             baum-desktop-build scripts/bundle.sh "$PLATFORM" "$VERSION" target/release-bundles
           sudo chown -R "$(id -u):$(id -g)" desktop "$DESKTOP_CACHE"
 

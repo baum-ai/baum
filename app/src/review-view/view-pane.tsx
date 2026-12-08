@@ -43,7 +43,18 @@ export function ViewPane({
   const prefix = historical ? `history-v${snapshot.review.version}-` : "";
   const list = useMemo(() => listedSections(review), [review]);
   const files = useMemo(() => viewFiles(review), [review]);
-  const file = place.tab === "code" ? shownFile(files, place.file) : undefined;
+  // A whole file read from the repository opens without the first changed
+  // file taking its place; its own diff, when it has one, is its file.
+  const file =
+    place.tab !== "code"
+      ? undefined
+      : place.whole
+        ? files.find((each) => each.path === place.file)
+        : shownFile(files, place.file);
+  const target =
+    place.tab === "code" && place.file
+      ? { path: place.file, line: place.line, whole: place.whole }
+      : null;
   const ctx = useViewTileContext(snapshot, review, historical, context);
   // A section the reader stayed on is read once they leave it (for another
   // place, or the page), which ticks its row in the rail. An earlier version
@@ -169,6 +180,7 @@ export function ViewPane({
             document={snapshot}
             files={files}
             file={file}
+            target={target}
             list={list}
             idPrefix={prefix}
             context={context}
