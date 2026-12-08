@@ -90,6 +90,9 @@
 .sort-menu-rows,
 .filter-menu-sub {
   display: grid;
+  /* One column no wider than the panel, so a long label ends in an ellipsis
+     rather than widening every row and scrolling the list sideways. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   max-height: min(26rem, calc(100vh - 12rem));
   padding: 0.3rem;

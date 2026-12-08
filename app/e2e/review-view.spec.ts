@@ -165,6 +165,14 @@ test("Files changed filters its tree by kind and section, and remembers the kind
   await page.reload();
   await expect(files.getByRole("button", { name: /remote_test\.go/ })).toHaveCount(0);
   await filter.click();
+  // A section's title longer than the menu ends in an ellipsis; the list
+  // never scrolls sideways.
+  const rows = menu.locator(".filter-menu-rows");
+  await rows.evaluate((list) => {
+    const label = [...list.querySelectorAll(".filter-menu-label")].at(-1)!;
+    label.textContent = "A section title long enough to run past the menu's edge ".repeat(3);
+  });
+  expect(await rows.evaluate((list) => list.scrollWidth - list.clientWidth)).toBe(0);
   await menu.getByRole("menuitemcheckbox", { name: /^Pairing/ }).hover();
   await menu.getByRole("button", { name: "Only Pairing" }).click();
   await expect(files.getByRole("button", { name: /relay\.go/ })).toHaveCount(0);
