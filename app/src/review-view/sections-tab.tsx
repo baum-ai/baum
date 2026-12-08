@@ -43,7 +43,9 @@ import { draftsOn, type DraftCard } from "../tiles/drafts";
 import { useTileHost } from "../tiles/host";
 import { PendingCard } from "../tiles/pending-card";
 import type { TileContext } from "../tiles/types";
+import { citesData } from "../comment-at";
 import {
+  firstSentence,
   type NoteKind,
   pointId,
   type Tone,
@@ -237,7 +239,7 @@ export function SectionBody({
     />
   );
   return (
-    <div ref={root} className="space-y-5">
+    <div ref={root} className="space-y-5" data-comment-section={section.id}>
       <div>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {section.derived.review_score !== undefined ? (
@@ -350,7 +352,7 @@ export function SectionOverview({
       ? section.gist
       : "";
   return (
-    <div className="space-y-7">
+    <div className="space-y-7" data-comment-section={section.id}>
       {details === "pending" ? (
         <p role="status" className="flex items-center gap-2 text-base text-secondary">
           <LiveDot />
@@ -619,6 +621,7 @@ function PointRow({
       id={id}
       data-point=""
       data-tone={point.tone}
+      data-comment-cites={citesData(point.cites)}
       data-review-block=""
       className="scroll-mt-4 border-b border-subtle outline-none target:bg-surface-wash data-[review-block-active]:bg-surface-wash"
       onKeyDown={(event) => {
@@ -715,6 +718,9 @@ function RiskItem({ risk, document, id }: { risk: V2Risk; document: ReviewDocume
     <li
       id={id}
       data-review-block=""
+      data-comment-risk={risk.id}
+      data-comment-title={firstSentence(risk.text.trim())}
+      data-comment-cites={citesData(risk.cites)}
       className="grid scroll-mt-4 grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 rounded-sm py-1 outline-none target:bg-surface-wash data-[review-block-active]:bg-surface-wash"
     >
       <span className={cn("pt-px text-xs font-medium", TIER_INK[tier] ?? "text-tertiary")}>

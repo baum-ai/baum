@@ -1501,8 +1501,15 @@ when it grows ten times in a second by the same amount), `error {code,
 message, line?, column?, blocked?}` (`script_error`, `unhandled_rejection`,
 `console_error`, `csp_violation` with the scheme and host only,
 `render_failed`, `timeout`, `layout_loop`; at most 10 of each), `jump {key}`, `ask`,
-`open`, and `key {key, shift}` for Escape, u, j, k, the arrows, `[`, `]` and
-`?` from a detail when the tile did not handle them and no field has focus.
+`open`, `key {key, shift}` for Escape, u, j, k, the arrows, `[`, `]` and
+`?` from a detail when the tile did not handle them and no field has focus,
+and `menu {x, y, key?, line?, side?}` for a right click in a detail the tile
+did not handle, off a field and with no text selected: the point in the
+frame, and the citation under it (`baum-cite` and `baum-diff` carry the key
+of one the page resolved as `data-key`): on a diff row its line, the new
+side's for an added or unchanged line, else the old side's; else the
+nearest chip or diff around it, else the first one in the smallest part
+around it that has one.
 An `init` with `check` (sent only by the render check's runner) settles on
 the frame's fonts and a message turn instead of two animation frames, since
 a hidden window runs none, and the runner may then send `measure`, which a
@@ -1570,6 +1577,9 @@ are rules for whoever writes the page's side:
 - Honour `jump`, `ask`, `open` and `key` only while that iframe is
   `document.activeElement`. A `jump` key must be one the page resolved for
   that frame and marked navigable.
+- Open a menu for `menu` only from a detail with the pointer over that
+  iframe and a user activation, at a point inside it, and use its key only
+  if the page resolved it for that frame.
 - Cap every string (1 KiB) and show tile-supplied text only as text.
   `error.message` and `blocked` are written by the author and may hold review
   data: they go to the local UI and the render check's result, nowhere else.
@@ -1657,7 +1667,15 @@ written (`pending`) is drawn as built-in ones are, without a frame.
   tile, a tile its detail; anything else is ignored. A forwarded key (the
   whitelist in `SECURITY.md`) is dispatched on the iframe element as a
   `keydown` with only the key's name and Shift, so the page's own keys act
-  on it. `open` is ignored: only a glance would send it.
+  on it. `open` is ignored: only a glance would send it. A `menu` counts
+  from a detail with the pointer over its element and a user activation
+  (the right click gives one), at a point within its box: the page marks
+  the iframe with the code under it (`menuMarks`: a cited hunk's line as
+  `data-comment-place`, else the hunk as `data-comment-cites`, only for a
+  hunk key the page resolved for that frame), dispatches a `contextmenu` on
+  it at that point, so the tile's menu opens there with Comment on that
+  code (`comment-at.ts`, which also checks the line is in the pull
+  request's diff), and removes the marks.
 - **Failure.** A frame that sends no `hello` within 5 seconds is mounted
   again once after the page read its tile routes again (`TileHost.reread`;
   frames silent together share one reading), then shows "This tile couldn't
@@ -3315,6 +3333,7 @@ The server has fourteen API routes and an asset fallback:
 | `POST /api/intel/query` | go to definition, type definition, implementations, references or hover at a position of a file at the head, as below; `no-store` |
 | `GET /api/intel/file?path=` | any file at the document's head, in `/api/file`'s shape; `no-store` |
 | `GET /api/intel/external?path=` | a file outside the repository that a code intelligence answer named, in `/api/file`'s shape; `no-store` |
+| `GET /api/css-variables` | the CSS custom properties the repository's style files define at the document's head, as below; `no-store` |
 | any other `GET` | the embedded file of that name, or `index.html` for a path that names none, so the app's own URLs work as deep links |
 
 Only the embedded files and the one document are ever served; a request path
@@ -3724,6 +3743,28 @@ like every other `POST`.
   returned it as a `dependency` or `external` location with a preview within
   the last hour (only files under trusted directories get one, see the
   package README); anything else is 404.
+### CSS custom properties
+
+Code in the review shows a colour swatch beside `var(--name)` whatever file
+defines `--name` (see the viewer README's syntax highlighting).
+`GET /api/css-variables` answers `locallink.ReadCustomProperties` over the
+same clone and remote matching as the patches
+(`viewserver.Options.CustomProperties`).
+
+- The definitions are read at the document's head, never the working tree,
+  with `gitlocal.Repo.CustomProperties`: one `git grep -I -h -o -E` of
+  `--name: value` over the head's `*.css`, `*.scss`, `*.sass`, `*.less`,
+  `*.pcss`, `*.postcss`, `*.styl`, `*.vue`, `*.svelte` and `*.astro` files,
+  in the private mirror, which fetches nothing. Output past 4 MiB is
+  `too_large`. A value that runs onto another line is cut at its end.
+- The answer is `200 {"variables":{name:value},"truncated"}`, each name's
+  first definition by path and line, at most 20,000 names. `variables` is
+  `null` when the clone cannot answer, without the reader, and for the
+  built-in sample.
+- It shares `/api/patch`'s bounds and pool; an available answer is kept per
+  document. The app routes it through the per-document viewer cache.
+- The values are only data to the viewer: it resolves them to colours in the
+  page (see the viewer README) and never runs or loads anything they name.
 
 ### Local session linkage
 

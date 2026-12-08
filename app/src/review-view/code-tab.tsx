@@ -33,6 +33,7 @@ import {
 import { IntelStatusLine } from "./code-intel-status";
 import { IntelSurface } from "./code-intel-surface";
 import { type CodeTarget, formatCodeItem, lineInHunks } from "./code-place";
+import { rememberHunkDiff } from "../comment-at";
 import { MAC } from "../shortcuts";
 import { FindBar } from "./find-bar";
 import { filterFiles, matchPath } from "./file-search";
@@ -860,6 +861,8 @@ export function FileDiff({
     if (hunk.diff) return { hunk, diff: codeDiffHunk(hunk.diff) };
     const patch = patches?.[hunk.id];
     const loaded = patch ? indexedHunkFromFilePatch(patch, hunk) : null;
+    // So a comment on one of its removed lines can be checked against it.
+    if (loaded) rememberHunkDiff(document.review.head, hunk, loaded);
     return { hunk, diff: loaded ? codeDiffHunk(loaded) : null };
   });
   const drawn = shown.filter((item): item is { hunk: IndexedHunk; diff: CodeDiffHunk } =>

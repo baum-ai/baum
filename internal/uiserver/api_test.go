@@ -100,6 +100,7 @@ func TestLocalAPIRoutesCommitDetailsToTheDocument(t *testing.T) {
 		"/api/commit",
 		"/api/commit-patch",
 		"/api/file",
+		"/api/css-variables",
 		"/api/facts/commits",
 		"/api/facts/commit",
 		"/api/facts/commit-patch",

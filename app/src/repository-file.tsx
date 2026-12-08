@@ -9,6 +9,10 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@baum/viewer/components/classnames";
+import {
+  CodeColourVariables,
+  useColourVariables,
+} from "@baum/viewer/components/code-colour-variables";
 import { HighlightedText } from "@baum/viewer/components/highlighted-text";
 import { ExternalLinkIcon } from "@baum/viewer/components/icons";
 import { RetryButton } from "./page-state";
@@ -131,6 +135,7 @@ export function RepositoryFileView({
     () => (content === null ? [] : content.replace(/\n$/, "").split("\n")),
     [content],
   );
+  const variables = useColourVariables(lines);
   const target = useMemo(() => {
     if (content === null) return null;
     if (asked) return Math.min(Math.max(asked - 1, 0), lines.length - 1);
@@ -169,29 +174,31 @@ export function RepositoryFileView({
             role="region"
             aria-label={`Contents of ${path}`}
           >
-            {drawAll ? (
-              lines.map((line, index) => (
-                <FileLine
-                  key={index}
-                  index={index}
-                  line={line}
-                  tokens={tokens?.[index]}
-                  marked={index === target}
-                  flash={asked !== undefined && index === target}
-                  changed={changed?.has(index + 1)}
-                  rowRef={index === target ? marked : undefined}
+            <CodeColourVariables value={variables}>
+              {drawAll ? (
+                lines.map((line, index) => (
+                  <FileLine
+                    key={index}
+                    index={index}
+                    line={line}
+                    tokens={tokens?.[index]}
+                    marked={index === target}
+                    flash={asked !== undefined && index === target}
+                    changed={changed?.has(index + 1)}
+                    rowRef={index === target ? marked : undefined}
+                  />
+                ))
+              ) : (
+                <VisibleLines
+                  lines={lines}
+                  tokens={tokens}
+                  target={target}
+                  flash={asked !== undefined}
+                  changed={changed}
+                  scroller={codeBox}
                 />
-              ))
-            ) : (
-              <VisibleLines
-                lines={lines}
-                tokens={tokens}
-                target={target}
-                flash={asked !== undefined}
-                changed={changed}
-                scroller={codeBox}
-              />
-            )}
+              )}
+            </CodeColourVariables>
           </div>
         </>
       ) : null}

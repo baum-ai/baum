@@ -804,6 +804,42 @@ up to it renders plain.
 - **Fallbacks.** Diffs over 3,000 lines or 200,000 characters
   (`MAX_HIGHLIGHT_LINES`, `MAX_HIGHLIGHT_CHARS`), unknown languages and any
   failure to load or run the highlighter render plain.
+- **Colour swatches.** A colour literal in a line gets a small square of its
+  colour before it, over a checkerboard so a translucent one shows as such
+  (`src/code-colours.ts`, drawn by `HighlightedText`). The literals are hex
+  (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) and the CSS colour functions
+  (`rgb`, `rgba`, `hsl`, `hsla`, `hwb`, `lab`, `lch`, `oklab`, `oklch`) with
+  only literal arguments; named colours are not, as `red` is as often a word.
+  Hex inside a word, an HTML entity or a URL, and a CSS id selector spelt in
+  hex digits (`#fade {`), is not a colour. A hex of digits only is an issue
+  number as often as a colour, so it counts only where the tokens show code
+  that is not a comment, and a four-digit one (`#1648`) never does. The
+  swatch holds no text, so selecting and copying the line give the code as
+  written, and it shows in plain lines too.
+- **CSS custom properties.** A use, `var(--brand)`, gets the swatch of the
+  colour `--brand` resolves to, and a definition whose value is neither a
+  literal nor a `var()` (`--ink: color-mix(…)`) gets one before its value.
+  A view resolves the names its lines use or define with
+  `useColourVariables(lines)` and provides them through the
+  `CodeColourVariables` context; `CodeDiff`, `Markdown`'s code blocks and the
+  desktop app's whole-file view do. The definitions are the view's own lines
+  first (`CodeDiff` lists added and unchanged lines before removed ones, so a
+  changed property shows its new colour), then the repository's, which a host
+  provides through `RepositoryColourDefinitions`: the desktop app reads them
+  from its daemon (`GET /api/css-variables`, every style file at the head),
+  so a name defined in a file the page does not show resolves too. A name
+  defined twice keeps its first definition; with several themes, that is
+  usually the light one. The first render resolves literals and chains of
+  `var()` only (`resolveStatically`), the same on the server and the client.
+  After it, before the page is painted, the browser computes the rest
+  (`resolveInPage`), again only when the lines' text changes, not when a
+  view builds the same lines anew, so the swatches never flicker: the definitions
+  go on a hidden element, each name is read as a child's computed
+  `background-color`, so `color-mix()`, named colours and anything else CSS
+  can write resolve, and the element is removed. A name a definition uses
+  but nothing defines is set to `initial` there, so the page's own custom
+  properties never fill it in. A value that can name a resource (`url(`,
+  `image(`, `@import`, escapes) is left out.
 - **API.** `useHighlightedHunks(path, hunks)` returns the tokens per hunk and
   line, or null; `highlightCode(code, lang, signal?)` returns the tokens per
   line of one block, or null (also when `signal` aborts).
@@ -817,8 +853,11 @@ unmounted tree, are dropped, and tokens that do not add up to the source leave
 the block plain. The `<pre>` and `<code>` markup and the block's text are
 unchanged. Inline code, fences with no or an unknown language, blocks over the
 limits and blocks holding raw HTML elements render as before. Text reaches the
-page only as React text children, and colours only as `var(--syntax-*)`, so
-the highlighter adds no path for contributor markup.
+page only as React text children, and colours only as `var(--syntax-*)` or,
+for a swatch, a custom property holding either a colour literal whose
+characters the swatch's pattern limits to hex digits, numbers, units and
+separators (no `url(`, quote or `;`), or a colour the browser computed, so the
+highlighter adds no path for contributor markup.
 
 `Markdown` parses raw HTML into sanitized elements, as GitHub renders a
 comment. With `html={false}` it skips that step and raw HTML prints as the

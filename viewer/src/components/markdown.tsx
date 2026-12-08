@@ -24,6 +24,7 @@ import type { ReviewRef } from "../review-document";
 import { chipLinkClass } from "./chip-classes";
 import { cn, FOCUS_RING } from "./classnames";
 import { CodeFileLink } from "./code-file-link";
+import { CodeColourVariables, useColourVariables } from "./code-colour-variables";
 import { HighlightedText } from "./highlighted-text";
 import { useReviewHunks, useReviewRefs, type ReviewHunk } from "./review-contexts";
 import { ReviewRefChip } from "./review-ref-chip";
@@ -219,16 +220,20 @@ function HighlightedCodeBlock({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  const codeLines = useMemo(() => code.split("\n"), [code]);
+  const variables = useColourVariables(codeLines);
   const lines = result?.key === key ? result.lines : null;
   if (!lines) return <code className={className}>{code}</code>;
   return (
     <code className={className}>
-      {lines.map((tokens, index) => (
-        <Fragment key={index}>
-          {index > 0 ? "\n" : null}
-          <HighlightedText text={tokens.map((token) => token.content).join("")} tokens={tokens} />
-        </Fragment>
-      ))}
+      <CodeColourVariables value={variables}>
+        {lines.map((tokens, index) => (
+          <Fragment key={index}>
+            {index > 0 ? "\n" : null}
+            <HighlightedText text={tokens.map((token) => token.content).join("")} tokens={tokens} />
+          </Fragment>
+        ))}
+      </CodeColourVariables>
     </code>
   );
 }

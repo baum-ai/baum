@@ -635,6 +635,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.HandleFunc("POST /api/intel/query", intel)
 	mux.HandleFunc("GET /api/intel/file", intel)
 	mux.HandleFunc("GET /api/intel/external", intel)
+	mux.HandleFunc("GET /api/css-variables", document)
 	a.factsRoutes(mux, cache)
 	a.cloneRoutes(mux)
 	mux.HandleFunc("GET /api/attachments/{id}", func(w http.ResponseWriter, r *http.Request) {

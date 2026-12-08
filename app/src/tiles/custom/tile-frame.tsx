@@ -313,6 +313,7 @@ export function TileFrame({ tile, ctx, face }: { tile: Tile; ctx: TileContext; f
             return Boolean(target);
           }}
           onAsk={() => host.ask?.(tile)}
+          menuMarks={(spot) => menuMarks(spot, resolved.refs, ctx.review?.index.hunks ?? [])}
         />
       ) : null}
     </div>
@@ -452,10 +453,43 @@ export function PreviewFrame({
           onFail={fail}
           onJump={() => false}
           onAsk={() => {}}
+          menuMarks={() => ({})}
         />
       ) : null}
     </div>
   );
+}
+
+/** The `data-comment-*` marks (comment-at.ts) for a right click a frame
+ *  reported: on a line of a cited hunk, that line; near a cited hunk, the
+ *  hunk (and its lines). Only a citation the page resolved for the frame
+ *  counts; anything else leaves the comment on the tile. */
+export function menuMarks(
+  spot: { key?: string; line?: number; side?: "RIGHT" | "LEFT" },
+  refs: Record<string, unknown>,
+  hunks: readonly IndexedHunk[],
+): Record<string, string> {
+  if (!spot.key || !Object.hasOwn(refs, spot.key)) return {};
+  let cited: unknown;
+  try {
+    cited = JSON.parse(spot.key);
+  } catch {
+    return {};
+  }
+  if (!Array.isArray(cited) || cited[0] !== "hunk" || typeof cited[1] !== "string") return {};
+  const id = cited[1];
+  const hunk = hunks.find((each) => each.id === id);
+  if (!hunk) return {};
+  if (spot.line && spot.side)
+    return {
+      "data-comment-place": JSON.stringify({ path: hunk.path, line: spot.line, side: spot.side }),
+    };
+  const lines = cited[2];
+  const anchor =
+    Array.isArray(lines) && lines.length === 2 && lines.every(Number.isInteger)
+      ? { type: "hunk", id, lines: [lines[0], lines[1]] }
+      : { type: "hunk", id };
+  return { "data-comment-cites": JSON.stringify([anchor]) };
 }
 
 /** What a frame's box shows until its frame draws: a few faint lines where
@@ -614,6 +648,13 @@ type FrameViewProps = {
   /** True when the key named a place the page went to. */
   onJump: (key: string) => boolean;
   onAsk: () => void;
+  /** The `data-comment-*` marks a right click in the frame stands for (see
+   *  comment-at.ts), read from the citation and line it named. */
+  menuMarks: (spot: {
+    key?: string;
+    line?: number;
+    side?: "RIGHT" | "LEFT";
+  }) => Record<string, string>;
 };
 
 /** What the page saw the reader do with the keyboard, outside the frames
@@ -842,6 +883,30 @@ function FrameView(props: FrameViewProps) {
         case "open":
           // Only a glance would open its own detail, and a glance is inert.
           return;
+        case "menu": {
+          // A right click the reader made in a detail under the pointer (the
+          // press gave both the activation): the page's menu opens as if
+          // the iframe were right-clicked there, marked with the code under
+          // it for the comment, and the marks go once the menu has read them.
+          if (face !== "detail" || !pointed || !userActive()) return;
+          const box = iframe.getBoundingClientRect();
+          if (message.x > box.width || message.y > box.height) return;
+          const marks = latest.current.menuMarks(message);
+          for (const [name, value] of Object.entries(marks)) iframe.setAttribute(name, value);
+          try {
+            iframe.dispatchEvent(
+              new MouseEvent("contextmenu", {
+                clientX: box.left + message.x,
+                clientY: box.top + message.y,
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+          } finally {
+            for (const name of Object.keys(marks)) iframe.removeAttribute(name);
+          }
+          return;
+        }
         case "key":
           if (!keyboardGiven()) return;
           // The page's own keys act on it as if pressed on the frame: the

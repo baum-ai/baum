@@ -379,6 +379,12 @@ func (c *documentCache) newServer(clone repos.Clone, document []byte) (*viewserv
 		}
 		defer func() { <-c.reads }()
 		return locallink.ReadFile(ctx, locallink.FileRequest{Dir: clone.Path, Repository: v.Repository, Head: v.Head, Path: path})
+	}, CustomProperties: func(ctx context.Context, v viewserver.Review) (locallink.CustomPropertiesResult, error) {
+		if !acquire(ctx, c.reads) {
+			return locallink.CustomPropertiesResult{}, ctx.Err()
+		}
+		defer func() { <-c.reads }()
+		return locallink.ReadCustomProperties(ctx, locallink.CustomPropertiesRequest{Dir: clone.Path, Repository: v.Repository, Head: v.Head})
 	}}
 	if intel := c.intel; intel != nil {
 		target := func(v viewserver.Review) codeintel.Target {
