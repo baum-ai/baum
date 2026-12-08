@@ -72,7 +72,8 @@ func keepClasses(list string) (string, int) {
 // line endings made \n and blank edges trimmed; frontmatter kept to the
 // diagram's title and its config's layout and grid (the shape), dropping
 // a theme, colours, fonts and anything else; %%{init}%% directives and
-// lines that style nodes or links or make them clickable taken out; and a
+// statements that style nodes or links or make them clickable taken out,
+// whether on a line of their own or after a semicolon; and a
 // class other than MermaidClasses taken off its node. It returns the
 // diagram, how many things it took out, and the diagram's kind (the first
 // word of its first statement), "" when it has none.
@@ -103,37 +104,98 @@ func CleanMermaid(source string) (out string, removed int, kind string) {
 	body := make([]string, 0, len(lines))
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "%%{") || styling(trimmed) {
+		if strings.HasPrefix(trimmed, "%%{") {
 			removed++
 			continue
 		}
-		if match := mermaidClassLine.FindStringSubmatch(trimmed); match != nil &&
-			(match[1] == "cssClass" || slices.Contains(mermaidClassStatement, kind)) {
-			kept, dropped := keepClasses(match[3])
-			removed += dropped
-			if kept == "" {
+		if trimmed == "" || strings.HasPrefix(trimmed, "%%") {
+			body = append(body, line)
+			continue
+		}
+		// A line may hold several statements, each ended by a semicolon:
+		// each is cleaned as a line of its own would be.
+		var kept []string
+		dropped := false
+		for _, statement := range mermaidStatements(line, kind) {
+			if kind == "" && strings.TrimSpace(statement) != "" {
+				kind = strings.Fields(statement)[0]
+			}
+			out, gone := cleanStatement(statement, kind)
+			removed += gone
+			if out == nil {
+				dropped = true
 				continue
 			}
-			if dropped > 0 {
-				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
-				line = indent + match[1] + " " + match[2] + " " + kept
-			}
+			kept = append(kept, *out)
 		}
-		line = mermaidClassSuffix.ReplaceAllStringFunc(line, func(suffix string) string {
-			kept, dropped := keepClasses(suffix[3:])
-			removed += dropped
-			if kept == "" {
-				return ""
-			}
-			return ":::" + kept
-		})
-		if kind == "" && trimmed != "" && !strings.HasPrefix(trimmed, "%%") {
-			kind = strings.Fields(trimmed)[0]
+		if dropped && strings.TrimSpace(strings.Join(kept, "")) == "" {
+			continue
 		}
-		body = append(body, line)
+		body = append(body, strings.Join(kept, ";"))
 	}
 	out = strings.Trim(strings.Join(append(front, body...), "\n"), "\n")
 	return out, removed, kind
+}
+
+// cleanStatement cleans one statement of a diagram of the kind given: nil
+// when it styles the diagram or gives only classes the app does not style,
+// else the statement with those classes taken off. It counts what it took
+// out.
+func cleanStatement(statement, kind string) (*string, int) {
+	trimmed := strings.TrimSpace(statement)
+	if styling(trimmed) {
+		return nil, 1
+	}
+	removed := 0
+	if match := mermaidClassLine.FindStringSubmatch(trimmed); match != nil &&
+		(match[1] == "cssClass" || slices.Contains(mermaidClassStatement, kind)) {
+		kept, dropped := keepClasses(match[3])
+		removed += dropped
+		if kept == "" {
+			return nil, removed
+		}
+		if dropped > 0 {
+			indent := statement[:len(statement)-len(strings.TrimLeft(statement, " \t"))]
+			statement = indent + match[1] + " " + match[2] + " " + kept
+		}
+	}
+	statement = mermaidClassSuffix.ReplaceAllStringFunc(statement, func(suffix string) string {
+		kept, dropped := keepClasses(suffix[3:])
+		removed += dropped
+		if kept == "" {
+			return ""
+		}
+		return ":::" + kept
+	})
+	return &statement, removed
+}
+
+// mermaidStatements splits a line at the semicolons that end statements:
+// those outside a quoted string, a label's brackets or, in a flowchart, an
+// arrow's |label|. Joined with ";" again, the parts are the line.
+func mermaidStatements(line, kind string) []string {
+	pipes := kind == "" || kind == "flowchart" || kind == "graph"
+	var parts []string
+	depth, start := 0, 0
+	quoted, piped := false, false
+	for at, r := range line {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '|' && pipes:
+			piped = !piped
+		case piped:
+		case r == '[' || r == '(':
+			depth++
+		case (r == ']' || r == ')') && depth > 0:
+			depth--
+		case r == ';' && depth == 0:
+			parts = append(parts, line[start:at])
+			start = at + 1
+		}
+	}
+	return append(parts, line[start:])
 }
 
 // mermaidFrontmatter keeps a frontmatter's title and its config's layout

@@ -53,6 +53,36 @@ func TestCleanMermaidClassLists(t *testing.T) {
 	}
 }
 
+func TestCleanMermaidStatementsOnOneLine(t *testing.T) {
+	// A semicolon ends a statement: styling after it is taken out as on a
+	// line of its own.
+	for in, want := range map[string]string{
+		"flowchart LR\n  A --> B; style A fill:#000,color:#000":     "flowchart LR\n  A --> B",
+		"flowchart LR\n  A --> B; style A fill:#000;":               "flowchart LR\n  A --> B;",
+		"flowchart LR; A --> B; classDef loud fill:#f00; C --> D":   "flowchart LR; A --> B; C --> D",
+		"flowchart LR\n  A --> B; class A,B loud,new":               "flowchart LR\n  A --> B; class A,B new",
+		"flowchart LR\n  style A fill:#000; linkStyle 0 stroke:red": "flowchart LR",
+	} {
+		if out, removed, _ := view.CleanMermaid(in); out != want || removed == 0 {
+			t.Errorf("%q: %q, removed %d", in, out, removed)
+		}
+	}
+	// A semicolon in a quoted label, a label's brackets or an arrow's label
+	// is text: nothing there is a statement.
+	for _, in := range []string{
+		"flowchart LR\n  A[\"a; style A fill:#000\"] --> B",
+		"flowchart LR\n  A[a; style A fill:#000] --> B",
+		"flowchart LR\n  A -->|a; style A fill:#000| B",
+		"flowchart LR\n  A[\"#quot;quoted#quot;\"] --> B",
+		"stateDiagram-v2\n  s1: says #quot;hi#quot;",
+		"erDiagram\n  REVIEW ||--o{ TILE : has",
+	} {
+		if out, removed, _ := view.CleanMermaid(in); out != in || removed != 0 {
+			t.Errorf("%q changed: %q, removed %d", in, out, removed)
+		}
+	}
+}
+
 func TestCleanMermaidFrontmatter(t *testing.T) {
 	// Frontmatter with nothing to keep goes.
 	out, removed, kind := view.CleanMermaid("---\nconfig:\n  look: handDrawn\n---\npie\n  \"a\" : 1")
