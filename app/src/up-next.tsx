@@ -3450,6 +3450,7 @@ function GroupPanel({
           {group.unit
             ? [
                 `${formatCount(progress.toReview.length)} not yet approved`,
+                progress.own.length ? `${formatCount(progress.own.length)} yours` : "",
                 progress.approved.length ? `${formatCount(progress.approved.length)} approved` : "",
                 merged ? `${formatCount(merged)} merged` : "",
                 progress.closed.length ? `${formatCount(progress.closed.length)} closed` : "",

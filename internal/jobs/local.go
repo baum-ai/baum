@@ -33,6 +33,7 @@ import (
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
+	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/reviewrefs"
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/tilelibrary"
@@ -87,6 +88,9 @@ type Local struct {
 	// reader approved at its head is done work in the unit's review. Nil
 	// reads none.
 	Reviews *uistate.Store
+	// Index is the review index, for which of a unit's members are the
+	// reader's own (reviewgroups.Authored); nil knows none.
+	Index func(context.Context) (reviewindex.Snapshot, error)
 }
 
 type identityVersions struct {
@@ -243,7 +247,7 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	switch {
 	case e != nil || latest.Metadata.Version != item.Version:
 		p.BlockedReason = ReasonVersionChanged
-	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && (!reviewedMembers(latest.Document, p.Members) || commitsChanged(read, preparedCommits(p), false) || l.approvalsChanged(p, read))):
+	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && (!reviewedMembers(latest.Document, p.Members) || commitsChanged(read, preparedCommits(p), false) || l.approvalsChanged(ctx, p, read))):
 		p.BlockedReason = ReasonHeadChanged
 	case p.BaseSHA != "" && latest.Metadata.Base != p.BaseSHA:
 		p.BlockedReason = ReasonBaseChanged
@@ -319,11 +323,12 @@ func commitsChanged(version reviewgroups.Summary, commits []string, all bool) bo
 }
 
 // approvalsChanged reports whether a unit's version is outdated by the
-// reader's approvals, by the rule its page uses (reviewgroups.UnitOutdated):
-// the approvals of its open members changed while one is left to review.
+// reader's approvals, by the rule its page uses (reviewgroups.UnitOutdated
+// with reviewgroups.MemberVerdict): the approvals of its open members
+// changed while one is left to review, which the reader's own are not.
 // A merged member, or one that merged since, counts for nothing. Only a
 // unit is checked.
-func (l *Local) approvalsChanged(p Prepared, version reviewgroups.Summary) bool {
+func (l *Local) approvalsChanged(ctx context.Context, p Prepared, version reviewgroups.Summary) bool {
 	if !p.Unit {
 		return false
 	}
@@ -338,13 +343,19 @@ func (l *Local) approvalsChanged(p Prepared, version reviewgroups.Summary) bool 
 			merged[n] = true
 		}
 	}
+	var own map[int]bool
+	if l.Index != nil {
+		if snapshot, err := l.Index(ctx); err == nil {
+			own = reviewgroups.Authored(snapshot)[strings.ToLower(p.Repository)]
+		}
+	}
 	numbers := make([]int, 0, len(members))
 	heads, verdicts := map[int]string{}, map[int]string{}
 	for _, m := range members {
 		numbers = append(numbers, m.Number)
 		heads[m.Number] = m.Head
 		if !merged[m.Number] {
-			verdicts[m.Number] = reviewgroups.MemberVerdict(l.Reviews, p.Repository, m.Number, m.Head)
+			verdicts[m.Number] = reviewgroups.MemberVerdict(l.Reviews, p.Repository, m.Number, m.Head, own[m.Number])
 		}
 	}
 	return reviewgroups.UnitOutdated(numbers, version.Reviewed, heads, nil, verdicts, version.ReviewedApproved)

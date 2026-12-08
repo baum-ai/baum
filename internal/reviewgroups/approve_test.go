@@ -620,6 +620,11 @@ func TestApprovalsOutdateAUnitReview(t *testing.T) {
 	if outdated() {
 		t.Fatal("a current unit reads outdated")
 	}
+	// #11 is the reader's own: not left to review, nor approved.
+	var view View
+	if status, raw := f.do(t, http.MethodGet, "/api/groups/"+id, ""); status != http.StatusOK || json.Unmarshal(raw, &view) != nil || !slices.Equal(view.Unit.Own, []int{11}) || len(view.Unit.Approved) != 0 {
+		t.Fatalf("view %d %s", status, raw)
+	}
 	// #7 approved alone: #8 is left to review in a review that reads #7 as
 	// open work.
 	if _, err := reviews.Replace("review", "acme/demo#7", 0, "window-client-1:1", json.RawMessage(`{"comments":[],"note":"","sent":[{"url":"https://github.com/acme/demo/pull/7#pullrequestreview-1","event":"APPROVE","at":1,"head":"aaaaaaa","note":"","comments":[]}]}`)); err != nil {

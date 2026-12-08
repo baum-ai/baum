@@ -261,12 +261,14 @@ export type ReviewGroup = {
     /** How many commits without a pull request it holds; absent from an
      *  older daemon. */
     commits?: number;
-    /** Its pull requests that merged or closed unmerged, and its open ones
-     *  the reader approved at their current head; absent from an older
-     *  daemon. */
+    /** Its pull requests that merged or closed unmerged, its open ones
+     *  the reader approved at their current head, and the reader's own
+     *  open ones not approved, which are not left to review; absent from
+     *  an older daemon. */
     merged?: number[];
     closed?: number[];
     approved?: number[];
+    own?: number[];
   };
 };
 /** What a stack's page shows beside its pull requests, from their saved
@@ -294,8 +296,9 @@ export function parseGroups(body: unknown): ReviewGroup[] {
     ? (list as ReviewGroup[])
     : [];
 }
-/** A unit's pull requests by what is left: those still to review (open and
- *  not approved by the reader), and its done work, approved or merged. A
+/** A unit's pull requests by what is left: those still to review (open, not
+ *  approved by the reader and not the reader's own), the reader's own, and
+ *  its done work, approved or merged. A
  *  group's or a stack's are all open (a stack's landed ones are not members),
  *  with its approved ones. */
 export function unitProgress(group: Pick<ReviewGroup, "members" | "unit" | "approved">) {
@@ -307,21 +310,28 @@ export function unitProgress(group: Pick<ReviewGroup, "members" | "unit" | "appr
       state: merged.includes(number) ? "merged" : closed.includes(number) ? "closed" : "open",
     })),
     group.unit?.approved ?? group.approved ?? [],
+    group.unit?.own ?? [],
   );
 }
 
+/** A unit's pull requests that are not left to review though open: those
+ *  the reader approved and the reader's own, as `api/groups` reports them. */
+export type UnitDone = { approved?: number[]; own?: number[] };
+
 /** Pull requests by what is left: `toReview` (open, not in `approved`, the
- *  reader's approvals) and the done ones, `approved`, `merged` and `closed`;
- *  `open` is to review and approved. A state other than merged or closed is
- *  open. */
+ *  reader's approvals, nor in `own`, the reader's own), the reader's own
+ *  `own` and the done ones, `approved`, `merged` and `closed`; `open` is to
+ *  review, own and approved. A state other than merged or closed is open. */
 export function splitDone<P extends { number: number; state: string }>(
   pulls: P[],
   approved: number[],
+  own: number[] = [],
 ) {
   const open = pulls.filter((p) => p.state !== "merged" && p.state !== "closed");
   return {
     open,
-    toReview: open.filter((p) => !approved.includes(p.number)),
+    toReview: open.filter((p) => !approved.includes(p.number) && !own.includes(p.number)),
+    own: open.filter((p) => !approved.includes(p.number) && own.includes(p.number)),
     approved: open.filter((p) => approved.includes(p.number)),
     merged: pulls.filter((p) => p.state === "merged"),
     closed: pulls.filter((p) => p.state === "closed"),
@@ -368,17 +378,19 @@ export function unitLabelParts(
   held?: number[],
   elsewhere: number[] = [],
 ) {
-  const { toReview, approved, merged } = unitProgress(group);
+  const { toReview, own, approved, merged } = unitProgress(group);
   const mine = <P extends { number: number }>(pulls: P[]) =>
     held ? pulls.filter((p) => held.includes(p.number)) : pulls;
   const here = mine(toReview);
   const done = mine(approved);
+  const yours = mine(own);
   const away = toReview.filter((p) => elsewhere.includes(p.number)).map((p) => `#${p.number}`);
   return [
     here.length > 0 ? `Unit of ${here.length}` : "Unit",
     away.length > 0
       ? `${away.join(", ")} in ${away.length > 1 ? "other rows" : "another row"}`
       : "",
+    yours.length > 0 ? `${yours.length} yours` : "",
     done.length > 0 ? `${done.length} approved` : "",
     merged.length > 0 ? `${merged.length} merged` : "",
   ].filter(Boolean);
@@ -495,6 +507,9 @@ export type Provenance = {
   members?: { number: number; head_sha: string; review_version: number }[];
   /** A unit version's commits without a pull request. */
   commits?: string[];
+  /** The pull requests a unit version read as approved; null or absent
+   *  when the version did not record them. */
+  approved?: number[] | null;
 };
 /** Evidence made available during a feature build, not proof every title was read. */
 export type BuildCoverage = {
@@ -648,6 +663,8 @@ const jobReasons: Record<string, string> = {
   superseded: "A newer commit replaced it.",
   version_changed: "A newer review replaced this version, so its details weren't written.",
   nothing_to_retry: "Every section of this review already has its details.",
+  prompts_changed:
+    "The review prompts changed since this review was written. Regenerate the review.",
   // A job an older baum stopped for its daily spending cap, which is gone.
   daily_cap: "It stopped before it started.",
   draft: "The pull request became a draft.",
@@ -720,13 +737,22 @@ export function summaryLead(summary: string | undefined): string {
     .split(/\n\s*\n/, 1)[0]!
     .trim();
 }
-/** A job's reason in words: a feature build's in its own, others' as
- *  reviews and fixes say them. */
-export function jobReasonText(reason: string, kind?: Job["kind"]): string {
+/** A job's reason in words: a feature build's in its own, a review unit's
+ *  (`unit`) naming the unit, others' as reviews and fixes say them. */
+export function jobReasonText(reason: string, kind?: Job["kind"], unit?: boolean): string {
   if (kind === "details" && Object.hasOwn(detailsReasons, reason)) return detailsReasons[reason]!;
   if (kind === "feature_build" && Object.hasOwn(buildReasons, reason)) return buildReasons[reason]!;
+  if (unit && Object.hasOwn(unitReasons, reason)) return unitReasons[reason]!;
   return jobReasons[reason] ?? reason.replaceAll("_", " ");
 }
+/** Why a review unit's review failed, where a group's words would say group. */
+const unitReasons: Record<string, string> = {
+  members_changed:
+    "The pull requests in the unit kept changing while its review waited. Generate it again.",
+  group_removed: "The review unit was removed before its review ran.",
+  members_need_reviews:
+    "A pull request's own review failed or was cancelled, and the unit review builds on it. Generate it again to retry.",
+};
 /** Why a retry of a review's details stopped or cannot run. */
 const detailsReasons: Record<string, string> = {
   superseded:
@@ -1343,6 +1369,15 @@ export function resetRevalidation(): void {
   kept.clear();
 }
 
+/** Says which pull requests need their own review before a review that
+ *  builds on them can be written. */
+export function membersNeedReviews(numbers: number[]): string {
+  const named = numbers.map((n) => `#${n}`);
+  const list =
+    named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : (named[0] ?? "");
+  return `${list} ${named.length > 1 ? "need their" : "needs its"} own review first: this review builds on ${named.length > 1 ? "them" : "it"}. Generate ${named.length > 1 ? "them" : "it"}, then retry.`;
+}
+
 async function failure(response: Response): Promise<LocalRequestError> {
   const text = await response.text();
   let body: {
@@ -1352,6 +1387,7 @@ async function failure(response: Response): Promise<LocalRequestError> {
     needs_clone?: boolean;
     blocked_reason?: string;
     isolation_required?: boolean;
+    members_need_reviews?: number[];
   } = {};
   try {
     body = JSON.parse(text);
@@ -1365,14 +1401,18 @@ async function failure(response: Response): Promise<LocalRequestError> {
       ? "Needs a local clone"
       : body.blocked_reason
         ? jobReasonText(body.blocked_reason)
-        : (body.message ??
-          body.error ??
-          `Local request failed (${response.status}): ${text.slice(0, 240)}`),
+        : Array.isArray(body.members_need_reviews)
+          ? membersNeedReviews(body.members_need_reviews)
+          : (body.message ??
+            body.error ??
+            `Local request failed (${response.status}): ${text.slice(0, 240)}`),
     body.needs_clone
       ? "needs_clone"
       : body.isolation_required
         ? "isolation_required"
-        : (body.blocked_reason ?? body.code),
+        : (body.blocked_reason ??
+          body.code ??
+          (Array.isArray(body.members_need_reviews) ? "members_need_reviews" : undefined)),
     response.status,
     body,
   );

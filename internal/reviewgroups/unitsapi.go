@@ -177,6 +177,13 @@ func (h *UnitsAPI) units(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]any{"units": views})
 }
 
+// hasVersions reports whether unit id has a saved review version; true when
+// that cannot be read.
+func (h *UnitsAPI) hasVersions(ctx context.Context, id string) bool {
+	summary, err := h.Store.Summary(ctx, id)
+	return err != nil || summary.VersionCount > 0
+}
+
 // unit answers GET /api/units/{id}: {"unit": UnitView}, as the unit's page
 // shows it, with its alternatives, or {"combined_into": {"id","title"}} for a
 // unit combined into another.
@@ -188,6 +195,10 @@ func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			respond(w, http.StatusOK, map[string]any{"combined_into": map[string]string{"id": into.ID, "title": into.Group().Name}})
+		case errors.Is(err, ErrUnitRemoved) && !h.hasVersions(r.Context(), r.PathValue("id")):
+			// A removed unit with saved reviews is left to the not_found
+			// answer: only one without is known to be gone for good.
+			failure(w, http.StatusNotFound, "unit_removed", "The review unit was removed.")
 		case errors.Is(err, ErrUnitNotFound):
 			failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
 		default:

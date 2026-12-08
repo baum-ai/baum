@@ -112,18 +112,20 @@ type UnitAbout struct {
 	// Commits counts its commits without a pull request.
 	Commits int `json:"commits"`
 	// Merged and Closed are its pull requests that merged or closed
-	// unmerged, and Approved its open ones the reader approved at their
-	// current head: what is left to review is the rest.
+	// unmerged, Approved its open ones the reader approved at their current
+	// head and Own the reader's own open ones not approved (SkipOwn): what
+	// is left to review is the rest.
 	Merged   []int `json:"merged"`
 	Closed   []int `json:"closed"`
 	Approved []int `json:"approved"`
+	Own      []int `json:"own"`
 }
 
 // unitView is a review unit's view as a group with summary: states are its
 // members' states (memberStates), records the review records
-// (reviewRecords) and own the reader's pull requests (authored).
+// (reviewRecords) and own the reader's pull requests (Authored).
 func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record, own map[int]bool) View {
-	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Approved: []int{}}
+	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Approved: []int{}, Own: []int{}}
 	// verdicts are the open members with a known head, by what the reader
 	// did about each (UnitOutdated).
 	closed, verdicts := map[int]bool{}, map[int]string{}
@@ -138,11 +140,12 @@ func unitView(g Group, u Unit, summary Summary, current map[int]string, states m
 			if current[n] == "" {
 				break
 			}
-			verdicts[n] = verdictSkip(records[reviewKey(g.Repository, n)].Value, current[n], false)
-			if verdicts[n] == SkipApproved {
+			verdicts[n] = memberVerdict(records[reviewKey(g.Repository, n)].Value, current[n], own[n])
+			switch verdicts[n] {
+			case SkipApproved:
 				about.Approved = append(about.Approved, n)
-			} else if own[n] {
-				verdicts[n] = SkipOwn
+			case SkipOwn:
+				about.Own = append(about.Own, n)
 			}
 		}
 	}
@@ -255,9 +258,9 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 	return out
 }
 
-// authored are the reader's own pull requests the review index lists, by
-// repository.
-func authored(snapshot reviewindex.Snapshot) map[string]map[int]bool {
+// Authored are the reader's own pull requests the review index lists, by
+// repository: a unit approval leaves them (SkipOwn).
+func Authored(snapshot reviewindex.Snapshot) map[string]map[int]bool {
 	out := map[string]map[int]bool{}
 	for _, entry := range snapshot.Entries {
 		if !entry.PullRequest.AuthoredByMe {
@@ -334,7 +337,7 @@ func (h *API) view(ctx context.Context, g Group, unit *Unit, snapshot reviewinde
 	}
 	current := heads(snapshot)[g.Repository]
 	if unit != nil {
-		return unitView(g, *unit, summary, current, h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords(), authored(snapshot)[g.Repository]), nil
+		return unitView(g, *unit, summary, current, h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords(), Authored(snapshot)[g.Repository]), nil
 	}
 	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current), Approved: approvedOf(g.Repository, g.Members, current, h.reviewRecords())}, nil
 }
@@ -364,7 +367,7 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snapshot := h.snapshot(r.Context())
-	current, own := heads(snapshot), authored(snapshot)
+	current, own := heads(snapshot), Authored(snapshot)
 	records := h.reviewRecords()
 	views := make([]View, 0, len(groups))
 	for _, g := range groups {

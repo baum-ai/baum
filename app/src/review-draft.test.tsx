@@ -235,6 +235,8 @@ it("says what a published version is missing and retries its details", async () 
   expect(node.textContent).toContain("1 section couldn't be written.");
   expect(node.textContent).toContain("The codebase context couldn't be written.");
   expect(node.textContent).toContain("Details unavailable");
+  // The notice retries them too, where the failed sections are not in view.
+  expect(button("Retry details")).toBeDefined();
   await act(async () => button("Retry")!.click());
   expect(posts).toEqual([
     {
@@ -269,6 +271,30 @@ it("offers to regenerate when the head moved under a retry", async () => {
     "This pull request changed since this review (new commits on it or on its base), so its details can't be retried. Regenerate the review instead.",
   );
   await act(async () => button("Regenerate")!.click());
+  expect(generate).toHaveBeenCalledOnce();
+});
+it("names the pull requests a retry waits for in words", async () => {
+  savedDocument = gappedDocument();
+  postStatus = 409;
+  postBody = { members_need_reviews: [1585, 1590] };
+  await render(saved, job("completed"));
+  await act(async () => button("Retry")!.click());
+  expect(node.textContent).toContain(
+    "#1585 and #1590 need their own review first: this review builds on them. Generate them, then retry.",
+  );
+  expect(node.textContent).not.toContain("Local request failed");
+});
+it("says the prompts changed under a retry and offers to regenerate", async () => {
+  savedDocument = gappedDocument();
+  const running = job("running", { id: "details", kind: "details", version: 3 });
+  await render(saved, job("completed"), running);
+  await render(saved, job("completed"), { ...running, state: "failed", reason: "prompts_changed" });
+  const alert = [...node.querySelectorAll('[role="alert"]')].find((a) =>
+    a.textContent?.includes("The review prompts changed since this review was written."),
+  );
+  expect(alert?.textContent).toContain("Regenerate the review.");
+  expect(node.textContent).not.toContain("couldn't gather what the review needs");
+  await act(async () => alert!.querySelector("button")!.click());
   expect(generate).toHaveBeenCalledOnce();
 });
 it("does not offer a retry or a gap notice without gaps", async () => {

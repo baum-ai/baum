@@ -10,7 +10,7 @@ import { Markdown } from "@baum/viewer/components/markdown";
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
-import { appURL, request, splitDone, UNIT_SCOPERS, type PR } from "./api";
+import { appURL, request, splitDone, UNIT_SCOPERS, type PR, type UnitDone } from "./api";
 import { DecisionsRevision } from "./decisions";
 import { LinearIcon } from "./linked-issues";
 import { LoadingStatus } from "./nine-dots";
@@ -243,9 +243,9 @@ export function PartOf({
   /** The unit the reader's approval on the current head came through, and
    *  what it was approved as. */
   approvedVia?: { id: string; kind?: string };
-  /** Each unit's open pull requests the reader approved, by unit ID, as
-   *  `api/groups` lists them. */
-  approvals?: Record<string, number[]>;
+  /** Each unit's open pull requests the reader approved and those that are
+   *  the reader's own, by unit ID, as `api/groups` lists them. */
+  approvals?: Record<string, UnitDone>;
 }) {
   return (
     <div className="grid gap-2">
@@ -257,7 +257,7 @@ export function PartOf({
           number={number}
           linkPrefix={linkPrefix}
           approved={unit.id === approvedVia?.id ? (approvedVia.kind ?? "unit") : undefined}
-          approvedPulls={approvals[unit.id]}
+          done={approvals[unit.id]}
         />
       ))}
     </div>
@@ -333,16 +333,18 @@ export function useUnit(id: string, revision: unknown) {
 }
 
 /** "3 pull requests · 2 commits · 2 issues": what a unit holds, or with done
- *  work "1 to review · 2 merged · 2 issues". */
-export function unitCounts(unit: Unit, issueCount: number, approved: number[] = []) {
+ *  work or the reader's own pull requests "1 to review · 1 yours · 2 merged ·
+ *  2 issues", where only what is left to review is to review. */
+export function unitCounts(unit: Unit, issueCount: number, done: UnitDone = {}) {
   const commits = unit.commits?.length ?? 0;
-  const split = splitDone(unit.pull_requests, approved);
+  const split = splitDone(unit.pull_requests, done.approved ?? [], done.own ?? []);
   // With done work, the count is what is left to review, then the done work.
   const pulls =
     split.toReview.length === unit.pull_requests.length
       ? count(unit.pull_requests.length, "pull request", "pull requests")
       : [
           `${split.toReview.length} to review`,
+          `${split.own.length} yours`,
           `${split.approved.length} approved`,
           `${split.merged.length} merged`,
           `${split.closed.length} closed`,
@@ -365,7 +367,7 @@ function UnitFold({
   number,
   linkPrefix,
   approved,
-  approvedPulls,
+  done,
 }: {
   unit: Unit;
   repository: string;
@@ -374,8 +376,8 @@ function UnitFold({
   /** What the reader's approval came through it as ("unit", "group" or
    *  "stack"), when it did. */
   approved?: string;
-  /** Its open pull requests the reader approved. */
-  approvedPulls?: number[];
+  /** Its open pull requests the reader approved, and the reader's own. */
+  done?: UnitDone;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -401,9 +403,7 @@ function UnitFold({
           <span className="local-unit-title" title={unit.title}>
             {unit.title}
           </span>
-          <span className="flex-none text-tertiary">
-            {unitCounts(unit, issueCount, approvedPulls)}
-          </span>
+          <span className="flex-none text-tertiary">{unitCounts(unit, issueCount, done)}</span>
         </button>
         {approved ? (
           <span className="local-unit-approved" title={`Approved via ${approved}`}>
@@ -431,7 +431,8 @@ function UnitFold({
             repository={repository}
             number={number}
             linkPrefix={linkPrefix}
-            approved={approvedPulls}
+            approved={done?.approved}
+            own={done?.own}
           >
             {/* The line above may cut a long title short. */}
             <p className="text-base font-medium text-primary">{unit.title}</p>
@@ -455,6 +456,7 @@ export function UnitMembers({
   linkPrefix,
   edit,
   approved = [],
+  own = [],
   children,
 }: {
   unit: Unit;
@@ -465,14 +467,17 @@ export function UnitMembers({
   edit?: MemberEdit;
   /** Its open pull requests the reader approved: done work, listed apart. */
   approved?: number[];
+  /** The reader's own open pull requests not approved, listed apart. */
+  own?: number[];
   children?: ReactNode;
 }) {
   // A member row has room for its Remove button when the unit can change.
   const row = edit?.remove ? "local-group-member" : "local-group-member local-unit-member";
-  // Done work (merged, closed or approved) is listed apart from what is
-  // left to review.
-  const open = splitDone(unit.pull_requests, approved).toReview;
-  const done = unit.pull_requests.filter((p) => !open.includes(p));
+  // Done work (merged, closed or approved) and the reader's own are listed
+  // apart from what is left to review.
+  const split = splitDone(unit.pull_requests, approved, own);
+  const open = split.toReview;
+  const done = unit.pull_requests.filter((p) => !open.includes(p) && !split.own.includes(p));
   const pullRow = (p: UnitPullRequest) => (
     <li key={p.number} className={row}>
       <span className="local-group-number">#{p.number}</span>
@@ -542,12 +547,15 @@ export function UnitMembers({
       ) : null}
       {/* Under the controls that made the change. */}
       {edit?.error}
-      {done.length === 0 ? (
+      {done.length === 0 && split.own.length === 0 ? (
         <UnitList label="Pull requests">{open.map(pullRow)}</UnitList>
       ) : (
         <>
           {open.length > 0 ? <UnitList label="To review">{open.map(pullRow)}</UnitList> : null}
-          <UnitList label="Done">{done.map(pullRow)}</UnitList>
+          {split.own.length > 0 ? (
+            <UnitList label="Yours">{split.own.map(pullRow)}</UnitList>
+          ) : null}
+          {done.length > 0 ? <UnitList label="Done">{done.map(pullRow)}</UnitList> : null}
         </>
       )}
       {unit.commits?.length ? (
@@ -740,6 +748,7 @@ export function UnitAbout({
   linkPrefix,
   edit,
   approved,
+  own,
 }: {
   read: ReturnType<typeof useUnit>;
   intent: string;
@@ -749,6 +758,8 @@ export function UnitAbout({
   edit?: MemberEdit;
   /** Its open pull requests the reader approved. */
   approved?: number[];
+  /** The reader's own open pull requests not approved: not to review. */
+  own?: number[];
 }) {
   const [open, setOpen] = useState(false);
   // "Edit unit" opens the members and moves to their controls once drawn.
@@ -777,7 +788,7 @@ export function UnitAbout({
           <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
           <span>
             {unit
-              ? `${unitCounts(unit, issueCount, approved)}${
+              ? `${unitCounts(unit, issueCount, { approved, own })}${
                   unit.sessions.length > 0
                     ? ` · ${count(unit.sessions.length, "session", "sessions")}`
                     : ""
@@ -814,6 +825,7 @@ export function UnitAbout({
               linkPrefix={linkPrefix}
               edit={edit}
               approved={approved}
+              own={own}
             />
           ) : failed ? (
             <p className="local-unit-head text-base text-secondary">

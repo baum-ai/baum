@@ -81,6 +81,10 @@ func (e *Error) Error() string { return e.Err.Error() }
 // its evidence would not be what was confirmed.
 var ErrHeadChanged = errors.New("pull request head changed")
 
+// ErrPromptsChanged: a retry of a version's details would write them with
+// other prompts than the version's, so the review must be generated again.
+var ErrPromptsChanged = errors.New("the review prompts changed since this review was written; regenerate the review to use them")
+
 func (e *Error) Unwrap() error        { return e.Err }
 func (e *Error) Is(target error) bool { return e.headChanged && target == ErrHeadChanged }
 
@@ -329,7 +333,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 				changed = strings.HasSuffix(promptVersion, prompt.CustomSuffix)
 			}
 			if changed {
-				return result, fail(CategoryInput, errors.New("the review prompts changed since this review was written; regenerate the review to use them"))
+				return result, &Error{Category: CategoryInput, Err: ErrPromptsChanged}
 			}
 		}
 	} else {
