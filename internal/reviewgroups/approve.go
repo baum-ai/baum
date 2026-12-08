@@ -66,6 +66,20 @@ func ApprovedAt(reviews *uistate.Store, repository string, number int, head stri
 	return err == nil && approvedAt(record.Value, head)
 }
 
+// MemberVerdict is what the reader did about an open member at head, as
+// UnitOutdated reads it: SkipApproved, SkipChangesRequested, or "" when it
+// is left to review (also without reviews, or when its record cannot be read).
+func MemberVerdict(reviews *uistate.Store, repository string, number int, head string) string {
+	if reviews == nil || head == "" {
+		return ""
+	}
+	record, err := reviews.Read("review", reviewKey(repository, number))
+	if err != nil {
+		return ""
+	}
+	return verdictSkip(record.Value, head, false)
+}
+
 // unitApprovalClient is the client the daemon's writes to review records
 // are made as, beside the app windows' own.
 const unitApprovalClient = "daemon-unit-approval"

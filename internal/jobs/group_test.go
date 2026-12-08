@@ -23,6 +23,7 @@ import (
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/store"
+	"github.com/baum-ai/baum/internal/uistate"
 )
 
 // A group job is keyed by its group, never by a pull request: it runs beside
@@ -480,31 +481,122 @@ func TestPrepareDetailsChecksAGroupVersion(t *testing.T) {
 	}
 }
 
-// Once a unit's retry has read its evidence, it stands down unless that is
-// what the version read: the same commits without a pull request and, when
-// the version recorded them, the same approved members.
-func TestReadChanged(t *testing.T) {
-	version := reviewgroups.Summary{ReviewedCommits: []string{"a", "b"}, ReviewedApproved: []int{2}}
+// Once a unit's retry has read its evidence, it stands down unless the
+// commits without a pull request are those the version read; before, only a
+// commit the version read and the unit no longer holds counts, as the
+// version may have read only some.
+func TestCommitsChanged(t *testing.T) {
+	version := reviewgroups.Summary{ReviewedCommits: []string{"a", "b"}}
 	for _, test := range []struct {
-		name     string
-		commits  []string
-		approved []int
-		all      bool
-		changed  bool
+		name    string
+		commits []string
+		all     bool
+		changed bool
 	}{
-		{"same", []string{"b", "a"}, []int{2}, true, false},
-		{"a commit left", []string{"a"}, []int{2}, false, true},
-		{"a commit joined, before the read", []string{"a", "b", "c"}, []int{2}, false, false},
-		{"a commit joined, once read", []string{"a", "b", "c"}, []int{2}, true, true},
-		{"an approval withdrawn", []string{"a", "b"}, nil, true, true},
-		{"another approval", []string{"a", "b"}, []int{2, 3}, false, true},
+		{"same", []string{"b", "a"}, true, false},
+		{"a commit left", []string{"a"}, false, true},
+		{"a commit joined, before the read", []string{"a", "b", "c"}, false, false},
+		{"a commit joined, once read", []string{"a", "b", "c"}, true, true},
 	} {
-		if got := readChanged(version, test.commits, test.approved, test.all); got != test.changed {
+		if got := commitsChanged(version, test.commits, test.all); got != test.changed {
 			t.Errorf("%s: changed %v", test.name, got)
 		}
 	}
-	if readChanged(reviewgroups.Summary{}, nil, []int{4}, true) {
-		t.Error("a version that recorded no approvals was taken as changed")
+}
+
+// A unit's retry stands down on the reader's approvals exactly when its page
+// calls the review outdated by them: they changed among its open members
+// while one is left to review. A member approved and since merged, or the
+// last open member approved, does not block it.
+func TestPrepareDetailsFollowsTheUnitsApprovals(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	pr := func(n int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{{Title: "Notes", Intent: "Keep notes.", Members: []reviewgroups.Member{pr(1), pr(2)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := units[0].ID
+	saveReview(t, clone.CommonDir, 1)
+	saveReview(t, clone.CommonDir, 2)
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Groups = groups
+	local.Reviews = &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
+	// #1 answers merged once merged is set.
+	merged := false
+	local.Client = github.New(func(context.Context, string) (string, error) { return "fixture-token", nil }, github.Options{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"state":"open","head":{"sha":"first","repo":{"full_name":"owner/repo"}},"base":{"sha":"base"},"user":{"login":"author"}}`
+		if merged && strings.HasSuffix(r.URL.Path, "/pulls/1") {
+			body = `{"state":"closed","merged":true,"head":{"sha":"first","repo":{"full_name":"owner/repo"}},"base":{"sha":"base"},"user":{"login":"author"}}`
+		}
+		if strings.HasSuffix(r.URL.Path, "/permission") {
+			body = `{"permission":"write"}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})})
+	approve := func(number int) {
+		t.Helper()
+		value := fmt.Sprintf(`{"comments":[],"note":"","sent":[{"url":"https://github.com/owner/repo/pull/%d#r","event":"APPROVE","at":1,"head":"first","note":"","comments":[]}]}`, number)
+		if _, err := local.Reviews.Replace("review", fmt.Sprintf("owner/repo#%d", number), 0, "window-client-1:1", json.RawMessage(value)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version := 0
+	// publish saves a version of both members that read approved as approved.
+	publish := func(approved ...int) Item {
+		t.Helper()
+		version++
+		document := fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":"first","review_version":1},{"number":2,"head_sha":"first","review_version":1}]},"sections":[{"id":"sec_a","details":"failed"}]}`, version)
+		v := store.Version{Metadata: store.Metadata{Version: version, Head: "first", Backend: "claude", Model: "claude-opus-5-5"}, Document: []byte(document)}
+		if err := (reviewgroups.Publisher{Store: groups, Group: unit, Approved: approved}).Put(ctx, store.Key{}, store.Version{Metadata: store.Metadata{Version: version - 1}}, v); err != nil {
+			t.Fatal(err)
+		}
+		return Item{Clone: clone.ID, Group: unit, Kind: KindDetails, Version: version}
+	}
+	blocked := func(item Item) string {
+		t.Helper()
+		p, _, err := local.Prepare(ctx, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.BlockedReason
+	}
+	// The version read no approval; the reader approved #1 since, and #2 is
+	// still to review.
+	item := publish()
+	if reason := blocked(item); reason != "" {
+		t.Fatalf("nothing changed: %q", reason)
+	}
+	approve(1)
+	if reason := blocked(item); reason != ReasonHeadChanged {
+		t.Fatalf("an approval changed: %q", reason)
+	}
+	// The version read #1 approved; the reader approved #2, the last open
+	// member, since: nothing is left to review.
+	item = publish(1)
+	if reason := blocked(item); reason != "" {
+		t.Fatalf("the same approvals: %q", reason)
+	}
+	approve(2)
+	if reason := blocked(item); reason != "" {
+		t.Fatalf("the last open member approved: %q", reason)
+	}
+	// The version read #1 approved, which merged since; #2 is still to
+	// review as it was.
+	if _, err := local.Reviews.Replace("review", "owner/repo#2", 1, "window-client-1:2", json.RawMessage(`{"comments":[],"note":"","sent":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	item = publish(1)
+	merged = true
+	if reason := blocked(item); reason != "" {
+		t.Fatalf("an approved member merged: %q", reason)
 	}
 }
 

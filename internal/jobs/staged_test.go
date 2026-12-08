@@ -537,19 +537,25 @@ func TestANewGroupReviewSupersedesADetailsRetry(t *testing.T) {
 	}
 	<-f.started
 	waitState(t, q, retry[0].ID, "running")
-	for _, item := range []Item{{Clone: "clone", Group: "g1"}, {Clone: "clone", Group: "g2"}} {
-		if _, err := q.Generate(ctx, []Item{item}, "single", false); err != nil {
-			t.Fatal(err)
+	notCancelled := func(what string) {
+		t.Helper()
+		for _, j := range q.List() {
+			if j.ID == retry[0].ID && j.State == "cancelled" {
+				t.Fatalf("%s superseded the retry", what)
+			}
 		}
 	}
-	for _, j := range q.List() {
-		if j.ID == retry[0].ID && j.State == "cancelled" {
-			t.Fatal("a review of the same members, or of another group, superseded the retry")
-		}
+	if _, err := q.Generate(ctx, []Item{{Clone: "clone", Group: "g1"}}, "single", false); err != nil {
+		t.Fatal(err)
 	}
+	notCancelled("a review of the same members")
 	f.mu.Lock()
 	f.members = "1@first,2@second"
 	f.mu.Unlock()
+	if _, err := q.Generate(ctx, []Item{{Clone: "clone", Group: "g2"}}, "single", false); err != nil {
+		t.Fatal(err)
+	}
+	notCancelled("a review of another group's members")
 	if _, err := q.Generate(ctx, []Item{{Clone: "clone", Group: "g1"}}, "single", false); err != nil {
 		t.Fatal(err)
 	}

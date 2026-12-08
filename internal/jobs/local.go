@@ -243,7 +243,7 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	switch {
 	case e != nil || latest.Metadata.Version != item.Version:
 		p.BlockedReason = ReasonVersionChanged
-	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && (!reviewedMembers(latest.Document, p.Members) || readChanged(read, preparedCommits(p), preparedApproved(p), false))):
+	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && (!reviewedMembers(latest.Document, p.Members) || commitsChanged(read, preparedCommits(p), false) || l.approvalsChanged(p, read))):
 		p.BlockedReason = ReasonHeadChanged
 	case p.BaseSHA != "" && latest.Metadata.Base != p.BaseSHA:
 		p.BlockedReason = ReasonBaseChanged
@@ -294,40 +294,60 @@ func reviewedMembers(document []byte, members string) bool {
 	return slices.Equal(reviewed, current)
 }
 
-// readChanged reports whether a unit's version read other evidence than the
-// commits without a pull request and the approved members a retry would
-// read now: its details would then be written from evidence the rest of the
-// version did not see. Before the run (all false) commits holds every commit
-// of the unit, of which the version may have read only some within its
-// evidence share, so only commits it read and the unit no longer holds
-// count; once the run has read them (all) the commits must be the same.
-// A version made before approvals were recorded is not checked for them.
-func readChanged(version reviewgroups.Summary, commits []string, approved []int, all bool) bool {
-	same := func(a, b []string) bool {
-		a, b = slices.Clone(a), slices.Clone(b)
+// commitsChanged reports whether a unit's version read other commits
+// without a pull request than a retry would read now: its details would then
+// be written from evidence the rest of the version did not see. Before the
+// run (all false) commits holds every commit of the unit, of which the
+// version may have read only some within its evidence share, so only commits
+// it read and the unit no longer holds count; once the run has read them
+// (all) they must be the same.
+func commitsChanged(version reviewgroups.Summary, commits []string, all bool) bool {
+	if all {
+		a, b := slices.Clone(version.ReviewedCommits), slices.Clone(commits)
 		slices.Sort(a)
 		slices.Sort(b)
-		return slices.Equal(a, b)
-	}
-	if all && !same(version.ReviewedCommits, commits) {
-		return true
+		if !slices.Equal(a, b) {
+			return true
+		}
 	}
 	for _, sha := range version.ReviewedCommits {
 		if !slices.Contains(commits, sha) {
 			return true
 		}
 	}
-	if version.ReviewedApproved == nil {
+	return false
+}
+
+// approvalsChanged reports whether a unit's version is outdated by the
+// reader's approvals, by the rule its page uses (reviewgroups.UnitOutdated):
+// the approvals of its open members changed while one is left to review.
+// A merged member, or one that merged since, counts for nothing. Only a
+// unit is checked.
+func (l *Local) approvalsChanged(p Prepared, version reviewgroups.Summary) bool {
+	if !p.Unit {
 		return false
 	}
-	numbers := func(ns []int) []string {
-		out := make([]string, len(ns))
-		for i, n := range ns {
-			out[i] = strconv.Itoa(n)
-		}
-		return out
+	members, err := groupMembers(p.Members)
+	if err != nil {
+		return true
 	}
-	return !same(numbers(version.ReviewedApproved), numbers(approved))
+	merged := map[int]bool{}
+	for part := range strings.SplitSeq(p.Done, ",") {
+		number, status, _ := strings.Cut(part, ":")
+		if n, err := strconv.Atoi(number); err == nil && status == reviewgroups.StateMerged {
+			merged[n] = true
+		}
+	}
+	numbers := make([]int, 0, len(members))
+	heads, verdicts := map[int]string{}, map[int]string{}
+	for _, m := range members {
+		numbers = append(numbers, m.Number)
+		heads[m.Number] = m.Head
+		if !merged[m.Number] {
+			verdicts[m.Number] = reviewgroups.MemberVerdict(l.Reviews, p.Repository, m.Number, m.Head)
+		}
+	}
+	return reviewgroups.UnitOutdated(numbers, version.Reviewed, heads, nil, verdicts, version.ReviewedApproved)
 }
 
 // preparedCommits are Prepared.Commits, the unit's commits without a pull
@@ -337,18 +357,6 @@ func preparedCommits(p Prepared) []string {
 		return nil
 	}
 	return strings.Split(p.Commits, ",")
-}
-
-// preparedApproved are the members Prepared.Done marks approved.
-func preparedApproved(p Prepared) []int {
-	var out []int
-	for part := range strings.SplitSeq(p.Done, ",") {
-		number, status, _ := strings.Cut(part, ":")
-		if n, err := strconv.Atoi(number); err == nil && status == reviewgroups.StatusApproved {
-			out = append(out, n)
-		}
-	}
-	return out
 }
 
 // pull is what preparation reads of a pull request from GitHub.
@@ -611,14 +619,15 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 				approved = append(approved, m.Number)
 			}
 		}
-		// A retry of a unit's details reads what its version read, or stands
-		// down.
+		// A retry of a unit's details reads the commits its version read, or
+		// stands down. (Its approvals are those it was prepared with, which
+		// confirmed checked.)
 		if p.Kind == KindDetails {
 			version, err := l.Groups.Summary(ctx, p.Group)
 			if err != nil {
 				return nil, err
 			}
-			if readChanged(version, commits, approved, true) {
+			if commitsChanged(version, commits, true) {
 				return nil, &BlockedError{ReasonHeadChanged}
 			}
 		}
