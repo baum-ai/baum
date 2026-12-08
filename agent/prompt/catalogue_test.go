@@ -20,17 +20,17 @@ var backends = []string{agent.BackendClaude, agent.BackendAnthropic, agent.Backe
 // digests of the built-in texts; update them with the prompt versions.
 var baseline = map[string]string{
 	"claude review":       "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
-	"claude group":        "25e5ca654e5f6e50a7eb8b31e7ac35fe107dfb89c6faaca94c0ab0819d3d8ae5",
-	"claude staged":       "20577aacd326cf267c58b66ee5f311fd5269f588bc9aeb994df5777055004269",
+	"claude unit":         "2756a9406681a192cdcd8eaf3cfc23fd7f93b7e05d475e5023ce7a863f88d1f2",
+	"claude staged":       "80900ad9c75ad68abc24668a093309720aeebbd391fe184450cf9342f2622ec1",
 	"anthropic review":    "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
-	"anthropic group":     "25e5ca654e5f6e50a7eb8b31e7ac35fe107dfb89c6faaca94c0ab0819d3d8ae5",
-	"anthropic staged":    "20577aacd326cf267c58b66ee5f311fd5269f588bc9aeb994df5777055004269",
+	"anthropic unit":      "2756a9406681a192cdcd8eaf3cfc23fd7f93b7e05d475e5023ce7a863f88d1f2",
+	"anthropic staged":    "80900ad9c75ad68abc24668a093309720aeebbd391fe184450cf9342f2622ec1",
 	"codex review":        "98aa0b576212d2d4a09a4f22fa489ccadcdb8e984341a0255d2eebde22310d09",
-	"codex group":         "753d3250ff6c10f62e2d000cc280946ce02377fcf025be4f45deea4a24e15fe3",
-	"codex staged":        "9b0107271f1e54414fc05284752ab2c1570accaa66d641133dea18ab97c6721b",
+	"codex unit":          "de1f0b0d1fe61d2678eb0fe590efe73f9a58c8555f9d38d280d21e0eff023497",
+	"codex staged":        "739814bedf037f61f2cef7f1f74a53cdfa140fe2e20855c2ee650adb289d9af4",
 	"cursor-agent review": "d5998d7816dd1f46a8649fe185259d8d457fd1969246d8ed56f043258999c269",
-	"cursor-agent group":  "3d0a6153c400e943252ce317c4cc0e4939f4e90087bfeb6dfa1e8e7a22dc4129",
-	"cursor-agent staged": "fbe1aded2dfd446ba70d8fdaf95085df1e90ac4d7e4ccfc0ce76bd603baaa3c9",
+	"cursor-agent unit":   "89ed7a0849774ca767f40e444f78c63b0ccb8fccd9aaa1e5cbf940f3ab6d14e7",
+	"cursor-agent staged": "9fc4885b4c686c6056a1638ed1fa0561ff0f63a1c05f263a33a72ee01890c051",
 	"fix 0":               "fe66f520877324fce47415babd1b6a499ae14439c3b54228110ac37e642370ee",
 	"fix 1":               "fb8a3cbd108bfcf1a9a3ddc8fa27cb32c5cd9617d20c69cde9af0cd389334871",
 	"fix 2":               "ee1eb9f72e6c822e23501fb2c5dd47fae531f0c736ee5aea598397604af93d2e",
@@ -62,9 +62,9 @@ func TestZeroValueMatchesPreviousOutput(t *testing.T) {
 			t.Errorf("%s review: %v %q %s", b, err, p.Version, p.Digest)
 		}
 		for _, o := range []prompt.Overrides{nil, {}, {prompt.IDReviewGroup: "", prompt.IDFix: ""}} {
-			g, err := prompt.GroupPrompts{Overrides: o}.Instructions(ctx, b)
-			if err != nil || g.Version != prompt.GroupVersion || g.Digest != baseline[b+" group"] {
-				t.Errorf("%s group: %v %q %s", b, err, g.Version, g.Digest)
+			u, err := prompt.UnitPrompts{Overrides: o}.StagedInstructions(ctx, b)
+			if err != nil || u.Version != prompt.UnitVersion || u.Digest != baseline[b+" unit"] {
+				t.Errorf("%s unit: %v %q %s", b, err, u.Version, u.Digest)
 			}
 			s, err := prompt.StagedPrompts{Overrides: o}.StagedInstructions(ctx, b)
 			if err != nil || s.Version != prompt.StagedVersion || s.Digest != baseline[b+" staged"] {
@@ -88,25 +88,27 @@ func TestZeroValueMatchesPreviousOutput(t *testing.T) {
 func TestOverridesAreUsed(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range backends {
-		submit := readFile(t, map[string]string{"claude": "submit-claude.md", "anthropic": "submit-claude.md", "codex": "submit-codex.md", "cursor-agent": "submit-cursor.md"}[b])
 		stageSubmit := readFile(t, map[string]string{"claude": "submit-stage-claude.md", "anthropic": "submit-stage-claude.md", "codex": "submit-stage-codex.md", "cursor-agent": "submit-stage-cursor.md"}[b])
 
-		// group: one text before the Submitting heading, with and without a
-		// trailing newline
-		for _, text := range []string{"MY GROUP\n", "MY GROUP"} {
-			g, _ := prompt.GroupPrompts{Overrides: prompt.Overrides{prompt.IDReviewGroup: text}}.Instructions(ctx, b)
-			if g.Body != "MY GROUP\n## 10. Submitting\n\n"+submit || g.Version != prompt.GroupVersion+"+custom" || g.Digest != sha(g.Body) {
-				t.Errorf("%s group override: %q %q", b, g.Version, g.Body)
+		// unit: its text follows the shared text, with and without a
+		// trailing newline; a staged override applies to it too
+		def, _ := prompt.StagedPrompts{}.StagedInstructions(ctx, b)
+		for _, text := range []string{"MY UNIT\n", "MY UNIT"} {
+			u, _ := prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDReviewGroup: text}}.StagedInstructions(ctx, b)
+			if u.Shared != def.Shared+"\nMY UNIT\n" || u.Outline != def.Outline || u.Version != prompt.UnitVersion+"+custom" {
+				t.Errorf("%s unit override: %q %q", b, u.Version, u.Shared)
 			}
 		}
-		// a fix or staged override does not touch the group
-		g, _ := prompt.GroupPrompts{Overrides: prompt.Overrides{prompt.IDFix: "x", prompt.IDReviewStagedShared: "x"}}.Instructions(ctx, b)
-		if g.Digest != baseline[b+" group"] || g.Version != prompt.GroupVersion {
-			t.Errorf("%s: unrelated overrides changed the group", b)
+		u, _ := prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDReviewStagedOutline: "MINE"}}.StagedInstructions(ctx, b)
+		if !strings.HasPrefix(u.Outline, "MINE\n") || u.Version != prompt.UnitVersion+"+custom" {
+			t.Errorf("%s: a staged override did not reach the unit", b)
+		}
+		u, _ = prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDFix: "x"}}.StagedInstructions(ctx, b)
+		if u.Digest != baseline[b+" unit"] || u.Version != prompt.UnitVersion {
+			t.Errorf("%s: an unrelated override changed the unit", b)
 		}
 
 		// staged: each of the four parts
-		def, _ := prompt.StagedPrompts{}.StagedInstructions(ctx, b)
 		for _, id := range []prompt.ID{prompt.IDReviewStagedShared, prompt.IDReviewStagedOutline, prompt.IDReviewStagedDetails, prompt.IDReviewStagedContext} {
 			s, err := prompt.StagedPrompts{Overrides: prompt.Overrides{id: "CUSTOM"}}.StagedInstructions(ctx, b)
 			if err != nil || s.Version != prompt.StagedVersion+"+custom" {
@@ -147,7 +149,7 @@ func TestOverridesAreUsed(t *testing.T) {
 				}
 			}
 			h := sha256.New()
-			for _, x := range []string{s.Shared, s.Outline, s.Details, s.Context} {
+			for _, x := range []string{s.Shared, s.Outline, s.OutlineUnits, s.Details, s.Context} {
 				h.Write([]byte(x + "\x00"))
 			}
 			if s.Digest != hex.EncodeToString(h.Sum(nil)) || s.Digest == def.Digest {
@@ -216,11 +218,9 @@ func TestCatalogue(t *testing.T) {
 	if _, ok := prompt.Lookup("nope"); ok {
 		t.Error("unknown id found")
 	}
-	// the group default is the review file without its heading, then the
-	// group file; the others are their files
-	review := strings.TrimSuffix(readFile(t, "review-public-v6.md"), "## 10. Submitting\n")
-	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != review+readFile(t, "group-public-v1.md") || e.DefaultVersion != prompt.GroupVersion {
-		t.Error("group default")
+	// the defaults are their files
+	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != readFile(t, "review-unit-public-v2.md") || e.DefaultVersion != prompt.UnitVersion {
+		t.Error("unit default")
 	}
 	if e, _ := prompt.Lookup(prompt.IDReviewStagedOutline); e.Default+"## Submitting\n" != readFile(t, "review-outline-public-v1.md") {
 		t.Error("outline default")
@@ -250,7 +250,7 @@ func TestCatalogue(t *testing.T) {
 
 func TestSafetyRulesPerEntry(t *testing.T) {
 	want := map[prompt.ID][]string{
-		prompt.IDReviewGroup:         {"review-group.untrusted-data", "review-group.no-secrets", "review-group.run-directory", "review-group.restricted-sessions", "review-group.untrusted-member-reviews"},
+		prompt.IDReviewGroup:         {"review-group.run-directory", "review-group.untrusted-member-reviews", "review-group.untrusted-unit-evidence"},
 		prompt.IDReviewStagedShared:  {"review-staged-shared.untrusted-data", "review-staged-shared.no-secrets", "review-staged-shared.run-directory", "review-staged-shared.restricted-sessions"},
 		prompt.IDReviewStagedOutline: {"review-staged-outline.no-injected-instructions"},
 		prompt.IDReviewStagedDetails: {"review-staged-details.no-injected-instructions"},

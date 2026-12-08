@@ -8,10 +8,12 @@ import type {
   ReviewRailRow,
 } from "@baum/viewer/components/review-viewer";
 import { SideNavButton, SideNavNest } from "@baum/viewer/components/side-nav";
+import { Badge } from "@baum/viewer/components/ui";
 import {
   RISK_SCORE_MEANING,
   type ReviewDocument,
   type RiskScoreLevel,
+  type Section,
 } from "@baum/viewer/review-document";
 import type { Selection } from "@baum/viewer/review-selection";
 import { usePreferences } from "../preferences";
@@ -50,11 +52,22 @@ const TAB_LABEL = {
  *  through them: Overview, How it works with its sections nested, Files
  *  changed, then Decisions, Sessions and Commits as plain rows (`flatRail`)
  *  that open a pane listing their items. The keys that step through the rail
- *  step through the same rows, and through the sections and files. */
-export function useViewPlaces(): ReviewPlaces {
+ *  step through the same rows, and through the sections and files.
+ *
+ *  `sectionDone`, as the viewer's own prop, names a section of done work (a
+ *  unit review's section of merged or approved pull requests): its row is
+ *  muted and carries the name. */
+export function useViewPlaces({
+  sectionDone,
+}: {
+  sectionDone?: (section: Section) => string | null;
+} = {}): ReviewPlaces {
   // The latest document the viewer named, for the chips of its prose, which
   // are resolved without a context.
   const latest = useRef<ReviewDocument | null>(null);
+  // Read when the rail draws, so a new function each render keeps the places.
+  const done = useRef(sectionDone);
+  done.current = sectionDone;
   // How it works as one scrolling page is the reader's choice (Settings,
   // General); otherwise each section is a page of its own.
   const onePage = usePreferences().preferences.how_it_works === "one_page";
@@ -62,7 +75,15 @@ export function useViewPlaces(): ReviewPlaces {
     () => ({
       flatRail: true,
       ownFiles: true,
-      renderRail: (context) => <ViewRail context={context} />,
+      renderRail: (context) => (
+        <ViewRail
+          context={context}
+          sectionDone={(id) => {
+            const section = context.document?.sections.find((each) => each.id === id);
+            return section ? (done.current?.(section) ?? null) : null;
+          }}
+        />
+      ),
       railRows: (context) => railRows(context),
       steps: (selection, context) => {
         latest.current = context.document;
@@ -140,7 +161,13 @@ function railRows(context: ReviewPlaceContext): ReviewRailRow[] {
 
 /** The rail: the Overview, How it works with the sections under it, and Files
  *  changed. The viewer follows with Decisions, Sessions and Commits. */
-function ViewRail({ context }: { context: ReviewPlaceContext }) {
+function ViewRail({
+  context,
+  sectionDone,
+}: {
+  context: ReviewPlaceContext;
+  sectionDone: (id: string) => string | null;
+}) {
   const document = context.document;
   const { read } = useReadMarks(document);
   if (!document) return <EmptyRail context={context} />;
@@ -177,54 +204,59 @@ function ViewRail({ context }: { context: ReviewPlaceContext }) {
             }}
           />
           <SideNavNest id="review-sections">
-            {list.map((section, at) => (
-              <div
-                key={section.id}
-                title={
-                  section.obsolete ? "No longer in the pull request's latest commits" : undefined
-                }
-                className={cn(section.obsolete && "opacity-60 grayscale")}
-              >
-                {/* The routine sections follow the ones that want a look,
+            {list.map((section, at) => {
+              const done = section.obsolete ? null : sectionDone(section.id);
+              return (
+                <div
+                  key={section.id}
+                  title={
+                    section.obsolete ? "No longer in the pull request's latest commits" : undefined
+                  }
+                  className={cn(section.obsolete && "opacity-60 grayscale", done && "opacity-60")}
+                >
+                  {/* The routine sections follow the ones that want a look,
                     under their own quiet label. */}
-                {section.routine && !list[at - 1]?.routine ? (
-                  <p
-                    data-rail-group=""
-                    className="px-2 pt-2 pb-0.5 text-xs font-medium tracking-[0.08em] text-tertiary uppercase"
-                  >
-                    Low risk
-                  </p>
-                ) : null}
-                <SideNavButton
-                  label={section.title}
-                  wrap
-                  depth={1}
-                  active={place?.tab === "sections" && place.section === section.id}
-                  controls="review-section"
-                  aside={
-                    section.level || read.has(section.id) ? (
-                      <SectionMark level={section.level} read={read.has(section.id)} />
-                    ) : undefined
-                  }
-                  description={
-                    [
-                      section.level
-                        ? `Level ${section.level} of 5: ${RISK_SCORE_MEANING[section.level]}`
-                        : "",
-                      read.has(section.id) ? "Read" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(". ") || undefined
-                  }
-                  onSelect={() => {
-                    // On the one page the row scrolls to its section, also
-                    // when the address already names it.
-                    askJump(section.id);
-                    context.select(selectionOf({ tab: "sections", section: section.id }));
-                  }}
-                />
-              </div>
-            ))}
+                  {section.routine && !list[at - 1]?.routine ? (
+                    <p
+                      data-rail-group=""
+                      className="px-2 pt-2 pb-0.5 text-xs font-medium tracking-[0.08em] text-tertiary uppercase"
+                    >
+                      Low risk
+                    </p>
+                  ) : null}
+                  <SideNavButton
+                    label={section.title}
+                    wrap
+                    depth={1}
+                    active={place?.tab === "sections" && place.section === section.id}
+                    controls="review-section"
+                    aside={
+                      done ? (
+                        <Badge size="compact">{done}</Badge>
+                      ) : section.level || read.has(section.id) ? (
+                        <SectionMark level={section.level} read={read.has(section.id)} />
+                      ) : undefined
+                    }
+                    description={
+                      [
+                        section.level
+                          ? `Level ${section.level} of 5: ${RISK_SCORE_MEANING[section.level]}`
+                          : "",
+                        read.has(section.id) ? "Read" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(". ") || undefined
+                    }
+                    onSelect={() => {
+                      // On the one page the row scrolls to its section, also
+                      // when the address already names it.
+                      askJump(section.id);
+                      context.select(selectionOf({ tab: "sections", section: section.id }));
+                    }}
+                  />
+                </div>
+              );
+            })}
           </SideNavNest>
         </>
       ) : null}

@@ -18,8 +18,63 @@ export type Clone = {
      *  always fill (Settings › Tile library sets them); absent when none
      *  are. */
     tiles?: TileSettings | null;
+    /** The review unit scopers this repository runs side by side; absent
+     *  or null is DEFAULT_UNIT_SCOPERS. */
+    unit_scopers?: UnitScoper[] | null;
+    /** The one scoper an older app picked, on beside unit_scopers until
+     *  the next save stores the set. */
+    unit_scoper?: UnitScoper;
+    /** The time-window scoper's window in days, without Linear cycles;
+     *  absent is two weeks. */
+    unit_window_days?: number;
   };
 };
+/** What a repository's review units are made at: an agent session's goal,
+ *  a Linear issue, a Linear project, a sprint (a time window) or a feature. */
+export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window" | "feature";
+
+/** The review unit scopers a repository runs until it lists its own:
+ *  agent sessions and Linear issues and projects, not sprints or features. */
+export const DEFAULT_UNIT_SCOPERS: UnitScoper[] = ["session", "linear_issue", "linear_project"];
+
+/** The review unit scopers, in the order the setting lists them: what
+ *  each groups a repository's work by, named as the setting lists them and,
+ *  `one`, as a unit's badge names its scoper. */
+export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: string }[] = [
+  {
+    id: "session",
+    one: "Agent session",
+    name: "Agent sessions",
+    detail: "A session's goal and the pull requests it opened or committed to.",
+  },
+  {
+    id: "feature",
+    one: "Feature",
+    name: "Features",
+    detail: "Features from the feature log: each one's open pull requests, merged ones as context.",
+  },
+  {
+    id: "linear_issue",
+    one: "Linear issue",
+    name: "Linear issues",
+    detail:
+      "Issues with open pull requests: the pull requests and sessions of the last 30 days that name them.",
+  },
+  {
+    id: "linear_project",
+    one: "Linear project",
+    name: "Linear projects",
+    detail:
+      "The same work across a project's issues, with the project's description as the intent.",
+  },
+  {
+    id: "time_window",
+    one: "Sprint",
+    name: "Sprints",
+    detail:
+      "Work merged in a Linear cycle or a 1–4 week window, including commits without a pull request.",
+  },
+];
 /** A repository's tile settings: the library types pinned to it. */
 export type TileSettings = { types?: string[] };
 export type Repository = {
@@ -192,6 +247,22 @@ export type ReviewGroup = {
   /** A stack's overview, in place of a combined review; absent for a group a
    *  person made (and from an older daemon). */
   overview?: StackOverviewData;
+  /** A review unit read as a group: its kind, intent and the scoper that
+   *  made it. Its members and why they are in it are `api/units/<id>`'s. */
+  unit?: {
+    kind: string;
+    intent: string;
+    scoper: string;
+    /** How many commits without a pull request it holds; absent from an
+     *  older daemon. */
+    commits?: number;
+    /** Its pull requests that merged or closed unmerged, and its open ones
+     *  the reader approved at their current head; absent from an older
+     *  daemon. */
+    merged?: number[];
+    closed?: number[];
+    approved?: number[];
+  };
 };
 /** What a stack's page shows beside its pull requests, from their saved
  *  reviews. */
@@ -217,6 +288,158 @@ export function parseGroups(body: unknown): ReviewGroup[] {
   return (body as { available?: unknown } | null)?.available !== false && Array.isArray(list)
     ? (list as ReviewGroup[])
     : [];
+}
+/** A unit's pull requests by what is left: those still to review (open and
+ *  not approved by the reader), and its done work, approved or merged. */
+export function unitProgress(group: Pick<ReviewGroup, "members" | "unit">) {
+  const merged = group.unit?.merged ?? [];
+  const closed = group.unit?.closed ?? [];
+  return splitDone(
+    group.members.map((number) => ({
+      number,
+      state: merged.includes(number) ? "merged" : closed.includes(number) ? "closed" : "open",
+    })),
+    group.unit?.approved ?? [],
+  );
+}
+
+/** Pull requests by what is left: `toReview` (open, not in `approved`, the
+ *  reader's approvals) and the done ones, `approved`, `merged` and `closed`;
+ *  `open` is to review and approved. A state other than merged or closed is
+ *  open. */
+export function splitDone<P extends { number: number; state: string }>(
+  pulls: P[],
+  approved: number[],
+) {
+  const open = pulls.filter((p) => p.state !== "merged" && p.state !== "closed");
+  return {
+    open,
+    toReview: open.filter((p) => !approved.includes(p.number)),
+    approved: open.filter((p) => approved.includes(p.number)),
+    merged: pulls.filter((p) => p.state === "merged"),
+    closed: pulls.filter((p) => p.state === "closed"),
+  };
+}
+
+/** The label of a section of a unit's review that covers only done work:
+ *  "Merged" when every pull request it covers merged, "Closed" when they all
+ *  closed unmerged, else "Approved by you" when each is merged, closed or
+ *  approved. Null when one is to review or no longer in the unit. */
+export function doneSection(
+  group: Pick<ReviewGroup, "unit">,
+  pulls: number[] | undefined,
+): "Merged" | "Closed" | "Approved by you" | null {
+  const { merged = [], closed = [], approved = [] } = group.unit ?? {};
+  if (!pulls?.length) return null;
+  if (pulls.every((n) => merged.includes(n))) return "Merged";
+  if (pulls.every((n) => closed.includes(n))) return "Closed";
+  return pulls.every((n) => merged.includes(n) || closed.includes(n) || approved.includes(n))
+    ? "Approved by you"
+    : null;
+}
+
+/** A unit that asks the reader for no review: it has open pull requests and
+ *  the reader approved them all. */
+export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
+  const { open, toReview } = unitProgress(group);
+  return !!group.unit && open.length > 0 && toReview.length === 0;
+}
+
+/** A unit's label by what is left to review, then its done work:
+ *  ["Unit of 3", "4 merged"], or ["Unit", "2 approved"] once nothing is left.
+ *  `held`, the pull requests a list's row of it holds, narrows the count and
+ *  the approved ones to them (merged ones are in no list's row); `elsewhere`, those of its pull requests other rows of the list hold,
+ *  names those left to review: ["Unit of 2", "#7 in another row"]. */
+export function unitLabelParts(
+  group: Pick<ReviewGroup, "members" | "unit">,
+  held?: number[],
+  elsewhere: number[] = [],
+) {
+  const { toReview, approved, merged } = unitProgress(group);
+  const mine = <P extends { number: number }>(pulls: P[]) =>
+    held ? pulls.filter((p) => held.includes(p.number)) : pulls;
+  const here = mine(toReview);
+  const done = mine(approved);
+  const away = toReview.filter((p) => elsewhere.includes(p.number)).map((p) => `#${p.number}`);
+  return [
+    here.length > 0 ? `Unit of ${here.length}` : "Unit",
+    away.length > 0
+      ? `${away.join(", ")} in ${away.length > 1 ? "other rows" : "another row"}`
+      : "",
+    done.length > 0 ? `${done.length} approved` : "",
+    merged.length > 0 ? `${merged.length} merged` : "",
+  ].filter(Boolean);
+}
+
+/** A unit's label: "Unit of 3 · 4 merged". */
+export function unitLabel(group: Pick<ReviewGroup, "members" | "unit">) {
+  return unitLabelParts(group).join(" · ");
+}
+
+/** "Stack", "Unit" or "Group": what a review group is, in a word. */
+export function groupKind(group: Pick<ReviewGroup, "stack" | "unit">) {
+  return group.stack ? "Stack" : group.unit ? "Unit" : "Group";
+}
+/** The review groups that take a row of their own in a list of pull
+ *  requests, each with the rows it holds in member order. A pull request is
+ *  held by one row only: a group a person made first, then a review unit
+ *  (oldest first), then a stack. A unit takes a row only for two or more
+ *  pull requests no other row holds, so a pull request in several units, or
+ *  a unit's lone shown pull request, stays where it is; and a stack keeps
+ *  its row when every one of them is in it, for its merge order and
+ *  overview. Such a unit is reached from its pull requests' "Part of".
+ *  Without `units` (the Pull requests list unless the person turned its units
+ *  on) no unit takes a row; groups and stacks are as they were. */
+export function groupRows<R>(
+  groups: ReviewGroup[],
+  rows: R[],
+  pullOf: (row: R) => { repository: string; number: number },
+  { units = true }: { units?: boolean } = {},
+): { group: ReviewGroup; members: R[]; elsewhere: number[] }[] {
+  if (!units) groups = groups.filter((group) => !group.unit);
+  const rank = (group: ReviewGroup) => (group.stack ? 2 : group.unit ? 1 : 0);
+  const created = (group: ReviewGroup) => (group.unit ? Date.parse(group.created_at) || 0 : 0);
+  const held = new Set<R>();
+  const out: { group: ReviewGroup; members: R[]; elsewhere: number[] }[] = [];
+  for (const group of [...groups].sort((a, b) => rank(a) - rank(b) || created(a) - created(b))) {
+    const members = rows
+      .filter((row) => {
+        const pr = pullOf(row);
+        return (
+          !held.has(row) &&
+          sameRepository(pr.repository, group.repository) &&
+          group.members.includes(pr.number)
+        );
+      })
+      .sort(
+        (a, b) => group.members.indexOf(pullOf(a).number) - group.members.indexOf(pullOf(b).number),
+      );
+    if (members.length < (group.unit ? 2 : 1)) continue;
+    if (
+      group.unit &&
+      groups.some(
+        (stack) =>
+          stack.stack &&
+          sameRepository(stack.repository, group.repository) &&
+          members.every((m) => stack.members.includes(pullOf(m).number)),
+      )
+    )
+      continue;
+    for (const member of members) held.add(member);
+    out.push({ group, members, elsewhere: [] });
+  }
+  // What each row's group has in the other rows.
+  for (const line of out)
+    line.elsewhere = out
+      .filter((other) => other !== line)
+      .flatMap((other) => other.members.map(pullOf))
+      .filter(
+        (pr) =>
+          sameRepository(pr.repository, line.group.repository) &&
+          line.group.members.includes(pr.number),
+      )
+      .map((pr) => pr.number);
+  return out;
 }
 export function sameRepository(a: string, b: string) {
   return a.toLowerCase() === b.toLowerCase();
@@ -255,6 +478,10 @@ export type Provenance = {
   accounting?: Accounting;
   recorded_cost_usd: number | null;
   cost_reason?: string;
+  /** A group or unit version's pull requests, each at the head it read. */
+  members?: { number: number; head_sha: string; review_version: number }[];
+  /** A unit version's commits without a pull request. */
+  commits?: string[];
 };
 /** Evidence made available during a feature build, not proof every title was read. */
 export type BuildCoverage = {
@@ -296,6 +523,8 @@ export type Job = {
   /** A review group job names its group; its `pr` is 0. */
   group?: string;
   group_name?: string;
+  /** The group job's group is a review unit. */
+  unit?: boolean;
   members?: string;
   /** When the job last changed. */
   updated_at?: string;
@@ -404,6 +633,8 @@ const jobReasons: Record<string, string> = {
   members_changed:
     "The pull requests in the group kept changing while its review waited. Generate it again.",
   group_removed: "The review group was deleted, or its stack dissolved, before its review ran.",
+  members_moved:
+    "A pull request in the unit got new commits before its review ran. The unit is reviewed again once that pull request's review is done.",
   members_need_reviews:
     "A pull request's own review failed or was cancelled, and the group review builds on it. Generate it again to retry.",
   fork: "The pull request's branch is in a fork, which baum never pushes to.",

@@ -176,7 +176,8 @@ the transcript changes; other skips only when it changes.
   with others.
 - `capture_attempt`: the ledger of calls (backend, model, full or extend,
   reservation, cost, tokens, state, failure reason, rejected replies), with the `stage` that made the call
-  (`capture`, a feature log stage, `decision_relevance`, or `stack_summary`)
+  (`capture`, a feature log stage, `decision_relevance`, `session_scope`,
+  `session_unit` or `stack_summary`)
   and the `item` it was about. `Calls` makes one such call for another part
   of the daemon, a stack's summary (`internal/reviewgroups`, item
   `group:<id>`): the backend and model resolved as capture's, the cost
@@ -306,7 +307,7 @@ a save, an attempt beginning or settling; the beginning is what shows
 "Capturing…", and the settling ends it when no save or skip follows); the
 daemon publishes the app's `decisions` event, which carries no data, with it,
 and also after the settings or a repository's are saved. The settings are
-`preferences.decisions` (`enabled`, `backend` and `model`), served only by
+`preferences.decisions` (`enabled`, `scope`, `backend` and `model`), served only by
 `GET` and `PUT /api/settings/decisions` (in `internal/uiserver`), which add
 `EffectiveModel`: the backend and model a capture would use, resolved by the
 same helper a capture uses, `auto` included, and whether the chosen model is
@@ -316,7 +317,8 @@ unknown (empty) and ignores nothing. `baum internal reviews show` reports the
 chosen backend and model as `decisions_chosen_backend` and `decisions_model`,
 and the effective ones as `decisions_backend`, `decisions_effective_model`
 and `decisions_model_ignored`; `baum internal reviews set --decisions-backend`
-and `--decisions-model` change them. A repository's own setting is `settings.decisions`,
+and `--decisions-model` change them; `session_scope` and
+`--session-scope` show and change the session scope switch. A repository's own setting is `settings.decisions`,
 through the repository settings API. Analytics counts capture's calls in
 the ledger (`Store.Ledger`) under baum's work.
 
@@ -392,7 +394,11 @@ marking the features they placed sessions in:
 - every 15 minutes, the commits within the session window of now, which a
   session still running may yet link to, read from the clone without
   fetching, at the head their commits were recorded at;
-- once a day, every commit of the last 7 days.
+- once a day, every commit of the last 7 days;
+- once after the linking rules change (`LinkVersion` rises, recorded as
+  `pull_sync.link_version`), every commit since the repository's activation,
+  so commits past the 7 days get the links the new rules find. Older
+  commits keep the links they had.
 
 A 15-minute re-link without fresh commits reads no session when its commits,
 the session stores it reads (`sessions.Discovery`'s fingerprint) and the
@@ -775,7 +781,8 @@ with no estimate, as every requested run does.
   paths of every pull request due, as a sync does, and, before it places
   any, links to this machine's sessions those of the commits it read that
   were made in the last 7 days (`FeatureLookback`), as a sync links its
-  fresh commits; older commits are not linked.
+  fresh commits; older commits are linked only by the one-time pass over
+  every commit since activation that follows a rules change (`LinkVersion`).
 - **No cap.** As for a requested review, there is no spending cap and
   nothing about the price stops a build: a model with no price runs as any
   other, and the build runs to the end. Costs are recorded at API prices
@@ -883,7 +890,8 @@ paths as a build does.
 
 - `pull_request`, `pull_commit`, `pull_sync`: the listed pull requests with
   their paths at a head and failed reads, their commits, and the listing's
-  ETag, cursor, activation, last full re-link and history listing.
+  ETag, cursor, activation, last full re-link, history listing and the
+  linking rules' version of the last re-link since activation.
 - `session_commit`: each session linked to a commit, with the method and
   confidence.
 - `feature_judgment`, `feature_decision`, `feature_reconcile`,
@@ -906,6 +914,471 @@ paths as a build does.
 These rows are not pruned. Only placement, text, consolidation and a build
 write features, except `SeedSample`, which fills a store of the tour's sample
 project (`internal/sampleapp`) as a build would have left it.
+
+## Session scope signals
+
+`Store.ScopeSignals` reads, without a model, what one root session set out to
+do and what it produced, for the session scope prompt and the session scoper
+of review units. It takes the session's mapped graph and reads the rest from
+the store; it stores nothing, so a call after the session changed reads the
+change. The graph is vendor-neutral, so Claude Code, Codex and Cursor
+sessions read alike. Subagent work is in the graph for Claude Code and
+Cursor. A Codex subagent is a rollout of its own, which
+`livesessions.Locate` leaves out; `livesessions.LocateTree` reads it too, at
+the cost of a scan of the first record of every rollout in the store.
+
+- **Prompts:** the person's prompts to the root session in order, the first
+  one, then the steering ones, as decision capture reads them
+  (`decisions.HumanText`): wrapper text stripped, slash commands as typed
+  (`/review focus on the tests`), and no compaction summaries, notifications,
+  bash-mode input or other agents' messages (`<agent-message>`,
+  `<cross-session-message>`). Subagent prompts are the agent's and are left
+  out. The text is not redacted; a caller that sends it to a model redacts it
+  as capture does.
+- **Branches:** every branch the root session and its subagents recorded, each
+  session's own branch first, then the branch changes in time order. The
+  repository's default branch (as its pull requests name it, else `main` and
+  `master`) is left out.
+- **Pull requests:** those a successful `gh pr create` command or
+  `create_pull_request` tool call anywhere in the tree reported creating, read
+  from the GitHub URL in its output, and those holding a commit linked to the
+  session by more than a heuristic: a link on edited files
+  (`files_overlap`) or a session's start commit (`start_commit`), and a
+  co-author trailer, add none (PRODUCT.md, "Attribution"). A pull request counts for every session that created it or
+  contributed a linked commit. A failed call, one whose result reports a
+  non-zero exit or gh's "already exists", creates none. A Codex command that
+  yielded while it ran is read through the `write_stdin` and `wait` polls of
+  its process that follow it. The command is parsed as shell: gh is the
+  program by any path (`$S/bin/gh` too) or a variable naming it (`$GH`), and a
+  mention in a quoted argument or heredoc is no command. Codex code-mode
+  programs come with their commands extracted and are parsed alike; the call's
+  text is matched only when no command could be read or it does not parse.
+  Title, state and branch come from the feature log's listing.
+- **Commits:** the session's links in `session_commit`, with their method and
+  confidence.
+- **Issue keys:** issue keys (`bundle.ExtractReferences`) in the prompts, the
+  branches and the pull requests' titles and branches, with where each
+  appeared. A lower-case key opening a segment of a branch name
+  (`paul/eng-123-fix`, as Linear writes it) counts too, but not one inside a
+  segment (`setup-go-7.1.0`). Prompts and titles name many things shaped
+  like keys (`UTF-8`, `SHA-256`, `GPT-6`, `DNS-01`), so a key found only in
+  prompts or pull request titles is kept when its prefix is one the
+  session's branches or its pull requests' branches use, or one the branches
+  of the repository's 500 most recent pull requests open with (read under
+  the spelling the feature log activated it with). A team that writes keys
+  only in pull request titles, never in branches, gets no title keys here;
+  with Linear connected, the units API still lists them as `named_by`
+  (`reviewgroups` README).
+- **Decisions:** the session's current decisions.
+
+A signal that could not be read is null and named in `missing` with why:
+`transcript_unavailable` (no graph: prompts and branches), `not_recorded`
+(no branch recorded), `not_linked` (the feature log never finished a full
+link of the repository's commits, `pull_sync.relinked_at`), and
+`not_captured` or the capture's skip reason (decisions never extracted). A
+signal that was read and holds nothing is an empty list. Pull requests read
+from one source only (the transcript's created ones, or the linked commits'
+ones) are kept and still named in `missing` with why the other is unknown;
+so are the decisions of an earlier extraction when a later capture was
+skipped, with its skip reason.
+
+`Fingerprint` hashes every other field except the pull requests' states, so
+a caller can tell whether the scope changed; a merge alone does not change
+it.
+
+## Session scope
+
+`Scopes` names what each root session set out to do, for review units: an
+intent of one sentence (two at most), a title of a few words, a kind
+(`reviewgroups.Kind`: `feature`, `fix`, `refactor`, `chore` or
+`investigation`) and `other_work`, the titles of unrelated work the session
+also did, empty when there is none, which tells the session scoper to split
+a unit of that session alone. It is one short call per session with the
+published prompt `prompts/session-scope-public-v1.txt`
+(`session-scope-public-v1`), apart from decision extraction, made from the
+session's scope signals (above), never the transcript itself. The session is
+read with `livesessions.LocateTree`, so a Codex session's subagent rollouts
+count too; a transcript that cannot be read, is gone or is over 64 MiB
+leaves the signals the store holds (pull requests, commits, decisions).
+
+- **When.** The scheduler queues a session's scope once it ended, or once it
+  has not been running for 30 minutes, once per last activity, behind its
+  capture so the scope reads its decisions; a capture that saves decisions
+  after that queues it again. One that failed, or found no backend, is
+  queued again 10 minutes later. A review that needs a session's scope calls
+  `Ensure`: the stored scope, even when the session changed since (the idle
+  run updates it), else one extracted then, within 2 minutes in all. While
+  another extraction runs, `Ensure` does not wait and gives none. A session
+  whose scope cannot be made gives none, and the review goes on without it.
+- **Cached.** The scope is kept with the signals' fingerprint and extracted
+  again only when the fingerprint changes. A session with neither prompts nor
+  pull requests is skipped (`no_signals`) without a call, as is one of a
+  single prompt that produced no pull request, linked commit or decision
+  (`no_work`: a greeting, a quick question) and baum's own generation
+  runs. Failed calls are tried again after 10 minutes, at most 3
+  times per fingerprint; the earlier scope stays meanwhile. One extraction
+  runs at a time.
+- **Gate.** It runs where decision capture runs (Gate, above) unless
+  `preferences.decisions.scope` is false. It is on by default.
+- **The call.** Backend, model, reservation and ledger are capture's (steps
+  6 to 8), as a plain completion without tools, bounded to 2 minutes. The
+  ledger records it with stage `session_scope`, item
+  `session:<agent>:<id>` and no session, so it never throttles the session's
+  capture. The message is JSON: the person's prompts (the first cut at 4,000
+  characters and the others at 1,200, at most 24 kept from both ends), the
+  branches, the pull requests with their titles, the number of linked
+  commits, the issue keys, the latest 30 decisions and the missing signals.
+  Prompts, branches and titles are redacted as a transcript is. The prompt
+  treats all of it as data. A reply with another kind, an empty or overlong
+  title (80 characters) or intent (300), or more than 5 pieces of other work
+  fails.
+- **Stored.** `session_scope` keeps, per session, the latest scope (kind,
+  title, intent, other work, the numbers of the pull requests the session
+  created, the signals' issue keys and branches, fingerprint, prompt version, model and
+  time)
+  and, for the latest fingerprint that gave none, the skip reason or the
+  failures. `Store.SessionScope` reads it.
+
+## Session scoper
+
+`SessionScoper` is the session scoper of review units
+(`reviewgroups.Scoper`, named `session`): root sessions and the pull
+requests they opened or made commits in form a unit.
+
+- **Members.** Every root session of the repository with an extracted scope
+  (above) is in a unit. Sessions join through the pull requests they share:
+  one they created (read from the transcript when the scope was extracted)
+  or one holding a commit linked to them by more than a heuristic (Session
+  scope signals, above). A session with no pull request joins the unit
+  holding the open pull request opened from one of its branches (the
+  signals' branches, kept with the scope), only when no other unit's pull
+  requests, or sessions with pull requests, are on the branch: a branch
+  several units are on is a long-lived one and joins nothing. Such a
+  session's member reason says which branch and pull request it joined on
+  (confidence 0.8). Units are built around open work, as
+  the Linear scopers' are: joins stop at 8 sessions or 8 open pull requests
+  (`reviewgroups.MaxUnitPullRequests`, the most one review reads), and
+  merged or closed ones count toward neither; a pull request shared by
+  units kept apart is in each. A unit of one session's work with more than
+  8 open pull requests is cut into the fewest even parts of consecutive
+  open numbers that fit, titled "(1 of 2)" and so on, without done ones; a
+  unit of up to 8 keeps as many merged ones, the latest first, as fit beside
+  them, as context, and drops closed ones, which its review leaves out. A
+  part of pull requests none of which is open is not made.
+  A pull request no session is linked to is in no unit, and a session of no
+  work (`no_work`) has no scope and so no unit. The issue keys of the unit's
+  sessions' signals (Session scope signals, "Issue keys", so a prompt's
+  UTF-8 is none) are its Linear issue members.
+- **Why.** Each session member is `root_session` (confidence 1), or
+  `unit_call` (0.8) when the unit call split its work, with what it opened
+  or made commits in; each pull request is `pr_created` (1) when a member
+  session opened it, else the method and confidence of its strongest commit
+  link, with which sessions did what. Each Linear issue is `session_named`:
+  0.9 when a session's branch or pull request names it, 0.7 when only its
+  prompts do, 0.5 in a part the unit call split off, with where and which
+  sessions named it. A part cut from a unit with too many pull requests, or
+  split off by the unit call, leaves out keys only pull requests name; the
+  units API lists those its own pull requests name. A key only branches name
+  is left out when sessions of other units name it by branch too, as a
+  long-lived checkout branch does. The unit's reasons name the shared pull
+  requests, a session joined by its branch (or, for a part of one session's
+  work with none, say so) and where its title and intent come from. Reasons
+  name a session by its scope's title, as the member list does, else by the
+  start of its ID.
+- **Text.** A unit of one session without other work takes the session's
+  scope, without a call. Any other unit (several sessions, or one session
+  with `other_work`) makes one unit call with the published prompt
+  `prompts/session-unit-public-v1.txt` (`session-unit-public-v1`): it
+  gets the sessions' scopes and pull requests and the pull requests' redacted
+  titles, and writes each unit's title, intent and kind, splitting unrelated
+  work into up to 8 units. A reply with an unknown session, a pull request
+  put with sessions that have none of it, or a session or pull request left
+  out fails. The call is capture's (backend, model, ledger with stage
+  `session_unit` and item `unit:<agent>:<id>` of the unit's first session),
+  bounded to 2 minutes. Replies are kept by their input in
+  `session_unit_call`, so an unchanged unit makes no new call; those a run
+  did not use are dropped. A failed or impossible call leaves one unit
+  named by the scope of the session that opened the most pull requests. A
+  failed input is tried again on a run 10 minutes later at the earliest, at
+  most 3 times until its members change.
+- **Identity.** A unit keeps the ID of the current unit it shares most
+  members with, each ID going to one unit; a unit no current one claims
+  takes the ID of the removed unit (`reviewgroups.Store.RemovedUnits`) it
+  shares most with, so units merged by a failed call come apart again under
+  their IDs. `reviewgroups.Store.ReplaceUnits` saves the result; once
+  `UnitScopers` chose among the units, the store's `Changed` sends the app's
+  decisions event, so an open pull request page reads its units again.
+- **Keys of older scopes.** A scope stored before its issue keys or
+  branches were kept gets them on the next extraction pass that finds its
+  session unchanged, without a call.
+- **When.** The decision log's scheduler runs it, when the repository turns
+  it on (Turning scopers on, below), for a session's
+  repository after it extracted that session's scope or found it unchanged,
+  so new sessions and new links join on the next idle session. The
+  scheduler runs one thing at a time, and `Run` holds a lock, so one run
+  per repository (and one overall) goes at a time. A repository whose
+  session scope is off (Session scope, "Gate") is left as it is. A tile
+  review calls `EnsureUnits` with its pull request's linked sessions: each
+  one never scoped gets its scope through `Ensure`, and when any has a
+  scope, `Run` scopes the repository again, so the pull request is in its
+  unit for that review, even one linked to the session after its scope was
+  extracted (re-linked commits). Unchanged units cost no model call. It logs what fails and never fails the review.
+- `baum internal units <owner/name> [--scoper session]` prints a
+  repository's units as JSON.
+
+## Linear scopers
+
+`LinearScoper` makes a unit per Linear issue (`linear_issue`) or, with
+`Project`, per Linear project (`linear_project`), as a
+`reviewgroups.Scoper`. It makes no model call.
+
+- **Work read.** The repository's open pull requests and those merged and
+  updated in the last 30 days (`LinearWindow`), from the feature log's
+  listing, and the root sessions whose scope was extracted in that time; a
+  pull request closed unmerged is left out. A pull request names
+  the issue keys in its branch (as Linear writes them, `paul/eng-12-cache`),
+  its title, its description's keys after Linear's closing words
+  (close, fix, resolve, complete in any form) or "Part of", each a list
+  separated by commas, "and" or "&", and its description's Linear
+  references: a line that is only issues, as Linear issue links
+  (`[KEY](link)` too) or, after a label "Linear:", "Linear issue:",
+  "Issue:", "Ticket:" or "Tracking:" (which a list bullet may lead), keys
+  too (8 keys at most each, the first in the description). A link in prose
+  ("Blocked by …") or in a list ("## Related") is none, and a key named
+  only by links, after closing words or as a reference, to another
+  workspace than the issue Linear answers is left out. Its description's other keys (a
+  stack's dependencies, related work) count only when it names none of
+  those. A session names its scope's issue keys (Session scope signals,
+  "Issue keys"), its prompts' only when its branches and pull requests name
+  none.
+- **Linear.** The keys, the most recently named first and 500 at most, are
+  read with `linear.Provider.LookupIssues`: from its five-minute cache, the
+  rest 25 to a request. A key Linear does not answer (`UTF-8`) makes and
+  joins nothing. When Linear cannot be read (not connected, reconnect
+  needed, a failed request) the run fails and every unit stays as it is.
+- **Units.** An issue's unit holds the issue (`linear_issue`, 1) and the pull
+  requests (`pr_named`) and sessions (`session_named`) that name it; a
+  project's holds the issues its pull requests name (`in_project`, 1) and the
+  work naming any of them; an issue in no project is in no project unit. A
+  member named in a branch, title, closing words, Linear reference or pull
+  request has confidence 0.9, one named only in a description or prompts
+  0.7, and its reason says which keys it names where, the first 3 keys of
+  each place and how many more. Work that names an issue only in
+  passing makes no unit: an issue (or project) gets one once a branch,
+  title, closing words, Linear reference or pull request names it.
+- **Open work.** A unit is made only around an open pull request: an issue
+  or project whose pull requests are all merged has none. Its
+  open pull requests are all in it; merged ones of the window
+  join, the latest first, as far as the unit has room (8 pull requests).
+- **Sub-issues.** The issues' parents are read too, a level a round (4 at
+  most), so trees can be walked to their roots past a parent no work names.
+  Work that names an issue and one of its sub-issues (at any depth, by
+  `linear.Issue.Parent`) names only the sub-issue, so a parent issue gets a
+  unit only from work naming it alone.
+- **Packing.** A project's pull requests go to the sub-issue tree of their
+  first issue. Whole trees with open work are packed into units of up to 8
+  open pull requests: trees with sub-issues first, then single issues, each
+  in root key order, and never a single issue in a unit with a tree. A
+  project that fits makes one unit, with the merged pull requests of its
+  other trees as room allows. A project of several units titles each
+  "Project – root issue title" (and "and 2 more" for more trees); its
+  reason names the single issues by key, and the trees by their root's key
+  when the unit lists the root, else by its title. Only an issue, or tree, with more than 8
+  open pull requests is cut, into the fewest even parts of consecutive
+  numbers of its open pull requests alone, titled "(1 of 2)" and so on.
+  Each part holds the issues its pull requests name and the sessions naming
+  any of them.
+- **Kind.** The kind most of the unit's sessions' scopes give (the first to
+  reach it on a tie), else the one most of its issues' labels give (the
+  first label naming one: Bug, Defect, Regression or Incident a `fix`;
+  Feature, Improvement or Enhancement a `feature`; Refactor, Tech debt or
+  Cleanup a `refactor`; Chore, Maintenance, Docs or Documentation a `chore`;
+  Investigation, Spike or Research an `investigation`), else `feature`.
+- **Text.** The title is the issue's title (else its key) or the project's
+  name. The intent is the issue's or project's description, Markdown that
+  the app renders, cut at a line within 600 bytes (" …" marks the cut),
+  else the issue's title or "The work on the Linear project …". Both are text people wrote: a review quotes them.
+  The reasons name the window and the issues, the first 3 and how many
+  more.
+- **Identity.** A unit keeps the ID of the current unit, else of the removed
+  one, sharing most of its Linear issues, then of its pull requests: an
+  issue's unit is its issue's, a project's unit keeps its ID as issues join
+  or leave, and parts keep theirs.
+- `baum internal units <owner/name> --run linear_issue` (or `linear_project`)
+  runs the scoper once through this computer's Linear connection and saves
+  its units before printing them.
+
+## Time-window scoper
+
+`WindowScoper` (`time_window`) makes a unit per sprint, of the sprint under
+way and the one before it: the pull requests and the commits without a pull
+request that landed in it. It reads their work from the start of the
+earlier, however far back that is. It makes no model call.
+
+- **Sprints.** With Linear connected (`linear.Provider.Cycles`), the last
+  two cycles of the first team, of the first three issue key prefixes the
+  repository's recent branches name, whose cycles of the last 16 weeks (two
+  of Linear's longest) reach into the last 30 days (`LinearWindow`).
+  Otherwise, and when Linear is not connected, windows of the repository's
+  `unit_window_days` (`repos.Settings.WindowDays`, two weeks by default, 7 to
+  28 days), starting on a Monday (UTC) every so many days, so a window keeps
+  its dates from run to run. A failed Linear request fails the run, and the
+  units stay as they are.
+- **Pull requests.** From the feature log's listing: each merged in a sprint
+  (`merged_in_window`, 1), and each open one, not a draft, last updated in
+  it (`open_in_window`, 0.8). Bots' pull requests are left out.
+- **Commits without a pull request.** `Mainline` reads the default branch's
+  first-parent history in the two sprints (`LocalMainline`: fetched from the
+  first available clone's remote into `gitlocal.DefaultRef`, at most
+  `gitlocal.MaxFirstParentCommits`). A commit is left out when a pull
+  request holds it: a pull request's merge commit or one of its commits (the
+  feature log's), the rest of a rebase merge's run (the commits before its
+  merge commit with the same committer and commit second, at most the pull
+  request's commit count less one), a bot's (`[bot]` author or committer),
+  or a subject GitHub gives a squashed or merged pull request (`(#N)`,
+  "Merge pull request #N"). Edits made in GitHub's web editor stay. The rest
+  are members (`pushed_in_window`, 0.9), each with the day it landed; their
+  subjects and authors are kept in `window_commit` for the unit's page
+  (`UnitFacts`). A default branch that cannot be read fails the run.
+- **Linked work.** Inside a sprint, pull requests that share a link make a
+  unit of their own: the sub-issue tree root of a Linear issue key their
+  branch, title or closing words name, a root session that opened them or
+  made commits in them (the session scoper's `unitSessions`), a stack (one
+  based on another's branch) or a target branch other than the default. A
+  fork's head branch links nothing. Only keys Linear knows link, read with
+  their ancestors through `Issues` (`linear.Provider.LookupIssues`); without
+  Linear, keys of the teams the repository's branches name
+  (`issuePrefixes`). A reason says what links its pull requests. Pull
+  requests no link joins that name issues of one Linear project make the
+  project's unit.
+- **Units.** A sprint with no work makes no unit. The pull requests no link
+  joins, with the commits, make the sprint's other unit. A unit of more than
+  8 pull requests or 24 commits (`maxUnitCommits`: each commit's evidence
+  takes a share of the unit review's 64 KiB) is cut by time into the fewest
+  parts that fit, as even as the kind needing the most parts comes: merged
+  pull requests by when they merged, open ones by when they were opened (so
+  an update to one leaves the parts as they are; when it was last updated
+  only places it in a sprint), commits by when they landed. A reason says
+  how ("The sprint's other work (131 pull requests) is cut into 17 parts;
+  this is part 17."). Its kind is the one most of its pull requests'
+  sessions give, else `feature`.
+- **Titles and intents.** Each part is named from its own pull requests,
+  leading with the work, then the sprint's days, then its part: "WID-9
+  Sync the timeline · Nov 30 – Dec 13 (2 of 5)". The part ends the title, as
+  the chooser reads a split there (`reviewgroups.Choose`). A linked part is
+  named by the key of the issue most of its pull requests name, which the
+  Linear source reads, with the issue's title (without Linear, the title of
+  its first pull request naming it), else the target branch, else its first
+  pull request's title; a project's unit by the project; the other unit by
+  the cycle's name, else "Other work" beside other units, else the sprint's
+  dates alone ("Nov 16 – Nov 29, 2026"). The work is cut to 60 characters so
+  the dates and part stay in sight. The intent is the issue's description,
+  the project's, or for the other unit the cycle's; else what the unit
+  holds, naming its first three members ("2 pull requests merged and 3
+  commits that landed on main without a pull request. Among them:
+  “Cache sessions”, “Fix the typo” and 3 more.").
+- **Identity.** A unit keeps the ID of the current unit, else of the removed
+  one, sharing most of its members.
+- `baum internal units <owner/name> --run time_window` runs it once through
+  this computer's clones and Linear connection.
+
+## Feature scoper
+
+`FeatureScoper` (`feature`) makes a unit per feature of the feature log's
+current version (Feature log, above) that has open pull requests. It makes
+no model call.
+
+- **Members.** The feature's open pull requests, not drafts or bots'
+  (`in_feature`, 1), as a sprint leaves them out. Its merged and closed ones are not members: the feature source reads
+  the feature's other pull requests, with their summaries, as the unit
+  review's context (Review unit sources). A feature merged into another
+  makes none. A feature of more than 8 open pull requests is cut, as the
+  Linear scopers cut one, into the fewest even parts of consecutive numbers,
+  titled "(1 of 2)" and so on.
+- **Text.** The kind is `feature`; the title is the feature's (else
+  "Unnamed feature" while its text is not written) and the intent its
+  description, cut as a Linear issue's is (else "The open work of the
+  feature …").
+- **Identity.** A unit keeps the ID of the current unit, else of the
+  removed one, it shares most pull requests with, so each part of a cut
+  feature keeps its own. A unit sharing none takes the ID of one whose pull
+  requests are, by most, in its feature now, so it goes on as its pull
+  requests merge and new ones join.
+- `baum internal units <owner/name> --run feature` runs it once and saves
+  its units.
+
+## Turning scopers on
+
+A repository's settings turn on the scopers it runs, side by side
+(`repos.Settings.Scopers`: by default `session`, `linear_issue` and
+`linear_project`; `time_window` and `feature` only when turned on). Each keeps
+its own units, so the same work can be in a unit of each; after every run
+the chooser picks one unit per piece of open work, and only the chosen ones
+are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
+and a person's groups are units of their own scopers, which no setting
+turns off (`reviewgroups`, "Group scopers"). So is a unit a person changed
+on its page: it is the person's, and no scoper makes a unit holding any of
+its members again (`reviewgroups`, "Review units"). `UnitScopers` is the
+scheduler's units worker and readies a review's units:
+
+- **Run.** It runs every scoper that is on, then removes the units of the
+  ones that are off, then chooses among the units (`Store.ChooseUnits`,
+  with the repository's open pull requests). The scopers save their units
+  without telling the app; the run tells it once, after the choice, when a
+  unit or a choice changed, so the app is not sent to read the units while
+  two of them may hold the same work before the choice. `RunScoper` chooses
+  among the units also when its scoper failed after saving some. Turning one on again brings
+  its units back under their IDs. A Linear scoper while Linear is not
+  connected or needs reconnecting (`linear.ErrNotConnected`) is skipped and
+  keeps its units; a scoper whose run fails otherwise, such as on a failed
+  Linear request or a locked credential store, keeps its units, and the
+  others still run. A person disconnecting Linear removes the Linear
+  scopers' units (`Disconnected`, which the daemon calls from
+  `linear.Provider.Disconnected`); connecting runs them again, and their
+  units come back under their IDs.
+- **When.** The scheduler runs the session scoper, when it is on, after a
+  session's scope. A tile review's `EnsureUnits` extracts the missing
+  scopes of its pull request's sessions and runs the session scoper when
+  any has one, and the other scopers that are on, whose Linear reads the
+  cache mostly answers. A settings change runs the scopers turned on since
+  a repository's last run that have no units, and the time-window scoper
+  when the sprint length changed (or the change is the first since the
+  daemon started); Linear connecting runs the
+  Linear and time-window scopers too. Every 15 minutes the daemon runs the
+  time-window, feature and Linear scopers that are on (`RefreshScopers`):
+  sprints move on with time and commits land without a session, features
+  change as the feature log places pull requests, and new pull requests
+  name Linear issues. Each removes the units of the scopers that are off
+  and chooses among the units.
+  Every run reads the settings and units under one lock (`run`), so a
+  setting turned off and on again while a run waits removes nothing.
+- **By hand.** `baum internal units <owner/name> --run <scoper>` runs any
+  one scoper whatever the settings turn on, saves its units beside the
+  other scopers' and chooses among them.
+
+## Review unit sources
+
+Two [review unit](../reviewgroups/README.md#review-units) sources read the
+store. Neither adds members. Each evidence text is at most 32 KiB, and what
+people or models wrote in it is quoted.
+
+- **`SessionSource`** reads each session member, by the agent and transcript
+  path decision capture recorded for it: its branches, its current
+  decisions, and its prompts as session scope signals read them, masked for
+  secrets, each cut to 2 KiB. Images are left to the pull request review,
+  which reads them from its linked sessions. A session capture never
+  recorded lists `prompts` and `decisions` as missing; one whose transcript
+  cannot be read or is over 64 MiB, `prompts`; one without extracted
+  decisions, `decisions`; one whose later capture was skipped shows the
+  earlier decisions and still lists `decisions`.
+- **`FeatureSource`** reads, through the Timeline, the features of the
+  current version that hold the unit's pull requests or sessions, up to
+  eight, the last one read noting how many more there are: which of the
+  unit's members each holds, its status, description and key decisions, and
+  its other pull requests, the latest 20, with their saved review's or
+  generated summary. A feature whose text is not written yet lists
+  `description` as missing. A repository the Timeline does not serve has no
+  features.
 
 ## Timeline API
 
@@ -1089,6 +1562,38 @@ and a distinct explicit replacement preserving current features. Fresh jobs are
 not replayed after they fail or are interrupted. The browser fixture establishes
 positive semantic relevance through a Run-only fake backend and actual committed
 source, rather than fabricated attribution cache hashes.
+
+### Session scope checks
+
+`scope_local_test.go` runs the session scope prompt on this machine's own
+sessions with the real backend and writes each answer to
+`$BAUM_SCOPE_OUT/scopes.jsonl`, for reading. It is skipped unless
+`BAUM_SCOPE_DB` names a copy of the app database, which it writes to (a
+private 0700 directory); `BAUM_SCOPE_SESSIONS` lists `agent:id` pairs,
+`BAUM_SCOPE_REPO` names the repository of sessions capture never stored,
+`BAUM_SCOPE_BACKEND` and `BAUM_SCOPE_MODEL` replace claude and its default
+model. Like the dataset checks it runs on the host, for the agents' sign-ins
+and session stores:
+
+```sh
+BAUM_SCOPE_DB=<copy> BAUM_SCOPE_OUT=<dir> BAUM_SCOPE_SESSIONS=claude-code:<id>,codex:<id> \
+  go test ./internal/decisionlog -run TestLocalSessionScopes -count=1 -v
+```
+
+### Time-window scoper checks
+
+`windowscoper_local_test.go` runs the time-window scoper on a real
+repository's history as of a time and writes its units, with their commits'
+subjects, to `$BAUM_WINDOW_OUT/units.json`. It is skipped unless
+`BAUM_WINDOW_DB` names a copy of an app database, which it writes to; it reads
+the default branch of the clone `BAUM_WINDOW_CLONE` at the commit
+`BAUM_WINDOW_HEAD` without fetching, and does not read Linear:
+
+```sh
+BAUM_WINDOW_DB=<copy> BAUM_WINDOW_REPO=<owner/name> BAUM_WINDOW_CLONE=<clone> BAUM_WINDOW_HEAD=<sha> \
+  BAUM_WINDOW_NOW=2026-10-20T12:00:00Z BAUM_WINDOW_OUT=<dir> [BAUM_WINDOW_DAYS=14] \
+  go test ./internal/decisionlog -run TestLocalWindowUnits -count=1 -v
+```
 
 ### Dataset checks
 

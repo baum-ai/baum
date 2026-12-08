@@ -128,6 +128,9 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 			}
 		},
 	}
+	if o.Unit != nil {
+		run.Unit = unitContext(runCtx, o.Unit, &b, redactor)
+	}
 	// A shell that reads, where the backend can sandbox it.
 	shellOff := ""
 	switch o.Backend.Name() {
@@ -279,4 +282,27 @@ func (p markedV2Prompts) ReviewV2Instructions(ctx context.Context, backend strin
 	out.Shared = sessions.GenerationRunMarker + "\n" + out.Shared
 	out.Digest = prompt.V2Digest(out)
 	return out, nil
+}
+
+// unitContext starts reading the pull request's unit context now and
+// returns what the overview calls to wait for it: the masked text, or ""
+// when ctx ends first or masking fails.
+func unitContext(runCtx context.Context, read func(context.Context, *bundle.Bundle) string, b *bundle.Bundle, redactor *bundle.Redactor) func(context.Context) string {
+	ready := make(chan string, 1)
+	go func() {
+		text, _, err := redactor.RedactString(runCtx, read(runCtx, b))
+		if err != nil {
+			text = ""
+		}
+		ready <- text
+	}()
+	return func(ctx context.Context) string {
+		select {
+		case text := <-ready:
+			ready <- text
+			return text
+		case <-ctx.Done():
+			return ""
+		}
+	}
 }

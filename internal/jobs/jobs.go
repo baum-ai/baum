@@ -197,6 +197,15 @@ type Prepared struct {
 	// confirmation covers like a pull request's head.
 	GroupName string `json:"group_name,omitempty"`
 	Members   string `json:"members,omitempty"`
+	// Commits are a unit's commits without a pull request, by SHA,
+	// comma-separated: one joining is a new job, as a member's head is.
+	Commits string `json:"commits,omitempty"`
+	// Unit: the group is a review unit, as the app names its job.
+	Unit bool `json:"unit,omitempty"`
+	// Done are a unit's members that are done work, read as context and not
+	// reviewed again, each with why ("7:merged,9:approved"): merged, or
+	// approved by the reader at the head prepared.
+	Done string `json:"done,omitempty"`
 	// Awaiting are the members a group job found without a saved review of
 	// their current head (only with Item.AwaitMembers): their reviews were
 	// queued with it.
@@ -1018,7 +1027,7 @@ func (q *Queue) Generate(ctx context.Context, items []Item, mode string, isolati
 		}()
 		// The group's isolation covers its members: confirmed for it, it is
 		// confirmed for their reviews.
-		if err := q.reviewMembers(ctx, group, false, isolation); err != nil {
+		if err := q.reviewMembers(ctx, group, isolation); err != nil {
 			q.forget(e.ID)
 			return nil, err
 		}
@@ -1026,34 +1035,31 @@ func (q *Queue) Generate(ctx context.Context, items []Item, mode string, isolati
 	return q.SubmitConfirmed(ctx, e.ID, Confirmation{Estimate: true, Isolation: isolation})
 }
 
-// reviewMembers queues the reviews a group job awaits, except those of
-// members already queued or running. An automatic group's are automatic
-// reviews of the members' new heads. A person's group does not wait behind
-// queued automatic work: it makes the queued automatic review of a member's
-// current head theirs (promote), and cancels one of another head as
+// reviewMembers queues the reviews a person's group job awaits, except those
+// of members already queued or running. A person's group does not wait
+// behind queued automatic work: it makes the queued automatic review of a
+// member's current head theirs (promote), and cancels one of another head as
 // superseded, in the same write, before queuing its own review of that
 // member. A running automatic review is not stopped; the group waits for it.
-func (q *Queue) reviewMembers(ctx context.Context, group Prepared, automatic, isolation bool) error {
+func (q *Queue) reviewMembers(ctx context.Context, group Prepared, isolation bool) error {
 	members, _ := groupMembers(group.Members)
 	q.mu.Lock()
 	items := []Item{}
 	var before, changed []Job
 	for _, number := range group.Awaiting {
-		if !automatic {
-			if i, current := q.automaticReview(group.Clone, number, members); i >= 0 {
-				if before == nil {
-					before = append([]Job(nil), q.jobs...)
-				}
-				j := &q.jobs[i]
-				if current {
-					q.promote(j)
-					changed = append(changed, *j)
-					continue
-				}
-				j.State, j.Reason, j.Phase, j.UpdatedAt = "cancelled", "superseded", "finished", time.Now().UTC()
-				q.mark(j.ID)
-				changed = append(changed, *j)
+		if i, current := q.automaticReview(group.Clone, number, members); i >= 0 {
+			if before == nil {
+				before = append([]Job(nil), q.jobs...)
 			}
+			j := &q.jobs[i]
+			if current {
+				q.promote(j)
+				changed = append(changed, *j)
+				continue
+			}
+			j.State, j.Reason, j.Phase, j.UpdatedAt = "cancelled", "superseded", "finished", time.Now().UTC()
+			q.mark(j.ID)
+			changed = append(changed, *j)
 		}
 		if !q.reviewPending(group.Clone, number) {
 			items = append(items, Item{Clone: group.Clone, PR: number})
@@ -1072,22 +1078,6 @@ func (q *Queue) reviewMembers(ctx context.Context, group Prepared, automatic, is
 		q.notify(j)
 	}
 	if len(items) == 0 {
-		return nil
-	}
-	if automatic {
-		members, _ := groupMembers(group.Members)
-		for _, item := range items {
-			for _, m := range members {
-				if m.Number != item.PR {
-					continue
-				}
-				// Busy or already run for this head: nothing more to queue.
-				_, err := q.SubmitAutomatic(ctx, AutomaticRequest{Item: item, Repository: group.Repository, Head: m.Head, Trigger: TriggerNewHead})
-				if err != nil && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrDuplicate) {
-					return err
-				}
-			}
-		}
 		return nil
 	}
 	e, err := q.estimate(ctx, items, "batch", isolation)
@@ -1119,18 +1109,20 @@ func (q *Queue) membersBusy(j Job) bool {
 // members before it fails like any changed input.
 const maxGroupRequeues = 5
 
-// requeueGroup puts a group job whose member heads moved back to waiting,
-// at the new heads: the members without a review of their new head have one
-// queued first. It reports whether it did; otherwise the job fails, with
-// the returned error when there is one (a group removed meanwhile). GitHub
-// can lag a push by seconds, so a view without the move is read again a few
-// times.
+// requeueGroup puts a person's group job whose member heads moved back to
+// waiting, at the new heads: the members without a review of their new head
+// have one queued first. It reports whether it did; otherwise the job fails,
+// with the returned error when there is one (a group removed meanwhile).
+// GitHub can lag a push by seconds, so a view without the move is read
+// again a few times. An automatic group job (a review unit's) is not
+// requeued: it ends with ReasonMembersMoved, and the scheduler submits the
+// new heads once their member reviews are done.
 //
-// Only the heads may differ: the same members, the same GitHub account and,
-// for a person's group, the same isolation confirmation, so the person's
-// confirmation still covers the job.
+// Only the heads may differ: the same members, the same GitHub account and
+// the same isolation confirmation, so the person's confirmation still covers
+// the job.
 func (q *Queue) requeueGroup(ctx context.Context, j Job) (bool, error) {
-	if j.Requeued >= maxGroupRequeues {
+	if j.Automatic || j.Requeued >= maxGroupRequeues {
 		return false, nil
 	}
 	item := j.Item
@@ -1157,12 +1149,11 @@ func (q *Queue) requeueGroup(ctx context.Context, j Job) (bool, error) {
 	if !sameAccount || !sameMembers(p.Members, j.Members) {
 		return false, nil
 	}
-	// An automatic group never needs a confirmation, and a person's covered
-	// these pull requests.
-	if p.RequiresIsolationConfirmation && (j.Automatic || !j.RequiresIsolationConfirmation) {
+	// The person's confirmation covered these pull requests.
+	if p.RequiresIsolationConfirmation && !j.RequiresIsolationConfirmation {
 		return false, nil
 	}
-	if q.reviewMembers(ctx, p, j.Automatic, p.RequiresIsolationConfirmation) != nil {
+	if q.reviewMembers(ctx, p, p.RequiresIsolationConfirmation) != nil {
 		return false, nil
 	}
 	q.mu.Lock()
@@ -1706,6 +1697,11 @@ func (q *Queue) worker() {
 				// waited: there is nothing left to review.
 				current.State = "cancelled"
 				current.Reason = ReasonGroupRemoved
+			case err != nil && current.Automatic && current.Group != "" && errors.Is(err, ErrHeadChanged):
+				// A member moved before it ran: nothing ran, and the
+				// scheduler submits the new heads once their reviews are done.
+				current.State = "cancelled"
+				current.Reason = ReasonMembersMoved
 			case err != nil && current.Group != "" && errors.Is(err, ErrHeadChanged):
 				// Its members kept moving, or changed, while it waited.
 				current.State = "failed"

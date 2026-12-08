@@ -53,6 +53,7 @@ import {
   request,
   selector,
   tiledDocument,
+  readableDocument,
   shellRequest,
   tilesRequest,
   addedTileRequest,
@@ -91,6 +92,7 @@ import {
 } from "./decisions";
 import { LoadingStatus } from "./nine-dots";
 import { linkedIssuesSlot, useLinkedIssues } from "./linked-issues";
+import { PartOf, useUnits } from "./units";
 import { DescriptionDialog } from "./description";
 import { RepositoryFileDialog } from "./repository-file";
 import { type RepositoryFileSources, RepositoryFileSourceContext } from "./repository-file-source";
@@ -117,7 +119,7 @@ import {
   usePendingReview,
   type Composer,
 } from "./pending-review";
-import { commentTarget, reviewable, type ReviewEvent } from "./pending-review-model";
+import { commentTarget, reviewable, reviewState, type ReviewEvent } from "./pending-review-model";
 import { useMedia } from "./media";
 import { readSelection, withSelection } from "@baum/viewer/review-selection";
 import { CodeIntelContext } from "./review-view/code-intel-api";
@@ -331,6 +333,7 @@ export function LocalReview({
   refresh,
   live = [],
   groups = [],
+  unitApprovals,
   fix,
   fixState = { starting: false, error: "" },
   fixJob,
@@ -355,6 +358,8 @@ export function LocalReview({
   live?: LiveSession[];
   /** The review groups this pull request belongs to. */
   groups?: { id: string; name: string; stack?: boolean }[];
+  /** Each review unit's open pull requests the reader approved, by unit ID. */
+  unitApprovals?: Record<string, number[]>;
   /** Starts the fix at once; absent when the pull request has no clone. */
   fix?: () => void;
   /** The fix asked for here: starting, or why it did not start. */
@@ -376,6 +381,7 @@ export function LocalReview({
       ? `Not reviewed automatically: it changes ${changedLines.toLocaleString("en-US")} lines, over the ${limit.toLocaleString("en-US")}-line limit.`
       : "";
   const linkedIssues = useLinkedIssues(pr);
+  const units = useUnits(pr);
   const url = useUrlState();
   // The page reads a baum.review/2 version with its tile document, and a
   // baum.review/1 one as stored.
@@ -476,6 +482,10 @@ export function LocalReview({
   const [sentReview, setSentReview] = useState<string | null>(null);
   const pending = usePendingReview(entry);
   const pendingCount = pending.value.comments.length;
+  // The unit the reader's approval on the current head came through, which
+  // its "Part of" line names.
+  const standing = reviewState(pr, pending.value);
+  const approvedVia = standing?.kind === "approved" ? standing.review.unit : undefined;
   const canReview = reviewable(entry);
   const [rerunning, setRerunning] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -615,31 +625,7 @@ export function LocalReview({
   const selection = readSelection(url.search);
   const query = selector(clone, pr.number, viewedVersion);
   const latestQuery = selector(clone, pr.number);
-  // While the daemon writes a review in stages it holds a draft of it. It is
-  // never a version: nothing is saved, listed or asked about until published.
-  const draftCount = isActiveJob(job) ? (job?.draft ?? 0) : 0;
-  const [draft, setDraft] = useState<ReviewDocument | null>(null);
-  useEffect(() => {
-    if (!job || draftCount === 0) {
-      setDraft(null);
-      return;
-    }
-    const abort = new AbortController();
-    request<Partial<TilesAnswer>>(
-      `api/jobs/${encodeURIComponent(job.id)}/draft?tiles=1`,
-      undefined,
-      "GET",
-      abort.signal,
-    )
-      .then((body) => {
-        if (abort.signal.aborted || !Array.isArray(body.document?.sections)) return;
-        setDraft(tiledDocument(body as TilesAnswer));
-      })
-      .catch(() => {
-        /* The draft is gone, or the next one is on its way. */
-      });
-    return () => abort.abort();
-  }, [job?.id, draftCount, tilesGeneration]);
+  const draft = useJobDraft(job, true, tilesGeneration);
   // A page without a review shows the draft as soon as there is one; one with
   // a saved version keeps showing that version until the new one is saved.
   const showingDraft = draft !== null && !doc && entry.version_count === 0;
@@ -1231,6 +1217,20 @@ export function LocalReview({
                         ))}
                       </>
                     ),
+                    // The review units it is part of, each folded to a line
+                    // under the head. The slot's name is historical: it is the
+                    // head's last, ruled line, whatever it holds.
+                    statistics:
+                      units.length > 0 ? (
+                        <PartOf
+                          units={units}
+                          repository={pr.repository}
+                          number={pr.number}
+                          linkPrefix={back.prefix}
+                          approvedVia={approvedVia}
+                          approvals={unitApprovals}
+                        />
+                      ) : undefined,
                     // Generating the review again is about the review, so it sits
                     // with its versions.
                     versionActions: doc
@@ -1863,6 +1863,42 @@ export function CancelJob({ job, changed }: { job: Job; changed: () => Promise<v
       {error ? <Alert>{error}</Alert> : null}
     </>
   );
+}
+/** While the daemon writes a review in stages it holds a draft of it, the
+ *  latest read here each time the job counts a new one. It is never a
+ *  version: nothing is saved, listed or asked about until published. With
+ *  `tiles` it is read as a pull request's page reads its review (in tiles),
+ *  else as served, as a group's or a unit's page reads its own; `key` reads
+ *  it again when it changes. */
+export function useJobDraft(
+  job: Job | undefined,
+  tiles: boolean,
+  key?: unknown,
+): ReviewDocument | null {
+  const count = isActiveJob(job) ? (job?.draft ?? 0) : 0;
+  const [draft, setDraft] = useState<ReviewDocument | null>(null);
+  useEffect(() => {
+    if (!job || count === 0) {
+      setDraft(null);
+      return;
+    }
+    const abort = new AbortController();
+    request<Partial<TilesAnswer>>(
+      `api/jobs/${encodeURIComponent(job.id)}/draft${tiles ? "?tiles=1" : ""}`,
+      undefined,
+      "GET",
+      abort.signal,
+    )
+      .then((body) => {
+        if (abort.signal.aborted || !Array.isArray(body.document?.sections)) return;
+        setDraft(tiles ? tiledDocument(body as TilesAnswer) : readableDocument(body.document!));
+      })
+      .catch(() => {
+        /* The draft is gone, or the next one is on its way. */
+      });
+    return () => abort.abort();
+  }, [job?.id, count, tiles, key]);
+  return draft;
 }
 /** A new version being generated above the review the reader is on. */
 export function ReviewJob({

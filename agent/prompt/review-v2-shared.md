@@ -107,6 +107,13 @@ needs, with the tools listed after your instructions. "Your workspace"
 says where the checkout and `bundle.json`, the whole pull request as one
 JSON document, are.
 
+When the pull request links issues in a connected tracker, such as Linear,
+your input lists them after the description, with their comments. Linked
+issues are what people asked for and decided, not a description of the
+code: check whether the change does what they ask and keeps the decisions
+recorded in them, say plainly where it does not, and describe how the code
+works from the code only.
+
 ## How to write
 
 These copy rules are mandatory for every text you write.

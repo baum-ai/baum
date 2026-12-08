@@ -426,6 +426,9 @@ export type ReviewViewerProps<F extends ReviewFile = ReviewFile> = {
   document: ReviewDocument | null;
   /** The earlier versions that can be read or compared, newest first. */
   versions?: number[];
+  /** What each version covered, by version, as a line under it in the
+   *  version menu. */
+  versionNotes?: Record<number, string>;
   /** Loads one earlier version. Required to read any of `versions`. */
   loadVersion?: LoadReviewVersion;
   /** The host's own history view, from `useHistoryView` with the same
@@ -455,6 +458,10 @@ export type ReviewViewerProps<F extends ReviewFile = ReviewFile> = {
    *  section, such as the pull requests a stack review's section covers.
    *  Called with the document the section belongs to. */
   renderSectionLabels?: (section: Section, document: ReviewDocument) => ReactNode;
+  /** Names a section of done work the host knows of, such as one covering
+   *  only a review unit's merged pull requests ("Merged"): its rail row and
+   *  Changes row are muted and carry the name. Null for work to review. */
+  sectionDone?: (section: Section) => string | null;
   /** Drawn at the top of the pane on every selection, such as the state of
    *  the review's generation. */
   notices?: ReactNode;
@@ -706,6 +713,7 @@ function PaneIn({ children }: { children: ReactNode }) {
 function ReviewWorkspace<F extends ReviewFile>({
   document,
   versions = NO_VERSIONS,
+  versionNotes,
   loadVersion = noVersion,
   view: historyView,
   versionsFailed,
@@ -717,6 +725,7 @@ function ReviewWorkspace<F extends ReviewFile>({
   checks,
   renderSectionAside,
   renderSectionLabels,
+  sectionDone,
   notices,
   files: filesSlot,
   sessions,
@@ -1034,6 +1043,7 @@ function ReviewWorkspace<F extends ReviewFile>({
         label: section.title,
         tier: section.derived.risk_tier,
         stale: section.derived.state === "stale",
+        done: sectionDone?.(section) ?? null,
         // A section only the compared version has sits after the sorted ones,
         // so its old score would read as out of order; it shows none.
         score: navigationDocument?.sections.some((item) => item.id === section.id)
@@ -1044,6 +1054,7 @@ function ReviewWorkspace<F extends ReviewFile>({
         ...section,
         tier: null,
         stale: false,
+        done: null,
         score: undefined,
       }));
   // An obsolete section counts as absent from the current version, so it
@@ -2053,6 +2064,7 @@ function ReviewWorkspace<F extends ReviewFile>({
                   currentVersion={document.review.version}
                   currentLabel={`Review v${document.review.version} · ${reviewGeneration(document, header?.generation).state === "current" ? "Current" : "Latest"}`}
                   versions={versions}
+                  notes={versionNotes}
                   view={historyView}
                   actions={header?.versionActions}
                   status={
@@ -2266,6 +2278,7 @@ function ReviewWorkspace<F extends ReviewFile>({
                                     className={cn(
                                       "flex min-w-0 items-center gap-1 rounded-sm transition-colors duration-300",
                                       section.stale && "opacity-60 grayscale",
+                                      section.done && !section.stale && "opacity-60",
                                       !section.stale &&
                                         sectionRead(section.id) &&
                                         "bg-status-positive-bg/60",
@@ -2308,6 +2321,9 @@ function ReviewWorkspace<F extends ReviewFile>({
                                                 score={section.score}
                                                 size="compact"
                                               />
+                                            )}
+                                            {section.done && (
+                                              <Badge size="compact">{section.done}</Badge>
                                             )}
                                             {changes?.sections.has(section.id) && (
                                               <Badge size="compact" tone="info">
@@ -2940,6 +2956,7 @@ function ReviewWorkspace<F extends ReviewFile>({
           renderLabels={
             renderSectionLabels ? (section) => renderSectionLabels(section, snapshot) : undefined
           }
+          sectionDone={sectionDone}
           renderCheck={(section) =>
             historical || section.derived.state === "stale"
               ? null

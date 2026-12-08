@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -46,6 +47,32 @@ func groupOf(ctx context.Context, c CallContext, args json.RawMessage) (id strin
 	return groupFor(ctx, c, a.Repository, a.ID)
 }
 
+// errUnitFixed refuses a chat's change to a review unit, which the group
+// routes read: the person changes a unit on its page.
+var errUnitFixed = errors.New("this is a review unit: the chat cannot rename, change or delete it; the person changes it on its page (Rename, Add pull request, Remove, Combine, Split)")
+
+// refuseUnit refuses a chat's change to group id when it is a review unit,
+// and when the group cannot be read to tell. A group that is missing is no
+// unit: the change itself then finds it gone.
+func refuseUnit(ctx context.Context, c CallContext, id string) error {
+	body, _, err := c.get(ctx, "/api/groups/"+id, nil)
+	if err != nil {
+		return fmt.Errorf("the group could not be read to check it is not a review unit, so it is left as it is: %w", err)
+	}
+	if isUnit(body) {
+		return errUnitFixed
+	}
+	return nil
+}
+
+// isUnit says a group route's answer is a review unit's.
+func isUnit(group json.RawMessage) bool {
+	var v struct {
+		Unit json.RawMessage `json:"unit"`
+	}
+	return json.Unmarshal(group, &v) == nil && len(v.Unit) > 0 && string(v.Unit) != "null"
+}
+
 // groupFor resolves a group by id, an empty id meaning the open group page's
 // or, for an action, the one group its pull request is in, and checks that
 // the group belongs to the call's repository.
@@ -59,10 +86,13 @@ func groupFor(ctx context.Context, c CallContext, repository, id string) (string
 	}
 	if id == "" && c.bound() {
 		// An action's group is the one its pull request is in, when it is in
-		// exactly one.
+		// exactly one; a group or stack before the review units it is in.
 		groups, err := c.groupsOf(ctx, repository, c.Consumer.PullRequest)
 		if err != nil {
 			return "", nil, err
+		}
+		if plain := slices.DeleteFunc(slices.Clone(groups), func(g groupRef) bool { return g.Unit }); len(plain) > 0 {
+			groups = plain
 		}
 		switch len(groups) {
 		case 1:

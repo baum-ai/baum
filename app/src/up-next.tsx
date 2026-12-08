@@ -61,6 +61,12 @@ import {
   request,
   groupJob,
   reviewJob,
+  groupRows,
+  groupKind,
+  doneSection,
+  unitLabelParts,
+  unitProgress,
+  unitSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -97,6 +103,7 @@ import {
   mergeMethodLabel,
   mergeRefusal,
   MergeDialog,
+  sendMerge,
   type MergeOptions,
 } from "./merge";
 import { useModal } from "./modal";
@@ -123,6 +130,7 @@ import { reviewable, type ReviewEvent } from "./pending-review-model";
 import { cn } from "@baum/viewer/components/classnames";
 import { scrollToTop } from "@baum/viewer/components/scroller";
 import { minutesText, RiskCard, StackOverview } from "./stack-overview";
+import { UnitIntentText } from "./units";
 
 /** What the person does next about a pull request: read a review they were
  *  asked for, unblock their own, merge it, bring it up to date with its base,
@@ -399,9 +407,22 @@ export function upNext(
   const others: Entry[] = [];
   const fixing: { entry: Entry; job: Job }[] = [];
   const stackedOn = stackBases([...best.values()], groups);
+  // A unit whose open pull requests the reader all approved asks for no
+  // review of them.
+  const settled = new Set(
+    groups
+      .filter(unitSettled)
+      .flatMap((group) =>
+        group.members.map((number) => upNextKey({ repository: group.repository, number })),
+      ),
+  );
   for (const [key, entry] of best) {
     const own = kindOf(entry, jobs, steps);
-    const kind = own === "merge" && stackedOn.has(key) ? null : own;
+    const kind =
+      (own === "merge" && stackedOn.has(key)) ||
+      ((own === "review" || own === "clone") && settled.has(key))
+        ? null
+        : own;
     if (!kind) {
       if (!isOpen(entry)) continue;
       if (entry.pull_request.authored_by_me) {
@@ -1018,7 +1039,7 @@ type Row = {
 };
 /** A review group or stack listed as one row, with those of its members the
  *  list shows, in the group's order. */
-type GroupRow = { key: string; group: ReviewGroup; members: Row[] };
+type GroupRow = { key: string; group: ReviewGroup; members: Row[]; elsewhere: number[] };
 type Line = Row | GroupRow;
 const isGroup = (line: Line | undefined): line is GroupRow => !!line && "group" in line;
 
@@ -1035,22 +1056,13 @@ export function withGroups<S extends { rows: Row[] }>(
   sorted = false,
 ): (Omit<S, "rows"> & { lines: Line[] })[] {
   const owner = new Map<Row, GroupRow>();
-  for (const group of groups) {
-    const members = sections
-      .flatMap((section) => section.rows)
-      .filter(
-        (row) =>
-          !owner.has(row) &&
-          sameRepository(row.entry.pull_request.repository, group.repository) &&
-          group.members.includes(row.entry.pull_request.number),
-      )
-      .sort(
-        (a, b) =>
-          group.members.indexOf(a.entry.pull_request.number) -
-          group.members.indexOf(b.entry.pull_request.number),
-      );
-    if (members.length === 0) continue;
-    const line: GroupRow = { key: groupKey(group), group, members };
+  const rows = sections.flatMap((section) => section.rows);
+  for (const { group, members, elsewhere } of groupRows(
+    groups,
+    rows,
+    (row) => row.entry.pull_request,
+  )) {
+    const line: GroupRow = { key: groupKey(group), group, members, elsewhere };
     for (const member of members) owner.set(member, line);
   }
   const placed = new Set<GroupRow>();
@@ -2373,11 +2385,21 @@ function UnreadBadge({ activity }: { activity?: Activity }) {
   );
 }
 
-/** A group's kind in words: "Stack of 3" or "Group of 2". */
-function groupName(group: ReviewGroup) {
+/** A group's kind, with its size but for a unit, whose row counts its pull
+ *  requests by what they wait on; then more about it: ["Stack of 3"],
+ *  ["Group of 2"], or a unit's ["Unit", "#7 in another row", "1 merged"]. */
+function groupName({ group, members, elsewhere }: GroupRow) {
+  if (group.unit) {
+    const [, ...more] = unitLabelParts(
+      group,
+      members.map((member) => member.entry.pull_request.number),
+      elsewhere,
+    );
+    return ["Unit", ...more];
+  }
   // A stack's merged and closed members still count: it is the stack it was.
   const size = group.members.length + (group.landed?.length ?? 0);
-  return `${group.stack ? "Stack" : "Group"} of ${formatCount(size)}`;
+  return [`${groupKind(group)} of ${formatCount(size)}`];
 }
 
 /** What a group's shown members wait on, in words: "1 to merge and 2 to fix". */
@@ -2419,6 +2441,10 @@ function GroupListRow({
   const { group, members } = line;
   const hot = members.some((member) => (member.entry.risk_score?.score ?? 0) >= 5);
   const groupDot = groupDotState(group, review?.state);
+  // The kind leads as a badge, as in the Pull requests list; what the
+  // members wait on follows it, before what is cut first.
+  const [label, ...more] = groupName(line);
+  const sub = [memberKinds(members), group.repository, ...more].join(" · ");
   return (
     <div className="upnext-group-line">
       <button
@@ -2446,8 +2472,12 @@ function GroupListRow({
           </span>
           <span className="upnext-row-line">
             <ReviewDot state={groupDot} labelled={false} compact />
-            <span className="upnext-row-sub">
-              {[groupName(group), group.repository, memberKinds(members)].join(" · ")}
+            <Badge size="compact" className="flex-none">
+              {label}
+              <span className="sr-only">, </span>
+            </Badge>
+            <span className="upnext-row-sub" title={sub}>
+              {sub}
             </span>
           </span>
         </span>
@@ -2477,6 +2507,8 @@ type PanelRow = {
   detail?: "threads" | "checks" | "conflicts";
   /** It starts open. */
   open?: boolean;
+  /** A unit review's section of done work: what it is ("Merged"). */
+  done?: string;
 };
 type PanelBlock = { title: string; lead?: string; rows: PanelRow[]; more?: string };
 
@@ -2527,11 +2559,15 @@ const SECTIONS_SHOWN = 6;
 
 /** What a review says changed: its summary, then its sections in
  *  review order with their scores and lines; none without a review. */
-function whatChanged(doc: ReviewDocument | null): PanelBlock[] {
+function whatChanged(
+  doc: ReviewDocument | null,
+  done: (section: ReviewDocument["sections"][number]) => string | null = () => null,
+): PanelBlock[] {
   if (!doc) return [];
-  const sections = sectionsInReviewOrder(doc.sections).filter(
-    (section) => section.derived.state !== "stale",
-  );
+  // A unit's done work comes after the work to review.
+  const sections = sectionsInReviewOrder(doc.sections)
+    .filter((section) => section.derived.state !== "stale")
+    .sort((a, b) => Number(!!done(a)) - Number(!!done(b)));
   return [
     {
       title: "What changed",
@@ -2541,6 +2577,7 @@ function whatChanged(doc: ReviewDocument | null): PanelBlock[] {
           section.derived.review_score != null ? String(section.derived.review_score) : undefined,
         main: section.title,
         lines: section.derived,
+        done: done(section) ?? undefined,
       })),
       more:
         sections.length > SECTIONS_SHOWN
@@ -3300,7 +3337,20 @@ function GroupPanel({
     );
   const landed = group.landed ?? [];
   const total = group.members.length + landed.length;
-  const merged = landed.filter((member) => member.state === "merged").length;
+  const progress = unitProgress(group);
+  const merged = group.unit
+    ? progress.merged.length
+    : landed.filter((member) => member.state === "merged").length;
+  const unitDone = (number: number) =>
+    !group.unit
+      ? null
+      : progress.merged.some((p) => p.number === number)
+        ? { text: "Merged", tone: "merged" }
+        : progress.closed.some((p) => p.number === number)
+          ? { text: "Closed", tone: "waiting" }
+          : progress.approved.some((p) => p.number === number)
+            ? { text: "Approved by you", tone: "merge" }
+            : null;
   const rows: {
     number: number;
     row?: Row;
@@ -3319,13 +3369,21 @@ function GroupPanel({
     })),
     ...group.members.flatMap((number) => {
       const row = members.find((member) => member.entry.pull_request.number === number);
-      if (row) return [{ number, row, entry: row.entry, state: memberState(row) }];
+      // A unit's done work shows as done, read or not.
+      const done = unitDone(number);
+      if (row) return [{ number, row, entry: row.entry, state: done ?? memberState(row) }];
       const entry = read(number);
+      if (done) return [{ number, entry, state: done }];
       return entry
         ? [{ number, entry, state: { text: "Nothing to do now", tone: "waiting" } }]
         : [];
     }),
   ];
+  // A unit leads with what is left to review, its done work after.
+  if (group.unit) {
+    const rank = (number: number) => (unitDone(number) ? 1 : 0);
+    rows.sort((a, b) => rank(a.number) - rank(b.number));
+  }
   const unread = total - rows.length;
   // A stack has no combined review: its panel is its overview.
   if (group.stack)
@@ -3368,20 +3426,30 @@ function GroupPanel({
   const base = bases.size === 1 ? [...bases][0] : "";
   // A ready review says so through its risk and What changed; only its
   // absence or age needs a word.
+  const kind = groupKind(group).toLowerCase();
   const review =
     group.version_count === 0
-      ? "There is no group review yet; generate one from its page."
+      ? `There is no ${kind} review yet; generate one from its page.`
       : group.outdated
-        ? "The group review covers earlier commits of its pull requests."
+        ? `The ${kind} review covers earlier commits of its pull requests.`
         : "";
   const score = group.risk_score?.score ?? null;
-  const kind = group.stack ? "stack" : "group";
   return (
     <article className="upnext-panel" aria-labelledby="upnext-title">
       <div className="upnext-panel-meta">
-        <span className="upnext-chip upnext-chip-waiting">{group.stack ? "Stack" : "Group"}</span>
+        <span className="upnext-chip upnext-chip-waiting">{groupKind(group)}</span>
         <span className="upnext-panel-where">
-          {group.repository} · {plural(total, "pull request")}
+          {group.repository} ·{" "}
+          {group.unit
+            ? [
+                `${formatCount(progress.toReview.length)} not yet approved`,
+                progress.approved.length ? `${formatCount(progress.approved.length)} approved` : "",
+                merged ? `${formatCount(merged)} merged` : "",
+                progress.closed.length ? `${formatCount(progress.closed.length)} closed` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : plural(total, "pull request")}
         </span>
       </div>
       <h2 id="upnext-title" className="upnext-title">
@@ -3416,6 +3484,9 @@ function GroupPanel({
           </div>
         ) : null}
       </dl>
+      {group.unit?.intent ? (
+        <UnitIntentText intent={group.unit.intent} className="upnext-why" />
+      ) : null}
       {review ? <p className="upnext-why">{review}</p> : null}
       <div className="upnext-actions">
         <Link href={href} className={cn("upnext-primary", PRIMARY)}>
@@ -3445,7 +3516,7 @@ function GroupPanel({
           ) : null}
         </RiskCard>
       ) : null}
-      {whatChanged(doc).map((block) => (
+      {whatChanged(doc, (section) => doneSection(group, section.pull_requests)).map((block) => (
         <section key={block.title} className="upnext-block" aria-label={block.title}>
           <h3 className="upnext-label">{block.title}</h3>
           {block.lead ? (
@@ -3455,12 +3526,13 @@ function GroupPanel({
           ) : null}
           <ul>
             {block.rows.map((row) => (
-              <li key={row.main}>
+              <li key={row.main} className={row.done ? "upnext-block-done" : undefined}>
                 {row.badge ? (
                   <span className={`upnext-badge upnext-badge-${row.badge}`}>{row.badge}</span>
                 ) : null}
                 <span className="upnext-block-text">
                   <InlineMarkdown>{row.main}</InlineMarkdown>
+                  {row.done ? <span className="upnext-block-done-label">{row.done}</span> : null}
                 </span>
                 {row.lines ? (
                   <Lines
@@ -3668,12 +3740,7 @@ export function MergeReadyDialog({
       if (merge.state !== "ready" || !merge.options) continue;
       set(index, { state: "merging" });
       try {
-        await request("api/prs/merge", {
-          repository: merge.entry.pull_request.repository,
-          pr: merge.entry.pull_request.number,
-          method: defaultMergeMethod(merge.options),
-          head_sha: merge.entry.pull_request.head_sha,
-        });
+        await sendMerge(merge.entry, defaultMergeMethod(merge.options));
         set(index, { state: "merged" });
         followAfterMerge(merge.entry);
         done++;

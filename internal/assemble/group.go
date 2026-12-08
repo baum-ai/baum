@@ -15,6 +15,10 @@ import (
 type GroupMember struct {
 	Number int
 	Result Result
+	// Done, for a unit's member that is done work, read as context and not
+	// reviewed again, says why: "merged", or "approved" by the reader at
+	// its head. Empty for a member to review.
+	Done string
 }
 
 // GroupResult is the merged bundle of a review group.
@@ -26,6 +30,28 @@ type GroupResult struct {
 	HunkMembers map[string][]int
 }
 
+// GroupText is the text of a merged bundle besides its members': the name
+// that titles it and, for a review unit, what opens and ends its body.
+type GroupText struct {
+	Name string
+	// About, when set, opens the body: a review unit's kind and intent, its
+	// untrusted parts quoted.
+	About string
+	// Evidence, when set, ends the body: what the unit's sources read about
+	// its other members, quoted.
+	Evidence string
+	// Commits counts a unit's commits without a pull request, whose
+	// evidence is in Evidence.
+	Commits int
+}
+
+// doneText is what the body says of a member that is done work, by
+// GroupMember.Done.
+var doneText = map[string]string{
+	"merged":   "Done: merged. Context for the work to review, not work to review.",
+	"approved": "Done: approved by the reader at this head. Context for the work to review, not work to review.",
+}
+
 // maxGroupMemberBody bounds each member's description in the group's body,
 // so one long description cannot crowd out the others.
 const maxGroupMemberBody = 4096
@@ -35,19 +61,21 @@ const maxGroupMemberBody = 4096
 //
 //   - the pull request header is the first member's (its number, branches and
 //     SHAs), titled with the group's name, with a body listing every member
-//     and its description, and every member's commits;
+//     and its description, after a unit's About and before its Evidence,
+//     and every member's commits;
 //   - the diff holds every member's hunks in member order, a hunk ID the
 //     earlier member already holds listed once;
 //   - checks, conversation, threads, sessions and references are the union,
 //     each identifier once; description images are left out;
 //   - FileComparisons holds one comparison per member, from its merge base,
 //     with its file changes before deduplication;
-//   - previous is the group's latest version, its sections keeping only the
-//     pull requests still in the group.
+//   - previous is the group's latest version, without its sections' pull
+//     requests, which the host names again from their hunks.
 //
-// The merged bundle is fitted to caps again and digested. The name is
-// redacted like any other text; the members' text already is.
-func MergeGroup(ctx context.Context, name string, members []GroupMember, previous *bundle.PreviousVersion, caps bundle.Caps, redactor *bundle.Redactor) (GroupResult, error) {
+// The merged bundle is fitted to caps again and digested: the members and a
+// unit's text share one budget. The text is redacted like any other; the
+// members' text already is.
+func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, previous *bundle.PreviousVersion, caps bundle.Caps, redactor *bundle.Redactor) (GroupResult, error) {
 	if len(members) == 0 {
 		return GroupResult{}, errors.New("a review group needs a member")
 	}
@@ -57,10 +85,19 @@ func MergeGroup(ctx context.Context, name string, members []GroupMember, previou
 			return GroupResult{}, err
 		}
 	}
-	title, masked, err := redactor.RedactString(ctx, strings.TrimSpace(name))
+	title, masked, err := redactor.RedactString(ctx, strings.TrimSpace(text.Name))
 	if err != nil {
 		return GroupResult{}, err
 	}
+	about, aboutMasked, err := redactor.RedactString(ctx, strings.TrimSpace(text.About))
+	if err != nil {
+		return GroupResult{}, err
+	}
+	evidence, evidenceMasked, err := redactor.RedactString(ctx, strings.TrimSpace(text.Evidence))
+	if err != nil {
+		return GroupResult{}, err
+	}
+	masked += aboutMasked + evidenceMasked
 	first := members[0].Result
 	b := bundle.Bundle{
 		Repository: first.Bundle.Repository, PullRequest: first.Bundle.PullRequest,
@@ -77,13 +114,28 @@ func MergeGroup(ctx context.Context, name string, members []GroupMember, previou
 		b.ReviewConfig = &copied
 	}
 	var body strings.Builder
-	fmt.Fprintf(&body, "A review group of %d pull requests of %s, reviewed together:\n", len(members), b.Repository)
+	if about == "" {
+		fmt.Fprintf(&body, "A review group of %d pull requests of %s, reviewed together:\n", len(members), b.Repository)
+	} else {
+		commits := ""
+		if text.Commits > 0 {
+			commits = fmt.Sprintf(" and %d commits without a pull request (in the evidence below)", text.Commits)
+		}
+		done := ""
+		if n := len(slices.DeleteFunc(slices.Clone(members), func(m GroupMember) bool { return doneText[m.Done] == "" })); n > 0 {
+			done = fmt.Sprintf(" %d of the pull requests are done work, read as context: what is left to review is the rest.", n)
+		}
+		fmt.Fprintf(&body, "A review unit of %d pull requests%s of %s, reviewed together.%s\n\n%s\n\n# Members\n", len(members), commits, b.Repository, done, about)
+	}
 	hunkMembers := map[string][]int{}
 	seen := map[string]bool{}
 	for _, member := range members {
 		mb := member.Result.Bundle
 		pr := mb.PullRequest
 		fmt.Fprintf(&body, "\n## #%d: %s\n\nBranch `%s` into `%s`, head %s.\n", member.Number, pr.Title, pr.HeadRef, pr.BaseRef, shortSHA(member.Result.Head))
+		if said := doneText[member.Done]; said != "" {
+			body.WriteString(said + "\n")
+		}
 		if description := strings.TrimSpace(pr.Body); description != "" {
 			if len(description) > maxGroupMemberBody {
 				description = strings.ToValidUTF8(description[:maxGroupMemberBody], "") + "…"
@@ -152,6 +204,12 @@ func MergeGroup(ctx context.Context, name string, members []GroupMember, previou
 				b.References = append(b.References, reference)
 			}
 		}
+		for _, item := range mb.Context {
+			if key := "context:" + item.Source + "\x00" + item.Key; !seen[key] {
+				seen[key] = true
+				b.Context = append(b.Context, item)
+			}
+		}
 		for _, note := range mb.Truncated {
 			if !slices.Contains(b.Truncated, note) {
 				b.Truncated = append(b.Truncated, note)
@@ -165,6 +223,9 @@ func MergeGroup(ctx context.Context, name string, members []GroupMember, previou
 		}
 		b.MaskedSpanCount += mb.MaskedSpanCount
 	}
+	if evidence != "" {
+		body.WriteString("\n# Evidence about the unit's other members\n\n" + evidence + "\n")
+	}
 	b.PullRequest.Body = body.String()
 	bundle.SortConversation(b.Conversation)
 	b.Sources["attachments"] = false
@@ -173,7 +234,7 @@ func MergeGroup(ctx context.Context, name string, members []GroupMember, previou
 	for i, member := range members {
 		numbers[i] = member.Number
 	}
-	if b.Previous, err = groupPrevious(previous, numbers); err != nil {
+	if b.Previous, err = groupPrevious(previous); err != nil {
 		return GroupResult{}, fmt.Errorf("previous group review: %w", err)
 	}
 	b.Sources["previous_version"] = b.Previous != nil
@@ -215,10 +276,11 @@ func MergeGroup(ctx context.Context, name string, members []GroupMember, previou
 	}, nil
 }
 
-// groupPrevious carries the group's latest version into the next one: a
-// carried section keeps only the pull requests still in the group, since a
-// section naming one that left would no longer validate.
-func groupPrevious(previous *bundle.PreviousVersion, members []int) (*bundle.PreviousVersion, error) {
+// groupPrevious carries the group's latest version into the next one without
+// its sections' pull requests: the stages validate sections without the
+// document's stack, and the host names a section's members again from its
+// hunks.
+func groupPrevious(previous *bundle.PreviousVersion) (*bundle.PreviousVersion, error) {
 	if previous == nil {
 		return nil, nil
 	}
@@ -232,24 +294,10 @@ func groupPrevious(previous *bundle.PreviousVersion, members []int) (*bundle.Pre
 		if err := json.Unmarshal(section.Content, &content); err != nil {
 			return nil, err
 		}
-		raw, ok := content["pull_requests"]
-		if !ok {
+		if _, ok := content["pull_requests"]; !ok {
 			continue
 		}
-		var numbers []int
-		if err := json.Unmarshal(raw, &numbers); err != nil {
-			return nil, err
-		}
-		numbers = slices.DeleteFunc(numbers, func(number int) bool { return !slices.Contains(members, number) })
-		if len(numbers) == 0 {
-			delete(content, "pull_requests")
-		} else {
-			kept, err := json.Marshal(numbers)
-			if err != nil {
-				return nil, err
-			}
-			content["pull_requests"] = kept
-		}
+		delete(content, "pull_requests")
 		encoded, err := json.Marshal(content)
 		if err != nil {
 			return nil, err

@@ -46,7 +46,7 @@ func (s *Server) reviewReadTools() []Tool {
 	}, {
 		Name: "issue",
 		Description: "A GitHub issue of the repository by number: title, state, author, body, labels, comments and the pull requests linked to it. References in a pull request's description or commits (#123) may name one; a number that is a pull request is not found here (read it with pull_request). " +
-			"Only GitHub issues: baum has no Linear or other tracker integration.",
+			"Only GitHub issues: issues from a connected tracker, such as Linear, that a review's pull request links to are in its input.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"repository":{"type":"string","description":"The repository as owner/name. Defaults to the page's, or the review's or action's own."},` +
 			`"number":{"type":"integer","minimum":1,"description":"The issue number."}},"required":["number"],"additionalProperties":false}`),
@@ -1147,8 +1147,8 @@ func callRelatedPullRequests(ctx context.Context, c CallContext, args json.RawMe
 	return compactJSON(out)
 }
 
-// groupMembers are the review groups and stacks the pull request is in, with
-// their members.
+// groupMembers are the review groups, stacks and review units the pull
+// request is in, with their members.
 func (c CallContext) groupMembers(ctx context.Context, repository string, number int) ([]map[string]any, error) {
 	body, _, err := c.get(ctx, "/api/groups", nil)
 	if err != nil {
@@ -1156,11 +1156,12 @@ func (c CallContext) groupMembers(ctx context.Context, repository string, number
 	}
 	var list struct {
 		Groups []struct {
-			ID         string `json:"id"`
-			Name       string `json:"name"`
-			Stack      bool   `json:"stack"`
-			Repository string `json:"repository"`
-			Members    []int  `json:"members"`
+			ID         string          `json:"id"`
+			Name       string          `json:"name"`
+			Stack      bool            `json:"stack"`
+			Unit       json.RawMessage `json:"unit"`
+			Repository string          `json:"repository"`
+			Members    []int           `json:"members"`
 		} `json:"groups"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
@@ -1169,7 +1170,7 @@ func (c CallContext) groupMembers(ctx context.Context, repository string, number
 	out := []map[string]any{}
 	for _, g := range list.Groups {
 		if strings.EqualFold(g.Repository, repository) && slices.Contains(g.Members, number) {
-			out = append(out, map[string]any{"id": g.ID, "name": g.Name, "stack": g.Stack, "members": g.Members})
+			out = append(out, map[string]any{"id": g.ID, "name": g.Name, "stack": g.Stack, "unit": len(g.Unit) > 0 && string(g.Unit) != "null", "members": g.Members})
 		}
 	}
 	return out, nil

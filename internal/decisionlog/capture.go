@@ -564,16 +564,15 @@ func turnTimes(graph *session.Graph) map[int]time.Time {
 	return times
 }
 
-func (c *Capturer) home() string {
-	if c.Home != "" {
-		return c.Home
-	}
-	return transcript.UserHome()
-}
+func (c *Capturer) home() string { return sessionHome(c.Home) }
 
-func (c *Capturer) cursorStore() string {
-	if c.CursorStore != "" {
-		return c.CursorStore
-	}
-	return cursortranscript.DefaultStorePath()
+func (c *Capturer) cursorStore() string { return sessionCursorStore(c.CursorStore) }
+
+// sessionHome is home, else the user's home, which holds the agents' session
+// stores.
+func sessionHome(home string) string { return cmp.Or(home, transcript.UserHome()) }
+
+// sessionCursorStore is store, else Cursor's default database.
+func sessionCursorStore(store string) string {
+	return cmp.Or(store, cursortranscript.DefaultStorePath())
 }

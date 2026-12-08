@@ -25,6 +25,10 @@ type Bundle struct {
 	Threads    []Thread    `json:"threads"`
 	Sessions   []Session   `json:"sessions"`
 	References []Reference `json:"references"`
+	// Context holds what connected services, such as an issue tracker, say
+	// about the work the pull request links to: the intent and the decisions
+	// people took. Empty when no service is connected or none links.
+	Context []ContextItem `json:"context,omitempty"`
 	// Attachments are captured images, with description images first and native
 	// session images carrying their recorded origins.
 	// The byte fit counts them and never trims them.
@@ -346,6 +350,21 @@ type CommandEntry struct {
 	Target   string `json:"target,omitempty"`
 }
 
+// ContextItem is one item a connected service holds that the pull request
+// links to, such as an issue, as its people wrote it.
+type ContextItem struct {
+	// Source names the service, such as "linear"; Kind what the item is,
+	// such as "issue".
+	Source string `json:"source"`
+	Kind   string `json:"kind"`
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	State  string `json:"state,omitempty"`
+	URL    string `json:"url,omitempty"`
+	// Body is the item's text with its discussion, capped by Fit.
+	Body string `json:"body,omitempty"`
+}
+
 // Reference is one extracted reference, extracted before redaction and
 // trimming so a reference inside cut text still survives.
 type Reference struct {
@@ -432,6 +451,12 @@ type PreviousVersion struct {
 	// no section's details are reused: only the details stage places images.
 	// It is never part of the bundle.
 	Attachments []string `json:"-"`
+	// HunkPaths and HunkMembers are the path of each hunk of the bundle the
+	// version is reused for, and the members whose diffs hold it, by hunk ID,
+	// which member sections are matched by. They are never part of the
+	// bundle.
+	HunkPaths   map[string]string `json:"-"`
+	HunkMembers map[string][]int  `json:"-"`
 }
 
 type PreviousSection struct {
@@ -440,6 +465,12 @@ type PreviousSection struct {
 	Kind              string          `json:"kind"`
 	HunkContentHashes []string        `json:"hunk_content_hashes"`
 	Content           json.RawMessage `json:"content,omitempty"`
+	// Member, when not 0, is the pull request whose review wrote the section,
+	// which a review of several pull requests reuses by reference: its
+	// details also stand for a section that adds to its hunks only other
+	// members' changes to the same code (review.ReusableSectionDetails). It
+	// is never part of the bundle.
+	Member int `json:"-"`
 }
 
 // Sources records which bundle parts had data available.

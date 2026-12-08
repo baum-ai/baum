@@ -1415,3 +1415,21 @@ func TestDecisionIDsSurviveTrimmingOutsideTheEncodedBundle(t *testing.T) {
 		t.Fatalf("misaligned IDs were applied: %q", got)
 	}
 }
+
+func TestCapContext(t *testing.T) {
+	long := strings.Repeat("a", MaxContextBodyBytes/2+10) + "\n\n" + strings.Repeat("b", MaxContextBodyBytes)
+	b := &Bundle{Context: []ContextItem{{Key: "A-1", Body: long}, {Key: "A-2", Body: strings.Repeat("c", MaxContextBodyBytes)}, {Key: "A-3", Body: strings.Repeat("d", MaxContextBodyBytes)}, {Key: "A-4", Body: strings.Repeat("e", MaxContextBodyBytes)}}}
+	capContext(b)
+	if got := b.Context[0].Body; got != strings.Repeat("a", MaxContextBodyBytes/2+10)+"\n[…]" {
+		t.Fatalf("first body not cut at its paragraph break: %d bytes", len(got))
+	}
+	if b.Context[1].Body == "" || b.Context[2].Body == "" || b.Context[3].Body != "" {
+		t.Fatalf("later bodies past the total not dropped: %q", b.Context[3].Body)
+	}
+	if len(b.Truncated) != 2 {
+		t.Fatal(b.Truncated)
+	}
+	if !cutContextBody(b) || b.Context[2].Body != "" || b.Context[1].Body == "" {
+		t.Fatal("byte fit did not empty the last body first")
+	}
+}

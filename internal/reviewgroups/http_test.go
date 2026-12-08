@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/discovery"
@@ -21,10 +23,18 @@ type fakeRegistry []repos.Repository
 func (r fakeRegistry) Repositories(context.Context) ([]repos.Repository, error) { return r, nil }
 
 type apiFixture struct {
-	store   *Store
-	server  *httptest.Server
+	store  *Store
+	api    *API
+	server *httptest.Server
+	// mu guards changed and rescoped, which Rescope's runs after a change's
+	// answer write too.
+	mu      sync.Mutex
 	changed int
-	heads   map[int]string
+	// rescoped are the scopers each Rescope ran.
+	rescoped [][]string
+	heads    map[int]string
+	// closed are the pull requests Facts reads as closed unmerged.
+	closed  map[int]bool
 	patches []locallink.PatchRequest
 	files   []locallink.FileRequest
 }
@@ -32,6 +42,15 @@ type apiFixture struct {
 func newAPI(t *testing.T) *apiFixture {
 	t.Helper()
 	f := &apiFixture{store: openStore(t), heads: map[int]string{}}
+	f.store.Facts = func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
+		out := MemberFacts{Pulls: map[int]PullFacts{}}
+		for _, n := range pulls {
+			if f.closed[n] {
+				out.Pulls[n] = PullFacts{State: "closed"}
+			}
+		}
+		return out, nil
+	}
 	api := &API{
 		Store:    f.store,
 		Registry: fakeRegistry{{Repository: "acme/demo", Clones: []repos.Clone{{ID: "c1", Path: "/clone", Repository: "acme/demo", Available: true}}}, {Repository: "acme/other"}},
@@ -42,7 +61,12 @@ func newAPI(t *testing.T) *apiFixture {
 			}
 			return reviewindex.Snapshot{Entries: entries}, nil
 		},
-		Changed: func() { f.changed++ },
+		Changed: func() { f.mu.Lock(); f.changed++; f.mu.Unlock() },
+		Rescope: func(_ context.Context, _ string, scopers []string) {
+			f.mu.Lock()
+			f.rescoped = append(f.rescoped, scopers)
+			f.mu.Unlock()
+		},
 		Patch: func(_ context.Context, request locallink.PatchRequest) (locallink.PatchResult, error) {
 			f.patches = append(f.patches, request)
 			if request.Head == "bbbbbbb" {
@@ -55,9 +79,27 @@ func newAPI(t *testing.T) *apiFixture {
 			return locallink.FileResult{Available: true, Content: "package a\n"}, nil
 		},
 	}
+	f.api = api
+	t.Cleanup(api.Close)
 	f.server = httptest.NewServer(api.Handler())
 	t.Cleanup(f.server.Close)
 	return f
+}
+
+// settle waits for the Rescope runs changes started after answering, and
+// returns how often the app was told of a change and the scopers each run
+// that named some ran (a run naming none only chooses again).
+func (f *apiFixture) settle() (int, [][]string) {
+	f.api.rescoping.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	named := [][]string{}
+	for _, scopers := range f.rescoped {
+		if len(scopers) > 0 {
+			named = append(named, scopers)
+		}
+	}
+	return f.changed, named
 }
 
 func (f *apiFixture) do(t *testing.T, method, path, body string) (int, []byte) {
@@ -291,5 +333,107 @@ func TestDocumentIsServedWithoutStoredTiles(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("served %s, want %s", raw, document(false))
+	}
+}
+
+// A review unit's review is read through the group routes by the unit's ID:
+// each version lists the members and heads it covers, and the unit reads
+// outdated once a member joins or leaves, a reviewed member closes unmerged
+// or an open member's head moves, not when a member merges.
+func TestUnitReviewOverHTTP(t *testing.T) {
+	f := newAPI(t)
+	ctx := context.Background()
+	member := func(n int) Member {
+		return Member{Ref: PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	save := func(id string, members ...int) string {
+		t.Helper()
+		u := Unit{ID: id, Title: "Ship notes"}
+		for _, n := range members {
+			u.Members = append(u.Members, member(n))
+		}
+		saved, err := f.store.ReplaceUnits(ctx, "acme/demo", "session", []Unit{u})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved[0].ID
+	}
+	id := save("", 7, 8)
+	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 2}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1}}
+	if err := f.store.Put(ctx, id, 0, groupReview(t, "acme/demo", 1, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Put(ctx, id, 1, groupReview(t, "acme/demo", 2, reviewed[:1]...)); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := f.do(t, http.MethodGet, "/api/groups/"+id+"/versions", "")
+	var versions []VersionInfo
+	if err := json.Unmarshal(raw, &versions); status != http.StatusOK || err != nil || len(versions) != 2 || versions[0].Version != 2 || !reflect.DeepEqual(versions[1].Members, reviewed) || !reflect.DeepEqual(versions[0].Members, reviewed[:1]) {
+		t.Fatalf("versions %d %s", status, raw)
+	}
+	if status, _ := f.do(t, http.MethodGet, "/api/groups/"+id+"/document?version=1", ""); status != http.StatusOK {
+		t.Fatalf("document %d", status)
+	}
+	if err := f.store.Put(ctx, id, 2, groupReview(t, "acme/demo", 3, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	outdated := func() bool {
+		t.Helper()
+		status, raw := f.do(t, http.MethodGet, "/api/groups/"+id, "")
+		var v View
+		if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || v.ID != id || v.VersionCount != 3 {
+			t.Fatalf("unit %d %s", status, raw)
+		}
+		return v.Outdated
+	}
+	f.heads = map[int]string{7: "aaaaaaa", 8: "bbbbbbb"}
+	if outdated() {
+		t.Fatal("a current unit reads outdated")
+	}
+	// The list holds the unit after the groups, with its kind and intent and
+	// its latest version, as the lists and its page read it.
+	status, raw = f.do(t, http.MethodGet, "/api/groups", "")
+	var list struct {
+		Groups []View `json:"groups"`
+	}
+	if err := json.Unmarshal(raw, &list); status != http.StatusOK || err != nil {
+		t.Fatalf("list %d %s", status, raw)
+	}
+	// A unit none of whose pull requests the index lists is left out.
+	quiet, err := f.store.ReplaceUnits(ctx, "acme/demo", "other", []Unit{{Title: "Old work", Members: []Member{member(40), member(41)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, raw = f.do(t, http.MethodGet, "/api/groups", "")
+	if err := json.Unmarshal(raw, &list); status != http.StatusOK || err != nil || slices.ContainsFunc(list.Groups, func(v View) bool { return v.ID == quiet[0].ID }) {
+		t.Fatalf("list with an unlisted unit %d %s", status, raw)
+	}
+	listed := slices.IndexFunc(list.Groups, func(v View) bool { return v.ID == id })
+	if listed < 0 || list.Groups[listed].Unit == nil || list.Groups[listed].Unit.Scoper != "session" || list.Groups[listed].VersionCount != 3 || list.Groups[listed].Outdated || !reflect.DeepEqual(list.Groups[listed].Members, []int{7, 8}) {
+		t.Fatalf("listed unit %s", raw)
+	}
+	// #8 merged: its head is no longer known.
+	f.heads = map[int]string{7: "aaaaaaa"}
+	if outdated() {
+		t.Fatal("a merged member made the unit outdated")
+	}
+	// #8 closed unmerged: the review still covers it.
+	f.closed = map[int]bool{8: true}
+	if !outdated() {
+		t.Fatal("a reviewed member closing unmerged left the unit current")
+	}
+	f.closed = nil
+	f.heads[7] = "ccccccc"
+	if !outdated() {
+		t.Fatal("a push left the unit current")
+	}
+	f.heads = map[int]string{7: "aaaaaaa", 9: "ddddddd"}
+	save(id, 7, 8, 9)
+	if !outdated() {
+		t.Fatal("a member joining left the unit current")
+	}
+	save(id, 7)
+	if !outdated() {
+		t.Fatal("a member leaving left the unit current")
 	}
 }

@@ -111,12 +111,12 @@ func TestGroupReviewUsesTheRepositorysPrompts(t *testing.T) {
 	registry, clone := registeredClone(t)
 	setOverride(t, registry, clone.Repository, prompt.IDReviewGroup, "GROUP-MARKER")
 	local := &Local{Registry: registry}
-	o := generate.Options{Group: &generate.Group{}}
+	o := generate.Options{Group: &generate.Group{}, Staged: true}
 	if err := local.applyPrompts(context.Background(), clone.Repository, &o); err != nil {
 		t.Fatal(err)
 	}
-	got, err := o.Prompts.Instructions(context.Background(), agent.BackendClaude)
-	if err != nil || !strings.Contains(got.Body, "GROUP-MARKER") || !strings.HasSuffix(got.Version, prompt.CustomSuffix) || o.PromptSource != "repository" {
+	got, err := o.StagedPrompts.StagedInstructions(context.Background(), agent.BackendClaude)
+	if err != nil || !strings.Contains(got.Shared, "GROUP-MARKER") || got.Version != prompt.UnitVersion+prompt.CustomSuffix || o.PromptSource != "repository" {
 		t.Fatalf("version %q source %q err %v", got.Version, o.PromptSource, err)
 	}
 }

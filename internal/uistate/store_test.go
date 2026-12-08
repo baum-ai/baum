@@ -397,3 +397,94 @@ func TestCorruptDraftDropsOnlyItself(t *testing.T) {
 		t.Fatalf("bad records kept: %s %v", after, err)
 	}
 }
+
+func TestReviewRecordsArePerPullRequestAndValidated(t *testing.T) {
+	s := store(t)
+	const review = `{"comments":[{"id":"c1","target":{"kind":"section","id":"sec_retry","title":"Retry"},"body":"Why?","place":{"path":"worker/retry.go","line":42,"side":"RIGHT","start_line":31},"head":"d6d7a116b9babb73a1e9be4db63b94f35952ba6b","created":1}],"note":""}`
+	save(t, s, "review", "acme/demo#7", 0, "mutation-00000001", review)
+	if got, err := s.Read("review", "acme/demo#8"); err != nil || got.Revision != 0 {
+		t.Fatalf("another pull request: %+v %v", got, err)
+	}
+	// A comment on a tile names the tile's id, as one on a section does.
+	const tiled = `{"comments":[{"id":"c2","target":{"kind":"tile","id":"risks","title":"Risks"},"body":"Check this list.","place":null,"head":"","created":2}],"note":""}`
+	save(t, s, "review", "acme/demo#9", 0, "mutation-00000001", tiled)
+	if got, err := s.Read("review", "acme/demo#9"); err != nil || string(got.Value) != tiled {
+		t.Fatalf("tile comment: %+v %v", got, err)
+	}
+	const sent = `{"comments":[],"note":"","sent":[{"url":"https://github.com/acme/demo/pull/7#pullrequestreview-1","event":"APPROVE","at":5,"note":"LGTM","comments":[{"title":"Retry","where":"retry.go:42","body":"Why?"}]}]}`
+	save(t, s, "review", "acme/demo#7", 1, "mutation-00000001:2", sent)
+	if got, err := (&Store{Path: s.Path}).Read("review", "acme/demo#7"); err != nil || got.Revision != 2 || string(got.Value) != sent {
+		t.Fatalf("reopen: %+v %v", got, err)
+	}
+	// An approval given through a review unit and kept in baum only has no URL.
+	const viaUnit = `{"comments":[],"note":"","sent":[{"url":"","event":"APPROVE","at":6,"head":"abc1234","note":"","comments":[],"unit":{"id":"u1","title":"Ship notes"}}]}`
+	save(t, s, "review", "acme/demo#7", 2, "mutation-00000001:3", viaUnit)
+	if _, err := s.Read("review", "acme/demo#7@v1"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a version key: %v", err)
+	}
+	for _, value := range []string{
+		`{"comments":[]}`,
+		`{"comments":[{"id":"c1","target":{"kind":"tile","id":"","title":"Risks"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
+		`{"comments":[{"id":"c1","target":{"kind":"tile","id":"` + strings.Repeat("t", 4097) + `","title":"Risks"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
+		`{"comments":[{"id":"c1","target":{"kind":"section","id":"s","title":"t"},"body":"  ","place":null,"head":"","created":1}],"note":""}`,
+		`{"comments":[{"id":"c1","target":{"kind":"section","id":"","title":"t"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
+		`{"comments":[{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":{"path":"a","line":3,"side":"UP"},"head":"","created":1}],"note":""}`,
+		`{"comments":[{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":{"path":"a","line":3,"side":"RIGHT","start_line":3},"head":"","created":1}],"note":""}`,
+		`{"comments":[{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":null,"head":"","created":1},{"id":"c1","target":{"kind":"general","id":"","title":"t"},"body":"b","place":null,"head":"","created":1}],"note":""}`,
+		`{"comments":[],"note":"","sent":[{"url":"http://example.com","event":"APPROVE","at":1,"note":"","comments":[]}]}`,
+		`{"comments":[],"note":"","sent":[{"url":"https://github.com/a","event":"MERGE","at":1,"note":"","comments":[]}]}`,
+		`{"comments":[],"note":"","sent":[{"url":"","event":"APPROVE","at":1,"note":"","comments":[]}]}`,
+		`{"comments":[],"note":"","sent":[{"url":"","event":"APPROVE","at":1,"note":"","comments":[],"unit":{"id":"","title":"t"}}]}`,
+	} {
+		if _, err := s.Replace("review", "acme/demo#7", 3, "mutation-00000002:1", json.RawMessage(value)); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s: %v", value, err)
+		}
+	}
+}
+func TestActivityRecordsUnreadCountsPerPullRequest(t *testing.T) {
+	s := store(t)
+	value := `{"prs":{"acme/app#7":{"at":1,"last":{"head":"abc1234","versions":2,"unresolved":1,"review":"approved","updated":"2026-11-25T10:00:00Z","answers":{"c1":"2026-11-25T10:01:00Z"}},"unread":{"pushes":2,"answers":1}}}}`
+	save(t, s, "activity", "", 0, "mutation-00000001", value)
+	if got, err := s.Read("activity", ""); err != nil || string(got.Value) != value {
+		t.Fatalf("read: %+v %v", got, err)
+	}
+	for name, bad := range map[string]string{
+		"no prs":         `{}`,
+		"no last":        `{"prs":{"acme/app#7":{"at":1,"unread":{}}}}`,
+		"negative count": `{"prs":{"acme/app#7":{"at":1,"last":{"head":"","versions":0,"unresolved":0,"review":"","updated":""},"unread":{"pushes":-1}}}}`,
+		"keyed":          value,
+	} {
+		key := ""
+		if name == "keyed" {
+			key = "acme/app#7"
+		}
+		if _, err := s.Replace("activity", key, 1, "mutation-00000002:1", json.RawMessage(bad)); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// Records leaves out an invalid record and still returns the valid ones.
+func TestRecordsSkipInvalidRecords(t *testing.T) {
+	s := store(t)
+	save(t, s, "review", "acme/demo#1", 0, "first-client-uuid:1", draft)
+	raw, err := appdb.Read(s.Path, "ui", "review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &records); err != nil {
+		t.Fatal(err)
+	}
+	records["acme/demo#2"] = json.RawMessage(`{"revision":"one"}`)
+	if raw, err = json.Marshal(records); err != nil {
+		t.Fatal(err)
+	}
+	if err = appdb.Write(s.Path, "ui", "review", raw); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Records("review")
+	if err != nil || len(got) != 1 || got["acme/demo#1"].Revision != 1 {
+		t.Fatalf("records: %+v %v", got, err)
+	}
+}

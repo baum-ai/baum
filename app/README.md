@@ -196,9 +196,23 @@ A repository's name in the list opens its page
 left, each with a line under its name, and the chosen one on the warm panel, with
 the same keys (`useSettingsKeys`: Shift+J/K between sections, 1 to 3, j/k
 through the section's controls, Esc back to the list). Esc on the list, `u`, or the back link return to Repositories. The
-sections are **Reviews** (automatic reviews for this repository and decision
-capture, setting rows saved as they change with "Saved" by the heading, as
-Settings' sections are), **Prompts** (below; its line counts the custom ones and
+sections are **Reviews** (automatic reviews for this repository, decision
+capture and **Review units**, setting rows saved as they change with "Saved" by
+the heading, as Settings' sections are; **Review units**, under its own
+subheading that says how baum picks one unit per piece of work where groupings
+overlap, is a switch per unit scoper the repository runs side by side,
+`unit_scopers` (when absent, agent sessions and Linear issues and projects
+on, sprints and features off), each saying what it groups: agent
+sessions, features, Linear issues, Linear projects and sprints (agent sessions
+and features say "Needs Capture decisions." while decision capture is off for
+the repository, as both are made from it), with **Sprint
+length** (`unit_window_days`, one to four weeks) while sprints are on. While a
+Linear one is on and Linear is not connected, a notice under the Linear rows
+says they make no units until it is, with **Connect Linear** (which starts the
+same sign-in as Settings › Integrations) or **Reconnect Linear**; where
+connecting cannot help it shows the daemon's message instead, with **Try
+again** while the credential store is locked. With every switch off, a line
+says the repository gets no units beyond stacks and the person's groups), **Prompts** (below; its line counts the custom ones and
 shows an attention dot as Settings › Prompts does) and **Registration** (the local
 clone, and **Remove registration**, which returns to the list). A repository not
 registered, or no longer, shows "This repository is not registered" with a link
@@ -1607,13 +1621,44 @@ requests, then Other pull requests; Saved history only when every shown member i
 historical). Its shown members leave the loose rows and nest under the group
 row, which is collapsed by default; members the current filter hides are not
 shown, bucket counts count the group once, and Select all covers loose rows and
-the members of expanded groups. The group row shows the group's risk, its name
+the members of expanded groups. The group row shows the group's risk (its
+riskiest shown member's while it has no review of its own), its name
 with a "Group of N" badge, "repository · #n, …", the group review's dot before
 its name (as a pull request row's: generating, ready or outdated) and "No
-group review yet" when there is none. A stack group, which baum made for
+group review yet" when there is none. Its Review time, Review and Status
+columns cover its shown members: their review times added up, and the review
+decision and status that most stand in the way ("Changes requested",
+"Conflict"), with their unresolved threads. A stack group, which baum made for
 stacked pull requests, shows the hosted list's stack icon and member count
 before its name instead of the badge, its riskiest pull request's risk, and
-neither the dot nor that line.
+neither the dot nor that line. A [review
+unit](../internal/reviewgroups/README.md#review-units) is listed the same way,
+with a "Unit of N" badge and "No unit review yet", only while **Group review
+units** (Settings › General, the device's `pull_request_units` preference, off
+by default) is on: off, `groupRows` leaves units out (`units: false`) and the
+list shows their pull requests one by one, groups and stacks as they are. It
+is always so in the Inbox (a "Unit" badge under its name, then what its pull
+requests wait on, which counts them, its repository, any of its pull requests
+to review that another row holds ("#7 in another row") and its done work; its
+panel adds the unit's intent, says how many are not yet approved and lists its
+pull requests that way round, the done ones marked "Approved by you", "Merged"
+or "Closed"). A unit's N is what its row holds left to review: its open pull
+requests the reader has not approved (`unitProgress`, from `unit.merged`,
+`closed` and `approved`), among those the row holds; those another row of the
+list holds follow by number, and its approved ones count only those the row
+holds ("#7 in another row"), then its done work ("Unit of 3 · #7 in another
+row · 4 merged", on the Pull requests list at the start of the line under the
+name, before the pull requests the row holds). A unit whose open pull requests
+the reader all approved does not ask for their review: the Inbox leaves them
+out of Review and the Pull requests list out of Review requested
+(`unitSettled`), its own rows too while the list shows no unit rows. A pull
+request is held by one row only (`groupRows`, `src/api.ts`): a group the
+person made first, then a unit, the oldest first, then a stack. A unit takes a
+row only for two or more shown pull requests no other row holds, so a pull
+request in several units shows under the first of them, and a unit's lone
+shown pull request keeps its own row; its other units are on its page's "Part
+of" line. A stack keeps its row, for its merge order and overview, when all of
+a unit's shown pull requests are in it; that unit is reached from "Part of".
 A stack's page (`?group=<id>` of a stack group) is its overview, under a bar
 with its name, the way back and Refresh: the Stack chip, repository and count,
 "Stacked on", the size and review time summed, Risk, What changed and the
@@ -1644,6 +1689,170 @@ review (the viewer's `header.subtitle`), each as its kind and name ("Stack ·
 Treat local Entire checkpoint sessions as candidates"),
 and the Jobs page tags a group job "Review group" above its name. Groups across
 repositories are not supported yet.
+
+A review unit's page (`?group=<unit id>`; `api/groups` lists units after the
+groups, with `unit`: kind, intent and scoper) is a group's page with the
+unit's title as heading and its kind as a badge ("Feature unit"); the review's
+change kind is left out when it is the unit's kind; a long title wraps
+anywhere. Under the title are its intent (Markdown, as a Linear description
+is, rendered without raw HTML here, in "Part of" and in the Inbox panel), held
+to three lines with **More** and **Less** when it runs longer (a Linear unit's
+intent is its issue's or project's description), and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
+members as the "Part of" line shows them (`api/units/<id>`): why the unit was
+formed, then each pull request (with done work, merged, closed or "Approved by
+you", listed under Done apart from those To review, and the line counting
+them: "1 to review · 2 merged · …"), commit without a pull request, Linear issue
+and session with why it is in the unit; a failed read says so with Retry. A
+commit without a pull request (a sprint unit's) shows its short SHA, subject
+linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
+approval approved it, and its author, and the folded line counts them
+("2 pull requests · 3 commits"). Approving the unit says those commits are
+approved in baum only, and its result lists each one approved or skipped.
+A section of the unit's review whose pull requests are all done work
+(`doneSection`) is muted and marked "Merged" or "Approved by you" in the
+How it works rail (`sectionDone`, passed to `useViewPlaces`), and in the Inbox panel's What
+changed, where it comes after the work to review. A pull request's "Part
+of" line counts approvals as the unit's page does.
+The person changes a unit in that panel (`src/unit-edit.tsx`); **Edit unit**
+beside the folded line opens it with the focus on its controls, which head
+the members: **Add pull request** (an open pull request of the repository, up
+to 8; one in another unit is marked "(in <unit>)" and moves here, and one
+that is the last open work of a unit of the person's is marked and cannot
+be picked: they combine that unit instead), **Rename**, **Combine…** (pick
+another unit of the repository from the lists; its members join this one,
+which keeps its name and review history, and it goes away) and **Split…**
+(name a new unit and pick the members that move to it, merged and closed
+pull requests marked, then go on to its page). Remove on each member (while
+the unit holds more than one; an issue key a pull request only names is no
+member) shows on hover or when its row has the focus. A name longer than
+80 characters is kept as typed and refused with how much it is over. The
+head's kind badge names the scoper that grouped the unit ("Grouped by Agent
+session"). The address of a unit combined into another says "This unit was
+combined into …" and links to it (`api/units/{id}` answers `combined_into`),
+also from an approval's "via unit" link. Each unit keeps at least
+one open pull request or commit: Remove on the last one is disabled, its
+title saying so, and the daemon refuses such a change; a refused change says
+why under the panel until a change goes through. They go through
+`PATCH api/groups/{id}` (`members`, `name`, `remove`) and
+`POST api/groups/{id}/combine` and `/split`. A changed unit is the person's
+(scoper `manual`): its head adds an "Edited by you" badge and the scoper no
+longer changes it. **Change how units are made** links to the repository's
+Review units setting. Under the members, a fold shut by default ("Grouped
+2 other ways") lists the unit's `alternatives` from `api/units/{id}`, the other scopers' units of the
+same open work that were not chosen, each with its scoper (one the person
+keeps as "Agent session · kept by you"), title, pull requests (a merged one
+with the merge icon, one the reader approved with the check, as the member
+rows mark them; one this unit holds too drawn in bold with a dotted underline,
+titled and read out "also in this unit") and why it was not chosen: "baum chose this page's
+unit instead." with the rule that decided (`chosen_why`), "You chose this
+page's unit instead." once this unit is the person's, or the choice naming
+another unit; with none, the list is not drawn. **Use this grouping** on one
+asks first when it breaks up other units, naming them (the units listed that
+hold any of its open pull requests, by number), then
+(`POST api/groups/{id}/use` with this unit as `from`) makes it the person's
+chosen unit, reads the lists again so their rows and "Part of" lines hold
+it, and goes on to its page, where the unit left is one of its
+alternatives. It has no Delete, and the chat's `propose_group` and
+`delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,
+rail and Activity are a group's, in the unit's words ("No unit review yet",
+"Generating the unit review"). A first review shows its draft as each stage
+is written (`useJobDraft`, `api/jobs/{id}/draft`), as a pull request's page
+does; a saved version stays on screen while a new one is written. An
+outdated unit says pull requests joined or
+left it or got new commits. Its version menu says under each version which
+pull requests it covered, at which head, and the commits without a pull
+request it read (`versionNote`, from `api/groups/{id}/versions`), on a line
+of its own under the version's row. A unit with fewer than two open or merged pull
+requests (one, beside commits without a pull request) has no review of its own
+and offers no Generate: with one left, open or merged, the page says so and
+links to that pull request's review; with every pull request closed unmerged
+it says nothing is left to review; with only commits it says a review needs
+at least one pull request. Over a unit review saved before, a notice says the
+same. Until the unit
+is read the page offers neither Generate nor Regenerate, so it never offers
+them for such a unit; a failed read says so with Retry in their place. The
+units, in the lists and on their page, are read again on the decisions event,
+which the daemon sends once it chose among new or changed units. A pull request's page
+leaves its units out of the stacks and groups it links on its subtitle line;
+they are on its "Part of" line instead. Go to lists them as "Review unit", and
+Jobs tags a unit's job "Review unit".
+
+**Approve unit…** (`src/unit-approval.tsx`) opens a dialog that first asks
+the daemon what approving would do (`dry_run`), again when "Also approve
+each pull request on GitHub" is turned on or off, and lists it before the
+Approve button: "Will approve" each pull request and commit, "Will skip" each
+other one with why (changed since this review, not in this review, merged,
+closed, its current state not known, the reader's own, changes requested,
+already approved). It says when nothing can be approved, which turns Approve
+off, when some of the pull requests are the reader's own, which GitHub never
+lets them approve, and when the review is out of date for some. Approving
+replaces the list with what was done: "Approved", "Skipped", "Not approved"
+with why for one baum could not record, and, under a pull request GitHub
+refused or could not be reached for, "Approved in baum only — GitHub refused:
+…". On a unit whose open pull requests are all the reader's own, with no
+commit left to approve, the button is off and its tooltip says why. A pull
+request's page names an approval given this way "via unit", "via group" or
+"via stack", as it was given.
+
+A unit with an open pull request offers **Merge…** beside Regenerate and
+Approve unit, and on its own while the unit has no review yet: merging does
+not depend on the unit review (`src/unit-merge.tsx`). A person's group and a
+stack are units too (read by their ID from `api/units/<id>`) and take the same
+dialogs, named for them: a group's page offers **Approve group…** at its
+latest combined review and **Merge…**; a stack's page bar offers **Approve
+stack…**, sent with version 0 (each open member at the head its own latest
+review covered), and **Merge…**. The page keeps Merge… mounted once nothing
+is open, so its dialog stays through the last merge. Its dialog lists the unit's pull
+requests in merge order (`mergeOrder`: after the one it is stacked on, its
+base branch being that one's head, then the oldest first; once GitHub's
+answers are in, by the base branch each names), those that cannot
+merge last, each with its GitHub approval, its checks and its merge state
+(conflict, draft, ready, behind or blocked) as separate parts
+(`PullRequestState` with `separate`) and, on one that can be picked, the
+method it merges with; a long title is whole on hover. It reads `GET /api/prs/merge-options` for each open
+one, and its stack follows the base branch GitHub answers (`base_ref`); a
+merged, closed or unlisted pull request, a conflict, a draft, one
+`mergeRefusal` rules out, one still based on the branch of a pull request that
+already merged, and one stacked on an open pull request that is not picked
+cannot be picked and say why. One the list has no merge state for takes
+GitHub's `mergeable` from that read: a conflict, or, while GitHub is still
+working it out, a reason with **Retry**, as a failed read has. Those
+`readyToMerge` start picked when they are stacked on no open pull request or
+on one that starts picked; a picked one stacked on another says it merges
+after it, once GitHub moves it off that one's branch. Nothing is sent until
+**Merge N pull requests**. The picked ones go one at a
+time through `POST /api/prs/merge` with `defaultMergeMethod` and the head the
+page showed (`sendMerge`, as the Inbox's Merge all and the PR page's Merge
+do, which tries once more two seconds after GitHub answers that the base
+branch moved, `base_moved`), and the first refusal stops the
+rest ("Not tried"). Before a pull request stacked on one that just merged, it
+reads the merge options again, up to five times a second and a half apart,
+until `base_ref` has left that one's branch; otherwise it stops there rather
+than merge into a merged branch. The dialog stays open while it runs, then
+names what merged, out of how many, and where it stopped. Leaving the page
+does not stop the merges: a toast then says what merged, which failed and
+why, and which were not tried, and Merge… reads Merging… (disabled) until
+they end. A dialog the reader closed gets no toast.
+
+A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
+it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
+each: "Part of", the unit's kind as a pill, its title and how many pull
+requests and Linear issues it holds. A pull request in no unit has no such
+line. "Open unit", at the line's end, opens the unit's page (above). The
+line itself opens (and closes) the unit, a long title cut and whole on
+hover: its full title, intent and why it was formed, then its pull requests,
+Linear issues and sessions, each with its state and why it is in the unit
+(the reason, then how it was found, such as "commit link", and the
+confidence). This pull request is marked and not linked; a sibling the app lists
+opens its review page, keeping the way back, and another opens GitHub. A
+Linear issue opens in Linear; one Linear could not read shows its key and
+"Not read from Linear". Issues Linear has not answered lately are read only
+when their unit is opened (`POST api/units/issues`, "Reading from Linear…"
+meanwhile), so the line never waits on Linear; an issue a pull request's
+branch or title only names is counted and listed once Linear finds it. A
+session opens its transcript. Each line starts
+closed. The units are read again when the pull request changes and on the
+decisions event, which the daemon sends once it chose among new or changed units.
 
 The sidebar keeps plan usage in view above Jobs and Settings: per provider,
 each window (for example 5-hour and weekly) with the share left, when it
@@ -1850,7 +2059,10 @@ above the section so every section stays visible. The address includes the
 section, so a reload or Back keeps it, and the GitHub notice's **Open settings**
 goes straight to Connections. **General**, the default, offers the modifier
 held with `1` to `8` for the sidebar's pages, and whether holding Option (Alt
-elsewhere) shows keyboard shortcut hints; each names only the platform's key. **Appearance**
+elsewhere) shows keyboard shortcut hints; each names only the platform's key.
+Under **Pull requests**, **Group review units** (off by default) makes the Pull
+requests list fold a review unit's pull requests into one row, as the Inbox
+always does. **Appearance**
 (next, `src/settings-appearance.tsx`) has the **Theme mode** segmented control
 (System, Light or Dark, with a hint: System follows the operating system,
 otherwise the mode names which slot is used), then a row for each slot, **Light
@@ -1990,7 +2202,13 @@ api/settings`. A chosen fix agent applies in every repository. A
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
-sandbox allows no connection, so it can't install dependencies. **Review
+sandbox allows no connection, so it can't install dependencies. **Unit
+reviews**, under Reviews, chooses the agent of the reviews of several pull
+requests (a review unit's or a group's) the same way: "Same as reviews (agent ·
+model)" by default, or Claude Code or Codex with a model and a reasoning
+effort, sent as `unit_backend`, `unit_model` and `unit_effort` (`""` returns
+to the reviews') and reported by `GET api/settings`; it keeps the reviews'
+account. Its footnote says data extraction finds the units. **Review
 bots** chooses whose bot comments fixes act on: a mode ("Act on every bot
 except…" or "Only act on these bots…") and a list of logins, saved together as
 `fix_bots` (`{"mode": "except" | "only", "logins": [...]}`, kept on blur or
@@ -2111,7 +2329,10 @@ automatically because new commits were pushed" (or "because your review was
 requested", "because the pull request was marked ready for review", or
 "Started automatically again" for the one retry of a run a daemon stop or
 restart interrupted); it is cancelled like any other. A stack gets no
-automatic group review: its page's summary follows its members' reviews.
+automatic group review: its page's summary follows its members' reviews. A
+review unit's review is generated automatically as its members change
+([`reviewgroups`](../internal/reviewgroups/README.md)); its job, like any
+group job's, carries no such mark.
 Drafts get no automatic
 review, but Generate works on them as usual. `automatic` SSE events (a notice,
 and every repository's status after a settings change in any window) reread
@@ -2646,7 +2867,9 @@ Screenshots for a pull request: `just local_app::shot '<route>' ['<selector>']
 The route is the part after the launch URL, such as
 `'?page=settings&section=reviews'`; a selector narrows the picture to that
 element. `SHOT_WAIT` (a selector to wait for), `SHOT_WIDTH` and `SHOT_HEIGHT`
-pass through. `screenshots/` is ignored by git and, unlike `test-results/`,
+pass through, and `SHOT_FULFILL` (`'<glob> <json>'`) answers the daemon
+requests matching the glob with that JSON, to show a state the fixture does
+not hold, such as Linear disconnected. `screenshots/` is ignored by git and, unlike `test-results/`,
 not emptied by the next Playwright run. The spec skips without `SHOT_ROUTE`, so
 the e2e suites never take these pictures. The fixture holds demo data, not the
 person's own.
@@ -3089,10 +3312,14 @@ without a document:
 - **An earlier version** read alone or compared is drawn the same way, each
   by its own version's pages.
 
-A group's or a stack's page (`src/group.tsx`) keeps the viewer's own places. The
-head, the version menu, history, Compare, the side pane, the Decisions,
-Sessions and Commits panes and the review dialog are the viewer's own. The rail
-lists, in order:
+A group's or a unit's page (`src/group.tsx`) passes the same places, so its
+review (always `baum.review/1`) reads as a pull request's does: Overview, How
+it works and Files changed, its Summary and sections drawn through
+`builtInPane`, each section with the pull requests it covers. A stack's page
+is its overview and has no review of its own. On both pages the head, the
+version menu, history, Compare, the side pane, the Decisions, Sessions and
+Commits panes and the review dialog are the viewer's own. The rail lists, in
+order:
 
 - **Overview**, then **How it works** with "Where this fits" and each section
   nested under it (the group's own row opens the first real section; an
@@ -3116,8 +3343,7 @@ lists, in order:
   an earlier version shown from history marks nothing. There is no way to
   untick a section yet.
 - **Decisions**, **Sessions** and **Commits** are plain rows, with no
-  disclosure and nothing nested under them (`flatRail`; the group page keeps
-  the viewer's disclosures). Each has its count and a live or waiting dot, and opens a
+  disclosure and nothing nested under them (`flatRail`). Each has its count and a live or waiting dot, and opens a
   page listing the pull request's items; a session, a commit or a decision
   opened from there shows in the review pane and leaves its group's row marked.
   Files changed is the app's own place (`ownFiles`), so the viewer's Files row

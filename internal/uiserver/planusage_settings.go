@@ -66,7 +66,7 @@ func planProvider(raw json.RawMessage) (provider string, available bool) {
 }
 
 // defaultPlans are the providers whose plans baum's backends use: the
-// reviews', the fixes' and the decision capture's. Auto uses the first plan
+// reviews', the fixes', the unit reviews' and the decision capture's. Auto uses the first plan
 // it can read, as it picks Claude Code before Codex. Backends without a plan
 // (the Anthropic API, Cursor) add none.
 func defaultPlans(prefs repos.Preferences, cfg config.Config, plans []json.RawMessage) map[string]bool {
@@ -75,7 +75,7 @@ func defaultPlans(prefs repos.Preferences, cfg config.Config, plans []json.RawMe
 	if prefs.Decisions.Backend != nil {
 		decisions = *prefs.Decisions.Backend
 	}
-	backends := []config.Backend{review.Backend, prefs.ResolveFix(review).Backend, decisions}
+	backends := []config.Backend{review.Backend, prefs.ResolveFix(review).Backend, prefs.ResolveUnit(review).Backend, decisions}
 	readable := map[string]bool{}
 	for _, raw := range plans {
 		if provider, ok := planProvider(raw); ok {

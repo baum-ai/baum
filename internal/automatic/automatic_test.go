@@ -106,13 +106,22 @@ type executor struct {
 	// needsClone is a clone ID whose items Prepare refuses with ErrNeedsClone,
 	// though the registry reports the clone available.
 	needsClone string
-	// groups are the review groups a group item names.
+	// groups are the review groups, and review units, a group item names.
 	groups *reviewgroups.Store
+	// closed are pull requests closed unmerged, which a unit's review
+	// leaves out; a merged one keeps its last head and stays in.
+	closed map[int]bool
+	// saved are the heads of the pull requests' saved reviews, which a
+	// unit's members need.
+	saved map[int]string
+	// prepares counts Prepare calls, each GitHub reads in jobs.Local.
+	prepares int
 }
 
 func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.prepares++
 	backend := e.backend
 	if backend == "" {
 		backend = "claude"
@@ -126,26 +135,53 @@ func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, st
 	}
 	p := jobs.Prepared{ConfigDigest: "d", Item: item, Repository: repository, HeadSHA: e.heads[item.PR], Backend: backend, Model: "claude-sonnet-4-5"}
 	if item.Group != "" {
-		g, err := e.groups.Get(context.Background(), item.Group)
+		g, unit, err := e.groups.Reviewable(context.Background(), item.Group)
 		if err != nil {
 			return jobs.Prepared{}, "", err
 		}
 		heads := []string{}
+		var missing []int
 		for _, n := range g.Members {
-			heads = append(heads, strconv.Itoa(n)+"@"+e.heads[n])
+			if unit == nil || !e.closed[n] {
+				heads = append(heads, strconv.Itoa(n)+"@"+e.heads[n])
+				p.Draft = p.Draft || e.drafts[n]
+				if unit != nil && e.saved[n] == "" {
+					missing = append(missing, n)
+				}
+			}
+		}
+		if unit != nil && len(heads) < unit.MinPullRequests() {
+			return jobs.Prepared{}, "", reviewgroups.ErrOnePullRequest
+		}
+		if len(missing) > 0 {
+			return jobs.Prepared{}, "", &jobs.MembersNeedReviewsError{Numbers: missing}
 		}
 		p.HeadSHA, p.Members = e.heads[g.Members[0]], strings.Join(heads, ",")
+		if unit != nil {
+			p.Commits = strings.Join(unit.Commits(), ",")
+		}
 	}
 	return p, "2026-10-01", nil
 }
 func (e *executor) Execute(ctx context.Context, p jobs.Prepared, _ func(jobs.Progress)) (*float64, error) {
 	// Like jobs.Local's recheck: an automatic job of a PR now a draft is
 	// refused before any model call.
+	// A group's member that is a draft, or has moved, refuses it as
+	// jobs.Local's recheck does.
 	e.mu.Lock()
-	draft := e.drafts[p.PR]
+	draft, moved := e.drafts[p.PR], false
+	for part := range strings.SplitSeq(p.Members, ",") {
+		number, head, _ := strings.Cut(part, "@")
+		n, _ := strconv.Atoi(number)
+		draft = draft || (p.Group != "" && e.drafts[n])
+		moved = moved || (p.Group != "" && e.heads[n] != head)
+	}
 	e.mu.Unlock()
 	if p.RefuseDraft && draft {
 		return nil, &jobs.NotAutomaticError{Reason: jobs.ReasonDraft}
+	}
+	if moved {
+		return nil, fmt.Errorf("generation inputs changed: %w", jobs.ErrHeadChanged)
 	}
 	if e.started != nil {
 		e.started <- struct{}{}
@@ -262,7 +298,11 @@ func (h *harness) queued() []string {
 	var out []string
 	for _, j := range h.queue.List() {
 		if j.Automatic && j.Group != "" {
-			out = append(out, j.Repository+"#group@"+j.Members+":"+j.Trigger)
+			commits := ""
+			if j.Commits != "" {
+				commits = ";" + j.Commits
+			}
+			out = append(out, j.Repository+"#group@"+j.Members+commits+":"+j.Trigger)
 		} else if j.Automatic {
 			out = append(out, j.Repository+"#"+strconv.Itoa(j.PR)+"@"+j.HeadSHA+":"+j.Trigger)
 		}
@@ -869,6 +909,28 @@ func TestHandlerSavesReviewChoices(t *testing.T) {
 	// Resetting the fix agent keeps the network choice.
 	if prefs.FixNetwork == nil || prefs.FixNetworkAllowed() {
 		t.Fatalf("the reset cleared fix_network: %+v", prefs)
+	}
+	// The unit reviews' agent: chosen with its model and effort, refused
+	// without one or with an agent that can't review, and reset to the
+	// reviews'.
+	for _, body := range []string{`{"unit_model":"m"}`, `{"unit_effort":"high"}`, `{"unit_backend":"cursor-agent"}`} {
+		if code := put(h.scheduler, body); code != 400 {
+			t.Fatalf("%s: %d", body, code)
+		}
+	}
+	if code := put(h.scheduler, `{"unit_backend":"claude","unit_model":" claude-opus-5-5 ","unit_effort":"High"}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ = h.registry.Preferences(context.Background())
+	if prefs.UnitBackend == nil || string(*prefs.UnitBackend) != "claude" || *prefs.UnitModel != "claude-opus-5-5" || *prefs.UnitEffort != "high" {
+		t.Fatalf("unit agent %+v", prefs)
+	}
+	if code := put(h.scheduler, `{"unit_backend":"","unit_model":"","unit_effort":""}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ = h.registry.Preferences(context.Background())
+	if prefs.UnitBackend != nil || prefs.UnitModel != nil || prefs.UnitEffort != nil {
+		t.Fatalf("after following reviews %+v", prefs)
 	}
 }
 

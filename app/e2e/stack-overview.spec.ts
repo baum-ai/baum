@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Entry, ReviewGroup, Snapshot } from "../src/api";
+import type { Unit } from "../src/units";
 import { launchURL } from "./inbox-helpers";
 import { expectPanesScrollAlone } from "./pane-scroll";
 
@@ -90,7 +91,7 @@ const stack: ReviewGroup = {
   },
 };
 
-async function routeStack(page: Page) {
+async function routeStack(page: Page, own = true) {
   await page.route(
     (url) => url.pathname.endsWith("/api/index"),
     async (route) => {
@@ -124,7 +125,7 @@ async function routeStack(page: Page) {
             additions,
             deletions,
             changed_files: files,
-            authored_by_me: true,
+            authored_by_me: own,
             review_requested_from_me: false,
             draft: false,
             state: done ? "MERGED" : "OPEN",
@@ -145,7 +146,32 @@ async function routeStack(page: Page) {
     (url) => url.pathname.endsWith("/api/jobs"),
     (route) => route.fulfill({ json: { jobs: [] } }),
   );
+  // The stack is the stack scoper's unit, approved and merged as any unit.
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/units/${stack.id}`),
+    (route) => route.fulfill({ json: { unit: stackUnit } }),
+  );
 }
+
+const stackUnit: Unit = {
+  id: stack.id,
+  kind: "",
+  title: stack.name,
+  intent: "",
+  reasons: ["Stacked pull requests: by one author, each based on another's branch."],
+  pull_requests: open.map((number) => ({
+    number,
+    title: titles.find(([n]) => n === number)![1],
+    state: "open",
+    url: `https://github.com/acme/demo/pull/${number}`,
+    review_page: true,
+    method: "stacked",
+    confidence: 1,
+    reason: "In the stack.",
+  })),
+  issues: [],
+  sessions: [],
+};
 
 test("a stack's page is its overview, each pull request opening its own review", async ({
   page,
@@ -197,6 +223,9 @@ test("a stack's page is its overview, each pull request opening its own review",
         "replaces the review's walkthrough with tiles",
       );
       await expect(overview.locator(".upnext-members > li")).toHaveCount(titles.length);
+      // Approved and merged as every unit is.
+      await expect(page.getByRole("button", { name: "Approve stack…" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Merge…" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
@@ -216,4 +245,59 @@ test("a stack's page is its overview, each pull request opening its own review",
     .click();
   await expect(page).toHaveURL(/pr=1306/);
   expect(combined).toBe(0);
+});
+
+test("approving a stack approves each open pull request at its own review", async ({ page }) => {
+  // Another's pull requests: a stack of the reader's own offers Approve off.
+  await routeStack(page, false);
+  const asked: { version: number }[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${stack.id}/approve`),
+    async (route) => {
+      asked.push(route.request().postDataJSON());
+      await route.fulfill({
+        json: {
+          version: 0,
+          approved: [{ number: 1286, head_sha: "abc1234" }],
+          skipped: [{ number: 1289, reason: "changed" }],
+        },
+      });
+    },
+  );
+  await page.goto(await launchURL());
+  await page.waitForURL(/\/s\//);
+  await page.goto(`${new URL(page.url()).pathname}?page=pulls&group=${stack.id}`);
+  await page.getByRole("button", { name: "Approve stack…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Approve stack" });
+  await expect(dialog).toContainText("at the commit its latest review covered");
+  const shots = "test-results/stack-overview";
+  const shoot = async (name: string) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({ path: `${shots}/${name}-${scheme}.png`, animations: "disabled" });
+    }
+  };
+  await shoot("approve-stack");
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  const result = dialog.getByRole("list", { name: "Approval" });
+  await expect(
+    result.getByText("Approved #1286 Write tiles in the staged review's details stage"),
+  ).toBeVisible();
+  await expect(
+    result.getByText(
+      "Skipped #1289 Render a review's tiles in a grid on its Overview tab: changed since its review",
+    ),
+  ).toBeVisible();
+  // The preview, then the approval.
+  expect(asked).toEqual([
+    { version: 0, message: "", github: false, dry_run: true },
+    { version: 0, message: "", github: false },
+  ]);
+  await shoot("approved-stack");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  // Merge… lists the stack's pull requests bottom first.
+  await page.getByRole("button", { name: "Merge…" }).click();
+  const merge = page.getByRole("dialog", { name: "Merge stack" });
+  await expect(merge.locator("li").first()).toContainText("#1286");
+  await shoot("merge-stack");
 });

@@ -79,6 +79,9 @@ type LocalAPI struct {
 	// Groups serves /api/groups: review groups and their combined reviews
 	// (internal/reviewgroups).
 	Groups http.Handler
+	// Units serves /api/units: the review units a pull request is in, and
+	// their Linear issues read on request (reviewgroups.UnitsAPI).
+	Units http.Handler
 	// Inboxes serves /api/inboxes: the saved filters listed under Inbox in
 	// the app. Without it the route reports the capability unavailable.
 	Inboxes http.Handler
@@ -292,6 +295,8 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.Handle("/api/agent-messages/", agentRequests)
 	mux.Handle("/api/groups", provider(a.Groups, "groups_unavailable"))
 	mux.Handle("/api/groups/", provider(a.Groups, "groups_unavailable"))
+	mux.Handle("/api/units", provider(a.Units, "units_unavailable"))
+	mux.Handle("/api/units/", provider(a.Units, "units_unavailable"))
 	mux.Handle("/api/inboxes", provider(a.Inboxes, "inboxes_unavailable"))
 	mux.Handle("/api/console/", provider(a.Console, "console_unavailable"))
 	mux.Handle("/api/inbox", provider(a.Inbox, "inbox_unavailable"))
@@ -330,6 +335,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 		}
 		fixBackend, fixModel, fixEffort, fixClaudeDir, fixCodexHome := "", "", "", "", ""
 		fixNetwork := true
+		unitBackend, unitModel, unitEffort := "", "", ""
 		fixBots := fixBotsBody{Mode: repos.FixBotsExcept, Logins: []string{}}
 		concurrency := repos.MaxJobConcurrency
 		prefs, prefsErr := a.Registry.Preferences(r.Context())
@@ -346,6 +352,10 @@ func (a LocalAPI) Handler() *LocalHandler {
 				fixEffort = *prefs.FixEffort
 			}
 			fixNetwork = prefs.FixNetworkAllowed()
+			if prefs.UnitBackend != nil {
+				unit := prefs.ResolveUnit(cfg)
+				unitBackend, unitModel, unitEffort = string(unit.Backend), unit.Model, unit.Effort
+			}
 			if len(prefs.FixBots.Logins) > 0 {
 				fixBots = fixBotsBody{Mode: prefs.FixBots.Mode, Logins: prefs.FixBots.Logins}
 				if fixBots.Mode == "" {
@@ -374,8 +384,13 @@ func (a LocalAPI) Handler() *LocalHandler {
 			Effort         string            `json:"effort"`
 			FixEffort      string            `json:"fix_effort"`
 			FixNetwork     bool              `json:"fix_network"`
-			FixBots        fixBotsBody       `json:"fix_bots"`
-			JobConcurrency int               `json:"job_concurrency"`
+			// The agent of reviews of several pull requests (units and
+			// groups); all empty while it follows the reviews'.
+			UnitBackend    string      `json:"unit_backend"`
+			UnitModel      string      `json:"unit_model"`
+			UnitEffort     string      `json:"unit_effort"`
+			FixBots        fixBotsBody `json:"fix_bots"`
+			JobConcurrency int         `json:"job_concurrency"`
 			// The time limits in force, in whole minutes; a session time
 			// limit of 0 is no limit.
 			ReviewTimeLimit  int `json:"review_time_limit_minutes"`
@@ -400,7 +415,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 			// the config file's alone: not what a run started now would use
 			// once they can be read again.
 			PreferencesUnavailable bool `json:"preferences_unavailable,omitempty"`
-		}{cfg.Backend, cfg.Model, cfg.Budgets, cfg.Caps, cfg.AgentEnv, source, fixBackend, fixModel, cfg.Effort, fixEffort, fixNetwork, fixBots, concurrency,
+		}{cfg.Backend, cfg.Model, cfg.Budgets, cfg.Caps, cfg.AgentEnv, source, fixBackend, fixModel, cfg.Effort, fixEffort, fixNetwork, unitBackend, unitModel, unitEffort, fixBots, concurrency,
 			minutes(cfg.Budgets.ReviewTimeout), minutes(cfg.Budgets.RunTimeout), minutes(cfg.Budgets.SessionTimeout),
 			cfg.ClaudeConfigDir, fixClaudeDir, defaultAgentDir(cfg, agentdirs.Claude), agentdirs.Claude.All(""),
 			cfg.CodexHome, fixCodexHome, defaultAgentDir(cfg, agentdirs.Codex), agentdirs.Codex.All(""), userHome(), prefsErr != nil})

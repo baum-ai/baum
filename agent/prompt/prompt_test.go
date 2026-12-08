@@ -81,32 +81,30 @@ func TestUnknownBackendIsAnError(t *testing.T) {
 	}
 }
 
-func TestGroupInstructionsInsertGroupTextBeforeSubmitting(t *testing.T) {
-	shared := readFile(t, "review-public-v6.md")
-	group := readFile(t, "group-public-v1.md")
-	for _, phrase := range []string{"members/<number>/head/", "members.json", "`stack.title`: a name for the group", "baum fills its members"} {
-		if !strings.Contains(group, phrase) {
-			t.Errorf("the group text does not say %q", phrase)
+func TestUnitInstructionsFollowTheSharedText(t *testing.T) {
+	unit := readFile(t, "review-unit-public-v2.md")
+	for _, phrase := range []string{"members/<number>/head/", "members.json", "what the unit achieves", "pull requests fit together", "give it that section's `id`", "Do not write a section's\n  `pull_requests` or the document's `stack`"} {
+		if !strings.Contains(unit, phrase) {
+			t.Errorf("the unit text does not say %q", phrase)
 		}
 	}
-	for backend, file := range map[string]string{agent.BackendClaude: "submit-claude.md", agent.BackendCodex: "submit-codex.md", agent.BackendCursorAgent: "submit-cursor.md"} {
-		got, err := (prompt.GroupPrompts{}).Instructions(context.Background(), backend)
+	for _, backend := range []string{agent.BackendClaude, agent.BackendCodex, agent.BackendCursorAgent} {
+		staged, err := (prompt.StagedPrompts{}).StagedInstructions(context.Background(), backend)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Version != prompt.GroupVersion {
-			t.Fatalf("%s: version %q", backend, got.Version)
+		got, err := (prompt.UnitPrompts{}).StagedInstructions(context.Background(), backend)
+		if err != nil {
+			t.Fatal(err)
 		}
-		want := strings.TrimSuffix(shared, "## 10. Submitting\n") + group + "## 10. Submitting\n\n" + readFile(t, file)
-		if got.Body != want {
-			t.Fatalf("%s: the group text must sit before the Submitting heading and its submit block", backend)
+		if got.Version != prompt.UnitVersion || got.Shared != staged.Shared+unit || got.Outline != staged.Outline || got.Details != staged.Details || got.Context != staged.Context {
+			t.Fatalf("%s: the unit text must follow the shared text, the stages unchanged (%q)", backend, got.Version)
 		}
-		sum := sha256.Sum256([]byte(got.Body))
-		if got.Digest != hex.EncodeToString(sum[:]) {
-			t.Fatalf("%s: digest is not the sha256 of the body", backend)
+		if got.Digest == staged.Digest {
+			t.Fatalf("%s: the digest must cover the unit text", backend)
 		}
 	}
-	if _, err := (prompt.GroupPrompts{}).Instructions(context.Background(), "nope"); err == nil {
+	if _, err := (prompt.UnitPrompts{}).StagedInstructions(context.Background(), "nope"); err == nil {
 		t.Fatal("an unknown backend must be an error")
 	}
 }
@@ -200,8 +198,14 @@ func TestStagedInstructions(t *testing.T) {
 				t.Fatalf("%s %s: not the stage text then %s naming %s", backend, stage, file, parts[stage])
 			}
 		}
+		// The outline with units has the units section before its
+		// Submitting heading.
+		outline := strings.TrimSuffix(readFile(t, stages[agent.StageOutline].file), "## Submitting\n")
+		if got.OutlineUnits != outline+readFile(t, "review-outline-units-public-v1.md")+"\n## Submitting\n\n"+strings.ReplaceAll(submit, "{part}", parts[agent.StageOutline]) {
+			t.Fatalf("%s: the outline with units is not the outline with its units section", backend)
+		}
 		digest := sha256.New()
-		for _, text := range []string{got.Shared, got.Outline, got.Details, got.Context} {
+		for _, text := range []string{got.Shared, got.Outline, got.OutlineUnits, got.Details, got.Context} {
 			digest.Write([]byte(text + "\x00"))
 		}
 		if got.Digest != hex.EncodeToString(digest.Sum(nil)) {

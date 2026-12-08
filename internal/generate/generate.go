@@ -123,9 +123,10 @@ type Options struct {
 	// then the sections' details and the context. A section whose details
 	// fail is published without them and a context that fails is left out;
 	// only a failed outline (or no section with details) fails the run. A
-	// review group is always written in one pass.
+	// review of several pull requests (Group) is always staged.
 	Staged bool
-	// StagedPrompts defaults to this module's public staged prompt.
+	// StagedPrompts defaults to this module's public staged prompt, or for
+	// a Group its unit prompt.
 	StagedPrompts agent.StagedPrompts
 	// OnDraft, for a staged run, receives the review so far each time a
 	// stage result lands, masked and completed as the published document is
@@ -169,9 +170,8 @@ type Options struct {
 	DiagnosticsOut string
 	// Now defaults to time.Now.
 	Now func() time.Time
-	// Group, when set, generates a review group's combined review of the
-	// pull requests it names instead of the one Request names; Prompts then
-	// defaults to the public group prompt.
+	// Group, when set, generates the review of the pull requests it names,
+	// a review group's or a review unit's, instead of the one Request names.
 	Group *Group
 	// V2, for a new review of a single pull request (no Group, no
 	// Continue), writes it as a baum.review/2 document in the levels of
@@ -180,7 +180,24 @@ type Options struct {
 	// types) and their fill texts. Groups, stacks and continued versions
 	// keep baum.review/1.
 	V2 *V2
+	// Unit, when set, reads the review unit context of the assembled pull
+	// request (assemble.UnitContext.Text), masked before a model reads it.
+	// A V2 run reads it beside the map and the sections, for the overview
+	// (V2's orchestrate.Run.Unit); a new staged review of one pull request
+	// reads it before its outline, at most for StagedUnitWait
+	// (agent.StagedRun.UnitContext). Groups and continued versions read
+	// none.
+	Unit func(ctx context.Context, b *bundle.Bundle) string
 }
+
+// StagedUnitWait bounds how long a staged review waits for its unit context
+// before the outline, the review's first stage. The read itself ends at
+// StagedUnitRead with what it has, leaving time to mask it; a context still
+// not read is left out.
+const (
+	StagedUnitWait = 10 * time.Second
+	StagedUnitRead = StagedUnitWait - 2*time.Second
+)
 
 // Result is a finished run.
 type Result struct {
@@ -204,6 +221,12 @@ type Result struct {
 	// outline stage's validation repairs and the replies its harness
 	// rejected against the schema, which tile reviews widen.
 	OutlineRepairs, OutlineRejections int
+	// ReusedSections, for a staged run, are the sections whose details were
+	// taken from a previous version or a member's review, not written.
+	ReusedSections []string
+	// PrunedSections are the reused sections that lost items a rule written
+	// since rejects.
+	PrunedSections []string
 	// V2, for a baum.review/2 run (Options.V2), is what its levels did; its
 	// Outcome is Outcome before masking.
 	V2 *orchestrate.Outcome
@@ -256,18 +279,18 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	prompts := o.Prompts
 	if prompts == nil {
 		prompts = prompt.Prompts{}
-		if o.Group != nil {
-			prompts = prompt.GroupPrompts{}
-		}
 	}
 	prompts = markedPrompts{prompts}
-	staged := o.Staged && o.Group == nil
+	staged := o.Staged || o.Group != nil
 	stagedPrompts := o.StagedPrompts
 	if stagedPrompts == nil {
 		stagedPrompts = prompt.StagedPrompts{}
+		if o.Group != nil {
+			stagedPrompts = prompt.UnitPrompts{}
+		}
 	}
 	stagedPrompts = markedStagedPrompts{stagedPrompts}
-	if o.Continue != nil && !staged {
+	if o.Continue != nil && (!staged || o.Group != nil) {
 		return result, errors.New("only a staged run of a pull request continues a saved version")
 	}
 	now := o.Now
@@ -337,9 +360,10 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	var assembled assemble.Result
 	var captured []store.Attachment
 	var decorate func([]byte) []byte
+	var hunkMembers map[string][]int
 	if o.Group != nil {
 		progress("assembling the bundle for a group of %d pull request(s) of %s", len(o.Group.Members), request.Repository)
-		if assembled, decorate, err = assembleGroup(ctx, o, archives, runDir, fail, interrupted); err != nil {
+		if assembled, decorate, hunkMembers, err = assembleGroup(ctx, o, archives, runDir, fail, interrupted); err != nil {
 			return result, err
 		}
 	} else if assembled, captured, err = assembleOne(ctx, o, archives, runDir, fail, interrupted); err != nil {
@@ -401,11 +425,11 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		Backend: backend, Prompts: prompts, Validator: validator, Redactor: redactor,
 		Logger: slog.New(&progressHandler{w: o.Progress, repairs: o.OnRepairs, stages: map[string]int{}}),
 	}
-	run := agent.Run{
-		Bundle: &b, EncodedBundle: assembled.JSON, Directory: runDir, Budgets: o.Budgets, Decorate: decorate,
-	}
-	if o.Group != nil {
-		run.ModelSchema = groupModelSchema
+	run := agent.Run{Bundle: &b, EncodedBundle: assembled.JSON, Directory: runDir, Budgets: o.Budgets}
+	// A review of several pull requests fills its stack and its sections'
+	// members in every draft and in the document (groupDecorator).
+	if decorate == nil {
+		decorate = func(document []byte) []byte { return document }
 	}
 	// What the loop returned is masked on every path, as the hosted worker
 	// does, before any of it is shown, written or put in an error.
@@ -415,7 +439,27 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	var genErr, redactErr error
 	closed := 0
 	if staged {
-		continued.Run, continued.Prompts, continued.NoReuse = run, stagedPrompts, o.NoReuse
+		continued.Run, continued.Prompts, continued.NoReuse, continued.Unit = run, stagedPrompts, o.NoReuse, o.Group != nil
+		if o.Unit != nil && o.Group == nil && o.Continue == nil {
+			// The read ends before the wait does, so what it has read by
+			// then is still masked and given.
+			read := func(ctx context.Context, b *bundle.Bundle) string {
+				ctx, stop := context.WithTimeout(ctx, StagedUnitRead)
+				defer stop()
+				return o.Unit(ctx, b)
+			}
+			wait, stop := context.WithTimeout(runCtx, StagedUnitWait)
+			continued.UnitContext = unitContext(runCtx, read, &b, redactor)(wait)
+			stop()
+		}
+		if o.Group != nil {
+			continued.OpenHunks = openHunks(o.Group.Members, hunkMembers, b.Diff)
+		}
+		if o.Group != nil && len(o.Group.MemberSections) > 0 {
+			if continued.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff, hunkMembers); err != nil {
+				return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))
+			}
+		}
 		draftModel := o.Model
 		if o.Continue != nil {
 			draftModel = o.Continue.Metadata.Model
@@ -427,7 +471,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		if o.OnDraft != nil {
 			continued.Progress, stopDrafts = drafts(runCtx, o.OnDraft, func(p agent.StagedProgress) (Draft, bool) {
 				var scratch agent.Outcome
-				masked, closed, err := agent.RedactOutput(redactCtx, validator, redactor, p.Document, &b, checkout, &scratch)
+				masked, closed, err := agent.RedactOutput(redactCtx, validator, redactor, decorate(p.Document), &b, checkout, &scratch)
 				if err != nil || closed > 0 {
 					return Draft{}, false
 				}
@@ -445,10 +489,11 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		var stages agent.StagedOutcome
 		stages, document, genErr = generator.StagedReview(runCtx, continued)
 		result.OutlineRepairs, result.OutlineRejections = stages.Outline.ValidationRepairs, stages.Outline.StructuredOutputRejections
+		result.ReusedSections, result.PrunedSections = stages.Details.Reused, stages.Details.Pruned
 		if stopDrafts != nil {
 			stopDrafts()
 		}
-		document, closed, redactErr = agent.RedactStagedOutput(redactCtx, validator, redactor, document, &b, checkout, &stages)
+		document, closed, redactErr = agent.RedactStagedOutput(redactCtx, validator, redactor, decorate(document), &b, checkout, &stages)
 		outcome = stages.Outcome
 	} else {
 		outcome, document, genErr = generator.Generate(runCtx, run)

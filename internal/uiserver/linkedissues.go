@@ -173,6 +173,10 @@ func LinkedIssuesHandler(registry *repos.Registry, reads LinkedIssueReads, track
 				continue
 			}
 			issue, err := reader.Issue(r.Context(), m[2])
+			if errors.Is(err, integrations.ErrIssueUnavailable) {
+				http.Error(w, "The issue tracker could not be reached. Try again.", http.StatusBadGateway)
+				return
+			}
 			if err != nil {
 				http.NotFound(w, r)
 				return

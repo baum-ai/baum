@@ -22,6 +22,7 @@ export function HistoryMenu({
   value,
   onChange,
   actions = [],
+  notes,
 }: {
   label: string;
   currentVersion: number;
@@ -30,7 +31,11 @@ export function HistoryMenu({
   value: HistorySelection | null;
   onChange: (value: HistorySelection | null) => void;
   actions?: VersionAction[];
+  /** A line under a version's row saying what it covered, by version. */
+  notes?: Record<number, string>;
 }) {
+  const note = (version: number) =>
+    notes?.[version] ? <span className="block text-xs text-tertiary">{notes[version]}</span> : null;
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -93,33 +98,53 @@ export function HistoryMenu({
           )}
           onClick={() => choose(null)}
         >
-          <span className="w-3.5">{!value && <CheckIcon size={13} />}</span>
-          Current · v{currentVersion}
+          <span className="w-3.5 flex-none self-start">{!value && <CheckIcon size={13} />}</span>
+          <span className="min-w-0">
+            Current · v{currentVersion}
+            {note(currentVersion)}
+          </span>
         </button>
         {versions.map((version) => (
-          <div key={version} className="flex items-center rounded-sm hover:bg-surface-hover">
-            <button
-              type="button"
-              aria-label={`View v${version}`}
-              aria-pressed={value?.version === version && !value.compare}
-              className={cn(
-                "flex min-w-0 flex-1 items-center gap-2 rounded-sm px-2 py-2 text-left",
-                FOCUS_RING,
-              )}
-              onClick={() => choose({ version, compare: false })}
-            >
-              <span className="w-3.5">{value?.version === version && <CheckIcon size={13} />}</span>
-              v{version}
-            </button>
-            <label className="flex cursor-pointer items-center gap-1.5 px-2 py-2 text-secondary">
-              <input
-                type="checkbox"
-                aria-label={`Compare v${version}`}
-                checked={value?.version === version && value.compare}
-                onChange={(event) => choose({ version, compare: event.target.checked })}
-              />
-              Compare
-            </label>
+          // A version's note runs the row's whole width under it, rather
+          // than in the narrow column beside Compare.
+          // Only the row its controls are on highlights: the note under it
+          // is no control.
+          <div key={version}>
+            <div className="flex items-center rounded-sm hover:bg-surface-hover">
+              <button
+                type="button"
+                aria-label={`View v${version}`}
+                aria-describedby={notes?.[version] ? `${id}-note-${version}` : undefined}
+                aria-pressed={value?.version === version && !value.compare}
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-2 rounded-sm px-2 py-2 text-left",
+                  FOCUS_RING,
+                )}
+                onClick={() => choose({ version, compare: false })}
+              >
+                <span className="w-3.5 flex-none self-start">
+                  {value?.version === version && <CheckIcon size={13} />}
+                </span>
+                <span className="min-w-0">v{version}</span>
+              </button>
+              <label className="flex cursor-pointer items-center gap-1.5 px-2 py-2 text-secondary">
+                <input
+                  type="checkbox"
+                  aria-label={`Compare v${version}`}
+                  checked={value?.version === version && value.compare}
+                  onChange={(event) => choose({ version, compare: event.target.checked })}
+                />
+                Compare
+              </label>
+            </div>
+            {notes?.[version] ? (
+              <span
+                id={`${id}-note-${version}`}
+                className="block pr-2 pb-2 pl-[1.875rem] text-xs text-tertiary"
+              >
+                {notes[version]}
+              </span>
+            ) : null}
           </div>
         ))}
         {actions.length > 0 ? (
@@ -156,11 +181,14 @@ export function HistoryToolbar({
   view,
   status,
   actions,
+  notes,
   children,
 }: {
   currentVersion: number;
   currentLabel?: string;
   versions: number[];
+  /** A line under each version in the menu, by version. */
+  notes?: Record<number, string>;
   view: ReturnType<typeof useHistoryView>;
   /** The host's actions on the review, at the end of the version menu. */
   actions?: VersionAction[];
@@ -178,6 +206,7 @@ export function HistoryToolbar({
         value={view.selection}
         onChange={view.setSelection}
         actions={actions}
+        notes={notes}
       />
       {view.selection && (
         <CloseButton

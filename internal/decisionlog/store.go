@@ -119,12 +119,18 @@ func Open(path string, o OpenOptions) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: db, now: time.Now}
-	_, err = db.Exec(schema + sourceSchema + featureSchema + adaptiveSchema + judgmentSchema + attributionSchema + indexSchema + timelineRevisionTable + relevanceSchema)
+	_, err = db.Exec(schema + sourceSchema + featureSchema + adaptiveSchema + judgmentSchema + attributionSchema + indexSchema + timelineRevisionTable + relevanceSchema + scopeSchema + unitCallSchema + windowCommitSchema)
 	if err == nil {
 		err = installTimelineRevision(context.Background(), db)
 	}
 	if err == nil {
 		err = migrateSearch(context.Background(), db)
+	}
+	if err == nil {
+		err = addScopeColumns(db)
+	}
+	if err == nil {
+		err = addLinkVersionColumn(context.Background(), db)
 	}
 	if err == nil {
 		err = s.dropInferredLinks(context.Background())
@@ -159,7 +165,7 @@ func openReadOnly(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(schema + sourceSchema + featureSchema + adaptiveSchema + judgmentSchema + attributionSchema + indexSchema + timelineRevisionTable + relevanceSchema)
+	_, err = db.Exec(schema + sourceSchema + featureSchema + adaptiveSchema + judgmentSchema + attributionSchema + indexSchema + timelineRevisionTable + relevanceSchema + scopeSchema + unitCallSchema + windowCommitSchema)
 	if err == nil {
 		err = installTimelineRevision(context.Background(), db)
 	}

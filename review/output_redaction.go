@@ -318,7 +318,8 @@ func (e *mapEntry) set(value string) {
 //     bot report; a review_thread ID: a thread; a check ID: a check;
 //   - a prompt's or session event's session: a session's root session ID; a
 //     session event's event: a command event of that session;
-//   - an issue key: a reference value the bundle extracted.
+//   - an issue key: a reference value the bundle extracted, or a linked
+//     item's key in its context.
 //
 // An issue's system and a prompt's input name nothing on their own, so they
 // are free text, as is every value that does not resolve.
@@ -345,7 +346,8 @@ func (o *outputRedaction) resolvedReference(scope, key, value string) bool {
 			return slices.ContainsFunc(s.CommandEvents, func(e bundlepkg.CommandEvent) bool { return e.ID == value })
 		})
 	case "issue.key":
-		return slices.ContainsFunc(b.References, func(r bundlepkg.Reference) bool { return r.Value == value })
+		return slices.ContainsFunc(b.References, func(r bundlepkg.Reference) bool { return r.Value == value }) ||
+			slices.ContainsFunc(b.Context, func(c bundlepkg.ContextItem) bool { return c.Key == value })
 	}
 	return false
 }

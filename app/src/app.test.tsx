@@ -2311,6 +2311,36 @@ it("offers a fix effort only with a fix agent of its own", async () => {
   await choose(node.querySelector<HTMLSelectElement>("#fix-agent")!, "");
   expect(puts.at(-1)!.body).toEqual({ fix_backend: "", fix_model: "", fix_effort: "" });
 });
+it("chooses the unit reviews' agent and model, following the reviews' until chosen", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, {
+    backend: "claude",
+    model: "claude-sonnet-5-5",
+  });
+  await act(async () => root.render(<App />));
+  const section = node.querySelector('[aria-labelledby="settings-units-heading"]')!;
+  const agent = section.querySelector<HTMLSelectElement>("#unit-agent")!;
+  // The default follows the reviews' agent and model, with no model of its own.
+  expect(agent.value).toBe("");
+  expect(agent.selectedOptions[0]!.textContent).toBe(
+    "Same as reviews (Claude Code · claude-sonnet-5-5)",
+  );
+  expect(section.querySelector("#unit-model")).toBeNull();
+  await choose(agent, "claude");
+  await choose(section.querySelector<HTMLSelectElement>("#unit-model")!, "claude-opus-5-5");
+  await choose(
+    section.querySelector<HTMLSelectElement>('select[aria-label="Unit review reasoning effort"]')!,
+    "high",
+  );
+  expect(puts.at(-1)).toEqual({
+    path: "/s/test-ns/api/automatic",
+    body: { unit_backend: "claude", unit_model: "claude-opus-5-5", unit_effort: "high" },
+  });
+  // Following the reviews again drops the model and effort with the agent.
+  await choose(agent, "");
+  expect(puts.at(-1)!.body).toEqual({ unit_backend: "", unit_model: "", unit_effort: "" });
+});
 it("says when the reviews' agent cannot extract", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
   stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));

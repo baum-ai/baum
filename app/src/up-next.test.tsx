@@ -142,6 +142,57 @@ it("keeps a stacked pull request GitHub would merge waiting on the lowest open o
   ]);
 });
 
+it("asks for no review of a unit's pull requests once the reader approved them all", () => {
+  const unit = (approved: number[]): ReviewGroup => ({
+    id: "u1",
+    repository: "acme/demo",
+    name: "Unit",
+    members: [1, 2, 7],
+    unit: { kind: "feature", intent: "", scoper: "session", merged: [7], closed: [], approved },
+    created_at: "",
+    updated_at: "",
+    version_count: 0,
+    latest: null,
+    risk_score: null,
+    reviewed: [],
+    outdated: false,
+  });
+  const entries = [requested(1), requested(2)];
+  const asked = (approved: number[]) =>
+    upNext(entries, [], [], [unit(approved)]).items.map((item) => item.entry.pull_request.number);
+  expect(asked([1])).toEqual([1, 2]);
+  expect(asked([1, 2])).toEqual([]);
+});
+
+it("holds a unit's pull requests in one row, whatever the Pull requests list's setting", () => {
+  // The Inbox has no setting for units: `withGroups` always folds them.
+  const unit: ReviewGroup = {
+    id: "u1",
+    repository: "acme/demo",
+    name: "Unit",
+    members: [1, 2],
+    unit: { kind: "feature", intent: "", scoper: "session" },
+    created_at: "",
+    updated_at: "",
+    version_count: 0,
+    latest: null,
+    risk_score: null,
+    reviewed: [],
+    outdated: false,
+  };
+  const sections = [
+    {
+      id: "review",
+      rows: [
+        { key: "1", entry: requested(1) },
+        { key: "2", entry: requested(2) },
+      ],
+    },
+  ];
+  const [placed] = withGroups(sections, [unit]);
+  expect(placed!.lines.map((line) => line.key)).toEqual(["group:u1"]);
+});
+
 it("says no checks reported for a blocked pull request with no checks and no review required", () => {
   const stuck = (review_required: boolean | null | undefined) =>
     entry(1, {

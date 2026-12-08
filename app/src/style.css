@@ -2623,6 +2623,30 @@ dialog.local-dialog-wide {
   font-size: var(--text-base);
   font-weight: 600;
 }
+/* A subheading and its line of detail, over the panel it introduces. */
+.settings-subhead-block {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.75rem;
+}
+.settings-subhead-block > * {
+  margin: 0;
+}
+/* A notice that belongs to the rows above it, inside their panel. */
+.settings-row-notice {
+  padding: 0 1.25rem 0.875rem;
+}
+/* A live region kept mounted for its next message: while empty it takes
+   back the section's gap so it leaves no space. */
+.settings-live:empty {
+  margin-top: -1rem;
+}
+.settings-row-notice:empty {
+  display: none;
+}
+.settings-row-notice + .settings-row {
+  border-top: 1px solid var(--border-subtle);
+}
 .settings-saved {
   margin: 0;
   font-size: var(--text-xs);
@@ -5299,6 +5323,120 @@ dialog.local-message-reader[open] {
     transition: none;
   }
 }
+/* A review unit the pull request is part of, folded to one line under the
+   page's head: the title gives way before the counts. */
+.local-unit-toggle {
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  text-align: left;
+}
+/* On a narrow window the title keeps some room and the counts wrap under it. */
+.local-unit-title {
+  min-width: min(8rem, 100%);
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The fold's line, with the way to the unit's page at its end. */
+.local-unit-line {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.local-unit-open {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-base);
+  text-decoration: none;
+}
+.local-unit-open:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+/* The unit the reader's approval came through, on its "Part of" line. */
+.local-unit-approved {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--status-positive);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+/* A narrow window keeps the unit's title readable: the icon alone says it. */
+@media (max-width: 760px) {
+  .local-unit-approved-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+.local-unit-panel {
+  margin-bottom: 0;
+}
+.local-unit-head {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+}
+.local-unit-list {
+  border-top: 1px solid var(--border-subtle);
+}
+.local-unit-member {
+  grid-template-columns: minmax(2rem, auto) minmax(0, 1fr);
+}
+.local-unit-this {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+/* Another grouping of the unit's work, with the button that switches to it;
+   narrow, the button goes under it. */
+.local-unit-alternative {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 0.75rem 0.65rem 1rem;
+}
+.local-unit-alternative + .local-unit-alternative {
+  border-top: 1px solid var(--border-subtle);
+}
+/* A pull request of another grouping that this page's unit holds too. */
+.local-unit-alternative .local-unit-shared {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+/* The scoper's badge and the title wrap rather than cut the title short. */
+.local-unit-alternative .local-unit-this {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+}
+@media (max-width: 600px) {
+  .local-unit-alternative {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
+.local-unit-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .local-group-fold-body > .local-group-panel {
   margin-bottom: 0;
 }
@@ -5345,6 +5483,40 @@ dialog.local-message-reader[open] {
   gap: 0.25rem;
   padding: 0.4rem 0.5rem;
   border-top: 1px solid var(--border-subtle);
+}
+/* A unit's own controls, at the head of its members: the pull request
+   picker, labelled, then Rename, Combine and Split. */
+.local-unit-about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.local-unit-add {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.local-unit-add-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.local-unit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+.local-field[aria-invalid="true"] {
+  border-color: var(--status-critical);
+}
+.local-field-error {
+  color: var(--status-critical);
+  font-weight: 400;
 }
 .local-group-add {
   max-width: 11rem;
@@ -5412,10 +5584,24 @@ dialog.local-message-reader[open] {
   color: var(--status-critical);
 }
 @media (hover: hover) {
+  /* Remove shows on hover over the row's end, so the title takes the full
+     width rather than leaving room for it. */
+  .local-group-member {
+    position: relative;
+    grid-template-columns: minmax(2rem, auto) minmax(0, 1fr);
+  }
   .local-group-remove {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    background: var(--surface-card);
     opacity: 0;
   }
+  .local-group-remove:hover {
+    background: linear-gradient(var(--surface-hover), var(--surface-hover)), var(--surface-card);
+  }
   .local-group-member:hover .local-group-remove,
+  .local-group-member:focus-within .local-group-remove,
   .local-group-remove:focus-visible {
     opacity: 1;
   }
@@ -5450,7 +5636,8 @@ dialog form {
 }
 /* A fold opens from a chevron, as the app's other folds do, not the
    browser's triangle. */
-.local-fix-details > summary {
+.local-fix-details > summary,
+.local-unit-others > summary {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -5459,10 +5646,12 @@ dialog form {
   cursor: pointer;
   list-style: none;
 }
-.local-fix-details > summary::-webkit-details-marker {
+.local-fix-details > summary::-webkit-details-marker,
+.local-unit-others > summary::-webkit-details-marker {
   display: none;
 }
-.local-fix-details > summary::before {
+.local-fix-details > summary::before,
+.local-unit-others > summary::before {
   width: 5px;
   height: 5px;
   flex: none;
@@ -5472,14 +5661,24 @@ dialog form {
   transition: transform 0.15s ease-out;
   content: "";
 }
-.local-fix-details[open] > summary::before {
+.local-fix-details[open] > summary::before,
+.local-unit-others[open] > summary::before {
   transform: rotate(45deg);
 }
-.local-fix-details > summary:hover {
+.local-fix-details > summary:hover,
+.local-unit-others > summary:hover {
   color: var(--text-secondary);
 }
+/* Other groupings: one quiet line that opens the list. */
+.local-unit-others > summary {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
 @media (prefers-reduced-motion: reduce) {
-  .local-fix-details > summary::before {
+  .local-fix-details > summary::before,
+  .local-unit-others > summary::before {
     transition: none;
   }
 }
@@ -6405,6 +6604,14 @@ a.upnext-done-text:hover {
   min-width: 0;
   line-height: 1.4;
 }
+/* A unit review's section of done work: muted, saying what it is. */
+.upnext-block-done {
+  opacity: 0.6;
+}
+.upnext-block-done-label {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
 /* A row's title with a count beside it: "Checks failing 1/9 failing". */
 .upnext-block-title {
   display: flex;
@@ -7011,6 +7218,8 @@ a.upnext-done-text:hover {
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
+  /* A long title is cut, not widening the list past the dialog. */
+  min-width: 0;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -8020,6 +8229,71 @@ dialog.review-dialog {
 .review-state-icon {
   flex: none;
 }
+/* Approving a unit: whether to post to GitHub too, then what it did. */
+.unit-approval-github {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  font-size: var(--text-sm);
+}
+.unit-approval-github input {
+  margin-top: 0.2rem;
+}
+.unit-approval-github small {
+  display: block;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+.unit-approval-result {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.unit-approval-preview {
+  margin-top: 0.75rem;
+}
+.unit-approval-result li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+/* A unit's merge dialog: each pull request picked by its checkbox. */
+.unit-merge-pick {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.unit-merge-pick input {
+  flex: none;
+  margin-top: 0.2rem;
+}
+/* The approval preview's word: nothing to approve, own pull requests, an
+   outdated review. */
+.unit-approval-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--status-caution-bg);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+.unit-approval-note svg {
+  color: var(--status-caution);
+}
+/* Skipped rows keep the approved rows' icon column. */
+.unit-approval-spacer {
+  width: 14px;
+  flex: none;
+}
 /* The review dialog's word on the verdict already given from here. */
 .review-standing {
   display: flex;
@@ -8072,6 +8346,22 @@ dialog.review-dialog {
 }
 .review-sent-request_changes {
   color: var(--status-critical);
+}
+.review-sent-unit {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-via-unit {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--border-subtle);
+}
+.review-via-unit:hover {
+  text-decoration-color: currentColor;
 }
 .review-sent-when {
   flex: 1;

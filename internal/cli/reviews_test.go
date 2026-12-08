@@ -38,14 +38,24 @@ func TestReviewsCLI(t *testing.T) {
 		return s
 	}
 	// Until the app chooses, the config file decides.
-	if got := show(); got != (reviewSettings{Backend: "claude", Model: "file-model", FixNetwork: true, Automatic: true, PullRequests: "both", Updates: "always", MaxLines: 10000, DecisionsBackend: "claude", DecisionsEffectiveModel: "claude-haiku-5-5"}) {
+	if got := show(); got != (reviewSettings{Backend: "claude", Model: "file-model", FixNetwork: true, Automatic: true, PullRequests: "both", Updates: "always", DecisionsBackend: "claude", DecisionsEffectiveModel: "claude-haiku-5-5", MaxLines: 10000, SessionScope: true}) {
 		t.Fatalf("defaults %+v", got)
 	}
 	if _, e := run("set", "--backend=codex", "--model=gpt-5.5", "--automatic=false", "--pull-requests=requested"); e != nil {
 		t.Fatal(e)
 	}
-	if got := show(); got != (reviewSettings{Backend: "codex", Model: "gpt-5.5", FixNetwork: true, Automatic: false, PullRequests: "requested", Updates: "always", MaxLines: 10000, DecisionsBackend: "codex", DecisionsEffectiveModel: "gpt-6-luna"}) {
+	if got := show(); got != (reviewSettings{Backend: "codex", Model: "gpt-5.5", FixNetwork: true, Automatic: false, PullRequests: "requested", Updates: "always", DecisionsBackend: "codex", DecisionsEffectiveModel: "gpt-6-luna", MaxLines: 10000, SessionScope: true}) {
 		t.Fatalf("after set %+v", got)
+	}
+	// Session scope extraction is on until turned off.
+	if _, e := run("set", "--session-scope=false"); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.SessionScope {
+		t.Fatalf("after turning session scope off %+v", got)
+	}
+	if _, e := run("set", "--session-scope"); e != nil {
+		t.Fatal(e)
 	}
 	// The decision capture model is the app's choice; empty is the default.
 	if _, e := run("set", "--decisions-model=gpt-6-luna"); e != nil {

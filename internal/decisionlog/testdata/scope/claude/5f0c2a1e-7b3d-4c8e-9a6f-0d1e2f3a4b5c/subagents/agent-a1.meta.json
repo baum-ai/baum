@@ -1,0 +1,6 @@
+{
+  "agentType": "general-purpose",
+  "description": "Open the pull request",
+  "toolUseId": "toolu_spawn",
+  "spawnDepth": 1
+}

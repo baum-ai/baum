@@ -6,12 +6,10 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
-	"github.com/baum-ai/baum/internal/discovery"
 	"github.com/baum-ai/baum/internal/store"
 )
 
@@ -217,7 +215,7 @@ func TestMembersFileKeepsCurrentSectionsAndActiveRisks(t *testing.T) {
 	document := []byte(`{"review":{"head":"old"},"summary":{"title":"Notes","text":"Keeps notes.","change_kind":"feature","risk_score":{"score":4}},
 "sections":[{"title":"Gone","kind":"logical","summary":{"text":"x"},"derived":{"state":"stale"}},
 {"title":"Notes","kind":"logical","summary":{"text":"Adds notes."},"risks":[{"tier":"high","category":"security","text":"Open","state":"active"},{"tier":"low","category":"other","text":"Fixed","state":"mitigated"}]}]}`)
-	raw, err := MembersFile([]MemberReview{{Number: 7, Head: "new", Version: 3, Document: document}})
+	raw, err := MembersFile([]MemberReview{{Number: 7, Head: "new", Version: 3, Document: document}, {Number: 9, Head: "h", Version: 1, Document: document, Status: StateMerged}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +223,11 @@ func TestMembersFileKeepsCurrentSectionsAndActiveRisks(t *testing.T) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file) != 1 || file[0].ReviewedHead != "old" || file[0].Head != "new" || file[0].ReviewVersion != 3 || *file[0].RiskScore != 4 {
+	// A member to review is open; a done one says why it is done.
+	if len(file) != 2 || file[0].Status != "open" || file[1].Status != StateMerged {
+		t.Fatalf("members.json %+v", file)
+	}
+	if file[0].ReviewedHead != "old" || file[0].Head != "new" || file[0].ReviewVersion != 3 || *file[0].RiskScore != 4 {
 		t.Fatalf("members.json %+v", file)
 	}
 	if sections := file[0].Sections; len(sections) != 1 || sections[0].Title != "Notes" || len(sections[0].Risks) != 1 || sections[0].Risks[0].Text != "Open" {
@@ -236,60 +238,20 @@ func TestMembersFileKeepsCurrentSectionsAndActiveRisks(t *testing.T) {
 	}
 }
 
-// A stack group takes the name its review gave it; the person's group keeps
-// theirs, and so does a stack group the person renamed meanwhile.
-func TestPutNamesOnlyStackGroups(t *testing.T) {
+// A review's title never renames a group: the person's name stays.
+func TestPutKeepsTheGroupsName(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	mine, err := s.Create(ctx, "acme/demo", "Mine", []int{7, 8})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SyncStacks(ctx, "acme/demo", []discovery.PullRequest{open(1, "a", "main"), open(2, "b", "a")}, nil); err != nil {
+	v := groupReview(t, "acme/demo", 1, ReviewedMember{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1})
+	if err := s.Put(ctx, mine.ID, 0, v); err != nil {
 		t.Fatal(err)
 	}
-	var stack Group
-	list, err := s.List(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, g := range list {
-		if g.Stack {
-			stack = g
-		}
-	}
-	titled := func(version int, title string) store.Version {
-		v := groupReview(t, "acme/demo", version, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})
-		v.Document = []byte(strings.Replace(string(v.Document), `"title":"Release train"`, `"title":`+strconv.Quote(title), 1))
-		return v
-	}
-	name := func(id string) string {
-		t.Helper()
-		g, err := s.Get(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return g.Name
-	}
-	if err := s.Put(ctx, mine.ID, 0, titled(1, "A generated name")); err != nil || name(mine.ID) != "Mine" {
-		t.Fatalf("the person's group was renamed: %q %v", name(mine.ID), err)
-	}
-	if err := s.Put(ctx, stack.ID, 0, titled(1, "A generated name")); err != nil || name(stack.ID) != "A generated name" {
-		t.Fatalf("the stack group was not named: %q %v", name(stack.ID), err)
-	}
-	if g, _ := s.Get(ctx, stack.ID); !g.Stack {
-		t.Fatal("naming made the stack group the person's")
-	}
-	// A title the name rules refuse leaves the name; the version is stored.
-	if err := s.Put(ctx, stack.ID, 1, titled(2, "two\nlines")); err != nil || name(stack.ID) != "A generated name" {
-		t.Fatalf("a refused title: %q %v", name(stack.ID), err)
-	}
-	renamed := "Renamed"
-	if _, err := s.Update(ctx, stack.ID, &renamed, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Put(ctx, stack.ID, 2, titled(3, "Another generated name")); err != nil || name(stack.ID) != "Renamed" {
-		t.Fatalf("the person's rename was written over: %q %v", name(stack.ID), err)
+	if g, err := s.Get(ctx, mine.ID); err != nil || g.Name != "Mine" {
+		t.Fatalf("the person's group was renamed: %q %v", g.Name, err)
 	}
 }
 

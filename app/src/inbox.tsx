@@ -43,6 +43,10 @@ import {
   navigate,
   openExternal,
   rowKey,
+  groupRows,
+  groupKind,
+  unitLabelParts,
+  unitSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -81,7 +85,7 @@ import { sortBy, type SortKey } from "./pr-sort";
 /** One row the keyboard can reach: a pull request or a review group. */
 type Item = { id: string; entry?: Entry; group?: ReviewGroup };
 /** A review group as one inbox row, with those of its members the inbox shows. */
-export type GroupEntry = { group: ReviewGroup; members: Entry[] };
+export type GroupEntry = { group: ReviewGroup; members: Entry[]; elsewhere: number[] };
 /** A bucket's line: a review group, or a pull request not shown under one. */
 type Line = { group: GroupEntry; entry?: undefined } | { entry: Entry; group?: undefined };
 const lineId = (line: Line) =>
@@ -103,11 +107,14 @@ type Group = {
  *  needs their changes, what GitHub would merge now and the rest. A review group with a shown member is one row in the bucket of its
  *  highest-priority shown member, and its shown members leave the loose rows.
  *  A sort (`sort`) orders each bucket's lines, a group by its first-ranked
- *  member, the bucket's own order settling any tie. */
+ *  member with the review time and risk its row shows, the bucket's own order
+ *  settling any tie. */
 export function inboxGroups(
   rows: Entry[],
   reviewGroups: ReviewGroup[] = [],
   sort: SortKey[] = [],
+  /** Whether review units take rows (`groupRows`). */
+  units = true,
   /** Every pull request listed, filtered or not: a stack's open base hidden
    *  by a filter still holds the ones above it. Defaults to `rows`. */
   all: Entry[] = rows,
@@ -167,33 +174,46 @@ export function inboxGroups(
   const stackedOn = stackBases(all, reviewGroups);
   const own = (row: Entry) =>
     needsFix(row) ? 1 : readyToMerge(row) && !stackedOn.has(upNextKey(row.pull_request)) ? 2 : 3;
-  const bucket = (row: Entry) =>
+  // `asked`: the reader's review is asked for; a unit whose open pull
+  // requests they all approved asks for none.
+  const bucket = (row: Entry, asked = true) =>
     row.historical
       ? 5
-      : row.pull_request.review_requested_from_me
+      : asked && row.pull_request.review_requested_from_me
         ? 0
         : row.pull_request.authored_by_me
           ? own(row)
           : 4;
   const grouped = new Set<Entry>();
-  for (const group of reviewGroups) {
-    const members = rows.filter(
-      (row) =>
-        sameRepository(row.pull_request.repository, group.repository) &&
-        group.members.includes(row.pull_request.number),
-    );
-    if (members.length === 0) continue;
+  for (const line of groupRows(reviewGroups, rows, (row) => row.pull_request, { units })) {
+    const { group, members } = line;
     for (const member of members) grouped.add(member);
     // Saved history is the lowest bucket, so the highest-priority member
     // puts the group there only when every shown member is historical.
-    groups[Math.min(...members.map(bucket))]!.groups.push({ group, members });
+    const asked = !unitSettled(group);
+    groups[Math.min(...members.map((row) => bucket(row, asked)))]!.groups.push(line);
   }
-  for (const row of rows) if (!grouped.has(row)) groups[bucket(row)]!.rows.push(row);
+  // A pull request of a settled unit asks for no review on its own row
+  // either, as when the list shows its units one by one.
+  const settled = reviewGroups.filter(unitSettled);
+  const asked = (row: Entry) =>
+    !settled.some(
+      (unit) =>
+        sameRepository(unit.repository, row.pull_request.repository) &&
+        unit.members.includes(row.pull_request.number),
+    );
+  for (const row of rows) if (!grouped.has(row)) groups[bucket(row, asked(row))]!.rows.push(row);
   // Saved history reads most recently reviewed first; a review without a
   // generation time goes last.
   const reviewed = (row: Entry) => Date.parse(row.latest?.generated_at ?? "") || 0;
   groups[5]!.rows.sort((a, b) => reviewed(b) - reviewed(a));
-  const firstRanked = ({ members }: GroupEntry) => sortBy(members, sort, (entry) => entry)[0]!;
+  // A group sorts by its first-ranked member, with the review time and risk
+  // its row shows.
+  const firstRanked = ({ group, members }: GroupEntry): Entry => ({
+    ...sortBy(members, sort, (entry) => entry)[0]!,
+    review_minutes: groupMinutes(members),
+    risk_score: groupRisk(group, members),
+  });
   return groups
     .filter((group) => group.rows.length + group.groups.length > 0)
     .map((group) => {
@@ -231,6 +251,7 @@ export function Inbox({
   refresh,
   bulk,
   sort = [],
+  units = true,
 }: {
   rows: Entry[];
   /** Every pull request listed, before the filter: where a stack member's
@@ -249,6 +270,9 @@ export function Inbox({
   changed?: () => Promise<void>;
   /** Review groups; each with a shown member is one row. */
   groups?: ReviewGroup[];
+  /** Whether review units fold into rows too; off, a unit's pull requests
+   *  are listed one by one. */
+  units?: boolean;
   /** Starts the fix of a broken pull request at once. */
   fix?: (entry: Entry) => void;
   /** Whether a pull request's fix is on its way to the daemon. */
@@ -276,7 +300,7 @@ export function Inbox({
   const [expanded, setExpanded] = useState(new Set<string>());
   // Kept for when the list is drawn again, back from a row's review.
   const [focusedId, setFocusedId] = useLastRow("pulls", section);
-  const allGroups = inboxGroups(rows, reviewGroups, sort, entries);
+  const allGroups = inboxGroups(rows, reviewGroups, sort, units, entries);
   const rowIDs = allGroups.flatMap((group) => group.lines.map(lineId));
   const pagination = useListPage(pageScope, rowIDs.length, rowIDs.indexOf(focusedId ?? ""));
   let offset = 0;
@@ -593,6 +617,8 @@ export function Inbox({
                 group={line.group.group}
                 focused={focusedKey === lineId(line)}
                 job={groupJob(line.group.group, jobs)}
+                members={line.group.members}
+                elsewhere={line.group.elsewhere}
                 expanded={expanded.has(line.group.group.id)}
                 onToggle={() => toggleGroup(line.group.group.id)}
                 Link={Link}
@@ -719,22 +745,46 @@ const REVIEW: Record<string, StateStyle> = {
   changes_requested: { label: "Changes requested", tone: CRITICAL, icon: CircleCrossIcon },
   commented: { label: "Commented", tone: MUTED, icon: CommentsIcon },
 };
+const CHECKS: Record<string, StateStyle> = {
+  failing: { label: "Checks failing", tone: CRITICAL, icon: CircleCrossIcon },
+  running: { label: "Checks running", tone: CAUTION, icon: CircleDashedIcon },
+  passing: { label: "Checks passing", tone: MUTED, iconTone: POSITIVE, icon: CircleCheckIcon },
+};
+const CONFLICT: StateStyle = { label: "Conflict", tone: CRITICAL, icon: WarningIcon };
+const DRAFT: StateStyle = { label: "Draft", tone: MUTED, icon: CircleDashedIcon };
+const READY: StateStyle = { label: "Ready", tone: POSITIVE, icon: MergeIcon };
+const BEHIND: StateStyle = { label: "Behind base", tone: CAUTION, icon: WarningIcon };
+const BLOCKED: StateStyle = { label: "Blocked", tone: MUTED, icon: CircleCrossIcon };
+/** The statuses by how much they stand between a pull request and merging,
+ *  most first: a group's row shows its members' first. */
+const STATUS_ORDER = [
+  CONFLICT,
+  CHECKS.failing,
+  BEHIND,
+  CHECKS.running,
+  BLOCKED,
+  DRAFT,
+  CHECKS.passing,
+  READY,
+];
 /** Checks and merge state answer one question, what stands between the pull
  *  request and merging, so the row shows the state that answers it first. */
 function mergeStatus(entry: Entry): StateStyle | undefined {
-  if (entry.merge === "conflict") return { label: "Conflict", tone: CRITICAL, icon: WarningIcon };
-  if (entry.checks === "failing")
-    return { label: "Checks failing", tone: CRITICAL, icon: CircleCrossIcon };
-  if (entry.merge === "draft") return { label: "Draft", tone: MUTED, icon: CircleDashedIcon };
-  if (entry.checks === "running")
-    return { label: "Checks running", tone: CAUTION, icon: CircleDashedIcon };
-  if (entry.merge === "ready") return { label: "Ready", tone: POSITIVE, icon: MergeIcon };
+  if (entry.merge === "conflict") return CONFLICT;
+  if (entry.checks === "failing") return CHECKS.failing;
+  if (entry.merge === "draft") return DRAFT;
+  if (entry.checks === "running") return CHECKS.running;
+  return mergeState(entry) ?? CHECKS[entry.checks];
+}
+/** GitHub's merge state alone, without the checks. */
+function mergeState(entry: Entry): StateStyle | undefined {
+  if (entry.merge === "conflict") return CONFLICT;
+  if (entry.merge === "draft") return DRAFT;
+  if (entry.merge === "ready") return READY;
   // GitHub blocks a branch behind its base when protection requires it up to
   // date; the PR page offers Update branch for it.
-  if (entry.pull_request.behind) return { label: "Behind base", tone: CAUTION, icon: WarningIcon };
-  if (entry.merge === "blocked") return { label: "Blocked", tone: MUTED, icon: CircleCrossIcon };
-  if (entry.checks === "passing")
-    return { label: "Checks passing", tone: MUTED, iconTone: POSITIVE, icon: CircleCheckIcon };
+  if (entry.pull_request.behind) return BEHIND;
+  if (entry.merge === "blocked") return BLOCKED;
   return undefined;
 }
 /** One of the status columns: an icon and a word, or nothing when there is
@@ -781,8 +831,84 @@ function StatusCell({
   );
 }
 function StatusColumns({ entry }: { entry: Entry }) {
-  const unresolved = entry.unresolved;
-  const status = mergeStatus(entry);
+  return (
+    <StatusCells
+      minutes={entry.review_minutes}
+      review={entry.review}
+      unresolved={entry.unresolved}
+      capped={entry.unresolved_capped}
+      status={mergeStatus(entry)}
+      statusTitle={[
+        entry.checks === "none" ? "No checks" : entry.checks && `Checks ${entry.checks}`,
+        entry.merge && `merge ${entry.merge}`,
+      ]
+        .filter(Boolean)
+        .join(", ")}
+    />
+  );
+}
+/** Review decisions by how much they stand in the way, most first; a state
+ *  not listed ranks with "". */
+const REVIEW_ORDER = ["changes_requested", "commented", "unreviewed", "", "approved"];
+/** A group row's review time: its members' added up, null when none has one. */
+function groupMinutes(members: Entry[]) {
+  const timed = members.filter((entry) => entry.review_minutes != null);
+  return timed.length > 0 ? timed.reduce((total, entry) => total + entry.review_minutes!, 0) : null;
+}
+/** A group row's risk: its own review's, else its riskiest member's. */
+function groupRisk(group: ReviewGroup, members: Entry[]): Entry["risk_score"] {
+  if (group.risk_score?.score != null) return group.risk_score;
+  return (
+    [...members].sort((a, b) => (b.risk_score?.score ?? -1) - (a.risk_score?.score ?? -1))[0]
+      ?.risk_score ?? null
+  );
+}
+/** A group's status columns, over the pull requests its row holds: their
+ *  review times added up, the review decision and the merge status that most
+ *  stand in the way, and their unresolved threads. */
+function GroupStatusColumns({ members }: { members: Entry[] }) {
+  const reviewRank = (entry: Entry) => {
+    const rank = REVIEW_ORDER.indexOf(entry.review);
+    return rank < 0 ? REVIEW_ORDER.indexOf("") : rank;
+  };
+  const review = [...members].sort((a, b) => reviewRank(a) - reviewRank(b))[0]?.review;
+  const statusRank = (style: StateStyle | undefined) => {
+    const rank = style ? STATUS_ORDER.indexOf(style) : -1;
+    return rank < 0 ? STATUS_ORDER.length : rank;
+  };
+  const status = members.map(mergeStatus).sort((a, b) => statusRank(a) - statusRank(b))[0];
+  const unresolved = members.reduce((total, entry) => total + (entry.unresolved ?? 0), 0);
+  const numbers = (pick: (entry: Entry) => boolean) =>
+    members
+      .filter(pick)
+      .map((entry) => `#${entry.pull_request.number}`)
+      .join(", ");
+  return (
+    <StatusCells
+      minutes={groupMinutes(members)}
+      review={review ?? "unknown"}
+      unresolved={unresolved}
+      capped={members.some((entry) => entry.unresolved_capped)}
+      status={status}
+      statusTitle={status ? `${status.label}: ${numbers((e) => mergeStatus(e) === status)}` : ""}
+    />
+  );
+}
+function StatusCells({
+  minutes,
+  review,
+  unresolved,
+  capped,
+  status,
+  statusTitle,
+}: {
+  minutes: number | null | undefined;
+  review: string;
+  unresolved: number | null | undefined;
+  capped: boolean | undefined;
+  status: StateStyle | undefined;
+  statusTitle: string;
+}) {
   // Unresolved threads belong to the GitHub review, beside its decision; none
   // is the normal state and shows nothing.
   const threads =
@@ -790,14 +916,14 @@ function StatusColumns({ entry }: { entry: Entry }) {
       <span
         className="inbox-threads"
         title={
-          entry.unresolved_capped
+          capped
             ? `At least ${formatCount(unresolved)} unresolved threads; only the first 100 threads were fetched`
             : `${formatCount(unresolved)} unresolved threads on GitHub`
         }
       >
         <CommentsIcon size={12} className="flex-none" />
         {formatCount(unresolved)}
-        {entry.unresolved_capped ? "+" : ""}
+        {capped ? "+" : ""}
         <span className="sr-only"> unresolved</span>
       </span>
     );
@@ -806,14 +932,12 @@ function StatusColumns({ entry }: { entry: Entry }) {
       <StatusCell
         column="Review time"
         empty="not estimated"
-        label={
-          entry.review_minutes == null ? undefined : `~${formatCount(entry.review_minutes)} min`
-        }
+        label={minutes == null ? undefined : `~${formatCount(minutes)} min`}
       />
       <StatusCell
         column="Review"
-        empty={entry.review === "unreviewed" ? "Unreviewed" : "unknown"}
-        style={REVIEW[entry.review]}
+        empty={review === "unreviewed" ? "Unreviewed" : "unknown"}
+        style={REVIEW[review]}
       >
         {threads}
       </StatusCell>
@@ -821,16 +945,7 @@ function StatusColumns({ entry }: { entry: Entry }) {
         column="Status"
         empty="unknown"
         style={status}
-        title={
-          status
-            ? [
-                entry.checks === "none" ? "No checks" : entry.checks && `Checks ${entry.checks}`,
-                entry.merge && `merge ${entry.merge}`,
-              ]
-                .filter(Boolean)
-                .join(", ")
-            : undefined
-        }
+        title={status ? statusTitle : undefined}
       />
     </div>
   );
@@ -951,16 +1066,20 @@ function RiskCell({ risk }: { risk: Entry["risk_score"] }) {
     </span>
   );
 }
-/** What PullRequestState draws; empty when there is nothing to say. */
-export function pullRequestStates(entry: Entry): StateStyle[] {
-  return [REVIEW[entry.review], mergeStatus(entry)].filter((style): style is StateStyle =>
-    Boolean(style),
-  );
+/** What PullRequestState draws; empty when there is nothing to say.
+ *  `separate` gives the checks a part of their own beside the merge state. */
+export function pullRequestStates(entry: Entry, separate = false): StateStyle[] {
+  return (
+    separate
+      ? [REVIEW[entry.review], CHECKS[entry.checks], mergeState(entry)]
+      : [REVIEW[entry.review], mergeStatus(entry)]
+  ).filter((style): style is StateStyle => Boolean(style));
 }
 /** A pull request's GitHub review and merge status on one line, drawn as the
- *  inbox's cells draw them, for places that list pull requests outside it. */
-export function PullRequestState({ entry }: { entry: Entry }) {
-  const parts = pullRequestStates(entry);
+ *  inbox's cells draw them, for places that list pull requests outside it.
+ *  `separate` shows its checks apart from its merge state. */
+export function PullRequestState({ entry, separate }: { entry: Entry; separate?: boolean }) {
+  const parts = pullRequestStates(entry, separate);
   if (parts.length === 0) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
@@ -976,6 +1095,8 @@ export function PullRequestState({ entry }: { entry: Entry }) {
 /** A review group's one row; its shown members nest under it when expanded. */
 function GroupRow({
   group,
+  members,
+  elsewhere,
   focused,
   job,
   expanded,
@@ -984,6 +1105,10 @@ function GroupRow({
   children,
 }: {
   group: ReviewGroup;
+  /** The pull requests the row holds. */
+  members: Entry[];
+  /** The group's pull requests other rows hold. */
+  elsewhere: number[];
   /** The row the keyboard is on. */
   focused: boolean;
   job: Job | undefined;
@@ -993,7 +1118,19 @@ function GroupRow({
   children: ReactNode;
 }) {
   const id = useId();
-  const metadata = [group.repository, group.members.map((n) => `#${n}`).join(", ")].join(" · ");
+  // A unit's badge counts what its row holds left to review; what other rows
+  // hold and its done work lead the line under the title, then the pull
+  // requests it holds.
+  const held = members.map((entry) => entry.pull_request.number);
+  const [label, ...done] = group.unit
+    ? unitLabelParts(group, held, elsewhere)
+    : [`${groupKind(group)} of ${group.members.length}`];
+  const metadata = [
+    group.repository,
+    ...done,
+    (group.unit ? held : group.members).map((n) => `#${n}`).join(", "),
+  ].join(" · ");
+  const risk = groupRisk(group, members);
   return (
     <li>
       <div
@@ -1017,7 +1154,7 @@ function GroupRow({
             )}
           />
         </button>
-        <RiskCell risk={group.risk_score} />
+        <RiskCell risk={risk} />
         <div className="min-w-0">
           <div className="flex min-w-0 items-baseline gap-2">
             <ReviewDot state={groupDotState(group, job?.state)} />
@@ -1039,15 +1176,16 @@ function GroupRow({
             >
               {group.name}
             </Link>
-            {group.stack ? null : <Badge size="compact">Group of {group.members.length}</Badge>}
+            {group.stack ? null : <Badge size="compact">{label}</Badge>}
           </div>
           <p title={metadata} className="inbox-meta text-xs text-tertiary">
             {metadata}
           </p>
           {!group.stack && !isActiveJob(job) && group.version_count === 0 ? (
-            <span className="inbox-activity">No group review yet</span>
+            <span className="inbox-activity">No {groupKind(group).toLowerCase()} review yet</span>
           ) : null}
         </div>
+        <GroupStatusColumns members={members} />
       </div>
       <ul id={id} hidden={!expanded}>
         {children}

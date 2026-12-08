@@ -17,7 +17,7 @@ export function jobType(job: Job) {
   if (job.kind === "fix") return fixName(job.fix ?? {});
   if (job.kind === "chat") return "Question";
   if (job.kind === "details") return "Details";
-  return job.group ? "Review group" : "Review";
+  return job.group ? (job.unit ? "Review unit" : "Review group") : "Review";
 }
 /** Who or what started a job. A fix is always asked for, so who started it
  *  goes without saying. */

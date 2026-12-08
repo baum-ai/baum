@@ -387,7 +387,7 @@ func TestWritableTransactionsReserveBeforeReading(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	var name string
-	if err = tx.QueryRow("SELECT name FROM groups WHERE id=?", group.ID).Scan(&name); err != nil || name != "Original" {
+	if err = tx.QueryRow("SELECT title FROM units WHERE id=?", group.ID).Scan(&name); err != nil || name != "Original" {
 		t.Fatalf("read %s %v", name, err)
 	}
 	if other, err := second.BeginTx(ctx, nil); err == nil {
@@ -404,12 +404,12 @@ func TestWritableTransactionsReserveBeforeReading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = ro.QueryRow("SELECT name FROM groups WHERE id=?", group.ID).Scan(&name); err != nil {
+	if err = ro.QueryRow("SELECT title FROM units WHERE id=?", group.ID).Scan(&name); err != nil {
 		t.Fatal(err)
 	}
 	_ = ro.Rollback()
 	_ = reader.Close()
-	if _, err = tx.Exec("UPDATE groups SET name='Changed' WHERE id=?", group.ID); err != nil {
+	if _, err = tx.Exec("UPDATE units SET title='Changed' WHERE id=?", group.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {

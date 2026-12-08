@@ -72,6 +72,9 @@ type Queue interface {
 	CancelDisallowedAutomatic() []jobs.Job
 	// QueuedAutomatic lists the automatic jobs waiting to start.
 	QueuedAutomatic() []jobs.Job
+	// Current lists the queued and running jobs, among others: a unit
+	// waits for its members' reviews in flight.
+	Current() []jobs.Job
 }
 
 // queuedPerSlot bounds the automatic jobs a pass leaves waiting in the queue:
@@ -104,8 +107,10 @@ type Scheduler struct {
 	// is in an inbox with automatic reviews on
 	// (inboxqueue.Service.AutoReview). Nil covers no pull request then.
 	InAutoReviewInbox func(context.Context) (func(discovery.PullRequest) bool, error)
-	// Groups holds the review groups, for the stacks CatchUp takes whole.
-	// Automatic generation never queues a group's combined review.
+	// Groups holds the review groups, for the stacks CatchUp takes whole,
+	// and the review units, whose reviews follow their members
+	// (reviewUnits). Automatic generation never queues the combined review
+	// of a group.
 	Groups Groups
 	// Hold reports that the daemon is stopping or waiting to restart as a
 	// newer version; nothing is submitted meanwhile, and the new daemon's
@@ -174,6 +179,7 @@ func (s *Scheduler) BeginIdentityChange() func(bool) {
 		for _, repository := range s.load().Repositories {
 			repository.Since = s.resetAt
 			repository.PRs = map[int]*prState{}
+			repository.Units = nil
 			repository.AwaitingBaseline = true
 		}
 		s.observed = map[string]time.Time{}
@@ -224,6 +230,8 @@ type repoState struct {
 	// AwaitingBaseline: enabled at Since, but no discovery snapshot fetched
 	// since then has been seen yet; older snapshots are not a baseline.
 	AwaitingBaseline bool `json:"awaiting_baseline,omitempty"`
+	// Units are the review units seen, by ID (reviewUnits).
+	Units map[string]*unitState `json:"units,omitempty"`
 }
 
 type prState struct {
@@ -237,6 +245,9 @@ type prState struct {
 	Lines int `json:"lines,omitempty"`
 	// Eligible is whether the latest snapshot allowed an automatic job.
 	Eligible bool `json:"eligible,omitempty"`
+	// Updated is when GitHub last saw activity on the PR, as the latest
+	// snapshot reported it.
+	Updated time.Time `json:"updated,omitzero"`
 	// Pending is a head that needs an automatic job; Trigger says why.
 	Pending string `json:"pending,omitempty"`
 	Trigger string `json:"trigger,omitempty"`
@@ -554,7 +565,7 @@ func (s *Scheduler) Observe(ctx context.Context, snapshot discovery.Snapshot) {
 			// A run interrupted before this baseline (before an off, say) is
 			// not retried for the head it recorded: re-enabling catches up on
 			// nothing.
-			rs.PRs[pr.Number] = &prState{Head: pr.HeadSHA, Retried: pr.HeadSHA, Requested: pr.ReviewRequestedFromMe, TeamKnown: pr.TeamMembershipKnown, Draft: pr.Draft, Lines: lines(pr), Eligible: eligible(pr, v)}
+			rs.PRs[pr.Number] = &prState{Head: pr.HeadSHA, Retried: pr.HeadSHA, Requested: pr.ReviewRequestedFromMe, TeamKnown: pr.TeamMembershipKnown, Draft: pr.Draft, Lines: lines(pr), Eligible: eligible(pr, v), Updated: pr.UpdatedAt}
 		}
 		rs.AwaitingBaseline = false
 		s.save()
@@ -578,7 +589,7 @@ func (s *Scheduler) Observe(ctx context.Context, snapshot discovery.Snapshot) {
 		ready := previous.Head != "" && previous.Draft && !pr.Draft
 		previous.Head, previous.Requested, previous.TeamKnown, previous.Draft = pr.HeadSHA, pr.ReviewRequestedFromMe, pr.TeamMembershipKnown, pr.Draft
 		previous.Lines = lines(pr)
-		previous.Eligible = eligible(pr, v)
+		previous.Eligible, previous.Updated = eligible(pr, v), pr.UpdatedAt
 		switch {
 		case (newHead || newRequest || ready) && previous.Eligible && pr.HeadSHA != previous.Done:
 			trigger := jobs.TriggerReadyForReview
@@ -805,6 +816,11 @@ func (s *Scheduler) Pass(ctx context.Context) {
 		if rs == nil {
 			continue
 		}
+		// A unit's review is submitted again by reviewUnits.
+		if st := rs.Units[j.Group]; j.Group != "" && st != nil && st.Retried != j.ID {
+			st.Done, st.Retried = "", j.ID
+			changed = true
+		}
 		pr := rs.PRs[j.PR]
 		if pr == nil || pr.Head != j.HeadSHA || !pr.Eligible || pr.Pending != "" || pr.Retried == j.HeadSHA {
 			continue
@@ -818,10 +834,24 @@ func (s *Scheduler) Pass(ctx context.Context) {
 	// eligible (ready for review), and one whose clone went away once a
 	// clone is back. Jobs from before the repository's baseline are not
 	// caught up.
+	// A unit's refused jobs differ by their members' heads; only its latest
+	// is put back, once (refused is oldest first).
+	latestRefused := map[string]string{}
+	for _, j := range refused {
+		if j.Group != "" {
+			latestRefused[j.Group] = j.ID
+		}
+	}
 	for _, j := range refused {
 		rs := state.Repositories[strings.ToLower(j.Repository)]
 		if rs == nil || j.CreatedAt.Before(rs.Since) {
 			continue
+		}
+		// A unit's review is submitted again by reviewUnits once its
+		// members are ready.
+		if st := rs.Units[j.Group]; j.Group != "" && st != nil && latestRefused[j.Group] == j.ID && st.Refused != j.ID {
+			st.Done, st.Refused = "", j.ID
+			changed = true
 		}
 		pr := rs.PRs[j.PR]
 		if pr == nil || pr.Head != j.HeadSHA || !pr.Eligible || pr.Pending != "" || pr.Refused == j.ID {
@@ -889,6 +919,8 @@ func (s *Scheduler) Pass(ctx context.Context) {
 			paused[w.name] = true
 		}
 	}
+	// Units come after pull requests: their reviews read their members'.
+	s.reviewUnits(ctx, v, now, room)
 }
 
 // errReviewedOnce is submit's answer for a pull request that already has a

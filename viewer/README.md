@@ -223,6 +223,7 @@ left out rather than shown empty or failed:
 | Prop | What it adds |
 | --- | --- |
 | `versions`, `loadVersion` | the version menu: read an earlier version alone, or compare it with the current one. The loader should cache, as section panes reuse it for their "Since v1" links |
+| `versionNotes` | a line under each version in the version menu, by version, such as what a group's version covered |
 | `header.versionActions` | the host's actions on the review itself, such as generating it again, listed under a rule at the end of the version menu; each may be `disabled` |
 | `header.subtitle` | drawn at the end of the line under the title, after the repository and the time to review, such as links to the stack the pull request is in |
 | `history` | the host's own `useHistoryView` result, for a host whose requests follow the version being read; otherwise the viewer keeps its own |
@@ -233,6 +234,7 @@ left out rather than shown empty or failed:
 | `checks` | read marks or approvals beside each section and risk on the current version, whether each row counts as read (the rail's progress), and notices above and below the rail's rows |
 | `renderSectionAside` | a strip at the top of a section's pane on the current version, such as who approved it |
 | `renderSectionLabels` | labels at the end of a section's badges, in its pane and in the Changes overview, on whichever version is read, such as the pull requests a stack review's section covers |
+| `sectionDone` | names a section of done work ("Merged"), whose rail row and Changes row are muted and carry the name; null for work to review |
 | `notices` | alerts at the top of the pane, such as a generation in progress |
 | `files` | a Files group: the host's tree in the rail, under a row that writes how many files changed, over a bar of how many are viewed, and its list of file diffs in the pane, with code links in the review opening the cited file there. `?pane=files` lists every file folded; `?pane=file&file=<id>` hands `renderFiles` that file to unfold and scroll to, whether the reader clicked it, followed a link or went Back. With `tracksViewed: false` the rail counts no progress through the files |
 | `sessions`, `commits` | rail groups listing the host's linked sessions and commits, each with the host's pane; `sessionsSlot` and `commitsSlot` build them from plain data (see below). |

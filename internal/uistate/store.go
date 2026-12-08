@@ -146,6 +146,31 @@ func (s *Store) Read(kind, key string) (Record, error) {
 	}
 	return decode(raw, kind, key)
 }
+
+// Records reads every valid record of a keyed kind, by key: none when there
+// are none. An invalid record is left out.
+func (s *Store) Records(kind string) (map[string]Record, error) {
+	if keep(kind) == 0 {
+		return nil, ErrInvalid
+	}
+	raw, err := appdb.Read(s.Path, "ui", kind)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(raw) == 0) {
+		return map[string]Record{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// An invalid record reads as never saved, as Read and Replace read it.
+	kept, err := keyedRecords(raw, kind)
+	if err != nil {
+		return nil, err
+	}
+	records := make(map[string]Record, len(kept))
+	for key, item := range kept {
+		records[key] = item.Record
+	}
+	return records, nil
+}
 func validRecord(kind string, record Record) error {
 	if record.Revision < 1 || record.Clients == nil || validate(kind, record.Value) != nil {
 		return ErrUnreadable
@@ -301,8 +326,14 @@ func validate(kind string, raw []byte) error {
 			Note     *string           `json:"note"`
 			// Absent from a record saved before sent reviews were kept.
 			Sent []*struct {
-				URL      *string `json:"url"`
-				Event    *string `json:"event"`
+				URL   *string `json:"url"`
+				Event *string `json:"event"`
+				// Unit is the review unit an approval was given through;
+				// one not posted to GitHub has no URL.
+				Unit *struct {
+					ID    *string `json:"id"`
+					Title *string `json:"title"`
+				} `json:"unit"`
 				At       *int64  `json:"at"`
 				Note     *string `json:"note"`
 				Comments *[]*struct {
@@ -316,7 +347,11 @@ func validate(kind string, raw []byte) error {
 			return ErrInvalid
 		}
 		for _, sent := range value.Sent {
-			if sent == nil || sent.URL == nil || !strings.HasPrefix(*sent.URL, "https://") || len(*sent.URL) > 2048 || sent.Event == nil || sent.At == nil || *sent.At < 0 || sent.Note == nil || len(*sent.Note) > 64<<10 || sent.Comments == nil || len(*sent.Comments) > MaxReviewComments {
+			if sent != nil && sent.Unit != nil && (sent.Unit.ID == nil || *sent.Unit.ID == "" || len(*sent.Unit.ID) > 128 || sent.Unit.Title == nil || len(*sent.Unit.Title) > 1024) {
+				return ErrInvalid
+			}
+			// A review not on GitHub has no URL: only an approval through a unit.
+			if sent == nil || sent.URL == nil || (*sent.URL == "" && sent.Unit == nil) || (*sent.URL != "" && !strings.HasPrefix(*sent.URL, "https://")) || len(*sent.URL) > 2048 || sent.Event == nil || sent.At == nil || *sent.At < 0 || sent.Note == nil || len(*sent.Note) > 64<<10 || sent.Comments == nil || len(*sent.Comments) > MaxReviewComments {
 				return ErrInvalid
 			}
 			switch *sent.Event {

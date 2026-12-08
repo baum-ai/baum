@@ -19,6 +19,7 @@ import (
 
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/agent/prompt"
+	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/addedtiles"
 	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/commitattribution"
@@ -34,17 +35,24 @@ import (
 	"github.com/baum-ai/baum/internal/reviewrefs"
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/tilelibrary"
+	"github.com/baum-ai/baum/internal/uistate"
 	"github.com/baum-ai/baum/review"
 	"github.com/baum-ai/baum/reviewv2"
 )
 
 type Local struct {
 	Registry *repos.Registry
-	// Groups holds review groups; nil refuses group jobs.
-	Groups   *reviewgroups.Store
-	Config   config.Config
-	Client   *github.Client
-	Backends generate.Backends
+	// Groups holds review groups and units; nil refuses group jobs.
+	Groups *reviewgroups.Store
+	// Context reads connected services, such as Linear, for what a reviewed
+	// pull request links to; nil reads none.
+	Context assemble.Context
+	// UnitSources read a review unit's members for its review: sessions,
+	// Linear issues and features. Nil reads none.
+	UnitSources []reviewgroups.Source
+	Config      config.Config
+	Client      *github.Client
+	Backends    generate.Backends
 	// FixDirectory holds fixes' temporary checkouts; empty is
 	// fix.DefaultDirectory.
 	FixDirectory string
@@ -70,6 +78,14 @@ type Local struct {
 	// token once the run ends. A nil server, or a nil ReviewMCP, runs the
 	// review without one.
 	ReviewMCP func(repository string, number int) (*agent.MCPServer, func(), error)
+	// UnitContext gives a review of a pull request in a review unit the
+	// unit's intent, Linear issues and sibling pull requests; nil gives
+	// none.
+	UnitContext *assemble.UnitContext
+	// Reviews keeps each pull request's review record: a unit's member the
+	// reader approved at its head is done work in the unit's review. Nil
+	// reads none.
+	Reviews *uistate.Store
 }
 
 type identityVersions struct {
@@ -135,7 +151,7 @@ func (l *Local) Prepare(ctx context.Context, item Item) (Prepared, string, error
 	if e != nil {
 		return Prepared{}, "", e
 	}
-	cfg, e := l.resolve(ctx)
+	cfg, e := l.resolveReview(ctx, item.Group != "")
 	if e != nil {
 		return Prepared{}, "", e
 	}
@@ -161,7 +177,7 @@ func (l *Local) Prepare(ctx context.Context, item Item) (Prepared, string, error
 	}{cfg.Budgets, cfg.Caps, selected.Version, reader.CacheIdentity()})
 	digest := sha256.Sum256(fingerprint)
 	list := pricing.Active()
-	p := Prepared{account: accountOf(reader), MaxTokens: cfg.Budgets.MaxTokens, MaxCalls: cfg.Budgets.MaxCalls, ConfigDigest: hex.EncodeToString(digest[:]), PriceVersion: list.Version(), Item: item, Repository: c.Repository, HeadSHA: pr.Head, BaseSHA: pr.Base, Backend: selected.Backend.Name(), Model: selected.Model, RequiresIsolationConfirmation: pr.Untrusted, Draft: pr.Draft, Closed: pr.Closed, GroupName: group.name, Members: group.members, Awaiting: group.awaiting}
+	p := Prepared{account: accountOf(reader), MaxTokens: cfg.Budgets.MaxTokens, MaxCalls: cfg.Budgets.MaxCalls, ConfigDigest: hex.EncodeToString(digest[:]), PriceVersion: list.Version(), Item: item, Repository: c.Repository, HeadSHA: pr.Head, BaseSHA: pr.Base, Backend: selected.Backend.Name(), Model: selected.Model, RequiresIsolationConfirmation: pr.Untrusted, Draft: pr.Draft, Closed: pr.Closed, GroupName: group.name, Members: group.members, Commits: group.commits, Unit: group.unit, Done: group.done, Awaiting: group.awaiting}
 	return p, list.Version(), nil
 }
 
@@ -248,8 +264,9 @@ type pull struct {
 	Head, Base string
 	Draft      bool
 	// Closed: GitHub reports the pull request merged or closed. A person
-	// may still have it reviewed; automatic generation never does.
-	Closed bool
+	// may still have it reviewed; automatic generation never does. Merged
+	// tells the two apart.
+	Closed, Merged bool
 	// Untrusted: the pull request comes from a fork or an author without
 	// known write access, so running an agent on it needs confirmation.
 	Untrusted bool
@@ -265,9 +282,10 @@ func readPull(ctx context.Context, reader *github.RESTReader, repository github.
 		return pull{}, errors.New("pull request evidence unavailable")
 	}
 	var pr struct {
-		State string
-		Draft bool
-		Head  struct {
+		State  string
+		Draft  bool
+		Merged bool
+		Head   struct {
 			SHA  string
 			Repo struct {
 				FullName string `json:"full_name"`
@@ -287,7 +305,7 @@ func readPull(ctx context.Context, reader *github.RESTReader, repository github.
 			trusted = permission.Permission == "write" || permission.Permission == "maintain" || permission.Permission == "admin"
 		}
 	}
-	return pull{Head: pr.Head.SHA, Base: pr.Base.SHA, Draft: pr.Draft, Closed: pr.State != "open", Untrusted: !trusted || !strings.EqualFold(pr.Head.Repo.FullName, repository.Owner+"/"+repository.Name)}, nil
+	return pull{Head: pr.Head.SHA, Base: pr.Base.SHA, Draft: pr.Draft, Closed: pr.State != "open", Merged: pr.Merged, Untrusted: !trusted || !strings.EqualFold(pr.Head.Repo.FullName, repository.Owner+"/"+repository.Name)}, nil
 }
 
 // confirmed rechecks a job's confirmed inputs. The price list is not one: a
@@ -353,6 +371,19 @@ func (l *Local) resolve(ctx context.Context) (config.Config, error) {
 	return prefs.Resolve(l.Config), nil
 }
 
+// resolveReview is resolve for a review: a group's or a unit's (group) with
+// the preferences' unit agent, when set (repos.Preferences.ResolveUnit).
+func (l *Local) resolveReview(ctx context.Context, group bool) (config.Config, error) {
+	prefs, e := l.Registry.Preferences(ctx)
+	if e != nil {
+		return config.Config{}, e
+	}
+	if group {
+		return prefs.ResolveUnit(prefs.Resolve(l.Config)), nil
+	}
+	return prefs.Resolve(l.Config), nil
+}
+
 // resolveFix is resolve for a fix: the preferences' fix agent, when set,
 // replaces the review's backend and model (repos.Preferences.ResolveFix).
 // network is whether the fix agent's commands may reach the network
@@ -381,6 +412,9 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		return nil, e
 	}
 	cfg := prefs.Resolve(l.Config)
+	if p.Group != "" {
+		cfg = prefs.ResolveUnit(cfg)
+	}
 	repository, e := github.ParseRepository(c.Repository)
 	if e != nil {
 		return nil, e
@@ -433,7 +467,7 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 			backend.transcript = func(entry agent.TranscriptEntry) { writer.Add(ctx, entry) }
 		}
 	}
-	assembler := &assemble.Assembler{GitHub: l.Client, Git: clone, Fetcher: clone, Sessions: assemble.LocalSessions{Dir: clone.Dir(), Warn: io.Discard, Repo: clone}, Images: assemble.NewHTTPImageFetcher(nil), Warn: io.Discard}
+	assembler := &assemble.Assembler{GitHub: l.Client, Git: clone, Fetcher: clone, Sessions: assemble.LocalSessions{Dir: clone.Dir(), Warn: io.Discard, Repo: clone}, Images: assemble.NewHTTPImageFetcher(nil), Context: l.Context, Warn: io.Discard}
 	// An assembly which observes a changed head must stop before calling a model.
 	var guarded generate.Assembler = headAssembler{Assembler: assembler, head: p.HeadSHA}
 	var published generate.Versions = identityVersions{versions, manager}
@@ -472,23 +506,24 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	if p.Group != "" {
 		// A group's members carry their confirmed heads, which the group
 		// assembly checks; its description images are left out.
-		if group, e = l.groupRequest(ctx, p, versions); e != nil {
+		var commits []string
+		if group, commits, e = l.groupRequest(ctx, p, versions, clone); e != nil {
 			return nil, e
 		}
 		assembler.Images = nil
 		guarded = assembler
-		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group}, manager}
+		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group, Commits: commits}, manager}
 		key.Number = group.Members[0].Number
 	}
 	name := selected.Backend.Name()
 	progress(Progress{Phase: "assembling", Backend: name, Model: selected.Model})
-	// A single pull request is written in stages, with a draft while they
-	// run; a group's combined review in one pass, under a longer limit.
+	// A review is written in stages, with a draft while they run; a group's
+	// or a unit's under a longer limit.
 	limit := time.Duration(cfg.Budgets.ReviewTimeout)
 	if group != nil {
 		limit = groupReviewTimeout(limit, len(group.Members))
 	}
-	options := generate.Options{Group: group, Staged: group == nil, PriceList: list, Assembler: guarded, Request: assemble.Request{Repository: repository, Number: key.Number, Limits: assemble.LimitsFrom(caps)}, Backend: backend, BackendVersion: selected.Version, Model: selected.Model, Budgets: agent.Budgets{WallClock: limit, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens, MaxProviderAttempts: 3, MaxRepairAttempts: 2},
+	options := generate.Options{Group: group, Staged: true, PriceList: list, Assembler: guarded, Request: assemble.Request{Repository: repository, Number: key.Number, Limits: assemble.LimitsFrom(caps)}, Backend: backend, BackendVersion: selected.Version, Model: selected.Model, Budgets: agent.Budgets{WallClock: limit, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens, MaxProviderAttempts: 3, MaxRepairAttempts: 2},
 		OnRepairs: backend.repaired, PassTimeout: max(time.Duration(cfg.Budgets.PassTimeout), limit)}
 	// With tile reviews on, a new review of one pull request is written in
 	// tiles; a details retry keeps its version's layout.
@@ -499,6 +534,9 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		// It is written as a baum.review/2 document, in levels, in a git
 		// worktree of the clone at the head.
 		options.V2 = &generate.V2{Clone: c.Path, MCP: l.ReviewMCP, Step: backend.step}
+	}
+	if group == nil && p.Kind != KindDetails {
+		options.Unit = l.reviewUnits(p.Repository, options.V2 == nil)
 	}
 	// A details retry of a baum.review/2 version writes its failed
 	// sections again in levels (completeV2Details), whatever the setting is
@@ -512,8 +550,8 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		return nil, e
 	}
 	l.offerSaved(ctx, options.Tiles, p.Repository)
+	options.OnDraft = backend.draft
 	if group == nil {
-		options.OnDraft = backend.draft
 		options.Stored = func(ctx context.Context, key store.Key, m store.Metadata) error {
 			// The version is stored: its refs are written even when the job
 			// is cancelled now.
@@ -537,8 +575,35 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	if e == nil && group == nil {
 		l.recordTileUse(ctx, p.Repository, result)
 	}
-	backend.finish(result, e == nil && group == nil)
+	backend.finish(result, e == nil)
 	return list.BackendOutcomeCost(name, result.Outcome.Model, result.Outcome), e
+}
+
+// Bounds of a staged review's unit context read, within
+// generate.StagedUnitWait: scoping its pull request's sessions is waited for
+// so long and goes on in the background, and each unit's Linear issues are
+// read for so long, so the intent and the siblings still come.
+// Variables so tests can shorten them.
+var (
+	stagedEnsureWait = 3 * time.Second
+	stagedLinearWait = 2 * time.Second
+)
+
+// reviewUnits is how a new review of one pull request in repository reads
+// the review units it is in (generate.Options.Unit); nil without a
+// UnitContext. A staged review reads them before its first stage, so its
+// slow parts are bounded.
+func (l *Local) reviewUnits(repository string, staged bool) func(context.Context, *bundle.Bundle) string {
+	if l.UnitContext == nil {
+		return nil
+	}
+	unit := l.UnitContext
+	if staged {
+		bounded := *unit
+		bounded.EnsureWait, bounded.LinearWait = stagedEnsureWait, stagedLinearWait
+		unit = &bounded
+	}
+	return func(ctx context.Context, b *bundle.Bundle) string { return unit.Text(ctx, repository, b) }
 }
 
 // completeDetails writes again the failed section details of the latest
@@ -956,9 +1021,9 @@ func (l *Local) applyPrompts(ctx context.Context, repository string, o *generate
 	}
 	o.StagedPrompts = prompt.StagedPrompts{Overrides: overrides}
 	if o.Group != nil {
-		o.Prompts = prompt.GroupPrompts{Overrides: overrides}
+		o.StagedPrompts = prompt.UnitPrompts{Overrides: overrides}
 	}
-	ids := prompt.ReviewIDs(o.Group != nil, o.Staged && o.Group == nil)
+	ids := prompt.ReviewIDs(o.Group != nil, o.Staged)
 	if o.V2 != nil {
 		o.V2.Prompts = prompt.V2Prompts{Overrides: overrides}
 		ids = prompt.V2ReviewIDs()
@@ -967,10 +1032,9 @@ func (l *Local) applyPrompts(ctx context.Context, repository string, o *generate
 	return nil
 }
 
-// groupReviewTimeout is a group review's time limit: the review limit plus
-// half of it for each member after the first, at most three times the review
-// limit. A group's review is written in one pass whose final document alone
-// takes minutes, so the single pull request's limit is too short for it.
+// groupReviewTimeout is a group's or a unit's review time limit: the review
+// limit plus half of it for each member after the first, at most three times
+// the review limit, as it reads every member.
 func groupReviewTimeout(review time.Duration, members int) time.Duration {
 	extra := min(max(members-1, 0), 4)
 	return review + time.Duration(extra)*review/2

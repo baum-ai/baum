@@ -2,7 +2,9 @@ package reviewgroups
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -26,6 +28,26 @@ func stackName(pr discovery.PullRequest) string {
 		title = strings.TrimSpace(string(runes[:MaxNameLength]))
 	}
 	return title
+}
+
+const groupColumns = `id,repository,name,members,stack,created,updated,chain`
+
+// scanGroup reads a row of the stack scoper's state as a group.
+func scanGroup(row interface{ Scan(...any) error }) (Group, error) {
+	var g Group
+	var members, chain string
+	var created, updated int64
+	if err := row.Scan(&g.ID, &g.Repository, &g.Name, &members, &g.Stack, &created, &updated, &chain); err != nil {
+		return Group{}, err
+	}
+	if err := json.Unmarshal([]byte(members), &g.Members); err != nil {
+		return Group{}, err
+	}
+	if err := json.Unmarshal([]byte(chain), &g.chain); err != nil {
+		return Group{}, err
+	}
+	g.CreatedAt, g.UpdatedAt = time.UnixMilli(created).UTC(), time.UnixMilli(updated).UTC()
+	return g, nil
 }
 
 // chainEntry is one member of a stack group as the last sync saw it: its
@@ -68,11 +90,11 @@ func (s *Store) SyncStacks(ctx context.Context, repository string, prs []discove
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Live groups, then stack groups the person deleted.
+	// The stack scoper's live stack groups, then those the person deleted.
 	var live []Group
 	claimed := map[int]bool{}
-	for _, deleted := range []string{`deleted=0`, `deleted>0 AND stack=1`} {
-		rows, err := tx.QueryContext(ctx, `SELECT `+groupColumns+` FROM groups WHERE repository=? AND `+deleted+` ORDER BY created, id`, repository)
+	for _, deleted := range []string{`deleted=0`, `deleted>0`} {
+		rows, err := tx.QueryContext(ctx, `SELECT `+groupColumns+` FROM groups WHERE repository=? AND stack=1 AND `+deleted+` ORDER BY created, id`, repository)
 		if err != nil {
 			return false, err
 		}
@@ -82,7 +104,7 @@ func (s *Store) SyncStacks(ctx context.Context, repository string, prs []discove
 				_ = rows.Close()
 				return false, err
 			}
-			if g.Stack && deleted == `deleted=0` {
+			if deleted == `deleted=0` {
 				live = append(live, g)
 				continue
 			}
@@ -92,6 +114,16 @@ func (s *Store) SyncStacks(ctx context.Context, repository string, prs []discove
 		}
 		if err := rows.Close(); err != nil {
 			return false, err
+		}
+	}
+	// The person's groups.
+	persons, err := readUnits(ctx, tx, liveUnits, `repository=? AND scoper=? AND taken_from=''`, repository, ScoperManual)
+	if err != nil {
+		return false, err
+	}
+	for _, u := range persons {
+		for _, number := range u.PullRequests() {
+			claimed[number] = true
 		}
 	}
 	pulls := map[int]discovery.PullRequest{}
@@ -222,7 +254,60 @@ func (s *Store) SyncStacks(ctx context.Context, repository string, prs []discove
 		}
 		changed = true
 	}
+	if err := saveStackUnits(ctx, tx, repository); err != nil {
+		return false, err
+	}
 	return changed, tx.Commit()
+}
+
+// saveStackUnits saves the repository's live stack groups as the stack
+// scoper's units, each under its group's ID, with its open members; those
+// dissolved are removed. The person deleted theirs already.
+func saveStackUnits(ctx context.Context, tx *sql.Tx, repository string) error {
+	// A new stack group's unit takes its ID.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO units(id,repository,scoper,kind,title,intent,reasons,created)
+SELECT id, repository, ?, '', name, '', '[]', created FROM groups g WHERE repository=? AND stack=1 AND deleted=0 AND NOT EXISTS (SELECT 1 FROM units u WHERE u.id=g.id)`, ScoperStack, repository); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT `+groupColumns+` FROM groups WHERE repository=? AND stack=1 AND deleted=0 ORDER BY created, id`, repository)
+	if err != nil {
+		return err
+	}
+	var units []Unit
+	for rows.Next() {
+		g, err := scanGroup(rows)
+		if err != nil {
+			_ = rows.Close()
+			return err
+		}
+		parents := map[int]*int{}
+		for _, entry := range g.chain {
+			parents[entry.Number] = entry.Parent
+		}
+		u := Unit{ID: g.ID, Title: g.Name, Reasons: []string{stackReason}}
+		for _, number := range g.Members {
+			reason := "In the stack."
+			if parent, placed := parents[number]; parent != nil {
+				reason = fmt.Sprintf("Based on #%d's branch.", *parent)
+			} else if placed {
+				reason = "At the bottom of the stack."
+			}
+			u.Members = append(u.Members, Member{Ref: PullRequestRef(number), Method: MethodStacked, Confidence: 1, Reason: reason})
+		}
+		units = append(units, u)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	// Stacks still leave out every pull request of the person's units, merged
+	// ones too (no done set).
+	if _, err = replaceUnits(ctx, tx, repository, ScoperStack, units, nil); err != nil {
+		return err
+	}
+	// A stack's unit changed when its members or placements last did.
+	_, err = tx.ExecContext(ctx, `UPDATE units SET updated=(SELECT g.updated FROM groups g WHERE g.id=units.id)
+WHERE repository=? AND scoper=? AND deleted=0 AND updated<>(SELECT g.updated FROM groups g WHERE g.id=units.id)`, repository, ScoperStack)
+	return err
 }
 
 // The states of a member that is no longer open (chainEntry.State).

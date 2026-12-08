@@ -96,6 +96,17 @@ implementation of each source:
 | sessions | coding-agent sessions linked to the pull request's commits | `sessions` and `linkage` over the home directory and Entire checkpoints |
 | attachments | images referenced in the description | GitHub: the user's token reads the rendered body, whose image URLs GitHub has signed, and the images download from those URLs without credentials |
 | previous version | the last stored document for this pull request | the local version store |
+| context | issues in connected services that the pull request links to, with their comments | each connected `integrations.ContextSource` (Linear), at the same time; desktop only |
+
+Context is optional. A service that is not connected adds nothing, and one
+that fails adds a `truncated` note without failing the assembly. Each item's
+text is capped to `MaxContextBodyBytes`, and an item whose text would take
+the total past `MaxContextBytes` keeps its title only. The byte fit empties item text,
+last first, before it cuts generated patches. Prompts treat items as the
+intent and the decisions people took, to check the change against, not as a
+description of the code; baum.review/2 tile calls get their titles only.
+A new service implements `ContextSource` and is
+added to the daemon's `integrations.Context`.
 
 A source that has nothing returns an empty result, and the bundle records in
 `sources` which inputs existed. Missing evidence is reported as missing,
@@ -2500,7 +2511,8 @@ A chosen effort (`Backend.Effort`) replaces both.
 
 The local app's reasoning effort is one of the preferences, per use case
 (`effort` for reviews, `fix_effort` with a fix agent of
-its own, and `decisions.effort` for data extraction): Default (empty) or
+its own, `unit_effort` with a unit reviews' agent of its own, and
+`decisions.effort` for data extraction): Default (empty) or
 `low`, `medium` or `high` (`config.Efforts`). It reaches the backends through
 `config.Config.Effort` and `generate.DefaultBackendsFor`: Claude Code as
 `--effort`, Codex as `-c model_reasoning_effort` and the Anthropic API as
@@ -2597,9 +2609,10 @@ replay opens no registry and uses the built-in prompts unless given
 `--prompt-override`. The replaceable review prompts are the four of a staged
 review, the six of a tile review (`review-v2-shared`, `review-map`,
 `review-section`, `review-context-v2`, `review-tile` and `review-overview`),
-the On change check's (`review-triage`, see "Automatic generation") and a review
-group's (`review-group`), which is the whole text before
-the Submitting heading, the review instructions included; the one-pass review
+the On change check's (`review-triage`, see "Automatic generation") and the
+unit text (`review-group`), which a review of several pull requests (a review
+group's or a review unit's) adds after the staged review's shared text; the
+one-pass review
 prompt (`prompt.Prompts`) is not replaceable, as no job writes one pull
 request's review in one pass. A retry of a staged review's details refuses to run when the
 prompts' digest differs from the saved version's `prompt_digest`. The local app
@@ -2619,41 +2632,43 @@ embedded with `go:embed`.
 and fails for any other backend. A host may supply another implementation; the
 hosted service does, with its private prompts. `StaticPrompts` is a fixed
 implementation for tests and simple hosts. The prompt is per backend because
-each backend submits its result differently. `GroupPrompts` is the local
-review group's prompt (`group-review-public-v7`): the same text with
-`group-public-v1.md` inserted before the Submitting heading, which says how a
-group's bundle, per-member checkout and `members.json` differ and what a
-combined review covers (see "Review groups").
+each backend submits its result differently. `UnitPrompts` is the staged
+prompt of a review of several pull requests, a review group's or a review
+unit's (`unit-review-public-v4`): the staged review's prompts with
+`review-unit-public-v2.md` after the shared text, which says how its bundle,
+per-member checkout and `members.json` differ, what the review leads with,
+that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
-`prompt.V2Prompts` (`review-v2-public-v5`) embeds the shared text and one
+`prompt.V2Prompts` (`review-v2-public-v7`) embeds the shared text and one
 text per level (`review-map-v3.md`, `review-section-v4.md`,
 `review-context-v3.md`, `review-tile-v2.md` with a part per native type, and
-`review-overview-v3.md`). The shared text asks for a review whose length
+`review-overview-v4.md`). The shared text asks for a review whose length
 follows the size and risk of the change: a brief's (one section of at most
 60 changed lines at level 1 or 2) is about 150 words, with "Where this fits"
-as its area alone, and every limit is a ceiling. A library tile's fill opens with
+as its area alone, and every limit is a ceiling. The overview's text says how
+to use the review units the pull request is in (`assemble.UnitContext`): say
+which part of the larger work this is, name a sibling only for what it
+changes for the reader, and use nothing the units do not say. A library tile's fill opens with
 `review-tiles-fill-public-v1.md` (`prompt.TilesPrompts`, version
 `review-tiles-public-v1`), which is built in and not replaceable.
 
 A staged review takes its instructions through `StagedPrompts`, whose
 `StagedInstructions(ctx, backend)` returns a `StagedPrompt`: `Shared` and
 one text per stage (`Outline`, `Details`, `Context`), with a `Version` and a
-`Digest` covering all four. The module's `prompt.StagedPrompts`
-(`review-staged-public-v6`) embeds `review-shared-public-v1.md` (the stages
+`Digest` covering them all. `OutlineUnits` is the outline with
+`review-outline-units-public-v1.md` before its "Submitting" heading, which
+says how to use the review units the pull request is in, as the tile
+overview does; the outline is sent it, after the source excerpts and the unit
+context (`agent.StagedRun.UnitContext`), only when the pull request is in a
+unit. The module's `prompt.StagedPrompts`
+(`review-staged-public-v9`) embeds `review-shared-public-v1.md` (the stages
 and what each writes, so none repeats another, plus the ground rules,
 inputs, checks, anchors, writing and calibration of `review-public-v6.md`)
 and `review-outline-public-v1.md`, `review-details-public-v1.md` and
 `review-context-public-v1.md`, which carry the v6 rules for the parts each
 stage writes, name the stage's own schema file and end with a "Submitting"
 heading under which the backend's submit block goes, as for `Prompts`.
-
-A host can also pass `Run.Decorate`, which the loop applies to every document
-the model returns before masking and validation, to fill what the host
-decides and the model never writes: a review group's `stack` and each
-section's `pull_requests`. `Run.ModelSchema` adjusts the model schema a run
-offers: a review group's asks for `stack` with only its `title`, the group's
-name.
 
 The loop owns the rest of what a run sends:
 
@@ -2783,8 +2798,9 @@ completed, findings := validator.CompleteStaged(document, b, dir, outcome.Model,
 
 `StagedReview` writes a review in three stages so a reader sees part of it
 sooner and a failure loses less. `Generate` is unchanged and still writes a
-review, and every review group, in one pass; `StagedReview` refuses
-`Run.Decorate`. Each stage is a `RunTask` task in the same run directory,
+review in one pass. A review of several pull requests is staged too; its
+host fills the stack and the sections' members into each draft and the
+document (see "Review groups"). Each stage is a `RunTask` task in the same run directory,
 labelled with its name (`Task.Label`), so its schema and rejected replies
 are `schema-outline.json`, `rejected-details-1.json` and so on, and the
 stage prompts name their own file. Every stage's prompt starts with the
@@ -4739,7 +4755,7 @@ an explicit `true`/`false`. The global preference is a master switch
 (`Settings.AutomaticEnabled`): off disables every repository, `true` included;
 on, only an explicit `false` disables one. The `preferences` table holds the
 global preferences as one JSON row: `automatic` (true until changed), the
-review harness and model, the fix agent (`fix_backend`, `fix_model`) and its network access (`fix_network`, on when absent), data
+review harness and model, the fix agent (`fix_backend`, `fix_model`) and its network access (`fix_network`, on when absent), the unit reviews' agent (`unit_backend`, `unit_model`, `unit_effort`; `Preferences.ResolveUnit`), data
 extraction's (`decisions`: `enabled`, `backend`, `model`), `pull_requests`
 and `agent_env`; a field an older baum saved and this one dropped
 (`cursor_agent_acknowledged`) is ignored on read. The harnesses and models are
@@ -5232,14 +5248,17 @@ unknown is `404`).
 
 Merging is a GitHub write the local app makes, and it lives outside
 discovery. `GET /api/prs/merge-options?repository=&pr=` returns the allowed
-merge methods, GitHub's default for the viewer and the pull request's head and
-mergeability (`Client.MergeOptions`, one GraphQL query). `POST /api/prs/merge`
+merge methods, GitHub's default for the viewer and the pull request's head,
+current base branch (`base_ref`) and mergeability (`Client.MergeOptions`, one
+GraphQL query). `POST /api/prs/merge`
 takes `{repository, pr, method, head_sha}` and runs GraphQL `mergePullRequest`
 with `expectedHeadOid` set to `head_sha` (`Client.MergePullRequest`), so GitHub
 refuses a pull request whose head moved. Both accept only picked repositories
 (unpicked is `404`), send each document once with no retry, and map GitHub's
-errors to `{code, message}`: `head_moved` and `conflict` and `not_open` are
-`409`, `blocked` (required checks, reviews, branch protection) and
+errors to `{code, message}`: `head_moved`, `base_moved` (GitHub's "Base
+branch was modified"; the routes do not retry it, but the app tries such a
+merge once more after a pause),
+`conflict` and `not_open` are `409`, `blocked` (required checks, reviews, branch protection) and
 `method_not_allowed` are `422`, `forbidden` is `403`, anything else `502`.
 Permission refusals retain GitHub's explanation and direct the user to the
 connection's permissions and scopes. A missing workflow scope explains that
@@ -5536,10 +5555,9 @@ minutes) for a review of a pull request and `budgets.run_timeout`
 (30 minutes) for every other agent run, a fix, a question to a review's agent
 or a feature build. A turn of the session panel has its own,
 `budgets.session_timeout`, which is zero, no limit, by default (see "Session
-panel conversations"). A group's review is written in one pass whose final
-document alone takes several minutes, so its limit is the review limit plus
-half of it for each member after the first, at most three times the review
-limit (`groupReviewTimeout`: 15 minutes for two members by default, 30 for
+panel conversations"). A group's or a review unit's review reads every member,
+so its limit is the review limit plus half of it for each member after the
+first, at most three times the review limit (`groupReviewTimeout`: 15 minutes for two members by default, 30 for
 five or more). The preferences' `review_time_limit_minutes` and
 `run_time_limit_minutes` (`PUT api/settings/time-limits`, 1–240) and
 `session_time_limit_minutes` (0, no limit, or 1–240; left out of the PUT, the
@@ -5594,7 +5612,9 @@ otherwise), for the transcript page of a job the current jobs no longer hold;
 `POST /api/jobs` with `items` and `mode` starts reviews, a group's review or a
 fix at once (`Queue.Generate`): it prepares the items and queues them in one
 request, with no estimate to confirm and nothing about the price that stops a
-run. Jobs carry no cost estimate (an `estimate_usd` an older baum journaled is
+run. The request's cancellation does not stop it: a click that reached the
+daemon queues its job even when the window closes or reloads while the items
+are prepared (a unit's reads each member from GitHub first). Jobs carry no cost estimate (an `estimate_usd` an older baum journaled is
 ignored), and a resubmission joins a queued job with the same inputs whatever
 price list either was prepared under. The one confirmation is isolation for a fork or an author without known
 write access (`confirm_isolation`; without it the answer is
@@ -5775,7 +5795,10 @@ group hides it and keeps every version. `/api/groups` serves the definitions
 metadata, risk, the members that version covered and whether it is outdated
 (other members, or a member head in the review index that differs from the one
 reviewed), and a group's versions, documents and patches. A group's combined
-review is written in one pass, never in stages, so its job has no draft.
+review is written in stages like a pull request's, and its job has a draft.
+A review unit is reviewed the same way, as a group of its open pull requests
+with its intent and its sources' evidence, and its versions are kept as a
+group's, keyed by the unit's ID (see the package README).
 
 Stacked pull requests are grouped by default. After every complete discovery
 snapshot `localApplication` passes the repository's open pull requests to
@@ -5835,17 +5858,19 @@ description images, an equal share of the checkout budget), merges the
 bundles with `assemble.MergeGroup` (the first member's header titled with the
 group's name and a body listing the members, every hunk once in member order,
 the union of the other evidence, one `FileComparison` per member, refitted to
-the caps), unpacks each checkout at `members/<number>/` with no top-level
-`head/`, writes `members.json` (each member's saved review in brief) and runs
-the group prompt. The model names the group in `stack.title`. Its decorator
-sets `stack` (a title and each member's number, head and saved review
-version) and each section's `pull_requests` from the members whose hunks it
-lists, so the stored document is stack-shaped like a hosted stack review, with
-`review.pull_request` the lowest member. The title is the model's name, on
-one line and cut to 80 characters, for a stack group
-(`generate.Group.GeneratedName`), and the group's name otherwise or when the
-model wrote none. Storing the version renames a stack group to its title, in
-the same transaction and only while the group is still a stack group, so a
+the caps, with a review unit's kind, intent and source evidence in the
+body), unpacks each checkout at `members/<number>/` with no top-level
+`head/`, writes `members.json` (each member's saved review in brief, its
+sections with their IDs and hunks) and writes the review in stages with the
+unit prompt (`prompt.UnitPrompts`). A section that keeps a member section's
+ID and hunks reuses that member's saved details. The host sets `stack` (the
+group's or unit's name on one line, cut to 80 characters, and each member's
+number, head and saved review version) and each section's `pull_requests`
+from the members whose hunks it lists in every draft and in the document, so
+the stored document is stack-shaped like a hosted stack review, with
+`review.pull_request` the lowest member. Storing a version of a stack group
+written by an earlier release renames it to its title, in the same
+transaction and only while the group is still a stack group, so a
 person's rename is never written over. The group page reads patches from the member whose comparison
 changes the file and whose patch holds the cited hunk's range; it lists no
 linked sessions or commits.
@@ -8350,7 +8375,7 @@ their tools, and `current_page` lists a section's with its `section_tools`.
 | any (`app`, the `ProposalAnywhere` sentinel) | `propose_prompt`, `propose_prompt_reset` with `repository` | `<owner/name>:prompt/<id>` | `PUT /api/repositories/{owner}/{name}/prompts/{id}`; refused for a repository baum does not watch |
 | `repositories` with a repository (`reviews`) | `propose_repository_settings` | `<owner/name>:settings` | `PUT /api/repositories/{owner}/{name}/settings`, the field left out kept |
 | `inbox` | `propose_inbox` | `inbox:new` or `inbox:<id>` | `PUT /api/inboxes` (`inboxes.API.Save`) of the list with the inbox added at the end or changed: name, colour, query, badge |
-| `group` | `propose_group` | `group:<id>`, the page's group | `PATCH /api/groups/{id}` (`reviewgroups.API.Update`): name, members added and removed |
+| `group` | `propose_group` | `group:<id>`, the page's group | `PATCH /api/groups/{id}` (`reviewgroups.API.Update`): name, members added and removed; refused on a review unit's page, whose scoper keeps both |
 | `pull_request` | `propose_review_comment` | `<owner/name>#<n>:review_comment`, the page's pull request | Save appends the comment through `uistate.Store.Replace`, as `PUT /api/ui-state/review?key=` saves the pending review; other comments, note and sent reviews are kept. The panel reloads that record after Save. Nothing is sent to GitHub. |
 
 A target of another section than the open one (General when none is named;
@@ -8566,7 +8591,7 @@ app or the terminal. Denying it may be proposed.
 | `focus_session` | `sessions`, `session` | `POST /api/live-sessions/{agent}/{id}/focus` | | |
 | `cancel_job` (one `GET /api/jobs` lists as queued or running) | `jobs`, `job` (its own) | `POST /api/jobs/{id}/cancel` | | |
 | `create_group` (2 to 8 pull requests of one repository the list shows) | `pulls` | `POST /api/groups` | | |
-| `delete_group` | `group` (its own) | `DELETE /api/groups/{id}` | | yes |
+| `delete_group` (never a review unit) | `group` (its own) | `DELETE /api/groups/{id}` | | yes |
 | `register_repository` | `repositories` | `POST /api/repositories` | | |
 | `remove_repository` | `repositories` (a repository's page: its own) | `DELETE /api/repositories/{owner}/{name}` | | yes |
 | `remove_clone` | `repositories` (a repository's page: its clones) | `DELETE /api/repos/{id}` | | yes |

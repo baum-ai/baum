@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -50,8 +51,10 @@ func (q *Queue) Handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{ReasonNeedsClone: true})
 	}
 	// groupRefusal answers a group job refused before it was queued: members
-	// without a saved review (409, naming them) or a group that does not
-	// exist (404). It reports whether it answered.
+	// without a saved review (409, naming them), a unit with one open pull
+	// request or more than one review reads (409, one_pull_request or
+	// too_many_pull_requests) or a group or unit that does not exist (404).
+	// It reports whether it answered.
 	groupRefusal := func(w http.ResponseWriter, e error) bool {
 		var missing *MembersNeedReviewsError
 		switch {
@@ -61,6 +64,14 @@ func (q *Queue) Handler() http.Handler {
 			_ = json.NewEncoder(w).Encode(map[string]any{"members_need_reviews": missing.Numbers})
 		case errors.Is(e, reviewgroups.ErrNotFound):
 			http.Error(w, "review group not found", http.StatusNotFound)
+		case errors.Is(e, reviewgroups.ErrOnePullRequest), errors.Is(e, reviewgroups.ErrTooManyPullRequests):
+			code := "one_pull_request"
+			if errors.Is(e, reviewgroups.ErrTooManyPullRequests) {
+				code = "too_many_pull_requests"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "message": e.Error()})
 		default:
 			return false
 		}
@@ -136,7 +147,11 @@ func (q *Queue) Handler() http.Handler {
 		if !decode(w, r, &request) {
 			return
 		}
-		v, e := q.Generate(r.Context(), request.Items, request.Mode, request.ConfirmIsolation)
+		// A click that reached the daemon queues its job even when the
+		// window closes or reloads meanwhile: a unit's job reads each member
+		// from GitHub before it is queued, which takes seconds. Each read
+		// has its own timeout.
+		v, e := q.Generate(context.WithoutCancel(r.Context()), request.Items, request.Mode, request.ConfirmIsolation)
 		var blocked *BlockedError
 		switch {
 		case errors.Is(e, ErrIsolationRequired):

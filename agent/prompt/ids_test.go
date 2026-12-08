@@ -11,8 +11,8 @@ func TestReviewIDsByMode(t *testing.T) {
 		want          []ID
 	}{
 		{false, false, nil},
-		{true, false, []ID{IDReviewGroup}},
-		{true, true, []ID{IDReviewGroup}},
+		{true, false, []ID{IDReviewStagedShared, IDReviewStagedOutline, IDReviewStagedDetails, IDReviewStagedContext, IDReviewGroup}},
+		{true, true, []ID{IDReviewStagedShared, IDReviewStagedOutline, IDReviewStagedDetails, IDReviewStagedContext, IDReviewGroup}},
 		{false, true, []ID{IDReviewStagedShared, IDReviewStagedOutline, IDReviewStagedDetails, IDReviewStagedContext}},
 	} {
 		if got := ReviewIDs(c.group, c.staged); !slices.Equal(got, c.want) {

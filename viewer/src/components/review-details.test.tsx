@@ -17,6 +17,33 @@ describe("review details", () => {
     expect(order.every((position) => position >= 0)).toBe(true);
     expect(order).toEqual(order.toSorted((left, right) => left - right));
   });
+
+  it("names the author's association unless GitHub has none", () => {
+    const document = fixture();
+    document.summary.author = { login: "octocat", association: "MEMBER", bot: false };
+    expect(renderToStaticMarkup(<ReviewDetails document={document} />)).toContain(
+      "octocat · Member",
+    );
+    document.summary.author = { login: "octocat", association: "NONE", bot: true };
+    const html = renderToStaticMarkup(<ReviewDetails document={document} />);
+    expect(html).toContain("octocat · bot");
+    expect(html).not.toContain("· None");
+  });
+
+  it("cites the pull request's description for its authorship, not a group's", () => {
+    const document = fixture();
+    document.summary.authorship.anchors = [
+      { type: "pr_body", section: null },
+      { type: "commit", sha: "1aea84f3b51b247ce29a82c1559b12f69cc4e46d" },
+    ];
+    expect(renderToStaticMarkup(<ReviewDetails document={document} />)).toContain(
+      "From the PR description",
+    );
+    document.stack = { members: [] } as unknown as ReviewDocument["stack"];
+    const html = renderToStaticMarkup(<ReviewDetails document={document} />);
+    expect(html).not.toContain("From the PR description");
+    expect(html).toContain("From commit 1aea84f");
+  });
 });
 
 describe("author agents", () => {

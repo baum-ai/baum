@@ -23,6 +23,9 @@ type appearanceSettings struct {
 	Sidebar      string `json:"sidebar"`
 	ReviewPage   string `json:"review_page"`
 	HowItWorks   string `json:"how_it_works"`
+	// PullRequestUnits is whether the Pull requests list folds units into
+	// rows; the Inbox always does.
+	PullRequestUnits bool `json:"pull_request_units"`
 	// ArrangedTiles says a version whose tiles were arranged (it has a
 	// composition) opens on the tiles page: tile reviews are on, which turns
 	// it on, and the review page is not tiles already. ?view=full in an
@@ -80,16 +83,17 @@ func appearanceOf(p repos.Preferences) appearanceSettings {
 		return fallback
 	}
 	return appearanceSettings{
-		Theme:         theme,
-		KeyHints:      p.Appearance.KeyHints == nil || *p.Appearance.KeyHints,
-		PageModifier:  p.Appearance.PageModifier,
-		Sidebar:       sidebar,
-		ReviewPage:    reviewPage,
-		HowItWorks:    howItWorks,
-		ArrangedTiles: p.Labs.TileReviewsOn() && reviewPage != "tiles",
-		LightTheme:    slot(p.Appearance.LightTheme, themes.DefaultLight),
-		DarkTheme:     slot(p.Appearance.DarkTheme, themes.DefaultDark),
-		Themes:        list,
+		Theme:            theme,
+		KeyHints:         p.Appearance.KeyHints == nil || *p.Appearance.KeyHints,
+		PageModifier:     p.Appearance.PageModifier,
+		Sidebar:          sidebar,
+		ReviewPage:       reviewPage,
+		HowItWorks:       howItWorks,
+		PullRequestUnits: p.Appearance.PullRequestUnits,
+		ArrangedTiles:    p.Labs.TileReviewsOn() && reviewPage != "tiles",
+		LightTheme:       slot(p.Appearance.LightTheme, themes.DefaultLight),
+		DarkTheme:        slot(p.Appearance.DarkTheme, themes.DefaultDark),
+		Themes:           list,
 	}
 }
 
@@ -105,14 +109,15 @@ func (a LocalAPI) getAppearance(w http.ResponseWriter, r *http.Request) {
 // appearanceInput is the body of PUT /api/settings/appearance: each field set
 // is a change.
 type appearanceInput struct {
-	Theme        *string `json:"theme,omitempty"`
-	KeyHints     *bool   `json:"key_hints,omitempty"`
-	PageModifier *string `json:"page_modifier,omitempty"`
-	Sidebar      *string `json:"sidebar,omitempty"`
-	ReviewPage   *string `json:"review_page,omitempty"`
-	HowItWorks   *string `json:"how_it_works,omitempty"`
-	LightTheme   *string `json:"light_theme,omitempty"`
-	DarkTheme    *string `json:"dark_theme,omitempty"`
+	Theme            *string `json:"theme,omitempty"`
+	KeyHints         *bool   `json:"key_hints,omitempty"`
+	PageModifier     *string `json:"page_modifier,omitempty"`
+	Sidebar          *string `json:"sidebar,omitempty"`
+	ReviewPage       *string `json:"review_page,omitempty"`
+	HowItWorks       *string `json:"how_it_works,omitempty"`
+	PullRequestUnits *bool   `json:"pull_request_units,omitempty"`
+	LightTheme       *string `json:"light_theme,omitempty"`
+	DarkTheme        *string `json:"dark_theme,omitempty"`
 }
 
 // check refuses what the route refuses (400).
@@ -172,6 +177,9 @@ func (in appearanceInput) edit(p repos.Preferences) repos.Preferences {
 	}
 	if in.HowItWorks != nil {
 		p.Appearance.HowItWorks = *in.HowItWorks
+	}
+	if in.PullRequestUnits != nil {
+		p.Appearance.PullRequestUnits = *in.PullRequestUnits
 	}
 	if in.LightTheme != nil {
 		p.Appearance.LightTheme = *in.LightTheme

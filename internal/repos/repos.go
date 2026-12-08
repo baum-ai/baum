@@ -53,6 +53,58 @@ type Settings struct {
 	// Tiles are the repository's standing preferences for the tile pages of
 	// its reviews (TileSettings); nil is none.
 	Tiles *TileSettings `json:"tiles,omitempty"`
+	// UnitScopers are the review unit scopers the repository runs side by
+	// side (of UnitScopers); nil is DefaultUnitScopers (Scopers), and empty
+	// is none.
+	UnitScopers []string `json:"unit_scopers,omitzero"`
+	// UnitScoper is the single scoper an older app picks: Checked turns it
+	// on and drops it.
+	UnitScoper string `json:"unit_scoper,omitempty"`
+	// UnitWindowDays is the length in days of the time-window scoper's
+	// windows when Linear has no cycles for the repository; zero is
+	// DefaultUnitWindowDays.
+	UnitWindowDays int `json:"unit_window_days,omitempty"`
+}
+
+// UnitScoperSession is the default review unit scoper: an agent session's
+// goal (decisionlog.SessionScoper).
+const UnitScoperSession = "session"
+
+// UnitScopers are the review unit scopers a repository can turn on. Stacks
+// and a person's groups are units of their own scopers, which are always on.
+var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window", "feature"}
+
+// DefaultUnitScopers are the scopers a repository runs until its settings
+// list them: agent sessions and Linear issues and projects. Sprints and
+// features group loosely, so a person turns them on.
+var DefaultUnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project"}
+
+// DefaultUnitWindowDays is the time-window scoper's window length without
+// Linear cycles: two weeks, a common sprint. It is one to four weeks, as
+// the app offers them.
+const (
+	DefaultUnitWindowDays = 14
+	MinUnitWindowDays     = 7
+	MaxUnitWindowDays     = 28
+)
+
+// Scopers are the review unit scopers the settings turn on, in the order
+// of UnitScopers: DefaultUnitScopers unless UnitScopers lists them, and
+// an older app's UnitScoper. A Linear one runs only while Linear is
+// connected.
+func (s Settings) Scopers() []string {
+	on := s.UnitScopers
+	if on == nil {
+		on = DefaultUnitScopers
+	}
+	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool {
+		return name != s.UnitScoper && !slices.Contains(on, name)
+	})
+}
+
+// WindowDays is the time-window scoper's window length in days.
+func (s Settings) WindowDays() int {
+	return cmp.Or(s.UnitWindowDays, DefaultUnitWindowDays)
 }
 
 // ErrTooManyPins reports a repository that already pins MaxTileTypes
@@ -86,13 +138,23 @@ func (s Settings) DecisionsEnabled(p Preferences) bool {
 	return p.Automatic && (p.Decisions.Enabled == nil || *p.Decisions.Enabled) && (s.Decisions == nil || *s.Decisions)
 }
 
+// ScopeEnabled reports whether the daemon extracts the scope of this
+// repository's agent sessions: decision capture is on for it
+// (DecisionsEnabled) and the session scope switch is not off.
+func (s Settings) ScopeEnabled(p Preferences) bool {
+	return s.DecisionsEnabled(p) && (p.Decisions.Scope == nil || *p.Decisions.Scope)
+}
+
 // DecisionPreferences are the global choices for local decision capture and
 // the feature log, the data extraction the app's settings name. A nil Enabled
 // is on. A nil Backend follows the reviews' backend. Model, when set,
 // replaces the backend's default decision model. Effort is the reasoning
 // effort (config.Efforts), empty or nil for the harness's own.
 type DecisionPreferences struct {
-	Enabled *bool           `json:"enabled,omitempty"`
+	Enabled *bool `json:"enabled,omitempty"`
+	// Scope is the session scope extraction's switch, what each session set
+	// out to do; nil is on.
+	Scope   *bool           `json:"scope,omitempty"`
 	Backend *config.Backend `json:"backend,omitempty"`
 	Model   *string         `json:"model,omitempty"`
 	Effort  *string         `json:"effort,omitempty"`
@@ -124,6 +186,10 @@ type AppearancePreferences struct {
 	// (every section on one scrolling page, which suits a mouse); empty is
 	// pages.
 	HowItWorks string `json:"how_it_works,omitempty"`
+	// PullRequestUnits is whether the Pull requests list folds a review
+	// unit's pull requests into one row, as the Inbox always does; off by
+	// default.
+	PullRequestUnits bool `json:"pull_request_units,omitempty"`
 	// LightTheme and DarkTheme are the ids of the themes used when Theme
 	// (system, light or dark) selects the light or the dark slot; empty is
 	// a built-in: default-light or default-dark. Any theme may sit in
@@ -212,6 +278,15 @@ type Preferences struct {
 	// means on. Unlike FixModel and FixEffort it applies with or without a
 	// FixBackend.
 	FixNetwork *bool `json:"fix_network,omitempty"`
+	// UnitBackend, UnitModel and UnitEffort choose the agent that writes the
+	// reviews of several pull requests, a review unit's or a group's
+	// (ResolveUnit). A nil UnitBackend means the same as reviews; an empty
+	// UnitModel is the unit backend's default model and an empty UnitEffort
+	// its own effort. The Claude Code configuration directory and Codex home
+	// stay the reviews'.
+	UnitBackend *config.Backend `json:"unit_backend,omitempty"`
+	UnitModel   *string         `json:"unit_model,omitempty"`
+	UnitEffort  *string         `json:"unit_effort,omitempty"`
 	// FixBots narrows whose bot comments fixes act on (FixBotsExcept,
 	// FixBotsOnly). Empty Logins mean every bot, as before.
 	FixBots FixBots `json:"fix_bots,omitzero"`
@@ -507,7 +582,19 @@ func (p Preferences) Validate() error {
 	if p.FixBackend == nil && p.FixModel != nil && strings.TrimSpace(*p.FixModel) != "" {
 		return errors.New("choose the agent for fixes before its model")
 	}
-	for _, effort := range []*string{p.Effort, p.FixEffort, p.Decisions.Effort} {
+	if p.UnitBackend != nil && *p.UnitBackend != config.BackendClaude && *p.UnitBackend != config.BackendCodex {
+		return errors.New("unit reviews run with Claude Code or Codex only")
+	}
+	if p.UnitModel != nil && len(*p.UnitModel) > 256 {
+		return errors.New("unit review model must be at most 256 bytes")
+	}
+	if p.UnitBackend == nil && p.UnitModel != nil && strings.TrimSpace(*p.UnitModel) != "" {
+		return errors.New("choose the agent for unit reviews before its model")
+	}
+	if p.UnitBackend == nil && p.UnitEffort != nil && *p.UnitEffort != "" {
+		return errors.New("choose the agent for unit reviews before its effort")
+	}
+	for _, effort := range []*string{p.Effort, p.FixEffort, p.UnitEffort, p.Decisions.Effort} {
 		if effort != nil && !config.ValidEffort(*effort) {
 			return fmt.Errorf("unknown reasoning effort %q; use %s or leave it empty for the agent's own", *effort, strings.Join(config.Efforts, ", "))
 		}
@@ -692,6 +779,27 @@ func (p Preferences) ResolveFix(review config.Config) config.Config {
 	return review
 }
 
+// ResolveUnit gives the config a review of several pull requests (a review
+// unit's or a group's) runs with, from review, the config already resolved
+// for reviews. A set UnitBackend replaces the review backend, model and
+// effort, and takes UnitModel and UnitEffort (empty for the backend's own);
+// without one the review follows the reviews. The Claude Code configuration
+// directory and Codex home stay the reviews', each read only by its agent.
+func (p Preferences) ResolveUnit(review config.Config) config.Config {
+	if p.UnitBackend == nil {
+		return review
+	}
+	review.Backend = *p.UnitBackend
+	review.Model, review.Effort = "", ""
+	if p.UnitModel != nil {
+		review.Model = strings.TrimSpace(*p.UnitModel)
+	}
+	if p.UnitEffort != nil {
+		review.Effort = *p.UnitEffort
+	}
+	return review
+}
+
 // ClaudeConfigDirs are the Claude Code configuration directories chosen for
 // the runs that use Claude Code, the reviews', the fixes' then data
 // extraction's, once each, with global the config file's. A directory chosen
@@ -718,7 +826,7 @@ func (p Preferences) CodexHomes(global config.Config) []string {
 	})
 }
 
-// runDirs is dir of the configs of reviews, fixes and data extraction (only
+// runDirs is dir of the configs of reviews, fixes, unit reviews and data extraction (only
 // while it is on), once each and without empty ones.
 func (p Preferences) runDirs(global config.Config, dir func(config.Config) string) []string {
 	review := p.Resolve(global)
@@ -726,7 +834,7 @@ func (p Preferences) runDirs(global config.Config, dir func(config.Config) strin
 	if p.Decisions.Backend != nil {
 		extraction.Backend = *p.Decisions.Backend
 	}
-	uses := []config.Config{review, p.ResolveFix(review)}
+	uses := []config.Config{review, p.ResolveFix(review), p.ResolveUnit(review)}
 	if p.Decisions.Enabled == nil || *p.Decisions.Enabled {
 		uses = append(uses, extraction)
 	}

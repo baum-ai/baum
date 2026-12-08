@@ -792,6 +792,8 @@ function Workspace({ url }: { url: UrlState }) {
         decisionsTimer ??= setTimeout(() => {
           decisionsTimer = undefined;
           setDecisionsTick((n) => n + 1);
+          // The session scoper saves review units with it: units are groups.
+          markStale(["groups"]);
         }, 250);
       });
     for (const kind of ["decisions", "open", "reset", "automatic"]) on(kind, refreshDecisions);
@@ -1596,7 +1598,7 @@ function Workspace({ url }: { url: UrlState }) {
       }),
       ...groups.map((group) => ({
         id: `group:${group.id}`,
-        kind: "Review group" as const,
+        kind: group.unit ? ("Review unit" as const) : ("Review group" as const),
         label: group.name,
         detail: group.repository,
         href: appURL(`?group=${encodeURIComponent(group.id)}`),
@@ -2069,29 +2071,35 @@ function Workspace({ url }: { url: UrlState }) {
             (() => {
               const group = groups.find((g) => g.id === groupId);
               return group ? (
-                <GroupPage
-                  key={group.id}
-                  group={group}
-                  entries={indexedEntries}
-                  jobs={jobs}
-                  clones={clones}
-                  cloneFor={cloneFor}
-                  live={live}
-                  revision={revision}
-                  changed={reload}
-                  refresh={(press) =>
-                    refreshFrom(
-                      [
-                        {
-                          repository: group.repository,
-                          clone: clones.find((c) => sameRepository(c.repository, group.repository))
-                            ?.id,
-                        },
-                      ],
-                      press,
-                    )
-                  }
-                />
+                // A unit's page reads its members again on the decisions
+                // event, as the pull request page's "Part of" does.
+                <DecisionsRevision.Provider value={decisionsTick}>
+                  <GroupPage
+                    key={group.id}
+                    group={group}
+                    entries={indexedEntries}
+                    jobs={jobs}
+                    clones={clones}
+                    cloneFor={cloneFor}
+                    live={live}
+                    revision={revision}
+                    changed={reload}
+                    others={groups}
+                    refresh={(press) =>
+                      refreshFrom(
+                        [
+                          {
+                            repository: group.repository,
+                            clone: clones.find((c) =>
+                              sameRepository(c.repository, group.repository),
+                            )?.id,
+                          },
+                        ],
+                        press,
+                      )
+                    }
+                  />
+                </DecisionsRevision.Provider>
               ) : loading ? (
                 <LoadingStatus block>Loading review group…</LoadingStatus>
               ) : groupsError ? (
@@ -2159,10 +2167,15 @@ function Workspace({ url }: { url: UrlState }) {
                   )
                 }
                 live={live}
+                // Its units show in its "Part of" strip instead.
                 groups={groups.filter(
                   (g) =>
+                    !g.unit &&
                     sameRepository(g.repository, selectedEntry.pull_request.repository) &&
                     g.members.includes(selectedEntry.pull_request.number),
+                )}
+                unitApprovals={Object.fromEntries(
+                  groups.flatMap((g) => (g.unit?.approved ? [[g.id, g.unit.approved]] : [])),
                 )}
                 generate={() => void generate([selectedEntry], "single")}
                 automatic={automatic}
@@ -2435,6 +2448,7 @@ function Workspace({ url }: { url: UrlState }) {
                   live={live}
                   changed={reload}
                   groups={groups}
+                  units={preferences.pull_request_units}
                   fix={(entry) => void fix(entry)}
                   fixStarting={(entry) => fixState(entry).starting}
                   jobs={jobs}
@@ -2711,7 +2725,11 @@ function Jobs({
     const target = jobTarget(job);
     if (target)
       items.push({
-        label: job.group ? "Open review group" : "Open pull request",
+        label: job.group
+          ? job.unit
+            ? "Open review unit"
+            : "Open review group"
+          : "Open pull request",
         onSelect: () => navigate(target),
       });
     items.push({
@@ -2869,7 +2887,8 @@ function jobPRTitle(entries: Entry[], job: Job | undefined) {
 /** How a job is named to assistive technology and in its menu. */
 function jobLabel(job: Job) {
   if (job.kind === "feature_build") return `Feature build of ${job.repository}`;
-  if (job.group) return `Review group ${job.group_name || job.group}`;
+  if (job.group)
+    return `${job.unit ? "Review unit" : "Review group"} ${job.group_name || job.group}`;
   return `${jobName(job)} of ${job.repository} #${job.pr}`;
 }
 function JobRow({

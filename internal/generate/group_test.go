@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	"github.com/baum-ai/baum/agent"
+	"github.com/baum-ai/baum/agent/prompt"
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/assemble/assembletest"
-	"github.com/baum-ai/baum/internal/discovery"
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/generate/generatetest"
 	"github.com/baum-ai/baum/internal/github"
@@ -57,6 +57,7 @@ func (f *fixture) groupOptions(t *testing.T, members ...generate.GroupMember) ge
 		t.Fatal(err)
 	}
 	o.Group = &generate.Group{Name: "Release train", Members: members, MemberReviews: reviews}
+	o.Budgets.MaxCalls = 16
 	return o
 }
 
@@ -120,8 +121,8 @@ func TestGroupRunReviewsEveryMemberAsOneDocument(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(request.Directory, "head")); err == nil {
 			t.Error("a group run has a top-level head/ tree")
 		}
-		if !strings.Contains(request.Prompt, "## Reviewing a group of pull requests") {
-			t.Error("the prompt is not the group prompt")
+		if !strings.Contains(request.Prompt, "## 7. Reviewing several pull requests") {
+			t.Error("the prompt is not the unit prompt")
 		}
 		raw, err := os.ReadFile(filepath.Join(request.Directory, "bundle.json"))
 		if err != nil {
@@ -146,7 +147,7 @@ func TestGroupRunReviewsEveryMemberAsOneDocument(t *testing.T) {
 			second["summary"] = map[string]any{"text": "The list.", "anchors": []any{map[string]any{"type": "hunk", "id": hunks[0]}}}
 			second["assessment"].(map[string]any)["reasons"] = []any{map[string]any{"text": "Lists change.", "anchors": []any{map[string]any{"type": "hunk", "id": hunks[0]}}}}
 		})
-		return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 100}, err
+		return agent.Result{Document: generatetest.ForStage(request, document), Model: "stub-model", Calls: 1, Tokens: 100}, err
 	}
 	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
 	if err != nil {
@@ -159,15 +160,31 @@ func TestGroupRunReviewsEveryMemberAsOneDocument(t *testing.T) {
 	}
 	publisher := reviewgroups.Publisher{Store: groups, Group: group.ID}
 	key := store.Key{Repository: "acme/demo", Number: 7}
-	result, err := generate.Publish(context.Background(), publisher, key, f.groupOptions(t), nil)
+	o := f.groupOptions(t)
+	drafts := 0
+	o.OnDraft = func(d generate.Draft) {
+		var draft groupDocument
+		if err := json.Unmarshal(d.Document, &draft); err != nil || len(draft.Stack.Members) != 2 {
+			t.Errorf("a draft without the stack: %v %+v", err, draft.Stack)
+		}
+		drafts++
+	}
+	result, err := generate.Publish(context.Background(), publisher, key, o, nil)
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, f.progress.String())
+	}
+	var stages []string
+	for _, request := range f.backend.Requests {
+		stages = append(stages, generatetest.Stage(request))
+	}
+	if drafts == 0 || !slices.Equal(stages, []string{agent.StageOutline, agent.StageDetails, agent.StageContext}) {
+		t.Errorf("a group review is not staged with drafts: %v, %d draft(s)", stages, drafts)
 	}
 	var doc groupDocument
 	if err := json.Unmarshal(result.Document, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Review.PullRequest != 7 || doc.Review.Head != f.repo.Head || doc.Review.Generator.PromptVersion != "group-review-public-v7" {
+	if doc.Review.PullRequest != 7 || doc.Review.Head != f.repo.Head || doc.Review.Generator.PromptVersion != prompt.UnitVersion {
 		t.Errorf("review block %+v", doc.Review)
 	}
 	want := []reviewgroups.ReviewedMember{{Number: 7, HeadSHA: f.repo.Head, ReviewVersion: 3}, {Number: 8, HeadSHA: f.repo.ShiftHead, ReviewVersion: 1}}
@@ -242,91 +259,111 @@ func TestGroupRunStopsWhenAMemberHeadMoved(t *testing.T) {
 	f.requireClean(t)
 }
 
-// A stack group's name is baum's: the review names it. The model is asked
-// for the stack's title alone, and the stored version renames the group.
-func TestGroupRunNamesAStackGroup(t *testing.T) {
+// A unit's review opens its bundle with the unit's kind and intent and ends
+// it with its evidence, and reuses a member's saved section where it keeps the
+// section's ID and hunks, or holds its hunks and a stacked member's changes
+// to the same files under its own ID: no details are written for it.
+func TestUnitRunReusesMemberSections(t *testing.T) {
 	f := newFixture(t)
-	f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
-		var schema struct {
-			Required   []string `json:"required"`
-			Properties struct {
-				Stack struct {
-					Type     any      `json:"type"`
-					Required []string `json:"required"`
-				} `json:"stack"`
-			} `json:"properties"`
-		}
-		if err := json.Unmarshal(request.Schema, &schema); err != nil {
-			return agent.Result{}, err
-		}
-		if !slices.Contains(schema.Required, "stack") || schema.Properties.Stack.Type != "object" || !slices.Equal(schema.Properties.Stack.Required, []string{"title"}) {
-			t.Errorf("the model schema does not ask for the stack title alone: %+v", schema)
-		}
-		if !strings.Contains(request.Prompt, "`stack.title`: a name for the group") {
-			t.Error("the prompt does not ask for the group's name")
-		}
-		document, err := generatetest.Document(request.Directory, func(d map[string]any) {
-			d["stack"] = map[string]any{"title": "  Raise the limit\n\tand keep notes  "}
-		})
-		return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 100}, err
+	// #7's own review: sec_changes covers its first hunk, sec_rest the rest.
+	f.backend.RunFunc = generatetest.StagedReplies(nil)
+	single := f.options(t)
+	single.Staged, single.Budgets.MaxCalls = true, 16
+	own, err := generate.Run(context.Background(), single)
+	if err != nil {
+		t.Fatalf("member review: %v\n%s", err, f.progress.String())
 	}
-	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	var member struct {
+		Sections []struct {
+			ID    string   `json:"id"`
+			Hunks []string `json:"hunks"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal(own.Document, &member); err != nil || len(member.Sections) != 2 {
+		t.Fatalf("member review %v", err)
+	}
+	reviews := []reviewgroups.MemberReview{{Number: 7, Head: f.repo.Head, Version: 1, Document: own.Document}}
+	file, err := reviewgroups.MembersFile(reviews)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = groups.Close() }()
-	ctx := context.Background()
-	if _, err := groups.SyncStacks(ctx, "acme/demo", []discovery.PullRequest{
-		{Number: 7, HeadRef: "feature", BaseRef: "main", Title: "Keep notes", Author: "dev"},
-		{Number: 8, HeadRef: "shift-feature", BaseRef: "feature", Title: "Raise the limit", Author: "dev"},
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
-	list, err := groups.List(ctx)
-	if err != nil || len(list) != 1 || !list[0].Stack || list[0].Name != "Keep notes" {
-		t.Fatalf("stack groups %+v %v", list, err)
-	}
-	o := f.groupOptions(t)
-	o.Group.Name, o.Group.GeneratedName = list[0].Name, true
-	result, err := generate.Publish(ctx, reviewgroups.Publisher{Store: groups, Group: list[0].ID}, store.Key{Repository: "acme/demo", Number: 7}, o, nil)
+	sections, err := reviewgroups.MemberSections(reviews)
 	if err != nil {
-		t.Fatalf("run: %v\n%s", err, f.progress.String())
-	}
-	var doc groupDocument
-	if err := json.Unmarshal(result.Document, &doc); err != nil {
 		t.Fatal(err)
 	}
-	const want = "Raise the limit and keep notes"
-	if doc.Stack.Title != want || len(doc.Stack.Members) != 2 {
-		t.Errorf("stack %+v", doc.Stack)
+	reused := reviewgroups.MemberSectionID(7, "sec_changes")
+	if !strings.Contains(string(file), `"id": "`+reused+`"`) {
+		t.Fatalf("members.json does not name the section's ID:\n%s", file)
 	}
-	if g, err := groups.Get(ctx, list[0].ID); err != nil || g.Name != want || !g.Stack {
-		t.Fatalf("group %+v %v", g, err)
-	}
-	f.requireClean(t)
-}
 
-// A model that writes no usable name leaves the stack group's name.
-func TestGroupRunKeepsTheNameWhenTheModelWritesNone(t *testing.T) {
-	f := newFixture(t)
+	f.backend.Requests = nil
+	var asked []string
 	f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
+		if generatetest.Stage(request) == agent.StageOutline {
+			for _, text := range []string{"Kind of work: feature.", "Ship notes", "# Evidence about the unit's other members", "Session prompt"} {
+				if !strings.Contains(request.Prompt, text) {
+					t.Errorf("the bundle lacks %q", text)
+				}
+			}
+		}
+		if generatetest.Stage(request) == agent.StageDetails {
+			asked = append(asked, generatetest.AskedSections(request)...)
+		}
 		document, err := generatetest.Document(request.Directory, func(d map[string]any) {
-			d["stack"] = map[string]any{"title": " \n "}
+			generatetest.TwoSections(d)
+			// The unit keeps #7's first section by its ID and hunks; the rest
+			// of both members is one new section.
+			first := d["sections"].([]any)[0].(map[string]any)
+			first["id"] = reused
+			first["hunks"] = member.Sections[0].Hunks
+			second := d["sections"].([]any)[1].(map[string]any)
+			var rest []string
+			raw, _ := os.ReadFile(filepath.Join(request.Directory, "bundle.json"))
+			var b struct {
+				Diff []struct{ ID string } `json:"diff"`
+			}
+			_ = json.Unmarshal(raw, &b)
+			for _, hunk := range b.Diff {
+				if !slices.Contains(member.Sections[0].Hunks, hunk.ID) {
+					rest = append(rest, hunk.ID)
+				}
+			}
+			second["hunks"] = rest
+			anchor := []any{map[string]any{"type": "hunk", "id": rest[0]}}
+			second["summary"] = map[string]any{"text": "The rest of the unit.", "anchors": anchor}
+			second["assessment"].(map[string]any)["reasons"] = []any{map[string]any{"text": "Small.", "anchors": anchor}}
 		})
-		return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 100}, err
+		return agent.Result{Document: generatetest.ForStage(request, document), Model: "stub-model", Calls: 1, Tokens: 100}, err
 	}
-	o := f.groupOptions(t)
-	o.Group.GeneratedName = true
+	o := f.groupOptions(t, generate.GroupMember{Number: 7, Head: f.repo.Head, ReviewVersion: 1}, generate.GroupMember{Number: 8, ReviewVersion: 1})
+	o.Group.MemberReviews, o.Group.MemberSections = file, sections
+	o.Group.About = "Kind of work: feature.\n\nIntent:\n\n" + reviewgroups.Quote("Ship notes")
+	o.Group.Evidence = reviewgroups.EvidenceText([]reviewgroups.Evidence{{Member: reviewgroups.SessionRef("s1"), Title: "Session s1", Text: reviewgroups.Quote("Session prompt")}})
 	result, err := generate.Run(context.Background(), o)
 	if err != nil {
-		t.Fatalf("run: %v\n%s", err, f.progress.String())
+		t.Fatalf("unit run: %v\n%s", err, f.progress.String())
 	}
-	var doc groupDocument
+	// The second section, under its own ID, holds #7's other section and
+	// otherwise only #8's changes to the same files, #8 being stacked on #7
+	// (its diff holds #7's hunks), so that section stands for it too.
+	if len(asked) != 0 {
+		t.Errorf("details asked for %v; every section must be reused", asked)
+	}
+	var doc struct {
+		Sections []struct {
+			ID      string `json:"id"`
+			Summary struct {
+				Text string `json:"text"`
+			} `json:"summary"`
+			PullRequests []int `json:"pull_requests"`
+		} `json:"sections"`
+	}
 	if err := json.Unmarshal(result.Document, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Stack.Title != "Release train" {
-		t.Errorf("stack title %q", doc.Stack.Title)
+	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "The whole change. Details are in #7's review." ||
+		doc.Sections[1].Summary.Text != "The rest of the change. Details are in #7's review." || !slices.Equal(result.ReusedSections, []string{reused, "sec_rest"}) || !slices.Contains(doc.Sections[1].PullRequests, 8) {
+		t.Errorf("sections %+v", doc.Sections)
 	}
 	f.requireClean(t)
 }

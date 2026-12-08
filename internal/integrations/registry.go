@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
+
+	"github.com/baum-ai/baum/bundle"
 )
 
 type Connection struct {
@@ -54,6 +57,10 @@ type IssueDetail struct {
 // visible, or the provider is not connected.
 var ErrIssueNotFound = errors.New("issue not found")
 
+// ErrIssueUnavailable is a read that failed, such as during an outage, so
+// the issue may still exist.
+var ErrIssueUnavailable = errors.New("issue unavailable")
+
 // An IssueReader reads one issue by the key its IssueResolver lists.
 type IssueReader interface {
 	Issue(ctx context.Context, key string) (IssueDetail, error)
@@ -62,6 +69,43 @@ type IssueReader interface {
 // An IssueResolver recognizes its own references in a pull request description.
 type IssueResolver interface {
 	Issues(context.Context, string) []Issue
+}
+
+// A ContextSource reads what its service holds about the work a pull request
+// links to, for the pull request's review. A source that is not connected
+// returns nothing and no error.
+type ContextSource interface {
+	Context(context.Context, bundle.PullRequest) ([]bundle.ContextItem, error)
+}
+
+// Context reads every provider that is a ContextSource, at the same time and
+// each for at most contextTimeout. A failing source leaves out its items
+// only.
+type Context []Provider
+
+const contextTimeout = 20 * time.Second
+
+func (c Context) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle.ContextItem, error) {
+	results := make([][]bundle.ContextItem, len(c))
+	errs := make([]error, len(c))
+	var wg sync.WaitGroup
+	for i, p := range c {
+		source, ok := p.(ContextSource)
+		if !ok {
+			continue
+		}
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, contextTimeout)
+			defer cancel()
+			results[i], errs[i] = source.Context(ctx, pr)
+		})
+	}
+	wg.Wait()
+	var items []bundle.ContextItem
+	for _, r := range results {
+		items = append(items, r...)
+	}
+	return items, errors.Join(errs...)
 }
 
 type entry struct {

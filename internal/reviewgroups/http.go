@@ -1,20 +1,25 @@
 package reviewgroups
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baum-ai/baum/internal/locallink"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/store"
+	"github.com/baum-ai/baum/internal/uistate"
 	"github.com/baum-ai/baum/internal/viewserver"
 	"github.com/baum-ai/baum/review"
 )
@@ -39,6 +44,24 @@ type API struct {
 	Patch func(context.Context, locallink.PatchRequest) (locallink.PatchResult, error)
 	// File reads one file at a commit; nil uses locallink.ReadFile.
 	File func(context.Context, locallink.FileRequest) (locallink.FileResult, error)
+	// Reviews keeps each pull request's review record, where approving a
+	// unit records its approvals; nil refuses approving one.
+	Reviews *uistate.Store
+	// Reviewer posts a unit's approvals to GitHub when asked; nil refuses
+	// posting them.
+	Reviewer Reviewer
+	// Rescope runs the named scopers of the repository and chooses again,
+	// after a person's change of a unit: at once for "Use this grouping",
+	// after the answer for the other changes (rescope). nil leaves it to the
+	// scopers' next run.
+	Rescope func(ctx context.Context, repository string, scopers []string)
+
+	// rescoping counts the Rescope runs a change started and has not ended;
+	// they run in life, which Close cancels.
+	rescoping sync.WaitGroup
+	lifeOnce  sync.Once
+	life      context.Context
+	stop      context.CancelFunc
 
 	patches chan struct{}
 	// patcher is the Patcher Handler made when Patch was nil; Close closes it.
@@ -51,16 +74,70 @@ func (h *API) Close() {
 	if h.patcher != nil {
 		h.patcher.Close()
 	}
+	// Rescope runs still going stop and are waited for, before the stores
+	// they write close.
+	h.lifetime()
+	h.stop()
+	h.rescoping.Wait()
+}
+
+// lifetime is the context of the API's own work after an answer, which
+// Close cancels.
+func (h *API) lifetime() context.Context {
+	h.lifeOnce.Do(func() { h.life, h.stop = context.WithCancel(context.Background()) })
+	return h.life
 }
 
 // View is a group as the API answers it. A stack group has no combined
 // review: its Summary reports no versions, with the riskiest member's
-// risk_score, and its Overview says what its page shows.
+// risk_score, and its Overview says what its page shows. A review unit,
+// read as a group (Reviewable), says what it is about in Unit.
 type View struct {
 	Group
 	Summary
-	Outdated bool      `json:"outdated"`
-	Overview *Overview `json:"overview,omitempty"`
+	Outdated bool       `json:"outdated"`
+	Overview *Overview  `json:"overview,omitempty"`
+	Unit     *UnitAbout `json:"unit,omitempty"`
+}
+
+// UnitAbout is what a review unit's view adds to a group's: its kind, intent
+// and scoper. Its members and why they are in it are GET /api/units/{id}'s.
+type UnitAbout struct {
+	Kind   Kind   `json:"kind"`
+	Intent string `json:"intent"`
+	Scoper string `json:"scoper"`
+	// Commits counts its commits without a pull request.
+	Commits int `json:"commits"`
+	// Merged and Closed are its pull requests that merged or closed
+	// unmerged, and Approved its open ones the reader approved at their
+	// current head: what is left to review is the rest.
+	Merged   []int `json:"merged"`
+	Closed   []int `json:"closed"`
+	Approved []int `json:"approved"`
+}
+
+// unitView is a review unit's view as a group with summary: states are its
+// members' states (memberStates) and records the review records
+// (reviewRecords).
+func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record) View {
+	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Approved: []int{}}
+	closed := map[int]bool{}
+	for _, n := range g.Members {
+		switch states[n] {
+		case StateMerged:
+			about.Merged = append(about.Merged, n)
+		case StateClosed:
+			about.Closed = append(about.Closed, n)
+			closed[n] = true
+		default:
+			if approvedAt(records[reviewKey(g.Repository, n)].Value, current[n]) {
+				about.Approved = append(about.Approved, n)
+			}
+		}
+	}
+	// A commit that joined or left since the version outdates it too.
+	commits := len(summary.Reviewed) > 0 && !sameSet(u.Commits(), summary.ReviewedCommits)
+	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current, closed), Unit: about}
 }
 
 const maxPatchReads = 4
@@ -81,10 +158,14 @@ func (h *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/groups/{id}", h.get)
 	mux.HandleFunc("PATCH /api/groups/{id}", h.update)
 	mux.HandleFunc("DELETE /api/groups/{id}", h.remove)
+	mux.HandleFunc("POST /api/groups/{id}/combine", h.combine)
+	mux.HandleFunc("POST /api/groups/{id}/split", h.split)
+	mux.HandleFunc("POST /api/groups/{id}/use", h.use)
 	mux.HandleFunc("GET /api/groups/{id}/versions", h.versions)
 	mux.HandleFunc("GET /api/groups/{id}/document", h.document)
 	mux.HandleFunc("GET /api/groups/{id}/patch", h.patch)
 	mux.HandleFunc("GET /api/groups/{id}/file", h.file)
+	mux.HandleFunc("POST /api/groups/{id}/approve", h.approve)
 	return mux
 }
 
@@ -163,9 +244,43 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 	return out
 }
 
+// memberStates are a repository's pull requests' states ("open", "merged"
+// or "closed"), as Facts reads them; none without Facts or when it fails,
+// since they only mark a unit review outdated and count a unit's done work.
+func (h *API) memberStates(ctx context.Context, repository string, pulls []int) map[int]string {
+	if h.Store.Facts == nil || len(pulls) == 0 {
+		return nil
+	}
+	facts, err := h.Store.Facts(ctx, repository, pulls, nil, nil)
+	if err != nil {
+		slog.Debug("review groups: read unit members' states", "repository", repository, "error", err)
+		return nil
+	}
+	out := map[int]string{}
+	for number, pull := range facts.Pulls {
+		out[number] = pull.State
+	}
+	return out
+}
+
+// reviewRecords are the pull requests' review records by key; none without
+// Reviews or when they cannot be read, since they only count a unit's
+// approved members.
+func (h *API) reviewRecords() map[string]uistate.Record {
+	if h.Reviews == nil {
+		return nil
+	}
+	records, err := h.Reviews.Records("review")
+	if err != nil {
+		return nil
+	}
+	return records
+}
+
 // view answers one group. A stack group's combined review versions, which
 // releases before stack overviews wrote, stay stored but are not reported.
-func (h *API) view(ctx context.Context, g Group, snapshot reviewindex.Snapshot) (View, error) {
+// unit is the review unit g is, as Reviewable reads it; nil for a group.
+func (h *API) view(ctx context.Context, g Group, unit *Unit, snapshot reviewindex.Snapshot) (View, error) {
 	if g.Stack {
 		summary, err := h.Store.StackSummary(ctx, g.ID)
 		if err != nil {
@@ -176,6 +291,9 @@ func (h *API) view(ctx context.Context, g Group, snapshot reviewindex.Snapshot) 
 	summary, err := h.Store.Summary(ctx, g.ID)
 	if err != nil {
 		return View{}, err
+	}
+	if unit != nil {
+		return unitView(g, *unit, summary, heads(snapshot)[g.Repository], h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords()), nil
 	}
 	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, heads(snapshot)[g.Repository])}, nil
 }
@@ -221,16 +339,57 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		}
 		views = append(views, View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current[g.Repository])})
 	}
-	respond(w, http.StatusOK, map[string]any{"available": true, "groups": views})
-}
-
-func (h *API) get(w http.ResponseWriter, r *http.Request) {
-	g, err := h.Store.Get(r.Context(), r.PathValue("id"))
+	// Review units follow the groups, as Reviewable reads them: those with a
+	// pull request the index lists, open or saved, so the list keeps to
+	// what the app can show rather than growing with all history.
+	units, err := h.Store.AllUnits(r.Context())
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	v, err := h.view(r.Context(), g, h.snapshot(r.Context()))
+	listed := map[string]map[int]bool{}
+	for _, entry := range snapshot.Entries {
+		repository := strings.ToLower(entry.PullRequest.Repository)
+		if listed[repository] == nil {
+			listed[repository] = map[int]bool{}
+		}
+		listed[repository][entry.PullRequest.Number] = true
+	}
+	shown := []Unit{}
+	pulls := map[string][]int{}
+	for _, u := range units {
+		g := u.Group()
+		if slices.ContainsFunc(g.Members, func(n int) bool { return listed[g.Repository][n] }) {
+			shown = append(shown, u)
+			pulls[g.Repository] = append(pulls[g.Repository], g.Members...)
+		}
+	}
+	// The members' states, read once per repository, and the review
+	// records once.
+	states := map[string]map[int]string{}
+	for repository, numbers := range pulls {
+		slices.Sort(numbers)
+		states[repository] = h.memberStates(r.Context(), repository, slices.Compact(numbers))
+	}
+	records := h.reviewRecords()
+	for _, u := range shown {
+		g := u.Group()
+		summary, ok := summaries[g.ID]
+		if !ok {
+			summary = Summary{Reviewed: []ReviewedMember{}}
+		}
+		views = append(views, unitView(g, u, summary, current[g.Repository], states[g.Repository], records))
+	}
+	respond(w, http.StatusOK, map[string]any{"available": true, "groups": views})
+}
+
+func (h *API) get(w http.ResponseWriter, r *http.Request) {
+	g, unit, err := h.Store.Reviewable(r.Context(), r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	v, err := h.view(r.Context(), g, unit, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
@@ -287,7 +446,7 @@ func (h *API) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.changed()
-	v, err := h.view(r.Context(), g, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, nil, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
@@ -299,32 +458,164 @@ func (h *API) update(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name    *string `json:"name"`
 		Members []int   `json:"members"`
+		// Remove names a review unit's members of any type to take out.
+		Remove []Ref `json:"remove"`
 	}
 	if !decode(w, r, &request) {
 		return
 	}
-	g, err := h.Update(r.Context(), r.PathValue("id"), func(Group) (*string, []int, error) { return request.Name, request.Members, nil })
+	var snapshot reviewindex.Snapshot
+	if request.Members != nil {
+		snapshot = h.snapshot(r.Context())
+	}
+	g, err := h.Update(r.Context(), r.PathValue("id"), func(g Group) (*string, []int, error) {
+		return request.Name, request.Members, openJoining(snapshot, g, request.Members)
+	}, request.Remove...)
+	h.answer(w, r, http.StatusOK, g, err)
+}
+
+// openJoining refuses a pull request joining g that the index has not as an
+// open pull request of g's repository. Without an index it refuses none.
+func openJoining(snapshot reviewindex.Snapshot, g Group, members []int) error {
+	if len(snapshot.Entries) == 0 {
+		return nil
+	}
+	joinable := map[int]bool{}
+	for _, e := range snapshot.Entries {
+		// A discovery of open pull requests may leave their state out.
+		open := e.PullRequest.State == "" || strings.EqualFold(e.PullRequest.State, "open")
+		if open && !e.Historical && strings.EqualFold(e.PullRequest.Repository, g.Repository) {
+			joinable[e.PullRequest.Number] = true
+		}
+	}
+	for _, n := range members {
+		if !joinable[n] && !slices.Contains(g.Members, n) {
+			return invalid("#%d is not an open pull request of %s.", n, g.Repository)
+		}
+	}
+	return nil
+}
+
+// answer responds with the view of g after a change, read again as
+// Reviewable reads it so a unit has its unit, or with err. A candidate the
+// person keeps, which a change leaves not chosen, is read too.
+func (h *API) answer(w http.ResponseWriter, r *http.Request, status int, g Group, err error) {
+	var unit *Unit
+	if err == nil {
+		g, unit, err = h.Store.reviewable(r.Context(), liveUnits, g.ID)
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	v, err := h.view(r.Context(), g, h.snapshot(r.Context()))
+	v, err := h.view(r.Context(), g, unit, h.snapshot(r.Context()))
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	respond(w, http.StatusOK, v)
+	respond(w, status, v)
 }
 
 // Update is what PATCH /api/groups/{id} does: Store.UpdateWith, then
 // Changed after a save. A proposal's save goes through it too.
-func (h *API) Update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error)) (Group, error) {
-	g, err := h.Store.UpdateWith(ctx, id, edit)
+func (h *API) Update(ctx context.Context, id string, edit func(Group) (name *string, members []int, err error), remove ...Ref) (Group, error) {
+	g, rescope, displaced, err := h.Store.update(ctx, id, edit, remove...)
 	if err != nil {
 		return Group{}, err
 	}
+	if rescope {
+		h.rescope(g.Repository, scopersOf(displaced))
+	}
 	h.changed()
 	return g, nil
+}
+
+// scopersOf names the scopers of units, each once.
+func scopersOf(units []Unit) []string {
+	var scopers []string
+	for _, u := range units {
+		if name := cmp.Or(u.TakenFrom, u.Scoper); !slices.Contains(scopers, name) {
+			scopers = append(scopers, name)
+		}
+	}
+	return scopers
+}
+
+// rescope runs after a unit's change, without holding up its answer, the
+// scopers of the units the change took open work from and chooses again
+// (Rescope; with no scopers, it only chooses), so work a unit gave up has a
+// unit soon, then tells the app (Changed). It runs until Close.
+func (h *API) rescope(repository string, scopers []string) {
+	if h.Rescope == nil {
+		return
+	}
+	life := h.lifetime()
+	h.rescoping.Add(1)
+	go func() {
+		defer h.rescoping.Done()
+		h.Rescope(life, repository, scopers)
+		if life.Err() == nil {
+			h.changed()
+		}
+	}()
+}
+
+// combine serves POST /api/groups/{id}/combine {"unit"}: Store.Combine of
+// the unit the request names into id.
+func (h *API) combine(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Unit string `json:"unit"`
+	}
+	if !decode(w, r, &request) {
+		return
+	}
+	g, displaced, err := h.Store.Combine(r.Context(), r.PathValue("id"), request.Unit)
+	if err == nil {
+		if len(displaced) > 0 {
+			h.rescope(g.Repository, scopersOf(displaced))
+		}
+		h.changed()
+	}
+	h.answer(w, r, http.StatusOK, g, err)
+}
+
+// split serves POST /api/groups/{id}/split {"name","members":[Ref]}:
+// Store.Split, answering the new unit (201). The scoper of the unit split
+// runs again after the answer, so work it left has a unit.
+func (h *API) split(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Name    string `json:"name"`
+		Members []Ref  `json:"members"`
+	}
+	if !decode(w, r, &request) {
+		return
+	}
+	g, rescope, err := h.Store.split(r.Context(), r.PathValue("id"), request.Name, request.Members)
+	if err == nil {
+		h.rescope(g.Repository, scopersOf(rescope))
+		h.changed()
+	}
+	h.answer(w, r, http.StatusCreated, g, err)
+}
+
+// use serves POST /api/groups/{id}/use {"from"}: Store.UseUnit, "Use
+// this grouping" on the page of unit from, which shares id's work. The
+// scopers of the units it replaced run again (Rescope) before it answers.
+func (h *API) use(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		From string `json:"from"`
+	}
+	if !decode(w, r, &request) {
+		return
+	}
+	g, replaced, err := h.Store.UseUnit(r.Context(), r.PathValue("id"), request.From)
+	if scopers := scopersOf(replaced); err == nil && h.Rescope != nil && len(scopers) > 0 {
+		h.Rescope(r.Context(), g.Repository, scopers)
+	}
+	if err == nil {
+		h.changed()
+	}
+	h.answer(w, r, http.StatusOK, g, err)
 }
 
 func (h *API) remove(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +629,7 @@ func (h *API) remove(w http.ResponseWriter, r *http.Request) {
 
 func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	g, err := h.Store.Get(r.Context(), id)
+	g, _, err := h.Store.Reviewable(r.Context(), id)
 	if err != nil {
 		fail(w, err)
 		return
@@ -346,7 +637,7 @@ func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 	if g.Stack {
 		// A stack has no combined review; one an earlier release wrote
 		// stays stored, unlisted.
-		respond(w, http.StatusOK, []store.Metadata{})
+		respond(w, http.StatusOK, []VersionInfo{})
 		return
 	}
 	versions, err := h.Store.Versions(r.Context(), id)
@@ -358,10 +649,11 @@ func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 }
 
 // version loads the version the request names (?version=, the latest when
-// absent) of a group that exists. A stack group has none to read.
+// absent) of a group, or a review unit, that exists. A stack group has none
+// to read.
 func (h *API) version(w http.ResponseWriter, r *http.Request) (Group, store.Version, bool) {
 	id := r.PathValue("id")
-	g, err := h.Store.Get(r.Context(), id)
+	g, _, err := h.Store.Reviewable(r.Context(), id)
 	if err == nil && g.Stack {
 		err = ErrStackOverview
 	}

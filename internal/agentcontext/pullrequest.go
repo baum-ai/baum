@@ -165,11 +165,12 @@ func projectLatest(raw json.RawMessage) map[string]json.RawMessage {
 	return out
 }
 
-// groupRef is a review group or stack a pull request belongs to.
+// groupRef is a review group, stack or review unit a pull request belongs to.
 type groupRef struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Stack bool   `json:"stack"`
+	Unit  bool   `json:"unit,omitempty"`
 }
 
 // groupsOf lists the repository's groups that have the pull request as a
@@ -182,9 +183,12 @@ func (c CallContext) groupsOf(ctx context.Context, repository string, number int
 	var list struct {
 		Available *bool `json:"available"`
 		Groups    []struct {
-			groupRef
-			Repository string `json:"repository"`
-			Members    []int  `json:"members"`
+			ID         string          `json:"id"`
+			Name       string          `json:"name"`
+			Stack      bool            `json:"stack"`
+			Unit       json.RawMessage `json:"unit"`
+			Repository string          `json:"repository"`
+			Members    []int           `json:"members"`
 		} `json:"groups"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
@@ -196,7 +200,7 @@ func (c CallContext) groupsOf(ctx context.Context, repository string, number int
 	out := []groupRef{}
 	for _, g := range list.Groups {
 		if strings.EqualFold(g.Repository, repository) && slices.Contains(g.Members, number) {
-			out = append(out, g.groupRef)
+			out = append(out, groupRef{ID: g.ID, Name: g.Name, Stack: g.Stack, Unit: len(g.Unit) > 0 && string(g.Unit) != "null"})
 		}
 	}
 	return out, nil

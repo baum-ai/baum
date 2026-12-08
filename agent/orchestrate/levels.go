@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/reviewv2"
@@ -352,7 +353,7 @@ func (o *orchestration) sectionLevel(ctx context.Context, s reviewv2.Section, h 
 	o.mu.Lock()
 	p := o.plan
 	o.mu.Unlock()
-	input := basics(o.run.Bundle, o.run.Worktree) + "\n" + diffIndex(o.run.Bundle) + "\n" + mapBlock(p) + "\n" + sectionBrief(s, planned, p.Hunks)
+	input := basics(o.run.Bundle, o.run.Worktree, true) + "\n" + diffIndex(o.run.Bundle) + "\n" + mapBlock(p) + "\n" + sectionBrief(s, planned, p.Hunks)
 	switch {
 	case rev != nil:
 		input += "\n" + revisionBlock(s.ID, *rev, h.fixed)
@@ -564,7 +565,7 @@ func (o *orchestration) contextLevel(ctx context.Context) {
 	o.mu.Unlock()
 	var accepted *reviewv2.Context
 	c := call{level: LevelContext, id: "context", label: "context", instructions: o.prompt.Context, schema: ContextSchema(),
-		input: basics(o.run.Bundle, o.run.Worktree) + "\n" + diffIndex(o.run.Bundle) + "\n" + mapBlock(p) + "\n" + sectionsText(sections)}
+		input: basics(o.run.Bundle, o.run.Worktree, true) + "\n" + diffIndex(o.run.Bundle) + "\n" + mapBlock(p) + "\n" + sectionsText(sections)}
 	c.check = func(reply []byte, lenient bool) string {
 		x, findings := checkContext(reply, o.facts, lenient)
 		if findings == "" {
@@ -678,7 +679,7 @@ func (o *orchestration) ownerOf(owner string) string {
 // type's part and schema.
 func (o *orchestration) nativeTile(ctx context.Context, t reviewv2.Tile, kind TileType, owner string) {
 	brief := map[string]any{"id": t.ID, "type": t.Type, "shows": t.Shows, "hunks": hunkCites(t.Cites)}
-	input := basics(o.run.Bundle, o.run.Worktree) + "\n" + diffIndex(o.run.Bundle) + "\nThe tile (model-written brief): " + jsonText(brief) + "\n\nWhat it stands beside:\n" + o.ownerOf(owner) + "\n"
+	input := basics(o.run.Bundle, o.run.Worktree, false) + "\n" + diffIndex(o.run.Bundle) + "\nThe tile (model-written brief): " + jsonText(brief) + "\n\nWhat it stands beside:\n" + o.ownerOf(owner) + "\n"
 	instructions := o.prompt.Tile + "\n" + kind.Fill(o.prompt) + "\nYour reply's schema file: `" + agent.TaskSchemaFile(label("tile", t.ID)) + "`.\n"
 	var drawn reviewv2.Tile
 	c := call{level: LevelTiles, id: t.ID, label: label("tile", t.ID), instructions: instructions, input: input, schema: kind.Schema}
@@ -782,6 +783,18 @@ func (o *orchestration) overviewLevel(ctx context.Context) {
 	}
 	levelCtx, cancel := o.levelContext(ctx, LevelOverview)
 	defer cancel()
+	if o.run.Unit != nil {
+		// The wait leaves the overview at least three quarters of its time.
+		wait := UnitWait
+		if deadline, ok := levelCtx.Deadline(); ok {
+			wait = min(wait, time.Until(deadline)/4)
+		}
+		unitCtx, stop := context.WithTimeout(levelCtx, wait)
+		if unit := o.run.Unit(unitCtx); unit != "" {
+			results += "\n" + unit
+		}
+		stop()
+	}
 	var reply []byte
 	var outcome agent.Outcome
 	var err error
@@ -794,7 +807,7 @@ func (o *orchestration) overviewLevel(ctx context.Context) {
 	if reply == nil && levelCtx.Err() == nil {
 		c := call{level: LevelOverview, id: "overview", label: "overview", schema: OverviewSchema(), check: check,
 			instructions: o.prompt.Overview,
-			input:        basics(o.run.Bundle, o.run.Worktree) + "\n" + diffIndex(o.run.Bundle) + "\n" + mapBlock(p) + "\n" + results}
+			input:        basics(o.run.Bundle, o.run.Worktree, true) + "\n" + diffIndex(o.run.Bundle) + "\n" + mapBlock(p) + "\n" + results}
 		reply, outcome, err = o.runCall(levelCtx, c)
 	}
 	if reply == nil {

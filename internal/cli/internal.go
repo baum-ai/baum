@@ -8,6 +8,6 @@ func newInternalCommand() *cobra.Command {
 		Use: "internal", Short: "Desktop app support commands", Hidden: true,
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(newReposCommand(), newReviewsCommand(), newLabsCommand(), newDoctorCommand(), newGitHubCredentialCommand())
+	cmd.AddCommand(newReposCommand(), newReviewsCommand(), newLabsCommand(), newDoctorCommand(), newGitHubCredentialCommand(), newUnitsCommand())
 	return cmd
 }

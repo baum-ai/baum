@@ -25,6 +25,10 @@ const (
 	// TriggerSetup reviews one of the pull requests open when desktop setup
 	// finished (automatic.Scheduler.CatchUp).
 	TriggerSetup = "setup"
+	// TriggerUnitChanged reviews a review unit again: a member joined or
+	// left, or a member pull request has a new head, and every open member's
+	// own review is current.
+	TriggerUnitChanged = "unit_changed"
 )
 
 // Reasons SubmitAutomatic refuses an item for good: a person has to generate
@@ -82,9 +86,15 @@ type AutomaticRequest struct {
 	Repository string
 	// Head is the head that triggered the job; a different current head is
 	// ErrHeadChanged. A group job's head is its members' heads, as
-	// Prepared.Members encodes them.
-	Head    string
-	Trigger string
+	// Prepared.Members encodes them; a group's request may leave it empty
+	// to take the members preparation reads.
+	Head string
+	// MemberHeads, for a group's request without a Head, are the heads the
+	// scheduler saw of some members: a member preparation reads at another
+	// head is ErrHeadChanged, so a review never reads a member's review of
+	// an older head than the scheduler waited for.
+	MemberHeads map[int]string
+	Trigger     string
 }
 
 // SubmitAutomatic queues one job nobody confirmed. It prepares the item
@@ -112,8 +122,16 @@ func (q *Queue) SubmitAutomatic(ctx context.Context, r AutomaticRequest) (Job, e
 	if err != nil {
 		return Job{}, err
 	}
-	if p.head() != r.Head {
+	if p.head() != r.Head && (r.Head != "" || r.Group == "") {
 		return Job{}, ErrHeadChanged
+	}
+	if len(r.MemberHeads) > 0 {
+		members, _ := groupMembers(p.Members)
+		for _, m := range members {
+			if want, ok := r.MemberHeads[m.Number]; ok && want != m.Head {
+				return Job{}, ErrHeadChanged
+			}
+		}
 	}
 	if p.Draft {
 		return Job{}, &NotAutomaticError{ReasonDraft}
@@ -296,24 +314,32 @@ func (q *Queue) automaticConflict(repository string, pr int, group, head string)
 }
 
 // unsettled: an automatic job cancelled before any model call for a reason
-// that says nothing about its head (ReasonDraft, ReasonNeedsClone). It does
-// not count as the head's job.
+// that says nothing about its head (ReasonDraft, ReasonNeedsClone,
+// ReasonMembersMoved). It does not count as the head's job.
 func unsettled(j Job) bool {
-	return j.Automatic && j.State == "cancelled" && (j.Reason == ReasonDraft || j.Reason == ReasonNeedsClone)
+	return j.Automatic && j.State == "cancelled" && (j.Reason == ReasonDraft || j.Reason == ReasonNeedsClone || j.Reason == ReasonMembersMoved)
 }
 
-// headKey identifies a pull request head, or a group's member heads,
-// case-insensitively by repository.
+// headKey identifies a pull request head, or a group's member heads and a
+// unit's commits (Prepared.head), case-insensitively by repository.
 func headKey(j Job) string {
-	if j.Group != "" {
-		return strings.ToLower(j.Repository) + "#group:" + j.Group + "@" + j.Members
+	return runKey(j.Repository, j.PR, j.Group, j.head())
+}
+
+// runKey is headKey of a job of repository, pull request or group and head.
+func runKey(repository string, pr int, group, head string) string {
+	if group != "" {
+		return strings.ToLower(repository) + "#group:" + group + "@" + head
 	}
-	return strings.ToLower(j.Repository) + "#" + strconv.Itoa(j.PR) + "@" + j.HeadSHA
+	return strings.ToLower(repository) + "#" + strconv.Itoa(pr) + "@" + head
 }
 
 // head is what an automatic job runs once: the pull request's head, or a
 // group's member heads.
 func (p Prepared) head() string {
+	if p.Group != "" && p.Commits != "" {
+		return p.Members + ";" + p.Commits
+	}
 	if p.Group != "" {
 		return p.Members
 	}

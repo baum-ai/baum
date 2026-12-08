@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,7 +16,11 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
+	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/generate"
+	"github.com/baum-ai/baum/internal/github"
+	"github.com/baum-ai/baum/internal/gitlocal"
+	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/store"
 )
@@ -281,6 +288,28 @@ func TestGroupJobRefusalsOverHTTP(t *testing.T) {
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("a deleted group answered %d", response.StatusCode)
 	}
+	f.prepareErr = reviewgroups.ErrOnePullRequest
+	response, err = http.Post(server.URL+"/api/jobs", "application/json", strings.NewReader(`{"items":[{"clone":"clone","pr":0,"group":"unit"}],"mode":"single"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal struct{ Code string }
+	_ = json.NewDecoder(response.Body).Decode(&refusal)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusConflict || refusal.Code != "one_pull_request" {
+		t.Fatalf("a unit of one pull request answered %d %+v", response.StatusCode, refusal)
+	}
+	f.prepareErr = fmt.Errorf("%w: at most 8, not 9", reviewgroups.ErrTooManyPullRequests)
+	response, err = http.Post(server.URL+"/api/jobs", "application/json", strings.NewReader(`{"items":[{"clone":"clone","pr":0,"group":"unit"}],"mode":"single"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal.Code = ""
+	_ = json.NewDecoder(response.Body).Decode(&refusal)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusConflict || refusal.Code != "too_many_pull_requests" {
+		t.Fatalf("a unit of nine pull requests answered %d %+v", response.StatusCode, refusal)
+	}
 }
 
 // saveReview stores a minimal saved review of pull request number in the
@@ -366,5 +395,224 @@ func TestGroupReviewTimeoutGrowsWithMembers(t *testing.T) {
 		if got := groupReviewTimeout(10*time.Minute, c.members); got != c.want {
 			t.Errorf("groupReviewTimeout(10m, %d) = %v, want %v", c.members, got, c.want)
 		}
+	}
+}
+
+// unitSource is a review unit source with fixed evidence.
+type unitSource []reviewgroups.Evidence
+
+func (unitSource) Name() string { return "fixed" }
+
+func (s unitSource) Gather(context.Context, reviewgroups.Unit) (reviewgroups.Gathered, error) {
+	return reviewgroups.Gathered{Evidence: s}, nil
+}
+
+// A review unit is prepared and generated as a group of its pull requests,
+// with its kind, intent and its sources' evidence about its other members;
+// one with a single pull request has no review of its own.
+func TestUnitJobReviewsItsPullRequests(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	pr := func(n int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	session := reviewgroups.Member{Ref: reviewgroups.SessionRef("s1"), Method: "test", Confidence: 1, Reason: "the session"}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{
+		{Kind: reviewgroups.KindFeature, Title: "Ship notes", Intent: "Let people keep notes.", Members: []reviewgroups.Member{pr(2), pr(1), session}},
+		{Title: "One change", Intent: "Fix a typo.", Members: []reviewgroups.Member{pr(1)}},
+		{Title: "Sprint", Intent: "The sprint's work.", Members: []reviewgroups.Member{pr(1),
+			{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: "c0ffee"}, Method: "test", Confidence: 0.9, Reason: "landed on main"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Groups = groups
+	local.UnitSources = []reviewgroups.Source{unitSource{
+		{Member: reviewgroups.SessionRef("s1"), Title: "Session s1", Text: reviewgroups.Quote("Add notes")},
+		{Member: reviewgroups.PullRequestRef(1), Title: "#1", Text: "left out: the review assembles it"},
+	}}
+	saveReview(t, clone.CommonDir, 1)
+	saveReview(t, clone.CommonDir, 2)
+	p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Group != units[0].ID || p.GroupName != "Ship notes" || p.Members != "1@first,2@first" {
+		t.Fatalf("prepared %+v", p)
+	}
+	versions, err := store.Open(clone.CommonDir, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, _, err := local.groupRequest(ctx, p, versions, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.Name != "Ship notes" || !strings.Contains(group.About, "Kind of work: feature.") || !strings.Contains(group.About, "> Let people keep notes.") {
+		t.Errorf("about %q", group.About)
+	}
+	if !strings.Contains(group.Evidence, "> Add notes") || strings.Contains(group.Evidence, "left out") {
+		t.Errorf("evidence %q", group.Evidence)
+	}
+	if len(group.MemberSections) != 2 || len(group.Members) != 2 || group.Members[0].ReviewVersion != 1 {
+		t.Errorf("group %+v", group)
+	}
+	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[1].ID}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {
+		t.Fatalf("a unit of one pull request: %v", err)
+	}
+	// Beside a commit without a pull request, one pull request has a unit
+	// review, which reads the commit as evidence and records it.
+	p, _, err = local.Prepare(ctx, Item{Clone: clone.ID, Group: units[2].ID})
+	if err != nil || p.Members != "1@first" || p.head() != "1@first;c0ffee" {
+		t.Fatalf("a unit of one pull request and a commit: %v %+v", err, p)
+	}
+	group, commits, err := local.groupRequest(ctx, p, versions, oneCommit{})
+	if err != nil || !slices.Equal(commits, []string{"c0ffee"}) || group.Commits != 1 ||
+		!strings.Contains(group.Evidence, "### commit c0ffee") || !strings.Contains(group.Evidence, "> Tune the cache") {
+		t.Fatalf("%v %v %+v", err, commits, group)
+	}
+	// When the other sources fill the evidence, the commit is not read, so
+	// it is not recorded as reviewed either.
+	local.UnitSources = []reviewgroups.Source{unitSource{
+		{Member: reviewgroups.SessionRef("s1"), Title: "Session s1", Text: reviewgroups.Quote(strings.Repeat("a", reviewgroups.MaxUnitEvidence))},
+	}}
+	group, commits, err = local.groupRequest(ctx, p, versions, oneCommit{})
+	if err != nil || len(commits) != 0 || group.Commits != 0 || strings.Contains(group.Evidence, "### commit c0ffee") {
+		t.Fatalf("a full budget: %v %v %d", err, commits, group.Commits)
+	}
+}
+
+// A unit's review runs with the unit agent the person chose, and with the
+// reviews' agent until they choose one; a pull request's review keeps the
+// reviews' agent either way.
+func TestUnitReviewUsesTheUnitAgent(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	pr := func(n int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{{Title: "Ship notes", Members: []reviewgroups.Member{pr(1), pr(2)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Groups = groups
+	saveReview(t, clone.CommonDir, 1)
+	saveReview(t, clone.CommonDir, 2)
+	prepared := func(item Item) Prepared {
+		t.Helper()
+		p, _, err := local.Prepare(ctx, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	unit, single := Item{Clone: clone.ID, Group: units[0].ID}, Item{Clone: clone.ID, PR: 1}
+	if p := prepared(unit); p.Backend != "claude" || p.Model != "claude-sonnet-4-5" {
+		t.Fatalf("default unit agent %s %s", p.Backend, p.Model)
+	}
+	if _, err := registry.UpdatePreferences(ctx, func(p repos.Preferences) repos.Preferences {
+		backend, model, effort := config.BackendClaude, "claude-opus-5-5", "high"
+		p.UnitBackend, p.UnitModel, p.UnitEffort = &backend, &model, &effort
+		return p
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if p := prepared(unit); p.Backend != "claude" || p.Model != "claude-opus-5-5" {
+		t.Fatalf("chosen unit agent %s %s", p.Backend, p.Model)
+	}
+	if p := prepared(single); p.Model != "claude-sonnet-4-5" {
+		t.Fatalf("a pull request's review took the unit agent: %s", p.Model)
+	}
+	// Execute resolves the same agent for the run itself.
+	if cfg, err := local.resolveReview(ctx, true); err != nil || cfg.Model != "claude-opus-5-5" || cfg.Effort != "high" {
+		t.Fatalf("unit run config %+v %v", cfg, err)
+	}
+	if cfg, err := local.resolveReview(ctx, false); err != nil || cfg.Model != "claude-sonnet-4-5" || cfg.Effort != "" {
+		t.Fatalf("review run config %+v %v", cfg, err)
+	}
+}
+
+// oneCommit is a clone holding one commit, c0ffee, which changes no file.
+type oneCommit struct{}
+
+func (oneCommit) CommitChanges(_ context.Context, oid string) (gitlocal.CommitChanges, error) {
+	return gitlocal.CommitChanges{OID: oid, Parent: "p", Message: "Tune the cache"}, nil
+}
+
+func (oneCommit) CommitFilePatch(context.Context, string, string, int64, ...string) ([]byte, error) {
+	return nil, nil
+}
+
+// A unit's review keeps its merged pull requests, with their latest saved
+// review and never waiting for another, and leaves out those that closed
+// unmerged and merged ones without a saved review.
+func TestUnitReviewKeepsMergedAndLeavesOutClosedPullRequests(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	var members []reviewgroups.Member
+	for n := 1; n <= 5; n++ {
+		members = append(members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"})
+	}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{{Title: "Ship notes", Members: members}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// #3 merged at a head after its saved review; #4 closed unmerged; #5
+	// merged without a saved review.
+	state := map[string]string{"3": `"state":"closed","merged":true,"head":{"sha":"second"`, "4": `"state":"closed","merged":false,"head":{"sha":"first"`, "5": `"state":"closed","merged":true,"head":{"sha":"first"`}
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Client = github.New(func(context.Context, string) (string, error) { return "fixture-token", nil }, github.Options{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		pr := `"state":"open","head":{"sha":"first"`
+		if s, ok := state[path.Base(r.URL.Path)]; ok {
+			pr = s
+		}
+		body := `{` + pr + `,"repo":{"full_name":"owner/repo"}},"base":{"sha":"base"},"user":{"login":"author"}}`
+		if strings.HasSuffix(r.URL.Path, "/permission") {
+			body = `{"permission":"write"}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})})
+	local.Groups = groups
+	for _, n := range []int{1, 2, 3, 4} {
+		saveReview(t, clone.CommonDir, n)
+	}
+	p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[0].ID, AwaitMembers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Members != "1@first,2@first,3@second" || len(p.Awaiting) != 0 || p.Closed {
+		t.Fatalf("prepared members %q awaiting %v closed %v", p.Members, p.Awaiting, p.Closed)
+	}
+	// A unit of one open and one merged pull request is reviewed; one whose
+	// only other member closed unmerged is not.
+	pair := func(other int) string {
+		saved, err := groups.ReplaceUnits(ctx, "owner/repo", "pair", []reviewgroups.Unit{{Members: []reviewgroups.Member{members[0], members[other-1]}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved[0].ID
+	}
+	if p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: pair(3)}); err != nil || p.Members != "1@first,3@second" {
+		t.Fatalf("open and merged: %+v %v", p.Members, err)
+	}
+	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: pair(4)}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {
+		t.Fatalf("open and closed: %v", err)
 	}
 }

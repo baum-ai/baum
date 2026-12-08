@@ -817,7 +817,8 @@ type Shown = { hunk: IndexedHunk; diff: CodeDiffHunk | null };
 
 /** The file's hunks as the review indexed them. A hunk whose code the review
  *  left out is read from the compared version's patch (not while two
- *  versions are compared). */
+ *  versions are compared), each hunk from its own: a group's hunks of one
+ *  file may come from different members' comparisons. */
 export function FileDiff({
   document,
   file,
@@ -834,27 +835,30 @@ export function FileDiff({
   /** Drawn under the diff's header, above its code. */
   intro?: ReactNode;
 }) {
-  const missing = file.hunks.filter((hunk) => !hunk.diff);
+  const missing = file.hunks.filter((hunk) => !hunk.diff).map((hunk) => hunk.id);
   const source = context.hunkPatches;
-  const [patch, setPatch] = useState<string | null | undefined>(
-    missing.length > 0 && source ? undefined : null,
+  // Each missing hunk's patch, by hunk; undefined while they are read. A
+  // pull request's source answers one patch per file, read once.
+  const [patches, setPatches] = useState<Record<string, string | null> | undefined>(
+    missing.length > 0 && source ? undefined : {},
   );
   const version = document.review.version;
-  const first = missing[0]?.id;
+  const wanted = missing.join("\n");
   useEffect(() => {
-    if (!first || !source) return;
+    if (!wanted || !source) return;
     let current = true;
-    setPatch(undefined);
-    source(file.path, version, first).then(
-      (text) => current && setPatch(text),
-      () => current && setPatch(null),
+    setPatches(undefined);
+    const ids = wanted.split("\n");
+    void Promise.all(ids.map((id) => source(file.path, version, id).catch(() => null))).then(
+      (texts) => current && setPatches(Object.fromEntries(ids.map((id, i) => [id, texts[i]!]))),
     );
     return () => {
       current = false;
     };
-  }, [file.path, version, first, source]);
+  }, [file.path, version, wanted, source]);
   const shown: Shown[] = file.hunks.map((hunk) => {
     if (hunk.diff) return { hunk, diff: codeDiffHunk(hunk.diff) };
+    const patch = patches?.[hunk.id];
     const loaded = patch ? indexedHunkFromFilePatch(patch, hunk) : null;
     return { hunk, diff: loaded ? codeDiffHunk(loaded) : null };
   });
@@ -862,7 +866,7 @@ export function FileDiff({
     Boolean(item.diff),
   );
   const lost = shown.filter((item) => !item.diff);
-  if (patch === undefined)
+  if (patches === undefined)
     return (
       <>
         {header?.heading}

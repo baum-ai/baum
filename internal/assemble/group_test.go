@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/baum-ai/baum/bundle"
@@ -26,7 +27,7 @@ func TestMergeGroupKeepsTheMembersOfACollapsedFile(t *testing.T) {
 		return assemble.GroupMember{Number: number, Result: assemble.Result{Bundle: b, Head: "head", Base: "base", MergeBase: "base"}}
 	}
 	members := []assemble.GroupMember{member(7, 0, 20), member(9, 20, 40)}
-	merged, err := assemble.MergeGroup(context.Background(), "Group", members, nil, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
+	merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Group"}, members, nil, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestMergeGroupKeepsTheMembersOfACollapsedFile(t *testing.T) {
 			ID: "h_00000000aaaa", Path: "yarn.lock", Change: "modified", Role: bundle.RoleGenerated, StartLine: 10, LineCount: 400,
 			Textless: true, TextlessReason: bundle.OmittedSizeReason,
 		})
-		merged, err := assemble.MergeGroup(context.Background(), "Group", []assemble.GroupMember{first, member(9, 20, to)}, nil, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
+		merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Group"}, []assemble.GroupMember{first, member(9, 20, to)}, nil, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,5 +78,34 @@ func TestMergeGroupKeepsTheMembersOfACollapsedFile(t *testing.T) {
 	}
 	if _, changed := group(41); changed.ID == lockEntry.ID {
 		t.Fatal("a group-collapsed file kept its ID although a member's hunks changed")
+	}
+}
+
+// A unit's done members are marked in its body as context, not work to
+// review, and the header counts them.
+func TestMergeGroupMarksDoneMembers(t *testing.T) {
+	member := func(number int, done string) assemble.GroupMember {
+		b := bundle.Bundle{Repository: "acme/widgets", PullRequest: bundle.PullRequest{Number: number, Title: fmt.Sprint("PR ", number)}, Diff: []bundle.Hunk{
+			{ID: fmt.Sprintf("h_%012x", number), Path: fmt.Sprintf("pr%d.go", number), Change: "modified", Role: bundle.RoleCode, StartLine: 1, LineCount: 1, Additions: 1},
+		}, Sources: bundle.Sources{}}
+		return assemble.GroupMember{Number: number, Done: done, Result: assemble.Result{Bundle: b, Head: "head", Base: "base", MergeBase: "base"}}
+	}
+	merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Unit", About: "A feature."},
+		[]assemble.GroupMember{member(7, "merged"), member(8, "approved"), member(9, "")}, nil, bundle.Caps{MaxBytes: 1 << 20}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := merged.Bundle.PullRequest.Body
+	for _, want := range []string{
+		"2 of the pull requests are done work, read as context",
+		"## #7: PR 7\n\nBranch `` into ``, head head.\nDone: merged.",
+		"## #8: PR 8\n\nBranch `` into ``, head head.\nDone: approved by the reader at this head.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body[strings.Index(body, "## #9"):], "Done:") {
+		t.Errorf("#9 marked done:\n%s", body)
 	}
 }

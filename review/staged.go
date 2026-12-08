@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -656,8 +658,9 @@ func (v *DocumentValidator) PrepareContext(outline, reply []byte, b *bundlepkg.B
 
 // ReusableSectionDetails returns, by section ID, the details the previous
 // version holds for each outline section (PrepareOutline's document) whose
-// hunks are those of the previous version's section with the same ID, when
-// that section's details were complete (it has no details state): its
+// hunks are those of the previous version's section with the same ID, or
+// for which a member section's details stand (standsFor: that section's,
+// when it has the ID), when that section's details were complete (it has no details state): its
 // summary, attention, active risks without their lifecycle fields, evidence
 // and blocks, in the shape the details stage writes. A mitigated risk
 // is left out, so completion keeps it mitigated. A host validates what it
@@ -688,7 +691,11 @@ func ReusableSectionDetails(previous *bundlepkg.PreviousVersion, outline []byte,
 	reusable := map[string][]byte{}
 	for _, section := range document.Sections {
 		old, ok := prior[section.ID]
-		if !ok || !sameHunks(old.HunkContentHashes, section.Hunks) {
+		ok = ok && (sameHunks(old.HunkContentHashes, section.Hunks) || old.Member > 0 && standsFor(previous, old, section.Hunks))
+		if !ok {
+			old, ok = memberSectionFor(previous, section.Hunks)
+		}
+		if !ok {
 			continue
 		}
 		content, err := decodeObject(old.Content, "previous section")
@@ -712,11 +719,222 @@ func ReusableSectionDetails(previous *bundlepkg.PreviousVersion, outline []byte,
 			risks = append(risks, risk)
 		}
 		part["risks"] = risks
+		// Evidence of kind "ci" is no longer authored (the page shows the
+		// checks), but versions written when it was still carry it.
+		var dropped []string
+		evidence := []any{}
+		for _, item := range jsonObjects(part["evidence"]) {
+			if item["kind"] == "ci" {
+				id, _ := item["id"].(string)
+				dropped = append(dropped, id)
+				continue
+			}
+			evidence = append(evidence, item)
+		}
+		if part["evidence"] != nil {
+			part["evidence"] = evidence
+		}
+		dropReferences(part, dropped)
 		if encoded, err := json.Marshal(part); err == nil {
 			reusable[section.ID] = encoded
 		}
 	}
 	return reusable
+}
+
+// PruneReusedSectionDetails drops from reused section details the items its
+// findings name, so a section a previous version wrote is kept when only some
+// of its wording breaks a rule written since: the evidence items and
+// behaviour steps whose IDs the findings name, and the sentences or clauses
+// of the attention whose wording they quote. A summary or a risk is not dropped. It reports whether it dropped
+// anything; the caller validates the result again.
+func PruneReusedSectionDetails(details []byte, findings string) ([]byte, bool) {
+	part, err := decodeObject(details, "section details")
+	if err != nil {
+		return nil, false
+	}
+	named := func(id string) bool { return id != "" && mentions(findings, id) }
+	var dropped []string
+	if part["evidence"] != nil {
+		evidence := []any{}
+		for _, item := range jsonObjects(part["evidence"]) {
+			if id, _ := item["id"].(string); named(id) {
+				dropped = append(dropped, id)
+				continue
+			}
+			evidence = append(evidence, item)
+		}
+		part["evidence"] = evidence
+	}
+	for _, block := range jsonObjects(part["blocks"]) {
+		if block["kind"] != "behavior" {
+			continue
+		}
+		steps := []any{}
+		for _, step := range jsonObjects(block["steps"]) {
+			if id, _ := step["id"].(string); named(id) {
+				dropped = append(dropped, id)
+				continue
+			}
+			steps = append(steps, step)
+		}
+		block["steps"] = steps
+	}
+	// A ref that no longer resolves is dropped on its own (dropReferences
+	// drops the attention when none remains); any other finding about the
+	// attention drops it whole.
+	for _, match := range attentionRef.FindAllStringSubmatch(findings, -1) {
+		if id, err := strconv.Unquote(match[1]); err == nil {
+			dropped = append(dropped, id)
+		}
+	}
+	changed := len(dropped) > 0
+	if part["attention"] != nil && attentionWhole.MatchString(findings) {
+		part["attention"], changed = nil, true
+	}
+	if attention, ok := part["attention"].(map[string]any); ok {
+		if text, _ := attention["text"].(string); text != "" {
+			if kept, cut := withoutPhrases(text, attentionPhrases(findings)); cut {
+				changed = true
+				if kept == "" {
+					part["attention"] = nil
+				} else {
+					attention["text"] = kept
+				}
+			}
+		}
+	}
+	if !changed {
+		return details, false
+	}
+	blocks := []any{}
+	for _, block := range jsonObjects(part["blocks"]) {
+		if block["kind"] == "behavior" && len(jsonObjects(block["steps"])) == 0 {
+			continue
+		}
+		blocks = append(blocks, block)
+	}
+	if part["blocks"] != nil {
+		part["blocks"] = blocks
+	}
+	dropReferences(part, dropped)
+	encoded, err := json.Marshal(part)
+	if err != nil {
+		return nil, false
+	}
+	return encoded, true
+}
+
+// mentions reports whether text names id as a whole identifier.
+func mentions(text, id string) bool {
+	for from := 0; ; {
+		at := strings.Index(text[from:], id)
+		if at < 0 {
+			return false
+		}
+		start, end := from+at, from+at+len(id)
+		if (start == 0 || !identifierByte(text[start-1])) && (end == len(text) || !identifierByte(text[end])) {
+			return true
+		}
+		from = end
+	}
+}
+
+func identifierByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+var (
+	attentionFinding = regexp.MustCompile(`^section \d+ \([^)]*\) attention text: ("(?:[^"\\]|\\.)*")`)
+	// attentionRef is a finding about one of a section's attention refs;
+	// attentionWhole one about the attention as a whole.
+	attentionRef   = regexp.MustCompile(`\) attention ref ("(?:[^"\\]|\\.)*")`)
+	attentionWhole = regexp.MustCompile(`\) attention:`)
+)
+
+// attentionPhrases are the phrases the findings quote from a section's
+// attention text.
+func attentionPhrases(findings string) []string {
+	var phrases []string
+	for line := range strings.SplitSeq(findings, "\n") {
+		if match := attentionFinding.FindStringSubmatch(strings.TrimSpace(line)); match != nil {
+			if phrase, err := strconv.Unquote(match[1]); err == nil && phrase != "" {
+				phrases = append(phrases, phrase)
+			}
+		}
+	}
+	return phrases
+}
+
+// withoutPhrases drops the sentences and semicolon clauses of text that
+// hold one of phrases, and reports whether it dropped any.
+func withoutPhrases(text string, phrases []string) (string, bool) {
+	if len(phrases) == 0 {
+		return text, false
+	}
+	var kept strings.Builder
+	cut := false
+	// Clauses end at a sentence end followed by a space (sentenceEnd), so a
+	// file name or a version stays whole; an abbreviation such as "e.g."
+	// followed by a space still ends a clause.
+	start := 0
+	for _, end := range append(sentenceEnd.FindAllStringIndex(text, -1), []int{len(text), len(text)}) {
+		part := text[start:end[1]]
+		start = end[1]
+		if part == "" {
+			continue
+		}
+		if slices.ContainsFunc(phrases, func(phrase string) bool { return strings.Contains(part, phrase) }) {
+			cut = true
+			continue
+		}
+		kept.WriteString(part)
+	}
+	out := strings.TrimSpace(kept.String())
+	if strings.HasSuffix(out, ";") {
+		out = strings.TrimSuffix(out, ";") + "."
+	}
+	return out, cut
+}
+
+// dropReferences removes the given IDs from every list of strings under
+// node, such as an attention's refs or a behaviour step's evidence. A
+// section's attention left with no refs cannot stand, and is dropped.
+func dropReferences(node any, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if section, ok := node.(map[string]any); ok {
+		defer func() {
+			if attention, ok := section["attention"].(map[string]any); ok {
+				if refs, _ := attention["refs"].([]any); len(refs) == 0 {
+					section["attention"] = nil
+				}
+			}
+		}()
+	}
+	switch node := node.(type) {
+	case map[string]any:
+		for key, child := range node {
+			if list, ok := child.([]any); ok && len(list) > 0 {
+				if _, isString := list[0].(string); isString {
+					kept := []any{}
+					for _, item := range list {
+						if text, _ := item.(string); !slices.Contains(ids, text) {
+							kept = append(kept, item)
+						}
+					}
+					node[key] = kept
+					continue
+				}
+			}
+			dropReferences(child, ids)
+		}
+	case []any:
+		for _, child := range node {
+			dropReferences(child, ids)
+		}
+	}
 }
 
 // NewImages reports whether offered holds an image the previous version was
@@ -732,6 +950,56 @@ func NewImages(previous *bundlepkg.PreviousVersion, offered []bundlepkg.Attachme
 		}
 	}
 	return false
+}
+
+// standsFor reports whether a member section's details (its Member set)
+// stand for a section of these hunks: they include all of its hunks, and
+// every other hunk is a later stack member's change to the same code again,
+// in a file the member section changes, held only by members whose diffs
+// also hold one of its hunks (PreviousVersion.HunkPaths and HunkMembers). A
+// hunk of the section's own member, such as one of its other sections', or
+// of any member beside it rather than above it (even when a member merging
+// both holds it too), needs details of its own: the
+// unit's section may say what the members do together.
+func standsFor(previous *bundlepkg.PreviousVersion, member bundlepkg.PreviousSection, hunks []string) bool {
+	if len(member.HunkContentHashes) == 0 {
+		return false
+	}
+	paths, stacked := map[string]bool{}, map[int]bool{}
+	for _, hunk := range member.HunkContentHashes {
+		if !slices.Contains(hunks, hunk) {
+			return false
+		}
+		paths[previous.HunkPaths[hunk]] = true
+		for _, number := range previous.HunkMembers[hunk] {
+			stacked[number] = number != member.Member
+		}
+	}
+	for _, hunk := range hunks {
+		if slices.Contains(member.HunkContentHashes, hunk) {
+			continue
+		}
+		path, ok := previous.HunkPaths[hunk]
+		owners := previous.HunkMembers[hunk]
+		if !ok || !paths[path] || slices.Contains(owners, member.Member) || len(owners) == 0 || slices.ContainsFunc(owners, func(n int) bool { return !stacked[n] }) {
+			return false
+		}
+	}
+	return true
+}
+
+// memberSectionFor is the member section whose details stand for a section
+// of these hunks (standsFor): the one with the most hunks, and of those the
+// earliest member's, which says what the stack builds on.
+func memberSectionFor(previous *bundlepkg.PreviousVersion, hunks []string) (bundlepkg.PreviousSection, bool) {
+	var best bundlepkg.PreviousSection
+	found := false
+	for _, section := range previous.Sections {
+		if section.Member > 0 && standsFor(previous, section, hunks) && (!found || len(section.HunkContentHashes) > len(best.HunkContentHashes)) {
+			best, found = section, true
+		}
+	}
+	return best, found
 }
 
 func sameHunks(a, b []string) bool {

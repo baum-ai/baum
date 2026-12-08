@@ -1,10 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { ViewerLink, useUrlState } from "@baum/viewer/navigation";
 import { Alert, Button } from "@baum/viewer/components/ui";
 import { Empty } from "@baum/viewer/components/states";
 import { ChevronLeftIcon } from "@baum/viewer/components/icons";
 import { SMALL } from "./action-classes";
-import { backTo } from "./api";
+import { appURL, backTo, request } from "./api";
 import { useModal } from "./modal";
 import { PageBar } from "./shell";
 
@@ -13,9 +13,69 @@ import { PageBar } from "./shell";
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Local request failed.";
 
+/** A dialog's form: its title and detail, its fields, an error and its
+ *  Cancel and submit buttons. `send` runs on submit; its error shows here. */
+export function FormDialog({
+  id,
+  title,
+  detail,
+  action,
+  ready,
+  send,
+  close,
+  children,
+}: {
+  id: string;
+  title: string;
+  detail?: string;
+  action: string;
+  ready: boolean;
+  send: () => Promise<void>;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useModal();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    try {
+      await send();
+    } catch (e) {
+      setError(errorText(e));
+      setPending(false);
+    }
+  };
+  return (
+    <dialog ref={dialog} onCancel={close} aria-labelledby={id}>
+      <form onSubmit={(event) => void submit(event)}>
+        <div className="grid gap-1">
+          <h2 id={id} className="text-lg font-semibold">
+            {title}
+          </h2>
+          {detail ? <p className="text-xs text-secondary">{detail}</p> : null}
+        </div>
+        {children}
+        {error ? <Alert>{error}</Alert> : null}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" size="compact" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" size="compact" disabled={pending || !ready}>
+            {pending ? "Saving…" : action}
+          </Button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 /** Asks for a group's name: when creating one and when renaming it. */
 export function NameDialog({
   title,
+  label = "Group name",
   detail,
   initial,
   action,
@@ -23,6 +83,7 @@ export function NameDialog({
   close,
 }: {
   title: string;
+  label?: string;
   /** What the group is for, under the title. */
   detail?: string;
   initial: string;
@@ -30,52 +91,62 @@ export function NameDialog({
   submit: (name: string) => Promise<void>;
   close: () => void;
 }) {
-  const dialog = useModal();
   const [name, setName] = useState(initial);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    setPending(true);
-    setError("");
-    try {
-      await submit(name.trim());
-    } catch (e) {
-      setError(errorText(e));
-      setPending(false);
-    }
-  };
   return (
-    <dialog ref={dialog} onCancel={close} aria-labelledby="group-name-title">
-      <form onSubmit={(event) => void send(event)}>
-        <div className="grid gap-1">
-          <h2 id="group-name-title" className="text-lg font-semibold">
-            {title}
-          </h2>
-          {detail ? <p className="text-xs text-secondary">{detail}</p> : null}
-        </div>
-        <label className="local-field-label">
-          Group name
-          <input
-            type="text"
-            className="local-field"
-            autoFocus
-            value={name}
-            maxLength={80}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        {error ? <Alert>{error}</Alert> : null}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="compact" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" size="compact" disabled={pending || !name.trim()}>
-            {pending ? "Saving…" : action}
-          </Button>
-        </div>
-      </form>
-    </dialog>
+    <FormDialog
+      id="group-name-title"
+      title={title}
+      detail={detail}
+      action={action}
+      ready={nameFits(name)}
+      send={() => submit(name.trim())}
+      close={close}
+    >
+      <NameField label={label} name={name} setName={setName} />
+    </FormDialog>
+  );
+}
+
+/** The most characters a group's or unit's name holds, as the daemon
+ *  counts them. */
+const MAX_NAME = 80;
+const nameLength = (name: string) => [...name.trim()].length;
+
+/** Whether a name can be saved: not empty, and within MAX_NAME. */
+export const nameFits = (name: string) => name.trim() !== "" && nameLength(name) <= MAX_NAME;
+
+/** A name's field. A longer name, pasted say, is kept as it is and the
+ *  field says by how much it is over, rather than cutting it silently. */
+export function NameField({
+  label,
+  name,
+  setName,
+}: {
+  label: string;
+  name: string;
+  setName: (name: string) => void;
+}) {
+  const over = nameLength(name) - MAX_NAME;
+  const id = useId();
+  return (
+    <div className="local-field-label">
+      <label htmlFor={`${id}-name`}>{label}</label>
+      <input
+        id={`${id}-name`}
+        type="text"
+        className="local-field"
+        autoFocus
+        value={name}
+        aria-invalid={over > 0 || undefined}
+        aria-describedby={over > 0 ? `${id}-over` : undefined}
+        onChange={(event) => setName(event.target.value)}
+      />
+      {over > 0 ? (
+        <span id={`${id}-over`} className="local-field-error" role="status">
+          A name has at most {MAX_NAME} characters: this one has {over} too many.
+        </span>
+      ) : null}
+    </div>
   );
 }
 /** Asks before an action that cannot simply be taken back. */
@@ -119,13 +190,37 @@ export function ConfirmDialog({
   );
 }
 
-/** The page of a group id the daemon does not have, or no longer has. */
+/** The page of a group id the daemon does not have, or no longer has. A
+ *  unit combined into another says so and leads to it. */
 export function GroupMissing() {
-  const back = backTo(useUrlState().search);
+  const url = useUrlState();
+  const back = backTo(url.search);
+  const id = url.search.get("group") ?? "";
+  // Undefined while the daemon is asked where the unit went.
+  const [into, setInto] = useState<{ id: string; title: string } | null>();
+  useEffect(() => {
+    setInto(undefined);
+    const abort = new AbortController();
+    request<{ combined_into?: { id: string; title: string } }>(
+      `api/units/${encodeURIComponent(id)}`,
+      undefined,
+      "GET",
+      abort.signal,
+    )
+      .then((answer) => {
+        if (!abort.signal.aborted) setInto(answer.combined_into ?? null);
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setInto(null);
+      });
+    return () => abort.abort();
+  }, [id]);
+  const next = new URLSearchParams(url.search);
+  if (into) next.set("group", into.id);
   return (
     <section>
       <PageBar
-        title="Review group not found"
+        title={into === undefined ? "" : into ? "Unit combined" : "Review group not found"}
         back={
           <ViewerLink
             href={back.href}
@@ -141,17 +236,31 @@ export function GroupMissing() {
         }
       />
       <div className="local-page-body">
-        <Empty
-          variant="page"
-          title="This review group no longer exists"
-          action={
-            <ViewerLink href={back.href} className={SMALL}>
-              Go to {back.label}
-            </ViewerLink>
-          }
-        >
-          Its pull requests and saved reviews are kept.
-        </Empty>
+        {into === undefined ? null : into ? (
+          <Empty
+            variant="page"
+            title={`This unit was combined into “${into.title}”`}
+            action={
+              <ViewerLink href={appURL(`?${next}`)} className={SMALL}>
+                Open {into.title}
+              </ViewerLink>
+            }
+          >
+            Its pull requests are in that unit now.
+          </Empty>
+        ) : (
+          <Empty
+            variant="page"
+            title="This review group no longer exists"
+            action={
+              <ViewerLink href={back.href} className={SMALL}>
+                Go to {back.label}
+              </ViewerLink>
+            }
+          >
+            Its pull requests and saved reviews are kept.
+          </Empty>
+        )}
       </div>
     </section>
   );

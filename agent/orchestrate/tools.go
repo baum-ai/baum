@@ -66,6 +66,6 @@ func toolsSection(mcp bool) string {
 		return b.String()
 	}
 	b.WriteString("The file tools, over the run directory:\n\n" +
-		"- `bundle.json`: the whole pull request as one JSON document: `pull_request` (with its `commits`), `diff` (every hunk with its `patch`), `checks`, `conversation`, `threads`, `sessions` (prompts, command events, decisions), `references`, `attachments`, `review_config` and, on a new version, `previous`. Search it for a hunk's ID to read its patch.\n")
+		"- `bundle.json`: the whole pull request as one JSON document: `pull_request` (with its `commits`), `diff` (every hunk with its `patch`), `checks`, `conversation`, `threads`, `sessions` (prompts, command events, decisions), `references`, `context` (linked issues), `attachments`, `review_config` and, on a new version, `previous`. Search it for a hunk's ID to read its patch.\n")
 	return b.String()
 }
