@@ -1690,7 +1690,8 @@ waits while a member is being fixed, and when a member's head moves while it
 waits, it reviews that member again and then the group, at the new heads. Meanwhile the page says "Reviewing the pull requests first",
 the members' rows show a loader, and Cancel stops the group's job. If a
 member's review fails, the group's job fails with that reason and Try again
-starts over. A fork or an author without
+starts over. Retry details on a version whose members lack a saved review
+names them and asks to generate them first. A fork or an author without
 write access asks for the same confirmation as a pull request. An outdated
 group offers Regenerate. A pull request's page links the stacks and groups it
 belongs to on the line under its title, after the repository and the time to

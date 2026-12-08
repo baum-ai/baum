@@ -1361,6 +1361,15 @@ export function resetRevalidation(): void {
   kept.clear();
 }
 
+/** Says which pull requests need their own review before a review that
+ *  builds on them can be written. */
+export function membersNeedReviews(numbers: number[]): string {
+  const named = numbers.map((n) => `#${n}`);
+  const list =
+    named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : (named[0] ?? "");
+  return `${list} ${named.length > 1 ? "need their" : "needs its"} own review first: this review builds on ${named.length > 1 ? "them" : "it"}. Generate ${named.length > 1 ? "them" : "it"}, then retry.`;
+}
+
 async function failure(response: Response): Promise<LocalRequestError> {
   const text = await response.text();
   let body: {
@@ -1370,6 +1379,7 @@ async function failure(response: Response): Promise<LocalRequestError> {
     needs_clone?: boolean;
     blocked_reason?: string;
     isolation_required?: boolean;
+    members_need_reviews?: number[];
   } = {};
   try {
     body = JSON.parse(text);
@@ -1383,14 +1393,18 @@ async function failure(response: Response): Promise<LocalRequestError> {
       ? "Needs a local clone"
       : body.blocked_reason
         ? jobReasonText(body.blocked_reason)
-        : (body.message ??
-          body.error ??
-          `Local request failed (${response.status}): ${text.slice(0, 240)}`),
+        : Array.isArray(body.members_need_reviews)
+          ? membersNeedReviews(body.members_need_reviews)
+          : (body.message ??
+            body.error ??
+            `Local request failed (${response.status}): ${text.slice(0, 240)}`),
     body.needs_clone
       ? "needs_clone"
       : body.isolation_required
         ? "isolation_required"
-        : (body.blocked_reason ?? body.code),
+        : (body.blocked_reason ??
+          body.code ??
+          (Array.isArray(body.members_need_reviews) ? "members_need_reviews" : undefined)),
     response.status,
     body,
   );

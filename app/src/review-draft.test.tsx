@@ -273,6 +273,17 @@ it("offers to regenerate when the head moved under a retry", async () => {
   await act(async () => button("Regenerate")!.click());
   expect(generate).toHaveBeenCalledOnce();
 });
+it("names the pull requests a retry waits for in words", async () => {
+  savedDocument = gappedDocument();
+  postStatus = 409;
+  postBody = { members_need_reviews: [1585, 1590] };
+  await render(saved, job("completed"));
+  await act(async () => button("Retry")!.click());
+  expect(node.textContent).toContain(
+    "#1585 and #1590 need their own review first: this review builds on them. Generate them, then retry.",
+  );
+  expect(node.textContent).not.toContain("Local request failed");
+});
 it("says the prompts changed under a retry and offers to regenerate", async () => {
   savedDocument = gappedDocument();
   const running = job("running", { id: "details", kind: "details", version: 3 });
