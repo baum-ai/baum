@@ -3,9 +3,13 @@ package uiserver
 import (
 	"context"
 	"fmt"
+	"maps"
+	"regexp"
 	"sync"
 
+	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/repos"
+	"github.com/baum-ai/baum/redact"
 )
 
 // The changes the Settings routes make, shared by each route's handler and
@@ -93,4 +97,73 @@ func (a LocalAPI) saveJobConcurrency(ctx context.Context, n int, check func(repo
 		a.ConcurrencyChanged(prefs.Concurrency())
 	}
 	return prefs, nil
+}
+
+// secretEnvName matches a variable name that holds a secret by convention:
+// an API key, token, password or credential.
+var secretEnvName = regexp.MustCompile(`(?i)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|^AUTH|_AUTH($|_))`)
+
+// maskAgentEnv is the agent environment as the Settings routes answer it:
+// a variable that looks secret (its name, or a secret the redactor finds in
+// its value) has its value left out, and masked says it is set, by its last
+// four characters when it is long enough to keep them hidden. Every other
+// value, such as a path, is shown, so it can be edited.
+func maskAgentEnv(ctx context.Context, env map[string]string) (shown, masked map[string]string) {
+	shown, masked = map[string]string{}, map[string]string{}
+	engine, _ := redact.Shared()
+	for name, value := range env {
+		if !secretEnvValue(ctx, engine, name, value) {
+			shown[name] = value
+			continue
+		}
+		shown[name] = ""
+		masked[name] = "set"
+		if len(value) >= 16 {
+			masked[name] = "ends in " + value[len(value)-4:]
+		}
+	}
+	return shown, masked
+}
+
+// secretEnvValue says whether a variable's value is kept from the Settings
+// routes' answers. A redactor that cannot be built masks every value.
+func secretEnvValue(ctx context.Context, engine *redact.Engine, name, value string) bool {
+	if value == "" {
+		return false
+	}
+	if secretEnvName.MatchString(name) || engine == nil {
+		return true
+	}
+	spans, err := engine.FindContext(ctx, name+"="+value)
+	if err != nil {
+		return true
+	}
+	for _, span := range spans {
+		if !span.Email {
+			return true
+		}
+	}
+	return false
+}
+
+// keepAgentEnv is PUT /api/settings/agent-env's environment: env with each
+// variable of keep set to its value in current, the environment in force,
+// so a value the Settings routes never showed is kept without the app
+// sending it back.
+func keepAgentEnv(env map[string]string, keep []string, current map[string]string) (map[string]string, error) {
+	next := maps.Clone(env)
+	if next == nil {
+		next = map[string]string{}
+	}
+	for _, name := range keep {
+		value, ok := current[name]
+		if !ok {
+			return nil, fmt.Errorf("%s is not set, so its value cannot be kept", name)
+		}
+		if _, given := next[name]; given {
+			return nil, fmt.Errorf("%s is both given and kept", name)
+		}
+		next[name] = value
+	}
+	return next, config.ValidateAgentEnv(next)
 }

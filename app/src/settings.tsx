@@ -2920,12 +2920,19 @@ function DecisionSettingsSection({
   );
 }
 
-type EnvRow = { id: number; name: string; value: string };
+/** A variable being edited. `hidden` says its saved value, under `saved`,
+ *  is a secret the daemon never shows: left empty, the save keeps it. */
+type EnvRow = { id: number; name: string; value: string; hidden?: string; saved?: string };
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_MAX = 32;
 
-const envRows = (env: Record<string, string>): EnvRow[] =>
-  Object.entries(env).map(([name, value], id) => ({ id, name, value }));
+const envRows = (env: Record<string, string>, masked: Record<string, string>): EnvRow[] =>
+  Object.entries(env).map(([name, value], id) =>
+    masked[name] ? { id, name, value: "", hidden: masked[name], saved: name } : { id, name, value },
+  );
+
+/** Whether a row keeps its hidden saved value: unrenamed and left empty. */
+const keepsHidden = (row: EnvRow) => Boolean(row.hidden) && row.name === row.saved && !row.value;
 
 /** Why a list of variables cannot be saved, per row; empty when it can. */
 function envProblems(rows: EnvRow[]): Record<number, string> {
@@ -3002,7 +3009,7 @@ function AgentApprovalsSection() {
 /** Variables set for every agent baum runs and for the git commands that
  *  commit and push a fix, kept by the daemon on this computer. */
 function AgentEnvSection() {
-  const [saved, setSaved] = useState<Record<string, string> | null>(null);
+  const [saved, setSaved] = useState<EnvRow[] | null>(null);
   const [source, setSource] = useState("");
   const [rows, setRows] = useState<EnvRow[]>([]);
   const [next, setNext] = useState(0);
@@ -3010,26 +3017,35 @@ function AgentEnvSection() {
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
-  const load = (env: Record<string, string>) => {
-    setSaved(env);
-    setRows(envRows(env));
-    setNext(Object.keys(env).length);
+  const load = (env: Record<string, string>, masked: Record<string, string>) => {
+    const loaded = envRows(env, masked);
+    setSaved(loaded);
+    setRows(loaded);
+    setNext(loaded.length);
   };
   useEffect(() => {
-    request<{ agent_env?: Record<string, string>; agent_env_source?: string }>("api/settings").then(
+    request<{
+      agent_env?: Record<string, string>;
+      agent_env_masked?: Record<string, string>;
+      agent_env_source?: string;
+    }>("api/settings").then(
       (settings) => {
-        load(settings.agent_env ?? {});
+        load(settings.agent_env ?? {}, settings.agent_env_masked ?? {});
         setSource(settings.agent_env_source ?? "");
       },
       (e) => setLoadError(errorText(e)),
     );
   }, []);
   const problems = envProblems(rows);
-  const current = Object.fromEntries(rows.map((row) => [row.name, row.value]));
+  // A hidden value is never sent back: the daemon keeps it by name.
+  const current = Object.fromEntries(
+    rows.filter((row) => !keepsHidden(row)).map((row) => [row.name, row.value]),
+  );
+  const keep = rows.filter(keepsHidden).map((row) => row.name);
   const dirty =
     saved !== null &&
-    (rows.length !== Object.keys(saved).length ||
-      rows.some((row, i) => row.name !== Object.keys(saved)[i] || row.value !== saved[row.name]));
+    (rows.length !== saved.length ||
+      rows.some((row, i) => row.name !== saved[i]!.name || row.value !== saved[i]!.value));
   const tooMany = rows.length > ENV_MAX;
   const edit = (id: number, change: Partial<EnvRow>) => {
     setDone(false);
@@ -3040,14 +3056,13 @@ function AgentEnvSection() {
     setError("");
     setDone(false);
     try {
-      const answer = await request<{ agent_env?: Record<string, string> }>(
-        "api/settings/agent-env",
-        { agent_env: current },
-        "PUT",
-      );
-      load(answer.agent_env ?? current);
+      const answer = await request<{
+        agent_env?: Record<string, string>;
+        agent_env_masked?: Record<string, string>;
+      }>("api/settings/agent-env", { agent_env: current, keep }, "PUT");
+      load(answer.agent_env ?? current, answer.agent_env_masked ?? {});
       setSource(
-        Object.keys(current).length
+        rows.length
           ? "app"
           : Object.keys(answer.agent_env ?? {}).length
             ? "file"
@@ -3066,7 +3081,7 @@ function AgentEnvSection() {
         id="agent-env-heading"
         icon={<TerminalIcon size={20} />}
         title="Environment for agents"
-        detail="Extra environment variables for the agents baum runs, and for the commit and push after a fix. Values can reference other environment variables. Stored on this computer, so don't put secrets here."
+        detail="Extra environment variables for the agents baum runs, and for the commit and push after a fix. Values can reference other environment variables. Stored on this computer; values that look secret, such as API keys, stay hidden once saved."
       />
       {loadError ? <Alert className="mx-5 mb-4">{loadError}</Alert> : null}
       {source === "file" ? (
@@ -3095,7 +3110,13 @@ function AgentEnvSection() {
               />
               <input
                 aria-label={`Value of ${row.name || "the variable"}`}
-                placeholder="value"
+                placeholder={
+                  row.hidden && row.name === row.saved
+                    ? row.hidden === "set"
+                      ? "Set, hidden. Type to replace"
+                      : `Set, hidden, ${row.hidden}. Type to replace`
+                    : "value"
+                }
                 value={row.value}
                 disabled={pending}
                 spellCheck={false}

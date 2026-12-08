@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -20,6 +21,8 @@ import (
 	"github.com/baum-ai/baum/internal/agentdirs"
 	"github.com/baum-ai/baum/internal/agentplugins"
 	"github.com/baum-ai/baum/internal/codexconfig"
+	"github.com/baum-ai/baum/internal/config"
+	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/plugins"
 )
 
@@ -248,6 +251,7 @@ func userHooksStatuses(ctx context.Context) []userHooksStatus {
 	if file, err := agentcli.RecordFile(); err == nil {
 		record, _ = agentcli.Load(file)
 	}
+	env := agentEnvNames(ctx)
 	for _, agent := range agentplugins.Agents() {
 		s := userHooksStatus{Agent: agent, Name: agentDisplayName(agent), Plugin: agentplugins.Plugin}
 		s.ConfigDir = otherAgentDir(agent)
@@ -261,7 +265,13 @@ func userHooksStatuses(ctx context.Context) []userHooksStatus {
 			}
 		}
 		if s.Detected {
-			if signedIn, known := agentSignedIn(ctx, agent, binary); known {
+			signedIn, known := agentSignedIn(ctx, agent, binary)
+			// A key in the environment baum gives agents signs their runs in
+			// without the CLI's own sign-in.
+			if keyed(agent, env) {
+				signedIn, known = true, true
+			}
+			if known {
 				s.SignedIn = &signedIn
 			}
 			status, err := client.Status(ctx, agent)
@@ -411,6 +421,36 @@ var agentSignedIn = func(ctx context.Context, agent, binary string) (signedIn, k
 		return codex.SignedIn(ctx, binary)
 	}
 	return false, false
+}
+
+// agentKeys are the variables that sign an agent's runs in with a key or
+// token rather than the CLI's own sign-in.
+var agentKeys = map[string][]string{
+	"claude-code": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
+	"codex":       {"OPENAI_API_KEY", "CODEX_API_KEY"},
+}
+
+// keyed says whether env, the names of the variables baum gives agents, sets
+// one of agent's keys.
+func keyed(agent string, env []string) bool {
+	return slices.ContainsFunc(agentKeys[agent], func(name string) bool { return slices.Contains(env, name) })
+}
+
+// agentEnvNames are the names of the variables baum gives agents (the
+// config file's agent_env, or the app's), none when they cannot be read. A
+// variable, so tests do not read the user's.
+var agentEnvNames = func(ctx context.Context) []string {
+	cfg, err := config.Load(config.Overrides{})
+	if err != nil {
+		return nil
+	}
+	if r, err := repos.Open(""); err == nil {
+		if prefs, err := r.Preferences(ctx); err == nil {
+			cfg = prefs.Resolve(cfg)
+		}
+		_ = r.Close()
+	}
+	return slices.Collect(maps.Keys(cfg.AgentEnv))
 }
 
 // agentVersion reads a detected agent CLI's version. A variable, so tests do
