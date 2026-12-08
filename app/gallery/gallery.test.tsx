@@ -9,6 +9,15 @@ import { NATIVE } from "../src/review-view/native-tiles";
 import { Gallery, verdict } from "./gallery";
 import { CODE_SAMPLES, SAMPLES } from "./samples";
 
+// Mermaid draws only in a browser, where e2e/mermaid-tiles.spec.ts draws
+// every mermaid sample; here a stand-in keeps the cards quick to render.
+vi.mock("mermaid", () => ({
+  default: {
+    initialize: () => {},
+    render: async (id: string) => ({ svg: `<svg id="${id}" viewBox="0 0 100 40"></svg>` }),
+  },
+}));
+
 // ---------- the schemas' bounds ----------
 
 type Schema = {

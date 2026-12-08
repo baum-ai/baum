@@ -129,6 +129,27 @@ function watchRoot(changed: () => void) {
   return () => observer.disconnect();
 }
 
+const resolved = new Map<string, Record<string, string | boolean>>();
+/** The theme variables where `at` is, resolved once per theme (each resolve
+ *  reads every colour back): the page's, or a theme preview's scope, whose
+ *  colours are its base and the tokens set on it (theme.ts themeScope). */
+function pageVariables(at: HTMLElement, dark: boolean): Record<string, string | boolean> {
+  const scope = at.closest("[data-theme-scope]");
+  const key = [
+    themeKey(),
+    dark,
+    scope ? `${scope.getAttribute("data-theme")}|${scope.getAttribute("style")}` : "",
+  ].join("|");
+  let variables = resolved.get(key);
+  if (!variables) {
+    // A few themes at a time: the page's, and those a settings page previews.
+    if (resolved.size >= 16) resolved.clear();
+    variables = themeVariables(at, dark);
+    resolved.set(key, variables);
+  }
+  return variables;
+}
+
 let drawn = 0;
 /** Mermaid's settings are global: draws run one at a time, each with its own. */
 let queue: Promise<unknown> = Promise.resolve();
@@ -136,7 +157,7 @@ let queue: Promise<unknown> = Promise.resolve();
 /** Draws a diagram to SVG markup, in the theme where `at` is. */
 export function drawMermaid(source: string, at: HTMLElement): Promise<string> {
   const dark = at.closest("[data-theme]")?.getAttribute("data-theme") === "dark";
-  const variables = themeVariables(at, dark);
+  const variables = pageVariables(at, dark);
   const id = `mermaid-tile-${(drawn += 1)}`;
   const run = queue.then(async () => {
     const mermaid = await loadMermaid();
