@@ -474,8 +474,10 @@ units, and only the lookup of its units:
   it at its head in the app), how its branches meet this pull request's
   and what that means for merging (this one stacked on an open one that
   merges first, on a merged one to retarget from, or on a closed one; one
-  stacked on this one; when something stacks, the others into the same
-  base branch), and its latest saved review's summary, or marked not
+  stacked on this one; one further down or up the stack through other
+  open pull requests, which it names, followed for at most 10 pull
+  requests and stopping at a cycle of branches; when something stacks, the
+  others into the same base branch), and its latest saved review's summary, or marked not
   reviewed. Never their code.
 - **Bounds.** It is masked like the bundle and kept within 32 KiB
   (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,
