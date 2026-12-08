@@ -600,15 +600,6 @@ function FileTree({
             className="relative min-w-0"
             style={{ paddingLeft: `${row.depth * 0.75}rem` }}
           >
-            {Array.from({ length: row.depth }, (_, level) => (
-              <span
-                // biome-ignore lint/suspicious/noArrayIndexKey: the levels are a count
-                key={level}
-                aria-hidden
-                className="pointer-events-none absolute inset-y-0 w-px bg-(--border-subtle)"
-                style={{ left: `${level * 0.75 + 1}rem` }}
-              />
-            ))}
             {node.kind === "dir" ? (
               <button
                 type="button"
