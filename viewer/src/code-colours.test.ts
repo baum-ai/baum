@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { codeColours } from "./code-colours";
+import { codeColours, colourVariables } from "./code-colours";
 import type { HighlightToken } from "./highlight";
 
 const literals = (text: string, tokens?: HighlightToken[]) =>
@@ -65,5 +65,41 @@ describe("codeColours", () => {
         { content: "// #fff stays", color: "var(--syntax-token-comment)" },
       ]),
     ).toEqual(["#fff"]);
+  });
+});
+
+describe("colourVariables", () => {
+  it("reads colour definitions, following var() chains", () => {
+    const variables = colourVariables([
+      ":root {",
+      "  --brand: #0a7f5a;",
+      "  --wash: rgb(0 0 0 / 8%); --gap: 4px;",
+      "  --accent: var(--brand);",
+      "  --loop: var(--loop);",
+      "  --font: 'Inter', sans-serif;",
+      "}",
+      ".card { --edge: hsl(220deg 70% 50%) }",
+    ]);
+    expect(Object.fromEntries(variables)).toEqual({
+      "--brand": "#0a7f5a",
+      "--wash": "rgb(0 0 0 / 8%)",
+      "--accent": "#0a7f5a",
+      "--edge": "hsl(220deg 70% 50%)",
+    });
+  });
+
+  it("keeps a name's first definition", () => {
+    expect(colourVariables(["--ink: #111;", "--ink: #eee;"]).get("--ink")).toBe("#111");
+  });
+
+  it("gives var() uses of known colours a swatch, before var(", () => {
+    const variables = colourVariables(["--brand: #0a7f5a;"]);
+    expect(codeColours("color: var(--brand);", null, variables)).toEqual([
+      { start: 7, end: 18, colour: "#0a7f5a" },
+    ]);
+    expect(codeColours("color: var(--other, #fff);", null, variables)).toEqual([
+      { start: 20, end: 24, colour: "#fff" },
+    ]);
+    expect(codeColours("color: var(--brand);")).toEqual([]);
   });
 });

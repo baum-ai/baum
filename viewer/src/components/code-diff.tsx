@@ -1,8 +1,10 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 
+import { colourVariables } from "../code-colours";
 import { useHighlightedHunks } from "../highlight";
 import { cn, FOCUS_RING } from "./classnames";
 import { CodeFileLink } from "./code-file-link";
+import { CodeColourVariables } from "./code-colour-variables";
 import { HighlightedText } from "./highlighted-text";
 import { ChevronDownIcon } from "./icons";
 
@@ -55,79 +57,93 @@ function CodeDiffTable({
 }) {
   // An empty path has no language, which reads as "do not highlight".
   const highlighted = useHighlightedHunks(highlight ? file.path : "", file.hunks);
+  // The new side's definitions first, so a changed variable shows its new
+  // colour on the lines that use it.
+  const variables = useMemo(() => {
+    const lines = file.hunks.flatMap((hunk) => hunk.lines);
+    return colourVariables([
+      ...lines.filter((line) => line.kind !== "remove").map((line) => line.text),
+      ...lines.filter((line) => line.kind === "remove").map((line) => line.text),
+    ]);
+  }, [file.hunks]);
   return (
-    <div className="relative min-w-0 overflow-x-auto">
-      <table className="w-full table-fixed border-collapse font-mono text-xs leading-[1.55] sm:text-base">
-        <colgroup>
-          <col className="w-14" />
-          <col className="w-14" />
-          <col className="w-5 sm:w-6" />
-          <col />
-        </colgroup>
-        <tbody>
-          {file.hunks.flatMap((hunk, hunkIndex) => {
-            const focused = hunk.lines.some((line) => line.focus);
-            return [
-              <tr key={`${file.path}:${hunk.header}:${hunkIndex}`} className="bg-accent-50">
-                <td colSpan={4} className="px-3 py-1 text-accent-700">
-                  {hunk.header}
-                </td>
-              </tr>,
-              ...hunk.lines.map((line, index) => (
-                <tr
-                  key={`${file.path}:${hunk.header}:${hunkIndex}:${index}`}
-                  data-new-line={line.newLine}
-                  data-old-line={line.oldLine}
-                  data-focus={line.focus ? "" : undefined}
-                  className={cn(
-                    "align-top",
-                    lineStyle[line.kind],
-                    focused && !line.focus && "opacity-35",
-                  )}
-                >
-                  <td
+    <CodeColourVariables value={variables}>
+      <div className="relative min-w-0 overflow-x-auto">
+        <table className="w-full table-fixed border-collapse font-mono text-xs leading-[1.55] sm:text-base">
+          <colgroup>
+            <col className="w-14" />
+            <col className="w-14" />
+            <col className="w-5 sm:w-6" />
+            <col />
+          </colgroup>
+          <tbody>
+            {file.hunks.flatMap((hunk, hunkIndex) => {
+              const focused = hunk.lines.some((line) => line.focus);
+              return [
+                <tr key={`${file.path}:${hunk.header}:${hunkIndex}`} className="bg-accent-50">
+                  <td colSpan={4} className="px-3 py-1 text-accent-700">
+                    {hunk.header}
+                  </td>
+                </tr>,
+                ...hunk.lines.map((line, index) => (
+                  <tr
+                    key={`${file.path}:${hunk.header}:${hunkIndex}:${index}`}
+                    data-new-line={line.newLine}
+                    data-old-line={line.oldLine}
+                    data-focus={line.focus ? "" : undefined}
                     className={cn(
-                      "relative w-14 border-r border-subtle px-1.5 text-right sm:px-2 text-tertiary select-none",
-                      line.focus && "font-semibold text-primary",
+                      "align-top",
+                      lineStyle[line.kind],
+                      focused && !line.focus && "opacity-35",
                     )}
                   >
-                    {line.focus ? (
-                      <span
-                        aria-hidden
-                        className="absolute inset-y-0.5 left-0 w-1 rounded-full bg-status-info"
+                    <td
+                      className={cn(
+                        "relative w-14 border-r border-subtle px-1.5 text-right sm:px-2 text-tertiary select-none",
+                        line.focus && "font-semibold text-primary",
+                      )}
+                    >
+                      {line.focus ? (
+                        <span
+                          aria-hidden
+                          className="absolute inset-y-0.5 left-0 w-1 rounded-full bg-status-info"
+                        />
+                      ) : null}
+                      {line.oldLine ?? ""}
+                    </td>
+                    <td
+                      className={cn(
+                        "w-14 border-r border-subtle px-1.5 text-right sm:px-2 text-tertiary select-none",
+                        line.focus && "font-semibold text-primary",
+                      )}
+                    >
+                      {line.newLine ?? ""}
+                    </td>
+                    <td
+                      className={cn(
+                        "w-5 px-1 text-center select-none sm:w-6",
+                        line.kind === "add" && "text-status-positive",
+                        line.kind === "remove" && "text-status-critical",
+                      )}
+                    >
+                      {mark[line.kind]}
+                      {line.focus ? <span className="sr-only">Highlighted line</span> : null}
+                    </td>
+                    <td className="pr-3 whitespace-pre-wrap text-primary [overflow-wrap:anywhere]">
+                      <HighlightedText
+                        text={line.text}
+                        tokens={highlighted?.[hunkIndex]?.[index]}
                       />
-                    ) : null}
-                    {line.oldLine ?? ""}
-                  </td>
-                  <td
-                    className={cn(
-                      "w-14 border-r border-subtle px-1.5 text-right sm:px-2 text-tertiary select-none",
-                      line.focus && "font-semibold text-primary",
-                    )}
-                  >
-                    {line.newLine ?? ""}
-                  </td>
-                  <td
-                    className={cn(
-                      "w-5 px-1 text-center select-none sm:w-6",
-                      line.kind === "add" && "text-status-positive",
-                      line.kind === "remove" && "text-status-critical",
-                    )}
-                  >
-                    {mark[line.kind]}
-                    {line.focus ? <span className="sr-only">Highlighted line</span> : null}
-                  </td>
-                  <td className="pr-3 whitespace-pre-wrap text-primary [overflow-wrap:anywhere]">
-                    <HighlightedText text={line.text} tokens={highlighted?.[hunkIndex]?.[index]} />
-                  </td>
-                </tr>
-              )),
-              ...hunkNotes(file, hunkIndex, afterHunk),
-            ];
-          })}
-        </tbody>
-      </table>
-    </div>
+                    </td>
+                  </tr>
+                )),
+                ...hunkNotes(file, hunkIndex, afterHunk),
+              ];
+            })}
+          </tbody>
+        </table>
+      </div>
+    </CodeColourVariables>
   );
 }
 

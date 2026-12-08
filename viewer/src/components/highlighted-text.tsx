@@ -1,7 +1,8 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useContext, type CSSProperties, type ReactNode } from "react";
 
 import { codeColours, type CodeColour } from "../code-colours";
 import type { HighlightToken } from "../highlight";
+import { CodeColourVariables } from "./code-colour-variables";
 
 const FONT_ITALIC = 1;
 const FONT_BOLD = 2;
@@ -54,7 +55,8 @@ function withSwatches(content: string, offset: number, colours: readonly CodeCol
 /** A line of code, coloured when tokens are available. Without tokens it is
  *  the bare text; with them, one inline span per token and the same text, so a
  *  cell that holds it keeps its layout, selection and copied text. A colour
- *  literal (`#0a7`, `rgb(…)`) gets a swatch before it. */
+ *  literal (`#0a7`, `rgb(…)`), and a use of a colour custom property the
+ *  surrounding `CodeColourVariables` names, gets a swatch before it. */
 export function HighlightedText({
   text,
   tokens,
@@ -62,7 +64,7 @@ export function HighlightedText({
   text: string;
   tokens?: readonly HighlightToken[] | null;
 }) {
-  const colours = codeColours(text, tokens);
+  const colours = codeColours(text, tokens, useContext(CodeColourVariables));
   if (!tokens) return colours.length ? withSwatches(text, 0, colours) : text;
   let offset = 0;
   return tokens.map((token, index) => {

@@ -815,7 +815,14 @@ up to it renders plain.
   number as often as a colour, so it counts only where the tokens show code
   that is not a comment, and a four-digit one (`#1648`) never does. The
   swatch holds no text, so selecting and copying the line give the code as
-  written, and it shows in plain lines too.
+  written, and it shows in plain lines too. A use of a CSS custom property,
+  `var(--brand)`, gets the swatch of its colour when the code around it
+  defines `--brand` as a colour literal, or as another such property
+  (`colourVariables`, through the `CodeColourVariables` context). `CodeDiff`
+  reads a file's definitions from its hunks, added and unchanged lines before
+  removed ones, so a changed property shows its new colour; a whole file and
+  a Markdown code block read their own lines. A name defined twice keeps its
+  first definition, and one defined in another file has no swatch.
 - **API.** `useHighlightedHunks(path, hunks)` returns the tokens per hunk and
   line, or null; `highlightCode(code, lang, signal?)` returns the tokens per
   line of one block, or null (also when `signal` aborts).
