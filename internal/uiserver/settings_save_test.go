@@ -33,7 +33,7 @@ func TestMaskAgentEnvHidesSecretsAndShowsSettings(t *testing.T) {
 		{"GH_VALUE", "ghp_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A", "ends in 3z5A"},
 		{"GH_FINE", "github_pat_" + "pNLXUQBEWt9iBIWhqsMcTQ_iT0f4QyUrymftnlmT2umhmf7J6BgIuQ3ynO4SNP6dVUK0CcwZUvP8pmGW9F", "ends in GW9F"},
 		// A path is where a secret is: shown.
-		{"PRIVATE_KEY_PATH", "/home/me/.ssh/id_ed25519", ""},
+		{"PRIVATE_KEY_PATH", "/home/alice/.ssh/id_ed25519", ""},
 		{"GOOGLE_CREDENTIALS_FILE", "/etc/gcp.json", ""},
 		{"TOKEN_DIR", "/var/tokens", ""},
 		{"PASSPORT_REGION", "eu", ""},
