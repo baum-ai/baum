@@ -1,4 +1,12 @@
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import pluralize from "pluralize";
 import { harnessName } from "@baum/viewer/agent-names";
 import { cn, FOCUS_RING } from "@baum/viewer/components/classnames";
@@ -11,7 +19,9 @@ import type { HunkPatchSource } from "@baum/viewer/components/hunk-evidence";
 import { indexedHunkFromFilePatch } from "@baum/viewer/patch";
 import type { IndexedHunk, ReviewDocument } from "@baum/viewer/review-document";
 import { withSelection } from "@baum/viewer/review-selection";
-import { FileDiff, GeneratedToggle } from "./code-tab";
+import { FileDiff, GeneratedToggle, locationSelection } from "./code-tab";
+import type { IntelLocation } from "./code-intel-api";
+import { IntelSurface } from "./code-intel-surface";
 import {
   SECTION_VIEWS,
   type SectionView,
@@ -20,8 +30,10 @@ import {
   type TestChange,
   type TestOutlineFile,
   type TestOutlineItem,
+  reviewOf,
   testOutline,
   type ViewFile,
+  viewFiles,
 } from "./model";
 
 /** The row of a section's views, under its title: each with its count, and
@@ -454,13 +466,23 @@ export function SectionFiles({
   /** Drawn under each file's header, above its code. */
   intro?: (file: ViewFile) => ReactNode;
 }) {
+  // A name in the code is navigable as in Files changed; going to a place
+  // opens it there, in the diff or the whole file.
+  const { select } = context;
+  const all = useMemo(() => viewFiles(reviewOf(document)), [document]);
+  const open = useCallback(
+    (location: IntelLocation) => select(locationSelection(all, location)),
+    [all, select],
+  );
   if (files.length === 0) return null;
   return (
     <div className="space-y-4">
       {files.map((file) => (
         // Each file is a stop of j and k, and Space folds it.
         <div key={file.path} data-review-block="" className={FILE_BLOCK}>
-          <FileDiff document={document} file={file} context={context} intro={intro?.(file)} />
+          <IntelSurface path={file.path} open={open}>
+            <FileDiff document={document} file={file} context={context} intro={intro?.(file)} />
+          </IntelSurface>
         </div>
       ))}
     </div>

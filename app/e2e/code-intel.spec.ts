@@ -33,7 +33,14 @@ const location = (path: string, line: number, extra: Answer = {}) => ({
   ...extra,
 });
 
-async function open(page: Page, answer: (query: Query) => Answer, search = "") {
+const FILES_CHANGED = `&pane=tile&tile=code&tile_item=${encodeURIComponent(REMOTE)}`;
+
+async function open(
+  page: Page,
+  answer: (query: Query) => Answer,
+  search = "",
+  place = FILES_CHANGED,
+) {
   await page.route(/\/api\/tiles\?/, (route) => route.fulfill({ json: { document: REVIEW_1303 } }));
   await page.route(/\/api\/document\?/, (route) => route.fulfill({ json: REVIEW_1303 }));
   await page.route(/\/api\/intel\/status\?/, (route) =>
@@ -54,9 +61,7 @@ async function open(page: Page, answer: (query: Query) => Answer, search = "") {
   });
   await page.goto(await launchURL());
   await page.waitForURL(/\/s\//);
-  await page.goto(
-    `${new URL(page.url()).pathname}?${PR7}&pane=tile&tile=code&tile_item=${encodeURIComponent(REMOTE)}${search}`,
-  );
+  await page.goto(`${new URL(page.url()).pathname}?${PR7}${place}${search}`);
 }
 
 /** The middle of the first `word` in the code of the diff's new line `line`. */
@@ -146,6 +151,33 @@ test("⌘ or Ctrl and a click goes to the definition in another changed file", a
   await page.goBack();
   await expect(page).toHaveURL(/tile_item=oss%2Finternal%2Fuiserver%2Fremote\.go$/);
   await expect(page.locator(`tr[data-new-line="26"]`)).toBeVisible();
+});
+
+test("a section's code beside its overview is navigable too", async ({ page }) => {
+  await open(
+    page,
+    (query) =>
+      query.kind === "hover"
+        ? { hover: { markdown: hoverMarkdown } }
+        : query.kind === "definition"
+          ? { locations: [location(REMOTE_TEST, 5)] }
+          : { locations: [] },
+    "",
+    "&pane=section&section=sec_allowlist&section_view=code",
+  );
+  await hover(page, 26, "remoteRoutes");
+  await expect(page.getByRole("dialog", { name: "About remoteRoutes" })).toContainText(
+    "var remoteRoutes []remoteRoute",
+  );
+  await page.mouse.move(5, 5);
+  const at = await settledPoint(page, 26, "remoteRoutes");
+  await page.mouse.move(at.x, at.y);
+  await page.keyboard.down("Control");
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.up("Control");
+  // Going to a definition opens it in Files changed.
+  await expect(page).toHaveURL(/tile_item=diff%3Aoss%2Finternal%2Fuiserver%2Fremote_test\.go%23L5/);
+  await expect(page.locator(`tr[data-new-line="5"]`)).toBeInViewport();
 });
 
 test("a right click on a name offers Comment on its line, then the name's actions", async ({

@@ -3587,7 +3587,9 @@ builds the rail's model (the sections and the file list) from it.
   **Code intelligence** (`code-intel-*.ts(x)`, `code-token.ts`, `code-place.ts`):
   the daemon's `api/intel/*` routes (see the daemon's README) answer for the
   head being reviewed, so the diff's lines with a new-side number (context and
-  added) and the whole-file view are interactive; removed lines are not, and
+  added) and the whole-file view are interactive, in Files changed and in a
+  section's Code, Tests and Docs views (and the Overview's diffs), whose
+  places open in Files changed; removed lines are not, and
   an earlier version, a draft and the sample review have none. The page reads
   the line and the name under the pointer from the DOM (the caret position in
   the row's code cell, then the identifier around it: letters, digits, `_` and

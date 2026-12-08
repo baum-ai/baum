@@ -72,6 +72,22 @@ const closedFolds = new Map<string, ReadonlySet<string>>();
  *  finds them where they were. Kept for the life of the page. */
 const leftAt = new Map<string, { page: number; inner: number | null }>();
 
+/** Where a place the daemon found opens in Files changed: in this pull
+ *  request's diff when the line is in it, else the whole file. */
+export function locationSelection(files: ViewFile[], location: IntelLocation) {
+  const changed = location.where === "repo" && files.find((each) => each.path === location.path);
+  return selectionOf({
+    tab: "code",
+    file: location.path,
+    line: location.line,
+    ...(location.where !== "repo"
+      ? { whole: "external" as const }
+      : changed && lineInHunks(changed.hunks, location.line)
+        ? {}
+        : { whole: "repo" as const }),
+  });
+}
+
 /** The pane of the compared versions that last had a click or the focus. */
 let lastPane: Element | null = null;
 
@@ -203,19 +219,7 @@ export function CodeTab({
         // A whole file scrolls in a box of its own.
         inner: diff.querySelector<HTMLElement>(".local-file-code")?.scrollTop ?? null,
       });
-    const changed = location.where === "repo" && files.find((each) => each.path === location.path);
-    context.select(
-      selectionOf({
-        tab: "code",
-        file: location.path,
-        line: location.line,
-        ...(location.where !== "repo"
-          ? { whole: "external" as const }
-          : changed && lineInHunks(changed.hunks, location.line)
-            ? {}
-            : { whole: "repo" as const }),
-      }),
-    );
+    context.select(locationSelection(files, location));
   };
   // Back returns to the scroll the place was left at, once what it scrolls
   // has loaded (the patch, the file's lines), and only once.
