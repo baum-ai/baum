@@ -206,7 +206,9 @@ on, sprints and features off), each saying what it groups: agent
 sessions, features, Linear issues, Linear projects and sprints (agent sessions
 and features say "Needs Capture decisions." while decision capture is off for
 the repository, as both are made from it, or, while it is on, that they
-are paused while automatic reviews are set to Never in Settings; a scoper
+are paused while automatic reviews are set to Never in Settings; agent
+sessions also say when Extract session goals is off in Settings, as only
+sessions whose goal was already read then make units; a scoper
 that is on and whose last run failed says so under its row with what failed,
 `GET api/units/scopers`, read with the settings and every 10 seconds), with **Sprint
 length** (`unit_window_days`, one to four weeks) while sprints are on. While a
@@ -2210,8 +2212,10 @@ whose own **Review automatically** switch is on), the **Agent** (Claude Code or 
 default, which is what an empty saved model and `auto` show, and where a newly
 chosen agent starts), the agent's models and a custom name (saved when its
 field is left or Enter is pressed) beside the reasoning effort ("Default
-effort", which leaves it to the agent, then Low, Medium or High; a higher level
-selected in onboarding stays visible). The rows of choices (`SettingRow`'s
+effort", which leaves it to the agent, then the levels onboarding offers for
+the model, `modelEfforts`: Low to Max, and Ultra for Codex's delegating models;
+a saved level the list lacks stays visible). The daemon's CLI reads the same
+levels from `internal/config/efforts.json`, which the app's test checks. The rows of choices (`SettingRow`'s
 `pick`) put the name and control on one line, every control at the same width
 on the right, with the row's sentence under both; when the panel is narrower
 than 40rem (a container query) the control drops below and fills it. The
@@ -2242,7 +2246,9 @@ by default (the model's display name, or the agent with a model it doesn't
 know), or Claude Code or Codex with a model and a reasoning
 effort, sent as `unit_backend`, `unit_model` and `unit_effort` (`""` returns
 to the reviews') and reported by `GET api/settings`; it keeps the reviews'
-account. Its footnote says data extraction finds the units. **Review
+account. Another agent, from `PUT api/automatic`, a proposal or `baum internal
+reviews set`, drops the model and effort chosen for the last one unless the
+change names them, as a fix agent's does. Its footnote says data extraction finds the units. **Review
 bots** chooses whose bot comments fixes act on: a mode ("Act on every bot
 except…" or "Only act on these bots…") and a list of logins, saved together as
 `fix_bots` (`{"mode": "except" | "only", "logins": [...]}`, kept on blur or
@@ -2252,9 +2258,11 @@ extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default. Under its switch, **Extract session goals** (on by
 default, disabled but kept as it is while extraction is off) is sent as `scope` with the rest of the
 section to `PUT api/settings/decisions`: it turns off reading what each agent
-session set out to do in every repository, and existing session units then
-stay as they are without updates. A repository's **Agent sessions** grouping
-is separate: it removes that repository's session units only. While the
+session set out to do in every repository: session units then come only
+from the goals already read, and a new session makes none. A repository's
+**Agent sessions** grouping is separate: off hides that repository's session
+units, and on again brings them back, also while goals are off; while
+Extract session goals is off, its row says so. While the
 automatic reviews are set to Never, which pauses extraction too, both
 switches say so.
 
@@ -2322,17 +2330,20 @@ displayed with `~`. **Environment for agents** (`AgentEnvSection`) edits
 variables set for every agent baum runs and for the git commands that commit
 and push a fix: NAME/value rows (names `^[A-Za-z_][A-Za-z0-9_]*$`, no duplicates, at most
 32) saved with `PUT api/settings/agent-env` (`{"agent_env": {...}, "keep":
-[...]}`; an empty object clears the app's value). `GET api/settings` returns
+[...], "renamed": {"NEW": "OLD"}}`; an empty object clears the app's value). `GET api/settings` returns
 `agent_env`, `agent_env_masked` and `agent_env_source` (`app`, or `file`
 while the config file's `[agent_env]` applies, which the section notes).
 Neither route ever answers with a secret's value: a variable whose name
-says secret or password, has a key, token or credential word, or ends in
-auth (so `MAX_THINKING_TOKENS` and `SSH_AUTH_SOCK` stay shown) or whose value holds a
-secret the redactor finds is answered with an empty value, and `agent_env_masked` says
+says secret or password, has a key, token, credential, PAT or cookie word,
+or ends in auth or pass (so `MAX_THINKING_TOKENS`, `SSH_AUTH_SOCK` and a
+path's name ending in `_PATH`, `_FILE` or `_DIR` stay shown) or whose value
+holds a secret the redactor finds (such as a GitHub token) is answered with
+an empty value, and `agent_env_masked` says
 it is set ("set", or "ends in" its last four characters when it is long). Its
 row shows that in the empty value field; typing replaces the value, removing
 the row clears it, and a row left empty is sent in `keep`, which keeps the
-value in force. Other values, such as paths, are shown. `~` and `$VARS` are
+value in force; renamed and left empty, it is sent in `renamed`, so the value
+moves to the new name. Other values, such as paths, are shown. `~` and `$VARS` are
 expanded; the values are stored on this computer.
 Automatic reviews are on by default. "Review pull requests automatically" is a
 choice of four: Never, On open, On change and Always (default). Never is the
@@ -2466,7 +2477,9 @@ the event stream opens or resets or the automatic switch changes. Settings' **Da
 Reviews, holds the switch for decision capture and the feature log, the agent
 ("Same as reviews", the default, or Claude Code, Codex or the Anthropic API)
 and the model (the harness's cheap default, or another of its models; a new
-agent starts over at its default) and the reasoning effort, one per row like
+agent starts over at its default; unlike the other Model rows it has no
+"Agent default", as extraction runs the cheap model rather than the agent's
+own) and the reasoning effort, one per row like
 the review settings and saved as they change, read with `GET
 api/settings/decisions` and saved with `PUT api/settings/decisions`
 (`enabled`, `backend`, `model`, `effort`; the whole object, `""` for the reviews' agent and the default model, which is saved as

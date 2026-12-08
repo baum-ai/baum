@@ -77,18 +77,22 @@ func (u *UnitScopers) ran(repository, name string, err error) {
 }
 
 // seenSettings is what a refresh after a change records of a repository's
-// settings: the scopers it turns on and its sprint length.
+// settings: the scopers it turns on, its sprint length and whether its
+// session scope is on.
 type seenSettings struct {
 	scopers []string
 	window  int
+	scope   bool
 }
 
 // unitState is what a run reads of a repository under the lock: the
-// scopers its settings turn on, its units, and the scopers it turned on at
-// the last refresh after a change (known false before one).
+// scopers its settings turn on, whether its session scope is on, its units,
+// and the scopers it turned on at the last refresh after a change (known
+// false before one).
 type unitState struct {
 	enabled []string
 	window  int
+	scope   bool
 	units   []reviewgroups.Unit
 	seen    seenSettings
 	known   bool
@@ -158,6 +162,10 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 func (u *UnitScopers) run(ctx context.Context, repository string, record bool, due func(unitState) []string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	prefs, err := u.Registry.Preferences(ctx)
+	if err != nil {
+		return err
+	}
 	settings, _, err := u.Registry.RepositorySettings(ctx, repository)
 	if err != nil {
 		return err
@@ -168,13 +176,13 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 	if err != nil {
 		return err
 	}
-	state := unitState{enabled: settings.Scopers(), window: settings.UnitWindowDays, units: units}
+	state := unitState{enabled: settings.Scopers(), window: settings.UnitWindowDays, scope: settings.ScopeEnabled(prefs), units: units}
 	state.seen, state.known = u.seen[repository]
 	if record {
 		if u.seen == nil {
 			u.seen = map[string]seenSettings{}
 		}
-		u.seen[repository] = seenSettings{scopers: state.enabled, window: state.window}
+		u.seen[repository] = seenSettings{scopers: state.enabled, window: state.window, scope: state.scope}
 	}
 	var errs []error
 	for _, name := range due(state) {
@@ -323,16 +331,18 @@ var RefreshScopers = []string{WindowScoperName, FeatureScoperName, LinearIssueSc
 
 // Refresh runs the scopers of always that the repository turns on and, when
 // changed (its settings changed, or Linear connected), those turned on
-// since the last such refresh, or before one, that have no units, and the
-// sprint scoper when the sprint length may have changed; it removes the
-// units of the scopers turned off. A repository with nothing to run costs
-// two reads.
+// since the last such refresh, or before one, that have no units, the
+// sprint scoper when the sprint length may have changed, and the session
+// scoper when session scope may have turned on, so its unit calls are made;
+// it removes the units of the scopers turned off. A repository with nothing
+// to run costs three reads.
 func (u *UnitScopers) Refresh(ctx context.Context, repository string, changed bool, always ...string) {
 	err := u.run(ctx, repository, changed, func(s unitState) []string {
 		return s.on(func(name string) bool {
 			fresh := !s.has(name) && (!s.known || !slices.Contains(s.seen.scopers, name))
 			resized := name == WindowScoperName && (!s.known || s.window != s.seen.window)
-			return slices.Contains(always, name) || changed && (fresh || resized)
+			scoping := name == SessionScoperName && s.scope && (!s.known || !s.seen.scope)
+			return slices.Contains(always, name) || changed && (fresh || resized || scoping)
 		})
 	})
 	if err != nil && ctx.Err() == nil {

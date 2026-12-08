@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
+import shared from "../../internal/config/efforts.json";
 import { modelEfforts, supportedEffort } from "./model-effort";
+
+it("offers the levels the daemon and CLI accept (internal/config/efforts.json)", () => {
+  expect(modelEfforts("claude", "")).toEqual(shared.standard);
+  for (const [backend, models] of Object.entries(shared.delegated_models))
+    for (const model of models) expect(modelEfforts(backend, model)).toEqual(shared.delegated);
+});
 
 it.each(["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])(
   "offers the five Claude Code effort levels for %s",

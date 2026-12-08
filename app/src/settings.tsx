@@ -96,7 +96,7 @@ import {
   ChevronLeftIcon,
 } from "@baum/viewer/components/icons";
 import { DecisionsDisclosure, harnesses, harnessName, signIn } from "./desktop/reviews";
-import { effortLabels, supportedEffort } from "./model-effort";
+import { effortLabels, modelEfforts, supportedEffort } from "./model-effort";
 import {
   describeCommand,
   commandMissing,
@@ -688,13 +688,6 @@ const scopes: { value: PullRequests; label: string }[] = [
   { value: "inboxes", label: "In my inboxes" },
 ];
 
-const efforts: { value: string; label: string }[] = [
-  { value: "", label: "Default" },
-  { value: "low", label: "Low" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
-];
-
 /** What tells one account of an agent from another: its configuration
  *  directory, as `GET api/settings` reports it per agent. */
 const accounts: Record<
@@ -944,23 +937,30 @@ function ModelField({
 }
 
 /** A use case's reasoning effort, beside its model: "" leaves it to the
- *  agent. A saved level the list doesn't have still shows as chosen. */
+ *  agent, then the levels onboarding offers for the model (modelEfforts).
+ *  A saved level the list doesn't have still shows as chosen. */
 function EffortSelect({
   id,
   label,
+  backend,
+  model,
   value,
   disabled,
   onChange,
 }: {
   id: string;
   label: string;
+  backend: string;
+  model: string;
   value: string;
   disabled?: boolean;
   onChange: (next: string) => void;
 }) {
-  const items = efforts.some((item) => item.value === value)
-    ? efforts
-    : [...efforts, { value, label: effortLabels[value] ?? value }];
+  const levels = ["", ...modelEfforts(backend, model)];
+  const items = (levels.includes(value) ? levels : [...levels, value]).map((level) => ({
+    value: level,
+    label: effortLabels[level] ?? level,
+  }));
   return (
     <select
       id={id}
@@ -1187,6 +1187,8 @@ export function ReviewsSection({
             <EffortSelect
               id="review-effort"
               label="Review reasoning effort"
+              backend={shown}
+              model={draft.model}
               value={draft.effort}
               onChange={(effort) => change({ effort })}
             />
@@ -1295,6 +1297,8 @@ function OwnAgentRows({
             <EffortSelect
               id={`${id}-effort`}
               label={effortLabel}
+              backend={draft.backend}
+              model={draft.model}
               value={draft.effort}
               onChange={(effort) => change({ ...draft, effort })}
             />
@@ -2859,8 +2863,9 @@ function DecisionSettingsSection({
           detail={
             <>
               Reads what each agent session set out to do, in every repository, to group its pull
-              requests into review units. Turned off, existing session units stay but are no longer
-              updated. A repository's Agent sessions grouping only hides its session units.
+              requests into review units. Turned off, session units come only from the goals already
+              read, and new sessions get none. A repository's Agent sessions grouping only hides its
+              session units.
               {automaticOn ? null : <span className="settings-caution"> {PAUSED_EXTRACTION}</span>}
             </>
           }
@@ -2943,6 +2948,8 @@ function DecisionSettingsSection({
               <EffortSelect
                 id="decisions-effort"
                 label="Extraction reasoning effort"
+                backend={backend}
+                model={draft.model || fallback}
                 value={draft.effort}
                 disabled={off}
                 onChange={(effort) => change({ effort })}
@@ -2979,8 +2986,9 @@ const envRows = (env: Record<string, string>, masked: Record<string, string>): E
     masked[name] ? { id, name, value: "", hidden: masked[name], saved: name } : { id, name, value },
   );
 
-/** Whether a row keeps its hidden saved value: unrenamed and left empty. */
-const keepsHidden = (row: EnvRow) => Boolean(row.hidden) && row.name === row.saved && !row.value;
+/** Whether a row keeps its hidden saved value: left empty, also when
+ *  renamed, as the value follows the row. */
+const keepsHidden = (row: EnvRow) => Boolean(row.hidden) && !row.value;
 
 /** Why a list of variables cannot be saved, per row; empty when it can. */
 function envProblems(rows: EnvRow[]): Record<number, string> {
@@ -3089,7 +3097,11 @@ function AgentEnvSection() {
   const current = Object.fromEntries(
     rows.filter((row) => !keepsHidden(row)).map((row) => [row.name, row.value]),
   );
-  const keep = rows.filter(keepsHidden).map((row) => row.name);
+  const kept = rows.filter(keepsHidden);
+  const keep = kept.filter((row) => row.name === row.saved).map((row) => row.name);
+  const renamed = Object.fromEntries(
+    kept.filter((row) => row.name !== row.saved).map((row) => [row.name, row.saved!]),
+  );
   const dirty =
     saved !== null &&
     (rows.length !== saved.length ||
@@ -3107,7 +3119,7 @@ function AgentEnvSection() {
       const answer = await request<{
         agent_env?: Record<string, string>;
         agent_env_masked?: Record<string, string>;
-      }>("api/settings/agent-env", { agent_env: current, keep }, "PUT");
+      }>("api/settings/agent-env", { agent_env: current, keep, renamed }, "PUT");
       load(answer.agent_env ?? current, answer.agent_env_masked ?? {});
       setSource(rows.length ? "app" : Object.keys(answer.agent_env ?? {}).length ? "file" : "");
       setDone(true);
@@ -3153,7 +3165,7 @@ function AgentEnvSection() {
               <input
                 aria-label={`Value of ${row.name || "the variable"}`}
                 placeholder={
-                  row.hidden && row.name === row.saved
+                  row.hidden
                     ? row.hidden === "set"
                       ? "Set, hidden. Type to replace"
                       : `Set, hidden, ${row.hidden}. Type to replace`
@@ -3476,6 +3488,14 @@ function RepositoryReviews({
   };
   const notice = status ? automaticNotice(status) : null;
   const failures = useScoperFailures(clone.repository, storedKey);
+  // Whether Extract session goals is on in Settings › Reviews.
+  const [goals, setGoals] = useState(true);
+  useEffect(() => {
+    request<{ decisions?: DecisionSettings }>("api/settings/decisions").then(
+      (settings) => setGoals(settings.decisions?.scope ?? true),
+      () => {},
+    );
+  }, []);
   // The global switch off pauses decision capture and session goals, which
   // the session and feature groupings read.
   const paused = automatic !== null && !automatic.enabled;
@@ -3576,6 +3596,9 @@ function RepositoryReviews({
                   {paused && draft.decisions && (scoper === "session" || scoper === "feature") ? (
                     <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span>
                   ) : null}
+                  {scoper === "session" && draft.decisions && !paused && !goals ? (
+                    <span className="settings-caution"> {GOALS_OFF_IN_SETTINGS}</span>
+                  ) : null}
                   {draft.scopers.includes(scoper) && failures[scoper] ? (
                     <span className="settings-caution" role="status">
                       {" "}
@@ -3645,6 +3668,8 @@ function RepositoryReviews({
 /** What the repository settings say while automatic reviews are off
  *  globally (Never). */
 const PAUSED_IN_SETTINGS = "Paused while automatic reviews are set to Never in Settings › Reviews.";
+const GOALS_OFF_IN_SETTINGS =
+  "Extract session goals is off in Settings › Reviews: only sessions whose goal was already read make units.";
 
 /** What failed in the last run of each of a repository's unit scopers, by
  *  scoper: read with its settings and every 10 seconds while shown, as the

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -129,6 +130,27 @@ func TestReviewsCLI(t *testing.T) {
 	if got := show(); got.UnitBackend != "claude" || got.UnitModel != "claude-opus-5-5" || got.UnitEffort != "high" {
 		t.Fatalf("after choosing the unit model %+v", got)
 	}
+	// Another unit agent drops the last one's model and effort, unless
+	// they are given too.
+	if _, e := run("set", "--unit-backend=codex"); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.UnitBackend != "codex" || got.UnitModel != "" || got.UnitEffort != "" {
+		t.Fatalf("after changing the unit agent %+v", got)
+	}
+	if _, e := run("set", "--unit-backend=claude", "--unit-model=claude-opus-5-5", "--unit-effort=high"); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.UnitBackend != "claude" || got.UnitModel != "claude-opus-5-5" || got.UnitEffort != "high" {
+		t.Fatalf("after changing the unit agent with its model %+v", got)
+	}
+	// The same agent again keeps them.
+	if _, e := run("set", "--unit-backend=claude"); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.UnitModel != "claude-opus-5-5" || got.UnitEffort != "high" {
+		t.Fatalf("after naming the same unit agent %+v", got)
+	}
 	if _, e := run("set", "--unit-effort=extreme"); e == nil {
 		t.Fatal("an unknown unit effort was accepted")
 	}
@@ -149,13 +171,26 @@ func TestReviewsCLI(t *testing.T) {
 	if got := show(); got.Effort != "high" || got.DecisionsEffort != "low" || got.FixEffort != "" {
 		t.Fatalf("after choosing efforts %+v", got)
 	}
-	for _, effort := range []string{"xhigh", "max", "ultra"} {
+	for _, effort := range []string{"xhigh", "max"} {
 		if _, e := run("set", "--effort="+effort); e != nil {
 			t.Fatal(e)
 		}
 		if got := show(); got.Effort != effort {
 			t.Fatalf("after choosing %s effort %+v", effort, got)
 		}
+	}
+	// Ultra is offered for Codex's delegating models only, as in the app.
+	if _, e := run("set", "--effort=ultra"); e == nil || !strings.Contains(e.Error(), "low, medium, high, xhigh, max") {
+		t.Fatalf("ultra accepted for gpt-5.5: %v", e)
+	}
+	if _, e := run("set", "--model=gpt-6.1-sol", "--effort=ultra"); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.Effort != "ultra" {
+		t.Fatalf("after choosing ultra effort %+v", got)
+	}
+	if _, e := run("set", "--model=gpt-5.5"); e != nil {
+		t.Fatal(e)
 	}
 	if _, e := run("set", "--effort=extreme"); e == nil {
 		t.Fatal("an unknown effort was accepted")
@@ -228,6 +263,12 @@ func TestReviewsCLI(t *testing.T) {
 	}
 	if got := show(); got.FixBackend != "claude" || got.FixModel != "sonnet" {
 		t.Fatalf("after choosing a fix agent %+v", got)
+	}
+	if _, e := run("set", "--fix-backend=codex", "--fix-effort=high"); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.FixBackend != "codex" || got.FixModel != "" || got.FixEffort != "high" {
+		t.Fatalf("after changing the fix agent %+v", got)
 	}
 	if _, e := run("set", "--fix-backend=cursor-agent"); e == nil {
 		t.Error("cursor-agent accepted for fixes")

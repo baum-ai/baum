@@ -851,3 +851,61 @@ func TestUnitScopersRefreshRescopesSprintsOfANewLength(t *testing.T) {
 		t.Fatalf("a new length ran the sprints %d times, want 2", window.runs)
 	}
 }
+
+// A refresh that runs nothing, as at the daemon's start, removes the units
+// of the scopers the settings have off: sprints and features after the
+// default turned them off.
+func TestUnitScopersRefreshRemovesTheUnitsOfScopersOffByDefault(t *testing.T) {
+	ctx := context.Background()
+	f, units, _ := newLinearFixture(t)
+	window := &countingRunner{}
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units,
+		Others: map[string]UnitRunner{WindowScoperName: window, FeatureScoperName: window}}
+	for i, name := range []string{WindowScoperName, FeatureScoperName, SessionScoperName} {
+		if _, err := units.ReplaceUnits(ctx, "o/r", name, []reviewgroups.Unit{{Title: name, Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(20 + i)}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.registry.settings.UnitScopers = nil
+	scopers.Refresh(ctx, "o/r", false)
+	got, _ := units.Units(ctx, "o/r", "")
+	if len(got) != 1 || got[0].Scoper != SessionScoperName || window.runs != 0 {
+		t.Fatalf("%d runs %+v", window.runs, got)
+	}
+}
+
+// With session goals off, turning the Agent sessions level off and on again
+// brings its units back; turning goals on runs the session scoper again.
+func TestUnitScopersBringSessionUnitsBackWhileGoalsAreOff(t *testing.T) {
+	ctx := context.Background()
+	f, units, _ := newLinearFixture(t)
+	session := &SessionScoper{Scopes: &Scopes{Store: f.store, Registry: f.registry, Config: f.capturer.Config, Backends: f.capturer.Backends, Home: f.home}, Units: units}
+	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Session: session}
+	f.registry.settings.UnitScopers = []string{SessionScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	before, _ := units.Units(ctx, "o/r", SessionScoperName)
+	if len(before) != 1 {
+		t.Fatalf("%+v", before)
+	}
+	f.registry.prefs.Decisions.Scope = new(false)
+	f.registry.settings.UnitScopers = []string{}
+	scopers.Refresh(ctx, "o/r", true)
+	if got, _ := units.Units(ctx, "o/r", SessionScoperName); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	f.registry.settings.UnitScopers = []string{SessionScoperName}
+	scopers.Refresh(ctx, "o/r", true)
+	if got, _ := units.Units(ctx, "o/r", SessionScoperName); len(got) != 1 || got[0].ID != before[0].ID {
+		t.Fatalf("%+v", got)
+	}
+	// Goals on again: a second session on the first one's pull request is
+	// joined to it by a unit call.
+	f.backend.document = `{"units":[{"title":"Session cache","intent":"Cache sessions.","kind":"feature","sessions":["s1","s2"],"pull_requests":[10]}]}`
+	scoped(t, f, "s2", []int{10})
+	scoped(t, f, "s3", []int{10})
+	f.registry.prefs.Decisions.Scope = nil
+	scopers.Refresh(ctx, "o/r", true)
+	if got, _ := units.Units(ctx, "o/r", SessionScoperName); f.backend.calls != 1 || len(got) != 2 {
+		t.Fatalf("calls=%d %+v", f.backend.calls, got)
+	}
+}

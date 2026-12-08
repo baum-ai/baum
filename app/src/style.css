@@ -2976,9 +2976,10 @@ dialog.local-dialog-wide {
 .settings-row-pick .settings-select {
   width: 100%;
 }
+/* Room for the longest level, "Extra high effort". */
 .settings-row-pick .settings-pick > .settings-effort {
   flex: none;
-  width: 9.5rem;
+  width: 11rem;
 }
 @container (max-width: 40rem) {
   .settings-row-pick {

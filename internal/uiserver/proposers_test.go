@@ -841,6 +841,20 @@ func TestProposalsBelongToTheOpenPage(t *testing.T) {
 	}
 }
 
+// An agent of its own that follows the reviews' says so in its Before,
+// rather than an empty backend, model and effort.
+func TestOwnAgentProposalsSayTheyFollowTheReviews(t *testing.T) {
+	f := newProposalFixture(t)
+	f.page(settingsAt("reviews")(f))
+	p, err := f.propose("propose_unit_reviews", map[string]any{"backend": "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(p.Before) != `{"backend":"Same as reviews"}` {
+		t.Fatalf("before %s", p.Before)
+	}
+}
+
 // A prompt proposal's Before is the scope's own text and the text it
 // inherits, so the person sees the change against the text that runs now.
 func TestPromptProposalsShowTheTextInUse(t *testing.T) {

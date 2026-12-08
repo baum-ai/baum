@@ -134,20 +134,6 @@ func newReviewsCommand() *cobra.Command {
 			}
 			backend = &b
 		}
-		var fixBackend *config.Backend
-		clearFix := false
-		if flags.Changed("fix-backend") {
-			v, _ := flags.GetString("fix-backend")
-			if strings.TrimSpace(v) == "" {
-				clearFix = true
-			} else {
-				b, e := config.ParseBackend(v)
-				if e != nil {
-					return e
-				}
-				fixBackend = &b
-			}
-		}
 		var decisionsBackend *config.Backend
 		if flags.Changed("decisions-backend") {
 			if v, _ := flags.GetString("decisions-backend"); strings.TrimSpace(v) != "" {
@@ -158,12 +144,15 @@ func newReviewsCommand() *cobra.Command {
 				decisionsBackend = &b
 			}
 		}
-		// The unit reviews' agent changes as PUT /api/automatic changes it.
-		var unit automatic.PreferencesInput
+		// The agents of fixes and unit reviews change as PUT /api/automatic
+		// changes them: another backend drops the model and effort chosen
+		// for the last one, unless they are given too.
+		var agents automatic.PreferencesInput
 		for _, f := range []struct {
 			flag   string
 			target **string
-		}{{"unit-backend", &unit.UnitBackend}, {"unit-model", &unit.UnitModel}, {"unit-effort", &unit.UnitEffort}} {
+		}{{"fix-backend", &agents.FixBackend}, {"fix-model", &agents.FixModel}, {"fix-effort", &agents.FixEffort},
+			{"unit-backend", &agents.UnitBackend}, {"unit-model", &agents.UnitModel}, {"unit-effort", &agents.UnitEffort}} {
 			if flags.Changed(f.flag) {
 				v, _ := flags.GetString(f.flag)
 				*f.target = &v
@@ -177,6 +166,10 @@ func newReviewsCommand() *cobra.Command {
 				v = ""
 			}
 			pullRequests = &v
+		}
+		cfg, e := config.Load(config.Overrides{})
+		if e != nil {
+			return e
 		}
 		r, e := open()
 		if e != nil {
@@ -194,17 +187,6 @@ func newReviewsCommand() *cobra.Command {
 				v = strings.TrimSpace(v)
 				next.Model = &v
 			}
-			if clearFix {
-				next.FixBackend, next.FixModel, next.FixEffort = nil, nil, nil
-			}
-			if fixBackend != nil {
-				next.FixBackend = fixBackend
-			}
-			if flags.Changed("fix-model") {
-				v, _ := flags.GetString("fix-model")
-				v = strings.TrimSpace(v)
-				next.FixModel = &v
-			}
 			if flags.Changed("fix-network") {
 				v, _ := flags.GetBool("fix-network")
 				next.FixNetwork = &v
@@ -212,7 +194,7 @@ func newReviewsCommand() *cobra.Command {
 			for _, f := range []struct {
 				flag   string
 				target **string
-			}{{"effort", &next.Effort}, {"fix-effort", &next.FixEffort}, {"decisions-effort", &next.Decisions.Effort}} {
+			}{{"effort", &next.Effort}, {"decisions-effort", &next.Decisions.Effort}} {
 				if flags.Changed(f.flag) {
 					v, _ := flags.GetString(f.flag)
 					if *f.target, invalid = config.ParseEffort(v); invalid != nil {
@@ -257,10 +239,13 @@ func newReviewsCommand() *cobra.Command {
 			if invalid = next.ValidateChange(p); invalid != nil {
 				return p
 			}
-			if unit != (automatic.PreferencesInput{}) {
-				if next, invalid = automatic.EditPreferences(next, unit); invalid != nil {
+			if agents != (automatic.PreferencesInput{}) {
+				if next, invalid = automatic.EditPreferences(next, agents); invalid != nil {
 					return p
 				}
+			}
+			if invalid = checkEfforts(flags.Changed, next, cfg); invalid != nil {
+				return p
 			}
 			return next
 		})
@@ -277,7 +262,7 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().String("model", "", "model for reviews the app generates (empty uses the backend's default)")
 	set.Flags().String("fix-backend", "", "agent that fixes pull requests: claude or codex (empty follows reviews again)")
 	set.Flags().String("fix-model", "", "model for fixes (empty uses the fix agent's default)")
-	efforts := strings.Join(config.Efforts, ", ")
+	efforts := strings.Join(config.Efforts, ", ") + " (ultra with Codex's delegating models only)"
 	set.Flags().String("effort", "", "reasoning effort for reviews: "+efforts+" (empty uses the agent's own)")
 	set.Flags().Bool("fix-network", true, "whether the fix agent's commands get network access")
 	set.Flags().String("fix-effort", "", "reasoning effort for fixes: "+efforts+" (empty uses the fix agent's own)")
@@ -294,6 +279,32 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().Bool("session-scope", true, "extract what each agent session set out to do, for review units (--session-scope=false turns it off)")
 	root.AddCommand(show, set)
 	return root
+}
+
+// checkEfforts refuses an effort a flag gives that its agent's model is not
+// offered (config.ModelEfforts), as the app's selectors offer them.
+func checkEfforts(changed func(flag string) bool, p repos.Preferences, cfg config.Config) error {
+	review := p.Resolve(cfg)
+	extraction := p.ResolveExtraction(review)
+	if p.Decisions.Backend != nil {
+		extraction.Backend = *p.Decisions.Backend
+	}
+	extraction.Model = ""
+	if p.Decisions.Model != nil {
+		extraction.Model = *p.Decisions.Model
+	}
+	for _, c := range []struct {
+		flag string
+		cfg  config.Config
+	}{{"effort", review}, {"fix-effort", p.ResolveFix(review)}, {"unit-effort", p.ResolveUnit(review)}, {"decisions-effort", extraction}} {
+		if !changed(c.flag) {
+			continue
+		}
+		if err := config.CheckModelEffort(c.cfg.Backend, c.cfg.Model, c.cfg.Effort); err != nil {
+			return fmt.Errorf("--%s: %w", c.flag, err)
+		}
+	}
+	return nil
 }
 
 func backendNames() []string {

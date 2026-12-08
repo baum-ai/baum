@@ -419,3 +419,23 @@ func TestDurationKeysCoverEveryDurationField(t *testing.T) {
 		t.Errorf("Duration fields %v, durationKeys %v", found, want)
 	}
 }
+
+func TestModelEffortsOfferUltraForDelegatingCodexModels(t *testing.T) {
+	if got := ModelEfforts(BackendCodex, "gpt-6.1-sol"); !slices.Contains(got, "ultra") {
+		t.Fatal(got)
+	}
+	for _, c := range []struct {
+		backend Backend
+		model   string
+	}{{BackendClaude, "claude-opus-5-5"}, {BackendCodex, "gpt-6-luna"}, {BackendCodex, ""}, {BackendAuto, ""}} {
+		if got := ModelEfforts(c.backend, c.model); !slices.Equal(got, []string{"low", "medium", "high", "xhigh", "max"}) {
+			t.Errorf("%s %s: %v", c.backend, c.model, got)
+		}
+	}
+	if CheckModelEffort(BackendClaude, "", "ultra") == nil || CheckModelEffort(BackendClaude, "", "") != nil || CheckModelEffort(BackendCodex, "gpt-6-astra", "ultra") != nil {
+		t.Fatal("checks")
+	}
+	if !slices.Equal(Efforts, []string{"low", "medium", "high", "xhigh", "max", "ultra"}) {
+		t.Fatal(Efforts)
+	}
+}

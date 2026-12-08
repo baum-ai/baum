@@ -410,7 +410,7 @@ func proposeTools() []Tool {
 		},
 	}, {
 		Name:        "propose_decision_capture",
-		Description: "Proposes a change to decision capture on the Settings page's Reviews section: on or off, whether it extracts each agent session's goal for review units (scope; off leaves existing session units as they are, no longer updated), the harness it runs with (backend: claude or codex; empty follows the reviews'), its model (empty for the harness's default) and effort. Only the fields given change. The person must have Settings open at Reviews. Nothing changes until the person saves the proposal.",
+		Description: "Proposes a change to decision capture on the Settings page's Reviews section: on or off, whether it extracts each agent session's goal for review units (scope; off makes session units only from the goals already read, and a new session gets none), the harness it runs with (backend: claude or codex; empty follows the reviews'), its model (empty for the harness's default) and effort. Only the fields given change. The person must have Settings open at Reviews. Nothing changes until the person saves the proposal.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"enabled":{"type":"boolean"},` +
 			`"scope":{"type":"boolean","description":"Extract each agent session's goal, for review units."},` +

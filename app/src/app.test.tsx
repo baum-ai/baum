@@ -1993,14 +1993,18 @@ it("edits the environment agents run with and shows server errors inline", async
   expect(section().textContent).toContain("Another row has this name");
   await type(names()[2]!, "EDITOR");
   await type(inputs()[5]!, "$HOME/bin/edit");
+  // Renamed, a hidden value goes with its row.
+  await type(names()[1]!, "ANTHROPIC_TOKEN");
+  expect(inputs()[3]!.placeholder).toBe("Set, hidden, ends in wxyz. Type to replace");
   expect(save().disabled).toBe(false);
   await act(async () => save().click());
-  // The hidden value is kept by name, never sent back.
+  // The hidden value is kept by its saved name, never sent back.
   expect(puts).toContainEqual({
     path: "/s/test-ns/api/settings/agent-env",
     body: {
       agent_env: { GIT_CONFIG_GLOBAL: "~/.gitconfig-agent", EDITOR: "$HOME/bin/edit" },
-      keep: ["ANTHROPIC_API_KEY"],
+      keep: [],
+      renamed: { ANTHROPIC_TOKEN: "ANTHROPIC_API_KEY" },
     },
   });
   expect(section().textContent).toContain("Saved.");
@@ -2445,7 +2449,7 @@ it("turns session goal extraction off and on, only while capture is on", async (
   // Absent, as from an older daemon, is on.
   expect(goals().checked).toBe(true);
   expect(goals().closest(".settings-row")!.textContent).toContain(
-    "Turned off, existing session units stay but are no longer updated.",
+    "Turned off, session units come only from the goals already read, and new sessions get none.",
   );
   await act(async () => goals().click());
   expect(puts.at(-1)).toEqual({

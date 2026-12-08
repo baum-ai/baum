@@ -925,6 +925,15 @@ func TestHandlerSavesReviewChoices(t *testing.T) {
 	if prefs.UnitBackend == nil || string(*prefs.UnitBackend) != "claude" || *prefs.UnitModel != "claude-opus-5-5" || *prefs.UnitEffort != "high" {
 		t.Fatalf("unit agent %+v", prefs)
 	}
+	// Another agent alone, as a proposal of the session panel sends it,
+	// drops the last one's model and effort.
+	if code := put(h.scheduler, `{"unit_backend":"codex"}`); code != 200 {
+		t.Fatal(code)
+	}
+	prefs, _ = h.registry.Preferences(context.Background())
+	if prefs.UnitBackend == nil || string(*prefs.UnitBackend) != "codex" || prefs.UnitModel != nil || prefs.UnitEffort != nil {
+		t.Fatalf("after another unit agent %+v", prefs)
+	}
 	if code := put(h.scheduler, `{"unit_backend":"","unit_model":"","unit_effort":""}`); code != 200 {
 		t.Fatal(code)
 	}

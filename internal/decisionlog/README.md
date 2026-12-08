@@ -1028,8 +1028,10 @@ leaves the signals the store holds (pull requests, commits, decisions).
   runs at a time.
 - **Gate.** It runs where decision capture runs (Gate, above) unless
   `preferences.decisions.scope` is false (Settings' "Extract session goals"
-  switch). It is on by default. While it is off the session scoper leaves
-  the repository's session units as they are, no longer updated.
+  switch). It is on by default. While it is off the session scoper makes
+  the repository's session units from the scopes already extracted and the
+  unit replies already stored, without a call: a component no stored reply
+  covers takes its leading session's scope.
 - **The call.** Backend, model, reservation and ledger are capture's (steps
   6 to 8), as a plain completion without tools, bounded to 2 minutes. The
   ledger records it with stage `session_scope`, item
@@ -1126,8 +1128,9 @@ requests they opened or made commits in form a unit.
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
   scheduler runs one thing at a time, and `Run` holds a lock, so one run
-  per repository (and one overall) goes at a time. A repository whose
-  session scope is off (Session scope, "Gate") is left as it is. A tile
+  per repository (and one overall) goes at a time. A repository not picked
+  is left as it is; one whose session scope is off (Session scope, "Gate")
+  gets its units from what is stored, without a call. A tile
   review calls `EnsureUnits` with its pull request's linked sessions: each
   one never scoped gets its scope through `Ensure`, and when any has a
   scope, `Run` scopes the repository again, so the pull request is in its
@@ -1355,10 +1358,13 @@ scheduler's units worker and readies a review's units:
   scopes of its pull request's sessions and runs the session scoper when
   any has one, and the other scopers that are on, whose Linear reads the
   cache mostly answers. A settings change runs the scopers turned on since
-  a repository's last run that have no units, and the time-window scoper
-  when the sprint length changed (or the change is the first since the
-  daemon started); Linear connecting runs the
-  Linear and time-window scopers too. Every 15 minutes the daemon runs the
+  a repository's last run that have no units, the time-window scoper
+  when the sprint length changed, and the session scoper when session
+  scope turned on, so its unit calls are made (each also when the change is
+  the first since the daemon started); Linear connecting runs the
+  Linear and time-window scopers too. When the daemon starts, a refresh
+  that runs no scoper removes the units of the scopers each repository has
+  off, such as sprints and features after the default turned them off. Every 15 minutes the daemon runs the
   time-window, feature and Linear scopers that are on (`RefreshScopers`):
   sprints move on with time and commits land without a session, features
   change as the feature log places pull requests, and new pull requests

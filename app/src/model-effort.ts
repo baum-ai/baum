@@ -10,7 +10,9 @@ export const effortLabels: Record<string, string> = {
   ultra: "Ultra",
 };
 
-/** CLI capabilities, rather than API-only reasoning settings. See the model
+/** CLI capabilities, rather than API-only reasoning settings; the daemon
+ *  and its CLI read the same levels from internal/config/efforts.json, which
+ *  this module's test checks. See the model
  *  and effort references in the desktop README. Models baum does not know
  *  get the standard levels, as does none (the agent's default); the agent
  *  handles one a model lacks. */

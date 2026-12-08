@@ -100,10 +100,15 @@ func (a LocalAPI) saveJobConcurrency(ctx context.Context, n int, check func(repo
 }
 
 // secretEnvName matches a variable name that holds a secret by convention:
-// it says secret or password anywhere, has a key, token or credential word,
-// or ends in auth. MAX_THINKING_TOKENS, KEYBOARD_LAYOUT, SSH_AUTH_SOCK and
-// GOPRIVATE stay shown.
-var secretEnvName = regexp.MustCompile(`(?i)SECRET|PASSWORD|PASSWD|(^|_)(TOKEN|API_?KEY|KEY|CREDENTIALS?)(_|$)|(^|_)AUTH$`)
+// it says secret or password anywhere, has a key, token, credential, PAT or
+// cookie word, or ends in auth or pass. MAX_THINKING_TOKENS,
+// KEYBOARD_LAYOUT, SSH_AUTH_SOCK and GOPRIVATE stay shown, and so does a
+// name of a path (pathEnvName).
+var secretEnvName = regexp.MustCompile(`(?i)SECRET|PASSWORD|PASSWD|(^|_)(TOKEN|API_?KEY|KEY|CREDENTIALS?|PAT|COOKIES?)(_|$)|(^|_)(AUTH|PASS)$`)
+
+// pathEnvName matches a variable name of a path, such as PRIVATE_KEY_PATH:
+// its value is where a secret is, not the secret.
+var pathEnvName = regexp.MustCompile(`(?i)_(PATH|FILE|DIR)$`)
 
 // maskAgentEnv is the agent environment as the Settings routes answer it:
 // a variable that looks secret (its name, or a secret the redactor finds in
@@ -133,7 +138,7 @@ func secretEnvValue(ctx context.Context, engine *redact.Engine, name, value stri
 	if value == "" {
 		return false
 	}
-	if secretEnvName.MatchString(name) || engine == nil {
+	if secretEnvName.MatchString(name) && !pathEnvName.MatchString(name) || engine == nil {
 		return true
 	}
 	spans, err := engine.FindContext(ctx, name+"="+value)
@@ -150,17 +155,25 @@ func secretEnvValue(ctx context.Context, engine *redact.Engine, name, value stri
 
 // keepAgentEnv is PUT /api/settings/agent-env's environment: env with each
 // variable of keep set to its value in current, the environment in force,
-// so a value the Settings routes never showed is kept without the app
-// sending it back.
-func keepAgentEnv(env map[string]string, keep []string, current map[string]string) (map[string]string, error) {
+// and each variable of renamed set to the value in current of the name it
+// had, so a value the Settings routes never showed is kept, also under a
+// new name, without the app sending it back.
+func keepAgentEnv(env map[string]string, keep []string, renamed map[string]string, current map[string]string) (map[string]string, error) {
 	next := maps.Clone(env)
 	if next == nil {
 		next = map[string]string{}
 	}
+	from := maps.Clone(renamed)
+	if from == nil {
+		from = map[string]string{}
+	}
 	for _, name := range keep {
-		value, ok := current[name]
+		from[name] = name
+	}
+	for name, old := range from {
+		value, ok := current[old]
 		if !ok {
-			return nil, fmt.Errorf("%s is not set, so its value cannot be kept", name)
+			return nil, fmt.Errorf("%s is not set, so its value cannot be kept", old)
 		}
 		if _, given := next[name]; given {
 			return nil, fmt.Errorf("%s is both given and kept", name)

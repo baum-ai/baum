@@ -765,14 +765,18 @@ func (p *Proposers) automaticTarget(name string) (*target, error) {
 	value := func(prefs repos.Preferences) any {
 		if name != agentcontext.TargetReviews {
 			saved := own(prefs)
+			// Following the reviews' agent, it has no model or effort of its
+			// own, and its Before says so, as the section does.
+			if saved.Backend == nil {
+				return struct {
+					Backend string `json:"backend"`
+				}{"Same as reviews"}
+			}
 			out := struct {
 				Backend string `json:"backend"`
 				Model   string `json:"model"`
 				Effort  string `json:"effort"`
-			}{}
-			if saved.Backend != nil {
-				out.Backend = string(*saved.Backend)
-			}
+			}{Backend: string(*saved.Backend)}
 			if saved.Model != nil {
 				out.Model = *saved.Model
 			}

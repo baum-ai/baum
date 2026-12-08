@@ -471,11 +471,13 @@ func (a LocalAPI) Handler() *LocalHandler {
 	})
 	// The app's agent environment replaces the config file's; an empty one
 	// goes back to the file's. Keep names the variables whose values, never
-	// shown (maskAgentEnv), stay as they are in force.
+	// shown (maskAgentEnv), stay as they are in force; Renamed maps a new
+	// name to the name whose value in force it takes.
 	mux.HandleFunc("PUT /api/settings/agent-env", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			AgentEnv map[string]string `json:"agent_env"`
 			Keep     []string          `json:"keep"`
+			Renamed  map[string]string `json:"renamed"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 		d := json.NewDecoder(r.Body)
@@ -490,7 +492,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 		}
 		var invalid error
 		prefs, err := a.Registry.UpdatePreferencesIf(r.Context(), func(p repos.Preferences) (repos.Preferences, error) {
-			env, err := keepAgentEnv(input.AgentEnv, input.Keep, p.Resolve(a.Config).AgentEnv)
+			env, err := keepAgentEnv(input.AgentEnv, input.Keep, input.Renamed, p.Resolve(a.Config).AgentEnv)
 			if err != nil {
 				invalid = err
 				return p, err

@@ -692,8 +692,11 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				}
 				// Sprints move on with time, features with the feature log and
 				// Linear units with the pull requests naming their issues:
-				// their scopers run again every unitRefresh.
+				// their scopers run again every unitRefresh. At the start a
+				// refresh runs none and removes the units of the scopers each
+				// repository has off, such as those a new default turned off.
 				go func() {
+					refreshUnits(ctx, registry, scopers, false)
 					ticker := time.NewTicker(unitRefresh)
 					defer ticker.Stop()
 					for {

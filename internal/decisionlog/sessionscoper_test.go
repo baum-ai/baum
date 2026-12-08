@@ -326,11 +326,57 @@ func TestSessionScoperCutsByOpenWork(t *testing.T) {
 	}
 }
 
-func TestSessionScoperLeavesARepositoryTurnedOff(t *testing.T) {
+// With session scope off, the units come from the stored scopes and unit
+// replies, without a model call.
+func TestSessionScoperBuildsFromStoredScopesWhileScopeIsOff(t *testing.T) {
+	ctx := context.Background()
+	f, scoper := newScoperFixture(t)
+	f.backend.document = `{"units":[{"title":"Session cache","intent":"Cache sessions in SQLite.","kind":"feature","sessions":["s1","s2"],"pull_requests":[10]}]}`
+	scoped(t, f, "a", []int{10})
+	scoped(t, f, "b", nil)
+	committed(t, f, "b", 10, "c1", "commit_ref")
+	if err := scoper.Run(ctx, "o/r"); err != nil || f.backend.calls != 1 {
+		t.Fatalf("%v calls=%d", err, f.backend.calls)
+	}
+	f.registry.prefs.Decisions.Scope = new(false)
+	// The stored reply names the unit; a new session gets its own unit from
+	// its scope.
+	scoped(t, f, "c", []int{11})
+	if _, err := scoper.Units.ReplaceUnits(ctx, "o/r", SessionScoperName, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	titles := func() []string {
+		units, _ := scoper.Units.Units(ctx, "o/r", SessionScoperName)
+		var out []string
+		for _, u := range units {
+			out = append(out, u.Title)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := titles(); !slices.Equal(got, []string{"Session cache", "Work of c"}) || f.backend.calls != 1 {
+		t.Fatalf("%v calls=%d", got, f.backend.calls)
+	}
+	// Work no reply covers takes its leading session's scope, still without
+	// a call.
+	scoped(t, f, "d", nil)
+	committed(t, f, "d", 11, "c2", "commit_ref")
+	if err := scoper.Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(); !slices.Equal(got, []string{"Session cache", "Work of c"}) || f.backend.calls != 1 {
+		t.Fatalf("%v calls=%d", got, f.backend.calls)
+	}
+}
+
+func TestSessionScoperLeavesARepositoryNotPicked(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
 	scoped(t, f, "a", []int{10})
-	f.registry.prefs.Decisions.Scope = new(false)
+	f.registry.picked = false
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}

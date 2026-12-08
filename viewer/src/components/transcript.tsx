@@ -459,6 +459,7 @@ const Turn = memo(function Turn({
         }}
         openActivity={available ? toggleActivity : undefined}
         open={openReply}
+        answering={session.outcome === "in progress" && prompt === session.prompts.at(-1)}
       />
       <TurnFooter
         prompt={prompt}
@@ -589,6 +590,7 @@ function AgentReplies({
   loadActivity,
   openActivity,
   open = false,
+  answering = false,
 }: {
   vendor: string;
   prompt: TranscriptPrompt;
@@ -599,6 +601,8 @@ function AgentReplies({
   openActivity?: () => void;
   /** Whether the turn's last reply is shown whole rather than folded. */
   open?: boolean;
+  /** Whether the agent is still on this turn, so a reply may yet come. */
+  answering?: boolean;
 }) {
   const log = useLogLayout();
   // The transcript says once that the replies are loading or missing.
@@ -651,7 +655,7 @@ function AgentReplies({
           <SystemNote>{omitted} not shown</SystemNote>
         )
       ) : null}
-      {prompt.replies.length === 0 && prompt.replies_omitted === 0 ? (
+      {prompt.replies.length === 0 && prompt.replies_omitted === 0 && !answering ? (
         <SystemNote>No text reply was recorded.</SystemNote>
       ) : null}
     </>

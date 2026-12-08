@@ -46,7 +46,7 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
     one: "Agent session",
     name: "Agent sessions",
     detail:
-      "A session's goal and the pull requests it opened or committed to. Off hides this repository's session units; Extract session goals in Settings › Reviews stops reading goals everywhere.",
+      "A session's goal and the pull requests it opened or committed to. Off hides this repository's session units until it is on again.",
   },
   {
     id: "feature",
