@@ -364,7 +364,7 @@ func replaceUnits(ctx context.Context, tx *sql.Tx, repository, scoper string, un
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	held, err := heldMembers(ctx, tx, repository)
+	held, err := heldMembers(ctx, tx, repository, scoper == ScoperStack)
 	if err != nil {
 		return nil, err
 	}
@@ -424,10 +424,13 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 }
 
 // heldMembers are the members of the units in repository a person took
-// over from any scoper, which no scoper's unit holds.
-func heldMembers(ctx context.Context, tx querier, repository string) (map[Ref]bool, error) {
+// over from any scoper, which no scoper's unit holds. With added, only the
+// members the person added to them (methodAdded): a stack keeps a pull
+// request a person's change of another unit did not take, so renaming,
+// removing or splitting takes nothing from it.
+func heldMembers(ctx context.Context, tx querier, repository string, added bool) (map[Ref]bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT m.type, m.ref FROM unit_members m JOIN units u ON u.id=m.unit_id
-WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0 AND u.chosen=1`, repository, ScoperManual)
+WHERE u.repository=? AND u.scoper=? AND u.taken_from!='' AND u.deleted=0 AND u.chosen=1 AND (? OR m.method=?)`, repository, ScoperManual, !added, methodAdded)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +452,7 @@ func (s *Store) heldDone(ctx context.Context, repository string) (map[Ref]bool, 
 	if s.Facts == nil {
 		return map[Ref]bool{}, nil
 	}
-	held, err := heldMembers(ctx, s.db, repository)
+	held, err := heldMembers(ctx, s.db, repository, false)
 	if err != nil {
 		return nil, err
 	}

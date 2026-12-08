@@ -386,8 +386,10 @@ func (h *UnitsAPI) issues(members []UnitIssue, pulls []UnitPullRequest, facts Me
 const namedConfidence = 0.9
 
 // readIssues answers POST /api/units/issues {"keys":[...]}: the Linear issues
-// Linear reads of at most maxIssueReads keys, by upper-case key. A key it
-// cannot read is absent.
+// Linear reads of at most maxIssueReads keys, by upper-case key, and as
+// unread the keys Linear could not be read for (not connected, or a failed
+// request: Cached still has no answer for them). A key Linear does not know
+// is in neither.
 func (h *UnitsAPI) readIssues(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Keys []string `json:"keys"`
@@ -395,11 +397,21 @@ func (h *UnitsAPI) readIssues(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	keys := req.Keys[:min(len(req.Keys), maxIssueReads)]
 	read := map[string]integrations.Issue{}
-	if h.Issues != nil && len(req.Keys) > 0 {
-		read = h.Issues(r.Context(), req.Keys[:min(len(req.Keys), maxIssueReads)])
+	if h.Issues != nil && len(keys) > 0 {
+		read = h.Issues(r.Context(), keys)
 	}
-	respond(w, http.StatusOK, map[string]any{"issues": read})
+	unread := []string{}
+	if h.Cached != nil && len(keys) > 0 {
+		_, missing := h.Cached(keys)
+		for _, key := range missing {
+			if _, ok := read[key]; !ok {
+				unread = append(unread, key)
+			}
+		}
+	}
+	respond(w, http.StatusOK, map[string]any{"issues": read, "unread": unread})
 }
 
 // pullState is an index entry's state in lower case, a merged one "merged";

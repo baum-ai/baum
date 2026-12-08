@@ -833,7 +833,9 @@ it("folds every repository GitHub could not refresh into one notice with one act
   await act(async () => root.render(<App />));
   const notices = [...node.querySelectorAll(".local-notice")];
   expect(notices).toHaveLength(1);
-  expect(notices[0]!.textContent).toContain("could not refresh 2 repositories from GitHub");
+  expect(notices[0]!.textContent).toContain(
+    "could not refresh acme/demo and acme/other from GitHub",
+  );
   expect(notices[0]!.querySelector("a")!.textContent).toBe("Open settings");
   expect(notices[0]!.querySelector("a")!.getAttribute("href")).toContain("page=settings");
 });

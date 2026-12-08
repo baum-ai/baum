@@ -3,6 +3,7 @@ package uiserver_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/baum-ai/baum/internal/decisionlog"
@@ -91,30 +92,39 @@ func fixtureUnitFacts(decided *decisionlog.Store) func(context.Context, string, 
 	}
 }
 
-// fixtureCachedIssues has read DEMO-42 lately and nothing else, so DEMO-41
-// and DEMO-99 are read when their unit is opened.
+// fixtureLinearRead holds the keys fixtureUnitIssues read, as the provider's
+// cache does: DEMO-41 found, any other key not found.
+var fixtureLinearRead sync.Map
+
+// fixtureCachedIssues has read DEMO-42 lately, and what fixtureUnitIssues
+// read since, so DEMO-41 and DEMO-99 are read when their unit is drawn.
 func fixtureCachedIssues(keys []string) (map[string]integrations.Issue, []string) {
 	found := map[string]integrations.Issue{}
 	var unread []string
 	for _, key := range keys {
-		if key == "DEMO-42" {
-			found[key] = integrations.Issue{Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL}
-		} else {
+		_, read := fixtureLinearRead.Load(key)
+		switch {
+		case key == "DEMO-42" || read && fixtureLinearIssues[key].Key != "":
+			found[key] = fixtureLinearIssues[key]
+		case !read:
 			unread = append(unread, key)
 		}
 	}
 	return found, unread
 }
 
+// fixtureLinearIssues are the issues the fixture's Linear knows.
+var fixtureLinearIssues = map[string]integrations.Issue{
+	"DEMO-41": {Key: "DEMO-41", Title: "Extract the review header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"},
+	"DEMO-42": {Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL},
+}
+
 // fixtureUnitIssues reads DEMO-41 and DEMO-42, as a connected Linear would.
 func fixtureUnitIssues(_ context.Context, keys []string) map[string]integrations.Issue {
-	known := map[string]integrations.Issue{
-		"DEMO-41": {Key: "DEMO-41", Title: "Extract the review header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"},
-		"DEMO-42": {Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL},
-	}
 	out := map[string]integrations.Issue{}
 	for _, key := range keys {
-		if issue, ok := known[key]; ok {
+		fixtureLinearRead.Store(key, true)
+		if issue, ok := fixtureLinearIssues[key]; ok {
 			out[key] = issue
 		}
 	}

@@ -99,19 +99,19 @@ export function useUnitEdit({
     : [];
   const removable = (ref: MemberRef) =>
     openWork.length > 1 || !openWork.includes(`${ref.type}:${ref.id}`);
-  const remove =
-    unit && members > 1
-      ? (ref: MemberRef) =>
-          void run(`${ref.type}:${ref.id}`, () =>
-            request(
-              path,
-              ref.type === "pull_request"
-                ? { members: group.members.filter((n) => String(n) !== ref.id) }
-                : { remove: [ref] },
-              "PATCH",
-            ),
-          )
-      : undefined;
+  // A unit's last open work shows Remove disabled, saying why.
+  const remove = unit
+    ? (ref: MemberRef) =>
+        void run(`${ref.type}:${ref.id}`, () =>
+          request(
+            path,
+            ref.type === "pull_request"
+              ? { members: group.members.filter((n) => String(n) !== ref.id) }
+              : { remove: [ref] },
+            "PATCH",
+          ),
+        )
+    : undefined;
   // Another grouping of the unit's work becomes the person's chosen unit,
   // and this one a candidate: they go on to its page. One that breaks up
   // other units asks first, naming them.
@@ -145,6 +145,11 @@ export function useUnitEdit({
   const combinable = others.filter(
     (g) => g.unit && g.id !== group.id && sameRepository(g.repository, group.repository),
   );
+  // Those Combine offers: units with open work (a unit of merged work alone
+  // adds nothing to review), by name.
+  const toCombine = combinable
+    .filter((g) => openPulls(g) > 0 || (g.unit?.commits ?? 0) > 0)
+    .sort((a, b) => a.name.localeCompare(b.name));
   // A pull request in another unit moves here from it; one that is the
   // last open work of a unit of the person's cannot: they combine instead.
   const holder = (number: number) => combinable.find((g) => g.members.includes(number));
@@ -218,7 +223,7 @@ export function useUnitEdit({
       >
         Rename
       </Button>
-      {combinable.length > 0 ? (
+      {toCombine.length > 0 ? (
         <Button
           variant="secondary"
           size="tiny"
@@ -275,7 +280,7 @@ export function useUnitEdit({
     />
   ) : dialog === "combine" ? (
     <CombineDialog
-      units={combinable}
+      units={toCombine}
       close={close}
       submit={async (other) => {
         await request(`${path}/combine`, { unit: other }, "POST");
@@ -334,7 +339,14 @@ function switchQuestion(group: ReviewGroup, other: Unit, others: ReviewGroup[]) 
   return `\u201c${other.title || "Review unit"}\u201d becomes your unit for its work, and \u201c${group.name}\u201d stays yours to switch back to. It breaks up ${list}, which share its pull requests: baum groups the rest of their work again.`;
 }
 
-/** Picks another unit of the repository to add to this one. */
+/** How many of a unit's pull requests are open. */
+function openPulls(g: ReviewGroup) {
+  return g.members.filter((n) => !g.unit?.merged?.includes(n) && !g.unit?.closed?.includes(n))
+    .length;
+}
+
+/** Picks another unit of the repository to add to this one; Filter narrows
+ *  the list by title or pull request number. */
 function CombineDialog({
   units,
   submit,
@@ -345,6 +357,14 @@ function CombineDialog({
   close: () => void;
 }) {
   const [picked, setPicked] = useState("");
+  const [filter, setFilter] = useState("");
+  const words = filter.trim().toLowerCase().replace(/^#/, "");
+  const shown = units.filter(
+    (g) =>
+      g.id === picked ||
+      g.name.toLowerCase().includes(words) ||
+      g.members.some((n) => String(n) === words),
+  );
   return (
     <FormDialog
       id="unit-combine-title"
@@ -356,19 +376,33 @@ function CombineDialog({
       close={close}
     >
       <label className="local-field-label">
+        Filter
+        <input
+          type="search"
+          className="local-field"
+          placeholder="Title or #number"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+      </label>
+      <label className="local-field-label">
         Unit to add
         <select
           className="local-field"
           value={picked}
           onChange={(event) => setPicked(event.target.value)}
         >
-          <option value="">Pick a unit…</option>
-          {units.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name} ({g.members.length}{" "}
-              {g.members.length === 1 ? "pull request" : "pull requests"})
-            </option>
-          ))}
+          <option value="">
+            {shown.length === 0 ? "No unit matches" : `Pick one of ${shown.length}…`}
+          </option>
+          {shown.map((g) => {
+            const open = openPulls(g);
+            return (
+              <option key={g.id} value={g.id}>
+                {g.name} ({open} open {open === 1 ? "pull request" : "pull requests"})
+              </option>
+            );
+          })}
         </select>
       </label>
     </FormDialog>

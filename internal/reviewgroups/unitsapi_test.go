@@ -104,11 +104,19 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 		t.Errorf("no pr: %d", code)
 	}
 
-	// The page reads the pending issues from Linear when the unit is opened.
+	// The page reads the pending issues from Linear. The read failed for
+	// DEMO-99, which nothing answers yet: it is unread, for the page to
+	// retry.
+	api.Cached = func(keys []string) (map[string]integrations.Issue, []string) {
+		return nil, []string{"DEMO-99"}
+	}
 	rec := httptest.NewRecorder()
 	api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/units/issues", strings.NewReader(`{"keys":["DEMO-99","DEMO-41"]}`)))
-	var read map[string]map[string]integrations.Issue
-	if err := json.Unmarshal(rec.Body.Bytes(), &read); err != nil || rec.Code != http.StatusOK || len(read["issues"]) != 1 || read["issues"]["DEMO-41"].Title != "Header" {
+	var read struct {
+		Issues map[string]integrations.Issue `json:"issues"`
+		Unread []string                      `json:"unread"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &read); err != nil || rec.Code != http.StatusOK || len(read.Issues) != 1 || read.Issues["DEMO-41"].Title != "Header" || !reflect.DeepEqual(read.Unread, []string{"DEMO-99"}) {
 		t.Errorf("issues read: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -333,8 +333,9 @@ test("a unit counts what is left to review and lists its done work apart", async
   await go(page, "page=inbox");
   const line = page.locator(".upnext-row", { hasText: group.name });
   await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
+  // #11, approved, counts as approved only, not also as what it waits on.
   await expect(line.locator(".upnext-row-sub")).toHaveText(
-    /^\d.* · acme\/demo · #10 in another row · 1 approved · 2 merged$/,
+    /^1 [^·]+ · acme\/demo · #10 in another row · 1 approved · 2 merged$/,
   );
   await shoot(page, "unit-done-inbox");
   // Its panel leads with what is left to review and marks the done work.
@@ -530,6 +531,8 @@ test("a unit's page shows its intent, members and review in each state", async (
   await page.reload();
   await expect(page.getByRole("heading", { name: "One pull request" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);
+  // Its open pull request is still merged from here.
+  await expect(page.getByRole("button", { name: "Merge…" })).toBeVisible();
   await page.getByRole("link", { name: "Open #7's review" }).click();
   await expect(page).toHaveURL(/pr=7$/);
 });

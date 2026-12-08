@@ -364,6 +364,9 @@ it("offers Retry where GitHub's answer could not be read or is not in yet", asyn
     );
   expect(box(1).disabled).toBe(false);
   expect(row(1)).toContain("Squash and merge");
+  // #1, listed ready, starts picked once Retry read it.
+  expect(box(1).checked).toBe(true);
+  expect(button("Merge 1 pull request")).toBeDefined();
   // GitHub has no merge state listed for #2 but says it can merge.
   expect(box(2).disabled).toBe(false);
   expect(row(2)).not.toContain("still working out");

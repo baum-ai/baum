@@ -14,6 +14,7 @@ import { appURL, request, splitDone, UNIT_SCOPERS, type PR, type UnitDone } from
 import { DecisionsRevision } from "./decisions";
 import { LinearIcon } from "./linked-issues";
 import { LoadingStatus } from "./nine-dots";
+import { RetryButton } from "./page-state";
 
 /** Why a member is in its unit, as the scoper or source that added it says. */
 type Why = { method: string; confidence: number; reason: string };
@@ -172,11 +173,12 @@ export const kindLabel: Record<string, string> = {
 
 /** What a "Part of" line's badge says of a unit: what grouped it, then its
  *  kind ("Linear issue · Fix"), so it does not read as a feature of the
- *  Features grouping. A unit of the person's names the grouping it came
- *  from. */
-export function unitPill({ scoper, taken_from, kind }: Unit) {
-  const grouping = UNIT_SCOPERS.find((s) => s.id === (scoper === "manual" ? taken_from : scoper));
-  return [grouping?.one, kindLabel[kind]].filter(Boolean).join(" · ");
+ *  Features grouping; a feature of that grouping says it once. A unit the
+ *  person changed says so ("Edited by you · Fix"), as its page does. */
+export function unitPill({ scoper, kind }: Unit) {
+  const grouping =
+    scoper === "manual" ? "Edited by you" : UNIT_SCOPERS.find((s) => s.id === scoper)?.one;
+  return [...new Set([grouping, kindLabel[kind]])].filter(Boolean).join(" · ");
 }
 
 /** The scoper that grouped a unit, in words: a unit of the person's says
@@ -210,9 +212,14 @@ const methodLabel: Record<string, string> = {
 /** The unit's Linear issues as the page shows them: a pending one waits for
  *  read (null while reading), then takes what Linear answered. A pending
  *  member Linear did not answer keeps its key; a pending issue a pull request
- *  only named is dropped, as it was no issue. `reading` marks one still
- *  waiting. */
-function shownIssues(issues: UnitIssue[], read: Record<string, LinearIssue> | null) {
+ *  only named is dropped when Linear found no such issue, as it was none,
+ *  and kept when Linear could not be read (`unread`). `reading` marks one
+ *  still waiting. */
+function shownIssues(
+  issues: UnitIssue[],
+  read: Record<string, LinearIssue> | null,
+  unread: string[] = [],
+) {
   // `asked` is the key the unit holds, which Linear may answer under another.
   return issues.flatMap((issue): (UnitIssue & { asked: string; reading?: boolean })[] => {
     const asked = issue.key;
@@ -220,7 +227,7 @@ function shownIssues(issues: UnitIssue[], read: Record<string, LinearIssue> | nu
     if (!read) return [{ ...issue, asked, reading: true }];
     const found = read[issue.key];
     if (found) return [{ ...issue, ...found, asked }];
-    return issue.method === "named_by" ? [] : [{ ...issue, asked }];
+    return issue.method === "named_by" && !unread.includes(issue.key) ? [] : [{ ...issue, asked }];
   });
 }
 
@@ -274,12 +281,11 @@ export function PartOf({
 }
 
 /** A unit's Linear issues as its page shows them. Issues not read from
- *  Linear lately are read once `active` (the unit opened), so the page never
- *  waits on Linear; a failed read is tried again when it is active next.
- *  `count` counts a key a pull request named before Linear read it, so the
- *  folded line counts what opening it lists: only a key Linear does not
- *  know drops out. */
-export function useUnitIssues(unit: Unit | null, active: boolean) {
+ *  Linear lately are read in the background once the unit is drawn, so the
+ *  page never waits on Linear and its folded count is what opening it lists.
+ *  A read that failed for some keys (`failed`) keeps them, and `retry` reads
+ *  them again. */
+export function useUnitIssues(unit: Unit | null) {
   const all = unit?.issues ?? [];
   const pending = all.filter((issue) => issue.pending).map((issue) => issue.key);
   // What Linear answered for these pending keys; a refetch that brings other
@@ -288,32 +294,40 @@ export function useUnitIssues(unit: Unit | null, active: boolean) {
   const [answered, setAnswered] = useState<{
     keys: string;
     issues: Record<string, LinearIssue>;
-    failed?: boolean;
+    unread: string[];
   } | null>(null);
-  const read = answered?.keys === pendingKeys ? answered.issues : null;
-  const wantsRead = active && pending.length > 0 && read === null;
-  useEffect(() => {
-    if (!active) setAnswered((a) => (a?.failed ? null : a));
-  }, [active]);
+  const current = answered?.keys === pendingKeys ? answered : null;
+  const wantsRead = pending.length > 0 && current === null;
   useEffect(() => {
     if (!wantsRead) return;
     const abort = new AbortController();
-    request<{ issues?: Record<string, LinearIssue> }>(
+    const keys = pendingKeys.split(",").slice(0, MAX_ISSUE_READS);
+    request<{ issues?: Record<string, LinearIssue>; unread?: string[] }>(
       "api/units/issues",
-      { keys: pendingKeys.split(",").slice(0, MAX_ISSUE_READS) },
+      { keys },
       "POST",
       abort.signal,
     )
       .then((answer) => {
-        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: answer.issues ?? {} });
+        if (!abort.signal.aborted)
+          setAnswered({
+            keys: pendingKeys,
+            issues: answer.issues ?? {},
+            unread: answer.unread ?? [],
+          });
       })
       .catch(() => {
-        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: {}, failed: true });
+        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: {}, unread: keys });
       });
     return () => abort.abort();
   }, [wantsRead, pendingKeys]);
-  const issues = shownIssues(all, read);
-  return { issues, count: issues.length };
+  const issues = shownIssues(all, current?.issues ?? null, current?.unread);
+  return {
+    issues,
+    count: issues.length,
+    failed: (current?.unread.length ?? 0) > 0,
+    retry: () => setAnswered(null),
+  };
 }
 
 /** One review unit, as `api/units/<id>` describes it: `unit` is null until
@@ -391,7 +405,8 @@ function UnitFold({
   const [open, setOpen] = useState(false);
   const id = useId();
   const pill = unitPill(unit);
-  const { issues, count: issueCount } = useUnitIssues(unit, open);
+  const issues = useUnitIssues(unit);
+  const issueCount = issues.count;
   return (
     <div className="local-group-fold local-unit">
       <div className="local-unit-line">
@@ -469,7 +484,7 @@ export function UnitMembers({
   children,
 }: {
   unit: Unit;
-  issues: ReturnType<typeof useUnitIssues>["issues"];
+  issues: ReturnType<typeof useUnitIssues>;
   repository: string;
   number?: number;
   linkPrefix: string;
@@ -600,9 +615,15 @@ export function UnitMembers({
           ))}
         </UnitList>
       ) : null}
-      {issues.length > 0 ? (
+      {issues.issues.length > 0 ? (
         <UnitList label="Linear issues">
-          {issues.map((issue) => (
+          {issues.failed ? (
+            <li className="local-unit-read-failed">
+              <span className="text-secondary">Some issues could not be read from Linear.</span>
+              <RetryButton onClick={issues.retry} />
+            </li>
+          ) : null}
+          {issues.issues.map((issue) => (
             <li key={issue.asked} className={row}>
               <span className="local-group-number inline-flex items-center gap-1.5">
                 <LinearIcon size={12} />
@@ -775,7 +796,8 @@ export function UnitAbout({
   const [editing, setEditing] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const id = useId();
-  const { issues, count: issueCount } = useUnitIssues(unit, open);
+  const issues = useUnitIssues(unit);
+  const issueCount = issues.count;
   useEffect(() => {
     if (!editing || !unit) return;
     const controls = panel.current?.querySelector<HTMLElement>(".local-unit-edit");
