@@ -1604,7 +1604,9 @@ sections have **Retry**, which queues a details job (`POST api/jobs` with
 and updates the same version in place; meanwhile they read "Writing details…".
 If the pull request has new commits (`head_changed`) the page says the details
 can't be retried and offers **Regenerate**; a details job that ends cancelled
-or failed shows why until dismissed. Repository settings, including automatic reviews, decision capture, backend and model overrides, are shared across registered clones.
+or failed shows why until dismissed. A review group's or unit's page does the
+same through the same code (`group` in place of `pr` in the job item), its
+retry blocked when a member has new commits or pull requests joined or left. Repository settings, including automatic reviews, decision capture, backend and model overrides, are shared across registered clones.
 GitHub discovery and the latest saved review's free evidence refresh periodically
 while the local server runs, including PR heads/states, checks, conversation,
 bot reports and local session links. Cached data loads immediately; offline,

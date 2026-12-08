@@ -1659,7 +1659,8 @@ function jobsOf(entry: Pick<Entry, "pull_request">, jobs: Job[]): Job[] {
 }
 /** What a fix or chat job is called: the Jobs list and transcript page title. */
 export function jobName(job: Job): string {
-  if (job.kind === "details") return `Details of #${job.pr}`;
+  if (job.kind === "details")
+    return `Details of ${job.group ? job.group_name || job.group : `#${job.pr}`}`;
   return job.kind === "chat" ? `Question on #${job.pr}` : fixName(job.fix ?? {});
 }
 /** The PR's latest fix job, an active one first. */
@@ -1689,9 +1690,17 @@ function prJob(entry: Entry, jobs: Job[], kind: (job: Job) => boolean): Job | un
   const ofThePR = jobsOf(entry, jobs);
   return ofThePR.findLast((job) => matches(job) && isActiveJob(job)) ?? ofThePR.findLast(matches);
 }
-/** The group's latest active job, else its latest job. */
+/** The group's latest active review job, else its latest one. A retry of its
+ *  review's details is not one: see groupDetailsJob. */
 export function groupJob(group: Pick<ReviewGroup, "id">, jobs: Job[]): Job | undefined {
-  const matches = (job: Job) => job.group === group.id;
+  return ofGroup(group, jobs, (job) => !job.kind);
+}
+/** The group's latest retry of its review's details, an active one first. */
+export function groupDetailsJob(group: Pick<ReviewGroup, "id">, jobs: Job[]): Job | undefined {
+  return ofGroup(group, jobs, (job) => job.kind === "details");
+}
+function ofGroup(group: Pick<ReviewGroup, "id">, jobs: Job[], kind: (job: Job) => boolean) {
+  const matches = (job: Job) => job.group === group.id && kind(job);
   return jobs.findLast((job) => matches(job) && isActiveJob(job)) ?? jobs.findLast(matches);
 }
 /** "a", "a and b", "a, b and c". */

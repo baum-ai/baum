@@ -387,6 +387,62 @@ func TestPrepareGroupReadsEveryMemberAndNeedsTheirReviews(t *testing.T) {
 	}
 }
 
+// A retry of a group's failed section details is prepared like one of a pull
+// request's, with what wrote the version, and blocked when a member's head
+// or the members moved, the version is not the latest, or nothing failed.
+func TestPrepareDetailsChecksAGroupVersion(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	group, err := groups.Create(ctx, "owner/repo", "Release train", []int{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveReview(t, clone.CommonDir, 1)
+	saveReview(t, clone.CommonDir, 2)
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Groups = groups
+	version := 0
+	put := func(heads [2]string, details string) {
+		t.Helper()
+		version++
+		document := fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":%q},{"number":2,"head_sha":%q}]},"sections":[{"id":"sec_a","details":%q}]}`, version, heads[0], heads[1], details)
+		v := store.Version{Metadata: store.Metadata{Version: version, Head: heads[0], Backend: "claude", Model: "claude-opus-5-5"}, Document: []byte(document)}
+		if err := groups.Put(ctx, group.ID, version-1, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := Item{Clone: clone.ID, Group: group.ID, Kind: KindDetails, Version: 1}
+	put([2]string{"first", "old"}, "failed")
+	if p, _, err := local.Prepare(ctx, item); err != nil || p.BlockedReason != ReasonHeadChanged {
+		t.Fatalf("a moved member: %+v %v", p, err)
+	}
+	put([2]string{"first", "first"}, "failed")
+	if p, _, err := local.Prepare(ctx, item); err != nil || p.BlockedReason != ReasonVersionChanged {
+		t.Fatalf("an older version: %+v %v", p, err)
+	}
+	item.Version = 2
+	p, _, err := local.Prepare(ctx, item)
+	if err != nil || p.BlockedReason != "" || p.Group != group.ID || p.Backend != "claude" || p.Model != "claude-opus-5-5" || p.Version != 2 {
+		t.Fatalf("retry: %+v %v", p, err)
+	}
+	if err := local.confirmed(ctx, p); err != nil {
+		t.Fatalf("confirmed: %v", err)
+	}
+	put([2]string{"first", "first"}, "complete")
+	item.Version = 3
+	if p, _, err := local.Prepare(ctx, item); err != nil || p.BlockedReason != ReasonNothingToRetry {
+		t.Fatalf("nothing failed: %+v %v", p, err)
+	}
+	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: group.ID, PR: 1, Kind: KindDetails, Version: 3}); err == nil {
+		t.Fatal("a retry naming a group and a pull request was accepted")
+	}
+}
+
 func TestGroupReviewTimeoutGrowsWithMembers(t *testing.T) {
 	for _, c := range []struct {
 		members int

@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -202,28 +203,34 @@ const (
 )
 
 // prepareDetails prepares a retry of the failed section details of the
-// latest version, item.Version: the pull request's review preparation, with
-// the backend and model that wrote the version, blocked when the pull
-// request's head moved since, the version is no longer the latest, or none
-// of its sections failed.
+// latest version, item.Version, of a pull request's review or of a group's
+// or unit's (item.Group): its review preparation, with the backend and model
+// that wrote the version, blocked when the pull request's head (a member's
+// head, or the members) moved since, the version is no longer the latest, or
+// none of its sections failed.
 func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string, error) {
-	if item.Group != "" || item.PR <= 0 || item.Version <= 0 {
+	if (item.Group == "") != (item.PR > 0) || item.Version <= 0 {
 		return Prepared{}, "", errors.New("invalid details retry")
 	}
-	p, version, e := l.Prepare(ctx, Item{Clone: item.Clone, PR: item.PR})
+	p, version, e := l.Prepare(ctx, Item{Clone: item.Clone, PR: item.PR, Group: item.Group})
 	if e != nil {
 		return Prepared{}, "", e
 	}
 	p.Item = item
-	c, e := l.clone(ctx, item.Clone)
-	if e != nil {
-		return Prepared{}, "", e
+	var latest store.Version
+	if item.Group != "" {
+		latest, e = l.Groups.Latest(ctx, item.Group)
+	} else {
+		c, err := l.clone(ctx, item.Clone)
+		if err != nil {
+			return Prepared{}, "", err
+		}
+		versions, err := store.Open(c.CommonDir, "", false)
+		if err != nil {
+			return Prepared{}, "", err
+		}
+		latest, e = versions.Latest(ctx, store.Key{Repository: p.Repository, Number: item.PR})
 	}
-	versions, e := store.Open(c.CommonDir, "", false)
-	if e != nil {
-		return Prepared{}, "", e
-	}
-	latest, e := versions.Latest(ctx, store.Key{Repository: p.Repository, Number: item.PR})
 	if e != nil && !errors.Is(e, store.ErrNotFound) {
 		return Prepared{}, "", e
 	}
@@ -231,7 +238,7 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	switch {
 	case e != nil || latest.Metadata.Version != item.Version:
 		p.BlockedReason = ReasonVersionChanged
-	case latest.Metadata.Head != p.HeadSHA:
+	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && !reviewedMembers(latest.Document, p.Members)):
 		p.BlockedReason = ReasonHeadChanged
 	case p.BaseSHA != "" && latest.Metadata.Base != p.BaseSHA:
 		p.BlockedReason = ReasonBaseChanged
@@ -242,7 +249,7 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 		return p, version, nil
 	}
 	// The details are written by what wrote the rest of the version.
-	cfg, e := l.resolve(ctx)
+	cfg, e := l.resolveReview(ctx, item.Group != "")
 	if e != nil {
 		return Prepared{}, "", e
 	}
@@ -256,6 +263,30 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	}
 	p.Backend, p.Model = selected.Backend.Name(), selected.Model
 	return p, version, nil
+}
+
+// reviewedMembers reports whether a group version's document reviewed exactly
+// members (Prepared.Members), each at its head.
+func reviewedMembers(document []byte, members string) bool {
+	var doc struct {
+		Stack struct {
+			Members []struct {
+				Number  int    `json:"number"`
+				HeadSHA string `json:"head_sha"`
+			} `json:"members"`
+		} `json:"stack"`
+	}
+	if json.Unmarshal(document, &doc) != nil {
+		return false
+	}
+	reviewed := make([]string, 0, len(doc.Stack.Members))
+	for _, m := range doc.Stack.Members {
+		reviewed = append(reviewed, strconv.Itoa(m.Number)+"@"+m.HeadSHA)
+	}
+	current := strings.Split(members, ",")
+	slices.Sort(reviewed)
+	slices.Sort(current)
+	return slices.Equal(reviewed, current)
 }
 
 // pull is what preparation reads of a pull request from GitHub.
@@ -565,9 +596,12 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		}
 	}
 	var result generate.Result
-	if p.Kind == KindDetails {
+	switch {
+	case p.Kind == KindDetails && group != nil:
+		result, e = completeStaged(ctx, groupVersions{l.Groups, p.Group}, manager, p, options)
+	case p.Kind == KindDetails:
 		result, e = l.completeDetails(ctx, versions, manager, key, p, options)
-	} else {
+	default:
 		result, e = generate.Publish(ctx, published, key, options, func(r generate.Result) *float64 {
 			return list.BackendOutcomeCost(name, r.Outcome.Model, r.Outcome)
 		})
@@ -624,10 +658,68 @@ func (l *Local) completeDetails(ctx context.Context, versions *store.Store, mana
 	if o.V2 != nil {
 		return l.completeV2Details(ctx, versions, manager, key, p, o, latest)
 	}
+	return completeStaged(ctx, pullVersions{versions, key}, manager, p, o)
+}
+
+// detailsVersions are the versions a details retry completes: a pull
+// request's (pullVersions) or a group's or unit's (groupVersions).
+type detailsVersions interface {
+	Latest(ctx context.Context) (store.Version, error)
+	Get(ctx context.Context, version int) (store.Version, error)
+	// CompleteCurrent replaces the latest version's document, failing with
+	// store.ErrConflict when previous is no longer the latest as it was.
+	CompleteCurrent(ctx context.Context, previous store.Version, document []byte) error
+}
+
+type pullVersions struct {
+	*store.Store
+	key store.Key
+}
+
+func (v pullVersions) Latest(ctx context.Context) (store.Version, error) {
+	return v.Store.Latest(ctx, v.key)
+}
+
+func (v pullVersions) Get(ctx context.Context, version int) (store.Version, error) {
+	return v.Store.Get(ctx, v.key, version)
+}
+
+func (v pullVersions) CompleteCurrent(ctx context.Context, previous store.Version, document []byte) error {
+	return v.Store.CompleteCurrent(ctx, v.key, previous, document)
+}
+
+type groupVersions struct {
+	groups *reviewgroups.Store
+	id     string
+}
+
+func (v groupVersions) Latest(ctx context.Context) (store.Version, error) {
+	return v.groups.Latest(ctx, v.id)
+}
+
+func (v groupVersions) Get(ctx context.Context, version int) (store.Version, error) {
+	return v.groups.Version(ctx, v.id, version)
+}
+
+func (v groupVersions) CompleteCurrent(ctx context.Context, previous store.Version, document []byte) error {
+	return v.groups.CompleteCurrent(ctx, v.id, previous, document)
+}
+
+// completeStaged is completeDetails for a staged (baum.review/1) version,
+// a pull request's or a group's: it continues the version (generate.Options
+// Continue) and splices the sections written into its latest bytes.
+func completeStaged(ctx context.Context, versions detailsVersions, manager *githubauth.Manager, p Prepared, o generate.Options) (generate.Result, error) {
+	latest, e := versions.Latest(ctx)
+	if e != nil {
+		return generate.Result{}, e
+	}
+	if latest.Metadata.Version != p.Version {
+		return generate.Result{}, ErrSuperseded
+	}
 	// The version was reconciled with the one before it, and so is its
 	// completion.
 	if p.Version > 1 {
-		earlier, e := versions.Get(ctx, key, p.Version-1)
+		earlier, e := versions.Get(ctx, p.Version-1)
 		if e != nil {
 			return generate.Result{}, e
 		}
@@ -659,7 +751,7 @@ func (l *Local) completeDetails(ctx context.Context, versions *store.Store, mana
 		return result, nil
 	}
 	for range 2 {
-		current, e := versions.Latest(ctx, key)
+		current, e := versions.Latest(ctx)
 		if e != nil {
 			return result, e
 		}
@@ -673,7 +765,7 @@ func (l *Local) completeDetails(ctx context.Context, versions *store.Store, mana
 		if findings := validator.ValidateStored(spliced, nil); len(findings) > 0 {
 			return result, &generate.Error{Category: generate.CategoryInternal, Err: errors.New("the completed version is not a valid stored document")}
 		}
-		write := func() error { return versions.CompleteCurrent(ctx, key, current, spliced) }
+		write := func() error { return versions.CompleteCurrent(ctx, current, spliced) }
 		if manager != nil {
 			e = manager.WithIdentity(ctx, write)
 		} else {

@@ -349,6 +349,38 @@ it("keeps what a page read when a later read fails", async () => {
   expect(node.textContent).toContain("The daemon is not answering.");
   expect(node.textContent).not.toContain("Couldn't load");
 });
+it("keeps saying a read failed when a read of other parts queued behind it succeeds", async () => {
+  const listeners = new Map<string, () => void>();
+  vi.stubGlobal(
+    "EventSource",
+    class {
+      addEventListener(name: string, listener: () => void) {
+        listeners.set(name, listener);
+      }
+      close() {}
+    },
+  );
+  history.replaceState(null, "", "/s/test-ns/?page=jobs");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).not.toContain("The daemon is not answering.");
+  // The jobs read fails only once a read of other parts has queued behind it.
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (!path.endsWith("api/jobs")) return original(path, init);
+      await gate;
+      return Response.json({ message: "The daemon is not answering." }, { status: 500 });
+    }),
+  );
+  await act(async () => listeners.get("index")!());
+  await act(async () => listeners.get("automatic")!());
+  await act(async () => release());
+  expect(node.textContent).toContain("The daemon is not answering.");
+  expect(node.textContent).not.toContain("Couldn't load jobs");
+});
 it("shows actionable launch authorization failure", async () => {
   fail = true;
   await act(async () => root.render(<App />));

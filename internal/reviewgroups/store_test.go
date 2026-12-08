@@ -278,3 +278,53 @@ func TestMembersFileNotesSectionsWithoutDetails(t *testing.T) {
 		t.Fatalf("a failed section lost its risks: %+v", sections[0])
 	}
 }
+
+// A details retry completes the latest version in place, only while it is
+// unchanged and still the latest, and never changes its identity.
+func TestCompleteCurrentReplacesTheLatestDocument(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	g, err := s.Create(ctx, "acme/demo", "Release train", []int{7, 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 2}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1}}
+	saved := groupReview(t, "acme/demo", 1, reviewed...)
+	if err := s.Put(ctx, g.ID, 0, saved); err != nil {
+		t.Fatal(err)
+	}
+	with := func(edit func(map[string]any)) []byte {
+		var doc map[string]any
+		if err := json.Unmarshal(saved.Document, &doc); err != nil {
+			t.Fatal(err)
+		}
+		edit(doc)
+		out, _ := json.Marshal(doc)
+		return out
+	}
+	completed := with(func(d map[string]any) { d["sections"] = []any{map[string]any{"id": "sec_a", "details": "written"}} })
+	if err := s.CompleteCurrent(ctx, g.ID, saved, with(func(d map[string]any) { d["stack"].(map[string]any)["members"] = []any{} })); err == nil {
+		t.Fatal("a completion that changed the stack was stored")
+	}
+	if err := s.CompleteCurrent(ctx, g.ID, saved, with(func(d map[string]any) { d["review"].(map[string]any)["version"] = 2 })); err == nil {
+		t.Fatal("a completion that changed the version was stored")
+	}
+	if err := s.CompleteCurrent(ctx, g.ID, saved, completed); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.Latest(ctx, g.ID)
+	if err != nil || string(latest.Document) != string(completed) || latest.Metadata != saved.Metadata {
+		t.Fatalf("latest %s %+v %v", latest.Document, latest.Metadata, err)
+	}
+	// The saved bytes changed: completing them again conflicts.
+	if err := s.CompleteCurrent(ctx, g.ID, saved, completed); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale completion: %v", err)
+	}
+	// So does completing a version that is no longer the latest.
+	if err := s.Put(ctx, g.ID, 1, groupReview(t, "acme/demo", 2, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteCurrent(ctx, g.ID, latest, completed); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("older version: %v", err)
+	}
+}

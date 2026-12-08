@@ -290,8 +290,8 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		}
 	}
 	stagedPrompts = markedStagedPrompts{stagedPrompts}
-	if o.Continue != nil && (!staged || o.Group != nil) {
-		return result, errors.New("only a staged run of a pull request continues a saved version")
+	if o.Continue != nil && !staged {
+		return result, errors.New("only a staged run continues a saved version")
 	}
 	now := o.Now
 	if now == nil {
@@ -455,7 +455,9 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		if o.Group != nil {
 			continued.OpenHunks = openHunks(o.Group.Members, hunkMembers, b.Diff)
 		}
-		if o.Group != nil && len(o.Group.MemberSections) > 0 {
+		// A continued group review reuses its own version's details: the
+		// sections that failed took none from the members' reviews.
+		if o.Group != nil && len(o.Group.MemberSections) > 0 && o.Continue == nil {
 			if continued.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff, hunkMembers); err != nil {
 				return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))
 			}

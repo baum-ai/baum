@@ -608,8 +608,6 @@ function Workspace({ url }: { url: UrlState }) {
       parts?: readonly ReloadPart[];
     } = {}) => {
       for (const part of parts) reloadPending.current.add(part);
-      for (const part of failedParts.current) reloadPending.current.add(part);
-      failedParts.current.clear();
       if (reloadInFlight.current && !restart) return reloadInFlight.current;
       reloadAbort.current?.abort();
       const abort = new AbortController();
@@ -622,6 +620,10 @@ function Workspace({ url }: { url: UrlState }) {
         while (reloadPending.current.size > 0 && !signal.aborted) {
           const want = reloadPending.current;
           reloadPending.current = new Set();
+          // A read queued behind one that failed reads the failed parts too,
+          // so its success can't clear the error while they are still failing.
+          for (const part of failedParts.current) want.add(part);
+          failedParts.current.clear();
           let groupsFailure = "";
           try {
             const skip = Promise.resolve(undefined);
@@ -2887,6 +2889,8 @@ function jobPRTitle(entries: Entry[], job: Job | undefined) {
 /** How a job is named to assistive technology and in its menu. */
 function jobLabel(job: Job) {
   if (job.kind === "feature_build") return `Feature build of ${job.repository}`;
+  if (job.group && job.kind === "details")
+    return `${jobName(job)}, ${job.unit ? "review unit" : "review group"}`;
   if (job.group)
     return `${job.unit ? "Review unit" : "Review group"} ${job.group_name || job.group}`;
   return `${jobName(job)} of ${job.repository} #${job.pr}`;

@@ -628,27 +628,8 @@ export function LocalReview({
   // A page without a review shows the draft as soon as there is one; one with
   // a saved version keeps showing that version until the new one is saved.
   const showingDraft = draft !== null && !doc && entry.version_count === 0;
-  // The failed sections of the latest saved version, which a retry writes
-  // again; they read as being written while that job runs.
-  const failedSections = useMemo(
-    () =>
-      doc?.sections
-        .filter((s) => s.derived?.state !== "stale" && sectionDetails(s) === "failed")
-        .map((s) => s.id) ?? [],
-    [doc],
-  );
-  const retrying =
-    isActiveJob(detailsJob) &&
-    (detailsJob?.version === undefined || detailsJob.version === doc?.review.version);
-  const shownDocument = useMemo(
-    () =>
-      showingDraft
-        ? draft
-        : retrying && doc && failedSections.length > 0
-          ? retried(doc, failedSections)
-          : doc,
-    [showingDraft, draft, retrying, doc, failedSections],
-  );
+  const details = useDetailsRetry(doc, detailsJob, { clone, pr: pr.number }, changed);
+  const shownDocument = showingDraft ? draft : details.shown;
   // Where "Where this fits" reads the files it names, whole, at the head of
   // the version on screen. A draft is no saved version, so the daemon has no
   // document to read its files for.
@@ -789,92 +770,27 @@ export function LocalReview({
     // through `latestHost` and `reloadTiles` when called.
     [showingDraft, commenting, toast],
   );
-  // Why the last retry did not write the details, said until it is dismissed.
-  const [headChanged, setHeadChanged] = useState(false);
-  const [retryError, setRetryError] = useState("");
-  const [confirmingIsolation, setConfirmingIsolation] = useState(false);
-  const [retryStarting, setRetryStarting] = useState(false);
-  const isolationDialog = useModal(confirmingIsolation);
-  const [watchedDetails, setWatchedDetails] = useState("");
-  useEffect(() => {
-    if (detailsJob && isActiveJob(detailsJob)) setWatchedDetails(detailsJob.id);
-  }, [detailsJob?.id, detailsJob?.state]);
-  const retryDetails = async (confirmIsolation = false) => {
-    if (!doc) return;
-    setHeadChanged(false);
-    setRetryError("");
-    setRetryStarting(true);
-    try {
-      await request("api/jobs", {
-        items: [{ clone, pr: pr.number, kind: "details", version: doc.review.version }],
-        mode: "single",
-        ...(confirmIsolation ? { confirm_isolation: true } : {}),
-      });
-      setConfirmingIsolation(false);
-      await changed();
-    } catch (e) {
-      if (e instanceof LocalRequestError && e.code === "isolation_required") {
-        setConfirmingIsolation(true);
-        return;
-      }
-      if (
-        e instanceof LocalRequestError &&
-        (e.code === "head_changed" || e.code === "base_changed")
-      )
-        setHeadChanged(true);
-      else setRetryError(e instanceof Error ? e.message : "The details could not be retried.");
-    } finally {
-      setRetryStarting(false);
-    }
-  };
   // What the saved review lacks: sections' details and the context. A review
   // from before contexts existed lacks one without having failed to write it,
   // so only the job that published the review says that.
-  const missing = failedSections.length;
   const contextMissing =
     Boolean(doc) &&
     !doc?.summary.context &&
     job?.context_failed === true &&
     job.state === "completed";
   const gaps =
-    !doc || showingDraft || viewedVersion || (!missing && !contextMissing) ? null : (
-      <Notice>
-        {retrying
-          ? "Writing the details that couldn't be written."
-          : [
-              missing
-                ? `${missing === 1 ? "1 section" : `${missing} sections`} couldn't be written.`
-                : "",
-              contextMissing ? "The codebase context couldn't be written." : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-      </Notice>
+    !doc || showingDraft || viewedVersion ? null : (
+      <DetailsGaps retry={details} contextMissing={contextMissing} />
     );
   const retryNotices = (
-    <>
-      {headChanged ? (
-        <Alert>
-          This pull request changed since this review (new commits on it or on its base), so its
-          details can't be retried. Regenerate the review instead.{" "}
-          <Button variant="secondary" size="compact" disabled={generating} onClick={generate}>
-            Regenerate
-          </Button>
-        </Alert>
-      ) : null}
-      {retryError ? <Alert>{retryError}</Alert> : null}
-      {detailsJob &&
-      detailsJob.id === watchedDetails &&
-      !isActiveJob(detailsJob) &&
-      detailsJob.state !== "completed" ? (
-        <div className="local-job-outcome">
-          <GenerationOutcome job={detailsJob} compact />
-          <Button variant="secondary" size="compact" onClick={() => setWatchedDetails("")}>
-            Dismiss
-          </Button>
-        </div>
-      ) : null}
-    </>
+    <DetailsRetryNotices
+      retry={details}
+      regenerate={
+        <Button variant="secondary" size="compact" disabled={generating} onClick={generate}>
+          Regenerate
+        </Button>
+      }
+    />
   );
   const sessionsVersion = viewedDocument?.review.version;
   useEffect(() => {
@@ -1124,8 +1040,8 @@ export function LocalReview({
                 }
                 contextPending={contextPending}
                 onRetryDetails={
-                  doc && !showingDraft && !generating && failedSections.length > 0
-                    ? () => retryDetails()
+                  doc && !showingDraft && !generating && details.failed.length > 0
+                    ? () => details.retry()
                     : undefined
                 }
                 steps={steps}
@@ -1595,30 +1511,11 @@ export function LocalReview({
         {updating ? (
           <UpdateBranchDialog entry={entry} close={() => setUpdating(false)} updated={changed} />
         ) : null}
-        {confirmingIsolation ? (
-          <dialog
-            ref={isolationDialog}
-            onCancel={() => setConfirmingIsolation(false)}
-            aria-labelledby="retry-isolation-title"
-          >
-            <h2 id="retry-isolation-title" className="text-lg font-semibold">
-              Review code from outside your team?
-            </h2>
-            <p className="my-3">
-              This pull request comes from a fork or from an author without write access. Retrying
-              its details runs your agent on its code. Only continue if you trust it, or if your
-              agent runs in an isolated environment.
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="compact" onClick={() => setConfirmingIsolation(false)}>
-                Cancel
-              </Button>
-              <Button size="compact" disabled={retryStarting} onClick={() => retryDetails(true)}>
-                {retryStarting ? "Starting…" : "Retry anyway"}
-              </Button>
-            </div>
-          </dialog>
-        ) : null}
+        <DetailsRetryDialog retry={details}>
+          This pull request comes from a fork or from an author without write access. Retrying its
+          details runs your agent on its code. Only continue if you trust it, or if your agent runs
+          in an isolated environment.
+        </DetailsRetryDialog>
       </AttachmentUrlProvider>
     </ReviewBoundary>
   );
@@ -1640,6 +1537,175 @@ function pullRequestLines(
 
 /** The document with its failed sections marked as being written while a
  *  retry of their details runs. */
+/** A retry of the failed section details of a saved version: a pull
+ *  request's (`target.pr`) or a group's or unit's (`target.group`). */
+export type DetailsRetry = ReturnType<typeof useDetailsRetry>;
+
+/** The failed section details of `doc`, the latest saved version, and their
+ *  retry, `job` being the latest retry of them: while it runs, they read as
+ *  being written (`shown`). */
+export function useDetailsRetry(
+  doc: ReviewDocument | null,
+  job: Job | undefined,
+  target: { clone: string; pr?: number; group?: string },
+  changed: () => Promise<void>,
+) {
+  const failed = useMemo(
+    () =>
+      doc?.sections
+        .filter((s) => s.derived?.state !== "stale" && sectionDetails(s) === "failed")
+        .map((s) => s.id) ?? [],
+    [doc],
+  );
+  const retrying =
+    isActiveJob(job) && (job?.version === undefined || job.version === doc?.review.version);
+  const shown = useMemo(
+    () => (retrying && doc && failed.length > 0 ? retried(doc, failed) : doc),
+    [retrying, doc, failed],
+  );
+  // Why the last retry did not write the details, said until it is dismissed.
+  const [headChanged, setHeadChanged] = useState(false);
+  const [error, setError] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [watched, setWatched] = useState("");
+  useEffect(() => {
+    if (job && isActiveJob(job)) setWatched(job.id);
+  }, [job?.id, job?.state]);
+  const retry = async (confirmIsolation = false) => {
+    if (!doc) return;
+    setHeadChanged(false);
+    setError("");
+    setStarting(true);
+    try {
+      await request("api/jobs", {
+        items: [{ ...target, kind: "details", version: doc.review.version }],
+        mode: "single",
+        ...(confirmIsolation ? { confirm_isolation: true } : {}),
+      });
+      setConfirming(false);
+      await changed();
+    } catch (e) {
+      if (e instanceof LocalRequestError && e.code === "isolation_required") {
+        setConfirming(true);
+        return;
+      }
+      if (
+        e instanceof LocalRequestError &&
+        (e.code === "head_changed" || e.code === "base_changed")
+      )
+        setHeadChanged(true);
+      else setError(e instanceof Error ? e.message : "The details could not be retried.");
+    } finally {
+      setStarting(false);
+    }
+  };
+  return {
+    failed,
+    retrying,
+    shown,
+    retry,
+    job,
+    group: Boolean(target.group),
+    headChanged,
+    error,
+    confirming,
+    starting,
+    cancelConfirm: () => setConfirming(false),
+    // The outcome of the retry this page started or saw running, until
+    // dismissed.
+    outcome: job && job.id === watched && !isActiveJob(job) && job.state !== "completed",
+    dismiss: () => setWatched(""),
+  };
+}
+
+/** What the saved review lacks, sections' details and the context, or that
+ *  they are being written again. */
+export function DetailsGaps({
+  retry,
+  contextMissing = false,
+}: {
+  retry: DetailsRetry;
+  contextMissing?: boolean;
+}) {
+  const missing = retry.failed.length;
+  if (!missing && !contextMissing) return null;
+  return (
+    <Notice>
+      {retry.retrying
+        ? "Writing the details that couldn't be written."
+        : [
+            missing
+              ? `${missing === 1 ? "1 section" : `${missing} sections`} couldn't be written.`
+              : "",
+            contextMissing ? "The codebase context couldn't be written." : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+    </Notice>
+  );
+}
+
+/** Why a retry of the details did not start or did not write them. */
+export function DetailsRetryNotices({
+  retry,
+  regenerate,
+}: {
+  retry: DetailsRetry;
+  regenerate: ReactNode;
+}) {
+  return (
+    <>
+      {retry.headChanged ? (
+        <Alert>
+          {retry.group
+            ? "Pull requests changed since this review (new commits, or pull requests joined or left), so its details can't be retried. Regenerate the review instead."
+            : "This pull request changed since this review (new commits on it or on its base), so its details can't be retried. Regenerate the review instead."}{" "}
+          {regenerate}
+        </Alert>
+      ) : null}
+      {retry.error ? <Alert>{retry.error}</Alert> : null}
+      {retry.outcome && retry.job ? (
+        <div className="local-job-outcome">
+          <GenerationOutcome job={retry.job} compact />
+          <Button variant="secondary" size="compact" onClick={retry.dismiss}>
+            Dismiss
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** Asks before a retry runs the agent on code from outside the team;
+ *  `children` say whose. */
+export function DetailsRetryDialog({
+  retry,
+  children,
+}: {
+  retry: DetailsRetry;
+  children: ReactNode;
+}) {
+  const dialog = useModal(retry.confirming);
+  if (!retry.confirming) return null;
+  return (
+    <dialog ref={dialog} onCancel={retry.cancelConfirm} aria-labelledby="retry-isolation-title">
+      <h2 id="retry-isolation-title" className="text-lg font-semibold">
+        Review code from outside your team?
+      </h2>
+      <p className="my-3">{children}</p>
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="compact" onClick={retry.cancelConfirm}>
+          Cancel
+        </Button>
+        <Button size="compact" disabled={retry.starting} onClick={() => void retry.retry(true)}>
+          {retry.starting ? "Starting…" : "Retry anyway"}
+        </Button>
+      </div>
+    </dialog>
+  );
+}
+
 function retried(doc: ReviewDocument, ids: string[]): ReviewDocument {
   const copy: ReviewDocument = {
     ...doc,

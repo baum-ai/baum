@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -700,6 +701,37 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return ErrConflict
+	}
+	return nil
+}
+
+// CompleteCurrent replaces the document of the group's latest version,
+// previous, with document, the same version with failed section details
+// written (a details retry), only while previous is still the latest and
+// unchanged; otherwise it fails with store.ErrConflict. The document must keep
+// the version's identity: its repository, version, generation time and stack.
+func (s *Store) CompleteCurrent(ctx context.Context, id string, previous store.Version, document []byte) error {
+	type identity struct {
+		Review struct {
+			Repository  string `json:"repository"`
+			Version     int    `json:"version"`
+			GeneratedAt string `json:"generated_at"`
+		} `json:"review"`
+		Stack any `json:"stack"`
+	}
+	var before, after identity
+	if previous.Metadata.Version <= 0 || !json.Valid(document) || json.Unmarshal(previous.Document, &before) != nil || json.Unmarshal(document, &after) != nil {
+		return errors.New("invalid completion of the group review")
+	}
+	if before.Review != after.Review || before.Review.Version != previous.Metadata.Version || !reflect.DeepEqual(before.Stack, after.Stack) {
+		return errors.New("completion changed the group review's identity")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE versions SET document=? WHERE group_id=? AND version=? AND document=? AND version=(SELECT MAX(version) FROM versions WHERE group_id=?)`, document, id, previous.Metadata.Version, []byte(previous.Document), id)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("%w; complete it again using the latest document", store.ErrConflict)
 	}
 	return nil
 }

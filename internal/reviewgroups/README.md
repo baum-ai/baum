@@ -49,7 +49,14 @@ Generation itself runs through the job queue (`internal/jobs`) and
   review time limit plus half of it for each member after the first, at
   most three times it (15 minutes for two members with the default 10). It
   is written in stages like a pull request's; its job serves drafts
-  (`GET /api/jobs/{id}/draft`), which the group page does not show yet.
+  (`GET /api/jobs/{id}/draft`), which the group page shows while a first
+  review runs, as a pull request's page does.
+- A version published with sections whose details failed is completed as a
+  pull request's is: a details job (`kind: "details"` with `group` and the
+  version) writes them again against the same members and heads, and
+  `CompleteCurrent` replaces the latest version's document in place, only
+  while it is unchanged and keeps its identity and stack. A member that moved,
+  or pull requests that joined or left, block the retry (`head_changed`).
 - A group review is **outdated** when its latest version covered a different
   set of members, or a member's head (from discovery) differs from the head
   the version reviewed. An unknown current head is not outdated.

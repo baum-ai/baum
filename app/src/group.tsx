@@ -28,6 +28,7 @@ import {
   generateGroup,
   groupKind,
   groupDocumentRequest,
+  groupDetailsJob,
   groupJob,
   isActiveJob,
   request,
@@ -42,7 +43,16 @@ import {
 } from "./api";
 import { PullRequestState } from "./inbox";
 import { CloneActions } from "./repositories";
-import { CancelJob, GenerationOutcome, ReviewJob, useJobDraft } from "./review";
+import {
+  CancelJob,
+  DetailsGaps,
+  DetailsRetryDialog,
+  DetailsRetryNotices,
+  GenerationOutcome,
+  ReviewJob,
+  useDetailsRetry,
+  useJobDraft,
+} from "./review";
 import { ConfirmDialog, NameDialog } from "./group-dialogs";
 import { Notice, PageBar, RefreshButton, type RefreshRun, usePageRefreshAction } from "./shell";
 import { StackOverview, type StackMember } from "./stack-overview";
@@ -377,6 +387,14 @@ function GroupReviewPage({
   // Kept the same while the draft is, as the viewer reads its document by
   // identity.
   const shownDraft = useMemo(() => draft && readKind(draft), [draft, unitKind]);
+  // The latest version's failed section details, retried as a pull
+  // request's are; they read as being written while the retry runs.
+  const details = useDetailsRetry(
+    doc,
+    groupDetailsJob(group, jobs),
+    { clone: clone?.id ?? "", group: group.id },
+    changed,
+  );
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [provenance, setProvenance] = useState<Provenance[]>([]);
@@ -717,7 +735,7 @@ function GroupReviewPage({
           });
           return true;
         }}
-        document={showingDraft ? shownDraft : doc}
+        document={showingDraft ? shownDraft : details.shown}
         liveThreads={(shown) =>
           sameRepository(shown.review.repository, group.repository) ? threadsNow : null
         }
@@ -731,6 +749,11 @@ function GroupReviewPage({
         loadVersion={showingDraft ? undefined : loadVersion}
         versionsFailed={
           historyFailed && !showingDraft ? { retry: () => setRetry((n) => n + 1) } : undefined
+        }
+        onRetryDetails={
+          doc && clone && !showingDraft && !generating && details.failed.length > 0
+            ? () => void details.retry()
+            : undefined
         }
         steps={steps}
         // Every file of the stack's change, as GitHub's Files changed shows
@@ -1170,6 +1193,8 @@ function GroupReviewPage({
                 <Button onClick={() => setRetry((n) => n + 1)}>Retry review</Button>
               </Alert>
             ) : null}
+            {doc && !viewedVersion ? <DetailsGaps retry={details} /> : null}
+            <DetailsRetryNotices retry={details} regenerate={regenerate} />
           </>
         }
         places={places}
@@ -1213,6 +1238,11 @@ function GroupReviewPage({
           Delete this review group? The pull requests and their saved reviews are kept.
         </ConfirmDialog>
       ) : null}
+      <DetailsRetryDialog retry={details}>
+        One of these pull requests comes from a fork or from an author without write access.
+        Retrying the review's details runs your agent on its code. Only continue if you trust it, or
+        if your agent runs in an isolated environment.
+      </DetailsRetryDialog>
       {confirming ? (
         <ConfirmDialog
           title="Review code from outside your team?"

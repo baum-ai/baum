@@ -567,6 +567,71 @@ test("a unit's first review shows its draft as each stage is written", async ({ 
   await shoot(page, "unit-draft");
 });
 
+test("a unit's failed section details are retried, and read as being written meanwhile", async ({
+  page,
+}) => {
+  const answers: Answers = { groups: [unitGroup({ versions: 1 })], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  // The saved unit review's sec_retry failed its details. (The fixture's
+  // review of #7 stands in for it, with that review's version.)
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/document`),
+    async (route) => {
+      const review = (await savedReview(route)) as { sections: { id: string; details?: string }[] };
+      for (const section of review.sections)
+        if (section.id === "sec_retry") section.details = "failed";
+      await route.fulfill({ json: review });
+    },
+  );
+  const posts: unknown[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith("/api/jobs"),
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const body = route.request().postDataJSON() as { items: { version: number }[] };
+      posts.push(body);
+      answers.jobs = [
+        {
+          id: "details-job",
+          clone: "",
+          repository: "acme/demo",
+          pr: 0,
+          state: "running",
+          phase: "review",
+          calls: 0,
+          tokens: 0,
+          repairs: 0,
+          actual_cost_usd: null,
+          group: ID,
+          unit: true,
+          kind: "details",
+          version: body.items[0]!.version,
+        },
+      ];
+      await route.fulfill({ json: { jobs: answers.jobs } });
+    },
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}&pane=section&section=sec_retry`);
+  await expect(page.getByText("1 section couldn't be written.")).toBeVisible();
+  await expect(page.getByText("Details unavailable")).toBeVisible();
+  await shoot(page, "unit-details-failed");
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Writing the details that couldn't be written.")).toBeVisible();
+  await expect(page.getByText("Writing details…")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  // The unit's review is not being generated again: Regenerate stays.
+  await expect(page.getByRole("button", { name: "Regenerate" })).toBeEnabled();
+  expect(posts).toEqual([
+    {
+      items: [expect.objectContaining({ group: ID, kind: "details", version: expect.any(Number) })],
+      mode: "single",
+    },
+  ]);
+  await shoot(page, "unit-details-retrying");
+});
+
 test("a unit with nothing to review of its own says why, without Generate", async ({ page }) => {
   const answers: Answers = {
     groups: [unitGroup({ versions: 0 })],
