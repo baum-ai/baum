@@ -413,12 +413,13 @@ export function setupSave(settings: ReviewSettings, saved: ReviewSettings): Revi
 }
 
 /** The review model and effort setup shows for backend: the saved ones while
- *  it is the saved agent, else the agent's default and its own effort. */
+ *  it is the saved agent, or the one a saved "auto" picks, else the agent's
+ *  default and its own effort. */
 export function savedModelFor(
   backend: string,
   saved: ReviewSettings | null,
 ): Pick<ReviewSettings, "model" | "effort"> {
-  return saved?.backend === backend
+  return backend && saved && (saved.backend === backend || saved.backend === "auto")
     ? { model: saved.model, effort: saved.effort ?? "" }
     : { model: "", effort: "" };
 }

@@ -357,11 +357,13 @@ it("keeps the saved model and effort while the saved agent is the one shown", ()
     pull_requests: "both" as const,
   };
   expect(savedModelFor("codex", saved)).toEqual({ model: "gpt-6.1-sol", effort: "ultra" });
-  // Another agent, or an auto choice, starts at the agent's default.
-  expect(savedModelFor("claude", saved)).toEqual({ model: "", effort: "" });
-  expect(savedModelFor("codex", { ...saved, backend: "auto", model: "" })).toEqual({
+  // A saved auto keeps its model and effort for the agent it picks.
+  expect(savedModelFor("claude", { ...saved, backend: "auto", model: "" })).toEqual({
     model: "",
-    effort: "",
+    effort: "ultra",
   });
+  // Another agent, or none, starts at the agent's default.
+  expect(savedModelFor("claude", saved)).toEqual({ model: "", effort: "" });
+  expect(savedModelFor("", saved)).toEqual({ model: "", effort: "" });
   expect(savedModelFor("codex", null)).toEqual({ model: "", effort: "" });
 });

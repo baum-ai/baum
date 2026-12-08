@@ -129,11 +129,7 @@ export function Setup() {
         const draft = unknown
           ? { ...settings, backend }
           : shownFix({ ...settings, backend }, detected);
-        if (!backend || (settings.backend !== "auto" && settings.backend !== backend)) {
-          draft.model = "";
-          draft.effort = "";
-        }
-        setReviews(withModel(draft));
+        setReviews(withModel({ ...draft, ...savedModelFor(backend, settings) }));
         setSavedReviews(settings);
       })
       .catch((cause) => {
