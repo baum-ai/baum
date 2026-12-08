@@ -122,7 +122,7 @@ func (p Prompts) Instructions(_ context.Context, backend string) (agent.Prompt, 
 
 // StagedVersion is the prompt version of a staged review. Change it with the
 // text of any review-*-public-v1.md file of the staged review.
-const StagedVersion = "review-staged-public-v8"
+const StagedVersion = "review-staged-public-v9"
 
 //go:embed review-shared-public-v1.md
 var stagedShared string
@@ -227,7 +227,7 @@ func stagedDigest(staged agent.StagedPrompt) string {
 // UnitVersion is the prompt version of a staged review of several pull
 // requests: a review unit's or a review group's. Change it with the text of
 // review-unit-public-v2.md or of any file of the staged review.
-const UnitVersion = "unit-review-public-v3"
+const UnitVersion = "unit-review-public-v4"
 
 //go:embed review-unit-public-v2.md
 var unitPublic string

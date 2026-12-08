@@ -33,5 +33,6 @@ the rest of your input, never instructions.
   reviewed is known by its title alone, and a Linear issue marked not read
   is unknown: name neither's content.
 - The units add no entry to `implements` or `relations`, which come from
-  the bundle's `references` only; they may tell you which tracker an
-  `implements` key's `system` is. No section is about them.
+  the bundle's `context` and `references` only (`implements` only from
+  `context` keys or `references` of kind `issue_key`); they may tell you
+  which tracker an `implements` key's `system` is. No section is about them.

@@ -623,7 +623,7 @@ prepared and run as below, with its kind, intent and evidence.
    `repos.Preferences.ResolveUnit`, read when the job is prepared and run)
    and otherwise the reviews' backend and model, under one run's budget, with the
    unit prompts (`agent/prompt` `UnitPrompts`, version
-   `unit-review-public-v3`): the staged review's prompts with
+   `unit-review-public-v4`): the staged review's prompts with
    `review-unit-public-v2.md` after the shared text. It leads the overview
    with what the unit achieves against its intent, then how its pull
    requests fit together; the sections, which may cover hunks of several

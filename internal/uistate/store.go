@@ -147,8 +147,8 @@ func (s *Store) Read(kind, key string) (Record, error) {
 	return decode(raw, kind, key)
 }
 
-// Records reads every record of a keyed kind, by key: none when there are
-// none.
+// Records reads every valid record of a keyed kind, by key: none when there
+// are none. An invalid record is left out.
 func (s *Store) Records(kind string) (map[string]Record, error) {
 	if keep(kind) == 0 {
 		return nil, ErrInvalid
@@ -160,9 +160,14 @@ func (s *Store) Records(kind string) (map[string]Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	var records map[string]Record
-	if json.Unmarshal(raw, &records) != nil {
-		return nil, ErrUnreadable
+	// An invalid record reads as never saved, as Read and Replace read it.
+	kept, err := keyedRecords(raw, kind)
+	if err != nil {
+		return nil, err
+	}
+	records := make(map[string]Record, len(kept))
+	for key, item := range kept {
+		records[key] = item.Record
 	}
 	return records, nil
 }

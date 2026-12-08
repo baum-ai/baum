@@ -2634,7 +2634,7 @@ hosted service does, with its private prompts. `StaticPrompts` is a fixed
 implementation for tests and simple hosts. The prompt is per backend because
 each backend submits its result differently. `UnitPrompts` is the staged
 prompt of a review of several pull requests, a review group's or a review
-unit's (`unit-review-public-v3`): the staged review's prompts with
+unit's (`unit-review-public-v4`): the staged review's prompts with
 `review-unit-public-v2.md` after the shared text, which says how its bundle,
 per-member checkout and `members.json` differ, what the review leads with,
 that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
@@ -2662,7 +2662,7 @@ says how to use the review units the pull request is in, as the tile
 overview does; the outline is sent it, after the source excerpts and the unit
 context (`agent.StagedRun.UnitContext`), only when the pull request is in a
 unit. The module's `prompt.StagedPrompts`
-(`review-staged-public-v8`) embeds `review-shared-public-v1.md` (the stages
+(`review-staged-public-v9`) embeds `review-shared-public-v1.md` (the stages
 and what each writes, so none repeats another, plus the ground rules,
 inputs, checks, anchors, writing and calibration of `review-public-v6.md`)
 and `review-outline-public-v1.md`, `review-details-public-v1.md` and

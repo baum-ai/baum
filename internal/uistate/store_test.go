@@ -463,3 +463,28 @@ func TestActivityRecordsUnreadCountsPerPullRequest(t *testing.T) {
 		}
 	}
 }
+
+// Records leaves out an invalid record and still returns the valid ones.
+func TestRecordsSkipInvalidRecords(t *testing.T) {
+	s := store(t)
+	save(t, s, "review", "acme/demo#1", 0, "first-client-uuid:1", draft)
+	raw, err := appdb.Read(s.Path, "ui", "review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &records); err != nil {
+		t.Fatal(err)
+	}
+	records["acme/demo#2"] = json.RawMessage(`{"revision":"one"}`)
+	if raw, err = json.Marshal(records); err != nil {
+		t.Fatal(err)
+	}
+	if err = appdb.Write(s.Path, "ui", "review", raw); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Records("review")
+	if err != nil || len(got) != 1 || got["acme/demo#1"].Revision != 1 {
+		t.Fatalf("records: %+v %v", got, err)
+	}
+}
