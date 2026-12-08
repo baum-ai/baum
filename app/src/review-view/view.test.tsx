@@ -1227,6 +1227,20 @@ describe("Code", () => {
     expect(nav.textContent).toContain("devices.go");
   });
 
+  it("clears the search with its button, the field keeping the focus", async () => {
+    const container = await page("pane=tile&tile=code");
+    const nav = filesNav(container);
+    const clear = () => nav.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]');
+    expect(clear()).toBeNull();
+    await type(searchField(container), "zzz-nothing");
+    expect(nav.textContent).toContain("No files match");
+    await click(clear()!);
+    expect(searchField(container).value).toBe("");
+    expect(window.document.activeElement).toBe(searchField(container));
+    expect(nav.textContent).toContain("devices.go");
+    expect(clear()).toBeNull();
+  });
+
   it("moves through the matches with the arrows before Enter opens one", async () => {
     const container = await page("pane=tile&tile=code");
     await type(searchField(container), ".go");

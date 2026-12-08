@@ -123,6 +123,10 @@ test("a name hovered for a moment shows what it is, with its actions", async ({ 
   );
   await expect(page.getByRole("list", { name: "Code intelligence" })).toContainText("Go");
   await expect(page.getByRole("list", { name: "Code intelligence" })).toContainText("ready");
+  // Ready is said for a few seconds, then the line goes.
+  await expect(page.getByRole("list", { name: "Code intelligence" })).toHaveCount(0, {
+    timeout: 8000,
+  });
   await expect(page.locator(`tr[data-new-line="26"]`)).toBeVisible();
   await hover(page, 26, "remoteRoutes");
   const popover = page.getByRole("dialog", { name: "About remoteRoutes" });

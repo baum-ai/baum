@@ -3539,7 +3539,8 @@ builds the rail's model (the sections and the file list) from it.
   in order (`rmgo` finds `remote.go`), without regard to case
   (`file-search.ts`); the matched characters of a name are marked. A search
   opens every directory of the tree that holds a match, hides the rest, and
-  says "No files match" when there is none. `/` (and `⌘P` on a Mac, where
+  says "No files match" when there is none. A **Clear search** button at the
+  field's end, while it holds text, empties it and leaves the focus there. `/` (and `⌘P` on a Mac, where
   Ctrl+P is the app's ↑) focuses the field; `↓` and `↑` move through the
   matches, `Enter` opens the one marked (the first), and `Escape` clears the
   field, then leaves it. Beside the search, a **filter** button opens a menu
@@ -3631,7 +3632,10 @@ builds the rail's model (the sections and the file list) from it.
   (outside the repository), so Back returns to the place left, at the scroll it
   was left at. A status line above the file search says, per language of the pull
   request, installing, starting, indexing, ready or unavailable (the reason in
-  its tooltip), read again every 2 s while one is not ready; when a language
+  its tooltip), read again every 2 s while one is not ready. A language says
+  ready for 4 s after it becomes ready, then goes from the line (and the line
+  with it once every language has), once per review while the page is open, so
+  coming back to the tab does not say it again; the other states stay. When a language
   server or its toolchain is missing (`missing: true`), it shows a **Set up**
   link to Settings › Reviews (`#language-support`). Settings › Reviews includes
   a **Language support** section (`settings-language-support.tsx`, backed by

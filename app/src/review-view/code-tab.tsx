@@ -11,7 +11,7 @@ import pluralize from "pluralize";
 import { CodeDiff, type CodeDiffFile, type CodeDiffHunk } from "@baum/viewer/components/code-diff";
 import { cn, FOCUS_RING } from "@baum/viewer/components/classnames";
 import { CARD_LABEL } from "@baum/viewer/components/editorial";
-import { ChevronDownIcon, SearchIcon } from "@baum/viewer/components/icons";
+import { ChevronDownIcon, CloseIcon, SearchIcon } from "@baum/viewer/components/icons";
 import { COMPARED_PANE } from "@baum/viewer/components/review-history";
 import { fieldClassName } from "@baum/viewer/components/primitive-classes";
 import { JumpLink } from "@baum/viewer/components/review-parts";
@@ -409,8 +409,28 @@ export function CodeTab({
                   setCursor(0);
                 }}
                 onKeyDown={onSearchKey}
-                className={cn(fieldClassName(), "w-full py-1 pl-8 text-base")}
+                className={cn(fieldClassName(), "w-full py-1 pl-8 text-base", query && "pr-8")}
               />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  title="Clear search"
+                  // The field keeps the focus, ready for the next search.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setQuery("");
+                    setCursor(0);
+                    search.current?.focus();
+                  }}
+                  className={cn(
+                    "absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded-sm text-tertiary hover:bg-surface-pressed hover:text-primary",
+                    FOCUS_RING,
+                  )}
+                >
+                  <CloseIcon size={12} />
+                </button>
+              ) : null}
             </div>
             <FileFilterButton files={files} list={list} filter={filter} onChange={setFilter} />
           </div>
