@@ -896,12 +896,12 @@ type trackedBackend struct {
 	// live is what each run in progress has reported so far
 	// (agent.Request.Usage), by the order the runs started in: a staged
 	// review runs several at once. liveAt is when it was last reported.
-	live   map[int][]agent.UsageAttempt
-	runs   int
+	live map[int][]agent.UsageAttempt
+	runs int
 	// running counts the calls in progress.
 	running int
-	liveAt time.Time
-	phase  string
+	liveAt  time.Time
+	phase   string
 	// transcript, when set, keeps every call's steps, each call marked by a
 	// "call" entry; marked counts them.
 	transcript func(agent.TranscriptEntry)

@@ -367,10 +367,10 @@ func (a LocalAPI) Handler() *LocalHandler {
 		}
 		env, masked := maskAgentEnv(r.Context(), cfg.AgentEnv)
 		writeJSON(w, struct {
-			Backend        config.Backend    `json:"backend"`
-			Model          string            `json:"model"`
-			Budgets        config.Budgets    `json:"budgets"`
-			Caps           map[string]int    `json:"caps"`
+			Backend config.Backend `json:"backend"`
+			Model   string         `json:"model"`
+			Budgets config.Budgets `json:"budgets"`
+			Caps    map[string]int `json:"caps"`
 			// AgentEnv holds every variable's name; a secret's value is
 			// left out ("") and AgentEnvMasked says it is set.
 			AgentEnv       map[string]string `json:"agent_env"`
