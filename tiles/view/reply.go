@@ -31,6 +31,8 @@ type ReplyDiagram struct {
 	Nodes   []replyNode     `json:"nodes,omitempty"`
 	Edges   []replyEdge     `json:"edges,omitempty"`
 	Subject *string         `json:"subject,omitempty"`
+	// Mermaid is a mermaid tile's diagram, in Mermaid's language.
+	Mermaid *string `json:"mermaid,omitempty"`
 }
 
 type replyPathStep struct {
@@ -228,6 +230,8 @@ func diagramSchema(kind string) string {
               "properties": {"from": %s, "to": %s, "label": %s, "tone": %s, "dashed": {"type": ["boolean", "null"]}}
             }}`, MinGraphNodes, MaxGraphNodes, text(MaxNodeTitle), nullable(MaxNodeNote), tone,
 			MaxGraphEdges, index, index, nullable(MaxEdgeLabel), tone), `"nodes", "edges"`)
+	case TypeMermaid:
+		return diagram(fmt.Sprintf(`"mermaid": {"type": "string", "minLength": 1, "maxLength": %d, "description": "The diagram in Mermaid's language, of any kind Mermaid draws. For boxes and arrows, place each box with the grid layout: frontmatter config layout grid, and A[\"Label\"]@{ row: 1, column: 2 } on a node. Style with the classes :::new, :::good, :::bad, :::muted only."}`, MaxMermaid), `"mermaid"`)
 	case TypeDecision:
 		return diagram(fmt.Sprintf(`"subject": %s,
             "rows": {"type": "array", "minItems": %d, "maxItems": %d, "items": {
@@ -378,6 +382,11 @@ func diagramData(d ReplyDiagram) (any, bool) {
 			out.Edges = append(out.Edges, GraphEdge{From: e.From, To: e.To, Label: str(e.Label), Tone: str(e.Tone), Dashed: e.Dashed != nil && *e.Dashed})
 		}
 		return out, true
+	case TypeMermaid:
+		if d.Mermaid == nil {
+			return nil, false
+		}
+		return MermaidData{Caption: caption, Source: source, Mermaid: *d.Mermaid}, true
 	case TypeDecision:
 		var rows []replyDecisionRow
 		if json.Unmarshal(d.Rows, &rows) != nil || len(rows) == 0 {

@@ -3644,7 +3644,17 @@ builds the rail's model (the sections and the file list) from it.
   a box), left to right when the tile has the room and top to bottom
   otherwise; boxes are sized from their text (measured again in the page
   where the estimate falls short) and the picture from its boxes, so
-  nothing is clipped or scaled. A `decision` is a table of the
+  nothing is clipped or scaled. A `mermaid` tile is a diagram in Mermaid's
+  language, any kind, drawn by Mermaid (`mermaid-tile.tsx`, loaded the first
+  time one is drawn) with `securityLevel: strict`. The daemon has taken out
+  the diagram's own styling, so its colours are the app's: the theme's
+  tokens, resolved where the tile is (a custom theme's and a preview's
+  included), become Mermaid's theme variables, and the tone classes a node
+  may carry (`new`, `good`, `bad`, `muted`, `missing`) are styled in
+  `mermaid.css`; it draws again when the theme changes. It keeps its own
+  size, centred, shrinks to fit the tile down to 80% and scrolls beyond
+  that. Mermaid that does not draw shows Mermaid's error and the source.
+  A `decision` is a table of the
   conditions in the order they are checked, numbered, each with its outcome
   (`new` marked New, `bad` and `good` coloured, `muted` quiet); the first
   that holds wins. A code
@@ -3798,10 +3808,15 @@ their bullets and numbers.
 
 A dev page (`gallery/`, served by `vite.gallery.config.ts`, never part of the
 app's build) draws the review page's native diagrams (flow, columns, sequence,
-table, path, graph, decision) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
+table, path, graph, mermaid, decision) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
 overview and in "Where this fits", bare in a section, and a failed, pending or
 unreadable tile as the page shows it. Editing `native-tiles.tsx`, `flow.css`,
-the palette or a sample redraws it in place. From the repository root:
+the palette or a sample redraws it in place. The mermaid samples
+(`gallery/mermaid-samples.ts`) include every example of the Mermaid reference
+the model is given (`oss/tiles/view/mermaid-reference.md`), and
+`e2e/mermaid-tiles.spec.ts` draws them all in the app under its content
+security policy, so the reference shows only what draws. From the
+repository root:
 
 ```sh
 just local_app::diagram-gallery [stores-dir]

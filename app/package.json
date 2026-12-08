@@ -57,6 +57,7 @@
   "dependencies": {
     "@baum/viewer": "link:../viewer",
     "@dagrejs/dagre": "3.1.4",
-    "@tanstack/react-virtual": "3.14.26"
+    "@tanstack/react-virtual": "3.14.26",
+    "mermaid": "12.4.1"
   }
 }

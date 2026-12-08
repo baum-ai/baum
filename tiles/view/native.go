@@ -29,12 +29,13 @@ const (
 	TypePath     = "path"
 	TypeGraph    = "graph"
 	TypeDecision = "decision"
+	TypeMermaid  = "mermaid"
 )
 
 // NativeTypes are the native tile types, in the order the prompt lists
 // them: each kind of thing a diagram shows first, and flow, which the
 // others replace for most uses, last.
-var NativeTypes = []string{TypePath, TypeGraph, TypeDecision, TypeSequence, TypeTable, TypeColumns, TypeFlow}
+var NativeTypes = []string{TypePath, TypeGraph, TypeMermaid, TypeDecision, TypeSequence, TypeTable, TypeColumns, TypeFlow}
 
 // NativeUseWhen is the line a model reads to choose each native type: what
 // it shows, in words to match against what a tile is to show. The map's
@@ -42,6 +43,7 @@ var NativeTypes = []string{TypePath, TypeGraph, TypeDecision, TypeSequence, Type
 var NativeUseWhen = map[string]string{
 	TypePath:     "what happens to one thing from start to end (a request, a job, a file, a person's action), with the ways it stops early or skips ahead; the usual choice for \"how X works\"",
 	TypeGraph:    "boxes and labelled arrows for what is not one line: states and what moves between them, a retry or loop, several sources into one result, one job that starts several, which parts feed which",
+	TypeMermaid:  "a diagram whose shape you choose, written in Mermaid: boxes and arrows placed on a grid row by row, parts in labelled groups, a state machine, entities and their relations, classes, or any other kind Mermaid draws that no type here does",
 	TypeDecision: "which outcome each condition picks, in the order the code checks them: where something lands, what a click does, which fallback applies",
 	TypeSequence: "messages between two to four parties in order: a protocol, a handshake, a request that crosses processes or goes through something in between",
 	TypeTable:    "values a reader compares, or the same thing under several settings or modes with one row each: limits, codes, states, who may do what",
@@ -51,7 +53,7 @@ var NativeUseWhen = map[string]string{
 
 // NativeTitles names each native type in a word.
 var NativeTitles = map[string]string{
-	TypePath: "Path", TypeGraph: "Graph", TypeDecision: "Decision",
+	TypePath: "Path", TypeGraph: "Graph", TypeMermaid: "Mermaid", TypeDecision: "Decision",
 	TypeFlow: "Flow", TypeColumns: "Columns", TypeSequence: "Sequence", TypeTable: "Table",
 }
 
@@ -142,6 +144,17 @@ type PathBand struct {
 	From  int    `json:"from"`
 	To    int    `json:"to"`
 	Label string `json:"label"`
+}
+
+// MermaidData is a diagram in Mermaid's language, of any kind Mermaid
+// draws, which the app draws in its own theme. Its shape is the model's:
+// Mermaid's grid layout places each box at a row and column. Styling is
+// the app's: a node may carry one of the Tones as a class (`:::new`), and
+// the check takes out lines that set colours, fonts or a theme.
+type MermaidData struct {
+	Caption string   `json:"caption,omitempty"`
+	Source  []Anchor `json:"source"`
+	Mermaid string   `json:"mermaid"`
 }
 
 // GraphData is boxes joined by labelled arrows: states and what moves
@@ -325,6 +338,11 @@ const (
 	MaxDecisionRows = 8
 	MaxSubject      = 60
 	MaxDecisionText = 80
+	// MaxMermaid is the most characters a Mermaid diagram may have, and
+	// MaxMermaidLines the most lines: a diagram past either is cut short
+	// nowhere, since a cut would break its syntax; it fails instead.
+	MaxMermaid      = 6000
+	MaxMermaidLines = 160
 )
 
 var (
@@ -419,6 +437,8 @@ func (n *nativeCheck) check(t NativeTile) (NativeTile, bool) {
 		data = n.graph(t.Data)
 	case TypeDecision:
 		data = n.decision(t.Data)
+	case TypeMermaid:
+		data = n.mermaid(t.Data)
 	default:
 		n.fail("its type is not one of %s", strings.Join(NativeTypes, ", "))
 	}

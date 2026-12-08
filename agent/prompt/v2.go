@@ -50,6 +50,9 @@ var v2TileDecision string
 //go:embed review-tile-columns-v1.md
 var v2TileColumns string
 
+//go:embed review-tile-mermaid-v1.md
+var v2TileMermaid string
+
 //go:embed review-tile-sequence-v1.md
 var v2TileSequence string
 
@@ -96,6 +99,9 @@ var (
 		view.TypeFlow: v2TileFlow, view.TypeColumns: v2TileColumns,
 		view.TypeSequence: v2TileSequence, view.TypeTable: v2TileTable,
 		view.TypePath: v2TilePath, view.TypeGraph: v2TileGraph, view.TypeDecision: v2TileDecision,
+		// The mermaid part carries the Mermaid reference the add_tile
+		// instructions carry too.
+		view.TypeMermaid: v2TileMermaid + "\n" + view.MermaidReference,
 	}
 )
 

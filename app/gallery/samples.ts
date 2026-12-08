@@ -1,5 +1,10 @@
 /* oxlint-disable unicorn/no-thenable -- a decision tile row has a field named then */
 import { HUNKS } from "../src/review-view/fixture-1303-hunks";
+import mermaidReference from "../../tiles/view/mermaid-reference.md?raw";
+import { mermaidExamples, mermaidSamples } from "./mermaid-samples";
+import { exactly } from "./text";
+
+export { exactly };
 
 /** Hand-written diagrams for the gallery: per type the smallest one, the
  *  largest one the composition schema (`oss/schema/composition-2.json`) and
@@ -16,20 +21,6 @@ export type Sample = {
   data: unknown;
   expect: "valid" | "invalid";
 };
-
-/** `phrase` repeated and cut to exactly `length` characters, never ending on
- *  a space or inside a code span: text at its limit. */
-export function exactly(length: number, phrase: string): string {
-  let text = "";
-  while (text.length < length) text += `${phrase} `;
-  text = text.slice(0, length);
-  if (text.endsWith(" ")) text = `${text.slice(0, -1)}x`;
-  // A cut through a `code` span leaves it open: close it on the last character
-  // (or drop it if it opens there).
-  if ((text.match(/`/g) ?? []).length % 2 === 1)
-    text = `${text.slice(0, -1)}${text.endsWith("`") ? "x" : "`"}`;
-  return text;
-}
 
 const LONG = "NotificationDeliveryCoordinator retries `webhook_signature_verification` after";
 const WORDS = "SubscriptionReconciliationWorker";
@@ -722,6 +713,9 @@ export const CODE_SAMPLES: CodeSample[] = [
   },
 ];
 
+/** The examples of the Mermaid reference the model is given. */
+export const MERMAID_REFERENCE_EXAMPLES = mermaidExamples(mermaidReference);
+
 export const SAMPLES: Sample[] = [
   flowMinimal,
   flowMaximal,
@@ -749,6 +743,7 @@ export const SAMPLES: Sample[] = [
   graphLifecycle,
   graphJobs,
   graphInvalid,
+  ...mermaidSamples(mermaidReference),
   decisionMinimal,
   decisionChip,
   decisionInvalid,
