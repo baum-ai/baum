@@ -55,23 +55,48 @@ function rowLine(row: HTMLElement): { line: number; side: "RIGHT" | "LEFT" } | n
   return removed > 0 ? { line: removed, side: "LEFT" } : null;
 }
 
-/** Whether the pull request's diff has this line of `path`, which GitHub
- *  needs for a comment on it: a commit's own diff may show lines it lacks. */
-function inDiff(hunks: IndexedHunk[], path: string, side: "RIGHT" | "LEFT", line: number) {
-  return hunks.some((hunk) => {
-    if (hunk.path !== path && hunk.old_path !== path) return false;
-    if (!hunk.diff)
-      return (
-        side === "RIGHT" &&
-        line >= hunk.new_range[0] &&
-        line < hunk.new_range[0] + hunk.new_range[1]
-      );
-    return hunk.diff.lines.some((each) =>
-      side === "RIGHT"
-        ? each.kind !== "remove" && each.new_line === line
-        : each.kind === "remove" && each.old_line === line,
+type HunkDiff = NonNullable<IndexedHunk["diff"]>;
+
+// The code of hunks a saved review left out (`StripHunkEvidence`), as the
+// file view read it from the pull request's patch (`FileDiff`), by the
+// review's head, path and hunk: without it a removed line cannot be checked.
+const loaded = new Map<string, HunkDiff>();
+const LOADED_MAX = 2000;
+const loadedKey = (head: string, hunk: Pick<IndexedHunk, "id" | "path">) =>
+  `${head}\n${hunk.path}\n${hunk.id}`;
+
+/** Keeps the code of a hunk the review left out, read from the pull
+ *  request's patch, so a comment can land on its lines. */
+export function rememberHunkDiff(head: string, hunk: IndexedHunk, diff: HunkDiff) {
+  const key = loadedKey(head, hunk);
+  loaded.delete(key);
+  loaded.set(key, diff);
+  if (loaded.size > LOADED_MAX) loaded.delete(loaded.keys().next().value!);
+}
+
+/** Whether `hunk` has this line on that side as GitHub places a comment. */
+function holds(hunk: IndexedHunk, head: string, side: "RIGHT" | "LEFT", line: number) {
+  const diff = hunk.diff ?? loaded.get(loadedKey(head, hunk));
+  if (!diff)
+    return (
+      side === "RIGHT" && line >= hunk.new_range[0] && line < hunk.new_range[0] + hunk.new_range[1]
     );
-  });
+  return diff.lines.some((each) =>
+    side === "RIGHT"
+      ? each.kind !== "remove" && each.new_line === line
+      : each.kind === "remove" && each.old_line === line,
+  );
+}
+
+/** The hunk of the pull request's diff with this line of `path`, which
+ *  GitHub needs for a comment on it: a commit's own diff may show lines it
+ *  lacks. */
+function hunkWith(document: ReviewDocument, path: string, side: "RIGHT" | "LEFT", line: number) {
+  return document.index.hunks.find(
+    (hunk) =>
+      (hunk.path === path || hunk.old_path === path) &&
+      holds(hunk, document.review.head, side, line),
+  );
 }
 
 /** The line of the pull request's diff at `at`, or the lines selected in one
@@ -87,9 +112,10 @@ export function diffPlaceAt(
   const path = table?.dataset.diffPath;
   if (!row || !table || !path) return null;
   const end = rowLine(row);
-  if (!end || !inDiff(document.index.hunks, path, end.side, end.line)) return null;
+  if (!end || !hunkWith(document, path, end.side, end.line)) return null;
   // Lines selected in the same diff, on the same side, around the row
-  // clicked, make a range.
+  // clicked, make a range, when one hunk of the pull request's diff has
+  // both ends: GitHub takes no range across hunks or off its diff.
   if (selection && !selection.isCollapsed && selection.containsNode(row, true)) {
     const lines = [selection.anchorNode, selection.focusNode].map((node) => {
       const each = elementOf(node)?.closest<HTMLElement>(ROW);
@@ -100,7 +126,8 @@ export function diffPlaceAt(
         number,
         number,
       ];
-      if (first < last && inDiff(document.index.hunks, path, end.side, first))
+      const hunk = first < last ? hunkWith(document, path, end.side, first) : undefined;
+      if (hunk && holds(hunk, document.review.head, end.side, last))
         return { path, line: last, side: end.side, start_line: first };
     }
   }
@@ -122,7 +149,7 @@ function markedPlace(
     const { path, line, side } = parsed as Record<string, unknown>;
     if (typeof path !== "string" || typeof line !== "number") return null;
     if (side !== "RIGHT" && side !== "LEFT") return null;
-    return inDiff(document.index.hunks, path, side, line) ? { path, line, side } : null;
+    return hunkWith(document, path, side, line) ? { path, line, side } : null;
   } catch {
     return null;
   }

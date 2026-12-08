@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ReviewDocument } from "@baum/viewer/review-document";
 import example from "../../schema/review-example.json" with { type: "json" };
-import { citesData, commentAt, type CommentStart } from "./comment-at";
+import { citesData, commentAt, rememberHunkDiff, type CommentStart } from "./comment-at";
 import { fromV1 } from "./review-view/from-v1";
 import { withReview, type ViewTile } from "./review-view/model";
 import { fixtureReview } from "./tiles/fixture-test-helper";
@@ -80,6 +80,55 @@ describe("a comment started on the review page", () => {
       line: 39,
       side: "RIGHT",
       start_line: 36,
+    });
+  });
+
+  it("keeps to the line clicked when the selection leaves the pull request's hunk", () => {
+    // Line 30 is in the file's first hunk and 39 in its second; 120 in none.
+    mount(
+      handlerDiff.replace("<tbody>", `<tbody><tr id="first" data-new-line="30"><td>x</td></tr>`),
+      "#first",
+    );
+    const select = (from: string, to: string) => {
+      const range = document.createRange();
+      range.setStart(document.getElementById(from)!.querySelector("td")!.firstChild!, 0);
+      range.setEnd(document.getElementById(to)!.querySelector("td")!.firstChild!, 1);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+    };
+    const line39 = { path: "api/handler.go", line: 39, side: "RIGHT" };
+    select("first", "added");
+    expect(
+      commentAt(doc, document.getElementById("added"), general, window.getSelection())?.place,
+    ).toEqual(line39);
+    select("added", "outside");
+    expect(
+      commentAt(doc, document.getElementById("added"), general, window.getSelection())?.place,
+    ).toEqual(line39);
+  });
+
+  it("lands on a removed line of a hunk the saved review left out, once its patch is read", () => {
+    // A saved review keeps no hunk's code; the file view reads it from the
+    // pull request's patch and records it.
+    const hunk = doc.index.hunks.find(
+      (each) => each.path === "api/handler.go" && each.new_range[0] === 36,
+    )!;
+    const stripped: ReviewDocument = {
+      ...doc,
+      review: { ...doc.review, head: "stripped-head" },
+      index: {
+        ...doc.index,
+        hunks: doc.index.hunks.map((each) => (each === hunk ? { ...each, diff: undefined } : each)),
+      },
+    };
+    const start = { ...general, head: "stripped-head" };
+    const at = mount(handlerDiff, "#removed").querySelector("td")!;
+    expect(commentAt(stripped, at, start)).toEqual(start);
+    rememberHunkDiff("stripped-head", { ...hunk, diff: undefined }, hunk.diff!);
+    expect(commentAt(stripped, at, start)?.place).toEqual({
+      path: "api/handler.go",
+      line: 36,
+      side: "LEFT",
     });
   });
 
