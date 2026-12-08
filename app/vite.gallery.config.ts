@@ -62,7 +62,7 @@ export default defineConfig({
     port: Number.parseInt(process.env.DIAGRAM_GALLERY_PORT ?? "5181", 10),
     strictPort: true,
     // The fixture imports the schema's example review from oss/schema.
-    fs: { allow: [here("."), here("../viewer"), here("../schema")] },
+    fs: { allow: [here("."), here("../viewer"), here("../schema"), here("../tiles/view")] },
     watch: { usePolling: process.env.DIAGRAM_GALLERY_POLLING === "1" },
   },
 });

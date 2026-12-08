@@ -251,7 +251,7 @@
         "type": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$",
-          "description": "A native type (path, graph, decision, sequence, table, columns, flow, code), drawn by the app with the data shape of $defs/v2TileData_<type>; a converted baum.review/1 exhibit (v1_table, v1_code, v1_prose) with the data of tiles-1.json's table, code and prose tiles; or a library, saved or dedicated type, whose data is its own definition's and which is drawn in a sandboxed frame from definition."
+          "description": "A native type (path, graph, mermaid, decision, sequence, table, columns, flow, code), drawn by the app with the data shape of $defs/v2TileData_<type>; a converted baum.review/1 exhibit (v1_table, v1_code, v1_prose) with the data of tiles-1.json's table, code and prose tiles; or a library, saved or dedicated type, whose data is its own definition's and which is drawn in a sandboxed frame from definition."
         },
         "owner": { "type": "string", "pattern": "^(overview|context|sec_[a-z0-9_]+)$" },
         "shows": { "type": "string" },
@@ -273,6 +273,7 @@
         { "if": { "properties": { "type": { "const": "table" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_table" } } } },
         { "if": { "properties": { "type": { "const": "path" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_path" } } } },
         { "if": { "properties": { "type": { "const": "graph" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_graph" } } } },
+        { "if": { "properties": { "type": { "const": "mermaid" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_mermaid" } } } },
         { "if": { "properties": { "type": { "const": "decision" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_decision" } } } },
         { "if": { "properties": { "type": { "const": "code" } }, "required": ["data"] }, "then": { "properties": { "data": { "$ref": "#/$defs/v2TileData_code" } } } }
       ]
@@ -383,6 +384,15 @@
             }
           }
         }
+      }
+    },
+    "v2TileData_mermaid": {
+      "type": "object",
+      "description": "A diagram in Mermaid's language, of any kind Mermaid draws, drawn in the app's theme. Its frontmatter keeps only a title and config.layout and config.grid; nodes carry no class but new, good, bad, muted and missing; it sets no styling of its own (classDef, style, linkStyle, click, %%{init}%%).",
+      "additionalProperties": false,
+      "required": ["mermaid"],
+      "properties": {
+        "mermaid": { "type": "string", "minLength": 1, "maxLength": 6000 }
       }
     },
     "v2TileData_decision": {

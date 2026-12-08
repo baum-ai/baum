@@ -23,6 +23,7 @@ import type {
   FlowData,
   FlowStep,
   GraphData,
+  MermaidData,
   PathData,
   PathExit,
   PathStep,
@@ -33,6 +34,7 @@ import type {
 } from "./model";
 import { toneOf } from "./document";
 import { arrangeGraph, edgePath, measuredKey } from "./graph-layout";
+import { MermaidDiagram, validMermaid } from "./mermaid-tile";
 import { isRecord, isString } from "../tiles/types";
 
 /** The diagrams and tables the view call writes, drawn by the page itself:
@@ -2392,6 +2394,10 @@ export const NATIVE: Record<
   table: { valid: validTable, draw: (data) => <TableDiagram data={data as TableData} /> },
   path: { valid: validPath, draw: (data) => <PathDiagram data={data as PathData} /> },
   graph: { valid: validGraph, draw: (data) => <GraphDiagram data={data as GraphData} /> },
+  mermaid: {
+    valid: validMermaid,
+    draw: (data) => <MermaidDiagram data={data as MermaidData} />,
+  },
   decision: {
     valid: validDecision,
     draw: (data) => <DecisionDiagram data={data as DecisionData} />,

@@ -14,11 +14,11 @@ import (
 func TestRegistry(t *testing.T) {
 	r := NewRegistry(library.All())
 	names := r.names()
-	want := []string{"path", "graph", "decision", "sequence", "table", "columns", "flow", "code", "schema_change", "api_change"}
+	want := []string{"path", "graph", "mermaid", "decision", "sequence", "table", "columns", "flow", "code", "schema_change", "api_change"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("types: %v", names)
 	}
-	for _, name := range want[:7] {
+	for _, name := range want[:8] {
 		if typ, _ := r.Get(name); typ.Title == "" || typ.UseWhen == "" || len(typ.Schema) == 0 {
 			t.Errorf("%s lacks a title, a use line or a schema: %+v", name, typ)
 		}
@@ -52,7 +52,7 @@ func TestRegistry(t *testing.T) {
 	// A saved type that takes a native name is left out.
 	clash := library.All()[0]
 	clash.Definition.Name = "flow"
-	if got := NewRegistry([]library.Entry{clash}).names(); len(got) != 8 {
+	if got := NewRegistry([]library.Entry{clash}).names(); len(got) != 9 {
 		t.Errorf("a clashing saved type was offered: %v", got)
 	}
 }

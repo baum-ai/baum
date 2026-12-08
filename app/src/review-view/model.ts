@@ -94,6 +94,11 @@ export type GraphNode = { title: string; note?: string; tone?: Tone };
 export type GraphEdge = { from: number; to: number; label?: string; tone?: Tone; dashed?: boolean };
 export type GraphData = Captioned & { nodes: GraphNode[]; edges: GraphEdge[] };
 
+/** A diagram in Mermaid's language, any kind Mermaid draws: the daemon has
+ *  taken out its own styling, so its classes are tones (`new`, `good`,
+ *  `bad`, `muted`, `missing`) and the app's theme colours it. */
+export type MermaidData = Captioned & { mermaid: string };
+
 /** Which outcome a condition picks: the rows in the order they are checked,
  *  the first match winning. */
 export type DecisionRow = {

@@ -662,7 +662,7 @@ has two parts.
   `code` (`tiles.Builtins` gives each a title, a use-when line and whether a
   document has at most one). These are the v1 composition types; the types
   the review page draws and chat's `add_tile` takes are `path`, `graph`,
-  `decision`, `sequence`, `table`, `columns`, `flow`, `code` and `images`. A custom type may have none of
+  `mermaid`, `decision`, `sequence`, `table`, `columns`, `flow`, `code` and `images`. A custom type may have none of
   these names, nor a library type's, nor `custom` (`tilelibrary.ReservedNames`, which the tile
   guide lists, kept equal by a test). A single tile's ID is its
   type, and a change tile's ID is its change's, which is its section's, so
@@ -1112,7 +1112,7 @@ label: the served definition is marked by its digest (`library.IsBuiltin`),
 never by data.
 
 **Built-in added tiles.** A `native` added tile is a type the review page
-draws with its own components: `path`, `graph`, `decision`, `sequence`,
+draws with its own components: `path`, `graph`, `mermaid`, `decision`, `sequence`,
 `table`, `columns`, `flow`, `code` and `images` (`uiserver.NativeAddTypes`, the same list as
 `agentcontext.BuiltinTypes`). Its ID is `added_<type>_<10 hex>`, so a page
 may have several of one type, and its digest is `native`. It always has
@@ -2131,7 +2131,7 @@ review header, index, stats, risk score, section derived facts, anchors and
 IDs, merged into its `$defs` (`schema.CompileReview2`,
 `ValidateReview2`); its revision is `$defs/v2SchemaRevision/const`
 (`Review2Revision`), recorded in `review.generator.schema_revision`. Native
-tile types have their data shape: `path`, `graph`, `decision`, `flow`,
+tile types have their data shape: `path`, `graph`, `mermaid`, `decision`, `flow`,
 `columns`, `sequence` and `table` are `tiles/view`'s shapes without `caption`
 and `source`, which a tile carries beside its data as `caption` and `cites`
 (a test keeps the last four equal to the composition's), and `code` is `{hunk, lines?, focus?, text?}`. Any other type (a library,

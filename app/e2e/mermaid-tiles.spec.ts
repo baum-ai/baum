@@ -1,0 +1,131 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { mermaidSamples } from "../gallery/mermaid-samples";
+import { REVIEW_1303 } from "../src/review-view/fixture-1303";
+import { launchURL } from "./inbox-helpers";
+
+// Mermaid tiles drawn by real Mermaid in the app as the daemon serves it,
+// under its content security policy: every gallery sample, which holds each
+// example of the reference the model is given (oss/tiles/view/
+// mermaid-reference.md), draws, and Mermaid that doesn't parse shows why.
+// MERMAID_SHOTS=<dir> also writes a picture of each, light and dark.
+
+const PR7 = "repository=acme%2Fdemo&pr=7";
+const SECTION = "sec_encryption";
+const SHOTS = process.env.MERMAID_SHOTS ?? "";
+
+const reference = readFileSync(
+  new URL("../../tiles/view/mermaid-reference.md", import.meta.url),
+  "utf8",
+);
+const samples = mermaidSamples(reference).filter((sample) => sample.expect === "valid");
+const broken = "dg_mermaid_broken";
+
+async function open(page: Page) {
+  const tiles = samples.map((sample) => ({
+    id: sample.id,
+    type: "mermaid",
+    owner: SECTION,
+    title: sample.title,
+    state: "ready",
+    cites: [],
+    data: sample.data,
+  }));
+  const document = {
+    ...REVIEW_1303,
+    tiles: [...REVIEW_1303.tiles, ...tiles],
+    sections: REVIEW_1303.sections.map((section) =>
+      section.id === SECTION
+        ? {
+            ...section,
+            body: [
+              ...section.body,
+              ...tiles.map((tile) => ({ type: "tile" as const, tile: tile.id })),
+            ],
+          }
+        : section,
+    ),
+  };
+  await page.route(/\/api\/tiles\?/, (route) => route.fulfill({ json: { document } }));
+  await page.route(/\/api\/document\?/, (route) => route.fulfill({ json: document }));
+  await page.goto(await launchURL());
+  await page.waitForURL(/\/s\//);
+  await page.goto(`${new URL(page.url()).pathname}?${PR7}&pane=section&section=${SECTION}`);
+}
+
+function watchErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !m.text().includes("Failed to load resource"))
+      errors.push(m.text());
+  });
+  return errors;
+}
+
+const tile = (page: Page, id: string) => page.locator(`[data-tile="${id}"]`);
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`every Mermaid sample draws, in the ${scheme} theme`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const errors = watchErrors(page);
+    await open(page);
+    for (const sample of samples) {
+      const at = tile(page, sample.id);
+      await at.scrollIntoViewIfNeeded();
+      if (sample.id === broken) {
+        await expect(at.locator("[data-mermaid-error]")).toContainText("couldn’t be drawn");
+        continue;
+      }
+      await expect(at.locator(".mermaid-tile svg"), sample.id).toBeVisible();
+      await expect(at.locator("[data-mermaid-error]"), sample.id).toHaveCount(0);
+      // At its own size, or shrunk to fit the tile down to 80% of it (then
+      // scrolling in the tile), never stretched.
+      const size = await at.locator(".mermaid-tile svg").evaluate((svg) => ({
+        box: (svg as SVGSVGElement).viewBox.baseVal.width,
+        drawn: svg.getBoundingClientRect().width,
+        room: svg.parentElement!.parentElement!.clientWidth,
+      }));
+      expect(size.drawn, sample.id).toBeLessThanOrEqual(size.box + 1);
+      expect(size.drawn, sample.id).toBeGreaterThanOrEqual(
+        Math.min(size.box, Math.max(size.room, size.box * 0.8)) - 1,
+      );
+      if (SHOTS) {
+        mkdirSync(SHOTS, { recursive: true });
+        await at.screenshot({ path: join(SHOTS, `${sample.id}-${scheme}.png`) });
+      }
+    }
+    // A content security policy refusal is a console error.
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a tone class colours its node from the theme", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await open(page);
+  const at = tile(page, "dg_mermaid_checks");
+  await at.scrollIntoViewIfNeeded();
+  const colours = await at.locator(".mermaid-tile svg").evaluate((svg) => {
+    const shape = (tone: string) =>
+      svg.querySelector(`g.${tone} :is(rect, polygon, path)`) as SVGElement | null;
+    const probe = document.createElement("span");
+    document.body.append(probe);
+    const token = (name: string) => {
+      probe.style.color = `var(${name})`;
+      return getComputedStyle(probe).color;
+    };
+    const out = {
+      good: shape("good") && getComputedStyle(shape("good")!).fill,
+      goodToken: token("--status-positive-bg"),
+      newStroke: shape("new") && getComputedStyle(shape("new")!).stroke,
+      newToken: token("--status-info"),
+    };
+    probe.remove();
+    return out;
+  });
+  expect(colours.good).toBe(colours.goodToken);
+  expect(colours.newStroke).toBe(colours.newToken);
+});

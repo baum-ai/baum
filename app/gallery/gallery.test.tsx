@@ -9,6 +9,15 @@ import { NATIVE } from "../src/review-view/native-tiles";
 import { Gallery, verdict } from "./gallery";
 import { CODE_SAMPLES, SAMPLES } from "./samples";
 
+// Mermaid draws only in a browser, where e2e/mermaid-tiles.spec.ts draws
+// every mermaid sample; here a stand-in keeps the cards quick to render.
+vi.mock("mermaid", () => ({
+  default: {
+    initialize: () => {},
+    render: async (id: string) => ({ svg: `<svg id="${id}" viewBox="0 0 100 40"></svg>` }),
+  },
+}));
+
 // ---------- the schemas' bounds ----------
 
 type Schema = {
@@ -168,6 +177,9 @@ function boundsProblems(sample: (typeof SAMPLES)[number]): string[] {
       if (lane.from !== undefined && (at === 0 || lane.from > (lanes[0]?.steps.length ?? 0)))
         out.push(`lane ${at} branches off a step that isn't there`);
   }
+  // MaxMermaidLines in oss/tiles/view/native.go.
+  if (type === "mermaid" && (data as { mermaid: string }).mermaid.split("\n").length > 160)
+    out.push("mermaid has more than 160 lines");
   if (type === "table" || (type === "columns" && "rows" in (data as object))) {
     const { columns, rows } = data as { columns: unknown[]; rows: unknown[][] };
     for (const [at, row] of rows.entries())
@@ -181,7 +193,16 @@ describe("the samples", () => {
   const invalid = SAMPLES.filter((sample) => sample.expect === "invalid");
 
   it("cover each type with a valid and an invalid one", () => {
-    for (const type of ["flow", "columns", "sequence", "table", "path", "graph", "decision"]) {
+    for (const type of [
+      "flow",
+      "columns",
+      "sequence",
+      "table",
+      "path",
+      "graph",
+      "mermaid",
+      "decision",
+    ]) {
       expect(valid.some((sample) => sample.type === type)).toBe(true);
       expect(invalid.some((sample) => sample.type === type)).toBe(true);
     }

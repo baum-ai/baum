@@ -1,0 +1,39 @@
+/* A mermaid tile's tones: the classes a diagram's nodes may carry
+   (oss/tiles/view MermaidClasses), drawn as the native diagrams draw their
+   tones (BOX and INK in native-tiles.tsx). Mermaid's own stylesheet sits in
+   the SVG under its ID, so these win with !important. The shapes are a
+   node's own (a flowchart's, a state's, a class's or an entity's), not its
+   label's. */
+.mermaid-tile svg g.new :is(rect, polygon, circle, ellipse, path):not(.label *, foreignObject *) {
+  stroke: var(--status-info) !important;
+  stroke-width: 1.5px !important;
+}
+.mermaid-tile svg g.good :is(rect, polygon, circle, ellipse, path):not(.label *, foreignObject *) {
+  fill: var(--status-positive-bg) !important;
+  stroke: var(--status-positive-border) !important;
+}
+.mermaid-tile svg g.bad :is(rect, polygon, circle, ellipse, path):not(.label *, foreignObject *) {
+  fill: var(--status-critical-bg) !important;
+  stroke: color-mix(in srgb, var(--status-critical) 40%, transparent) !important;
+}
+.mermaid-tile svg g.muted :is(rect, polygon, circle, ellipse, path):not(.label *, foreignObject *) {
+  fill: var(--surface-wash) !important;
+  stroke: var(--border-subtle) !important;
+}
+.mermaid-tile
+  svg
+  g.missing
+  :is(rect, polygon, circle, ellipse, path):not(.label *, foreignObject *) {
+  fill: transparent !important;
+  stroke: var(--status-critical) !important;
+  stroke-dasharray: 5 4 !important;
+}
+.mermaid-tile svg g.bad :is(.nodeLabel, .label, span, p, text, tspan),
+.mermaid-tile svg g.missing :is(.nodeLabel, .label, span, p, text, tspan) {
+  color: var(--status-critical) !important;
+  fill: var(--status-critical) !important;
+}
+.mermaid-tile svg g.muted :is(.nodeLabel, .label, span, p, text, tspan) {
+  color: var(--text-secondary) !important;
+  fill: var(--text-secondary) !important;
+}
