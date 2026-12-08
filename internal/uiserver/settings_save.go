@@ -130,7 +130,8 @@ func maskAgentEnv(ctx context.Context, env map[string]string, hidden []string) (
 	shown, masked = map[string]string{}, map[string]string{}
 	engine, _ := redact.Shared()
 	for name, value := range env {
-		if !(value != "" && slices.Contains(hidden, name)) && !secretEnvValue(ctx, engine, name, value) {
+		kept := value != "" && slices.Contains(hidden, name)
+		if !kept && !secretEnvValue(ctx, engine, name, value) {
 			shown[name] = value
 			continue
 		}
