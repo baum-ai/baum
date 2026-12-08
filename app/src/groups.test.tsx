@@ -886,6 +886,46 @@ it("shows a group's members and manages them", async () => {
   expect(posted().at(-1)).toMatchObject({ method: "PATCH", body: { name: "Login work" } });
 });
 
+it("opens a unit no longer shown read only, with its saved review", async () => {
+  // Not in the list: the page reads the unit alone.
+  answers["api/groups/g1"] = group([7, 8], {
+    version_count: 1,
+    read_only: true,
+    unit: { kind: "feature", intent: "Ship notes", scoper: "session", merged: [7, 8] },
+  });
+  answers["api/units/g1"] = {
+    unit: {
+      id: "g1",
+      scoper: "session",
+      kind: "feature",
+      title: "Auth rework",
+      intent: "Ship notes",
+      reasons: [],
+      choice: "",
+      pull_requests: [7, 8].map((number) => ({
+        number,
+        title: `Change ${number}`,
+        state: "merged",
+        url: "",
+        review_page: false,
+        method: "pr_created",
+        confidence: 1,
+        reason: "",
+      })),
+      issues: [],
+      sessions: [],
+      commits: [],
+    },
+  };
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.querySelector("h1")!.textContent).toBe("Auth rework");
+  expect(node.textContent).toContain("This unit is no longer shown");
+  expect(node.textContent).not.toContain("Review group not found");
+  expect(node.textContent).not.toContain("Regenerate");
+  expect(requests.some((r) => r.path === "api/groups/g1/versions")).toBe(true);
+});
+
 it("says so when the group does not exist, and links groups on a pull request page", async () => {
   history.replaceState(null, "", "/s/test-ns/?group=gone");
   await act(async () => root.render(<App />));

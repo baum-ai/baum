@@ -205,7 +205,10 @@ overlap, is a switch per unit scoper the repository runs side by side,
 on, sprints and features off), each saying what it groups: agent
 sessions, features, Linear issues, Linear projects and sprints (agent sessions
 and features say "Needs Capture decisions." while decision capture is off for
-the repository, as both are made from it), with **Sprint
+the repository, as both are made from it, and, with decision capture, that
+they are paused while the global Automatic reviews switch is off; a scoper
+that is on and whose last run failed says so under its row with what failed,
+`GET api/units/scopers`, read with the settings and every 10 seconds), with **Sprint
 length** (`unit_window_days`, one to four weeks) while sprints are on. While a
 Linear one is on and Linear is not connected, a notice under the Linear rows
 says they make no units until it is, with **Connect Linear** (which starts the
@@ -1756,9 +1759,12 @@ another unit; with none, the list is not drawn. **Use this grouping** on one
 asks first when it breaks up other units, naming them (the units listed that
 hold any of its open pull requests, by number), then
 (`POST api/groups/{id}/use` with this unit as `from`) makes it the person's
-chosen unit, reads the lists again so their rows and "Part of" lines hold
-it, and goes on to its page, where the unit left is one of its
-alternatives. It has no Delete, and the chat's `propose_group` and
+chosen unit, goes on to its page, where the unit left is one of its
+alternatives, and reads the lists again so their rows and "Part of" lines
+hold it. A unit page the list does not hold reads its group alone
+(`api/groups/<id>`): a unit no longer shown, not chosen or removed, that has
+saved reviews opens read only (`read_only`), saying so, with its saved
+reviews and members and no controls that change, approve, merge or review it. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
 "Generating the unit review"). A first review shows its draft as each stage
@@ -1842,8 +1848,10 @@ they end. A dialog the reader closed gets no toast.
 
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
-each: "Part of", the unit's kind as a pill, its title and how many pull
-requests and Linear issues it holds. A pull request in no unit has no such
+each: "Part of", a pill naming what grouped the unit and its kind
+("Linear issue · Fix"), its title and how many pull requests and Linear
+issues it holds, counting the issues its pull requests name before Linear
+reads them. A pull request in no unit has no such
 line. "Open unit", at the line's end, opens the unit's page (above). The
 line itself opens (and closes) the unit, a long title cut and whole on
 hover: its full title, intent and why it was formed, then its pull requests,
@@ -2229,7 +2237,9 @@ default, disabled but kept as it is while extraction is off) is sent as `scope` 
 section to `PUT api/settings/decisions`: it turns off reading what each agent
 session set out to do in every repository, and existing session units then
 stay as they are without updates. A repository's **Agent sessions** grouping
-is separate: it removes that repository's session units only.
+is separate: it removes that repository's session units only. While the
+global Automatic reviews switch is off, which pauses extraction too, both
+switches say so.
 
 Reviews ends with **Generate reviews as tiles (experimental)** (`TileReviewsRow`),
 off by default: read with `GET api/settings/labs` and saved with `PUT

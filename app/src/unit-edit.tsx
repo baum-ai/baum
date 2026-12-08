@@ -76,13 +76,12 @@ export function useUnitEdit({
   // The other grouping "Use this grouping" asks about.
   const [using, setUsing] = useState<Unit | null>(null);
   const path = `api/groups/${encodeURIComponent(group.id)}`;
-  const run = async (key: string, send: () => Promise<unknown>, then?: () => void) => {
+  const run = async (key: string, send: () => Promise<unknown>) => {
     setBusy(key);
     setError("");
     try {
       await send();
       await changed();
-      then?.();
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -116,12 +115,13 @@ export function useUnitEdit({
   // Another grouping of the unit's work becomes the person's chosen unit,
   // and this one a candidate: they go on to its page. One that breaks up
   // other units asks first, naming them.
+  // They go on before the units are read again, so this page, whose unit
+  // is shown no more, reads nothing of it.
   const switchTo = (id: string) =>
-    void run(
-      `use:${id}`,
-      () => request(`api/groups/${encodeURIComponent(id)}/use`, { from: group.id }, "POST"),
-      () => navigate(appURL(`?page=pulls&group=${encodeURIComponent(id)}`)),
-    );
+    void run(`use:${id}`, async () => {
+      await request(`api/groups/${encodeURIComponent(id)}/use`, { from: group.id }, "POST");
+      navigate(appURL(`?page=pulls&group=${encodeURIComponent(id)}`));
+    });
   const use = unit
     ? (id: string) => {
         const other = unit.alternatives?.find((a) => a.id === id);

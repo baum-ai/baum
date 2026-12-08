@@ -639,6 +639,21 @@ func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error)
 	return s.reviewable(ctx, shownUnits, id)
 }
 
+// Saved reads a unit that is not shown, as Reviewable reads a shown one: a
+// scoper's unit not chosen or removed that has saved versions, so its page
+// still shows them, read only. ErrNotFound for any other.
+func (s *Store) Saved(ctx context.Context, id string) (Group, *Unit, error) {
+	var saved bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM versions WHERE group_id=?)`, id).Scan(&saved); err != nil {
+		return Group{}, nil, err
+	}
+	if !saved {
+		return Group{}, nil, ErrNotFound
+	}
+	// Any state: chosen or not, live or removed; a group is never read.
+	return s.reviewable(ctx, scoperUnits, id)
+}
+
 // reviewable is Reviewable reading units in state.
 func (s *Store) reviewable(ctx context.Context, state, id string) (Group, *Unit, error) {
 	tx, err := s.db.BeginTx(ctx, nil)

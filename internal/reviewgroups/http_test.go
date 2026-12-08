@@ -3,6 +3,7 @@ package reviewgroups
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -436,4 +437,71 @@ func TestUnitReviewOverHTTP(t *testing.T) {
 	if !outdated() {
 		t.Fatal("a member leaving left the unit current")
 	}
+}
+
+// A unit no longer shown, not chosen or removed, keeps its saved reviews
+// readable: its page, versions and documents answer, read only, and its
+// members; one without saved versions is not found.
+func TestSavedReviewsOfAUnitNoLongerShownStayReadable(t *testing.T) {
+	f := newAPI(t)
+	ctx := context.Background()
+	pulls := []Member{{Ref: PullRequestRef(7)}, {Ref: PullRequestRef(8)}}
+	session, err := f.store.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Ship notes", Members: pulls}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := session[0].ID
+	if err := f.store.Put(ctx, id, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	units := &UnitsAPI{Store: f.store}
+	readable := func(when string, want bool) {
+		t.Helper()
+		status, raw := f.do(t, http.MethodGet, "/api/groups/"+id, "")
+		var v View
+		_ = json.Unmarshal(raw, &v)
+		if want && (status != http.StatusOK || !v.ReadOnly || v.Unit == nil || v.VersionCount != 1) || !want && status != http.StatusNotFound {
+			t.Fatalf("%s: page %d %s", when, status, raw)
+		}
+		for _, path := range []string{"/versions", "/document", "/document?version=1"} {
+			if status, raw := f.do(t, http.MethodGet, "/api/groups/"+id+path, ""); want != (status == http.StatusOK) {
+				t.Fatalf("%s: %s %d %s", when, path, status, raw)
+			}
+		}
+		rec := httptest.NewRecorder()
+		units.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+id, nil))
+		if want != (rec.Code == http.StatusOK) || want && (strings.Contains(rec.Body.String(), `"alternatives"`) || !strings.Contains(rec.Body.String(), `"Ship notes"`)) {
+			t.Fatalf("%s: unit %d %s", when, rec.Code, rec.Body)
+		}
+	}
+	// Chosen and shown: not read only.
+	if status, raw := f.do(t, http.MethodGet, "/api/groups/"+id, ""); status != http.StatusOK || strings.Contains(string(raw), `"read_only"`) {
+		t.Fatalf("shown %d %s", status, raw)
+	}
+	// An issue unit holding the same open work wins the choice.
+	if _, err := f.store.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "Notes", Members: pulls}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.ChooseUnits(ctx, "acme/demo", openPulls(7, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Unit(ctx, id); !errors.Is(err, ErrUnitNotFound) {
+		t.Fatalf("the session unit is still shown: %v", err)
+	}
+	readable("not chosen", true)
+	// Its scoper removes it.
+	if _, err := f.store.ReplaceUnits(ctx, "acme/demo", "session", nil); err != nil {
+		t.Fatal(err)
+	}
+	readable("removed", true)
+	// A unit not shown without saved versions is not found.
+	week, err := f.store.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: pulls}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.ChooseUnits(ctx, "acme/demo", openPulls(7, 8)); err != nil {
+		t.Fatal(err)
+	}
+	id = week[0].ID
+	readable("never saved", false)
 }

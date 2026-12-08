@@ -170,6 +170,15 @@ export const kindLabel: Record<string, string> = {
   investigation: "Investigation",
 };
 
+/** What a "Part of" line's badge says of a unit: what grouped it, then its
+ *  kind ("Linear issue · Fix"), so it does not read as a feature of the
+ *  Features grouping. A unit of the person's names the grouping it came
+ *  from. */
+export function unitPill({ scoper, taken_from, kind }: Unit) {
+  const grouping = UNIT_SCOPERS.find((s) => s.id === (scoper === "manual" ? taken_from : scoper));
+  return [grouping?.one, kindLabel[kind]].filter(Boolean).join(" · ");
+}
+
 /** The scoper that grouped a unit, in words: a unit of the person's says
  *  where it came from, kept by them. */
 function scoperLabel({ scoper, taken_from }: Unit) {
@@ -267,7 +276,9 @@ export function PartOf({
 /** A unit's Linear issues as its page shows them. Issues not read from
  *  Linear lately are read once `active` (the unit opened), so the page never
  *  waits on Linear; a failed read is tried again when it is active next.
- *  `count` leaves out a key a pull request only named until Linear read it. */
+ *  `count` counts a key a pull request named before Linear read it, so the
+ *  folded line counts what opening it lists: only a key Linear does not
+ *  know drops out. */
 export function useUnitIssues(unit: Unit | null, active: boolean) {
   const all = unit?.issues ?? [];
   const pending = all.filter((issue) => issue.pending).map((issue) => issue.key);
@@ -302,8 +313,7 @@ export function useUnitIssues(unit: Unit | null, active: boolean) {
     return () => abort.abort();
   }, [wantsRead, pendingKeys]);
   const issues = shownIssues(all, read);
-  const count = issues.filter((issue) => !(issue.reading && issue.method === "named_by")).length;
-  return { issues, count };
+  return { issues, count: issues.length };
 }
 
 /** One review unit, as `api/units/<id>` describes it: `unit` is null until
@@ -378,7 +388,7 @@ function UnitFold({
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const kind = kindLabel[unit.kind];
+  const pill = unitPill(unit);
   const { issues, count: issueCount } = useUnitIssues(unit, open);
   return (
     <div className="local-group-fold local-unit">
@@ -392,9 +402,9 @@ function UnitFold({
         >
           <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
           <span className="flex-none text-tertiary">Part of</span>
-          {kind ? (
+          {pill ? (
             <Badge size="compact" className="flex-none">
-              {kind}
+              {pill}
             </Badge>
           ) : null}
           <span className="local-unit-title" title={unit.title}>

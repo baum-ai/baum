@@ -294,8 +294,17 @@ function GroupReviewPage({
   const noun = group.unit ? "unit" : "group";
   const unitRead = useUnit(group.id, `${group.updated_at}:${revision}`);
   const unit = unitRead.unit;
+  // A unit no longer shown keeps its saved reviews readable here, and
+  // nothing on its page changes, approves, merges or reviews it again.
+  const readOnly = Boolean(group.read_only);
   // A person changes a unit here: it becomes theirs.
-  const editing = useUnitEdit({ group, unit: group.unit ? unit : null, entries, others, changed });
+  const editing = useUnitEdit({
+    group,
+    unit: group.unit && !readOnly ? unit : null,
+    entries,
+    others,
+    changed,
+  });
   // A unit with fewer than two open or merged pull requests has no review of
   // its own: its one pull request's review stands in for it, and with none
   // there is nothing to review. Beside commits without a pull request, one
@@ -751,7 +760,7 @@ function GroupReviewPage({
           historyFailed && !showingDraft ? { retry: () => setRetry((n) => n + 1) } : undefined
         }
         onRetryDetails={
-          doc && clone && !showingDraft && !generating && details.failed.length > 0
+          !readOnly && doc && clone && !showingDraft && !generating && details.failed.length > 0
             ? () => void details.retry()
             : undefined
         }
@@ -962,7 +971,7 @@ function GroupReviewPage({
           // Merge… stays mounted once nothing is open, so its dialog outlives
           // the last merge.
           beside:
-            (doc || unit) && !unreviewable && !(group.unit && !unit) ? (
+            !readOnly && (doc || unit) && !unreviewable && !(group.unit && !unit) ? (
               <div className="flex flex-wrap items-center gap-2">
                 {doc ? regenerate : null}
                 {/* Only the latest review, on screen, is approved. */}
@@ -1129,7 +1138,14 @@ function GroupReviewPage({
         }
         notices={
           <>
-            {group.outdated &&
+            {readOnly ? (
+              <Notice>
+                This unit is no longer shown: another unit holds its work, or baum no longer groups
+                it this way. Its saved reviews stay here to read.
+              </Notice>
+            ) : null}
+            {!readOnly &&
+            group.outdated &&
             group.version_count > 0 &&
             !unreviewable &&
             !(group.unit && !unit) ? (

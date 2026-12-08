@@ -88,7 +88,7 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	wantIssues := []UnitIssue{
 		{Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42", Why: Why{"prompt", 0.9, "Named."}},
 		{Key: "DEMO-99", Pending: true, Why: Why{"prompt", 0.9, "Named."}},
-		{Key: "DEMO-41", Pending: true, Why: Why{"named_by", 1, "Named by the branch or title of #3."}},
+		{Key: "DEMO-41", Pending: true, Why: Why{"named_by", 0.9, "Named by the branch or title of #3."}},
 	}
 	if !reflect.DeepEqual(u.Issues, wantIssues) {
 		t.Errorf("issues = %+v", u.Issues)
@@ -212,5 +212,26 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/missing", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("missing unit: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestUnitsAPIAnswersWhatFailedInTheScopersLastRuns(t *testing.T) {
+	api := &UnitsAPI{Store: openStore(t)}
+	read := func() string {
+		rec := httptest.NewRecorder()
+		api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/scopers?repository=acme/demo", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+	if got := read(); got != `{"failures":{}}` {
+		t.Fatal(got)
+	}
+	api.Failures = func(repository string) map[string]string {
+		return map[string]string{"time_window": repository + ": no default branch"}
+	}
+	if got := read(); got != `{"failures":{"time_window":"acme/demo: no default branch"}}` {
+		t.Fatal(got)
 	}
 }

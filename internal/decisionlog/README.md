@@ -1149,7 +1149,8 @@ requests they opened or made commits in form a unit.
   the issue keys in its branch (as Linear writes them, `paul/eng-12-cache`),
   its title, its description's keys after Linear's closing words
   (close, fix, resolve, complete in any form) or "Part of", each a list
-  separated by commas, "and" or "&", and its description's Linear
+  of keys, Linear issue links or markdown links (`[KEY](link)`, or any
+  text linking a Linear issue) separated by commas, "and" or "&", and its description's Linear
   references: a line that is only issues, as Linear issue links
   (`[KEY](link)` too) or, after a label "Linear:", "Linear issue:",
   "Issue:", "Ticket:" or "Tracking:" (which a list bullet may lead), keys
@@ -1345,7 +1346,10 @@ scheduler's units worker and readies a review's units:
   others still run. A person disconnecting Linear removes the Linear
   scopers' units (`Disconnected`, which the daemon calls from
   `linear.Provider.Disconnected`); connecting runs them again, and their
-  units come back under their IDs.
+  units come back under their IDs. What failed in each scoper's last run
+  is kept by repository (`Failures`, cleared by a run that works or skips
+  Linear while it is not connected), and the repository's settings show it
+  under the scoper's row (`GET /api/units/scopers`).
 - **When.** The scheduler runs the session scoper, when it is on, after a
   session's scope. A tile review's `EnsureUnits` extracts the missing
   scopes of its pull request's sessions and runs the session scoper when

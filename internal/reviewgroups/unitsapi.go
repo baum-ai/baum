@@ -58,6 +58,9 @@ type UnitsAPI struct {
 	// Issues reads Linear issues by key from Linear, answering those it read
 	// by upper-case key, for POST /api/units/issues; nil reads none.
 	Issues func(ctx context.Context, keys []string) map[string]integrations.Issue
+	// Failures answers what failed in the last run of a repository's
+	// scopers, by scoper, for GET /api/units/scopers; nil answers none.
+	Failures func(repository string) map[string]string
 }
 
 // maxIssueReads bounds the keys one POST /api/units/issues reads.
@@ -150,7 +153,21 @@ func (h *UnitsAPI) Handler() http.Handler {
 	mux.HandleFunc("GET /api/units", h.units)
 	mux.HandleFunc("GET /api/units/{id}", h.unit)
 	mux.HandleFunc("POST /api/units/issues", h.readIssues)
+	mux.HandleFunc("GET /api/units/scopers", h.scopers)
 	return mux
+}
+
+// scopers answers GET /api/units/scopers?repository=: {"failures": {scoper:
+// error}}, what failed in the last run of each of the repository's scopers
+// whose last run failed, so its settings say why a grouping made no units.
+func (h *UnitsAPI) scopers(w http.ResponseWriter, r *http.Request) {
+	failures := map[string]string{}
+	if h.Failures != nil {
+		if got := h.Failures(r.URL.Query().Get("repository")); got != nil {
+			failures = got
+		}
+	}
+	respond(w, http.StatusOK, map[string]any{"failures": failures})
 }
 
 func (h *UnitsAPI) units(w http.ResponseWriter, r *http.Request) {
@@ -179,24 +196,33 @@ func (h *UnitsAPI) units(w http.ResponseWriter, r *http.Request) {
 
 // unit answers GET /api/units/{id}: {"unit": UnitView}, as the unit's page
 // shows it, with its alternatives, or {"combined_into": {"id","title"}} for a
-// unit combined into another.
+// unit combined into another. A unit no longer shown that has saved
+// versions (Store.Saved) is answered too, without alternatives: its page
+// shows its saved reviews, read only.
 func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
-	u, err := h.Store.Unit(r.Context(), r.PathValue("id"))
+	id := r.PathValue("id")
+	u, err := h.Store.Unit(r.Context(), id)
+	shown := err == nil
 	if errors.Is(err, ErrUnitNotFound) {
 		// A unit combined into another leads to it.
-		into, err := h.Store.CombinedInto(r.Context(), r.PathValue("id"))
-		switch {
-		case err == nil:
+		var into Unit
+		if into, err = h.Store.CombinedInto(r.Context(), id); err == nil {
 			respond(w, http.StatusOK, map[string]any{"combined_into": map[string]string{"id": into.ID, "title": into.Group().Name}})
-		case errors.Is(err, ErrUnitNotFound):
-			failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
-		default:
-			failure(w, http.StatusInternalServerError, "internal", "The review unit could not be read.")
+			return
 		}
-		return
+		if errors.Is(err, ErrUnitNotFound) {
+			var saved *Unit
+			if _, saved, err = h.Store.Saved(r.Context(), id); err == nil {
+				u = *saved
+			}
+		}
+		if errors.Is(err, ErrUnitNotFound) || errors.Is(err, ErrNotFound) {
+			failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
+			return
+		}
 	}
 	var alternatives []Unit
-	if err == nil {
+	if err == nil && shown {
 		alternatives, err = h.Store.Alternatives(r.Context(), u)
 	}
 	var views []UnitView
@@ -336,7 +362,7 @@ func (h *UnitsAPI) issues(members []UnitIssue, pulls []UnitPullRequest, facts Me
 		if len(named[key]) == 0 {
 			continue
 		}
-		why := Why{Method: "named_by", Confidence: 1, Reason: "Named by the branch or title of " + strings.Join(named[key], ", ") + "."}
+		why := Why{Method: "named_by", Confidence: namedConfidence, Reason: "Named by the branch or title of " + strings.Join(named[key], ", ") + "."}
 		if issue, ok := found[key]; ok && !slices.ContainsFunc(out, func(m UnitIssue) bool { return m.Key == issue.Key }) {
 			out = append(out, UnitIssue{Key: issue.Key, Title: issue.Title, State: issue.State, URL: issue.URL, Why: why})
 		} else if slices.Contains(unread, key) {
@@ -345,6 +371,10 @@ func (h *UnitsAPI) issues(members []UnitIssue, pulls []UnitPullRequest, facts Me
 	}
 	return out
 }
+
+// namedConfidence is how sure a branch or title naming an issue makes its
+// pull request part of it, as the Linear scopers weigh it.
+const namedConfidence = 0.9
 
 // readIssues answers POST /api/units/issues {"keys":[...]}: the Linear issues
 // Linear reads of at most maxIssueReads keys, by upper-case key. A key it

@@ -499,7 +499,7 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 					}
 				}
 			}
-			w := strings.Join(words, " and ")
+			w := joinAnd(words)
 			if named[w] == nil {
 				places = append(places, w)
 			}
@@ -780,13 +780,20 @@ func sessionMentions(sessions []unitSession, since int64) []linearMention {
 }
 
 // closing matches Linear's closing words (close, fix, resolve, complete in
-// any form) or "Part of", and the list of issue keys or Linear issue links
-// after them, separated by commas, "and" or "&".
+// any form) or "Part of", and the list of issue keys, Linear issue links or
+// markdown links to them ("[KEY](link)", "[title](Linear issue link)") after
+// them, separated by commas, "and" or "&".
 var closing = regexp.MustCompile(`(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|resolv(?:e[sd]?|ing)|complet(?:e[sd]?|ing)|part of)\b[\s:]+(` +
 	closingItem + `(?:\s*(?:,|&|\band\b)\s*` + closingItem + `)*)`)
 
-// closingItem is one issue key or Linear issue link, with the link's title.
-const closingItem = `(?:https://linear\.app/[\w-]+/issue/)?[a-z][a-z0-9]*-[0-9]+\b(?:/[\w-]*)?`
+// closingItem is one issue key or Linear issue link, with the link's title,
+// or a markdown link: one whose text is a key, or one to a Linear issue.
+const closingItem = `(?:\[[^\]\n]*\]\(https://linear\.app/[\w-]+/issue/[^)\s]*\)|\[[a-z][a-z0-9]*-[0-9]+\]\([^)\s]*\)|` +
+	`(?:https://linear\.app/[\w-]+/issue/)?[a-z][a-z0-9]*-[0-9]+\b(?:/[\w-]*)?)`
+
+// closingLink is a markdown link of a closing list: to a Linear issue, its
+// address captured, else its text, the key.
+var closingLink = regexp.MustCompile(`(?i)\[[^\]\n]*\]\((https://linear\.app/[\w-]+/issue/[^)\s]*)\)|\[([a-z][a-z0-9]*-[0-9]+)\]\([^)\s]*\)`)
 
 var closingKey = regexp.MustCompile(`(?i)(?:https://linear\.app/([\w-]+)/issue/)?([a-z][a-z0-9]*-[0-9]+)\b(?:/[\w-]*)?`)
 
@@ -798,7 +805,10 @@ type issueRef struct{ key, workspace string }
 func closingRefs(text string) []issueRef {
 	var refs []issueRef
 	for _, m := range closing.FindAllStringSubmatch(text, -1) {
-		for _, k := range closingKey.FindAllStringSubmatch(m[1], -1) {
+		// A link counts once, by its address, or by its text when that is
+		// not a Linear issue's.
+		list := closingLink.ReplaceAllString(m[1], "$1$2")
+		for _, k := range closingKey.FindAllStringSubmatch(list, -1) {
 			refs = append(refs, issueRef{strings.ToUpper(k[2]), k[1]})
 		}
 	}
