@@ -56,7 +56,8 @@ function CodeDiffTable({
   // An empty path has no language, which reads as "do not highlight".
   const highlighted = useHighlightedHunks(highlight ? file.path : "", file.hunks);
   return (
-    <div className="relative min-w-0 overflow-x-auto">
+    // The path lets a host place a comment on the row under the pointer.
+    <div className="relative min-w-0 overflow-x-auto" data-diff-path={file.path}>
       <table className="w-full table-fixed border-collapse font-mono text-xs leading-[1.55] sm:text-base">
         <colgroup>
           <col className="w-14" />

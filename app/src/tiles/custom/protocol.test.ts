@@ -87,6 +87,16 @@ describe("readMessage", () => {
       key: "Escape",
       shift: true,
     });
+    expect(
+      readMessage(m({ kind: "menu", x: 4, y: 8, key: '["hunk","h_1"]', line: 12, side: "LEFT" })),
+    ).toEqual({ kind: "menu", x: 4, y: 8, key: '["hunk","h_1"]', line: 12, side: "LEFT" });
+    expect(readMessage(m({ kind: "menu", x: 0, y: 0 }))).toEqual({ kind: "menu", x: 0, y: 0 });
+    // A line goes only with its side.
+    expect(readMessage(m({ kind: "menu", x: 1, y: 1, line: 12, side: "UP" }))).toEqual({
+      kind: "menu",
+      x: 1,
+      y: 1,
+    });
   });
 
   // What a hostile frame might post: each is dropped whole.
@@ -120,6 +130,9 @@ describe("readMessage", () => {
     ["jump with a key over 1 KiB", m({ kind: "jump", key: "k".repeat(1025) })],
     ["a key the page does not take", m({ kind: "key", key: "Enter", shift: false })],
     ["a key as an object", m({ kind: "key", key: { key: "Escape" } })],
+    ["menu without a point", m({ kind: "menu", key: '["hunk","h_1"]' })],
+    ["menu at a negative point", m({ kind: "menu", x: -1, y: 4 })],
+    ["menu at a point as text", m({ kind: "menu", x: "4", y: 4 })],
     [
       "a message whose prototype is not Object's",
       Object.assign(new (class Fake {})(), m({ kind: "ask" })),

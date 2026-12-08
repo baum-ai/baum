@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { REVIEW_1303 } from "../src/review-view/fixture-1303";
 import { HUNKS } from "../src/review-view/fixture-1303-hunks";
 import { reviewDocumentFor } from "../../viewer/test/review-document";
@@ -1215,4 +1215,52 @@ test("shows the pull request description on demand from the header button or d",
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(trigger).toBeVisible();
   expect(await overflows(page)).toBe(false);
+});
+
+test("a right click comments on what is under it, on the most precise code", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const composer = page.locator(".review-thread-compose .review-comment-box");
+  const commentFromMenu = async () => {
+    await page.getByRole("menuitem", { name: /^Comment/ }).click();
+    await expect(composer).toBeVisible();
+  };
+  const cancel = () => composer.getByRole("button", { name: /^Cancel/ }).click();
+  // As a person does: on what is in sight. A menu closes on a scroll, and
+  // the one Playwright makes to reach the element lands after the click.
+  const rightClick = async (target: Locator) => {
+    await target.scrollIntoViewIfNeeded();
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    await target.click({ button: "right" });
+  };
+
+  // A risk: the risk's, on the lines it cites.
+  await open(page, `${PR7}&pane=section&section=sec_allowlist`);
+  await rightClick(page.locator("[data-comment-risk='rsk_always_allow']").first());
+  await commentFromMenu();
+  await expect(composer.locator(".review-comment-title")).toContainText("A phone can answer");
+  await expect(composer.locator(".review-comment-where")).toHaveText("remote.go:64");
+  await cancel();
+
+  // A line of a diff: that line, on what is being read.
+  await open(page, `${PR7}&pane=tile&tile=code&tile_item=oss%2Finternal%2Fuiserver%2Fremote.go`);
+  const row = page.locator("#review-view-file tr.bg-status-positive-bg[data-new-line]").first();
+  const line = await row.getAttribute("data-new-line");
+  await rightClick(row.locator("td").last());
+  await commentFromMenu();
+  await expect(composer.locator(".review-comment-title")).toContainText(
+    "oss/internal/uiserver/remote.go",
+  );
+  await expect(composer.locator(".review-comment-where")).toHaveText(`remote.go:${line}`);
+  await cancel();
+
+  // The summary: the pull request as a whole, with no line.
+  await open(page, PR7);
+  await rightClick(page.locator("main [data-review-block] p").first());
+  await commentFromMenu();
+  await expect(composer.locator(".review-comment-title")).toHaveText("The pull request");
+  await expect(composer.locator(".review-comment-where")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

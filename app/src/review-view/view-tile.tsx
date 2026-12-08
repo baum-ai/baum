@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@baum/viewer/components/classnames";
 import { InlineMarkdown } from "@baum/viewer/components/markdown";
@@ -95,18 +96,22 @@ export function ViewTileCard({
   const menu = useContextMenu();
   // An earlier version's tiles (their IDs prefixed) are read, never changed.
   const current = idPrefix === "" && !host.draft;
-  const menuItems = (): MenuItem[] => [
-    ...(host.comment && current
-      ? [{ label: "Comment", hint: "c", onSelect: () => host.comment?.(tile.id) }]
-      : []),
-    ...(host.ask ? [{ label: "Ask about this tile", onSelect: () => host.ask?.(tile) }] : []),
-    ...(host.saveToLibrary && tile.type === "custom" && !isBuiltinType(tile) && current
-      ? [{ label: "Save to library…", onSelect: () => host.saveToLibrary?.(tile) }]
-      : []),
-    ...(host.removeAdded && tile.added && current
-      ? [{ label: "Remove", danger: true, onSelect: () => host.removeAdded?.(tile) }]
-      : []),
-  ];
+  const figure = useRef<HTMLDivElement>(null);
+  // Read where the menu opens: a right click on a line of the tile's code
+  // comments on that line, the ⋯ on the tile.
+  const menuItems = (at: Element | null = figure.current): MenuItem[] => {
+    const start = current && at ? host.commentAt?.(at) : null;
+    return [
+      ...(start ? [{ label: "Comment", hint: "c", onSelect: start }] : []),
+      ...(host.ask ? [{ label: "Ask about this tile", onSelect: () => host.ask?.(tile) }] : []),
+      ...(host.saveToLibrary && tile.type === "custom" && !isBuiltinType(tile) && current
+        ? [{ label: "Save to library…", onSelect: () => host.saveToLibrary?.(tile) }]
+        : []),
+      ...(host.removeAdded && tile.added && current
+        ? [{ label: "Remove", danger: true, onSelect: () => host.removeAdded?.(tile) }]
+        : []),
+    ];
+  };
   const note = tile.added ? addedNote(tile) : null;
   const body = () => {
     if (tile.state === "pending")
@@ -169,11 +174,13 @@ export function ViewTileCard({
     if (face.kind === "unavailable") return <Note>{face.why}</Note>;
     return <face.type.Detail tile={tile} ctx={ctx} />;
   };
-  const items = menuItems();
+  // Whether the tile has a menu, without reading where a comment would go.
+  const hasMenu = (current && Boolean(host.commentAt)) || menuItems(null).length > 0;
   return (
     // A figure by its role: the element's own margins would fight the
     // spacing of the list it stands in.
     <div
+      ref={figure}
       role="figure"
       id={tileElementId(idPrefix, tile.id)}
       data-tile={tile.id}
@@ -181,7 +188,9 @@ export function ViewTileCard({
       data-review-block=""
       data-tile-added={tile.added ? "" : undefined}
       aria-label={title}
-      onContextMenu={items.length > 0 ? (event) => menu.open(event, items, title) : undefined}
+      onContextMenu={
+        hasMenu ? (event) => menu.open(event, menuItems(event.target as Element), title) : undefined
+      }
       className={cn(
         "view-tile min-w-0 scroll-mt-4 outline-none",
         bare
@@ -200,9 +209,9 @@ export function ViewTileCard({
             </p>
           ) : null}
         </div>
-        {items.length > 0 ? (
+        {hasMenu ? (
           <span className="flex-none">
-            <MenuButton label={title} items={menuItems} menu={menu} />
+            <MenuButton label={title} items={() => menuItems()} menu={menu} />
           </span>
         ) : null}
       </div>
