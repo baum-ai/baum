@@ -183,11 +183,6 @@ func (l locator) find(name string) string {
 	return found
 }
 
-func (l locator) lookup(name string) string {
-	found, _ := l.lookupWithSource(name)
-	return found
-}
-
 func (l locator) lookupWithSource(name string) (string, string) {
 	file := binaryName(name)
 	for i, dir := range l.dirs {
