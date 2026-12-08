@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -803,96 +802,6 @@ func TestStagedReviewStopsAfterASecretInTheOutline(t *testing.T) {
 	}
 }
 
-// A run given an accepted outline continues it: no outline or context call,
-// the given context kept, the sections Reuse holds complete reused, and only
-// the others written, with every call of the budgets.
-func TestStagedReviewContinuesAnOutline(t *testing.T) {
-	previousSection := func(id string, failed bool) bundle.PreviousSection {
-		var content map[string]any
-		if err := json.Unmarshal([]byte(stagedSectionDetails(id, "Saved "+id+".")), &content); err != nil {
-			t.Fatal(err)
-		}
-		hunk := map[string]string{"sec_parser": testHunk, "sec_tests": stagedTestHunk}[id]
-		content["title"], content["kind"], content["hunks"] = "Section "+id, "logical", []string{hunk}
-		if failed {
-			content["details"], content["summary"] = "failed", nil
-		}
-		encoded, err := json.Marshal(content)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return bundle.PreviousSection{ID: id, Title: "Section " + id, Kind: "logical", HunkContentHashes: []string{hunk}, Content: encoded}
-	}
-	generator, run, backend := stagedFixture(t, nil, nil)
-	run.Outline = stagedOutlineDocument()
-	run.Context = []byte(`{"area":{"text":"The parser turns source text into a syntax tree.","refs":[]}}`)
-	run.Reuse = &bundle.PreviousVersion{Version: 1, Sections: []bundle.PreviousSection{previousSection("sec_parser", false), previousSection("sec_tests", true)}}
-	run.Budgets.MaxCalls = 1
-	outcome, document, err := generator.StagedReview(context.Background(), run)
-	if err != nil || outcome.Reason != "" {
-		t.Fatalf("%+v %v", outcome.Outcome, err)
-	}
-	if len(backend.calls) != 1 || stageOf(t, backend.calls[0].Prompt) != StageDetails || !slices.Equal(askedSections(backend.calls[0].Prompt), []string{"sec_tests"}) {
-		t.Fatalf("calls %d", len(backend.calls))
-	}
-	if !slices.Equal(outcome.Details.Reused, []string{"sec_parser"}) || !slices.Equal(outcome.Details.Written, []string{"sec_tests"}) || outcome.SessionID != "session-details" {
-		t.Fatalf("details %+v, session %q", outcome.Details, outcome.SessionID)
-	}
-	sections := stagedSections(t, document)
-	if sections["sec_parser"]["summary"].(map[string]any)["text"] != "Saved sec_parser." || sections["sec_tests"]["summary"].(map[string]any)["text"] != "Writes sec_tests." {
-		t.Fatalf("sections %v", sections)
-	}
-	if stagedSummary(t, document)["context"] == nil {
-		t.Fatal("the given context was not kept")
-	}
-	completesStaged(t, run, document)
-
-	// An outline that no longer validates fails the run before any call.
-	generator, run, backend = stagedFixture(t, nil, nil)
-	run.Outline = []byte(`{"schema":"baum.review/1","sections":[]}`)
-	if _, _, err := generator.StagedReview(context.Background(), run); err == nil || len(backend.calls) != 0 {
-		t.Fatalf("err %v, calls %d", err, len(backend.calls))
-	}
-}
-
-// A stored outline and the details a previous version wrote were accepted
-// before the prose rules existed: continuing them neither fails the run nor
-// rewrites every section.
-func TestStagedReviewContinuesAStoredOutlineWithOldNoise(t *testing.T) {
-	noisy := "The Open-source module check was still in progress when the bundle was taken; see rsk_gone."
-	previousSection := func(id string) bundle.PreviousSection {
-		var content map[string]any
-		if err := json.Unmarshal([]byte(stagedSectionDetails(id, "Failed in check_run:999 on an earlier head.")), &content); err != nil {
-			t.Fatal(err)
-		}
-		hunk := map[string]string{"sec_parser": testHunk, "sec_tests": stagedTestHunk}[id]
-		content["title"], content["kind"], content["hunks"] = "Section "+id, "logical", []string{hunk}
-		encoded, err := json.Marshal(content)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return bundle.PreviousSection{ID: id, Title: "Section " + id, Kind: "logical", HunkContentHashes: []string{hunk}, Content: encoded}
-	}
-	generator, run, backend := stagedFixture(t, nil, nil)
-	run.Outline = bytes.Replace(stagedOutlineDocument(), []byte("Adds a parser and its tests."), []byte(noisy), 1)
-	if !bytes.Contains(run.Outline, []byte("still in progress")) {
-		t.Fatalf("the fixture outline has no summary to make noisy: %s", run.Outline)
-	}
-	run.Context = []byte(`{"area":{"text":"The parser turns source text into a syntax tree.","refs":[]}}`)
-	run.Reuse = &bundle.PreviousVersion{Version: 1, Sections: []bundle.PreviousSection{previousSection("sec_parser"), previousSection("sec_tests")}}
-	outcome, document, err := generator.StagedReview(context.Background(), run)
-	if err != nil || outcome.Reason != "" {
-		t.Fatalf("%+v %v", outcome.Outcome, err)
-	}
-	if len(backend.calls) != 0 || !slices.Equal(outcome.Details.Reused, []string{"sec_parser", "sec_tests"}) {
-		t.Fatalf("calls %d, details %+v", len(backend.calls), outcome.Details)
-	}
-	if text := stagedSummary(t, document)["text"]; text != noisy {
-		t.Fatalf("summary text %v", text)
-	}
-	completesStaged(t, run, document)
-}
-
 // NoReuse writes every section even when a previous version could supply it.
 func TestStagedReviewNoReuseWritesEverySection(t *testing.T) {
 	section := func(id, text string, hunks []string) bundle.PreviousSection {
@@ -920,30 +829,6 @@ func TestStagedReviewNoReuseWritesEverySection(t *testing.T) {
 		}
 		if !noReuse && len(outcome.Details.Reused) != 2 {
 			t.Errorf("reuse: %+v", outcome.Details)
-		}
-	}
-}
-
-// Only the outline reads the unit context, with the outline's units text;
-// without one, the outline's prompt is as it always was.
-func TestStagedReviewGivesTheOutlineItsUnitContext(t *testing.T) {
-	prompts := stagedTestPrompts
-	prompts.OutlineUnits = stagedOutline + "-WITH-UNITS"
-	for _, unit := range []string{"", "UNIT-CONTEXT"} {
-		generator, run, backend := stagedFixture(t, nil, nil)
-		run.Prompts, run.UnitContext = prompts, unit
-		if outcome, _, err := generator.StagedReview(context.Background(), run); err != nil || outcome.Reason != "" {
-			t.Fatalf("%+v %v", outcome, err)
-		}
-		for _, call := range backend.calls {
-			stage := stageOf(t, call.Prompt)
-			withUnits := strings.Contains(call.Prompt, "UNIT-CONTEXT") && strings.Contains(call.Prompt, "-WITH-UNITS")
-			if withUnits != (stage == StageOutline && unit != "") || strings.Contains(call.Prompt, "-WITH-UNITS") != withUnits {
-				t.Fatalf("unit %q, %s prompt: %.300s", unit, stage, call.Prompt)
-			}
-			if stage == StageOutline && unit == "" && !strings.HasSuffix(call.Prompt, "\n\n"+stagedOutline) {
-				t.Fatalf("the outline without units changed: %.300s", call.Prompt)
-			}
 		}
 	}
 }

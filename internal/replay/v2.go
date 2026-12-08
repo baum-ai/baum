@@ -91,11 +91,26 @@ func init() {
 func (g *V2Generator) Name() string { return "v2" }
 
 func (g *V2Generator) Describe(ctx context.Context, backend string) (map[string]any, error) {
+	var overrideIDs []string
+	for id, text := range g.PromptOverrides {
+		if !slices.Contains(prompt.V2ReviewIDs(), id) {
+			return nil, fmt.Errorf("prompt override %q is not a baum.review/2 prompt; use one of %v", id, prompt.V2ReviewIDs())
+		}
+		if err := prompt.Validate(id, text); err != nil {
+			return nil, fmt.Errorf("prompt override %s: %w", id, err)
+		}
+		overrideIDs = append(overrideIDs, string(id))
+	}
+	slices.Sort(overrideIDs)
 	p, err := prompt.V2Prompts{Overrides: g.PromptOverrides}.ReviewV2Instructions(ctx, backend)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"prompt_version": p.Version, "prompt_digest": p.Digest, "reuse": g.Reuse, "concurrency": g.Concurrency}, nil
+	out := map[string]any{"prompt_version": p.Version, "prompt_digest": p.Digest, "reuse": g.Reuse, "concurrency": g.Concurrency}
+	if len(overrideIDs) > 0 {
+		out["prompt_overrides"] = overrideIDs
+	}
+	return out, nil
 }
 
 // V2RecordName is the schema of levels.json.
@@ -189,7 +204,7 @@ func (g *V2Generator) Generate(ctx context.Context, o generate.Options, c Case) 
 // options is the run's options for c: the v2 levels, every section written
 // unless Reuse, and the document Next handed c as its previous version.
 func (g *V2Generator) options(o generate.Options, c Case, record func(orchestrate.Call)) generate.Options {
-	o.Staged, o.NoReuse = true, !g.Reuse
+	o.NoReuse = !g.Reuse
 	o.Tiles = &generate.Tiles{}
 	o.V2 = &generate.V2{Prompts: prompt.V2Prompts{Overrides: g.PromptOverrides}, Record: record, NoReuse: !g.Reuse, Concurrency: g.Concurrency}
 	g.mu.Lock()

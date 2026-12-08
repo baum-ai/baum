@@ -36,7 +36,6 @@ import (
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/tilelibrary"
 	"github.com/baum-ai/baum/internal/uistate"
-	"github.com/baum-ai/baum/review"
 	"github.com/baum-ai/baum/reviewv2"
 )
 
@@ -231,6 +230,8 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	switch {
 	case e != nil || latest.Metadata.Version != item.Version:
 		p.BlockedReason = ReasonVersionChanged
+	case latest.Metadata.Schema != reviewv2.Name:
+		return Prepared{}, "", errors.New("this review uses an earlier format; regenerate the review instead")
 	case latest.Metadata.Head != p.HeadSHA:
 		p.BlockedReason = ReasonHeadChanged
 	case p.BaseSHA != "" && latest.Metadata.Base != p.BaseSHA:
@@ -517,33 +518,24 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	}
 	name := selected.Backend.Name()
 	progress(Progress{Phase: "assembling", Backend: name, Model: selected.Model})
-	// A review is written in stages, with a draft while they run; a group's
-	// or a unit's under a longer limit.
+	// A pull request review is written as a tile review (baum.review/2) in
+	// levels, with a draft while they run; a group's or a unit's is written in
+	// stages under a longer limit.
 	limit := time.Duration(cfg.Budgets.ReviewTimeout)
 	if group != nil {
 		limit = groupReviewTimeout(limit, len(group.Members))
 	}
-	options := generate.Options{Group: group, Staged: true, PriceList: list, Assembler: guarded, Request: assemble.Request{Repository: repository, Number: key.Number, Limits: assemble.LimitsFrom(caps)}, Backend: backend, BackendVersion: selected.Version, Model: selected.Model, Budgets: agent.Budgets{WallClock: limit, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens, MaxProviderAttempts: 3, MaxRepairAttempts: 2},
+	options := generate.Options{Group: group, PriceList: list, Assembler: guarded, Request: assemble.Request{Repository: repository, Number: key.Number, Limits: assemble.LimitsFrom(caps)}, Backend: backend, BackendVersion: selected.Version, Model: selected.Model, Budgets: agent.Budgets{WallClock: limit, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens, MaxProviderAttempts: 3, MaxRepairAttempts: 2},
 		OnRepairs: backend.repaired, PassTimeout: max(time.Duration(cfg.Budgets.PassTimeout), limit)}
-	// With tile reviews on, a new review of one pull request is written in
-	// tiles; a details retry keeps its version's layout.
-	if group == nil && p.Kind != KindDetails && prefs.Labs.TileReviewsOn() {
-		// The library types the person added to the pull request's review
-		// are filled in the new version.
-		options.Tiles = &generate.Tiles{Always: l.alwaysTiles(ctx, key)}
-		// It is written as a baum.review/2 document, in levels, in a git
-		// worktree of the clone at the head.
+	if group == nil {
+		// Every single pull request's review is written as a baum.review/2
+		// document, in levels, in a git worktree of the clone at the head.
 		options.V2 = &generate.V2{Clone: c.Path, MCP: l.ReviewMCP, Step: backend.step}
-	}
-	if group == nil && p.Kind != KindDetails {
-		options.Unit = l.reviewUnits(p.Repository, options.V2 == nil)
-	}
-	// A details retry of a baum.review/2 version writes its failed
-	// sections again in levels (completeV2Details), whatever the setting is
-	// now.
-	if p.Kind == KindDetails && group == nil {
-		if latest, e := versions.Latest(ctx, key); e == nil && latest.Metadata.Schema == reviewv2.Name {
-			options.V2 = &generate.V2{Clone: c.Path, MCP: l.ReviewMCP, Step: backend.step}
+		if p.Kind != KindDetails {
+			// The library types the person added to the pull request's review
+			// are filled in the new version.
+			options.Tiles = &generate.Tiles{Always: l.alwaysTiles(ctx, key)}
+			options.Unit = l.reviewUnits(p.Repository)
 		}
 	}
 	if e := l.applyPrompts(ctx, p.Repository, &options); e != nil {
@@ -579,40 +571,20 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	return list.BackendOutcomeCost(name, result.Outcome.Model, result.Outcome), e
 }
 
-// Bounds of a staged review's unit context read, within
-// generate.StagedUnitWait: scoping its pull request's sessions is waited for
-// so long and goes on in the background, and each unit's Linear issues are
-// read for so long, so the intent and the siblings still come.
-// Variables so tests can shorten them.
-var (
-	stagedEnsureWait = 3 * time.Second
-	stagedLinearWait = 2 * time.Second
-)
-
 // reviewUnits is how a new review of one pull request in repository reads
 // the review units it is in (generate.Options.Unit); nil without a
-// UnitContext. A staged review reads them before its first stage, so its
-// slow parts are bounded.
-func (l *Local) reviewUnits(repository string, staged bool) func(context.Context, *bundle.Bundle) string {
+// UnitContext.
+func (l *Local) reviewUnits(repository string) func(context.Context, *bundle.Bundle) string {
 	if l.UnitContext == nil {
 		return nil
 	}
 	unit := l.UnitContext
-	if staged {
-		bounded := *unit
-		bounded.EnsureWait, bounded.LinearWait = stagedEnsureWait, stagedLinearWait
-		unit = &bounded
-	}
 	return func(ctx context.Context, b *bundle.Bundle) string { return unit.Text(ctx, repository, b) }
 }
 
-// completeDetails writes again the failed section details of the latest
-// version, p.Version, and updates it in place (store.Store.CompleteCurrent).
-// Each write rebases on the version as it is then: the sections it wrote are
-// spliced into the latest bytes (review.DocumentValidator.SpliceSections), so
-// a refresh in the meantime keeps its newer evidence, and a conflict reads
-// and splices once more. A newer version, a changed generation, or a second
-// conflict stands it down with ErrSuperseded.
+// completeDetails writes again the failed sections of the latest
+// baum.review/2 version, p.Version, and updates it in place
+// (store.Store.CompleteCurrent).
 func (l *Local) completeDetails(ctx context.Context, versions *store.Store, manager *githubauth.Manager, key store.Key, p Prepared, o generate.Options) (generate.Result, error) {
 	latest, e := versions.Latest(ctx, key)
 	if e != nil {
@@ -621,70 +593,13 @@ func (l *Local) completeDetails(ctx context.Context, versions *store.Store, mana
 	if latest.Metadata.Version != p.Version {
 		return generate.Result{}, ErrSuperseded
 	}
-	if o.V2 != nil {
-		return l.completeV2Details(ctx, versions, manager, key, p, o, latest)
+	if latest.Metadata.Schema != reviewv2.Name {
+		return generate.Result{}, errors.New("this review uses an earlier format; regenerate the review instead")
 	}
-	// The version was reconciled with the one before it, and so is its
-	// completion.
-	if p.Version > 1 {
-		earlier, e := versions.Get(ctx, key, p.Version-1)
-		if e != nil {
-			return generate.Result{}, e
-		}
-		if o.Request.Previous, e = review.PreviousVersionOf(earlier.Document, p.Version-1); e != nil {
-			return generate.Result{}, e
-		}
+	if o.V2 == nil {
+		o.V2 = &generate.V2{}
 	}
-	validator := o.Validator
-	if validator == nil {
-		if validator, e = review.NewDocumentValidator(); e != nil {
-			return generate.Result{}, e
-		}
-		o.Validator = validator
-	}
-	o.Continue = &latest
-	result, e := generate.Run(ctx, o)
-	if e != nil {
-		return result, e
-	}
-	// Only the sections that failed and now have their details change.
-	failed, _ := generate.Gaps(latest.Document)
-	var written []string
-	for _, id := range failed {
-		if !slices.Contains(result.FailedSections, id) {
-			written = append(written, id)
-		}
-	}
-	if len(written) == 0 {
-		return result, nil
-	}
-	for range 2 {
-		current, e := versions.Latest(ctx, key)
-		if e != nil {
-			return result, e
-		}
-		if current.Metadata.Version != p.Version {
-			return result, ErrSuperseded
-		}
-		spliced, e := validator.SpliceSections(current.Document, result.Document, written)
-		if e != nil {
-			return result, ErrSuperseded
-		}
-		if findings := validator.ValidateStored(spliced, nil); len(findings) > 0 {
-			return result, &generate.Error{Category: generate.CategoryInternal, Err: errors.New("the completed version is not a valid stored document")}
-		}
-		write := func() error { return versions.CompleteCurrent(ctx, key, current, spliced) }
-		if manager != nil {
-			e = manager.WithIdentity(ctx, write)
-		} else {
-			e = write()
-		}
-		if !errors.Is(e, store.ErrConflict) {
-			result.Document = spliced
-			return result, e
-		}
-	}
-	return result, ErrSuperseded
+	return l.completeV2Details(ctx, versions, manager, key, p, o, latest)
 }
 
 // trackedBackend reports a job's calls, tokens, repairs, usage and drafts as
@@ -881,9 +796,6 @@ func (b *trackedBackend) reportDraft(phase string, d generate.Draft) {
 		}
 	}
 	p := Progress{Phase: phase, Calls: calls, Tokens: tokens, Repairs: b.repairs, Accounting: safe, CostUSD: cost, CostReason: reason, Draft: d.Document, HasTranscript: b.transcript != nil}
-	if d.Document != nil {
-		p.DraftComposition = d.Composition
-	}
 	b.progress(p)
 }
 
@@ -1019,12 +931,14 @@ func (l *Local) applyPrompts(ctx context.Context, repository string, o *generate
 	if e != nil {
 		return fmt.Errorf("resolving the prompts: %w", e)
 	}
-	o.StagedPrompts = prompt.StagedPrompts{Overrides: overrides}
+	var ids []prompt.ID
 	if o.Group != nil {
 		o.StagedPrompts = prompt.UnitPrompts{Overrides: overrides}
-	}
-	ids := prompt.ReviewIDs(o.Group != nil, o.Staged)
-	if o.V2 != nil {
+		ids = prompt.UnitReviewIDs()
+	} else {
+		if o.V2 == nil {
+			o.V2 = &generate.V2{}
+		}
 		o.V2.Prompts = prompt.V2Prompts{Overrides: overrides}
 		ids = prompt.V2ReviewIDs()
 	}

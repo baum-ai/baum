@@ -18,7 +18,7 @@ import (
 	"github.com/baum-ai/baum/internal/generate/generatetest"
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/internal/store"
-	"github.com/baum-ai/baum/review"
+	"github.com/baum-ai/baum/reviewv2"
 	"github.com/baum-ai/baum/sessions"
 )
 
@@ -42,7 +42,7 @@ func cursorAgentOptions(t *testing.T, f *fixture, passes ...generatetest.FakeCur
 	}
 	options := f.options(t)
 	options.Backend, options.BackendVersion, options.Model = backend, version, ""
-	options.Budgets = agent.Budgets{WallClock: time.Minute, MaxCalls: 10, MaxTokens: 100000, MaxProviderAttempts: 1, MaxRepairAttempts: 2}
+	options.Budgets = agent.Budgets{WallClock: time.Minute, MaxCalls: 30, MaxTokens: 100000, MaxProviderAttempts: 1, MaxRepairAttempts: 2}
 	return options, runs
 }
 
@@ -69,7 +69,7 @@ func TestCursorAgentBackendGeneratesARepairedRedactedDocument(t *testing.T) {
 	}
 
 	got := runs()
-	if len(got) != 2 {
+	if len(got) != 5 {
 		t.Fatalf("%d cursor-agent runs", len(got))
 	}
 	for i, run := range got {
@@ -106,16 +106,12 @@ func TestCursorAgentBackendGeneratesARepairedRedactedDocument(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(got[1].Prompt, "rsk_absent") || !strings.Contains(got[1].Prompt, "The validator found") || !strings.Contains(got[1].Prompt, "final message must be the entire corrected document") {
+	if !strings.Contains(got[1].Prompt, "hunks are in no section") || !strings.Contains(got[1].Prompt, "The host found:") || !strings.Contains(got[1].Prompt, "final message must be the entire corrected document") {
 		t.Errorf("the repair prompt lacks the rejected document, its findings or the final-message wording")
 	}
 
-	validator, err := review.NewDocumentValidator()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if findings := validator.ValidateStored(result.Document, nil); len(findings) > 0 {
-		t.Errorf("the stored document is invalid: %v", findings)
+	if _, err := reviewv2.Read(result.Document); err != nil {
+		t.Errorf("the stored document is invalid: %v", err)
 	}
 	if strings.Contains(string(result.Document), assembletest.PlantedSecret) || !strings.Contains(string(result.Document), "The change reads") {
 		t.Errorf("the free text was not masked in place")
@@ -135,11 +131,11 @@ func TestCursorAgentBackendGeneratesARepairedRedactedDocument(t *testing.T) {
 	outcome := result.Outcome
 	// Each run: one identified model call and the final answer, and
 	// 1000 input + 300 output + 200 cache write charged tokens.
-	if outcome.ValidationRepairs != 1 || outcome.Calls != 4 || outcome.Tokens != 3000 {
+	if outcome.ValidationRepairs != 1 || outcome.Calls != 10 || outcome.Tokens != 7500 {
 		t.Errorf("repairs %d calls %d tokens %d", outcome.ValidationRepairs, outcome.Calls, outcome.Tokens)
 	}
 	a := outcome.Accounting
-	if a == nil || len(a.Attempts) != 2 || a.Usage.Unreported || a.Usage.Input != 2000 || a.Usage.CacheRead != 4000 || a.Usage.CacheCreate != 400 {
+	if a == nil || len(a.Attempts) != 5 || a.Usage.Unreported || a.Usage.Input != 5000 || a.Usage.CacheRead != 10000 || a.Usage.CacheCreate != 1000 {
 		t.Fatalf("accounting = %+v", a)
 	}
 	// Cursor bills through the user's subscription and reports neither a
@@ -170,7 +166,7 @@ func TestCursorAgentBackendRetriedTurn(t *testing.T) {
 	f.repo.Dirty(t)
 	options, runs := cursorAgentOptions(t, f, generatetest.FakeCursorPass{Retry: true, Split: 2})
 	result, err := generate.Run(context.Background(), options)
-	if err != nil || len(runs()) != 1 || result.Outcome.ValidationRepairs != 0 {
+	if err != nil || len(runs()) != 4 || result.Outcome.ValidationRepairs != 0 {
 		t.Fatalf("err = %v, runs = %d, outcome = %+v\n%s", err, len(runs()), result.Outcome, f.progress.String())
 	}
 }
@@ -183,7 +179,7 @@ func TestCursorAgentBackendFailures(t *testing.T) {
 		// A pull request that steers the model into a tool gets no second try.
 		options.Budgets.MaxProviderAttempts = 3
 		_, err := generate.Run(context.Background(), options)
-		if err == nil || generate.CategoryOf(err) != generate.CategoryBackend || !strings.Contains(err.Error(), "shellToolCall") || !strings.Contains(f.progress.String(), "attempt 1 failed (disallowed_tool)") {
+		if err == nil || generate.CategoryOf(err) != generate.CategoryBackend || !strings.Contains(err.Error(), "shellToolCall") {
 			t.Fatalf("err = %v\n%s", err, f.progress.String())
 		}
 		if len(runs()) != 1 {

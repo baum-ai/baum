@@ -112,7 +112,7 @@ var catalogue = []Entry{
 	},
 	{
 		ID: IDReviewStagedShared, Title: "Staged review: shared instructions", Group: GroupReviews,
-		UsedBy:         "The prefix of every stage of a staged review.",
+		UsedBy:         "The prefix of every stage of a staged review of several pull requests (a review unit's or a review group's).",
 		Default:        stagedShared,
 		DefaultVersion: StagedVersion,
 		SafetyRules: []SafetyRule{
@@ -127,21 +127,21 @@ var catalogue = []Entry{
 	},
 	{
 		ID: IDReviewStagedOutline, Title: "Staged review: outline stage", Group: GroupReviews,
-		UsedBy:         "The stage of a staged review that writes the overview and the sections' outline.",
+		UsedBy:         "The stage of a staged review of several pull requests that writes the overview and the sections' outline.",
 		Default:        stagedOutlineBody,
 		DefaultVersion: StagedVersion,
 		SafetyRules:    []SafetyRule{stageNoInstructions("outline")},
 	},
 	{
 		ID: IDReviewStagedDetails, Title: "Staged review: details stage", Group: GroupReviews,
-		UsedBy:         "The stage of a staged review that writes the sections' details.",
+		UsedBy:         "The stage of a staged review of several pull requests that writes the sections' details.",
 		Default:        stagedDetailsBody,
 		DefaultVersion: StagedVersion,
 		SafetyRules:    []SafetyRule{stageNoInstructions("details")},
 	},
 	{
 		ID: IDReviewStagedContext, Title: "Staged review: context stage", Group: GroupReviews,
-		UsedBy:         "The stage of a staged review that writes the summary's codebase context.",
+		UsedBy:         "The stage of a staged review of several pull requests that writes the summary's codebase context.",
 		Default:        stagedContextBody,
 		DefaultVersion: StagedVersion,
 		SafetyRules:    []SafetyRule{stageNoInstructions("context")},

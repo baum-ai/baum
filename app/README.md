@@ -2217,12 +2217,6 @@ It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default.
 
-Reviews ends with **Generate reviews as tiles (experimental)** (`TileReviewsRow`),
-off by default: read with `GET api/settings/labs` and saved with `PUT
-api/settings/labs` as `{"tile_reviews": true}`; a refusal puts the switch back
-and says why. It applies to reviews that start after the change. A pull
-request's page is the same whether it is on or off.
-
 While the agent of Reviews, Fixes or (its own) Data extraction is Claude Code
 or Codex, a closed **Advanced** disclosure at the end of the section
 (`AccountAdvanced`, open when a folder is chosen) holds **Claude Code
@@ -3280,9 +3274,8 @@ session is running in a terminal, until that terminal exits it.
 Every single pull request's review opens on the viewer's rail
 (`src/review-view/`, drawn through the viewer's places seam by `useViewPlaces`,
 with the viewer's `flatRail` and `ownFiles`) in every state; there is no other
-layout, and no setting for it (the stored `review_page` and `arranged_tiles`
-appearance values are ignored). The page always passes its places, with or
-without a document:
+layout, and no setting for it (the stored `review_page` appearance value is
+ignored). The page always passes its places, with or without a document:
 
 - **No review yet** (none asked for, queued, being written with no draft
   yet, failed, needing a clone, or still loading): the rail has Overview, How

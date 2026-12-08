@@ -232,7 +232,6 @@ var settingsTargetSections = []struct{ prefix, section string }{
 	{agentcontext.TargetPlanUsage, "general"},
 	{agentcontext.TargetReviews, "reviews"},
 	{agentcontext.TargetDecisions, "reviews"},
-	{agentcontext.TargetLabs, "reviews"},
 	{agentcontext.TargetFixes, "fixes"},
 	{agentcontext.TargetTimeLimits, "computer"},
 	{agentcontext.TargetJobConcurrency, "computer"},
@@ -286,8 +285,6 @@ func (p *Proposers) settingsTarget(page agentcontext.PageContext, name string) (
 		return p.timeLimitsTarget(), nil
 	case name == agentcontext.TargetJobConcurrency:
 		return p.jobConcurrencyTarget(), nil
-	case name == agentcontext.TargetLabs:
-		return p.labsTarget(), nil
 	case name == agentcontext.TargetCodexApprovals:
 		return p.codexApprovalsTarget()
 	case strings.HasPrefix(name, agentcontext.TargetAgentEnv):
@@ -954,43 +951,6 @@ func (p *Proposers) jobConcurrencyTarget() *target {
 				return err
 			}
 			_, err = p.API.saveJobConcurrency(ctx, n, check)
-			return err
-		})
-}
-
-// proposableLabs is the labs a proposal shows: the ones the in-app agent
-// may propose, so not sync.
-func proposableLabs(p repos.Preferences) any {
-	return struct {
-		TileReviews bool `json:"tile_reviews"`
-	}{p.Labs.TileReviewsOn()}
-}
-
-// labsTarget is the labs settings (PUT /api/settings/labs).
-func (p *Proposers) labsTarget() *target {
-	decode := func(after json.RawMessage) (labsInput, error) {
-		var in labsInput
-		if err := decodeAfter(after, &in); err != nil {
-			return in, err
-		}
-		if in.TileReviews == nil {
-			return in, errors.New("tile_reviews is required")
-		}
-		if in.Sync != nil {
-			return in, errors.New("sync cannot be proposed")
-		}
-		return in, nil
-	}
-	return p.prefsTarget(
-		func(prefs repos.Preferences) any { return proposableLabs(prefs) },
-		func(prefs repos.Preferences) any { return proposableLabs(prefs) },
-		func(after json.RawMessage, _ repos.Preferences) error { _, err := decode(after); return err },
-		func(ctx context.Context, after json.RawMessage, check func(repos.Preferences) error) error {
-			in, err := decode(after)
-			if err != nil {
-				return err
-			}
-			_, err = p.API.updatePreferences(ctx, check, in.edit)
 			return err
 		})
 }

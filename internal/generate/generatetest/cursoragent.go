@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/baum-ai/baum/agent"
 )
 
 // fakeCursorAgentEnv names the config file of a fake cursor-agent run. The
@@ -184,20 +186,33 @@ func fakeCursorAgent(configPath string, args []string, stdin io.Reader, stdout, 
 
 	text := pass.Text
 	if text == "" {
-		document, err := Document(directory, func(d map[string]any) {
-			d["summary"].(map[string]any)["review_minutes"] = 4
-			section := d["sections"].([]any)[0].(map[string]any)
-			if pass.AttentionRefs != nil {
-				refs := make([]any, len(pass.AttentionRefs))
-				for i, ref := range pass.AttentionRefs {
-					refs[i] = ref
+		var document []byte
+		var err error
+		if stage := v2StageFromPrompt(string(prompt)); stage != "" {
+			if stage == "map" && pass.AttentionRefs != nil {
+				document = []byte(`{"change_kind":"feature","sections":[],"tiles":[]}`)
+			} else {
+				document, err = V2Reply(agent.Request{Directory: directory, Stage: stage})
+				if err == nil && stage == "overview" && pass.SectionSummary != "" {
+					document = []byte(strings.Replace(string(document), "Adds notes, settings and a renamed guide.", pass.SectionSummary, 1))
 				}
-				section["attention"].(map[string]any)["refs"] = refs
 			}
-			if pass.SectionSummary != "" {
-				section["summary"].(map[string]any)["text"] = pass.SectionSummary
-			}
-		})
+		} else {
+			document, err = Document(directory, func(d map[string]any) {
+				d["summary"].(map[string]any)["review_minutes"] = 4
+				section := d["sections"].([]any)[0].(map[string]any)
+				if pass.AttentionRefs != nil {
+					refs := make([]any, len(pass.AttentionRefs))
+					for i, ref := range pass.AttentionRefs {
+						refs[i] = ref
+					}
+					section["attention"].(map[string]any)["refs"] = refs
+				}
+				if pass.SectionSummary != "" {
+					section["summary"].(map[string]any)["text"] = pass.SectionSummary
+				}
+			})
+		}
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1
@@ -238,4 +253,22 @@ func fakeCursorAgent(configPath string, args []string, stdin io.Reader, stdout, 
 	}
 	emit(result)
 	return 0
+}
+
+func v2StageFromPrompt(prompt string) string {
+	if !strings.Contains(prompt, "# Pull request review, written in levels") {
+		return ""
+	}
+	switch {
+	case strings.Contains(prompt, `"change_kind"`):
+		return "map"
+	case strings.Contains(prompt, `"propose"`):
+		return "section-sec-changes"
+	case strings.Contains(prompt, `"reached_by"`):
+		return "context"
+	case strings.Contains(prompt, `"risk_why"`):
+		return "overview"
+	default:
+		return "tile-other"
+	}
 }

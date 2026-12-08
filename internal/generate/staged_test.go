@@ -5,24 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/agent/prompt"
-	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/assemble/assembletest"
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/generate/generatetest"
-	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/sessions"
 )
 
 func stagedOptions(t *testing.T, f *fixture) generate.Options {
-	o := f.options(t)
-	o.Staged = true
+	o := f.groupOptions(t)
 	o.Budgets.MaxCalls = 16
 	return o
 }
@@ -42,10 +38,10 @@ func sectionStates(t *testing.T, document []byte) map[string]any {
 	return states
 }
 
-// A staged run sends the outline, then the details and the context, each
+// A staged group run sends the outline, then the details and the context, each
 // prompt starting with the generation-run marker; the drafts it reports are
 // completed, with the sections not yet written pending, and the document is
-// published with the staged prompt's version and digest.
+// published with the unit prompt's version and digest.
 func TestStagedRunPublishesWithDrafts(t *testing.T) {
 	f := newFixture(t)
 	f.backend.RunFunc = generatetest.StagedReplies(nil)
@@ -55,9 +51,6 @@ func TestStagedRunPublishesWithDrafts(t *testing.T) {
 	o.OnDraft = func(d generate.Draft) {
 		mu.Lock()
 		defer mu.Unlock()
-		if d.Composition != nil {
-			t.Error("a draft without tiles carries a composition")
-		}
 		drafts = append(drafts, d.Document)
 	}
 	result, err := generate.Run(context.Background(), o)
@@ -80,8 +73,8 @@ func TestStagedRunPublishesWithDrafts(t *testing.T) {
 	if states := sectionStates(t, drafts[0]); states["sec_changes"] != "pending" || states["sec_rest"] != "pending" {
 		t.Errorf("first draft %v", states)
 	}
-	staged, _ := prompt.StagedPrompts{}.StagedInstructions(context.Background(), "claude")
-	if result.Metadata.PromptVersion != staged.Version || result.Metadata.PromptDigest == staged.Digest || result.Metadata.PromptDigest == "" {
+	unit, _ := prompt.UnitPrompts{}.StagedInstructions(context.Background(), "claude")
+	if result.Metadata.PromptVersion != unit.Version || result.Metadata.PromptDigest == unit.Digest || result.Metadata.PromptDigest == "" {
 		t.Errorf("prompt %q %q", result.Metadata.PromptVersion, result.Metadata.PromptDigest)
 	}
 	if states := sectionStates(t, result.Document); states["sec_changes"] != nil || states["sec_rest"] != nil || len(result.FailedSections) != 0 || result.ContextFailed {
@@ -144,65 +137,6 @@ func TestStagedRunPublishesWithGaps(t *testing.T) {
 	})
 }
 
-// A saved version with a failed section is completed: only the details of
-// that section are written again, and the result is the same version, with
-// its metadata and generation time, which CompleteCurrent stores in place.
-func TestContinueWritesOnlyTheFailedDetails(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t)
-	failing := true
-	without := generatetest.WithoutSection("sec_rest")
-	f.backend.RunFunc = generatetest.StagedReplies(func(stage string, request agent.Request) (agent.Result, error, bool) {
-		if !failing {
-			return agent.Result{}, nil, false
-		}
-		return without(stage, request)
-	})
-	s, err := store.Open("", t.TempDir(), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := store.Key{Repository: assembletest.Repository.String(), Number: assembletest.Number}
-	if _, err := generate.Publish(ctx, s, key, stagedOptions(t, f), nil); err != nil {
-		t.Fatalf("%v\n%s", err, f.progress.String())
-	}
-	saved, err := s.Latest(ctx, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if states := sectionStates(t, saved.Document); states["sec_rest"] != "failed" {
-		t.Fatalf("saved %v", states)
-	}
-	failing = false
-	f.backend.Requests = nil
-	o := stagedOptions(t, f)
-	o.Continue = &saved
-	result, err := generate.Run(ctx, o)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, f.progress.String())
-	}
-	if len(f.backend.Requests) != 1 || generatetest.Stage(f.backend.Requests[0]) != agent.StageDetails || !slices.Equal(generatetest.AskedSections(f.backend.Requests[0]), []string{"sec_rest"}) {
-		t.Fatalf("%d request(s)", len(f.backend.Requests))
-	}
-	if states := sectionStates(t, result.Document); states["sec_rest"] != nil || states["sec_changes"] != nil || len(result.FailedSections) != 0 {
-		t.Fatalf("completed %v", states)
-	}
-	if result.Metadata != saved.Metadata {
-		t.Errorf("metadata changed: %+v", result.Metadata)
-	}
-	if err := s.CompleteCurrent(ctx, key, saved, result.Document); err != nil {
-		t.Fatal(err)
-	}
-	// A pull request that moved since is refused before any call.
-	moved := saved
-	moved.Metadata.Head = strings.Repeat("0", 40)
-	f.backend.Requests = nil
-	o.Continue = &moved
-	if _, err := generate.Run(ctx, o); generate.CategoryOf(err) != generate.CategoryInput || len(f.backend.Requests) != 0 {
-		t.Fatalf("err %v, %d request(s)", err, len(f.backend.Requests))
-	}
-}
-
 // A stale section carried from an earlier version is not a gap: nothing
 // writes its details again.
 func TestGapsSkipStaleSections(t *testing.T) {
@@ -255,29 +189,5 @@ func TestStagedDraftsAreMasked(t *testing.T) {
 	}))
 	if generate.CategoryOf(err) != generate.CategoryValidation || len(drafts) != 0 {
 		t.Fatalf("%v, %d draft(s)", err, len(drafts))
-	}
-}
-
-// A staged review of a pull request in a unit gives its outline, and only
-// its outline, the unit context, masked, with the outline's units text.
-func TestStagedRunGivesTheOutlineTheUnitContext(t *testing.T) {
-	f := newFixture(t)
-	f.backend.RunFunc = generatetest.StagedReplies(nil)
-	o := stagedOptions(t, f)
-	secret := "ghp_" + strings.Repeat("a1B2", 9)
-	o.Unit = func(_ context.Context, b *bundle.Bundle) string {
-		return "UNIT-CONTEXT of #" + strconv.Itoa(b.PullRequest.Number) + " " + secret
-	}
-	if _, err := generate.Run(context.Background(), o); err != nil {
-		t.Fatalf("%v\n%s", err, f.progress.String())
-	}
-	for _, request := range f.backend.Requests {
-		outline := generatetest.Stage(request) == agent.StageOutline
-		if strings.Contains(request.Prompt, "UNIT-CONTEXT of #") != outline || strings.Contains(request.Prompt, "## The larger work") != outline {
-			t.Errorf("%s prompt: unit context %v", generatetest.Stage(request), !outline)
-		}
-		if strings.Contains(request.Prompt, secret) {
-			t.Error("the unit context is not masked")
-		}
 	}
 }

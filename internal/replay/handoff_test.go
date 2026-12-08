@@ -14,12 +14,10 @@ import (
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/generate/generatetest"
 	"github.com/baum-ai/baum/internal/replay"
-	"github.com/baum-ai/baum/review"
 )
 
-// carried builds the bundle a chain hands the second revision of a case: the
-// case's own with a generated document as its previous version, and with one
-// section's content grown by extra bytes of text and the given line.
+// carried builds a bundle with a previous version whose section content is
+// grown by extra bytes of text and the given line.
 func carried(t *testing.T, extra int, line string) (replay.Case, bundle.Bundle) {
 	t.Helper()
 	src := assembleSource(t)
@@ -30,17 +28,19 @@ func carried(t *testing.T, extra int, line string) (replay.Case, bundle.Bundle) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := (&replay.ReviewGenerator{}).Next(c, mustDocument(t, src))
+	b, err := c.FreshBundle()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var content map[string]any
-	if err := json.Unmarshal(b.Previous.Sections[0].Content, &content); err != nil {
-		t.Fatal(err)
+	content, _ := json.Marshal(map[string]any{
+		"id":      "sec_changes",
+		"padding": strings.Repeat("filler words ", extra/13),
+		"note":    line,
+	})
+	b.Previous = &bundle.PreviousVersion{
+		Version:  1,
+		Sections: []bundle.PreviousSection{{ID: "sec_changes", Content: content}},
 	}
-	content["padding"] = strings.Repeat("filler words ", extra/13)
-	content["note"] = line
-	b.Previous.Sections[0].Content, _ = json.Marshal(content)
 	return c, b
 }
 
@@ -118,29 +118,25 @@ func diffIndexOf(c replay.Case) []byte {
 func TestChainCarriesTheDocumentsOwnVersion(t *testing.T) {
 	src := assembleSource(t)
 	d := newDataset(t, src)
-	frozen, err := review.PreviousVersionOf(mustDocument(t, src), 3)
-	if err != nil {
-		t.Fatal(err)
-	}
 	first := src.result.Bundle
 	first.PullRequest.Title = "r-a"
-	first.Previous = frozen
+	first.Previous = &bundle.PreviousVersion{Version: 3, Sections: []bundle.PreviousSection{{ID: "sec_prev", Content: json.RawMessage(`{}`)}}}
 	encoded, _ := json.Marshal(first)
 	d.addCaseJSON(t, "r-a", map[string]any{"revision": "a", "captured_at": "2026-01-01T00:00:00Z", "previous_version": 3}, append(encoded, '\n'))
 	d.addCaseJSON(t, "r-b", map[string]any{"revision": "b", "captured_at": "2026-01-02T00:00:00Z", "previous_version": 4}, bundleWith(t, src, "r-b", nil))
 	ds, _ := replay.OpenDataset(d.dir)
 	seen := &bundleSeen{}
 	outDir := t.TempDir()
-	if summary, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: staged(seen.backend())}); err != nil || summary.Totals.OK != 2 {
+	if summary, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: v2Settings(seen.backend())}); err != nil || summary.Totals.OK != 2 {
 		t.Fatalf("%v %+v", err, summary.Totals)
 	}
-	var doc struct{ Review struct{ Version int } }
+	var doc, second struct{ Review struct{ Version int } }
 	raw, _ := os.ReadFile(filepath.Join(outDir, "run", "cases", "r-a", "document.json"))
 	_ = json.Unmarshal(raw, &doc)
-	var second struct{ Previous struct{ Version int } }
-	_ = json.Unmarshal(seen.bundles[len(seen.bundles)-1], &second)
-	if doc.Review.Version != 4 || second.Previous.Version != 4 {
-		t.Errorf("the first document is version %d and the second revision carried it as version %d, want 4 and 4", doc.Review.Version, second.Previous.Version)
+	raw, _ = os.ReadFile(filepath.Join(outDir, "run", "cases", "r-b", "document.json"))
+	_ = json.Unmarshal(raw, &second)
+	if doc.Review.Version != 4 || second.Review.Version != 5 {
+		t.Errorf("the first document is version %d and the second is version %d, want 4 and 5", doc.Review.Version, second.Review.Version)
 	}
 	var record replay.ChainRecord
 	raw, _ = os.ReadFile(filepath.Join(outDir, "run", "chains", "acme~demo-7", "chain.json"))
@@ -156,7 +152,7 @@ func TestChainCarriesTheDocumentsOwnVersion(t *testing.T) {
 func TestChainRevisionThatCannotFitFails(t *testing.T) {
 	d, _, _ := chainDataset(t)
 	ds, _ := replay.OpenDataset(d.dir)
-	settings := staged(&generatetest.Backend{RunFunc: generatetest.StagedReplies(nil)})
+	settings := v2Settings(&generatetest.Backend{})
 	settings.Caps = map[string]int{"max_bytes": 3000}
 	outDir := t.TempDir()
 	summary, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: settings, Selection: replay.Selection{IDs: []string{"r-a", "r-b", "r-c"}}})
@@ -173,7 +169,7 @@ func TestChainRevisionThatCannotFitFails(t *testing.T) {
 func TestCostGuardStopsAChainBetweenRevisions(t *testing.T) {
 	d, _, _ := chainDataset(t)
 	ds, _ := replay.OpenDataset(d.dir)
-	settings := replay.Settings{Backends: fakeBackends(&generatetest.Backend{RunFunc: pricedReplies(nil)}), Generator: &replay.ReviewGenerator{Staged: true}}
+	settings := replay.Settings{Backends: fakeBackends(&generatetest.Backend{RunFunc: pricedReplies()}), Generator: &replay.V2Generator{}}
 	outDir := t.TempDir()
 	summary, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: settings, MaxCostUSD: 0.01, Selection: replay.Selection{IDs: []string{"r-a", "r-b", "r-c"}}})
 	if err != nil || summary.Totals.OK != 1 || summary.Totals.Skipped != 2 || !strings.Contains(summary.Stopped, "cost guard") {
@@ -196,11 +192,11 @@ func TestChainDirectoryAfterARerunAndAResume(t *testing.T) {
 	chain := filepath.Join(outDir, "run", "chains", "acme~demo-7")
 	failing := &bundleSeen{fail: "r-c"}
 	all := replay.Selection{IDs: []string{"r-a", "r-b", "r-c"}}
-	if _, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: staged(failing.backend()), Selection: all}); err != nil {
+	if _, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: v2Settings(failing.backend()), Selection: all}); err != nil {
 		t.Fatal(err)
 	}
 	good := &bundleSeen{}
-	if _, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Resume: true, Settings: staged(good.backend()), Selection: all}); err != nil {
+	if _, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Resume: true, Settings: v2Settings(good.backend()), Selection: all}); err != nil {
 		t.Fatal(err)
 	}
 	var record replay.ChainRecord
@@ -219,7 +215,7 @@ func TestChainDirectoryAfterARerunAndAResume(t *testing.T) {
 		t.Errorf("%+v", record.Revisions)
 	}
 	// A rerun of two revisions leaves no link to the third.
-	if _, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: staged((&bundleSeen{}).backend()), Selection: replay.Selection{IDs: []string{"r-a", "r-b"}}}); err != nil {
+	if _, _, err := execute(t, replay.Plan{Dataset: ds, OutDir: outDir, Chain: true, Settings: v2Settings((&bundleSeen{}).backend()), Selection: replay.Selection{IDs: []string{"r-a", "r-b"}}}); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(chain)

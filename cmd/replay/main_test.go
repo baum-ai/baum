@@ -36,7 +36,7 @@ func TestFlagsAreChecked(t *testing.T) {
 		"positional value":  {[]string{"--dataset", dir, "--with-images", "false", "--limit", "3", "--dry-run"}, `unexpected argument "false"`},
 		"unknown generator": {[]string{"--dataset", dir, "--generator", "layouts"}, "unknown generator"},
 		"generator option":  {[]string{"--dataset", dir, "--generator-option", "x"}, "KEY=VALUE"},
-		"review option":     {[]string{"--dataset", dir, "--generator-option", "x=y"}, "takes no --generator-option"},
+		"unknown option":    {[]string{"--dataset", dir, "--generator-option", "x=y"}, "takes the option concurrency"},
 		"tri-state":         {[]string{"--dataset", dir, "--with-images=maybe"}, "use true or false"},
 		"case file":         {[]string{"--dataset", dir, "--case-file", filepath.Join(dir, "missing.txt")}, "missing.txt"},
 		"empty case file":   {[]string{"--dataset", dir, "--case-file", empty}, "names no case"},

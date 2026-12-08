@@ -61,6 +61,67 @@ var v2PairDefinitions = map[string]string{
 	"v2_section_dropped_pooled":         "over all pairs: v2_sections_dropped / v2_sections_previous",
 }
 
+// section is what matching two versions' sections reads.
+type section struct {
+	id, title string
+	hunks     map[string]bool
+	paths     map[string]bool
+}
+
+func overlap(a, b map[string]bool) int {
+	n := 0
+	for k := range a {
+		if b[k] {
+			n++
+		}
+	}
+	return n
+}
+
+func words(text string) map[string]bool {
+	set := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		set[w] = true
+	}
+	return set
+}
+
+// similarity is the Jaccard index of the words of two texts.
+func similarity(a, b string) float64 {
+	wa, wb := words(a), words(b)
+	if len(wa) == 0 || len(wb) == 0 {
+		return 0
+	}
+	shared := overlap(wa, wb)
+	return float64(shared) / float64(len(wa)+len(wb)-shared)
+}
+
+// bestMatch finds the section of others that s most resembles: the most shared
+// hunks, then the most shared paths, then the most similar title (at least half
+// of its words in common). A tie goes to the section with the same ID, then
+// the first. It returns -1 when nothing resembles s.
+func bestMatch(s section, others []section) int {
+	index := -1
+	type score struct {
+		hunks, paths int
+		title        float64
+		sameID       bool
+	}
+	var best score
+	for i, o := range others {
+		sc := score{overlap(s.hunks, o.hunks), overlap(s.paths, o.paths), similarity(s.title, o.title), o.id == s.id}
+		if sc.hunks == 0 && sc.paths == 0 && sc.title < 0.5 {
+			continue
+		}
+		better := index < 0 || sc.hunks > best.hunks || sc.hunks == best.hunks && (sc.paths > best.paths ||
+			sc.paths == best.paths && (sc.title > best.title || sc.title == best.title && sc.sameID && !best.sameID))
+		if better {
+			index, best = i, sc
+		}
+	}
+	return index
+}
+
 // v2Section is a section with what the matching and the body comparison read.
 type v2Section struct {
 	section
