@@ -840,7 +840,8 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
   await expect(
     page.getByText("Serve saved reviews with the hosted review viewer, so the local"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "2 to review · 1 merged · 2 issues · 1 session" }).click();
+  // DEMO-41, which #3's branch names, counts before Linear reads it.
+  await page.getByRole("button", { name: "2 to review · 1 merged · 3 issues · 1 session" }).click();
   const members = page.getByRole("region", { name: "Unit members" });
   await expect(members.getByText("Opened by session live-e2e.")).toHaveCount(2);
   // The fixture's sprint unit holds #3 and #7 too, and lost the choice.
