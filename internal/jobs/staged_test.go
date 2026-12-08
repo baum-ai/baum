@@ -524,3 +524,36 @@ func TestANewHeadSupersedesADetailsRetry(t *testing.T) {
 		})
 	}
 }
+
+// A review of a group with other members or heads supersedes a running retry
+// of its details; one of the same members and heads, or of another group,
+// leaves it alone.
+func TestANewGroupReviewSupersedesADetailsRetry(t *testing.T) {
+	ctx := context.Background()
+	q, f := newQueue(t)
+	retry, err := q.Generate(ctx, []Item{{Clone: "clone", Group: "g1", Kind: KindDetails, Version: 1}}, "single", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-f.started
+	waitState(t, q, retry[0].ID, "running")
+	for _, item := range []Item{{Clone: "clone", Group: "g1"}, {Clone: "clone", Group: "g2"}} {
+		if _, err := q.Generate(ctx, []Item{item}, "single", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, j := range q.List() {
+		if j.ID == retry[0].ID && j.State == "cancelled" {
+			t.Fatal("a review of the same members, or of another group, superseded the retry")
+		}
+	}
+	f.mu.Lock()
+	f.members = "1@first,2@second"
+	f.mu.Unlock()
+	if _, err := q.Generate(ctx, []Item{{Clone: "clone", Group: "g1"}}, "single", false); err != nil {
+		t.Fatal(err)
+	}
+	if j := waitState(t, q, retry[0].ID, "cancelled"); j.Reason != "superseded" {
+		t.Fatalf("retry %+v", j)
+	}
+}

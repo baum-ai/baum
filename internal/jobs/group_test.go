@@ -441,6 +441,71 @@ func TestPrepareDetailsChecksAGroupVersion(t *testing.T) {
 	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: group.ID, PR: 1, Kind: KindDetails, Version: 3}); err == nil {
 		t.Fatal("a retry naming a group and a pull request was accepted")
 	}
+	// A version of one member: #2 joined since.
+	version++
+	joined := store.Version{Metadata: store.Metadata{Version: version, Head: "first"}, Document: []byte(fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":"first"}]},"sections":[{"id":"sec_a","details":"failed"}]}`, version))}
+	if err := groups.Put(ctx, group.ID, version-1, joined); err != nil {
+		t.Fatal(err)
+	}
+	item.Version = version
+	if p, _, err := local.Prepare(ctx, item); err != nil || p.BlockedReason != ReasonHeadChanged {
+		t.Fatalf("a member joined: %+v %v", p, err)
+	}
+
+	// A unit's version that read a commit the unit no longer holds.
+	commit := reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: "c0ffee"}, Method: "test", Confidence: 0.9, Reason: "landed on main"}
+	pr := func(n int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{{Title: "Sprint", Intent: "The sprint's work.", Members: []reviewgroups.Member{pr(1), pr(2), commit}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := units[0].ID
+	read := func(previous int, commits ...string) {
+		t.Helper()
+		document := fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":"first"},{"number":2,"head_sha":"first"}]},"sections":[{"id":"sec_a","details":"failed"}]}`, previous+1)
+		v := store.Version{Metadata: store.Metadata{Version: previous + 1, Head: "first", Backend: "claude", Model: "claude-opus-5-5"}, Document: []byte(document)}
+		if err := (reviewgroups.Publisher{Store: groups, Group: unit, Commits: commits}).Put(ctx, store.Key{}, store.Version{Metadata: store.Metadata{Version: previous}}, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(0, "deadbeef")
+	if p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: unit, Kind: KindDetails, Version: 1}); err != nil || p.BlockedReason != ReasonHeadChanged {
+		t.Fatalf("a commit changed: %+v %v", p, err)
+	}
+	read(1, "c0ffee")
+	if p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: unit, Kind: KindDetails, Version: 2}); err != nil || p.BlockedReason != "" {
+		t.Fatalf("the same commits: %+v %v", p, err)
+	}
+}
+
+// Once a unit's retry has read its evidence, it stands down unless that is
+// what the version read: the same commits without a pull request and, when
+// the version recorded them, the same approved members.
+func TestReadChanged(t *testing.T) {
+	version := reviewgroups.Summary{ReviewedCommits: []string{"a", "b"}, ReviewedApproved: []int{2}}
+	for _, test := range []struct {
+		name     string
+		commits  []string
+		approved []int
+		all      bool
+		changed  bool
+	}{
+		{"same", []string{"b", "a"}, []int{2}, true, false},
+		{"a commit left", []string{"a"}, []int{2}, false, true},
+		{"a commit joined, before the read", []string{"a", "b", "c"}, []int{2}, false, false},
+		{"a commit joined, once read", []string{"a", "b", "c"}, []int{2}, true, true},
+		{"an approval withdrawn", []string{"a", "b"}, nil, true, true},
+		{"another approval", []string{"a", "b"}, []int{2, 3}, false, true},
+	} {
+		if got := readChanged(version, test.commits, test.approved, test.all); got != test.changed {
+			t.Errorf("%s: changed %v", test.name, got)
+		}
+	}
+	if readChanged(reviewgroups.Summary{}, nil, []int{4}, true) {
+		t.Error("a version that recorded no approvals was taken as changed")
+	}
 }
 
 func TestGroupReviewTimeoutGrowsWithMembers(t *testing.T) {

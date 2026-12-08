@@ -55,8 +55,12 @@ Generation itself runs through the job queue (`internal/jobs`) and
   pull request's is: a details job (`kind: "details"` with `group` and the
   version) writes them again against the same members and heads, and
   `CompleteCurrent` replaces the latest version's document in place, only
-  while it is unchanged and keeps its identity and stack. A member that moved,
-  or pull requests that joined or left, block the retry (`head_changed`).
+  while it is unchanged and keeps its identity and stack; the list's risk
+  score follows the completed document. A member that moved, pull requests
+  that joined or left, or a unit's commits without a pull request or approved
+  members other than the version read block the retry (`head_changed`). A
+  review of the group's new members or heads supersedes a retry, as a new
+  head's review does a pull request's.
 - A group review is **outdated** when its latest version covered a different
   set of members, or a member's head (from discovery) differs from the head
   the version reviewed. An unknown current head is not outdated.

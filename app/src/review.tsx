@@ -1535,8 +1535,6 @@ function pullRequestLines(
   return {};
 }
 
-/** The document with its failed sections marked as being written while a
- *  retry of their details runs. */
 /** A retry of the failed section details of a saved version: a pull
  *  request's (`target.pr`) or a group's or unit's (`target.group`). */
 export type DetailsRetry = ReturnType<typeof useDetailsRetry>;
@@ -1706,6 +1704,8 @@ export function DetailsRetryDialog({
   );
 }
 
+/** The document with its failed sections marked as being written while a
+ *  retry of their details runs. */
 function retried(doc: ReviewDocument, ids: string[]): ReviewDocument {
   const copy: ReviewDocument = {
     ...doc,

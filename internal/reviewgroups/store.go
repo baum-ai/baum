@@ -729,7 +729,10 @@ func (s *Store) CompleteCurrent(ctx context.Context, id string, previous store.V
 			Version     int    `json:"version"`
 			GeneratedAt string `json:"generated_at"`
 		} `json:"review"`
-		Stack any `json:"stack"`
+		Stack   any `json:"stack"`
+		Summary struct {
+			RiskScore json.RawMessage `json:"risk_score"`
+		} `json:"summary"`
 	}
 	var before, after identity
 	if previous.Metadata.Version <= 0 || !json.Valid(document) || json.Unmarshal(previous.Document, &before) != nil || json.Unmarshal(document, &after) != nil {
@@ -738,14 +741,42 @@ func (s *Store) CompleteCurrent(ctx context.Context, id string, previous store.V
 	if before.Review != after.Review || before.Review.Version != previous.Metadata.Version || !reflect.DeepEqual(before.Stack, after.Stack) {
 		return errors.New("completion changed the group review's identity")
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE versions SET document=? WHERE group_id=? AND version=? AND document=? AND version=(SELECT MAX(version) FROM versions WHERE group_id=?)`, document, id, previous.Metadata.Version, []byte(previous.Document), id)
+	conflict := fmt.Errorf("%w; complete it again using the latest document", store.ErrConflict)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The list's summary keeps the version's members, commits and approvals;
+	// its risk score follows the completed document's.
+	var raw []byte
+	err = tx.QueryRowContext(ctx, `SELECT summary FROM versions WHERE group_id=? AND version=? AND document=? AND version=(SELECT MAX(version) FROM versions WHERE group_id=?)`, id, previous.Metadata.Version, []byte(previous.Document), id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return conflict
+	}
+	if err != nil {
+		return err
+	}
+	var summary map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &summary); err != nil {
+		return err
+	}
+	if len(after.Summary.RiskScore) > 0 {
+		summary["risk_score"] = after.Summary.RiskScore
+	} else {
+		delete(summary, "risk_score")
+	}
+	if raw, err = json.Marshal(summary); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE versions SET document=?, summary=? WHERE group_id=? AND version=? AND document=?`, document, raw, id, previous.Metadata.Version, []byte(previous.Document))
 	if err != nil {
 		return err
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return fmt.Errorf("%w; complete it again using the latest document", store.ErrConflict)
+		return conflict
 	}
-	return nil
+	return tx.Commit()
 }
 
 // documentRepository is how a document names the repository: owner/name,

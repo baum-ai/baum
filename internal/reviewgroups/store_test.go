@@ -348,7 +348,11 @@ func TestCompleteCurrentReplacesTheLatestDocument(t *testing.T) {
 		out, _ := json.Marshal(doc)
 		return out
 	}
-	completed := with(func(d map[string]any) { d["sections"] = []any{map[string]any{"id": "sec_a", "details": "written"}} })
+	// The written details raise the risk score, which the list reads too.
+	completed := with(func(d map[string]any) {
+		d["sections"] = []any{map[string]any{"id": "sec_a", "details": "written"}}
+		d["summary"] = map[string]any{"risk_score": map[string]any{"score": 4, "status": "complete"}}
+	})
 	if err := s.CompleteCurrent(ctx, g.ID, saved, with(func(d map[string]any) { d["stack"].(map[string]any)["members"] = []any{} })); err == nil {
 		t.Fatal("a completion that changed the stack was stored")
 	}
@@ -361,6 +365,10 @@ func TestCompleteCurrentReplacesTheLatestDocument(t *testing.T) {
 	latest, err := s.Latest(ctx, g.ID)
 	if err != nil || string(latest.Document) != string(completed) || latest.Metadata != saved.Metadata {
 		t.Fatalf("latest %s %+v %v", latest.Document, latest.Metadata, err)
+	}
+	summary, err := s.Summary(ctx, g.ID)
+	if err != nil || !strings.Contains(string(summary.RiskScore), `"score":4`) || !slices.Equal(summary.Reviewed, reviewed) {
+		t.Fatalf("summary %+v %s %v", summary, summary.RiskScore, err)
 	}
 	// The saved bytes changed: completing them again conflicts.
 	if err := s.CompleteCurrent(ctx, g.ID, saved, completed); !errors.Is(err, store.ErrConflict) {

@@ -218,8 +218,13 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	}
 	p.Item = item
 	var latest store.Version
+	// What a group's version read besides its members: a unit's commits
+	// without a pull request and the members read as approved.
+	var read reviewgroups.Summary
 	if item.Group != "" {
-		latest, e = l.Groups.Latest(ctx, item.Group)
+		if latest, e = l.Groups.Latest(ctx, item.Group); e == nil {
+			read, e = l.Groups.Summary(ctx, item.Group)
+		}
 	} else {
 		c, err := l.clone(ctx, item.Clone)
 		if err != nil {
@@ -238,7 +243,7 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	switch {
 	case e != nil || latest.Metadata.Version != item.Version:
 		p.BlockedReason = ReasonVersionChanged
-	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && !reviewedMembers(latest.Document, p.Members)):
+	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && (!reviewedMembers(latest.Document, p.Members) || readChanged(read, preparedCommits(p), preparedApproved(p), false))):
 		p.BlockedReason = ReasonHeadChanged
 	case p.BaseSHA != "" && latest.Metadata.Base != p.BaseSHA:
 		p.BlockedReason = ReasonBaseChanged
@@ -287,6 +292,63 @@ func reviewedMembers(document []byte, members string) bool {
 	slices.Sort(reviewed)
 	slices.Sort(current)
 	return slices.Equal(reviewed, current)
+}
+
+// readChanged reports whether a unit's version read other evidence than the
+// commits without a pull request and the approved members a retry would
+// read now: its details would then be written from evidence the rest of the
+// version did not see. Before the run (all false) commits holds every commit
+// of the unit, of which the version may have read only some within its
+// evidence share, so only commits it read and the unit no longer holds
+// count; once the run has read them (all) the commits must be the same.
+// A version made before approvals were recorded is not checked for them.
+func readChanged(version reviewgroups.Summary, commits []string, approved []int, all bool) bool {
+	same := func(a, b []string) bool {
+		a, b = slices.Clone(a), slices.Clone(b)
+		slices.Sort(a)
+		slices.Sort(b)
+		return slices.Equal(a, b)
+	}
+	if all && !same(version.ReviewedCommits, commits) {
+		return true
+	}
+	for _, sha := range version.ReviewedCommits {
+		if !slices.Contains(commits, sha) {
+			return true
+		}
+	}
+	if version.ReviewedApproved == nil {
+		return false
+	}
+	numbers := func(ns []int) []string {
+		out := make([]string, len(ns))
+		for i, n := range ns {
+			out[i] = strconv.Itoa(n)
+		}
+		return out
+	}
+	return !same(numbers(version.ReviewedApproved), numbers(approved))
+}
+
+// preparedCommits are Prepared.Commits, the unit's commits without a pull
+// request.
+func preparedCommits(p Prepared) []string {
+	if p.Commits == "" {
+		return nil
+	}
+	return strings.Split(p.Commits, ",")
+}
+
+// preparedApproved are the members Prepared.Done marks approved.
+func preparedApproved(p Prepared) []int {
+	var out []int
+	for part := range strings.SplitSeq(p.Done, ",") {
+		number, status, _ := strings.Cut(part, ":")
+		if n, err := strconv.Atoi(number); err == nil && status == reviewgroups.StatusApproved {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // pull is what preparation reads of a pull request from GitHub.
@@ -547,6 +609,17 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		for _, m := range group.Members {
 			if m.Done == reviewgroups.StatusApproved {
 				approved = append(approved, m.Number)
+			}
+		}
+		// A retry of a unit's details reads what its version read, or stands
+		// down.
+		if p.Kind == KindDetails {
+			version, err := l.Groups.Summary(ctx, p.Group)
+			if err != nil {
+				return nil, err
+			}
+			if readChanged(version, commits, approved, true) {
+				return nil, &BlockedError{ReasonHeadChanged}
 			}
 		}
 		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group, Commits: commits, Approved: approved}, manager}
