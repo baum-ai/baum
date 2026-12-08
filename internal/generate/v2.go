@@ -184,11 +184,11 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 	outcome.ShellOff = shellOff
 	result.V2 = &outcome
 	redactCtx := context.WithoutCancel(ctx)
-	maskedCalls := outcome.Outcome.OutputMaskedSpans
+	maskedCalls := outcome.OutputMaskedSpans
 	if _, _, err := agent.RedactOutput(redactCtx, nil, redactor, nil, nil, nil, &outcome.Outcome); err != nil {
 		return result, fail(CategoryInternal, fmt.Errorf("masking the outcome: %w", err))
 	}
-	outcome.Outcome.OutputMaskedSpans += maskedCalls
+	outcome.OutputMaskedSpans += maskedCalls
 	result.Outcome = outcome.Outcome
 	if genErr != nil {
 		if ctx.Err() != nil {

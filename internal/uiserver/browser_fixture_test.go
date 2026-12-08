@@ -602,9 +602,10 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		b, _ := json.Marshal(body)
 		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
 	})})
-	// Reviews are written in stages, each taking its time. The first review of
-	// pull request 8 loses one section's details and its context, so the page
-	// shows a published version with gaps; its retry, a later run, writes them.
+	// Single-PR reviews run in levels (baum.review/2); group reviews run in
+	// stages (baum.review/1). The first review of pull request 8 loses one
+	// section's details and its context, so the page shows a published version
+	// with gaps; its retry, a later run, writes them.
 	var gapMu sync.Mutex
 	gappedDir := ""
 	gapped := func(r agent.Request, stage string) bool {
@@ -619,12 +620,28 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}
 		gapMu.Lock()
 		defer gapMu.Unlock()
-		if gappedDir == "" && stage == agent.StageOutline {
+		if gappedDir == "" && (stage == "map" || stage == agent.StageOutline) {
 			gappedDir = r.Directory
 		}
 		return r.Directory == gappedDir
 	}
 	backend := &generatetest.Backend{Version: "fixture", RunFunc: func(ctx context.Context, r agent.Request, n int) (agent.Result, error) {
+		if generatetest.IsV2Stage(r.Stage) {
+			delay := map[string]time.Duration{"map": time.Second, "context": 500 * time.Millisecond, "overview": 500 * time.Millisecond}[r.Stage]
+			if delay == 0 {
+				delay = time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return agent.Result{}, ctx.Err()
+			case <-time.After(delay):
+			}
+			if gapped(r, r.Stage) && (r.Stage == "section-sec-rest" || r.Stage == "context") {
+				return agent.Result{Calls: 1}, errors.New("unavailable")
+			}
+			doc, e := generatetest.V2ReplyWith(r, true)
+			return agent.Result{Document: doc, Model: cfg.Model, Calls: 1, Tokens: 100, Usage: agent.Usage{Input: 60, Output: 40, CacheRead: 900}}, e
+		}
 		stage := generatetest.Stage(r)
 		delay := map[string]time.Duration{agent.StageOutline: time.Second, agent.StageDetails: 1500 * time.Millisecond, agent.StageContext: 500 * time.Millisecond}[stage]
 		if stage == "" {
