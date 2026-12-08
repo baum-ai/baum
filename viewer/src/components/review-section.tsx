@@ -164,7 +164,11 @@ export function ReviewSection({
         {/* An obsolete section is always stored unrated, whatever risks it
          *  kept, so its tier would claim none were found. */}
         {derived.state !== "stale" && (
-          <TierBadge tier={derived.risk_tier} risks={section.risks.length} />
+          <TierBadge
+            tier={derived.risk_tier}
+            risks={section.risks.length}
+            unwritten={details !== "complete"}
+          />
         )}
         {/* "Changed" is what nearly every section is, so only the states that
          *  say something else are named. */}

@@ -476,8 +476,10 @@ units, and only the lookup of its units:
   it at its head in the app), how its branches meet this pull request's
   and what that means for merging (this one stacked on an open one that
   merges first, on a merged one to retarget from, or on a closed one; one
-  stacked on this one; when something stacks, the others into the same
-  base branch), and its latest saved review's summary, or marked not
+  stacked on this one; one further down or up the stack through other
+  open pull requests, which it names, followed for at most 10 pull
+  requests and stopping at a cycle of branches; when something stacks, the
+  others into the same base branch), and its latest saved review's summary, or marked not
   reviewed. Never their code.
 - **Bounds.** It is masked like the bundle and kept within 32 KiB
   (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,
@@ -671,7 +673,7 @@ prepared and run as below, with its kind, intent and evidence.
    `repos.Preferences.ResolveUnit`, read when the job is prepared and run)
    and otherwise the reviews' backend and model, under one run's budget, with the
    unit prompts (`agent/prompt` `UnitPrompts`, version
-   `unit-review-public-v4`): the staged review's prompts with
+   `unit-review-public-v5`): the staged review's prompts with
    `review-unit-public-v2.md` after the shared text. It leads the overview
    with what the unit achieves against its intent, then how its pull
    requests fit together; the sections, which may cover hunks of several
@@ -719,7 +721,10 @@ prepared and run as below, with its kind, intent and evidence.
    line, cut to 80 characters; `members`: number, head SHA and member review
    version) and each section's `pull_requests`, the members whose hunks the
    section lists. A previous version's sections are carried without their
-   `pull_requests`, which are named again from their hunks.
+   `pull_requests`, which are named again from their hunks. A previous
+   section none of whose hunks is in the diff any more (a member left, or it
+   was already obsolete) is not carried at all, so it does not stay in every
+   later version as an obsolete section with its old risks.
 5. `Store.Put` stores the version of the group or unit. A review never
    renames a group.
 

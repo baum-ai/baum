@@ -399,3 +399,75 @@ func TestLocalAPIAgentEnvironment(t *testing.T) {
 		t.Fatalf("after clearing: %v from %q", env, source)
 	}
 }
+
+// The Settings routes never answer with a secret's value: they say it is set,
+// and a save keeps it by name.
+func TestLocalAPIAgentEnvironmentMasksSecrets(t *testing.T) {
+	registry, err := repos.Open(filepath.Join(appdbtest.TempDir(t), "repos.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = registry.Close() }()
+	handler := LocalAPI{Registry: registry, Config: config.Default()}.Handler()
+	defer handler.Close()
+	const apiKey = "sk-ant-api03-SENTINELSECRETVALUE-wxyz"
+	awsKey := "AKIA" + "Z3MQ5TNV2XWB7KDL"
+	type answer struct {
+		AgentEnv       map[string]string `json:"agent_env"`
+		AgentEnvMasked map[string]string `json:"agent_env_masked"`
+	}
+	call := func(method, path, body string) (int, answer, string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		var a answer
+		if rec.Code == 200 {
+			if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+				t.Fatal(rec.Body.String(), err)
+			}
+		}
+		return rec.Code, a, rec.Body.String()
+	}
+	saved := func() map[string]string {
+		t.Helper()
+		prefs, err := registry.Preferences(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prefs.AgentEnv
+	}
+	body := fmt.Sprintf(`{"agent_env":{"ANTHROPIC_API_KEY":%q,"STASH":%q,"CLAUDE_CONFIG_DIR":"~/.claude-work","GIT_AUTHOR_EMAIL":"dev@example.com","PIN":"1"}}`, apiKey, awsKey)
+	code, put, raw := call("PUT", "/api/settings/agent-env", body)
+	if code != 200 || strings.Contains(raw, "SENTINELSECRET") || strings.Contains(raw, awsKey) {
+		t.Fatalf("PUT = %d %s", code, raw)
+	}
+	_, got, raw := call("GET", "/api/settings", "")
+	for _, a := range []answer{put, got} {
+		if a.AgentEnv["ANTHROPIC_API_KEY"] != "" || a.AgentEnvMasked["ANTHROPIC_API_KEY"] != "ends in wxyz" || a.AgentEnv["STASH"] != "" || a.AgentEnvMasked["STASH"] == "" ||
+			a.AgentEnv["CLAUDE_CONFIG_DIR"] != "~/.claude-work" || a.AgentEnv["GIT_AUTHOR_EMAIL"] != "dev@example.com" || a.AgentEnv["PIN"] != "1" || len(a.AgentEnvMasked) != 2 {
+			t.Fatalf("answered %+v", a)
+		}
+	}
+	if strings.Contains(raw, "SENTINELSECRET") || strings.Contains(raw, awsKey) {
+		t.Fatalf("GET /api/settings has a secret: %s", raw)
+	}
+	// The app sends the names it keeps, a changed path, and leaves STASH out.
+	if code, _, raw := call("PUT", "/api/settings/agent-env", `{"agent_env":{"CLAUDE_CONFIG_DIR":"~/.claude"},"keep":["ANTHROPIC_API_KEY"]}`); code != 200 {
+		t.Fatalf("keeping = %d %s", code, raw)
+	}
+	if env := saved(); len(env) != 2 || env["ANTHROPIC_API_KEY"] != apiKey || env["CLAUDE_CONFIG_DIR"] != "~/.claude" {
+		t.Fatalf("saved %v", env)
+	}
+	// A replaced value is the one given.
+	if code, _, _ := call("PUT", "/api/settings/agent-env", `{"agent_env":{"ANTHROPIC_API_KEY":"new"}}`); code != 200 || saved()["ANTHROPIC_API_KEY"] != "new" {
+		t.Fatalf("replacing = %d, %v", code, saved())
+	}
+	for _, body := range []string{`{"agent_env":{},"keep":["NOT_SET"]}`, `{"agent_env":{"ANTHROPIC_API_KEY":"x"},"keep":["ANTHROPIC_API_KEY"]}`} {
+		if code, _, _ := call("PUT", "/api/settings/agent-env", body); code != 400 {
+			t.Errorf("%s = %d", body, code)
+		}
+	}
+	if env := saved(); len(env) != 1 || env["ANTHROPIC_API_KEY"] != "new" {
+		t.Fatalf("a refused PUT changed it: %v", env)
+	}
+}

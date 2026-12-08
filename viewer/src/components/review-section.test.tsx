@@ -145,13 +145,19 @@ describe("review section blocks", () => {
 
 /** The first mock section, with its tier and state set and, unless `keepRisks`,
  *  its risks removed. Its own risks are one active and one mitigated. */
-function header(tier: "unrated" | "high", state: "new" | "stale", keepRisks = false) {
+function header(
+  tier: "unrated" | "high",
+  state: "new" | "stale",
+  keepRisks = false,
+  details?: "pending" | "failed",
+) {
   const document = structuredClone(reviewDocumentFor("acme/widgets", 42)) as ReviewDocument;
   const base = document.sections[0]!;
   const section = {
     ...base,
     risks: keepRisks ? base.risks : [],
     derived: { ...base.derived, risk_tier: tier, state },
+    ...(details ? { details } : {}),
   };
   return renderToStaticMarkup(
     <ReviewSection document={document} section={section} onSelectSection={() => {}} />,
@@ -288,6 +294,14 @@ describe("review section tier", () => {
     const html = header("unrated", "new", true);
     expect(html).toContain("No open risks");
     expect(html).not.toContain("No risks found");
+  });
+
+  it("says the risks of a section whose details are not written are not known yet", () => {
+    for (const details of ["pending", "failed"] as const) {
+      const html = header("unrated", "new", false, details);
+      expect(html).toContain("Risks not known yet");
+      expect(html).not.toContain("No risks found");
+    }
   });
 
   it("gives an obsolete section no tier, since obsolete sections are stored unrated", () => {

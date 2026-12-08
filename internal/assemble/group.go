@@ -234,7 +234,19 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	for i, member := range members {
 		numbers[i] = member.Number
 	}
-	if b.Previous, err = groupPrevious(previous); err != nil {
+	// A previous section matches a hunk by its ID before Fit, or by the
+	// collapsed ID Fit may give a file's hunks, as the previous version's own
+	// bundle may have. Sections of gone hunks are left out before Fit, so
+	// they never take room from this version's evidence.
+	current, byPath := map[string]bool{}, map[string][]bundle.Hunk{}
+	for _, hunk := range b.Diff {
+		current[hunk.ID] = true
+		byPath[hunk.Path] = append(byPath[hunk.Path], hunk)
+	}
+	for path, hunks := range byPath {
+		current[bundle.CollapsedHunkID(path, hunks)] = true
+	}
+	if b.Previous, err = groupPrevious(previous, current); err != nil {
 		return GroupResult{}, fmt.Errorf("previous group review: %w", err)
 	}
 	b.Sources["previous_version"] = b.Previous != nil
@@ -255,6 +267,12 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	fittedIDs := map[string][]string{}
 	for _, hunk := range b.Diff {
 		fittedIDs[hunk.Path] = append(fittedIDs[hunk.Path], hunk.ID)
+		current[hunk.ID] = true
+	}
+	if b.Previous != nil {
+		b.Previous.Sections = slices.DeleteFunc(b.Previous.Sections, func(section bundle.PreviousSection) bool {
+			return !slices.ContainsFunc(section.HunkContentHashes, func(id string) bool { return current[id] })
+		})
 	}
 	for _, hunk := range b.Diff {
 		if !slices.Equal(fittedIDs[hunk.Path], pathIDs[hunk.Path]) {
@@ -279,13 +297,17 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 // groupPrevious carries the group's latest version into the next one without
 // its sections' pull requests: the stages validate sections without the
 // document's stack, and the host names a section's members again from its
-// hunks.
-func groupPrevious(previous *bundle.PreviousVersion) (*bundle.PreviousVersion, error) {
+// hunks. A section none of whose hunks is current any more is left out: a
+// unit's members come and go, so it would stay as an obsolete section, its
+// details and risks copied, in every later version.
+func groupPrevious(previous *bundle.PreviousVersion, current map[string]bool) (*bundle.PreviousVersion, error) {
 	if previous == nil {
 		return nil, nil
 	}
 	carried := *previous
-	carried.Sections = slices.Clone(previous.Sections)
+	carried.Sections = slices.DeleteFunc(slices.Clone(previous.Sections), func(section bundle.PreviousSection) bool {
+		return !slices.ContainsFunc(section.HunkContentHashes, func(id string) bool { return current[id] })
+	})
 	for index, section := range carried.Sections {
 		if len(section.Content) == 0 {
 			continue

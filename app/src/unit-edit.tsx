@@ -75,6 +75,8 @@ export function useUnitEdit({
   const [dialog, setDialog] = useState<"rename" | "combine" | "split" | null>(null);
   // The other grouping "Use this grouping" asks about.
   const [using, setUsing] = useState<Unit | null>(null);
+  // A pull request picked from another unit, which moving here asks about.
+  const [moving, setMoving] = useState<{ number: number; from: ReviewGroup } | null>(null);
   const path = `api/groups/${encodeURIComponent(group.id)}`;
   const run = async (key: string, send: () => Promise<unknown>) => {
     setBusy(key);
@@ -160,6 +162,8 @@ export function useUnitEdit({
       (n) => n === number || g.unit?.merged?.includes(n) || g.unit?.closed?.includes(n),
     );
   const moves = addable.some(({ pull_request: p }) => holder(p.number));
+  const addMember = (number: number) =>
+    void run("add", () => request(path, { members: [...group.members, number] }, "PATCH"));
   const add =
     unit && addable.length > 0 && group.members.length < MAX_GROUP_MEMBERS ? (
       <div className="local-unit-add">
@@ -173,10 +177,11 @@ export function useUnitEdit({
             disabled={busy !== null}
             onChange={(event) => {
               const number = Number(event.target.value);
-              if (number)
-                void run("add", () =>
-                  request(path, { members: [...group.members, number] }, "PATCH"),
-                );
+              if (!number) return;
+              // One in another unit leaves it: ask first.
+              const from = holder(number);
+              if (from) setMoving({ number, from });
+              else addMember(number);
             }}
           >
             <option value="">{busy === "add" ? "Adding…" : "Pick one…"}</option>
@@ -252,7 +257,20 @@ export function useUnitEdit({
     await changed();
     close();
   };
-  const dialogs = using ? (
+  const dialogs = moving ? (
+    <ConfirmDialog
+      title={`Move #${moving.number} to this unit?`}
+      action="Move it here"
+      pending={busy !== null}
+      close={() => setMoving(null)}
+      confirm={() => {
+        setMoving(null);
+        addMember(moving.number);
+      }}
+    >
+      {`#${moving.number} is in \u201c${moving.from.name || "Review unit"}\u201d. Adding it here takes it out of that unit, which then no longer reviews it.`}
+    </ConfirmDialog>
+  ) : using ? (
     <ConfirmDialog
       title="Use this grouping?"
       action="Use this grouping"

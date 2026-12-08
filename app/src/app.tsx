@@ -3,7 +3,8 @@ import { SavedStateNotice } from "./ui-state";
 import { checkWaitingJobs, onTileCheckEvent } from "./tiles/custom/check-host";
 import { TileCheckPage } from "./tiles/custom/check-runner";
 import { PreferencesProvider, usePreferences } from "./preferences";
-import { formatCount } from "@baum/viewer/components/format";
+import { formatCount, formatUSD } from "@baum/viewer/components/format";
+import { modelName } from "./desktop/setup-model";
 import { UsageDetails } from "./usage";
 import { applyJobUsage, useJobHistory, useOpenJob, usePullRequestJobs } from "./job-history";
 import { JobTiming, jobOrigin, jobTarget, jobType } from "./job-info";
@@ -181,6 +182,7 @@ import {
   type Snapshot,
   type Job,
   type LiveSession,
+  jobModel,
 } from "./api";
 import { useModal } from "./modal";
 import { PageRead, ReadFailed, RetryButton, readState } from "./page-state";
@@ -2101,6 +2103,14 @@ function Workspace({ url }: { url: UrlState }) {
                     revision={revision}
                     changed={reload}
                     others={groups}
+                    automatic={
+                      automatic
+                        ? Boolean(
+                            automatic.repositories.find((r) => r.repository === group.repository)
+                              ?.enabled,
+                          )
+                        : undefined
+                    }
                     refresh={(press) =>
                       refreshFrom(
                         [
@@ -2995,7 +3005,15 @@ function JobRow({
         {job.kind === "fix" ? <FixDetails job={job} /> : null}
       </div>
       <JobTiming job={job} />
-      <span className="local-job-figure">{formatCount(job.tokens)} tokens</span>
+      <span className="local-job-figure">
+        <span>{formatCount(job.tokens)} tokens</span>
+        {job.actual_cost_usd != null ? <span>{formatUSD(job.actual_cost_usd)}</span> : null}
+        {jobModel(job) ? (
+          <span className="local-job-model" title={jobModel(job)}>
+            {modelName(jobModel(job))}
+          </span>
+        ) : null}
+      </span>
       <div className="local-job-actions">{actions}</div>
       {usage ? (
         <div className="local-job-usage">

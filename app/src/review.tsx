@@ -77,7 +77,7 @@ import {
   type Provenance,
   type UnitDone,
 } from "./api";
-import { FixNotice, FixRuns, type FixState, phases, useDismissedFixes } from "./fix";
+import { FixNotice, FixRuns, type FixState, reviewPhase, useDismissedFixes } from "./fix";
 import { useArchive } from "./up-next";
 import { CloneActions } from "./repositories";
 import { useModal } from "./modal";
@@ -1988,7 +1988,7 @@ export function ReviewJob({
           {job.state === "queued" ? "New version queued" : "Generating a new version"}
           {/* The title already says it generates; another phase is news. */}
           {job.state === "running" && job.phase && job.phase !== "generating" ? (
-            <span className="font-normal text-tertiary"> · {phases[job.phase] ?? job.phase}</span>
+            <span className="font-normal text-tertiary"> · {reviewPhase(job)}</span>
           ) : null}
         </p>
         {started || saved ? (

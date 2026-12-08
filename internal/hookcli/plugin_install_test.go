@@ -3,9 +3,11 @@
 package hookcli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -195,5 +197,32 @@ func TestOlderVersionOffersUpdatesOnlyForReadableOlderVersions(t *testing.T) {
 		if got := olderVersion(c.installed, c.latest); got != c.want {
 			t.Errorf("olderVersion(%q, %q) = %v, want %v", c.installed, c.latest, got, c.want)
 		}
+	}
+}
+
+// An API key in the environment baum gives agents signs their runs in, so
+// the agent is not reported signed out.
+func TestAnAgentKeyInTheAgentEnvironmentSignsItIn(t *testing.T) {
+	home, bin := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin)
+	stubPluginAgent(t, bin, "claude-code")
+	stubPluginAgent(t, bin, "codex")
+	signedIn, names := agentSignedIn, agentEnvNames
+	t.Cleanup(func() { agentSignedIn, agentEnvNames = signedIn, names })
+	agentSignedIn = func(context.Context, string, string) (bool, bool) { return false, true }
+	agentEnvNames = func(context.Context) []string { return []string{"GIT_CONFIG_GLOBAL", "ANTHROPIC_API_KEY"} }
+	got := map[string]bool{}
+	for _, s := range userHooksStatuses(t.Context()) {
+		if s.Detected && s.SignedIn != nil {
+			got[s.Agent] = *s.SignedIn
+		}
+	}
+	if !got["claude-code"] || got["codex"] {
+		t.Fatalf("signed in: %v", got)
+	}
+	// An empty key, or a reference that expands to nothing, is not set.
+	if names := setNames([]string{"ANTHROPIC_API_KEY=", "OPENAI_API_KEY=sk-x", "GIT_CONFIG_GLOBAL=/g"}); !slices.Equal(names, []string{"OPENAI_API_KEY", "GIT_CONFIG_GLOBAL"}) {
+		t.Fatalf("set names %v", names)
 	}
 }

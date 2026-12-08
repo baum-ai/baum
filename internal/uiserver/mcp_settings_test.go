@@ -191,7 +191,7 @@ func TestSettingsToolsReadTheRealRoutesAndNoSecret(t *testing.T) {
 	}
 	// The routes hold every planted value the tools must leave out.
 	for path, planted := range map[string][]string{
-		"/api/settings":     {settingsEnvValue, f.home + "/SENTINEL_ENV_PATH"},
+		"/api/settings":     {f.home + "/SENTINEL_ENV_PATH"},
 		"/api/github-auth":  {settingsUserCode, "https://github.com/login/device", `"state":"pending"`},
 		"/api/diagnostics":  {"DETAIL SENTINEL", "FIX SENTINEL", "/etc/SENTINEL/config.toml", f.home + "/bin/claude", "ghe.SENTINEL.example"},
 		"/api/repositories": {f.clonePath},
@@ -204,6 +204,10 @@ func TestSettingsToolsReadTheRealRoutesAndNoSecret(t *testing.T) {
 		}
 	}
 
+	// A secret's value never leaves the route (maskAgentEnv).
+	if body := string(f.route(t, "/api/settings")); strings.Contains(body, settingsEnvValue) {
+		t.Fatalf("/api/settings carries the secret: %s", body)
+	}
 	call := func(token, tool string, args map[string]any) string {
 		t.Helper()
 		text, failed := f.callTool(t, token, tool, args)

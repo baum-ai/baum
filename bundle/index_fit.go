@@ -227,3 +227,7 @@ func indexEntryBytes(hunk Hunk) int {
 	encoded, _ := json.Marshal(indexEntry(hunk))
 	return len(encoded) + 1
 }
+
+// CollapsedHunkID is the ID of the entry Fit collapses a file's hunks to:
+// hunks are the file's every hunk, in diff order.
+func CollapsedHunkID(path string, hunks []Hunk) string { return collapsedHunkID(path, hunks) }

@@ -6,7 +6,7 @@ import { inboxGroups } from "./inbox";
 import { App } from "./app";
 import { ReviewSettingsForm } from "./desktop/reviews";
 import { useLocation } from "./location";
-import { appBase, cost, filtered, type Entry, type Clone, type Job } from "./api";
+import { appBase, cost, filtered, jobModel, type Entry, type Clone, type Job } from "./api";
 import { openExternal } from "./outside-links";
 import { forgetLastRows } from "./shortcuts";
 
@@ -1946,13 +1946,25 @@ it("moves through Settings' sections and their controls from the keyboard", asyn
   await key("Enter");
   expect(document.activeElement).toBe(again);
 });
+it("names the model a job ran, the one its calls reported for the agent's default", () => {
+  const attempts = [{ model: "" }, { model: "claude-opus-5-5" }] as NonNullable<
+    Job["accounting"]
+  >["attempts"];
+  const job = (model: string, accounting?: Job["accounting"]) => ({ model, accounting }) as Job;
+  expect(jobModel(job("gpt-6-luna"))).toBe("gpt-6-luna");
+  expect(jobModel(job("", { usage: {} as never, charged_tokens: 0, attempts }))).toBe(
+    "claude-opus-5-5",
+  );
+  expect(jobModel(job(""))).toBe("");
+});
 it("edits the environment agents run with and shows server errors inline", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=computer");
   stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
   const puts = stubAutomatic(demoClone, automaticOverview, {
     backend: "auto",
     model: "",
-    agent_env: { GIT_CONFIG_GLOBAL: "~/.gitconfig-agent" },
+    agent_env: { GIT_CONFIG_GLOBAL: "~/.gitconfig-agent", ANTHROPIC_API_KEY: "" },
+    agent_env_masked: { ANTHROPIC_API_KEY: "ends in wxyz" },
     agent_env_source: "file",
   });
   await act(async () => root.render(<App />));
@@ -1971,20 +1983,27 @@ it("edits the environment agents run with and shows server errors inline", async
   const inputs = () => section().querySelectorAll<HTMLInputElement>("input");
   expect(section().textContent).toContain("[agent_env]");
   expect(names()[0]!.value).toBe("GIT_CONFIG_GLOBAL");
+  // A secret's value is never shown: the row says it is set.
+  expect(inputs()[3]!.value).toBe("");
+  expect(inputs()[3]!.placeholder).toBe("Set, hidden, ends in wxyz. Type to replace");
   expect(save().disabled).toBe(true);
   await act(async () => add().click());
-  await type(names()[1]!, "1BAD");
+  await type(names()[2]!, "1BAD");
   expect(section().textContent).toContain("not starting with a digit");
   expect(save().disabled).toBe(true);
-  await type(names()[1]!, "GIT_CONFIG_GLOBAL");
+  await type(names()[2]!, "GIT_CONFIG_GLOBAL");
   expect(section().textContent).toContain("Another row has this name");
-  await type(names()[1]!, "EDITOR");
-  await type(inputs()[3]!, "$HOME/bin/edit");
+  await type(names()[2]!, "EDITOR");
+  await type(inputs()[5]!, "$HOME/bin/edit");
   expect(save().disabled).toBe(false);
   await act(async () => save().click());
+  // The hidden value is kept by name, never sent back.
   expect(puts).toContainEqual({
     path: "/s/test-ns/api/settings/agent-env",
-    body: { agent_env: { GIT_CONFIG_GLOBAL: "~/.gitconfig-agent", EDITOR: "$HOME/bin/edit" } },
+    body: {
+      agent_env: { GIT_CONFIG_GLOBAL: "~/.gitconfig-agent", EDITOR: "$HOME/bin/edit" },
+      keep: ["ANTHROPIC_API_KEY"],
+    },
   });
   expect(section().textContent).toContain("Saved.");
   expect(save().disabled).toBe(true);
