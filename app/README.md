@@ -3660,8 +3660,19 @@ builds the rail's model (the sections and the file list) from it.
   chat-made tiles (those with a `definition`) in their sandboxed frames. A tile being written, one that
   failed and one that cannot be read say so in its place.
 - **Comments and keys.** `c` comments on the section read (in any of its
-  views), the file open in Code, or the pull request on the Overview; on a tile the keys are on
-  (`j`/`k`), on that tile, placed on the code it cites. `a` asks the session
+  views), the file open in Code, or the pull request on the Overview; on a block the keys are on
+  (`j`/`k`), on that block. A right click anywhere in the current version
+  offers Comment (and Copy over selected text) on what is under it
+  (`commentAt` in `comment-at.ts`): the nearest tile, risk or section around
+  it, else what is being read, placed on the most precise code there is: the
+  diff line under the pointer, or the lines selected in one diff, when the
+  pull request's diff has them (a commit's own diff may show lines it lacks);
+  else the code the nearest point or risk cites; else where its target
+  lands. Elements carry `data-comment-*` marks for it, and every `CodeDiff`
+  its `data-diff-path`. A right click in a tile drawn in a frame opens the
+  tile's menu too: the kit tells the page the cited code under the pointer
+  (a diff line, else the nearest citation), and the comment goes there (see
+  the frame protocol's `menu` in ARCHITECTURE.md). An earlier version takes no comment. `a` asks the session
   panel about the tile the keys are on, else the pull request. `←`/`→`
   (and `Shift+J`/`Shift+K`) step through the rail's rows: the
   Overview, each section, then Files changed, where `→` goes on from file to

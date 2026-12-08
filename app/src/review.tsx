@@ -119,6 +119,7 @@ import {
   usePendingReview,
   type Composer,
 } from "./pending-review";
+import { commentAt } from "./comment-at";
 import { commentTarget, reviewable, reviewState, type ReviewEvent } from "./pending-review-model";
 import { useMedia } from "./media";
 import { readSelection, withSelection } from "@baum/viewer/review-selection";
@@ -585,13 +586,12 @@ export function LocalReview({
       navigate(jobHref(watchable));
     } else if (event.key === "c" && canReview && !showingDraft) {
       event.preventDefault();
-      // A tile under the keys takes the comment, placed on the code it
-      // cites; elsewhere it is on what is being read.
-      const card = viewedDocument ? activeTile() : null;
-      const tiled = card && reviewOf(viewedDocument!).tiles.some((t) => t.id === card);
+      // The block under the keys takes the comment (a tile, a risk, a point
+      // placed on the code it cites); elsewhere it is on what is being read.
+      const block = window.document.querySelector("[data-review-block-active]");
       setComposer({
         kind: "new",
-        ...(tiled ? commentTarget(viewedDocument ?? null, { kind: "tile", id: card }) : commentOn),
+        ...(commentAt(viewedDocument ?? null, block, commentOn) ?? commentOn),
       });
       setRevealComments((n) => n + 1);
     } else if (event.key === "d") {
@@ -710,8 +710,8 @@ export function LocalReview({
     if (tilesGeneration > 0 && history.selection) historyRetry.current();
   }, [tilesGeneration]);
   // Rebuilt only when what the tiles read of it changes.
-  const latestHost = useRef({ viewedDocument, canReview, showingDraft });
-  latestHost.current = { viewedDocument, canReview, showingDraft };
+  const latestHost = useRef({ viewedDocument, canReview, showingDraft, commentOn });
+  latestHost.current = { viewedDocument, canReview, showingDraft, commentOn };
   // A custom tile's frame that never answered: read the tile route of every
   // version on screen again, which registers their frame documents again.
   const rereadTiles = useRef<() => Promise<unknown>>(async () => undefined);
@@ -726,16 +726,17 @@ export function LocalReview({
   const tileHost = useMemo<TileHost>(
     () => ({
       draft: showingDraft,
-      comment: commenting
-        ? (tile) => {
-            setComposer({
-              kind: "new",
-              ...commentTarget(latestHost.current.viewedDocument ?? null, {
-                kind: "tile",
-                id: tile,
-              }),
-            });
-            setRevealComments((n) => n + 1);
+      commentAt: commenting
+        ? (at) => {
+            // Read now: the selection a range of lines comes from is gone
+            // once the menu takes the click.
+            const { viewedDocument, commentOn } = latestHost.current;
+            const start = commentAt(viewedDocument ?? null, at, commentOn, window.getSelection());
+            if (!start) return null;
+            return () => {
+              setComposer({ kind: "new", ...start });
+              setRevealComments((n) => n + 1);
+            };
           }
         : undefined,
       ask: (tile) => ask({ kind: "tile", id: tile.id, title: tile.title }),

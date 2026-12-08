@@ -79,6 +79,16 @@ export type FrameMessage =
   | { kind: "ask" }
   | { kind: "open" }
   | { kind: "key"; key: ForwardedKey; shift: boolean }
+  | {
+      /** A right click in a detail at (`x`, `y`) in the frame, on the
+       *  citation `key` near it and, in a diff, its `line` on `side`. */
+      kind: "menu";
+      x: number;
+      y: number;
+      key?: string;
+      line?: number;
+      side?: "RIGHT" | "LEFT";
+    }
   | { kind: "pong" };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
@@ -171,6 +181,20 @@ export function readMessage(data: unknown): FrameMessage | null {
     case "key": {
       if (typeof data.key !== "string" || !KEYS.has(data.key)) return null;
       return { kind: "key", key: data.key as ForwardedKey, shift: data.shift === true };
+    }
+    case "menu": {
+      const x = count(data.x);
+      const y = count(data.y);
+      if (x === null || y === null) return null;
+      const message: FrameMessage = { kind: "menu", x, y };
+      const key = text(data.key);
+      if (key !== null) message.key = key;
+      const line = count(data.line, 1);
+      if (line !== null && (data.side === "RIGHT" || data.side === "LEFT")) {
+        message.line = line;
+        message.side = data.side;
+      }
+      return message;
     }
     default:
       return null;

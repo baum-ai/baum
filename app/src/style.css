@@ -8094,54 +8094,132 @@ dialog.review-dialog {
   color: var(--text-primary);
   white-space: pre-wrap;
 }
-/* The side pane's Comments tab, in the viewer's parts (Part, None). */
-.review-comments {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+/* The side pane's Comments tab, in the viewer's parts (Part): the review's
+   comments as one card, ruled between them, with the box for the next one
+   at its foot on a wash, and the review button under it. */
+.review-thread {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-raised);
 }
-.review-comments-list {
+.review-thread-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.5rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.review-comment {
-  padding: 0.625rem 0.75rem;
-  border: 1px solid var(--border-subtle);
+.review-thread-item {
+  padding: 0.75rem 0.875rem 0.875rem;
+}
+.review-thread-item + .review-thread-item {
+  border-top: 1px solid var(--border-subtle);
+}
+.review-thread-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 1.5rem 1.25rem 1.25rem;
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.review-thread-empty p {
+  margin: 0;
+  max-width: 28ch;
+}
+.review-thread-empty svg {
+  margin-bottom: 0.25rem;
+}
+.review-thread-compose {
+  padding: 0.625rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-wash);
+}
+.review-thread > .review-thread-compose:first-child {
+  border-top: 0;
+}
+/* Shaped as the box it opens, so a click on it lands where the text goes. */
+.review-compose-prompt {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.5rem 0.375rem 0.625rem;
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--surface-card);
-  box-shadow: var(--shadow-raised);
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: text;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease;
 }
-/* The item's title wraps to the card, beside the ⋯ on its first line. */
+.review-compose-prompt:hover {
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+.review-compose-prompt:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.review-thread-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.75rem;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+/* What a comment is on, beside its time and ⋯ on its first line. */
 .review-comment-head {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
 }
-.review-comment-title {
+/* The title wraps as text, its lines chip flowing after it, all clear of
+   the icon. */
+.review-comment-on {
+  display: flex;
   flex: 1;
+  align-items: flex-start;
+  gap: 0.375rem;
   min-width: 0;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: var(--text-xs);
+  line-height: 1.6;
+}
+.review-comment-icon {
+  flex: none;
+  margin-top: 0.1875rem;
+  color: var(--text-tertiary);
+}
+.review-comment-title {
+  min-width: 0;
   font-weight: 500;
-  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .review-comment-where {
   margin-left: 0.375rem;
-  padding: 0 0.25rem;
+  padding: 0.0625rem 0.3rem;
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   color: var(--text-secondary);
   font-size: var(--text-xs);
+  font-weight: 400;
   white-space: nowrap;
 }
 .review-comment .row-menu-button {
   flex: none;
-  margin: -0.25rem -0.375rem -0.25rem 0;
+  margin: -0.25rem -0.375rem -0.25rem -0.125rem;
   opacity: 0;
 }
 .review-comment:hover .row-menu-button,
@@ -8154,10 +8232,14 @@ dialog.review-dialog {
     opacity: 1;
   }
 }
+/* The text lines up under the title, past the icon. */
 .review-comment-body {
   min-width: 0;
-  margin-top: 0.25rem;
-  font-size: var(--text-sm);
+  margin-top: 0.375rem;
+  padding-left: calc(13px + 0.375rem);
+  color: var(--text-primary);
+  font-size: var(--text-base);
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 .review-comment-box {
@@ -8165,14 +8247,20 @@ dialog.review-dialog {
   flex-direction: column;
   gap: 0.5rem;
 }
-.review-comment-box .review-field {
-  margin-top: 0;
+.review-comment-box .review-textarea {
+  min-height: 5.5rem;
 }
-/* What was sent from here: quieter than what is still to send. */
+.review-comment-box .review-textarea:focus {
+  border-color: var(--border-focus);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-focus) 18%, transparent);
+}
+.review-textarea::placeholder {
+  color: var(--text-tertiary);
+}
+/* What was sent from here: the same card, its verdict leading each. */
 .review-sent {
-  padding: 0.625rem 0.75rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  transition: background 120ms ease;
 }
 /* The review just sent, which the Comments tab opens on: tinted with its
    verdict's colour, fading back to the others. */
@@ -8338,6 +8426,10 @@ dialog.review-dialog {
   gap: 0.5rem;
 }
 .review-sent-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -8384,10 +8476,14 @@ dialog.review-dialog {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
-  margin: 0.5rem 0 0;
-  padding: 0.5rem 0 0;
+  margin: 0.625rem 0 0 calc(13px + 0.375rem);
+  padding: 0.625rem 0 0;
   border-top: 1px solid var(--border-subtle);
   list-style: none;
+}
+.review-sent-comments .review-comment-body {
+  margin-top: 0.125rem;
+  padding-left: 0;
 }
 
 /* A tile's heading takes the keys as its detail opens, for the next Tab to
