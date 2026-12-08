@@ -116,7 +116,8 @@ import {
   type Outcome,
   decisionModelDefaults,
   detectedHarnesses,
-  signedOutHarnesses,
+  agentStates,
+  type AgentStates,
   modelName,
   modelPresets,
   type PullRequests,
@@ -383,7 +384,12 @@ function githubHealth(github: GitHubConnection | null): { tone: Tone; detail: st
 function fixSummary(defaults: ReviewDefaults): { label: string; fixable: boolean } {
   if (defaults.fix_backend)
     return {
-      label: [harnessName(defaults.fix_backend), defaults.fix_model].filter(Boolean).join(" · "),
+      label: [
+        harnessName(defaults.fix_backend),
+        defaults.fix_model && modelName(defaults.fix_model),
+      ]
+        .filter(Boolean)
+        .join(" · "),
       fixable: true,
     };
   const review = shownBackend(defaults.backend);
@@ -641,11 +647,26 @@ export function RepositoryPrompts({
   );
 }
 
-/** Why `work` will fail while `backend` is signed out, and how to sign in. */
-function SignedOutCaution({ backend, work }: { backend: string; work: string }) {
+/** Why `work` will fail while `backend` is not installed or signed out, and
+ *  what to do. */
+function AgentCaution({
+  backend,
+  work,
+  agents,
+}: {
+  backend: string;
+  work: string;
+  agents: AgentStates;
+}) {
   return (
     <span className="settings-caution">
-      {harnessName(backend)} isn't signed in, so {work} will fail. {signIn[backend]}.
+      {agents[backend] === "not installed" ? (
+        `${harnessName(backend)} isn't installed on this computer, so ${work} will fail. Install it, or choose another agent.`
+      ) : (
+        <>
+          {harnessName(backend)} isn't signed in, so {work} will fail. {signIn[backend]}.
+        </>
+      )}
     </span>
   );
 }
@@ -814,7 +835,7 @@ function AgentSelect({
   options,
   same,
   disabled,
-  signedOut = [],
+  agents = {},
   onChange,
 }: {
   id: string;
@@ -822,8 +843,8 @@ function AgentSelect({
   options: string[];
   same?: string;
   disabled?: boolean;
-  /** Harnesses the desktop app found signed out, labelled so. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out, labelled so. */
+  agents?: AgentStates;
   onChange: (next: string) => void;
 }) {
   // A saved harness the app no longer offers, such as a retired backend from
@@ -846,7 +867,7 @@ function AgentSelect({
       {options.map((option) => (
         <option key={option} value={option}>
           {harnessName(option)}
-          {signedOut.includes(option) ? " (not signed in)" : ""}
+          {agents[option] ? ` (${agents[option]})` : ""}
         </option>
       ))}
     </select>
@@ -966,15 +987,15 @@ export function ReviewsSection({
   defaults,
   changed,
   available,
-  signedOut = [],
+  agents = {},
 }: {
   automatic: Automatic;
   defaults: ReviewDefaults;
   changed: () => Promise<void>;
   /** The agents found on this computer; undefined when the app cannot tell. */
   available?: readonly string[];
-  /** Harnesses the desktop app found signed out. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out. */
+  agents?: AgentStates;
 }) {
   const saved: ReviewSettings & {
     effort: string;
@@ -1137,8 +1158,8 @@ export function ReviewsSection({
           label="Agent"
           htmlFor="review-agent"
           detail={
-            signedOut.includes(shown) ? (
-              <SignedOutCaution backend={shown} work="reviews" />
+            agents[shown] ? (
+              <AgentCaution agents={agents} backend={shown} work="reviews" />
             ) : harness ? (
               `Uses ${harness.detail.replace(/^Your/, "your")}.`
             ) : null
@@ -1148,7 +1169,7 @@ export function ReviewsSection({
             id="review-agent"
             value={shown}
             options={harnesses.map((h) => h.id)}
-            signedOut={signedOut}
+            agents={agents}
             onChange={(backend) => change({ backend, model: "" })}
           />
         </SettingRow>
@@ -1217,7 +1238,7 @@ function HowItWorksRow() {
 }
 
 /** A choice of an agent of its own beside the reviews' (fixes, unit
- *  reviews): the Agent row, "Same as reviews (agent · model)" or Claude Code
+ *  reviews): the Agent row, "Same as reviews (model, or agent)" or Claude Code
  *  or Codex, and with one of its own the Model row with its effort. An empty
  *  model shows as "Agent default", the agent's own, which is what runs. A new
  *  agent starts on its default and keeps the effort; following the reviews
@@ -1228,7 +1249,7 @@ function OwnAgentRows({
   draft,
   effortLabel,
   agentDetail,
-  signedOut,
+  agents,
   change,
 }: {
   /** Prefixes the controls' ids: `<id>-agent`, `<id>-model`, `<id>-effort`. */
@@ -1237,13 +1258,15 @@ function OwnAgentRows({
   draft: { backend: string; model: string; effort: string };
   effortLabel: string;
   agentDetail: ReactNode;
-  signedOut: readonly string[];
+  agents: AgentStates;
   change: (next: { backend: string; model: string; effort: string }) => void;
 }) {
+  // A known model's name says the agent too, and keeps the choice short.
   const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
-  const reviewAgent = [harnessName(shownBackend(defaults.backend)), reviewModel]
-    .filter(Boolean)
-    .join(" · ");
+  const reviewAgent =
+    reviewModel && modelName(reviewModel) !== reviewModel
+      ? modelName(reviewModel)
+      : [harnessName(shownBackend(defaults.backend)), reviewModel].filter(Boolean).join(" · ");
   return (
     <>
       <SettingRow pick label="Agent" htmlFor={`${id}-agent`} detail={agentDetail}>
@@ -1252,7 +1275,7 @@ function OwnAgentRows({
           value={draft.backend}
           options={fixHarnesses}
           same={`Same as reviews (${reviewAgent})`}
-          signedOut={signedOut}
+          agents={agents}
           onChange={(backend) =>
             change({ backend, model: "", effort: backend ? draft.effort : "" })
           }
@@ -1287,12 +1310,12 @@ function OwnAgentRows({
 function FixesSection({
   defaults,
   changed,
-  signedOut = [],
+  agents = {},
 }: {
   defaults: ReviewDefaults;
   changed: () => Promise<void>;
-  /** Harnesses the desktop app found signed out. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out. */
+  agents?: AgentStates;
 }) {
   const review = shownBackend(defaults.backend);
   const savedBackend = defaults.fix_backend ?? "";
@@ -1364,15 +1387,15 @@ function FixesSection({
           defaults={defaults}
           draft={draft}
           effortLabel="Fix reasoning effort"
-          signedOut={signedOut}
+          agents={agents}
           agentDetail={
             !draft.backend && !fixHarnesses.includes(review) ? (
               <span className="settings-caution">
                 Reviews use {harnessName(review)}, which can't fix pull requests. Choose Claude Code
                 or Codex to fix them.
               </span>
-            ) : signedOut.includes(draft.backend || review) ? (
-              <SignedOutCaution backend={draft.backend || review} work="fixes" />
+            ) : agents[draft.backend || review] ? (
+              <AgentCaution agents={agents} backend={draft.backend || review} work="fixes" />
             ) : (
               "Fixes run in a temporary copy of the pull request's branch."
             )
@@ -1458,12 +1481,12 @@ function FixesSection({
 function UnitReviewsSection({
   defaults,
   changed,
-  signedOut = [],
+  agents = {},
 }: {
   defaults: ReviewDefaults;
   changed: () => Promise<void>;
-  /** Harnesses the desktop app found signed out. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out. */
+  agents?: AgentStates;
 }) {
   const savedBackend = defaults.unit_backend ?? "";
   const saved = {
@@ -1495,10 +1518,10 @@ function UnitReviewsSection({
           defaults={defaults}
           draft={draft}
           effortLabel="Unit review reasoning effort"
-          signedOut={signedOut}
+          agents={agents}
           agentDetail={
-            signedOut.includes(draft.backend) ? (
-              <SignedOutCaution backend={draft.backend} work="unit reviews" />
+            agents[draft.backend] ? (
+              <AgentCaution agents={agents} backend={draft.backend} work="unit reviews" />
             ) : null
           }
           change={change}
@@ -1533,7 +1556,7 @@ const panelPositions: { value: PanelSettings["position"]; label: string }[] = [
 /** Settings › Session panel: the agent and model a new session opens with
  *  (the fix agent's unless chosen), the access it gets and the edge of the
  *  window the panel opens from. */
-export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly string[] }) {
+export function SessionPanelSection({ agents = {} }: { agents?: AgentStates }) {
   const [saved, setSaved] = useState<PanelSettings | null>(null);
   const [loadError, setLoadError] = useState("");
   const load = () => readPanelSettings().then(setSaved);
@@ -1588,8 +1611,9 @@ export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly s
           label="Agent"
           htmlFor="panel-agent"
           detail={
-            signedOut.includes(draft.agent || panelHarness[saved.agent]) ? (
-              <SignedOutCaution
+            agents[draft.agent || panelHarness[saved.agent]] ? (
+              <AgentCaution
+                agents={agents}
                 backend={draft.agent || panelHarness[saved.agent]}
                 work="the session panel"
               />
@@ -1603,7 +1627,7 @@ export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly s
             value={draft.agent}
             options={fixHarnesses}
             same="Same as fixes"
-            signedOut={signedOut}
+            agents={agents}
             onChange={(agent) => change({ agent, model: "" })}
           />
         </SettingRow>
@@ -2086,8 +2110,12 @@ export function SettingsPage({
   const update = pendingUpdate(updates?.view ?? null);
   const prompts = usePrompts();
   const tileTypes = useTileTypeCount(section === "tiles" ? tileType : undefined);
-  // Only the desktop app can ask the agent CLIs whether they are signed in.
-  const signedOut = setup.desktop && setup.view ? signedOutHarnesses(setup.view.hooks.agents) : [];
+  // Only the desktop app can ask the agent CLIs whether they are installed
+  // and signed in.
+  const agents =
+    setup.desktop && setup.view
+      ? agentStates(setup.view.hooks.agents, !setup.view.hooks.error)
+      : {};
   const gh = githubHealth(github);
   const hooks = setup.desktop ? hooksHealth(setup.view) : null;
   const fix = defaults ? fixSummary(defaults) : null;
@@ -2302,18 +2330,14 @@ export function SettingsPage({
                       ? detectedHarnesses(setup.view.hooks.agents)
                       : undefined
                   }
-                  signedOut={signedOut}
+                  agents={agents}
                 />
-                <UnitReviewsSection
-                  defaults={defaults}
-                  changed={agentsChanged}
-                  signedOut={signedOut}
-                />
+                <UnitReviewsSection defaults={defaults} changed={agentsChanged} agents={agents} />
                 {/* A new review harness changes what capture resolves to. */}
                 <DecisionSettingsSection
                   key={defaults.backend}
                   defaults={defaults}
-                  signedOut={signedOut}
+                  agents={agents}
                   automaticOn={automatic.enabled}
                 />
               </>
@@ -2322,12 +2346,12 @@ export function SettingsPage({
             )
           ) : section === "fixes" ? (
             defaults ? (
-              <FixesSection defaults={defaults} changed={agentsChanged} signedOut={signedOut} />
+              <FixesSection defaults={defaults} changed={agentsChanged} agents={agents} />
             ) : (
               loading
             )
           ) : section === "panel" ? (
-            <SessionPanelSection signedOut={signedOut} />
+            <SessionPanelSection agents={agents} />
           ) : section === "prompts" ? (
             <PromptsSection prompts={prompts} />
           ) : section === "tiles" ? (
@@ -2733,12 +2757,12 @@ const PAUSED_EXTRACTION =
  *  agent and the model, saved as they change like the review settings. */
 function DecisionSettingsSection({
   defaults,
-  signedOut = [],
+  agents = {},
   automaticOn = true,
 }: {
   defaults: ReviewDefaults;
-  /** Harnesses the desktop app found signed out. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out. */
+  agents?: AgentStates;
   /** Whether automatic reviews are on: off, the global switch pauses
    *  extraction too. */
   automaticOn?: boolean;
@@ -2870,8 +2894,8 @@ function DecisionSettingsSection({
                   extraction does not run.
                 </span>
               )
-            ) : signedOut.includes(backend) && !off ? (
-              <SignedOutCaution backend={backend} work="extraction" />
+            ) : agents[backend] && !off ? (
+              <AgentCaution agents={agents} backend={backend} work="extraction" />
             ) : null
           }
         >
@@ -2880,7 +2904,7 @@ function DecisionSettingsSection({
             value={draft.backend}
             options={extractionHarnesses}
             same={`Same as reviews (${harnessName(resolve(""))})`}
-            signedOut={signedOut}
+            agents={agents}
             disabled={off}
             // A new harness lists other models, so the model starts over.
             onChange={(next) =>

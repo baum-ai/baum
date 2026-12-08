@@ -2379,9 +2379,7 @@ it("chooses the unit reviews' agent and model, following the reviews' until chos
   const agent = section.querySelector<HTMLSelectElement>("#unit-agent")!;
   // The default follows the reviews' agent and model, with no model of its own.
   expect(agent.value).toBe("");
-  expect(agent.selectedOptions[0]!.textContent).toBe(
-    "Same as reviews (Claude Code · claude-sonnet-5-5)",
-  );
+  expect(agent.selectedOptions[0]!.textContent).toBe("Same as reviews (Claude Sonnet 5.5)");
   expect(section.querySelector("#unit-model")).toBeNull();
   await choose(agent, "claude");
   await choose(section.querySelector<HTMLSelectElement>("#unit-model")!, "claude-opus-5-5");
@@ -2815,6 +2813,47 @@ it("marks signed-out agents in desktop Settings and says how to sign in", async 
     expect(fixes().querySelector(".settings-caution")).toBeNull();
     await choose(node.querySelector<HTMLSelectElement>("#fix-agent")!, "codex");
     expect(fixes().textContent).toContain("Codex isn't signed in, so fixes will fail.");
+  } finally {
+    Reflect.deleteProperty(window, "baumDesktop");
+  }
+});
+
+it("marks agents that aren't installed in desktop Settings' pickers", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  stubAutomatic();
+  const agent = { detected: true, installed: true, enabled: true, plugin: "baum@baum" };
+  const view = {
+    first_run: false,
+    command: {
+      installed: true,
+      target: "/app/baum",
+      plan: { link: "/home/user/bin/baum", on_path: true, admin: false },
+    },
+    hooks: {
+      agents: [
+        { ...agent, agent: "codex", name: "Codex", detected: false, installed: false },
+        { ...agent, agent: "claude-code", name: "Claude Code", signed_in: true },
+      ],
+    },
+  };
+  const invoke = vi.fn(async (command: string) =>
+    command === "setup_state" ? view : { ok: true, lines: [] },
+  );
+  Object.defineProperty(window, "baumDesktop", { configurable: true, value: { invoke } });
+  try {
+    await act(async () => root.render(<App />));
+    const units = () => node.querySelector('[aria-labelledby="settings-units-heading"]')!;
+    const select = units().querySelector<HTMLSelectElement>("#unit-agent")!;
+    expect([...select.options].map((o) => o.textContent).slice(1)).toEqual([
+      "Claude Code",
+      "Codex (not installed)",
+    ]);
+    expect(units().querySelector(".settings-caution")).toBeNull();
+    await choose(select, "codex");
+    expect(units().textContent).toContain(
+      "Codex isn't installed on this computer, so unit reviews will fail. Install it, or choose another agent.",
+    );
   } finally {
     Reflect.deleteProperty(window, "baumDesktop");
   }

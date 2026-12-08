@@ -3,6 +3,7 @@ package generate_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -175,6 +176,23 @@ func TestV2RunFailsWithItsMap(t *testing.T) {
 	o.V2 = &generate.V2{}
 	_, err := generate.Run(context.Background(), o)
 	if generate.CategoryOf(err) != generate.CategoryValidation {
+		t.Fatalf("err = %v (%s)", err, generate.CategoryOf(err))
+	}
+}
+
+// A map the provider refused to sign in for fails as the backend's failure,
+// which the queue reports as signed out, not as a document baum's checks
+// rejected.
+func TestV2RunMapSignedOutIsABackendFailure(t *testing.T) {
+	f := newFixture(t)
+	f.backend.RunFunc = func(context.Context, agent.Request, int) (agent.Result, error) {
+		return agent.Result{Calls: 1}, &agent.RejectedError{Status: "authentication_error", Err: errors.New("Invalid API key · Please run /login")}
+	}
+	o := f.options(t)
+	o.Budgets.MaxCalls = 0
+	o.V2 = &generate.V2{}
+	_, err := generate.Run(context.Background(), o)
+	if generate.CategoryOf(err) != generate.CategoryBackend || !agent.SignInRejected(err) {
 		t.Fatalf("err = %v (%s)", err, generate.CategoryOf(err))
 	}
 }

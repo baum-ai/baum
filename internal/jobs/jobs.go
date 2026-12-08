@@ -977,6 +977,11 @@ const ReasonNeedsClone = "needs_clone"
 // sign-in, which only signing in again in the agent fixes.
 const ReasonSignedOut = "signed_out"
 
+// ReasonPromptsChanged is a retry of a version's details that stood down
+// because the review prompts changed since the version: only generating the
+// review again uses them.
+const ReasonPromptsChanged = "prompts_changed"
+
 // ErrIsolationRequired is a direct generation that includes a fork or an
 // author without known write access, which needs its own confirmation.
 var ErrIsolationRequired = errors.New("isolation confirmation required")
@@ -1734,6 +1739,8 @@ func (q *Queue) worker() {
 					current.Reason = "internal"
 				case current.Reason == string(generate.CategoryBackend) && agent.SignInRejected(err):
 					current.Reason = ReasonSignedOut
+				case errors.Is(err, generate.ErrPromptsChanged):
+					current.Reason = ReasonPromptsChanged
 				}
 				var failure *generate.Error
 				if errors.As(err, &failure) {

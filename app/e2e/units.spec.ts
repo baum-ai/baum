@@ -408,6 +408,18 @@ test("a unit counts what is left to review and lists its done work apart", async
   await expect(mark).toBeVisible();
   await expect(mark).toHaveClass(/opacity-60/);
   await shoot(page, "unit-done-section");
+
+  // The reader's own pull request is not left to review: counted and listed
+  // apart.
+  answers.groups = [{ ...group, unit: { ...group.unit, own: [7] } }];
+  await go(page, `page=pulls&group=${ID}`);
+  await page
+    .getByRole("button", { name: "1 yours · 1 approved · 2 merged · 1 issue · 1 session" })
+    .click();
+  await expect(
+    list("Yours").getByRole("link", { name: "Reuse the existing PR page" }),
+  ).toBeVisible();
+  await expect(page.locator(".local-unit-list", { hasText: "To review" })).toHaveCount(0);
 });
 
 test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
@@ -1638,7 +1650,7 @@ test("the merge dialog orders a unit by the bases GitHub answers", async ({ page
   expect(w.merged).toEqual([322, 321]);
 });
 
-test("a unit's version menu says what each version covered", async ({ page }) => {
+test("a unit's version menu says what changed in each version", async ({ page }) => {
   const answers: Answers = { groups: [unitGroup({ versions: 2 })], unit: unitView(OPEN) };
   await routeUnit(page, answers);
   await page.route(
@@ -1669,10 +1681,11 @@ test("a unit's version menu says what each version covered", async ({ page }) =>
   await go(page, `page=pulls&group=${ID}`);
   await page.getByRole("button", { name: "Review version" }).click();
   const menu = page.getByRole("group", { name: "Review version options" });
-  await expect(menu).toContainText("#7 at c0ffee1, #11 at beadfee · commits 1aea84f, 73f2411");
+  // Each note says what changed since the version before.
+  await expect(menu).toContainText("#11 joined · #7 pushed · 2 commits joined");
   // Each note has the row's width under it, and describes its version.
   await expect(menu.getByRole("button", { name: "View v1" })).toHaveAccessibleDescription(
-    "#7 at abcdef0",
+    "First review of 1 pull request",
   );
   await shoot(page, "unit-versions");
 });
@@ -1972,6 +1985,19 @@ test("a unit combined into another says so and leads to it", async ({ page }) =>
   // A group that is gone otherwise says so.
   await go(page, "page=pulls&group=unit-e2e-missing");
   await expect(page.getByText("This review group no longer exists")).toBeVisible();
+
+  // A unit its scoper dropped is named a unit.
+  await page.route(
+    (url) => url.pathname.endsWith("/api/units/unit-e2e-removed"),
+    (route) =>
+      route.fulfill({
+        status: 404,
+        json: { code: "unit_removed", message: "The review unit was removed." },
+      }),
+  );
+  await go(page, "page=pulls&group=unit-e2e-removed");
+  await expect(page.getByText("Review unit not found")).toBeVisible();
+  await expect(page.getByText("This review unit no longer exists")).toBeVisible();
 });
 
 test("Settings chooses the agent and model of unit reviews, saved by the daemon", async ({

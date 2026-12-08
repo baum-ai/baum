@@ -1607,9 +1607,12 @@ failure, since older reviews have none). The latest saved version's failed
 sections have **Retry**, which queues a details job (`POST api/jobs` with
 `kind: "details"` and the version) that writes all its failed sections again
 and updates the same version in place; meanwhile they read "Writing details…".
-If the pull request has new commits (`head_changed`) the page says the details
-can't be retried and offers **Regenerate**; a details job that ends cancelled
-or failed shows why until dismissed. A review group's or unit's page does the
+The notice has **Retry details** too, which does the same from wherever the
+review is open. If the pull request has new commits (`head_changed`) the page
+says the details can't be retried and offers **Regenerate**; a details job that
+ends cancelled or failed shows why until dismissed, and one that failed because
+the review prompts changed since the version (`prompts_changed`) says so with
+**Regenerate**. A review group's or unit's page does the
 same through the same code (`group` in place of `pr` in the job item), its
 retry blocked when a member has new commits or pull requests joined or left. Repository settings, including automatic reviews, decision capture, backend and model overrides, are shared across registered clones.
 GitHub discovery and the latest saved review's free evidence refresh periodically
@@ -1690,7 +1693,8 @@ waits while a member is being fixed, and when a member's head moves while it
 waits, it reviews that member again and then the group, at the new heads. Meanwhile the page says "Reviewing the pull requests first",
 the members' rows show a loader, and Cancel stops the group's job. If a
 member's review fails, the group's job fails with that reason and Try again
-starts over. A fork or an author without
+starts over. Retry details on a version whose members lack a saved review
+names them and asks to generate them first. A fork or an author without
 write access asks for the same confirmation as a pull request. An outdated
 group offers Regenerate. A pull request's page links the stacks and groups it
 belongs to on the line under its title, after the repository and the time to
@@ -1709,8 +1713,9 @@ to three lines with **More** and **Less** when it runs longer (a Linear unit's
 intent is its issue's or project's description), and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
 formed, then each pull request (with done work, merged, closed or "Approved by
-you", listed under Done apart from those To review, and the line counting
-them: "1 to review · 2 merged · …"), commit without a pull request, Linear issue
+you", listed under Done apart from those To review, the reader's own open
+ones, not approved, under Yours (`unit.own` of `api/groups`), and the line
+counting them: "1 to review · 1 yours · 2 merged · …"), commit without a pull request, Linear issue
 and session with why it is in the unit; a failed read says so with Retry. A
 commit without a pull request (a sprint unit's) shows its short SHA, subject
 linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
@@ -1771,10 +1776,12 @@ rail and Activity are a group's, in the unit's words ("No unit review yet",
 is written (`useJobDraft`, `api/jobs/{id}/draft`), as a pull request's page
 does; a saved version stays on screen while a new one is written. An
 outdated unit says pull requests joined or
-left it or got new commits. Its version menu says under each version which
-pull requests it covered, at which head, and the commits without a pull
-request it read (`versionNote`, from `api/groups/{id}/versions`), on a line
-of its own under the version's row. A unit with fewer than two open or merged pull
+left it or got new commits. Its version menu says under each version what
+changed since the version before: pull requests that joined, left or were
+pushed to, commits without a pull request that joined or left, and approvals
+given or withdrawn ("#11 joined · #7 pushed"); the first says what it covered
+("First review of 3 pull requests") (`versionNote`, from
+`api/groups/{id}/versions`), on a line of its own under the version's row. A unit with fewer than two open or merged pull
 requests (one, beside commits without a pull request) has no review of its own
 and offers no Generate: with one left, open or merged, the page says so and
 links to that pull request's review; with every pull request closed unmerged
@@ -2221,8 +2228,9 @@ is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
 sandbox allows no connection, so it can't install dependencies. **Unit
 reviews**, under Reviews, chooses the agent of the reviews of several pull
-requests (a review unit's or a group's) the same way: "Same as reviews (agent ·
-model)" by default, or Claude Code or Codex with a model and a reasoning
+requests (a review unit's or a group's) the same way: "Same as reviews (model)"
+by default (the model's display name, or the agent with a model it doesn't
+know), or Claude Code or Codex with a model and a reasoning
 effort, sent as `unit_backend`, `unit_model` and `unit_effort` (`""` returns
 to the reviews') and reported by `GET api/settings`; it keeps the reviews'
 account. Its footnote says data extraction finds the units. **Review
@@ -2270,9 +2278,14 @@ plan; the tray names it after the agent with the folder (`config_dir`,
 `planName`). The capture note under Data extraction (`DecisionsDisclosure`)
 says in two sentences what is sent, what never is, and that it needs the
 hooks. In the desktop app, the agent selects of Reviews, Fixes
-and Data extraction label a CLI that reports no sign-in "(not signed in)",
-and while the agent a section uses is one, its row says that section's jobs
-will fail and how to sign in. **Connections** holds the GitHub connection and, in the
+and Data extraction (and of Unit reviews and the session panel) label a CLI
+that reports no sign-in "(not signed in)" and, when the app could look, one
+it didn't find "(not installed)" (`agentStates`); while the agent a section
+uses is one, its row says that section's jobs will fail and how to sign in or
+that it needs installing. A job the daemon refuses because its agent can't
+run answers `409` with `code: "agent_unavailable"`, the agent, and a message
+naming it ("Codex isn't installed on this computer…"), which the app shows
+where the job was asked for. **Connections** holds the GitHub connection and, in the
 desktop app, the Agent hooks card with installation, enablement, update
 (to the latest plugin, without removing it first; shown with the installed
 plugin version) and removal for each agent. **This computer** holds the diagnostics, the background

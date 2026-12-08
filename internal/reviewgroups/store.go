@@ -572,18 +572,20 @@ func (s *Store) Versions(ctx context.Context, id string) ([]VersionInfo, error) 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, VersionInfo{Metadata: *decoded.Latest, Members: decoded.Reviewed, Commits: decoded.ReviewedCommits})
+		out = append(out, VersionInfo{Metadata: *decoded.Latest, Members: decoded.Reviewed, Commits: decoded.ReviewedCommits, Approved: decoded.ReviewedApproved})
 	}
 	return out, rows.Err()
 }
 
 // VersionInfo is a version as Versions lists it: its metadata and the
 // members it covers, each at the head and with the review version it read,
-// and a unit's commits without a pull request it read.
+// a unit's commits without a pull request it read, and the members it read
+// as approved (null for a version made before versions recorded them).
 type VersionInfo struct {
 	store.Metadata
-	Members []ReviewedMember `json:"members"`
-	Commits []string         `json:"commits,omitempty"`
+	Members  []ReviewedMember `json:"members"`
+	Commits  []string         `json:"commits,omitempty"`
+	Approved []int            `json:"approved"`
 }
 
 // Summary returns what the list shows of the group's versions.

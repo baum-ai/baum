@@ -161,8 +161,7 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	// some of its done work never takes it; one not chosen goes last, so it
 	// is chosen again only when no chosen unit holds any of its work.
 	for _, i := range slices.Concat(people, kept0, rest, lost) {
-		switch {
-		case out[i].TakenFrom == "":
+		if out[i].TakenFrom == "" {
 			against, refs := takenLive, live[i]
 			if len(live[i]) == 0 {
 				against, refs = takenAll, all[i]
@@ -257,7 +256,7 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 	switch {
 	case won.TakenFrom != "":
 		return personWins
-	case len(live[w]) == 0 && won.Chosen && won.Choice != "" && !(lost.Chosen && lost.Choice != ""):
+	case len(live[w]) == 0 && won.Chosen && won.Choice != "" && (!lost.Chosen || lost.Choice == ""):
 		// Done work stays in the unit chosen for it before.
 		return "The unit chosen before stays."
 	case won.Scoper == "linear_issue" && lost.Scoper == "linear_project":
@@ -279,7 +278,7 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 		return "The unit grouping more of the work wins."
 	case firmer > 0 && firmer+more > 0:
 		return "The firmer link wins: " + cmp.Or(scoperNames[won.Scoper], won.Scoper) + "."
-	case won.Chosen && won.Choice != "" && !(lost.Chosen && lost.Choice != ""):
+	case won.Chosen && won.Choice != "" && (!lost.Chosen || lost.Choice == ""):
 		return "The unit chosen before stays."
 	case won.CreatedAt.Before(lost.CreatedAt):
 		return "The unit made first wins."

@@ -198,7 +198,8 @@ func (h *UnitsAPI) units(w http.ResponseWriter, r *http.Request) {
 // shows it, with its alternatives, or {"combined_into": {"id","title"}} for a
 // unit combined into another. A unit no longer shown that has saved
 // versions (Store.Saved) is answered too, without alternatives: its page
-// shows its saved reviews, read only.
+// shows its saved reviews, read only. Saved comes before unit_removed, so a
+// removed unit with saved reviews still opens.
 func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	u, err := h.Store.Unit(r.Context(), id)
@@ -210,13 +211,21 @@ func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 			respond(w, http.StatusOK, map[string]any{"combined_into": map[string]string{"id": into.ID, "title": into.Group().Name}})
 			return
 		}
+		removed := errors.Is(err, ErrUnitRemoved)
 		if errors.Is(err, ErrUnitNotFound) {
 			var saved *Unit
 			if _, saved, err = h.Store.Saved(r.Context(), id); err == nil {
 				u = *saved
 			}
 		}
-		if errors.Is(err, ErrUnitNotFound) || errors.Is(err, ErrNotFound) {
+		switch {
+		case err == nil:
+		case removed && (errors.Is(err, ErrUnitNotFound) || errors.Is(err, ErrNotFound)):
+			// Only a removed unit without saved reviews is known to be
+			// gone for good.
+			failure(w, http.StatusNotFound, "unit_removed", "The review unit was removed.")
+			return
+		case errors.Is(err, ErrUnitNotFound) || errors.Is(err, ErrNotFound):
 			failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
 			return
 		}

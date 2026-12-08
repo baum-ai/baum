@@ -135,6 +135,10 @@ const (
 // ErrUnitNotFound is a review unit that does not exist.
 var ErrUnitNotFound = errors.New("review unit not found")
 
+// ErrUnitRemoved is ErrUnitNotFound for a unit that was removed, not
+// combined into another: its id was a unit's, not a group's.
+var ErrUnitRemoved = fmt.Errorf("%w: removed", ErrUnitNotFound)
+
 // Scoper decides review units: which members form one, its intent, title and
 // kind, and why. Scope returns every unit of the repository it makes, given
 // those it made before (current): a unit that goes on keeps its ID as members
@@ -520,16 +524,20 @@ func (s *Store) Unit(ctx context.Context, id string) (Unit, error) {
 }
 
 // CombinedInto returns the shown unit that unit id, removed, was combined
-// into (Combine), following later combines; ErrUnitNotFound when id is live,
-// was removed otherwise, or what it went into is not shown.
+// into (Combine), following later combines; ErrUnitRemoved when id, or what
+// it went into, was removed otherwise, and ErrUnitNotFound when id is live,
+// no unit's, or what it went into is not shown.
 func (s *Store) CombinedInto(ctx context.Context, id string) (Unit, error) {
 	seen := map[string]bool{}
 	for !seen[id] {
 		seen[id] = true
 		var into string
 		err := s.db.QueryRowContext(ctx, `SELECT combined_into FROM units WHERE id=? AND deleted<>0`, id).Scan(&into)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && into == "" {
+		if errors.Is(err, sql.ErrNoRows) {
 			break
+		}
+		if err == nil && into == "" {
+			return Unit{}, fmt.Errorf("unit %s: %w", id, ErrUnitRemoved)
 		}
 		if err != nil {
 			return Unit{}, err

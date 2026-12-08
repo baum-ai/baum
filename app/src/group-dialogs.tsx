@@ -4,7 +4,7 @@ import { Alert, Button } from "@baum/viewer/components/ui";
 import { Empty } from "@baum/viewer/components/states";
 import { ChevronLeftIcon } from "@baum/viewer/components/icons";
 import { SMALL } from "./action-classes";
-import { appURL, backTo, request, type ReviewGroup } from "./api";
+import { appURL, backTo, LocalRequestError, request, type ReviewGroup } from "./api";
 import { useModal } from "./modal";
 import { PageBar } from "./shell";
 
@@ -235,8 +235,11 @@ export function GroupMissing() {
   const id = url.search.get("group") ?? "";
   // Undefined while the daemon is asked where the unit went.
   const [into, setInto] = useState<{ id: string; title: string } | null>();
+  // The id was a unit's that was removed, not a group's.
+  const [removedUnit, setRemovedUnit] = useState(false);
   useEffect(() => {
     setInto(undefined);
+    setRemovedUnit(false);
     const abort = new AbortController();
     request<{ combined_into?: { id: string; title: string } }>(
       `api/units/${encodeURIComponent(id)}`,
@@ -247,8 +250,10 @@ export function GroupMissing() {
       .then((answer) => {
         if (!abort.signal.aborted) setInto(answer.combined_into ?? null);
       })
-      .catch(() => {
-        if (!abort.signal.aborted) setInto(null);
+      .catch((e) => {
+        if (abort.signal.aborted) return;
+        setRemovedUnit(e instanceof LocalRequestError && e.code === "unit_removed");
+        setInto(null);
       });
     return () => abort.abort();
   }, [id]);
@@ -257,7 +262,15 @@ export function GroupMissing() {
   return (
     <section>
       <PageBar
-        title={into === undefined ? "" : into ? "Unit combined" : "Review group not found"}
+        title={
+          into === undefined
+            ? ""
+            : into
+              ? "Unit combined"
+              : removedUnit
+                ? "Review unit not found"
+                : "Review group not found"
+        }
         back={
           <ViewerLink
             href={back.href}
@@ -288,7 +301,7 @@ export function GroupMissing() {
         ) : (
           <Empty
             variant="page"
-            title="This review group no longer exists"
+            title={`This review ${removedUnit ? "unit" : "group"} no longer exists`}
             action={
               <ViewerLink href={back.href} className={SMALL}>
                 Go to {back.label}

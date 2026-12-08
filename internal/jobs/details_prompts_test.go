@@ -3,10 +3,12 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/baum-ai/baum/agent/prompt"
+	"github.com/baum-ai/baum/internal/generate"
 )
 
 // A details retry writes sections with the prompts the version was written
@@ -28,7 +30,7 @@ func TestDetailsRetryRefusesChangedStagedPrompts(t *testing.T) {
 		saved, _ := versions.Latest(ctx, key)
 		o.StagedPrompts = prompt.StagedPrompts{Overrides: prompt.Overrides{prompt.IDReviewStagedShared: customText(t, prompt.IDReviewStagedShared, "CHANGED")}}
 		_, err := local.completeDetails(ctx, versions, nil, key, details, o)
-		if err == nil || !strings.Contains(err.Error(), "the review prompts changed since this review was written") {
+		if !errors.Is(err, generate.ErrPromptsChanged) || !strings.Contains(err.Error(), "the review prompts changed since this review was written") {
 			t.Fatalf("err %v", err)
 		}
 		latest, _ := versions.Latest(ctx, key)
