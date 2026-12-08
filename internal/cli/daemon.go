@@ -889,7 +889,11 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			Diagnostics: uiDiagnostics, Version: version(), Added: added, Fills: tileFills, TileTypes: tileLibrary}
 		// Code intelligence on a review's head: worktrees and language
 		// servers, started when a review page asks.
-		codeIntel := codeintel.New(codeintel.Options{Dir: filepath.Join(state, "code-intel"), Log: log})
+		codeIntel := codeintel.New(codeintel.Options{
+			Dir:        filepath.Join(state, "code-intel"),
+			ServersDir: filepath.Join(state, "language-servers"),
+			Log:        log,
+		})
 		local.CodeIntel = codeIntel
 		api := local.Handler()
 		// The tour's sample project, written when first asked for.

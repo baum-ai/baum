@@ -232,13 +232,69 @@ test("a hover the server was not ready for is asked again", async ({ page }) => 
         : { unavailable: "Go code intelligence is starting" },
   );
   await hover(page, 26, "remoteRoutes");
-  await page.waitForTimeout(800);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Go code intelligence is starting" }),
+  ).toBeVisible();
   const popover = page.getByRole("dialog", { name: "About remoteRoutes" });
   await expect(popover).toHaveCount(0);
   ready = true;
   await page.mouse.move(5, 5);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Go code intelligence is starting" }),
+  ).toHaveCount(0);
   await hover(page, 26, "remoteRoutes");
   await expect(popover).toContainText("var remoteRoutes []remoteRoute");
+});
+
+test("a slow hover shows a loading note until the language server answers", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/api\/tiles\?/, (route) => route.fulfill({ json: { document: REVIEW_1303 } }));
+  await page.route(/\/api\/document\?/, (route) => route.fulfill({ json: REVIEW_1303 }));
+  await page.route(/\/api\/intel\/status\?/, (route) =>
+    route.fulfill({
+      json: { head: "abc", languages: [{ id: "go", label: "Go", state: "ready" }] },
+    }),
+  );
+  await page.route(/\/api\/intel\/query\?/, async (route) => {
+    const query = route.request().postDataJSON() as Query;
+    if (query.kind === "hover") {
+      await gate;
+      await route.fulfill({ json: { hover: { markdown: hoverMarkdown } } });
+      return;
+    }
+    await route.fulfill({ json: { locations: [] } });
+  });
+  await page.goto(await launchURL());
+  await page.waitForURL(/\/s\//);
+  await page.goto(
+    `${new URL(page.url()).pathname}?${PR7}&pane=tile&tile=code&tile_item=${encodeURIComponent(REMOTE)}`,
+  );
+  await expect(page.locator(`tr[data-new-line="26"]`)).toBeVisible();
+  await hover(page, 26, "remoteRoutes");
+  const loading = page.getByRole("status").filter({ hasText: "Loading…" });
+  await expect(loading).toBeVisible();
+  release();
+  const popover = page.getByRole("dialog", { name: "About remoteRoutes" });
+  await expect(popover).toContainText("var remoteRoutes []remoteRoute");
+  await expect(loading).toHaveCount(0);
+});
+
+test("hovering when a language server is missing offers a Set up link", async ({ page }) => {
+  await open(page, () => ({
+    unavailable: "Go code intelligence needs gopls, which this installation does not have",
+    missing: true,
+  }));
+  await hover(page, 26, "remoteRoutes");
+  const note = page.getByRole("status").filter({ hasText: "needs gopls" });
+  await expect(note).toBeVisible();
+  const link = note.getByRole("link", { name: "Set up" });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(/page=settings&section=reviews#language-support/);
+  await expect(page.getByRole("heading", { name: "Language support" })).toBeVisible();
 });
 
 test("the whole file of a changed file opens from its header", async ({ page }) => {
@@ -247,20 +303,18 @@ test("the whole file of a changed file opens from its header", async ({ page }) 
   await expect(page.getByRole("region", { name: `Contents of ${REMOTE}` })).toBeVisible();
   await expect(page.getByRole("button", { name: "View the diff" })).toBeVisible();
   // It has no find bar, so Mod+F is left to the page.
-  const prevented = page.evaluate(
-    () =>
-      new Promise<boolean>((resolve) =>
-        window.addEventListener(
-          "keydown",
-          (event) => setTimeout(() => resolve(event.defaultPrevented)),
-          {
-            once: true,
-          },
-        ),
-      ),
-  );
+  await page.evaluate(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "f") return;
+      window.removeEventListener("keydown", onKey);
+      setTimeout(() => {
+        document.documentElement.dataset.modFPrevented = String(event.defaultPrevented);
+      });
+    };
+    window.addEventListener("keydown", onKey);
+  });
   await page.keyboard.press("ControlOrMeta+f");
-  expect(await prevented).toBe(false);
+  await expect(page.locator("html")).toHaveAttribute("data-mod-f-prevented", "false");
   await expect(page.getByRole("search", { name: "Find in file" })).toHaveCount(0);
 });
 
@@ -282,4 +336,44 @@ test("the peek panel fits a narrow window", async ({ page }) => {
   await shot(page, "peek-narrow");
   await page.keyboard.press("Escape");
   await expect(peek).toHaveCount(0);
+});
+
+test("a missing language server links to Settings › Reviews › Language support", async ({
+  page,
+}) => {
+  await page.route(/\/api\/tiles\?/, (route) => route.fulfill({ json: { document: REVIEW_1303 } }));
+  await page.route(/\/api\/document\?/, (route) => route.fulfill({ json: REVIEW_1303 }));
+  await page.route(/\/api\/intel\/status\?/, (route) =>
+    route.fulfill({
+      json: {
+        head: "abc",
+        languages: [
+          {
+            id: "typescript",
+            label: "TypeScript",
+            state: "unavailable",
+            detail:
+              "TypeScript code intelligence needs tsgo, which this installation does not have",
+            missing: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(await launchURL());
+  await page.waitForURL(/\/s\//);
+  await page.goto(
+    `${new URL(page.url()).pathname}?${PR7}&pane=tile&tile=code&tile_item=${encodeURIComponent(REMOTE)}`,
+  );
+  const statusList = page.getByRole("list", { name: "Code intelligence" });
+  await expect(statusList).toContainText("TypeScript");
+  const setupLink = statusList.getByRole("link", { name: "Set up" });
+  await expect(setupLink).toBeVisible();
+  await setupLink.click();
+  await expect(page).toHaveURL(/page=settings&section=reviews#language-support/);
+  await expect(page.getByRole("heading", { name: "Language support" })).toBeVisible();
+  await expect(page.locator("#language-support")).toContainText("TypeScript");
+  await expect(page.locator("#language-support")).toContainText("Go");
+  await expect(page.locator("#language-support")).toContainText("Rust");
+  await expect(page.locator("#language-support")).toContainText("Python");
 });

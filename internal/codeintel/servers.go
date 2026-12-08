@@ -127,33 +127,53 @@ func Languages(paths []string) []string {
 
 // locator finds server binaries and the commands they need.
 type locator struct {
-	// dirs are searched in order before PATH.
-	dirs     []string
-	lookPath func(string) (string, error)
+	// dirs are searched in order before serversDir and PATH.
+	dirs []string
+	// sources names the origin of each entry in dirs ("env", "bundled").
+	sources []string
+	// serversDir holds language servers downloaded by baum itself.
+	serversDir string
+	lookPath   func(string) (string, error)
 }
+
+const (
+	sourceEnv        = "env"
+	sourceBundled    = "bundled"
+	sourceDownloaded = "downloaded"
+	sourcePath       = "path"
+)
 
 // defaultLocator searches $BAUM_LANGUAGE_SERVERS, then the language-servers
 // directory beside the directory of the running executable (the packaged
-// desktop app's resources), then PATH.
-func defaultLocator() locator {
-	var dirs []string
+// desktop app's resources), then the app-managed serversDir, then PATH.
+func defaultLocator(serversDir string) locator {
+	var dirs, sources []string
 	if dir := os.Getenv(EnvServers); dir != "" {
 		dirs = append(dirs, dir)
+		sources = append(sources, sourceEnv)
 	}
 	if exe, err := os.Executable(); err == nil {
 		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = resolved
 		}
 		dirs = append(dirs, filepath.Join(filepath.Dir(exe), "..", "language-servers"))
+		sources = append(sources, sourceBundled)
 	}
-	return locator{dirs: dirs, lookPath: exec.LookPath}
+	return locator{dirs: dirs, sources: sources, serversDir: serversDir, lookPath: exec.LookPath}
+}
+
+func binaryName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }
 
 // find is the real path of the server's binary, with links resolved, or ""
 // when there is none. tsgo finds its lib*.d.ts files beside the executable,
 // so it must never run through a link.
 func (l locator) find(name string) string {
-	found := l.lookup(name)
+	found, _ := l.lookupWithSource(name)
 	if found == "" {
 		return ""
 	}
@@ -164,22 +184,45 @@ func (l locator) find(name string) string {
 }
 
 func (l locator) lookup(name string) string {
-	file := name
-	if runtime.GOOS == "windows" {
-		file += ".exe"
-	}
-	for _, dir := range l.dirs {
+	found, _ := l.lookupWithSource(name)
+	return found
+}
+
+func (l locator) lookupWithSource(name string) (string, string) {
+	file := binaryName(name)
+	for i, dir := range l.dirs {
 		candidate := filepath.Join(dir, file)
 		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-			return candidate
+			src := sourceBundled
+			if i < len(l.sources) && l.sources[i] != "" {
+				src = l.sources[i]
+			}
+			return candidate, src
+		}
+	}
+	if l.serversDir != "" {
+		candidate := filepath.Join(l.serversDir, file)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return candidate, sourceDownloaded
 		}
 	}
 	if l.lookPath != nil {
 		if found, err := l.lookPath(name); err == nil {
-			return found
+			return found, sourcePath
 		}
 	}
-	return ""
+	return "", ""
+}
+
+func (l locator) hasNeed(s *server) bool {
+	if s.needs == "" {
+		return true
+	}
+	if l.lookPath == nil {
+		return false
+	}
+	_, err := l.lookPath(s.needs)
+	return err == nil
 }
 
 // command is the binary to run for s, or a reason it cannot run.

@@ -449,6 +449,9 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.HandleFunc("PUT /api/settings/decisions", a.putDecisionSettings)
 	mux.HandleFunc("GET /api/settings/labs", a.getLabs)
 	mux.HandleFunc("PUT /api/settings/labs", a.putLabs)
+	mux.HandleFunc("GET /api/settings/language-servers", a.getLanguageServers)
+	mux.HandleFunc("POST /api/settings/language-servers/{id}/install", a.installLanguageServer)
+	mux.HandleFunc("DELETE /api/settings/language-servers/{id}", a.removeLanguageServer)
 	// Custom prompts; a run resolves them when it starts, so no change
 	// notification is needed.
 	mux.HandleFunc("GET /api/settings/prompts", func(w http.ResponseWriter, r *http.Request) {

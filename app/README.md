@@ -3366,9 +3366,16 @@ builds the rail's model (the sections and the file list) from it.
   the line and the name under the pointer from the DOM (the caret position in
   the row's code cell, then the identifier around it: letters, digits, `_` and
   `$` of any script, as a UTF-16 index), so the diff's own components know
-  nothing of it. A name hovered for 400 ms shows the language server's hover
-  (markdown, rendered without raw HTML) with **Definition** and **References**
-  and, under ⋯, **Type definition** and **Implementations**. Holding `⌘` (Ctrl
+  nothing of it. On supported languages, a name hovered for 400 ms highlights
+  the token and shows a compact **Loading…** status pill with `NineDots` if the
+  language server takes more than 150 ms to answer (avoiding flashes on words
+  without hover info such as string literals or comments), and then shows the
+  language server's hover (markdown, rendered without raw HTML) with
+  **Definition** and **References** and, under ⋯, **Type definition** and
+  **Implementations**. If the language server reports unavailable (starting,
+  missing server or missing toolchain), a compact status note says why—with a
+  **Set up** link to Settings › Reviews › Language support when a server or
+  toolchain is missing—and dismisses when the pointer leaves. Holding `⌘` (Ctrl
   elsewhere) underlines the name under the pointer, and `⌘`-click goes to its
   definition; a right click offers the same actions; with a word selected in a
   line, `F12` goes to the definition, `⇧F12` finds references and `⌥F12` peeks
@@ -3390,10 +3397,16 @@ builds the rail's model (the sections and the file list) from it.
   diff at a line), `file:path#L42` (the whole file) and `external:/abs/path#L42`
   (outside the repository), so Back returns to the place left, at the scroll it
   was left at. A status line above the file search says, per language of the pull
-  request, starting, indexing, ready or unavailable (the reason in its tooltip),
-  read again every 2 s while one is not ready. The languages are TypeScript and
-  JavaScript, Go, Rust and Python through the language servers the desktop app
-  bundles; Go needs the `go` command and Rust `cargo` on the machine.
+  request, installing, starting, indexing, ready or unavailable (the reason in
+  its tooltip), read again every 2 s while one is not ready; when a language
+  server or its toolchain is missing (`missing: true`), it shows a **Set up**
+  link to Settings › Reviews (`#language-support`). Settings › Reviews includes
+  a **Language support** section (`settings-language-support.tsx`, backed by
+  `api/settings/language-servers`) showing each supported server and letting the
+  person download (or remove) pinned servers into baum's own state folder
+  (`<state>/language-servers`), separate from `PATH`. The languages are
+  TypeScript and JavaScript, Go, Rust and Python; Go needs the `go` command and
+  Rust `cargo` on the machine.
   Names are marked with `::highlight(code-intel-token)` and `code-intel-link`.
 - **Tiles** always show their title. Flows, columns, sequences and tables are
   drawn by the page (`native-tiles.tsx`) in palette tones, with the tile's

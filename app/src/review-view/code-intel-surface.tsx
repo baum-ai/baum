@@ -1,14 +1,23 @@
 import { Markdown } from "@baum/viewer/components/markdown";
-import { cn } from "@baum/viewer/components/classnames";
+import { cn, FOCUS_RING } from "@baum/viewer/components/classnames";
 import { MoreIcon } from "@baum/viewer/components/icons";
 import { Button, CloseButton, IconButton } from "@baum/viewer/components/ui";
+import { ViewerLink } from "@baum/viewer/navigation";
 import pluralize from "pluralize";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { appURL } from "../api";
 import { useContextMenu } from "../context-menu";
 import { NineDots } from "../nine-dots";
 import { MAC } from "../shortcuts";
 import { useTopLayer } from "../top-layer";
-import { type IntelLocation, intelQuery, rememberDisplay, useCodeIntel } from "./code-intel-api";
+import {
+  type IntelLocation,
+  LANGUAGE_SUPPORT_HREF,
+  intelQuery,
+  isIntelSupportedPath,
+  rememberDisplay,
+  useCodeIntel,
+} from "./code-intel-api";
 import { type Target, targetAtPoint, targetOfSelection } from "./code-token";
 
 type Action = "definition" | "references" | "typeDefinition" | "implementation";
@@ -27,6 +36,10 @@ const openable = (location: IntelLocation) =>
 
 /** How long a pointer rests on a name before its hover shows. */
 const HOVER_MS = 400;
+/** Grace period after a hover query starts before highlighting the token and
+ *  showing a loading pill, so fast answers (including `null` on comments and
+ *  string literals) never flash. */
+const LOADING_MS = 150;
 /** The room a popover needs, for choosing above or below the line. */
 const ROOM = 280;
 const HIGHLIGHT = "code-intel-token";
@@ -69,7 +82,15 @@ type Panel =
       locations: IntelLocation[];
       truncated: boolean;
     }
-  | { kind: "note"; anchor: Anchor; text: string; busy?: boolean };
+  | {
+      kind: "note";
+      anchor: Anchor;
+      text: string;
+      busy?: boolean;
+      missing?: boolean;
+      /** Shown in response to hovering (dismissed when the pointer leaves). */
+      fromHover?: boolean;
+    };
 
 /** The code inside `children` made navigable: a name hovered for a moment
  *  shows what it is, ⌘ or Ctrl and a click goes to its definition, a right
@@ -117,7 +138,11 @@ function Live({
   const pointed = useRef<string | null>(null);
   const under = useRef<Target | null>(null);
   const timer = useRef<number | undefined>(undefined);
+  const loadingTimer = useRef<number | undefined>(undefined);
   const leaving = useRef<number | undefined>(undefined);
+  // True while an interactive hover popover (docs or a "Set up" link) is open
+  // so moving the pointer from the token into the popover keeps it alive.
+  const hoverSticky = useRef(false);
   // A hover's request and an action's (go) are cancelled apart: moving the
   // pointer ends the first only.
   const hoverAbort = useRef<AbortController | null>(null);
@@ -126,13 +151,24 @@ function Live({
 
   const hide = useCallback(() => {
     window.clearTimeout(timer.current);
+    window.clearTimeout(loadingTimer.current);
+    hoverSticky.current = false;
     paint(HIGHLIGHT, null);
-    setPanel((was) => (was?.kind === "hover" ? null : was));
+    setPanel((was) =>
+      was?.kind === "hover" || (was?.kind === "note" && was.fromHover) ? null : was,
+    );
   }, []);
   const cancelLeave = () => window.clearTimeout(leaving.current);
   const leave = () => {
     cancelLeave();
+    if (!hoverSticky.current) {
+      hoverAbort.current?.abort();
+      pointed.current = null;
+      hide();
+      return;
+    }
     leaving.current = window.setTimeout(() => {
+      hoverAbort.current?.abort();
       pointed.current = null;
       hide();
     }, 250);
@@ -140,6 +176,7 @@ function Live({
   useEffect(
     () => () => {
       window.clearTimeout(timer.current);
+      window.clearTimeout(loadingTimer.current);
       window.clearTimeout(leaving.current);
       hoverAbort.current?.abort();
       goAbort.current?.abort();
@@ -157,8 +194,8 @@ function Live({
       goAbort.current = control;
       hide();
       const at = { line: target.line, character: target.character, text: target.text };
-      const note = (text: string, busy = false) =>
-        setPanel({ kind: "note", anchor: anchorOf(target, false), text, busy });
+      const note = (text: string, busy = false, missing = false) =>
+        setPanel({ kind: "note", anchor: anchorOf(target, false), text, busy, missing });
       note("Looking…", true);
       try {
         const answer = await intelQuery(
@@ -169,7 +206,7 @@ function Live({
         if (control.signal.aborted) return;
         const locations = answer.locations ?? [];
         for (const location of locations) rememberDisplay(location);
-        if (answer.unavailable) note(answer.unavailable);
+        if (answer.unavailable) note(answer.unavailable, false, answer.missing === true);
         else if (locations.length === 0) note(`No ${NOUN[action][1]} found`);
         else if (locations.length === 1 && action !== "references" && !peek) {
           if (openable(locations[0]!)) {
@@ -257,7 +294,7 @@ function Live({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [showing]);
-  const noted = panel?.kind === "note" && !panel.busy ? panel : null;
+  const noted = panel?.kind === "note" && !panel.busy && !panel.fromHover ? panel : null;
   useEffect(() => {
     if (!noted) return;
     const dismiss = window.setTimeout(() => setPanel(null), 4000);
@@ -281,7 +318,8 @@ function Live({
       return;
     }
     window.clearTimeout(timer.current);
-    if (!target || !key) {
+    window.clearTimeout(loadingTimer.current);
+    if (!target || !key || !isIntelSupportedPath(path)) {
       leave();
       return;
     }
@@ -292,25 +330,70 @@ function Live({
     timer.current = window.setTimeout(async () => {
       const cacheKey = `${path}:${key}`;
       let markdown = hovers.current.get(cacheKey);
+      let unavailable: string | undefined;
+      let missing = false;
       if (markdown === undefined) {
         const control = new AbortController();
         hoverAbort.current = control;
+        // Wait briefly before highlighting and showing the loading pill so fast
+        // `null` replies on string literals, comments or keywords never flash.
+        loadingTimer.current = window.setTimeout(() => {
+          if (control.signal.aborted || pointed.current !== key || !target.row.isConnected) return;
+          paint(HIGHLIGHT, target.range);
+          setPanel((was) =>
+            was && was.kind !== "hover" && !(was.kind === "note" && was.fromHover)
+              ? was
+              : {
+                  kind: "note",
+                  anchor: anchorOf(target, false),
+                  text: "Loading…",
+                  busy: true,
+                  fromHover: true,
+                },
+          );
+        }, LOADING_MS);
         try {
           const answer = await intelQuery(
             source,
             { kind: "hover", path, line: target.line, character: target.character },
             control.signal,
           );
+          window.clearTimeout(loadingTimer.current);
+          if (control.signal.aborted) return;
+          unavailable = answer.unavailable;
+          missing = answer.missing === true;
           markdown = answer.hover?.markdown ?? null;
           // An unavailable answer is often only the server still starting: it
-          // is not kept, and the pointer moving on the name asks again.
-          if (!answer.unavailable) hovers.current.set(cacheKey, markdown);
-          else if (pointed.current === key) pointed.current = null;
+          // is not kept, so hovering the name again asks again.
+          if (!unavailable) hovers.current.set(cacheKey, markdown);
         } catch {
+          window.clearTimeout(loadingTimer.current);
+          if (!control.signal.aborted && pointed.current === key) hide();
           return;
         }
       }
-      if (!markdown || pointed.current !== key || !target.row.isConnected) return;
+      if (pointed.current !== key || !target.row.isConnected) return;
+      if (unavailable) {
+        hoverSticky.current = missing;
+        paint(HIGHLIGHT, target.range);
+        setPanel((was) =>
+          was && was.kind !== "hover" && !(was.kind === "note" && was.fromHover)
+            ? was
+            : {
+                kind: "note",
+                anchor: anchorOf(target, false),
+                text: unavailable,
+                missing,
+                fromHover: true,
+              },
+        );
+        return;
+      }
+      if (!markdown) {
+        hide();
+        return;
+      }
+      hoverSticky.current = true;
       paint(HIGHLIGHT, target.range);
       setPanel({
         kind: "hover",
@@ -367,10 +450,18 @@ function Live({
           <p
             role="status"
             data-intel-panel
-            className="flex items-center gap-2 rounded-md border border-default bg-surface-popup px-3 py-1.5 text-xs text-secondary shadow-raised"
+            className="flex max-w-[min(28rem,calc(100vw-2rem))] flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-default bg-surface-popup px-3 py-1.5 text-xs text-secondary shadow-raised"
           >
             {panel.busy ? <NineDots size={14} /> : null}
-            {panel.text}
+            <span>{panel.text}</span>
+            {panel.missing ? (
+              <ViewerLink
+                href={appURL(LANGUAGE_SUPPORT_HREF)}
+                className={cn("font-medium text-link hover:underline", FOCUS_RING)}
+              >
+                Set up
+              </ViewerLink>
+            ) : null}
           </p>
         </Hung>
       ) : null}
@@ -423,12 +514,19 @@ function Hung({
   const popover = useRef<HTMLDivElement>(null);
   useTopLayer(popover, anchor);
   if (!box) return null;
+  const rawLeft = row.left - box.left + anchor.dx;
+  // Keep narrow hover popovers and status notes inside the right edge of the
+  // viewport when anchored to a symbol near the end of a long code line.
+  const maxWidth = Math.min(448, window.innerWidth - 32);
+  const left = fill
+    ? rawLeft
+    : Math.min(rawLeft, Math.max(0, window.innerWidth - box.left - maxWidth - 16));
   return (
     <div
       className="pointer-events-none absolute"
       style={{
         top: row.top - box.top,
-        left: row.left - box.left + anchor.dx,
+        left,
         width: anchor.width,
         height: row.height,
       }}

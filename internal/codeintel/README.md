@@ -18,11 +18,23 @@ when it stops.
 
 A binary is looked for in `$BAUM_LANGUAGE_SERVERS`, then in `language-servers`
 beside the directory of the running executable (the packaged app's
-`<Resources>/language-servers`, `.exe` on Windows), then on `PATH`. It runs by
-its real path, with links resolved: `tsgo` reads its `lib*.d.ts` files from
-its own directory. gopls needs the `go` command and rust-analyzer `cargo` on
-`PATH`; without them the language is unavailable with that reason. A language
-without its binary is unavailable too.
+`<Resources>/language-servers`, `.exe` on Windows), then in the app-managed
+download directory (`Options.ServersDir`, `<state>/language-servers`), then on
+`PATH`. It runs by its real path, with links resolved: `tsgo` reads its
+`lib*.d.ts` files from its own directory. gopls needs the `go` command and
+rust-analyzer `cargo` on `PATH`; without them the language is unavailable with
+that reason. A language without its binary is unavailable too (with
+`missing: true` in status responses so the UI can link to Settings › Reviews ›
+Language support).
+
+When a server is not bundled or on `PATH`, `Manager.InstallServer` downloads
+the pinned version from the embedded `language-servers.json` manifest (kept in
+sync with `oss/desktop/language-servers.json`) into `Options.ServersDir`—never
+into a user bin directory—verifying its SHA-256 checksum (or, for `gopls`,
+verifying the module content hash with `go mod download -json` and building
+with `GOBIN` pointed at a temporary directory before moving the binary into
+`Options.ServersDir`). `Manager.RemoveServer` stops any running processes for
+that language and deletes the downloaded files from `Options.ServersDir`.
 
 ## Workspaces
 

@@ -62,6 +62,7 @@ const tooManyReviews = "Too many reviews are open for code intelligence; close o
 
 // States a language reports.
 const (
+	StateInstalling  = "installing"
 	StatePreparing   = "preparing"
 	StateStarting    = "starting"
 	StateIndexing    = "indexing"
@@ -92,6 +93,11 @@ type Options struct {
 	// Dir holds the workspaces; it is created, private. Whatever an earlier
 	// Manager left there is removed.
 	Dir string
+	// ServersDir holds language servers downloaded by the app (e.g.
+	// <state>/language-servers). It is searched after $BAUM_LANGUAGE_SERVERS
+	// and bundled app resources, and before PATH. Unlike Dir, it persists
+	// across restarts.
+	ServersDir string
 	// Log receives what goes wrong; nil discards it.
 	Log *slog.Logger
 	// IdleTimeout stops a server no query used for that long (10 minutes).
@@ -120,23 +126,26 @@ type Query struct {
 }
 
 // Answer is a query's answer: Locations for the location kinds, Hover for
-// hover, or Unavailable with a reason for people.
+// hover, or Unavailable with a reason for people (Missing when the server
+// binary or its required toolchain is absent so the UI can link to Settings).
 type Answer struct {
 	Kind        string
 	Locations   []Location
 	Truncated   bool
 	Hover       *Hover
 	Unavailable string
+	Missing     bool
 }
 
-// MarshalJSON writes {"unavailable":...}, {"hover":...|null} or
+// MarshalJSON writes {"unavailable":...,"missing":true?}, {"hover":...|null} or
 // {"locations":[...],"truncated":bool}.
 func (a Answer) MarshalJSON() ([]byte, error) {
 	switch {
 	case a.Unavailable != "":
 		return json.Marshal(struct {
 			Unavailable string `json:"unavailable"`
-		}{a.Unavailable})
+			Missing     bool   `json:"missing,omitempty"`
+		}{a.Unavailable, a.Missing})
 	case a.Kind == KindHover:
 		return json.Marshal(struct {
 			Hover *Hover `json:"hover"`
@@ -159,12 +168,14 @@ type Status struct {
 }
 
 // LanguageStatus is one language's state; Detail says why it is
-// unavailable or failed.
+// unavailable or failed. Missing is true when the server binary or its
+// required toolchain is missing on this computer (so Settings can set it up).
 type LanguageStatus struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	State  string `json:"state"`
-	Detail string `json:"detail,omitempty"`
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	State   string `json:"state"`
+	Detail  string `json:"detail,omitempty"`
+	Missing bool   `json:"missing,omitempty"`
 }
 
 // Manager runs the language servers of the reviews being read. Create it
@@ -187,6 +198,8 @@ type Manager struct {
 
 	mu         sync.Mutex
 	workspaces map[string]*workspace
+	installs   map[string]*installState
+	installer  *serverInstaller
 	closed     bool
 	wg         sync.WaitGroup
 	// cleaned is closed once an earlier Manager's leftovers are removed;
@@ -209,8 +222,9 @@ func New(opts Options) *Manager {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	m := &Manager{opts: opts, log: log, locate: defaultLocator(), now: time.Now,
-		allow: newAllowlist(), workspaces: map[string]*workspace{}, cleaned: make(chan struct{})}
+	m := &Manager{opts: opts, log: log, locate: defaultLocator(opts.ServersDir), now: time.Now,
+		allow: newAllowlist(), workspaces: map[string]*workspace{}, installs: map[string]*installState{},
+		installer: defaultServerInstaller(), cleaned: make(chan struct{})}
 	m.home, _ = os.UserHomeDir()
 	m.life, m.stop = context.WithCancel(context.Background())
 	m.wg.Add(2)
@@ -268,20 +282,28 @@ func (m *Manager) Status(t Target, paths []string) Status {
 	// Only a language whose server can run here needs the checkout.
 	binaries := map[string]string{}
 	missing := map[string]string{}
+	installing := map[string]bool{}
 	for _, id := range ids {
+		if m.isInstalling(id) {
+			installing[id] = true
+			continue
+		}
 		binaries[id], missing[id] = m.locate.command(serverByID(id))
 	}
 	var w *workspace
 	var reason string
-	if slices.ContainsFunc(ids, func(id string) bool { return missing[id] == "" }) {
+	if slices.ContainsFunc(ids, func(id string) bool { return !installing[id] && missing[id] == "" }) {
 		w, reason = m.workspace(t)
 	}
 	for _, id := range ids {
 		s := serverByID(id)
 		entry := LanguageStatus{ID: s.id, Label: s.label}
-		if missing[id] != "" {
-			entry.State, entry.Detail = StateUnavailable, missing[id]
-		} else {
+		switch {
+		case installing[id]:
+			entry.State = StateInstalling
+		case missing[id] != "":
+			entry.State, entry.Detail, entry.Missing = StateUnavailable, missing[id], true
+		default:
 			entry.State, entry.Detail = m.languageState(w, reason, s, binaries[id])
 		}
 		status.Languages = append(status.Languages, entry)
@@ -542,9 +564,12 @@ func (m *Manager) Query(ctx context.Context, t Target, q Query) (Answer, error) 
 	if s == nil {
 		return unavailable("There is no code intelligence for this kind of file")
 	}
+	if m.isInstalling(s.id) {
+		return unavailable("The " + s.label + " language server is installing")
+	}
 	binary, missing := m.locate.command(s)
 	if missing != "" {
-		return unavailable(missing)
+		return Answer{Kind: q.Kind, Unavailable: missing, Missing: true}, nil
 	}
 	w, reason := m.workspace(t)
 	if reason != "" {

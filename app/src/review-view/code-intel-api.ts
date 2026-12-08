@@ -28,13 +28,44 @@ export type IntelAnswer = {
   hover?: { markdown: string; range?: unknown } | null;
   /** The reason nothing can be answered (no server, no workspace). */
   unavailable?: string;
+  /** True when the server binary or its required toolchain is missing on this
+   *  computer, so Settings › Reviews › Language support can set it up. */
+  missing?: boolean;
 };
+
+export const LANGUAGE_SUPPORT_HREF = "?page=settings&section=reviews#language-support";
+
+const INTEL_EXTENSIONS = new Set([
+  ".ts",
+  ".mts",
+  ".cts",
+  ".tsx",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".go",
+  ".rs",
+  ".py",
+  ".pyi",
+]);
+
+/** Whether code intelligence supports files with this path's extension. */
+export function isIntelSupportedPath(path: string) {
+  const slash = path.lastIndexOf("/");
+  const base = slash >= 0 ? path.slice(slash + 1) : path;
+  const dot = base.lastIndexOf(".");
+  return dot > 0 && INTEL_EXTENSIONS.has(base.slice(dot).toLowerCase());
+}
 
 export type IntelLanguage = {
   id: string;
   label: string;
-  state: "preparing" | "starting" | "indexing" | "ready" | "unavailable" | "failed";
+  state: "installing" | "preparing" | "starting" | "indexing" | "ready" | "unavailable" | "failed";
   detail?: string;
+  /** True when the server binary or its required toolchain is missing on this
+   *  computer, so Settings › Reviews › Language support can set it up. */
+  missing?: boolean;
 };
 
 export type IntelStatus = {

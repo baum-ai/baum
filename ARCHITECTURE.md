@@ -3682,12 +3682,19 @@ request slot back once it has the viewer, since a query may wait thirty
 seconds. `POST /api/intel/query` goes through the app's same-origin JSON check
 like every other `POST`.
 
-- `GET /api/intel/status` is `{"head","languages":[{"id","label","state","detail"}]}`
+- `GET /api/intel/status` is `{"head","languages":[{"id","label","state","detail","missing"}]}`
   for the languages among the hunks' paths (`typescript`, `go`, `rust`,
-  `python`), `state` one of `preparing`, `starting`, `indexing`, `ready`,
-  `unavailable` and `failed`. Reading it starts preparing the workspace and
-  the servers. Without a manager, and for the sample, it is
-  `{"head","languages":[],"unavailable":"<reason>"}`.
+  `python`), `state` one of `installing`, `preparing`, `starting`, `indexing`,
+  `ready`, `unavailable` and `failed` (`missing: true` when the server binary
+  or required toolchain is absent so the UI can link to Settings). Reading it
+  starts preparing the workspace and the servers. Without a manager, and for
+  the sample, it is `{"head","languages":[],"unavailable":"<reason>"}`.
+- `GET /api/settings/language-servers`, `POST /api/settings/language-servers/{id}/install`
+  and `DELETE /api/settings/language-servers/{id}` report each supported
+  language server's status and source (`bundled`, `downloaded`, `path`, `env`),
+  download pinned servers into baum's app-specific `<state>/language-servers`
+  directory (checksum-verified against the embedded manifest), and remove
+  downloaded servers.
 - `POST /api/intel/query` takes `{"kind","path","line","character"}` (`line`
   1-based, `character` in UTF-16 code units) and answers
   `{"locations":[...],"truncated":false}`, `{"hover":{"markdown","range"}|null}`

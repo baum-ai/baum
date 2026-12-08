@@ -1,13 +1,22 @@
-import { cn } from "@baum/viewer/components/classnames";
+import { cn, FOCUS_RING } from "@baum/viewer/components/classnames";
+import { ViewerLink } from "@baum/viewer/navigation";
 import { useEffect, useState } from "react";
+import { appURL } from "../api";
 import { NineDots } from "../nine-dots";
 import { visibleTimeout } from "../visible-interval";
-import { type IntelLanguage, type IntelStatus, intelStatus, useCodeIntel } from "./code-intel-api";
+import {
+  type IntelLanguage,
+  type IntelStatus,
+  LANGUAGE_SUPPORT_HREF,
+  intelStatus,
+  useCodeIntel,
+} from "./code-intel-api";
 
 const POLL_MS = 2000;
 const SLOW_MS = 30_000;
-const BUSY = new Set<IntelLanguage["state"]>(["preparing", "starting", "indexing"]);
+const BUSY = new Set<IntelLanguage["state"]>(["installing", "preparing", "starting", "indexing"]);
 const WORD: Record<IntelLanguage["state"], string> = {
+  installing: "Installing",
   preparing: "Starting",
   starting: "Starting",
   indexing: "Indexing",
@@ -17,7 +26,8 @@ const WORD: Record<IntelLanguage["state"], string> = {
 };
 
 /** What each language of the pull request's code has: its server is
- *  starting, indexing or ready, or it cannot be (the reason in its tooltip).
+ *  starting, indexing or ready, or it cannot be (the reason in its tooltip;
+ *  a missing server links to Settings › Reviews › Language support).
  *  Read while any is not ready; it never holds the diff back. */
 export function IntelStatusLine() {
   const source = useCodeIntel();
@@ -64,6 +74,7 @@ export function IntelStatusLine() {
     <ul aria-label="Code intelligence" className="flex flex-wrap gap-x-3 gap-y-1 px-2.5">
       {status.languages.map((language) => {
         const reason = language.detail?.split("\n")[0];
+        const setup = language.state === "unavailable" && language.missing;
         return (
           <li
             key={language.id}
@@ -86,7 +97,16 @@ export function IntelStatusLine() {
               />
             )}
             {language.label}
-            <span className="text-tertiary">{WORD[language.state].toLowerCase()}</span>
+            {setup ? (
+              <ViewerLink
+                href={appURL(LANGUAGE_SUPPORT_HREF)}
+                className={cn("text-link hover:underline", FOCUS_RING)}
+              >
+                Set up
+              </ViewerLink>
+            ) : (
+              <span className="text-tertiary">{WORD[language.state].toLowerCase()}</span>
+            )}
           </li>
         );
       })}
