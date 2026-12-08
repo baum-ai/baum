@@ -325,6 +325,53 @@ test("Where this fits opens a file whole beside the context when wide, in a dial
   expect(errors).toEqual([]);
 });
 
+test("code shows the colour of a CSS variable the repository defines in another file", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await page.route(/\/api\/css-variables\?/, (route) =>
+    route.fulfill({
+      json: {
+        variables: {
+          "--text-secondary": "var(--ink-600)",
+          "--ink-600": "color-mix(in srgb, #000000 75%, #ffffff)",
+        },
+        truncated: false,
+      },
+    }),
+  );
+  await page.route(/\/api\/file\?/, (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path")!;
+    const content = [
+      ".a { color: var(--text-secondary); }",
+      ".b { color: var(--local); }",
+      ":root { --local: color-mix(in srgb, #000000 50%, #ffffff); }",
+      // The app defines --text-primary; the repository does not, so no swatch.
+      ".c { color: var(--text-primary); }",
+    ].join("\n");
+    return route.fulfill({ json: { path, content: `${content}\n`, truncated: false } });
+  });
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await open(page, `${PR7}&pane=section&section=context`);
+  await page.getByRole("button", { name: "daemon.go" }).click();
+  const code = page.locator("[data-context-file]").getByRole("region");
+  const swatches = code.locator(".code-colour-swatch");
+  const colours = () =>
+    swatches.evaluateAll((spans) =>
+      spans.map((span) => (span as HTMLElement).style.getPropertyValue("--swatch")),
+    );
+  // var(--text-secondary), var(--local), and on the definition the value
+  // and its two literals; nothing for var(--text-primary).
+  await expect.poll(async () => (await colours()).length).toBe(5);
+  const [secondary, local] = await colours();
+  // 25% white and 50% white, however the browser writes the computed colour.
+  expect(secondary).toMatch(/0\.25\b|\b64\b/);
+  expect(local).toMatch(/0\.5\b|\b128\b/);
+  // The swatch holds no text: the line reads and copies as written.
+  await expect(code).toContainText(".a { color: var(--text-secondary); }");
+  expect(errors).toEqual([]);
+});
+
 test("Where this fits draws a long file's lines as they scroll into view", async ({ page }) => {
   const errors = watchErrors(page);
   // 5,000 lines, the widest in the middle, so the code's width must not

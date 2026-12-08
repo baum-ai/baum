@@ -1,10 +1,9 @@
 import { type ReactNode, useId, useMemo, useState } from "react";
 
-import { colourVariables } from "../code-colours";
 import { useHighlightedHunks } from "../highlight";
 import { cn, FOCUS_RING } from "./classnames";
 import { CodeFileLink } from "./code-file-link";
-import { CodeColourVariables } from "./code-colour-variables";
+import { CodeColourVariables, useColourVariables } from "./code-colour-variables";
 import { HighlightedText } from "./highlighted-text";
 import { ChevronDownIcon } from "./icons";
 
@@ -59,13 +58,14 @@ function CodeDiffTable({
   const highlighted = useHighlightedHunks(highlight ? file.path : "", file.hunks);
   // The new side's definitions first, so a changed variable shows its new
   // colour on the lines that use it.
-  const variables = useMemo(() => {
+  const texts = useMemo(() => {
     const lines = file.hunks.flatMap((hunk) => hunk.lines);
-    return colourVariables([
+    return [
       ...lines.filter((line) => line.kind !== "remove").map((line) => line.text),
       ...lines.filter((line) => line.kind === "remove").map((line) => line.text),
-    ]);
+    ];
   }, [file.hunks]);
+  const variables = useColourVariables(texts);
   return (
     <CodeColourVariables value={variables}>
       <div className="relative min-w-0 overflow-x-auto">

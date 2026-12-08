@@ -3311,6 +3311,7 @@ The server has ten API routes and an asset fallback:
 | `GET /api/commit?oid=` | one of those commits' message body and changed files, as below; `no-store` |
 | `GET /api/commit-patch?oid=&path=` | the patch of one file one of those commits changed, as below; `no-store` |
 | `GET /api/file?path=` | one file the document cites, as it is at the document's head, as below; `no-store` |
+| `GET /api/css-variables` | the CSS custom properties the repository's style files define at the document's head, as below; `no-store` |
 | any other `GET` | the embedded file of that name, or `index.html` for a path that names none, so the app's own URLs work as deep links |
 
 Only the embedded files and the one document are ever served; a request path
@@ -3680,6 +3681,29 @@ file in the app (see the app README). `GET /api/file?path=<path>` answers
   head, or its top member's for a stack whose document names none, from a
   registered clone; it shares the group's patch reads' pool and a 20-second
   limit.
+
+### CSS custom properties
+
+Code in the review shows a colour swatch beside `var(--name)` whatever file
+defines `--name` (see the viewer README's syntax highlighting).
+`GET /api/css-variables` answers `locallink.ReadCustomProperties` over the
+same clone and remote matching as the patches
+(`viewserver.Options.CustomProperties`).
+
+- The definitions are read at the document's head, never the working tree,
+  with `gitlocal.Repo.CustomProperties`: one `git grep -I -h -o -E` of
+  `--name: value` over the head's `*.css`, `*.scss`, `*.sass`, `*.less`,
+  `*.pcss`, `*.postcss`, `*.styl`, `*.vue`, `*.svelte` and `*.astro` files,
+  in the private mirror, which fetches nothing. Output past 4 MiB is
+  `too_large`. A value that runs onto another line is cut at its end.
+- The answer is `200 {"variables":{name:value},"truncated"}`, each name's
+  first definition by path and line, at most 20,000 names. `variables` is
+  `null` when the clone cannot answer, without the reader, and for the
+  built-in sample.
+- It shares `/api/patch`'s bounds and pool; an available answer is kept per
+  document. The app routes it through the per-document viewer cache.
+- The values are only data to the viewer: it resolves them to colours in the
+  page (see the viewer README) and never runs or loads anything they name.
 
 ### Local session linkage
 

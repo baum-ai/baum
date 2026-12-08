@@ -650,6 +650,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.HandleFunc("GET /api/commit", document)
 	mux.HandleFunc("GET /api/commit-patch", document)
 	mux.HandleFunc("GET /api/file", document)
+	mux.HandleFunc("GET /api/css-variables", document)
 	a.factsRoutes(mux, cache)
 	a.cloneRoutes(mux)
 	mux.HandleFunc("GET /api/attachments/{id}", func(w http.ResponseWriter, r *http.Request) {

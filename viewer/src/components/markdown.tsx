@@ -20,12 +20,11 @@ import {
   type HighlightedLine,
   type Lang,
 } from "../highlight";
-import { colourVariables } from "../code-colours";
 import type { ReviewRef } from "../review-document";
 import { chipLinkClass } from "./chip-classes";
 import { cn, FOCUS_RING } from "./classnames";
 import { CodeFileLink } from "./code-file-link";
-import { CodeColourVariables } from "./code-colour-variables";
+import { CodeColourVariables, useColourVariables } from "./code-colour-variables";
 import { HighlightedText } from "./highlighted-text";
 import { useReviewHunks, useReviewRefs, type ReviewHunk } from "./review-contexts";
 import { ReviewRefChip } from "./review-ref-chip";
@@ -221,7 +220,8 @@ function HighlightedCodeBlock({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const variables = useMemo(() => colourVariables(code.split("\n")), [code]);
+  const codeLines = useMemo(() => code.split("\n"), [code]);
+  const variables = useColourVariables(codeLines);
   const lines = result?.key === key ? result.lines : null;
   if (!lines) return <code className={className}>{code}</code>;
   return (

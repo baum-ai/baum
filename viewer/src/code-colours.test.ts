@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { codeColours, colourVariables } from "./code-colours";
+import {
+  codeColours,
+  colourDefinitions,
+  colourVariables,
+  resolveInPage,
+  variableNames,
+} from "./code-colours";
 import type { HighlightToken } from "./highlight";
 
 const literals = (text: string, tokens?: HighlightToken[]) =>
@@ -101,5 +107,46 @@ describe("colourVariables", () => {
       { start: 20, end: 24, colour: "#fff" },
     ]);
     expect(codeColours("color: var(--brand);")).toEqual([]);
+  });
+
+  it("puts a resolved definition's swatch before its value, unless the value has its own", () => {
+    const variables = new Map([
+      ["--ink", "rgb(64, 64, 64)"],
+      ["--brand", "#0a7f5a"],
+      ["--accent", "#0a7f5a"],
+    ]);
+    expect(codeColours("  --ink: color-mix(in srgb, black 75%, white);", null, variables)).toEqual([
+      { start: 9, end: 45, colour: "rgb(64, 64, 64)" },
+    ]);
+    // A literal value and a var() use draw their own swatch, once.
+    expect(codeColours("--brand: #0a7f5a;", null, variables)).toHaveLength(1);
+    expect(codeColours("--accent: var(--brand);", null, variables)).toHaveLength(1);
+  });
+});
+
+describe("colourDefinitions and variableNames", () => {
+  it("keeps every definition as written, and names what the lines use or define", () => {
+    const lines = [
+      ":root { --ink: color-mix(in srgb, black 75%, white); --gap: 4px }",
+      ".a { color: var(--ink) }",
+      ".b { border-color: var(--edge, red) }",
+    ];
+    expect(Object.fromEntries(colourDefinitions(lines))).toEqual({
+      "--ink": "color-mix(in srgb, black 75%, white)",
+      "--gap": "4px",
+    });
+    expect([...variableNames(lines)].toSorted()).toEqual(["--edge", "--gap", "--ink"]);
+  });
+});
+
+describe("resolveInPage", () => {
+  it("is resolveStatically without a document", () => {
+    const definitions = new Map([
+      ["--brand", "#0a7f5a"],
+      ["--ink", "color-mix(in srgb, black 75%, white)"],
+    ]);
+    expect(Object.fromEntries(resolveInPage(definitions, ["--brand", "--ink"]))).toEqual({
+      "--brand": "#0a7f5a",
+    });
   });
 });

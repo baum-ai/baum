@@ -95,6 +95,10 @@ type Options struct {
 	// GET /api/file. It is called on demand, only for a path the document
 	// cites. Unset, every file is unavailable.
 	File FileFunc
+	// CustomProperties reads the CSS custom properties of the style files at
+	// the document's head, for GET /api/css-variables. It is called on
+	// demand. Unset, there are none.
+	CustomProperties CustomPropertiesFunc
 	// Versions reads another saved version of the document's pull request,
 	// for GET /api/patch?version=. Unset, only the served document's version
 	// has patches.
@@ -156,6 +160,10 @@ type Server struct {
 	// answers, replaced with the document too. They share patchSlots.
 	files     map[string]struct{}
 	fileReads *patchCache
+
+	// customProperties is the answer of GET /api/css-variables, replaced with
+	// the document too. It shares patchSlots.
+	customProperties *patchCache
 
 	// sessions is the answer for /api/sessions, computed on demand.
 	sessionsMu       sync.Mutex
@@ -230,6 +238,7 @@ func New(opts Options) (*Server, error) {
 	s.patches = &patchCache{jobs: map[string]*patchJob{}}
 	s.commits = &patchCache{jobs: map[string]*patchJob{}}
 	s.fileReads = &patchCache{jobs: map[string]*patchJob{}}
+	s.customProperties = &patchCache{jobs: map[string]*patchJob{}}
 	s.patchSlots = make(chan struct{}, maxConcurrentPatches)
 
 	s.mux = http.NewServeMux()
@@ -243,6 +252,7 @@ func New(opts Options) (*Server, error) {
 	s.mux.HandleFunc("GET /api/commit", s.handleCommit)
 	s.mux.HandleFunc("GET /api/commit-patch", s.handleCommitPatch)
 	s.mux.HandleFunc("GET /api/file", s.handleFile)
+	s.mux.HandleFunc("GET /api/css-variables", s.handleCustomProperties)
 	s.mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	s.mux.HandleFunc("GET /", s.handleAsset)
 	return s, nil
@@ -380,7 +390,7 @@ func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
 func (s *Server) CachedBytes() int64 {
 	s.mu.RLock()
 	n := int64(len(s.document))
-	caches := []*patchCache{s.patches, s.commits, s.fileReads}
+	caches := []*patchCache{s.patches, s.commits, s.fileReads, s.customProperties}
 	s.mu.RUnlock()
 	for _, cache := range caches {
 		n += cache.bytes()
@@ -527,6 +537,7 @@ func (s *Server) setDocument(document []byte) {
 	s.commits = &patchCache{jobs: map[string]*patchJob{}}
 	s.files = files
 	s.fileReads = &patchCache{jobs: map[string]*patchJob{}}
+	s.customProperties = &patchCache{jobs: map[string]*patchJob{}}
 	s.mu.Unlock()
 	s.hub.broadcast()
 }

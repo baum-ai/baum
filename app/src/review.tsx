@@ -14,6 +14,8 @@ import {
   type ReviewSteps,
 } from "@baum/viewer/components/review-viewer";
 import { sessionsSlot, commitsSlot } from "@baum/viewer/components/list-slots";
+import type { ColourDefinitions } from "@baum/viewer/code-colours";
+import { RepositoryColourDefinitions } from "@baum/viewer/components/code-colour-variables";
 import { formatDate } from "@baum/viewer/components/format";
 import type {
   HostSessionView,
@@ -665,6 +667,28 @@ export function LocalReview({
       href: (path) => contextRefUrl(document, path),
     });
   }, [showingDraft, clone, pr.number, latestVersion]);
+  // The CSS custom properties the repository defines at the latest version's
+  // head, so a swatch shows beside `var(--name)` in code whatever file
+  // defines it. Without them (a clone that cannot answer), only the
+  // definitions on screen count.
+  const [repositoryColours, setRepositoryColours] = useState<ColourDefinitions>();
+  useEffect(() => {
+    setRepositoryColours(undefined);
+    if (latestVersion === undefined) return;
+    const abort = new AbortController();
+    request<{ variables: Record<string, string> | null }>(
+      `api/css-variables?${selector(clone, pr.number)}`,
+      undefined,
+      "GET",
+      abort.signal,
+    )
+      .then((body) => {
+        if (!abort.signal.aborted && body.variables)
+          setRepositoryColours(new Map(Object.entries(body.variables)));
+      })
+      .catch(() => {});
+    return () => abort.abort();
+  }, [clone, pr.number, latestVersion]);
   const contextPending = showingDraft && isActiveJob(job) && !draft?.summary.context;
   // Before there is a review, Files changed lists the pull request's files
   // in the viewer's own files pane; once one lands, the same place is the
@@ -1078,465 +1102,481 @@ export function LocalReview({
       <AttachmentUrlProvider resolve={attachments}>
         <div className="ask-layout">
           <div className="ask-main" inert={narrow && questionsOpen ? true : undefined}>
-            <ReviewHosts tileHost={tileHost} files={repositoryFiles}>
-              <ReviewViewer
-                document={shownDocument}
-                openSource={(anchor) => {
-                  // The description and other pull requests of this repository
-                  // open here; the chip's link to GitHub is the fallback.
-                  if (anchor.type === "pr_body") {
-                    setDescription({ section: anchor.section ?? undefined });
-                    return true;
+            <RepositoryColourDefinitions value={repositoryColours}>
+              <ReviewHosts tileHost={tileHost} files={repositoryFiles}>
+                <ReviewViewer
+                  document={shownDocument}
+                  openSource={(anchor) => {
+                    // The description and other pull requests of this repository
+                    // open here; the chip's link to GitHub is the fallback.
+                    if (anchor.type === "pr_body") {
+                      setDescription({ section: anchor.section ?? undefined });
+                      return true;
+                    }
+                    if (anchor.type === "pr") {
+                      navigate(
+                        appURL(
+                          `?${back.prefix}${clone ? `clone=${encodeURIComponent(clone)}` : `repository=${encodeURIComponent(pr.repository)}`}&pr=${anchor.number}`,
+                        ),
+                      );
+                      return true;
+                    }
+                    return false;
+                  }}
+                  openRepositoryFile={
+                    // A draft is no saved version, so the daemon has no
+                    // document to read its files for; its chips keep GitHub.
+                    showingDraft
+                      ? undefined
+                      : (reference) => {
+                          const document = viewedDocument ?? shownDocument;
+                          if (!document) return false;
+                          setRepositoryFile({
+                            reference,
+                            source: `api/file?${query}`,
+                            href: contextRefUrl(document, reference.path),
+                          });
+                          return true;
+                        }
                   }
-                  if (anchor.type === "pr") {
-                    navigate(
-                      appURL(
-                        `?${back.prefix}${clone ? `clone=${encodeURIComponent(clone)}` : `repository=${encodeURIComponent(pr.repository)}`}&pr=${anchor.number}`,
-                      ),
-                    );
-                    return true;
+                  history={showingDraft ? undefined : history}
+                  versions={showingDraft ? [] : versions.filter((v) => v !== doc?.review.version)}
+                  loadVersion={showingDraft ? undefined : loadVersion}
+                  versionsFailed={
+                    historyFailed && !showingDraft
+                      ? { retry: () => setRetry((n) => n + 1) }
+                      : undefined
                   }
-                  return false;
-                }}
-                openRepositoryFile={
-                  // A draft is no saved version, so the daemon has no
-                  // document to read its files for; its chips keep GitHub.
-                  showingDraft
-                    ? undefined
-                    : (reference) => {
-                        const document = viewedDocument ?? shownDocument;
-                        if (!document) return false;
-                        setRepositoryFile({
-                          reference,
-                          source: `api/file?${query}`,
-                          href: contextRefUrl(document, reference.path),
-                        });
-                        return true;
-                      }
-                }
-                history={showingDraft ? undefined : history}
-                versions={showingDraft ? [] : versions.filter((v) => v !== doc?.review.version)}
-                loadVersion={showingDraft ? undefined : loadVersion}
-                versionsFailed={
-                  historyFailed && !showingDraft
-                    ? { retry: () => setRetry((n) => n + 1) }
-                    : undefined
-                }
-                contextPending={contextPending}
-                onRetryDetails={
-                  doc && !showingDraft && !generating && failedSections.length > 0
-                    ? () => retryDetails()
-                    : undefined
-                }
-                steps={steps}
-                places={places}
-                detailsChecks={(shown) =>
-                  liveDetailsChecks(
-                    shown,
-                    {
-                      repository: pr.repository,
+                  contextPending={contextPending}
+                  onRetryDetails={
+                    doc && !showingDraft && !generating && failedSections.length > 0
+                      ? () => retryDetails()
+                      : undefined
+                  }
+                  steps={steps}
+                  places={places}
+                  detailsChecks={(shown) =>
+                    liveDetailsChecks(
+                      shown,
+                      {
+                        repository: pr.repository,
+                        number: pr.number,
+                        head_sha: pr.head_sha,
+                        url: pr.url,
+                        canRetry: pr.viewer_can_push === true,
+                      },
+                      liveChecks,
+                    )
+                  }
+                  liveThreads={(shown) =>
+                    shown.review.repository === pr.repository &&
+                    shown.review.pull_request === pr.number
+                      ? threadsNow
+                      : null
+                  }
+                  foldSidePane={questionsOpen && tight}
+                  sidePaneKey={SIDE_PANE_KEY}
+                  header={{
+                    pullRequest: {
                       number: pr.number,
-                      head_sha: pr.head_sha,
+                      title: pr.title,
+                      repository: pr.repository,
                       url: pr.url,
-                      canRetry: pr.viewer_can_push === true,
+                      state: pr.state.toLowerCase(),
+                      ...(pr.head_ref && pr.base_ref
+                        ? { branches: { head: pr.head_ref, base: pr.base_ref } }
+                        : {}),
+                      ...pullRequestLines(pr, doc),
                     },
-                    liveChecks,
-                  )
-                }
-                liveThreads={(shown) =>
-                  shown.review.repository === pr.repository &&
-                  shown.review.pull_request === pr.number
-                    ? threadsNow
-                    : null
-                }
-                foldSidePane={questionsOpen && tight}
-                sidePaneKey={SIDE_PANE_KEY}
-                header={{
-                  pullRequest: {
-                    number: pr.number,
-                    title: pr.title,
-                    repository: pr.repository,
-                    url: pr.url,
-                    state: pr.state.toLowerCase(),
-                    ...(pr.head_ref && pr.base_ref
-                      ? { branches: { head: pr.head_ref, base: pr.base_ref } }
-                      : {}),
-                    ...pullRequestLines(pr, doc),
-                  },
-                  back: { href: back.href, label: back.label },
-                  generation: { state: generationState, rewriting: generating && Boolean(doc) },
-                  actions: refreshButton,
-                  // The pull request's description and the stacks and groups it
-                  // belongs to, under the title with its other facts rather than
-                  // as a notice over the review. Its linked issues are a group
-                  // of the rail, below Commits.
-                  subtitle: (
-                    <>
-                      <Button
-                        variant="secondary"
-                        size="tiny"
-                        aria-keyshortcuts="d"
-                        title="Show the pull request description"
-                        className="gap-1.5 font-normal whitespace-nowrap text-secondary"
-                        onClick={() => setDescription({})}
-                      >
-                        <SummaryIcon size={13} className="flex-none text-tertiary" />
-                        PR description
-                        <kbd aria-hidden="true" className="key-hint">
-                          d
-                        </kbd>
-                      </Button>
-                      {kept ? (
-                        <span
-                          className="local-kept-note"
-                          title={`Checked ${formatDate(kept.kept_at)}: ${kept.reason}`}
+                    back: { href: back.href, label: back.label },
+                    generation: { state: generationState, rewriting: generating && Boolean(doc) },
+                    actions: refreshButton,
+                    // The pull request's description and the stacks and groups it
+                    // belongs to, under the title with its other facts rather than
+                    // as a notice over the review. Its linked issues are a group
+                    // of the rail, below Commits.
+                    subtitle: (
+                      <>
+                        <Button
+                          variant="secondary"
+                          size="tiny"
+                          aria-keyshortcuts="d"
+                          title="Show the pull request description"
+                          className="gap-1.5 font-normal whitespace-nowrap text-secondary"
+                          onClick={() => setDescription({})}
                         >
-                          Still applies to the newer commits
-                        </span>
-                      ) : null}
-                      {groups.map((group) => (
-                        <ViewerLink
-                          key={group.id}
-                          href={appURL(`?${back.prefix}group=${encodeURIComponent(group.id)}`)}
-                          className="local-group-link"
-                          title={`Open the ${group.stack ? "stack" : "group"}`}
-                        >
-                          <StackIcon size={14} className="flex-none" />
-                          <span className="local-group-link-kind">
-                            {group.stack ? "Stack" : "Group"}
-                          </span>
-                          <span className="local-group-link-name">{group.name}</span>
-                        </ViewerLink>
-                      ))}
-                    </>
-                  ),
-                  // The review units it is part of, each folded to a line
-                  // under the head. The slot's name is historical: it is the
-                  // head's last, ruled line, whatever it holds.
-                  statistics:
-                    units.length > 0 ? (
-                      <PartOf
-                        units={units}
-                        repository={pr.repository}
-                        number={pr.number}
-                        linkPrefix={back.prefix}
-                        approvedVia={approvedVia}
-                        approvals={unitApprovals}
-                      />
-                    ) : undefined,
-                  // Generating the review again is about the review, so it sits
-                  // with its versions.
-                  versionActions: doc
-                    ? [
-                        {
-                          label: generating
-                            ? starting
-                              ? "Starting review…"
-                              : job?.state === "queued"
-                                ? "Review queued"
-                                : "Generating review…"
-                            : "Regenerate review",
-                          onSelect: generate,
-                          disabled: generating || entry.needs_clone,
-                        },
-                      ]
-                    : undefined,
-                  // Without a review, the button in the page's middle generates it.
-                  // The GitHub state leads, so a reader sees why a fix, a re-run or an
-                  // update is offered; a fix comes first of those, re-running checks
-                  // and updating the branch are its smaller remedies.
-                  beside:
-                    doc ||
-                    canReview ||
-                    pullRequestStates(entry).length > 0 ||
-                    (fix && fixLabelText) ||
-                    canMerge(entry) ||
-                    canRerunChecks(entry) ||
-                    canUpdateBranch(entry) ? (
-                      // The pull request's state stays by the version and its age,
-                      // holding its remedies (a fix, re-running the checks, updating
-                      // the branch) in its menu; Ask and Merge stay at the row's end.
-                      <div
-                        data-tour="review-actions"
-                        className="flex flex-wrap items-center gap-x-4 gap-y-2"
-                      >
-                        <StatusMenu
-                          entry={entry}
-                          items={[
-                            ...(fix && fixLabelText && !fixing && !fixStarting
-                              ? [{ label: fixLabelText, onSelect: () => fix() }]
-                              : []),
-                            ...(canRerunChecks(entry)
-                              ? [{ label: "Re-run checks", onSelect: () => setRerunning(true) }]
-                              : []),
-                            ...(canUpdateBranch(entry)
-                              ? [{ label: "Update branch…", onSelect: () => setUpdating(true) }]
-                              : []),
-                          ]}
-                        />
-                        {fixing || fixStarting ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs text-secondary">
-                            <LiveDot />
-                            {fixing ? "Fixing" : "Starting the fix"}
+                          <SummaryIcon size={13} className="flex-none text-tertiary" />
+                          PR description
+                          <kbd aria-hidden="true" className="key-hint">
+                            d
+                          </kbd>
+                        </Button>
+                        {kept ? (
+                          <span
+                            className="local-kept-note"
+                            title={`Checked ${formatDate(kept.kept_at)}: ${kept.reason}`}
+                          >
+                            Still applies to the newer commits
                           </span>
                         ) : null}
-                        <div className="ml-auto flex flex-wrap items-center gap-2">
-                          {earlier?.length ? (
+                        {groups.map((group) => (
+                          <ViewerLink
+                            key={group.id}
+                            href={appURL(`?${back.prefix}group=${encodeURIComponent(group.id)}`)}
+                            className="local-group-link"
+                            title={`Open the ${group.stack ? "stack" : "group"}`}
+                          >
+                            <StackIcon size={14} className="flex-none" />
+                            <span className="local-group-link-kind">
+                              {group.stack ? "Stack" : "Group"}
+                            </span>
+                            <span className="local-group-link-name">{group.name}</span>
+                          </ViewerLink>
+                        ))}
+                      </>
+                    ),
+                    // The review units it is part of, each folded to a line
+                    // under the head. The slot's name is historical: it is the
+                    // head's last, ruled line, whatever it holds.
+                    statistics:
+                      units.length > 0 ? (
+                        <PartOf
+                          units={units}
+                          repository={pr.repository}
+                          number={pr.number}
+                          linkPrefix={back.prefix}
+                          approvedVia={approvedVia}
+                          approvals={unitApprovals}
+                        />
+                      ) : undefined,
+                    // Generating the review again is about the review, so it sits
+                    // with its versions.
+                    versionActions: doc
+                      ? [
+                          {
+                            label: generating
+                              ? starting
+                                ? "Starting review…"
+                                : job?.state === "queued"
+                                  ? "Review queued"
+                                  : "Generating review…"
+                              : "Regenerate review",
+                            onSelect: generate,
+                            disabled: generating || entry.needs_clone,
+                          },
+                        ]
+                      : undefined,
+                    // Without a review, the button in the page's middle generates it.
+                    // The GitHub state leads, so a reader sees why a fix, a re-run or an
+                    // update is offered; a fix comes first of those, re-running checks
+                    // and updating the branch are its smaller remedies.
+                    beside:
+                      doc ||
+                      canReview ||
+                      pullRequestStates(entry).length > 0 ||
+                      (fix && fixLabelText) ||
+                      canMerge(entry) ||
+                      canRerunChecks(entry) ||
+                      canUpdateBranch(entry) ? (
+                        // The pull request's state stays by the version and its age,
+                        // holding its remedies (a fix, re-running the checks, updating
+                        // the branch) in its menu; Ask and Merge stay at the row's end.
+                        <div
+                          data-tour="review-actions"
+                          className="flex flex-wrap items-center gap-x-4 gap-y-2"
+                        >
+                          <StatusMenu
+                            entry={entry}
+                            items={[
+                              ...(fix && fixLabelText && !fixing && !fixStarting
+                                ? [{ label: fixLabelText, onSelect: () => fix() }]
+                                : []),
+                              ...(canRerunChecks(entry)
+                                ? [{ label: "Re-run checks", onSelect: () => setRerunning(true) }]
+                                : []),
+                              ...(canUpdateBranch(entry)
+                                ? [{ label: "Update branch…", onSelect: () => setUpdating(true) }]
+                                : []),
+                            ]}
+                          />
+                          {fixing || fixStarting ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-secondary">
+                              <LiveDot />
+                              {fixing ? "Fixing" : "Starting the fix"}
+                            </span>
+                          ) : null}
+                          <div className="ml-auto flex flex-wrap items-center gap-2">
+                            {earlier?.length ? (
+                              <Button
+                                variant="secondary"
+                                size="compact"
+                                aria-pressed={questionsOpen}
+                                data-questions-button=""
+                                title="Questions asked of the review's agent before the session panel, read-only"
+                                onClick={() =>
+                                  questionsOpen ? closeQuestions() : setQuestions(true)
+                                }
+                              >
+                                Earlier questions
+                              </Button>
+                            ) : null}
                             <Button
                               variant="secondary"
                               size="compact"
-                              aria-pressed={questionsOpen}
-                              data-questions-button=""
-                              title="Questions asked of the review's agent before the session panel, read-only"
-                              onClick={() =>
-                                questionsOpen ? closeQuestions() : setQuestions(true)
-                              }
+                              aria-keyshortcuts="a"
+                              title="Ask an agent about this pull request in the session panel"
+                              onClick={() => ask()}
                             >
-                              Earlier questions
-                            </Button>
-                          ) : null}
-                          <Button
-                            variant="secondary"
-                            size="compact"
-                            aria-keyshortcuts="a"
-                            title="Ask an agent about this pull request in the session panel"
-                            onClick={() => ask()}
-                          >
-                            Ask
-                            <kbd aria-hidden="true" className="key-hint">
-                              a
-                            </kbd>
-                          </Button>
-                          {canReview ? (
-                            <ReviewButton
-                              entry={entry}
-                              count={pendingCount}
-                              review={setReviewing}
-                            />
-                          ) : null}
-                          {canMerge(entry) ? (
-                            <Button
-                              size="compact"
-                              aria-keyshortcuts="m"
-                              onClick={() => setMerging(true)}
-                            >
-                              Merge…
+                              Ask
                               <kbd aria-hidden="true" className="key-hint">
-                                m
+                                a
                               </kbd>
                             </Button>
-                          ) : null}
+                            {canReview ? (
+                              <ReviewButton
+                                entry={entry}
+                                count={pendingCount}
+                                review={setReviewing}
+                              />
+                            ) : null}
+                            {canMerge(entry) ? (
+                              <Button
+                                size="compact"
+                                aria-keyshortcuts="m"
+                                onClick={() => setMerging(true)}
+                              >
+                                Merge…
+                                <kbd aria-hidden="true" className="key-hint">
+                                  m
+                                </kbd>
+                              </Button>
+                            ) : null}
+                          </div>
                         </div>
-                      </div>
-                    ) : null,
-                }}
-                placeholder={
-                  entry.needs_clone ? (
-                    <div className="local-review-empty">
-                      <h2>Needs a local clone</h2>
-                      <CloneActions repository={pr.repository} changed={changed} />
-                    </div>
-                  ) : generating ? (
-                    <section aria-label="Review generation" className="local-review-empty">
-                      <LiveDot />
-                      <h2 role="status">
-                        {starting
-                          ? "Starting the review"
-                          : job?.state === "queued"
-                            ? "Review queued"
-                            : "Generating the review"}
-                      </h2>
-                      <p>
-                        {!starting && job && automaticLabel(job) ? `${automaticLabel(job)}. ` : ""}
-                        This page updates when it is ready.
-                      </p>
-                      {!starting && job ? <CancelJob job={job} changed={changed} /> : null}
-                    </section>
-                  ) : failed && entry.version_count > 0 ? (
-                    <div className="local-review-empty">
-                      <h2>The saved review couldn't be read</h2>
-                      <Button size="compact" onClick={() => setRetry((n) => n + 1)}>
-                        Retry review
-                      </Button>
-                    </div>
-                  ) : entry.version_count > 0 ? (
-                    <div className="local-review-empty">
-                      <LoadingStatus block>Loading review…</LoadingStatus>
-                    </div>
-                  ) : job && job.state !== "completed" && !isActiveJob(job) ? (
-                    <div className="local-review-empty">
-                      <GenerationOutcome job={job} />
-                      <Button size="compact" onClick={generate}>
-                        {job.state === "failed" ? "Try again" : "Generate review"}
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="local-review-empty">
-                      <h2>No review yet</h2>
-                      <p>Generate one to see this pull request's summary, risks and changes.</p>
-                      {tooLargeNote ? <p role="note">{tooLargeNote}</p> : null}
-                      <Button size="compact" onClick={generate}>
-                        Generate review
-                      </Button>
-                    </div>
-                  )
-                }
-                detailsFooter={(document) => (
-                  <GeneratedBy
-                    saved={provenance.find((p) => p.version === document.review.version)}
-                    entry={entry}
-                    version={document.review.version}
-                    job={job}
-                  />
-                )}
-                notices={
-                  <>
-                    {archivedNotice}
-                    {fixState.error ? (
-                      <Alert>Couldn't start the fix: {fixState.error}</Alert>
-                    ) : null}
-                    {showFix && fixJob ? (
-                      <FixNotice
-                        key={fixJob.id}
-                        job={fixJob}
-                        changed={changed}
-                        dismiss={fixing ? undefined : () => dismissFix(fixJob.id)}
-                      />
-                    ) : null}
-                    <FixRuns runs={earlierRuns} earlier={showFix} />
-                    {factsMode && facts.state === "failed" ? (
-                      <Alert>
-                        {facts.rateLimited
-                          ? "GitHub's rate limit is reached, so this pull request's checks, sessions and files load once it resets."
-                          : "This pull request's checks, sessions and files couldn't be read."}{" "}
-                        <RetryButton onClick={() => setFactsRetry((n) => n + 1)} />
-                      </Alert>
-                    ) : null}
-                    {entry.needs_clone && doc ? (
-                      <Notice>
-                        Needs a local clone. This saved review remains available.
+                      ) : null,
+                  }}
+                  placeholder={
+                    entry.needs_clone ? (
+                      <div className="local-review-empty">
+                        <h2>Needs a local clone</h2>
                         <CloneActions repository={pr.repository} changed={changed} />
-                      </Notice>
-                    ) : null}
-                    {showingDraft ? (
-                      <Notice>
-                        Draft — the review is still being written. Sections fill in as they're
-                        written.
-                      </Notice>
-                    ) : null}
-                    {job && isActiveJob(job) && (doc || showingDraft) ? (
-                      <ReviewJob key={job.id} job={job} changed={changed} saved={Boolean(doc)} />
-                    ) : job && doc && job.state !== "completed" ? (
-                      <div className="local-job-outcome">
-                        <GenerationOutcome job={job} compact />
                       </div>
-                    ) : null}
-                    {failed && doc ? (
-                      <Alert>
-                        The latest review could not be read. This saved version remains available.{" "}
-                        <Button onClick={() => setRetry((n) => n + 1)}>Retry review</Button>
-                      </Alert>
-                    ) : null}
-                    {/* The job's own card says so, once there is one. */}
-                    {generating && doc && !showingDraft && !(job && isActiveJob(job)) ? (
-                      <Notice>
-                        A new review is being generated. This saved version remains available while
-                        it runs.
-                      </Notice>
-                    ) : null}
-                    {gaps}
-                    {retryNotices}
-                  </>
-                }
-                sessions={
-                  (lists && !(showingDraft && doc)) || listed.length > 0
-                    ? pullRequestSessions(
-                        lists && !(showingDraft && doc)
-                          ? lists.sessions
-                          : { status: "ready", sessions: [] },
-                        listed,
-                        (session, focusTurn) =>
-                          viewedDocument ? (
-                            <Transcript
-                              id={session.id}
-                              query={query}
-                              title={session.title ?? undefined}
-                              focusTurn={focusTurn}
-                            />
-                          ) : (
-                            <Transcript
-                              id={session.id}
-                              query={factsSelector}
-                              route="api/facts/sessions"
-                              title={session.title ?? undefined}
-                              focusTurn={focusTurn}
-                            />
-                          ),
-                        decisions,
-                      )
-                    : undefined
-                }
-                commits={
-                  lists?.commits && !(showingDraft && doc)
-                    ? withCommitRows(
-                        commitsSlot(lists.commits, viewedDocument ? versionCommits : factsCommits),
-                        lists.commits,
-                      )
-                    : undefined
-                }
-                issues={linkedIssuesSlot(linkedIssues, pr)}
-                decisions={
-                  decisions
-                    ? {
-                        count: decisions.total,
-                        renderPane: (_actions, open) => (
-                          <PullRequestDecisionsPane
-                            read={decisions}
-                            live={running}
-                            heading
-                            open={open}
-                          />
-                        ),
-                      }
-                    : undefined
-                }
-                facts={shownFacts}
-                comments={
-                  canReview
-                    ? {
-                        count: pendingCount,
-                        reveal: revealComments,
-                        render: () => (
-                          <CommentsPane
-                            entry={entry}
-                            current={commentOn}
-                            composer={composer}
-                            setComposer={setComposer}
-                            review={setReviewing}
-                            fresh={sentReview}
-                          />
-                        ),
-                      }
-                    : undefined
-                }
-                files={
-                  factsMode
-                    ? factsFilesSlot(facts, () => setFactsRetry((n) => n + 1), factsPatches, pr.url)
-                    : viewedDocument && !showingDraft
-                      ? // Every file of the change, as GitHub's Files changed shows them,
-                        // each diff read for the version on screen.
-                        documentFilesSlot(
-                          viewedDocument.index.hunks,
-                          filePatches,
-                          `${pr.url}/files`,
+                    ) : generating ? (
+                      <section aria-label="Review generation" className="local-review-empty">
+                        <LiveDot />
+                        <h2 role="status">
+                          {starting
+                            ? "Starting the review"
+                            : job?.state === "queued"
+                              ? "Review queued"
+                              : "Generating the review"}
+                        </h2>
+                        <p>
+                          {!starting && job && automaticLabel(job)
+                            ? `${automaticLabel(job)}. `
+                            : ""}
+                          This page updates when it is ready.
+                        </p>
+                        {!starting && job ? <CancelJob job={job} changed={changed} /> : null}
+                      </section>
+                    ) : failed && entry.version_count > 0 ? (
+                      <div className="local-review-empty">
+                        <h2>The saved review couldn't be read</h2>
+                        <Button size="compact" onClick={() => setRetry((n) => n + 1)}>
+                          Retry review
+                        </Button>
+                      </div>
+                    ) : entry.version_count > 0 ? (
+                      <div className="local-review-empty">
+                        <LoadingStatus block>Loading review…</LoadingStatus>
+                      </div>
+                    ) : job && job.state !== "completed" && !isActiveJob(job) ? (
+                      <div className="local-review-empty">
+                        <GenerationOutcome job={job} />
+                        <Button size="compact" onClick={generate}>
+                          {job.state === "failed" ? "Try again" : "Generate review"}
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="local-review-empty">
+                        <h2>No review yet</h2>
+                        <p>Generate one to see this pull request's summary, risks and changes.</p>
+                        {tooLargeNote ? <p role="note">{tooLargeNote}</p> : null}
+                        <Button size="compact" onClick={generate}>
+                          Generate review
+                        </Button>
+                      </div>
+                    )
+                  }
+                  detailsFooter={(document) => (
+                    <GeneratedBy
+                      saved={provenance.find((p) => p.version === document.review.version)}
+                      entry={entry}
+                      version={document.review.version}
+                      job={job}
+                    />
+                  )}
+                  notices={
+                    <>
+                      {archivedNotice}
+                      {fixState.error ? (
+                        <Alert>Couldn't start the fix: {fixState.error}</Alert>
+                      ) : null}
+                      {showFix && fixJob ? (
+                        <FixNotice
+                          key={fixJob.id}
+                          job={fixJob}
+                          changed={changed}
+                          dismiss={fixing ? undefined : () => dismissFix(fixJob.id)}
+                        />
+                      ) : null}
+                      <FixRuns runs={earlierRuns} earlier={showFix} />
+                      {factsMode && facts.state === "failed" ? (
+                        <Alert>
+                          {facts.rateLimited
+                            ? "GitHub's rate limit is reached, so this pull request's checks, sessions and files load once it resets."
+                            : "This pull request's checks, sessions and files couldn't be read."}{" "}
+                          <RetryButton onClick={() => setFactsRetry((n) => n + 1)} />
+                        </Alert>
+                      ) : null}
+                      {entry.needs_clone && doc ? (
+                        <Notice>
+                          Needs a local clone. This saved review remains available.
+                          <CloneActions repository={pr.repository} changed={changed} />
+                        </Notice>
+                      ) : null}
+                      {showingDraft ? (
+                        <Notice>
+                          Draft — the review is still being written. Sections fill in as they're
+                          written.
+                        </Notice>
+                      ) : null}
+                      {job && isActiveJob(job) && (doc || showingDraft) ? (
+                        <ReviewJob key={job.id} job={job} changed={changed} saved={Boolean(doc)} />
+                      ) : job && doc && job.state !== "completed" ? (
+                        <div className="local-job-outcome">
+                          <GenerationOutcome job={job} compact />
+                        </div>
+                      ) : null}
+                      {failed && doc ? (
+                        <Alert>
+                          The latest review could not be read. This saved version remains available.{" "}
+                          <Button onClick={() => setRetry((n) => n + 1)}>Retry review</Button>
+                        </Alert>
+                      ) : null}
+                      {/* The job's own card says so, once there is one. */}
+                      {generating && doc && !showingDraft && !(job && isActiveJob(job)) ? (
+                        <Notice>
+                          A new review is being generated. This saved version remains available
+                          while it runs.
+                        </Notice>
+                      ) : null}
+                      {gaps}
+                      {retryNotices}
+                    </>
+                  }
+                  sessions={
+                    (lists && !(showingDraft && doc)) || listed.length > 0
+                      ? pullRequestSessions(
+                          lists && !(showingDraft && doc)
+                            ? lists.sessions
+                            : { status: "ready", sessions: [] },
+                          listed,
+                          (session, focusTurn) =>
+                            viewedDocument ? (
+                              <Transcript
+                                id={session.id}
+                                query={query}
+                                title={session.title ?? undefined}
+                                focusTurn={focusTurn}
+                              />
+                            ) : (
+                              <Transcript
+                                id={session.id}
+                                query={factsSelector}
+                                route="api/facts/sessions"
+                                title={session.title ?? undefined}
+                                focusTurn={focusTurn}
+                              />
+                            ),
+                          decisions,
                         )
                       : undefined
-                }
-                hunkPatches={
-                  showingDraft ? (doc ? undefined : (path: string) => factsPatches(path)) : patches
-                }
-              />
-            </ReviewHosts>
+                  }
+                  commits={
+                    lists?.commits && !(showingDraft && doc)
+                      ? withCommitRows(
+                          commitsSlot(
+                            lists.commits,
+                            viewedDocument ? versionCommits : factsCommits,
+                          ),
+                          lists.commits,
+                        )
+                      : undefined
+                  }
+                  issues={linkedIssuesSlot(linkedIssues, pr)}
+                  decisions={
+                    decisions
+                      ? {
+                          count: decisions.total,
+                          renderPane: (_actions, open) => (
+                            <PullRequestDecisionsPane
+                              read={decisions}
+                              live={running}
+                              heading
+                              open={open}
+                            />
+                          ),
+                        }
+                      : undefined
+                  }
+                  facts={shownFacts}
+                  comments={
+                    canReview
+                      ? {
+                          count: pendingCount,
+                          reveal: revealComments,
+                          render: () => (
+                            <CommentsPane
+                              entry={entry}
+                              current={commentOn}
+                              composer={composer}
+                              setComposer={setComposer}
+                              review={setReviewing}
+                              fresh={sentReview}
+                            />
+                          ),
+                        }
+                      : undefined
+                  }
+                  files={
+                    factsMode
+                      ? factsFilesSlot(
+                          facts,
+                          () => setFactsRetry((n) => n + 1),
+                          factsPatches,
+                          pr.url,
+                        )
+                      : viewedDocument && !showingDraft
+                        ? // Every file of the change, as GitHub's Files changed shows them,
+                          // each diff read for the version on screen.
+                          documentFilesSlot(
+                            viewedDocument.index.hunks,
+                            filePatches,
+                            `${pr.url}/files`,
+                          )
+                        : undefined
+                  }
+                  hunkPatches={
+                    showingDraft
+                      ? doc
+                        ? undefined
+                        : (path: string) => factsPatches(path)
+                      : patches
+                  }
+                />
+              </ReviewHosts>
+            </RepositoryColourDefinitions>
           </div>
           {questionsOpen && earlier ? (
             <>

@@ -9,9 +9,11 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@baum/viewer/components/classnames";
-import { CodeColourVariables } from "@baum/viewer/components/code-colour-variables";
+import {
+  CodeColourVariables,
+  useColourVariables,
+} from "@baum/viewer/components/code-colour-variables";
 import { HighlightedText } from "@baum/viewer/components/highlighted-text";
-import { colourVariables } from "@baum/viewer/code-colours";
 import { ExternalLinkIcon } from "@baum/viewer/components/icons";
 import { RetryButton } from "./page-state";
 import { ActionLink, Alert, CloseButton } from "@baum/viewer/components/ui";
@@ -126,7 +128,7 @@ export function RepositoryFileView({
     () => (content === null ? [] : content.replace(/\n$/, "").split("\n")),
     [content],
   );
-  const variables = useMemo(() => colourVariables(lines), [lines]);
+  const variables = useColourVariables(lines);
   const target = useMemo(
     () => (content === null ? null : symbolLine(lines, symbol)),
     [content, lines, symbol],

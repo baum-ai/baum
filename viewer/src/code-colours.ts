@@ -27,13 +27,19 @@ const VARIABLE_USE = /(?<![\w-])var\(\s*(--[\w-]+)/g;
  *  `;`, `}` or end of line. */
 const VARIABLE_DEFINITION = /(?<![\w-])(--[\w-]+)\s*:\s*([^;{}]+?)\s*(?=;|}|$)/g;
 
-/** Colour custom properties by name (`--brand` → `#0a7f5a`). */
+/** Custom property definitions by name, as written (`--brand` →
+ *  `var(--green-700)`). */
+export type ColourDefinitions = ReadonlyMap<string, string>;
+
+/** Colour custom properties by name, resolved to a colour the page can draw
+ *  (`--brand` → `#0a7f5a`, or `rgb(10, 127, 90)` as the browser computes
+ *  it). */
 export type ColourVariables = ReadonlyMap<string, string>;
 
-/** The custom properties `lines` define as a colour literal, or as another
- *  one that is (`--a: var(--b)`). A name defined more than once keeps its
- *  first definition, so a caller lists the lines it prefers first. */
-export function colourVariables(lines: Iterable<string>): ColourVariables {
+/** The custom properties `lines` define. A name defined more than once
+ *  keeps its first definition, so a caller lists the lines it prefers
+ *  first. */
+export function colourDefinitions(lines: Iterable<string>): Map<string, string> {
   const values = new Map<string, string>();
   for (const line of lines) {
     if (!line.includes("--")) continue;
@@ -41,18 +47,95 @@ export function colourVariables(lines: Iterable<string>): ColourVariables {
       if (name && value && !values.has(name)) values.set(name, value);
     }
   }
+  return values;
+}
+
+/** The custom properties `lines` use (`var(--name)`) or define: the ones a
+ *  view of those lines needs resolved. */
+export function variableNames(lines: Iterable<string>): Set<string> {
+  const names = new Set<string>();
+  for (const line of lines) {
+    if (!line.includes("--")) continue;
+    for (const [, name] of line.matchAll(VARIABLE_USE)) if (name) names.add(name);
+    for (const [, name] of line.matchAll(VARIABLE_DEFINITION)) if (name) names.add(name);
+  }
+  return names;
+}
+
+/** The definitions that are a colour literal, or another such property
+ *  (`--a: var(--b)`), without a browser: what a server render and the first
+ *  client render show, before `resolveInPage`. */
+export function resolveStatically(definitions: ColourDefinitions): ColourVariables {
   const colours = new Map<string, string>();
-  for (const name of values.keys()) {
-    let value = values.get(name);
+  for (const name of definitions.keys()) {
+    let value = definitions.get(name);
     // Follow var(--other) a few steps; a cycle or a longer chain is no colour.
     for (let step = 0; step < 8 && value; step++) {
       const alias = /^var\(\s*(--[\w-]+)\s*\)$/.exec(value)?.[1];
       if (!alias) break;
-      value = values.get(alias);
+      value = definitions.get(alias);
     }
     if (value && isColourLiteral(value)) colours.set(name, value);
   }
   return colours;
+}
+
+/** `resolveStatically` of the definitions `lines` hold. */
+export function colourVariables(lines: Iterable<string>): ColourVariables {
+  return resolveStatically(colourDefinitions(lines));
+}
+
+/** A value never handed to the page's style engine, though only
+ *  `background-color`, which loads nothing, ever reads it: anything that can
+ *  name a resource, and escapes, which can spell one. */
+const UNSAFE_VALUE = /(?:url|src|image|image-set|cross-fade|element|expression)\(|@import|\\/i;
+
+/** `names` resolved as the browser computes them from `definitions`, so any
+ *  colour CSS can write resolves: `color-mix()`, named colours, chains of
+ *  `var()`, relative colours. The definitions go on a hidden element, each
+ *  name is read as its child's computed `background-color`, and the element
+ *  is removed. That property is not inherited and starts transparent, so a
+ *  name that is no colour, or is transparent, reads as an empty child does,
+ *  and has no swatch. A name the definitions use but do not define is set to
+ *  `initial`, so the page's own custom properties of that name never fill it
+ *  in. Without a document (a server render) it is `resolveStatically`. */
+export function resolveInPage(
+  definitions: ColourDefinitions,
+  names: Iterable<string>,
+): ColourVariables {
+  if (typeof document === "undefined" || !document.body) return resolveStatically(definitions);
+  const host = document.createElement("div");
+  host.hidden = true;
+  const empty = document.createElement("span");
+  host.append(empty);
+  const referenced = new Set<string>(names);
+  for (const [name, value] of definitions) {
+    if (UNSAFE_VALUE.test(value)) continue;
+    host.style.setProperty(name, value);
+    for (const [, used] of value.matchAll(VARIABLE_USE)) if (used) referenced.add(used);
+  }
+  for (const name of referenced) {
+    if (!host.style.getPropertyValue(name)) host.style.setProperty(name, "initial");
+  }
+  const probes: [string, HTMLElement][] = [];
+  for (const name of new Set(names)) {
+    const probe = document.createElement("span");
+    probe.style.backgroundColor = `var(${name})`;
+    host.append(probe);
+    probes.push([name, probe]);
+  }
+  document.body.append(host);
+  try {
+    const unresolved = getComputedStyle(empty).backgroundColor;
+    const colours = new Map<string, string>();
+    for (const [name, probe] of probes) {
+      const colour = getComputedStyle(probe).backgroundColor;
+      if (colour && colour !== unresolved) colours.set(name, colour);
+    }
+    return colours;
+  } finally {
+    host.remove();
+  }
 }
 
 function isColourLiteral(value: string) {
@@ -62,21 +145,30 @@ function isColourLiteral(value: string) {
   });
 }
 
-/** The colour literals in a line, and its uses of `variables`. A hex literal
- *  of digits only (`#123`, `#1648`) reads as an issue or pull request number
- *  as often as a colour, so it counts only where the tokens show it is code,
- *  not a comment; and a four-digit one never does. */
+/** The colour literals in a line, its uses of `variables`, and its
+ *  definitions of them whose value is neither (`--ink: color-mix(…)`), with
+ *  the swatch before the value. A hex literal of digits only (`#123`,
+ *  `#1648`) reads as an issue or pull request number as often as a colour,
+ *  so it counts only where the tokens show it is code, not a comment; and a
+ *  four-digit one never does. */
 export function codeColours(
   text: string,
   tokens?: readonly HighlightToken[] | null,
   variables?: ColourVariables,
 ): CodeColour[] {
-  if (!text.includes("#") && !text.includes("(")) return [];
+  if (!text.includes("#") && !text.includes("(") && !text.includes("--")) return [];
   const found: CodeColour[] = [];
   if (variables?.size) {
     for (const match of text.matchAll(VARIABLE_USE)) {
       const colour = match[1] && variables.get(match[1]);
       if (colour) found.push({ start: match.index, end: match.index + match[0].length, colour });
+    }
+    for (const match of text.matchAll(VARIABLE_DEFINITION)) {
+      const [whole, name, value] = match;
+      const colour = name && value && variables.get(name);
+      if (!colour || !value || value.startsWith("var(") || isColourLiteral(value)) continue;
+      const start = match.index + whole.lastIndexOf(value);
+      found.push({ start, end: start + value.length, colour });
     }
   }
   for (const match of text.matchAll(HEX)) {
