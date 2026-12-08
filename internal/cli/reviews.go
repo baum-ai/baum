@@ -281,7 +281,7 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().String("effort", "", "reasoning effort for reviews: "+efforts+" (empty uses the agent's own)")
 	set.Flags().Bool("fix-network", true, "whether the fix agent's commands get network access")
 	set.Flags().String("fix-effort", "", "reasoning effort for fixes: "+efforts+" (empty uses the fix agent's own)")
-	set.Flags().String("unit-backend", "", "agent of unit reviews, a review unit's or a group's: "+strings.Join(backendNames(), ", ")+" (empty follows reviews again)")
+	set.Flags().String("unit-backend", "", "agent of unit reviews, a review unit's or a group's: claude or codex (empty follows reviews again)")
 	set.Flags().String("unit-model", "", "model for unit reviews (empty uses the unit agent's default)")
 	set.Flags().String("unit-effort", "", "reasoning effort for unit reviews: "+efforts+" (empty uses the unit agent's own)")
 	set.Flags().String("decisions-effort", "", "reasoning effort for data extraction: "+efforts+" (empty uses the agent's own)")

@@ -185,7 +185,9 @@ happen only when the user selects an install or add action. Displayed paths abbr
    signs in); choosing it adds a line on how to sign in (`claude` then
    `/login`, or `codex login`) and to choose Check again. Fixes start as Same as reviews;
    choosing Claude Code or Codex for them adds their own model and effort row.
-   A model can be a preset or a custom name. Choose whether reviews run
+   A model can be Agent default (none saved: the agent runs its own default,
+   where a newly chosen agent starts), a preset or a custom name; an empty
+   custom name is the agent's default too. Choose whether reviews run
    automatically and, if so, for which pull requests (authored, requested,
    both, all open pull requests, or those in an inbox with automatic reviews on). The screen reads them with `baum internal reviews show` and saves changes
    with `baum internal reviews set` when the user opens baum at the end of
@@ -246,7 +248,7 @@ model through [`model_reasoning_effort`](https://learn.chatgpt.com/docs/config-f
 
 Every selector also offers Default, which leaves the effort to the agent.
 Ultra enables Codex's automatic task delegation. Other models, including
-custom ones, offer Low to Max; the agent handles a level a model lacks (Claude
+custom ones and Agent default, offer Low to Max; the agent handles a level a model lacks (Claude
 Code falls back to the highest supported level). Changing a model preserves a supported effort and resets an
 unsupported one to Default. API-only levels are not offered by the CLI picker.
 

@@ -79,10 +79,10 @@ it("saves fixes and gives extraction the review choice only when setup changes i
     decisions_effort: "low",
   };
   const shown = withModel({ ...saved, backend: "codex" });
-  // Luna is the harness's default decision model, so extraction follows it.
+  // An unset model stays the agent's default, and extraction follows its own.
   expect(setupSave(shown, saved)).toMatchObject({
     backend: "codex",
-    model: "gpt-6-luna",
+    model: "",
     decisions_model: "",
     decisions_effort: "",
   });
@@ -94,11 +94,11 @@ it("saves fixes and gives extraction the review choice only when setup changes i
   // Unchanged settings save nothing; a fix change alone leaves extraction be.
   expect(setupSave(chosen, chosen)).toBeNull();
   const fixes = withModel({ ...chosen, fix_backend: "claude", fix_model: "", fix_effort: "max" });
-  expect(fixes).toMatchObject({ fix_model: "claude-haiku-5-5", fix_effort: "max" });
+  expect(fixes).toMatchObject({ fix_model: "", fix_effort: "max" });
   const fixOnly = setupSave(fixes, chosen);
   expect(fixOnly).toMatchObject({
     fix_backend: "claude",
-    fix_model: "claude-haiku-5-5",
+    fix_model: "",
     fix_effort: "max",
   });
   expect(fixOnly).not.toHaveProperty("decisions_model");

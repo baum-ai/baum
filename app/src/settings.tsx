@@ -1602,7 +1602,7 @@ export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly s
             options={fixHarnesses}
             same="Same as fixes"
             signedOut={signedOut}
-            onChange={(agent) => change({ agent, model: modelPresets[agent]?.[0] ?? "" })}
+            onChange={(agent) => change({ agent, model: "" })}
           />
         </SettingRow>
         {draft.agent ? (
@@ -1611,7 +1611,8 @@ export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly s
               key={draft.agent}
               id="panel-model"
               backend={draft.agent}
-              value={draft.model || (modelPresets[draft.agent]?.[0] ?? "")}
+              value={draft.model}
+              agentDefault
               onChange={(model) => change({ model })}
             />
           </SettingRow>

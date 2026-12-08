@@ -243,7 +243,8 @@ guides and Check again, and waits for an agent before advancing to the final
 step. Rechecking selects a newly installed agent without reloading setup. A
 failed detection offers a retry rather than claiming nothing is installed.
 Onboarding sets two models: one for reviews and data extraction, and one for
-fixes, which defaults to Same as reviews. Each compact model row includes an
+fixes, which defaults to Same as reviews. A model starts at Agent default, no
+saved model, which the agent runs as its own default. Each compact model row includes an
 effort selector, using the model-specific CLI levels documented in
 [desktop setup](../desktop/README.md#model-effort-choices). Default leaves the
 choice to the agent; other and custom models offer Low to Max. Changing a model
@@ -2219,7 +2220,7 @@ Enter) and reported by `GET api/settings`; no logins means every bot, as before.
 It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
 (agent)" by default. Under its switch, **Extract session goals** (on by
-default, off while extraction is) is sent as `scope` with the rest of the
+default, disabled but kept as it is while extraction is off) is sent as `scope` with the rest of the
 section to `PUT api/settings/decisions`: it turns off reading what each agent
 session set out to do in every repository, and existing session units then
 stay as they are without updates. A repository's **Agent sessions** grouping

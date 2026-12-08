@@ -336,17 +336,13 @@ export const decisionModelDefaults: Record<string, string> = {
   codex: "gpt-6-luna",
 };
 
-/** Settings with an explicit model: an unset one becomes the harness's
- *  default, so the user always sees and saves a real choice. The decision
- *  capture model, when the settings carry one, is filled the same way; a
- *  chosen one is kept, even one the harness ignores, which is shown so. */
+/** Settings as setup shows them. An unset review or fix model stays unset:
+ *  it is the agent's own default, which is what runs. An unset decision
+ *  capture model, when the settings carry one, becomes the model capture
+ *  uses by default; a chosen one is kept, even one the harness ignores,
+ *  which is shown so. */
 export function withModel(settings: ReviewSettings): ReviewSettings {
-  const next = {
-    ...settings,
-    model: settings.model.trim() ? settings.model : (modelPresets[settings.backend]?.[0] ?? ""),
-  };
-  if (next.fix_backend && !next.fix_model?.trim())
-    next.fix_model = modelPresets[next.fix_backend]?.[0] ?? "";
+  const next = { ...settings };
   const extraction = extractionHarness(next);
   const defaultDecisionModel = decisionModelDefaults[extraction] ?? "";
   if (next.decisions_model !== undefined && !next.decisions_model.trim())

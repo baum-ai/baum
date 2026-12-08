@@ -1197,6 +1197,23 @@ it("saves each review setting as it changes", async () => {
   await act(async () => custom.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "gpt-6-terra" });
 });
+it("shows a review agent with no saved model at the agent's default", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, { backend: "codex", model: "" });
+  await act(async () => root.render(<App />));
+  expect(node.querySelector<HTMLSelectElement>("#review-agent")!.value).toBe("codex");
+  const model = node.querySelector<HTMLSelectElement>("#review-model")!;
+  expect(model.value).toBe("");
+  expect(model.selectedOptions[0]!.textContent).toBe("Agent default");
+  expect(node.querySelector('[aria-label="Custom model"]')).toBeNull();
+  // The default keeps an effort: the agent's default model takes the standard levels.
+  await choose(
+    node.querySelector<HTMLSelectElement>('select[aria-label="Review reasoning effort"]')!,
+    "high",
+  );
+  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "", effort: "high" });
+});
 it("chooses a separate agent and model for fixes", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=fixes");
   stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));

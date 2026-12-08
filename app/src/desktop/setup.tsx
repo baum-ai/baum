@@ -119,9 +119,9 @@ export function Setup() {
     invoke<ReviewSettings>("review_settings")
       .then((settings) => {
         if (!active) return;
-        // "auto" and an unset model have no choice on screen: show the harness
-        // "auto" picks and that harness's default model. They differ from what
-        // is saved, so opening baum saves the explicit choice.
+        // "auto" has no choice on screen: show the harness "auto" picks. It
+        // differs from what is saved, so opening baum saves the explicit
+        // choice. An unset model shows as the agent's default.
         const detected = detectedHarnesses(view.hooks.agents);
         const unknown = view.hooks.error && detected.length === 0;
         const backend = unknown ? settings.backend : shownHarness(settings, detected);
@@ -252,11 +252,8 @@ export function Setup() {
         Boolean(command?.ok) && agentsDone,
       ][step]
     : false;
-  const modelMissing =
-    reviews !== null &&
-    (!reviews.model.trim() || (Boolean(reviews.fix_backend) && !reviews.fix_model?.trim()));
   async function finish() {
-    if (!agentReady || modelMissing) return;
+    if (!agentReady) return;
     const settings = reviews && savedReviews && setupSave(reviews, savedReviews);
     if (settings) {
       const outcome = await invoke<Outcome>("save_review_settings", { settings });
@@ -270,7 +267,7 @@ export function Setup() {
   }
   function navigate(next: number) {
     if (next > 0 && !githubReady) return;
-    if (next > reviewStep && (!agentReady || modelMissing)) return;
+    if (next > reviewStep && !agentReady) return;
     setError("");
     setStep(next);
   }
@@ -297,7 +294,7 @@ export function Setup() {
                   busy ||
                   !view ||
                   (index > 0 && !githubReady) ||
-                  (index > reviewStep && (!agentReady || modelMissing))
+                  (index > reviewStep && !agentReady)
                 }
                 onClick={() => navigate(index)}
               >
@@ -543,8 +540,7 @@ export function Setup() {
                 },
                 "",
                 undefined,
-                (step >= reviewStep && (!agentReady || modelMissing)) ||
-                  (step === 0 && !githubReady),
+                (step >= reviewStep && !agentReady) || (step === 0 && !githubReady),
               )}
             </div>
           </div>
