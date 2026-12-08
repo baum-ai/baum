@@ -139,7 +139,7 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 	}
 	// A run that failed after saving its units still has them chosen among.
 	err = runner.Run(ctx, repository)
-	if ctx.Err() == nil {
+	if !errors.Is(ctx.Err(), context.Canceled) {
 		u.ran(repository, name, err)
 	}
 	return errors.Join(err, u.choose(ctx, repository, before))
@@ -184,7 +184,7 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 		}
 		// Connecting Linear runs its scopers (the daemon's Refresh).
 		err := runner.Run(ctx, repository)
-		if ctx.Err() == nil {
+		if !errors.Is(ctx.Err(), context.Canceled) {
 			u.ran(repository, name, err)
 		}
 		if err != nil && !errors.Is(err, linear.ErrNotConnected) {

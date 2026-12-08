@@ -554,4 +554,14 @@ func TestACombinedUnitWithSavedReviewsIsNotOpenedReadOnly(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"combined_into":{"id":"`+made[0].ID) {
 		t.Fatalf("combined unit %d %s", rec.Code, rec.Body)
 	}
+	// The unit it went into is shown no more: the combined unit's saved
+	// reviews open read only, as they lead nowhere.
+	if _, err := f.store.db.ExecContext(ctx, `UPDATE units SET chosen=0 WHERE id=?`, made[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := f.do(t, http.MethodGet, "/api/groups/"+made[1].ID, "")
+	var v View
+	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || !v.ReadOnly {
+		t.Fatalf("combined into a unit not shown: %d %s", status, raw)
+	}
 }

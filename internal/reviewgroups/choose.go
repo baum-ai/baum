@@ -279,7 +279,7 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 		return "The unit grouping more of the work wins."
 	case firmer > 0 && firmer+more > 0:
 		return "The firmer link wins: " + cmp.Or(scoperNames[won.Scoper], won.Scoper) + "."
-	case won.Chosen && won.Choice != "":
+	case won.Chosen && won.Choice != "" && !(lost.Chosen && lost.Choice != ""):
 		return "The unit chosen before stays."
 	case won.CreatedAt.Before(lost.CreatedAt):
 		return "The unit made first wins."

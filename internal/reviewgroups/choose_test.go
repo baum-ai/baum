@@ -645,12 +645,22 @@ func TestChooseSettledUnitsKeepDoneWorkInOneUnit(t *testing.T) {
 	if !slices.Equal(chosenIDs(got), []string{"i"}) || got[0].Choice != chosenOver(issue)+" The firmer link wins: Linear issue." {
 		t.Fatalf("two chosen: %+v", got)
 	}
-	// A feature chosen before keeps its done work from a new, less firm
-	// sprint, saying so.
-	feature := candidate("f", "feature", "Feature", 4)
-	feature.Choice = "No other unit holds its work."
-	got = Choose([]Unit{feature, candidate("w", "time_window", "Week", 4)}, openPulls())
-	if !slices.Equal(chosenIDs(got), []string{"f"}) || got[1].Choice != chosenOver(feature)+" The unit chosen before stays." {
-		t.Fatalf("firmer: %+v", got)
+	// A project chosen before keeps its done work from a new, firmer issue
+	// unit: done work stays where it was chosen.
+	project := candidate("p", "linear_project", "Project", 4)
+	project.Choice = "No other unit holds its work."
+	got = Choose([]Unit{project, candidate("n", "linear_issue", "New issue", 4)}, openPulls())
+	if !slices.Equal(chosenIDs(got), []string{"p"}) || got[1].Choice != chosenOver(project)+" The unit chosen before stays." {
+		t.Fatalf("less firm: %+v", got)
+	}
+	// Two chosen before, as firm and as big: the older keeps it, and the
+	// choice says so rather than that it was chosen before.
+	older := candidate("o", "session", "Older", 5)
+	older.Choice = "No other unit holds its work."
+	newer := candidate("y", "session", "Newer", 5)
+	newer.Choice, newer.CreatedAt = older.Choice, older.CreatedAt.Add(time.Hour)
+	got = Choose([]Unit{newer, older}, openPulls())
+	if !slices.Equal(chosenIDs(got), []string{"o"}) || got[0].Choice != chosenOver(older)+" The unit made first wins." {
+		t.Fatalf("as firm: %+v", got)
 	}
 }

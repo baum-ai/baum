@@ -561,7 +561,12 @@ they are always shown, as before.
   work one stays chosen), and a new unit sharing that work never takes it
   ("The unit chosen before stays."); only a unit a person changed does. One
   not chosen is taken last, so it is chosen again once no chosen unit holds
-  any of its work, as when the unit chosen over it was removed.
+  any of its work, as when the unit chosen over it was removed. So done
+  work stays where it was chosen, even a settled Linear project's from a
+  new issue unit: the one exception to an issue unit winning over its
+  project. Each piece of done work is in one chosen unit among the units
+  without open work; a unit with open work competes on that work only and
+  may share a merged pull request with a settled unit.
 - A unit of the person's that another was chosen over with `use` records
   the unit now holding its open work ("You chose another grouping over
   it." when none does), so its choice never names a unit chosen no more;
