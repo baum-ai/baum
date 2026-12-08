@@ -146,23 +146,31 @@ test("a code tile draws its hunk's diff, folds a long one and opens its file", a
   expect(errors).toEqual([]);
 });
 
-test("Files changed groups as a tree, by type or by feature, and remembers it", async ({
+test("Files changed filters its tree by kind and section, and remembers the kinds", async ({
   page,
 }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, `${PR7}${PLACES.find(([name]) => name === "code")![1]}`);
   const files = page.getByRole("navigation", { name: "Changed files" });
-  const by = page.getByRole("group", { name: "Group files by" });
-  await expect(by.getByRole("button", { name: "Tree" })).toHaveAttribute("aria-pressed", "true");
   await expect(files.getByRole("button", { name: "oss", exact: true })).toBeVisible();
-  await expect(files.getByText("Tests", { exact: true })).toHaveCount(0);
-  await by.getByRole("button", { name: "Type" }).click();
-  await expect(files.getByText("Tests", { exact: true })).toBeVisible();
+  await expect(files.getByRole("button", { name: /remote_test\.go/ })).toBeVisible();
+  const filter = page.locator('summary[aria-label^="Filter files"]');
+  await filter.click();
+  const menu = page.getByRole("menu", { name: "Show files" });
+  await menu.getByRole("menuitemcheckbox", { name: /^Tests/ }).click();
+  await expect(files.getByRole("button", { name: /remote_test\.go/ })).toHaveCount(0);
+  await expect(filter).toHaveAttribute("aria-label", /shown$/);
+  await page.keyboard.press("Escape");
   await page.reload();
-  await expect(by.getByRole("button", { name: "Type" })).toHaveAttribute("aria-pressed", "true");
-  await by.getByRole("button", { name: "Feature" }).click();
-  await expect(files.getByText("Pairing", { exact: true })).toBeVisible();
+  await expect(files.getByRole("button", { name: /remote_test\.go/ })).toHaveCount(0);
+  await filter.click();
+  await menu.getByRole("menuitemcheckbox", { name: /^Pairing/ }).hover();
+  await menu.getByRole("button", { name: "Only Pairing" }).click();
+  await expect(files.getByRole("button", { name: /relay\.go/ })).toHaveCount(0);
+  await menu.getByRole("button", { name: "Show all" }).click();
+  await expect(files.getByRole("button", { name: /remote_test\.go/ })).toBeVisible();
+  await page.keyboard.press("Escape");
   await files
     .getByRole("button", { name: /relay\.go/ })
     .first()

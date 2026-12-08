@@ -441,8 +441,8 @@ export function commentSelection(
 
 // ---------- the Code tab ----------
 
-type FileGroup = "Code" | "Tests" | "Docs" | "Config" | "Generated";
-const FILE_GROUPS: FileGroup[] = ["Code", "Tests", "Docs", "Config", "Generated"];
+export type FileGroup = "Code" | "Tests" | "Docs" | "Config" | "Generated";
+export const FILE_GROUPS: FileGroup[] = ["Code", "Tests", "Docs", "Config", "Generated"];
 
 const GROUP_OF_ROLE: Record<HunkRole, FileGroup> = {
   code: "Code",
@@ -499,72 +499,27 @@ export function shownFile(files: ViewFile[], asked: string | null): ViewFile | u
   );
 }
 
-/** How the Files changed list groups the files: by what they are, in a tree of
- *  the directories they are in, or by the section that explains them. The tree
- *  is stored as `folder`, as it was named before it was a tree. */
-export type FileGrouping = "type" | "folder" | "feature";
-
-export const FILE_GROUPINGS: { value: FileGrouping; label: string }[] = [
-  { value: "folder", label: "Tree" },
-  { value: "type", label: "Type" },
-  { value: "feature", label: "Feature" },
-];
-
-const NO_SECTION = "Not in a section";
-
-/** One heading of the file list and the files under it. A file explained by
- *  several sections is under each of them. */
-export type FileGroupRow = {
-  key: string;
-  title: string;
-  files: ViewFile[];
-  /** The title is a section's, which may carry inline markdown. */
-  markdown?: boolean;
-  /** The generated files, which stay folded until opened. */
-  generated?: boolean;
+/** Which changed files the Files changed list shows: none of the kinds in
+ *  `hidden`, and none whose every section is in `hiddenSections`
+ *  (`NO_SECTION` stands for the files no section explains). */
+export type FileFilter = {
+  hidden: ReadonlySet<FileGroup>;
+  hiddenSections: ReadonlySet<string>;
 };
 
-/** The changed files in the groups of a grouping: the type groups in their
- *  fixed order, or the sections in the list's order with the files of no
- *  section last. Groups without files are left out. (The tree has no groups:
- *  see `buildFileTree`.) */
-export function groupFiles(
-  files: ViewFile[],
-  grouping: Exclude<FileGrouping, "folder">,
-  sections: ListedSection[],
-): FileGroupRow[] {
-  if (grouping === "feature") {
-    const rows = sections.flatMap((section): FileGroupRow[] => {
-      const members = files.filter((file) => file.sections.includes(section.id));
-      return members.length > 0
-        ? [
-            {
-              key: `feature:${section.id}`,
-              title: section.title,
-              files: members,
-              markdown: true,
-            },
-          ]
-        : [];
-    });
-    const loose = files.filter((file) => file.sections.length === 0);
-    return loose.length > 0
-      ? [...rows, { key: "feature:", title: NO_SECTION, files: loose }]
-      : rows;
-  }
-  return FILE_GROUPS.flatMap((group): FileGroupRow[] => {
-    const members = files.filter((file) => file.group === group);
-    return members.length > 0
-      ? [
-          {
-            key: `type:${group}`,
-            title: group,
-            files: members,
-            ...(group === "Generated" ? { generated: true } : {}),
-          },
-        ]
-      : [];
-  });
+export const NO_SECTION = "";
+
+export const EVERY_FILE: FileFilter = { hidden: new Set(), hiddenSections: new Set() };
+
+export function keptFiles(files: ViewFile[], filter: FileFilter): ViewFile[] {
+  if (filter.hidden.size === 0 && filter.hiddenSections.size === 0) return files;
+  return files.filter(
+    (file) =>
+      !filter.hidden.has(file.group) &&
+      (file.sections.length === 0
+        ? !filter.hiddenSections.has(NO_SECTION)
+        : file.sections.some((id) => !filter.hiddenSections.has(id))),
+  );
 }
 
 // ---------- the overview ----------

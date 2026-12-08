@@ -10,7 +10,7 @@ import { RepositoryFileSourceContext } from "../repository-file-source";
 import type { TileContext } from "../tiles/types";
 import { parseReviewV2, type ReviewV2 } from "./document";
 import { REVIEW_1303, review1303 } from "./fixture-1303";
-import { setFileGrouping } from "./file-grouping";
+import { resetFileFilter } from "./file-filter";
 import { decisionChecks, reviewOf, type ViewTile } from "./model";
 import { steppableViews, useSectionViewKeys, viewKeyStep } from "./section-views";
 import { COMPARED_PANE } from "@baum/viewer/components/review-history";
@@ -73,8 +73,8 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   document.body.replaceChildren();
-  // Forget a grouping held for the page while storage was refused.
-  setFileGrouping("type");
+  // Forget a filter held for the page while storage was refused.
+  resetFileFilter();
   localStorage.clear();
   layout.howItWorks = "one_page";
 });
@@ -1050,94 +1050,81 @@ describe("a section's views", () => {
 });
 
 describe("Code", () => {
-  const switcher = (container: HTMLElement) =>
-    panel(container).querySelector<HTMLElement>('[role="group"][aria-label="Group files by"]')!;
+  const filterButton = (container: HTMLElement) =>
+    panel(container).querySelector<HTMLElement>('summary[aria-label^="Filter files"]')!;
+  const choice = (container: HTMLElement, name: string) =>
+    [...panel(container).querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+      (each) => each.querySelector(".filter-menu-label")?.textContent === name,
+    )!;
+  const fileRows = (container: HTMLElement) =>
+    [...filesNav(container).querySelectorAll<HTMLElement>("li[title]")].map((each) => each.title);
   const filesNav = (container: HTMLElement) =>
     panel(container).querySelector<HTMLElement>('nav[aria-label="Changed files"]')!;
-  const headings = (container: HTMLElement) =>
-    [...filesNav(container).querySelectorAll<HTMLElement>("p")].map((each) => each.textContent);
-
   const directories = (container: HTMLElement) =>
     [...filesNav(container).querySelectorAll<HTMLElement>("button[aria-expanded]")].map(
       (each) => each.textContent,
     );
 
-  it("groups as a tree, by type or by feature, from a switch above the list", async () => {
+  it("lists the files as a tree, with a filter beside the search", async () => {
     const container = await page("pane=tile&tile=code");
-    expect(
-      [...switcher(container).querySelectorAll("button")].map((each) => [
-        each.textContent,
-        each.getAttribute("aria-pressed"),
-      ]),
-    ).toEqual([
-      ["Tree", "true"],
-      ["Type", "false"],
-      ["Feature", "false"],
-    ]);
-    const folders = directories(container);
-    expect(folders).toEqual(["oss", "internal", "cli", "remote", "uiserver"]);
-    expect(headings(container)).not.toContain("Code");
+    expect(directories(container)).toEqual(["oss", "internal", "cli", "remote", "uiserver"]);
     // Under a directory, files are listed by name alone.
     expect(filesNav(container).textContent).toContain("relay.go");
     expect(
       filesNav(container).querySelector('[title="oss/internal/remote/relay.go"]'),
     ).not.toBeNull();
-
-    await click(button(switcher(container), "Type"));
-    expect(button(switcher(container), "Type").getAttribute("aria-pressed")).toBe("true");
-    expect(headings(container)).toEqual(["Code", "Tests", "Docs"]);
-
-    await click(button(switcher(container), "Feature"));
-    const features = headings(container);
-    expect(features.slice(0, 2)).toEqual(["Pairing", "Relay connection"]);
-    expect(features.at(-1)).toBe("Dependencies");
-    expect(features).not.toContain("Not in a section");
+    expect(panel(container).querySelector('[aria-label="Group files by"]')).toBeNull();
+    expect(filterButton(container).getAttribute("aria-label")).toBe("Filter files");
+    // It opens on the first file that is not generated.
+    expect(panel(container).querySelector("#review-view-file")?.getAttribute("aria-label")).toBe(
+      "oss/internal/uiserver/remote.go",
+    );
   });
 
-  it("puts a file no section explains under Not in a section, last", async () => {
-    const without: ReviewV2 = {
-      ...REVIEW_1303,
-      sections: REVIEW_1303.sections.map((each) =>
-        each.id === "sec_deps" ? { ...each, hunks: [] } : each,
-      ),
-    };
-    localStorage.setItem("baum.review.fileGrouping", "feature");
-    const container = await page("pane=tile&tile=code", review1303(without));
-    const features = headings(container);
-    expect(features.at(-1)).toBe("Not in a section");
-    expect(features).not.toContain("Dependencies");
-    const loose = [...filesNav(container).querySelectorAll("li")].filter(
-      (each) => each.title === "oss/go.sum",
-    );
-    expect(loose).toHaveLength(1);
-  });
-
-  it("lists a file under every section that explains it, marking each", async () => {
-    const container = await page(
-      "pane=tile&tile=code&tile_item=oss%2Finternal%2Fremote%2Frelay.go",
-    );
-    await click(button(switcher(container), "Feature"));
-    const rows = [...filesNav(container).querySelectorAll<HTMLElement>("li")].filter(
-      (each) => each.title === "oss/internal/remote/relay.go",
-    );
-    expect(rows.length).toBeGreaterThanOrEqual(1);
-    for (const row of rows)
-      expect(row.querySelector("button")?.getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("remembers the grouping for the next page", async () => {
+  it("leaves out a kind of file, and remembers it for the next page", async () => {
     const container = await page("pane=tile&tile=code");
-    await click(button(switcher(container), "Type"));
-    expect(localStorage.getItem("baum.review.fileGrouping")).toBe("type");
+    const all = fileRows(container);
+    expect(all.some((path) => path.endsWith("_test.go"))).toBe(true);
+    await click(filterButton(container));
+    expect(choice(container, "Tests").getAttribute("aria-checked")).toBe("true");
+    await click(choice(container, "Tests"));
+    expect(choice(container, "Tests").getAttribute("aria-checked")).toBe("false");
+    const kept = fileRows(container);
+    expect(kept.some((path) => path.endsWith("_test.go"))).toBe(false);
+    expect(filterButton(container).getAttribute("aria-label")).toBe(
+      `Filter files, ${kept.length} of ${all.length} shown`,
+    );
+    expect(localStorage.getItem("baum.review.hiddenFileKinds")).toBe('["Tests"]');
     act(() => root?.unmount());
     const again = await page("pane=tile&tile=code");
-    expect(button(switcher(again), "Type").getAttribute("aria-pressed")).toBe("true");
+    expect(fileRows(again)).toEqual(kept);
   });
 
-  it("reads a stored folder grouping as the tree", async () => {
-    localStorage.setItem("baum.review.fileGrouping", "folder");
+  it("shows one section's files alone with Only, and every file again with Show all", async () => {
     const container = await page("pane=tile&tile=code");
-    expect(button(switcher(container), "Tree").getAttribute("aria-pressed")).toBe("true");
+    const all = fileRows(container);
+    await click(filterButton(container));
+    const relay = choice(container, "Relay connection");
+    const count = Number(relay.querySelector(".filter-menu-count")?.textContent);
+    await click(relay.querySelector<HTMLElement>("button")!);
+    expect(fileRows(container)).toHaveLength(count);
+    expect(choice(container, "Relay connection").getAttribute("aria-checked")).toBe("true");
+    expect(choice(container, "Pairing").getAttribute("aria-checked")).toBe("false");
+    await click(button(panel(container), "Show all"));
+    expect(fileRows(container)).toEqual(all);
+  });
+
+  it("says when the filter leaves no file, with a way back", async () => {
+    const container = await page("pane=tile&tile=code");
+    await click(filterButton(container));
+    for (const kind of ["Code", "Tests", "Docs", "Generated"]) {
+      const row = choice(container, kind);
+      if (row) await click(row);
+    }
+    expect(fileRows(container)).toEqual([]);
+    expect(filesNav(container).textContent).toContain("No files match");
+    await click(button(filesNav(container), "Show all files"));
+    expect(fileRows(container).length).toBeGreaterThan(0);
   });
 
   it("keeps working where storage is refused", async () => {
@@ -1149,29 +1136,13 @@ describe("Code", () => {
     });
     try {
       const container = await page("pane=tile&tile=code");
-      expect(button(switcher(container), "Tree").getAttribute("aria-pressed")).toBe("true");
-      await click(button(switcher(container), "Type"));
-      expect(button(switcher(container), "Type").getAttribute("aria-pressed")).toBe("true");
+      await click(filterButton(container));
+      await click(choice(container, "Tests"));
+      expect(fileRows(container).some((path) => path.endsWith("_test.go"))).toBe(false);
     } finally {
       getItem.mockRestore();
       setItem.mockRestore();
     }
-  });
-
-  it("lists the files grouped, generated ones folded", async () => {
-    localStorage.setItem("baum.review.fileGrouping", "type");
-    const container = await page("pane=tile&tile=code");
-    const list = panel(container).querySelector<HTMLElement>('nav[aria-label="Changed files"]')!;
-    expect(list.textContent).toContain("Code");
-    expect(list.textContent).toContain("Tests");
-    expect(list.textContent).toContain("Docs");
-    expect(list.textContent).not.toContain("go.sum");
-    await click(button(list, "Generated"));
-    expect(list.textContent).toContain("go.sum");
-    // It opens on the first file that is not generated.
-    expect(panel(container).querySelector("#review-view-file")?.getAttribute("aria-label")).toBe(
-      "oss/internal/uiserver/remote.go",
-    );
   });
 
   it("names where a file is explained in its header, with nothing under its hunks", async () => {
@@ -1240,7 +1211,7 @@ describe("Code", () => {
     expect(remote.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("narrows every grouping to the files a search matches, and Enter opens one", async () => {
+  it("narrows the tree to the files a search matches, and Enter opens one", async () => {
     const container = await page("pane=tile&tile=code");
     const nav = filesNav(container);
     await type(searchField(container), "remote relay");
@@ -1249,9 +1220,6 @@ describe("Code", () => {
     expect(directories(container)).toEqual(["oss/internal/remote"]);
     await press(searchField(container), "Enter");
     expect(search.get("tile_item")).toBe("oss/internal/remote/relay.go");
-    await click(button(switcher(container), "Type"));
-    expect(nav.textContent).toContain("relay.go");
-    expect(nav.textContent).not.toContain("devices.go");
     await type(searchField(container), "zzz-nothing");
     expect(nav.textContent).toContain("No files match");
     await press(searchField(container), "Escape");
@@ -2417,64 +2385,69 @@ describe("a section's body", () => {
 describe("j and k on Files changed", () => {
   const nav = (container: HTMLElement) =>
     pane(container).querySelector<HTMLElement>('nav[aria-label="Changed files"]')!;
-  /** The files in the order the list shows them, a file under several
-   *  headings at its first. */
-  const listed = (container: HTMLElement) => [
-    ...new Set(
-      [...nav(container).querySelectorAll<HTMLElement>("li[title]")].map(
-        (row) => row.getAttribute("title")!,
-      ),
-    ),
-  ];
+  /** The files in the order the tree shows them. */
+  const listed = (container: HTMLElement) =>
+    [...nav(container).querySelectorAll<HTMLElement>("li[title]")].map(
+      (row) => row.getAttribute("title")!,
+    );
   const openFile = (container: HTMLElement) =>
     pane(container).querySelector("#review-view-file")?.getAttribute("aria-label");
   const key = (direction: "next" | "previous") =>
     act(async () => {
       steps.current?.item?.[direction]?.go();
     });
+  const hideTests = async (container: HTMLElement) => {
+    await click(pane(container).querySelector<HTMLElement>('summary[aria-label^="Filter files"]')!);
+    const tests = [
+      ...pane(container).querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+    ].find((each) => each.querySelector(".filter-menu-label")?.textContent === "Tests")!;
+    await click(tests);
+  };
 
-  it.each(["Tree", "Type", "Feature"])(
-    "steps through the files in %s order and stops at the ends",
-    async (mode) => {
-      const container = await page("pane=tile&tile=code");
-      await click(button(nav(container).querySelector<HTMLElement>('[role="group"]')!, mode));
-      // Generated files are in the order too, and open with their group.
-      const generated = [...nav(container).querySelectorAll<HTMLElement>("button")].find((each) =>
-        each.textContent?.startsWith("Generated"),
-      );
-      if (generated) await click(generated);
-      const order = listed(container);
-      expect(order.length).toBeGreaterThan(3);
-      // Open the first file as a click on its row does.
-      await click(nav(container).querySelector<HTMLElement>(`li[title="${order[0]}"] button`)!);
-      expect(openFile(container)).toBe(order[0]);
-      await key("previous");
-      expect(openFile(container)).toBe(order[0]);
-      for (const path of order.slice(1)) {
-        await key("next");
-        expect(openFile(container)).toBe(path);
-        // Its row is marked.
-        expect(
-          nav(container).querySelector(`li[title="${path}"] button`)?.getAttribute("aria-pressed"),
-        ).toBe("true");
-      }
-      await key("next");
-      expect(openFile(container)).toBe(order.at(-1));
-      await key("previous");
-      expect(openFile(container)).toBe(order.at(-2));
-    },
-  );
-
-  it("follows a grouping switched on the page", async () => {
+  it("steps through the files in the tree's order and stops at the ends", async () => {
     const container = await page("pane=tile&tile=code");
-    const tree = listed(container);
-    await click(nav(container).querySelector<HTMLElement>(`li[title="${tree[0]}"] button`)!);
-    await click(button(nav(container).querySelector<HTMLElement>('[role="group"]')!, "Type"));
-    const type = listed(container);
-    expect(type).not.toEqual(tree);
-    await click(nav(container).querySelector<HTMLElement>(`li[title="${type[1]}"] button`)!);
+    const order = listed(container);
+    expect(order.length).toBeGreaterThan(3);
+    // Open the first file as a click on its row does.
+    await click(nav(container).querySelector<HTMLElement>(`li[title="${order[0]}"] button`)!);
+    expect(openFile(container)).toBe(order[0]);
+    await key("previous");
+    expect(openFile(container)).toBe(order[0]);
+    for (const path of order.slice(1)) {
+      await key("next");
+      expect(openFile(container)).toBe(path);
+      // Its row is marked.
+      expect(
+        nav(container).querySelector(`li[title="${path}"] button`)?.getAttribute("aria-pressed"),
+      ).toBe("true");
+    }
     await key("next");
-    expect(openFile(container)).toBe(type[2]);
+    expect(openFile(container)).toBe(order.at(-1));
+    await key("previous");
+    expect(openFile(container)).toBe(order.at(-2));
+  });
+
+  it("steps over the files a filter changed on the page leaves out", async () => {
+    const container = await page("pane=tile&tile=code");
+    const all = listed(container);
+    await hideTests(container);
+    const kept = listed(container);
+    expect(kept.length).toBeLessThan(all.length);
+    await click(nav(container).querySelector<HTMLElement>(`li[title="${kept[0]}"] button`)!);
+    for (const path of kept.slice(1)) {
+      await key("next");
+      expect(openFile(container)).toBe(path);
+    }
+  });
+
+  it("goes from a file the filter leaves out to the first file shown", async () => {
+    const container = await page(
+      "pane=tile&tile=code&tile_item=oss%2Finternal%2Fuiserver%2Fremote_test.go",
+    );
+    await hideTests(container);
+    expect(openFile(container)).toBe("oss/internal/uiserver/remote_test.go");
+    await key("next");
+    expect(openFile(container)).toBe(listed(container)[0]);
   });
 
   it("keeps marking blocks on a section", async () => {

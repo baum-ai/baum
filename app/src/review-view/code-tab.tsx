@@ -17,7 +17,7 @@ import { fieldClassName } from "@baum/viewer/components/primitive-classes";
 import { JumpLink } from "@baum/viewer/components/review-parts";
 import type { ReviewPlaceContext } from "@baum/viewer/components/review-viewer";
 import { NavRow } from "./nav-row";
-import { Button, SegmentedControl } from "@baum/viewer/components/ui";
+import { Button } from "@baum/viewer/components/ui";
 import { codeDiffHunk, indexedHunkFromFilePatch } from "@baum/viewer/patch";
 import { hunkUrl, type IndexedHunk, type ReviewDocument } from "@baum/viewer/review-document";
 import { LoadingStatus } from "../nine-dots";
@@ -37,22 +37,14 @@ import { rememberHunkDiff } from "../comment-at";
 import { MAC } from "../shortcuts";
 import { FindBar } from "./find-bar";
 import { filterFiles, matchPath } from "./file-search";
-import { useFileGrouping } from "./file-grouping";
+import { useFileFilter } from "./file-filter";
+import { FileFilterButton } from "./file-filter-menu";
 import { buildFileTree, treeFiles, visibleRows, type TreeRow } from "./file-tree";
 import { REVIEW_BAR_PX } from "@baum/viewer/components/review-header";
 import { scrollerOf } from "@baum/viewer/components/scroller";
-import {
-  FILE_GROUPINGS,
-  groupFiles,
-  selectionOf,
-  type FileGroupRow,
-  type FileGrouping,
-  type ListedSection,
-  type ViewFile,
-} from "./model";
+import { EVERY_FILE, keptFiles, selectionOf, type ListedSection, type ViewFile } from "./model";
 
 const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const folder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
 /** Brings `row` into view in the list that scrolls it, and only that list:
  *  the page and the panel around it stay where they are. */
@@ -96,10 +88,10 @@ const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
-/** Files changed: every changed file, as a tree, by type or by feature, in a
- *  list beside the one open, whose diff's header says which sections explain
- *  it. Generated files stay folded in the Type grouping. The list holds its
- *  place while the diff scrolls; a search narrows it, and a find bar searches
+/** Files changed: every changed file as a tree, in a list beside the one
+ *  open, whose diff's header says which sections explain it. The list holds
+ *  its place while the diff scrolls; the filter beside its search leaves out
+ *  kinds of file or sections, a search narrows it, and a find bar searches
  *  the open file's code. */
 export function CodeTab({
   document,
@@ -125,16 +117,10 @@ export function CodeTab({
 }) {
   const hosted = useCodeIntel();
   const intel = historical ? null : hosted;
-  const [grouping, setGrouping] = useFileGrouping();
-  const [generatedOpen, setGeneratedOpen] = useState(file?.group === "Generated");
-  // A generated file opened by the keys shows its row.
-  const generatedShown = file?.group === "Generated";
-  useEffect(() => {
-    if (generatedShown) setGeneratedOpen(true);
-  }, [generatedShown]);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const foldKey = `${document.review.repository}#${document.review.pull_request}`;
+  const [filter, setFilter] = useFileFilter(foldKey);
   const [closed, setClosedState] = useState<ReadonlySet<string>>(
     () => closedFolds.get(foldKey) ?? new Set(),
   );
@@ -164,28 +150,19 @@ export function CodeTab({
   const [findAsk, setFindAsk] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const searching = query.trim() !== "";
-  const matched = useMemo(() => filterFiles(files, query), [files, query]);
+  const kept = useMemo(() => keptFiles(files, filter), [files, filter]);
+  const filtered = kept.length < files.length;
+  const matched = useMemo(() => filterFiles(kept, query), [kept, query]);
   const tree = useMemo(() => buildFileTree(matched), [matched]);
-  const groups = useMemo(
-    () => (grouping === "folder" ? [] : groupFiles(matched, grouping, list)),
-    [matched, grouping, list],
-  );
   const openPath = file?.path;
   // The tree's rows: a search opens every directory with a match.
   const rows = useMemo(
-    () =>
-      grouping === "folder" ? visibleRows(tree, (dir) => searching || !closed.has(dir.path)) : [],
-    [grouping, tree, closed, searching],
+    () => visibleRows(tree, (dir) => searching || !closed.has(dir.path)),
+    [tree, closed, searching],
   );
   // The files in the order the list shows them: what the search's arrows and
   // Enter go through.
-  const ordered = useMemo(() => {
-    if (grouping === "folder") return treeFiles(tree);
-    const seen = new Set<string>();
-    return groups
-      .flatMap((group) => group.files)
-      .filter((each) => !seen.has(each.path) && seen.add(each.path));
-  }, [grouping, tree, groups]);
+  const ordered = useMemo(() => treeFiles(tree), [tree]);
   const at = Math.min(cursor, Math.max(ordered.length - 1, 0));
   const cursorPath = searching ? ordered[at]?.path : undefined;
   // The list holds its place while the diff scrolls, so a file opened from
@@ -293,11 +270,11 @@ export function CodeTab({
     shownPath.current = openPath;
     if (opened && !target?.line) showTop();
     if (!nav || !row) return;
-    // Opening the first file takes the list back to its top, with its
-    // group's label; a regrouping or the Generated group opening does not.
+    // Opening the first file takes the list back to its top; a change of
+    // the filter does not.
     if (opened && row === nav.querySelector(":scope li [aria-pressed]")) nav.scrollTo?.({ top: 0 });
     else revealIn(nav, row);
-  }, [openPath, grouping, generatedOpen]);
+  }, [openPath, filter]);
   // The search's row stays in view as the arrows move it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the cursor's change moves the marked row
   useEffect(() => {
@@ -415,37 +392,38 @@ export function CodeTab({
           className="-m-1 min-w-0 scroll-py-1 space-y-3 self-start overflow-y-auto p-1 @max-lg:max-h-[22vh] @lg:sticky @lg:top-12 @lg:max-h-[var(--files-max,70vh)] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-sm [&::-webkit-scrollbar-thumb]:bg-(--text-tertiary)"
         >
           <IntelStatusLine />
-          <div className="relative">
-            <SearchIcon
-              size={14}
-              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tertiary"
-            />
-            <input
-              ref={search}
-              type="search"
-              aria-label="Search changed files"
-              placeholder="Search files"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setCursor(0);
-              }}
-              onKeyDown={onSearchKey}
-              className={cn(fieldClassName(), "w-full py-1 pl-8 text-base")}
-            />
+          <div className="flex items-center gap-1.5">
+            <div className="relative min-w-0 flex-1">
+              <SearchIcon
+                size={14}
+                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tertiary"
+              />
+              <input
+                ref={search}
+                type="search"
+                aria-label="Search changed files"
+                placeholder="Search files"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setCursor(0);
+                }}
+                onKeyDown={onSearchKey}
+                className={cn(fieldClassName(), "w-full py-1 pl-8 text-base")}
+              />
+            </div>
+            <FileFilterButton files={files} list={list} filter={filter} onChange={setFilter} />
           </div>
-          <SegmentedControl<FileGrouping>
-            label="Group files by"
-            value={grouping}
-            items={FILE_GROUPINGS}
-            onChange={setGrouping}
-            className="w-full [&>button]:flex-1"
-          />
-          {searching && ordered.length === 0 ? (
-            <p role="status" className="px-2.5 text-base text-secondary">
-              No files match
-            </p>
-          ) : grouping === "folder" ? (
+          {ordered.length === 0 && (searching || filtered) ? (
+            <div role="status" className="space-y-2 px-2.5 text-base text-secondary">
+              <p>No files match</p>
+              {filtered ? (
+                <Button variant="secondary" size="compact" onClick={() => setFilter(EVERY_FILE)}>
+                  Show all files
+                </Button>
+              ) : null}
+            </div>
+          ) : (
             <FileTree
               rows={rows}
               openPath={openPath}
@@ -456,41 +434,6 @@ export function CodeTab({
               onToggle={toggle}
               canFold={!searching}
             />
-          ) : (
-            groups.map((group) => {
-              const folded = group.generated && !generatedOpen && !searching;
-              return (
-                <div key={group.key} className="min-w-0">
-                  {group.generated ? (
-                    <GeneratedToggle
-                      open={!folded}
-                      files={group.files.length}
-                      onToggle={() => setGeneratedOpen((value) => !value)}
-                      className="px-2.5 pb-1.5"
-                    />
-                  ) : (
-                    <GroupHeading group={group} grouping={grouping} />
-                  )}
-                  {folded ? null : (
-                    <ul className="flex flex-col gap-0.5">
-                      {group.files.map((member) => (
-                        <li key={member.path} className="min-w-0" title={member.path}>
-                          <FileRow
-                            file={member}
-                            showFolder
-                            active={member.path === openPath}
-                            cursor={member.path === cursorPath}
-                            marks={marksOf(member.path)}
-                            controls={controls}
-                            onSelect={() => open(member.path)}
-                          />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              );
-            })
           )}
         </nav>
         <div ref={column} className="min-w-0">
@@ -619,7 +562,6 @@ function FileTree({
             ) : (
               <FileRow
                 file={node.file}
-                showFolder={false}
                 active={node.file.path === openPath}
                 cursor={node.file.path === cursorPath}
                 marks={marksOf(node.file.path)}
@@ -634,22 +576,9 @@ function FileTree({
   );
 }
 
-function GroupHeading({ group, grouping }: { group: FileGroupRow; grouping: FileGrouping }) {
-  const className = "px-2.5 pb-1.5";
-  if (grouping === "feature")
-    return (
-      <p className={cn("text-xs leading-snug font-medium text-secondary", className)}>
-        {group.markdown ? <InlineMarkdown>{group.title}</InlineMarkdown> : group.title}
-      </p>
-    );
-  return <p className={cn(CARD_LABEL, className)}>{group.title}</p>;
-}
-
-/** A changed file in the list: its name, where it is (unless the heading says),
- *  and what changed in it. */
+/** A changed file in the tree: its name and what changed in it. */
 function FileRow({
   file,
-  showFolder,
   active,
   cursor,
   marks,
@@ -657,7 +586,6 @@ function FileRow({
   onSelect,
 }: {
   file: ViewFile;
-  showFolder: boolean;
   active: boolean;
   cursor: boolean;
   marks: ReadonlySet<number> | undefined;
@@ -669,7 +597,6 @@ function FileRow({
   return (
     <NavRow
       title={basename(file.path)}
-      line={showFolder ? folder(file.path) || "/" : undefined}
       aside={
         added + removed > 0 ? (
           <span className="tabular-nums">
