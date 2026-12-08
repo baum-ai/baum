@@ -346,7 +346,8 @@ it("says on Agent sessions when session goals are not read, and follows the sett
         </DecisionsRevision.Provider>,
       ),
     );
-  const row = () => node.querySelector("#repository-unit-scoper-session")!.closest(".settings-row")!;
+  const row = () =>
+    node.querySelector("#repository-unit-scoper-session")!.closest(".settings-row")!;
   await draw(0);
   expect(row().textContent).toContain("Extract session goals is off in Settings › Reviews");
   decisions = { enabled: false, scope: true };

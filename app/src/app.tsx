@@ -1883,22 +1883,22 @@ function Workspace({ url }: { url: UrlState }) {
           ) : page === "repositories" && openRepository ? (
             // Its Reviews section follows the global data extraction settings.
             <DecisionsRevision.Provider value={decisionsTick}>
-            <RepositoryPage
-              name={openRepository}
-              repositories={picked}
-              loading={loading && revision === 0}
-              automatic={automatic}
-              changed={reload}
-              section={repositorySection(url.search.get("section"))}
-              setSection={(section) =>
-                url.update((current) => {
-                  if (section === "reviews") current.delete("section");
-                  else current.set("section", section);
-                  return current;
-                })
-              }
-              Link={LocalLink}
-            />
+              <RepositoryPage
+                name={openRepository}
+                repositories={picked}
+                loading={loading && revision === 0}
+                automatic={automatic}
+                changed={reload}
+                section={repositorySection(url.search.get("section"))}
+                setSection={(section) =>
+                  url.update((current) => {
+                    if (section === "reviews") current.delete("section");
+                    else current.set("section", section);
+                    return current;
+                  })
+                }
+                Link={LocalLink}
+              />
             </DecisionsRevision.Provider>
           ) : page === "repositories" ? (
             <RepositoriesPage
