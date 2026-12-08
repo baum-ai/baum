@@ -1019,7 +1019,9 @@ leaves the signals the store holds (pull requests, commits, decisions).
   times per fingerprint; the earlier scope stays meanwhile. One extraction
   runs at a time.
 - **Gate.** It runs where decision capture runs (Gate, above) unless
-  `preferences.decisions.scope` is false. It is on by default.
+  `preferences.decisions.scope` is false (Settings' "Extract session goals"
+  switch). It is on by default. While it is off the session scoper leaves
+  the repository's session units as they are, no longer updated.
 - **The call.** Backend, model, reservation and ledger are capture's (steps
   6 to 8), as a plain completion without tools, bounded to 2 minutes. The
   ledger records it with stage `session_scope`, item

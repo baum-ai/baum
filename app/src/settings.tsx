@@ -860,16 +860,19 @@ function ModelField({
   backend,
   value,
   disabled,
+  agentDefault,
   onChange,
 }: {
   id: string;
   backend: string;
   value: string;
   disabled?: boolean;
+  /** Offers "Agent default" first, an empty model: the agent picks its own. */
+  agentDefault?: boolean;
   onChange: (next: string) => void;
 }) {
   const presets = modelPresets[backend] ?? [];
-  const [custom, setCustom] = useState(!presets.includes(value));
+  const [custom, setCustom] = useState(!presets.includes(value) && !(agentDefault && !value));
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const commit = () => {
@@ -891,6 +894,7 @@ function ModelField({
           else onChange(next);
         }}
       >
+        {agentDefault ? <option value="">Agent default</option> : null}
         {presets.map((model) => (
           <option key={model} value={model}>
             {modelName(model)}
@@ -1213,9 +1217,10 @@ function HowItWorksRow() {
 
 /** A choice of an agent of its own beside the reviews' (fixes, unit
  *  reviews): the Agent row, "Same as reviews (agent · model)" or Claude Code
- *  or Codex, and with one of its own the Model row with its effort. A new
- *  agent starts on its first model and keeps the effort; following the
- *  reviews again drops both. */
+ *  or Codex, and with one of its own the Model row with its effort. An empty
+ *  model shows as "Agent default", the agent's own, which is what runs. A new
+ *  agent starts on its default and keeps the effort; following the reviews
+ *  again drops both. */
 function OwnAgentRows({
   id,
   defaults,
@@ -1248,11 +1253,7 @@ function OwnAgentRows({
           same={`Same as reviews (${reviewAgent})`}
           signedOut={signedOut}
           onChange={(backend) =>
-            change({
-              backend,
-              model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
-              effort: backend ? draft.effort : "",
-            })
+            change({ backend, model: "", effort: backend ? draft.effort : "" })
           }
         />
       </SettingRow>
@@ -1264,6 +1265,7 @@ function OwnAgentRows({
               id={`${id}-model`}
               backend={draft.backend}
               value={draft.model}
+              agentDefault
               onChange={(model) => change({ ...draft, model })}
             />
             <EffortSelect
@@ -1295,7 +1297,7 @@ function FixesSection({
   const savedBackend = defaults.fix_backend ?? "";
   const saved = {
     backend: savedBackend,
-    model: savedBackend ? defaults.fix_model || (modelPresets[savedBackend]?.[0] ?? "") : "",
+    model: savedBackend ? (defaults.fix_model ?? "") : "",
     effort: savedBackend ? (defaults.fix_effort ?? "") : "",
     claude_config_dir: savedBackend ? (defaults.fix_claude_config_dir ?? "") : "",
     codex_home: savedBackend ? (defaults.fix_codex_home ?? "") : "",
@@ -1465,7 +1467,7 @@ function UnitReviewsSection({
   const savedBackend = defaults.unit_backend ?? "";
   const saved = {
     backend: savedBackend,
-    model: savedBackend ? defaults.unit_model || (modelPresets[savedBackend]?.[0] ?? "") : "",
+    model: savedBackend ? (defaults.unit_model ?? "") : "",
     effort: savedBackend ? (defaults.unit_effort ?? "") : "",
   };
   const key = JSON.stringify(saved);
@@ -2743,6 +2745,7 @@ function DecisionSettingsSection({
   // the agent's default.
   const choice = saved && {
     enabled: saved.enabled,
+    scope: saved.scope ?? true,
     backend: saved.backend,
     model: saved.model,
     effort: saved.effort ?? "",
@@ -2767,6 +2770,7 @@ function DecisionSettingsSection({
     const model = next.model === decisionModelDefaults[resolve(next.backend)] ? "" : next.model;
     save({
       enabled: next.enabled,
+      scope: next.scope,
       backend: next.backend,
       model,
       effort: next.effort,
@@ -2805,6 +2809,21 @@ function DecisionSettingsSection({
             className="local-switch"
             checked={draft.enabled}
             onChange={(event) => change({ enabled: event.target.checked })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Extract session goals"
+          htmlFor="decisions-scope"
+          detail="Reads what each agent session set out to do, in every repository, to group its pull requests into review units. Turned off, existing session units stay but are no longer updated. A repository's Agent sessions grouping only hides its session units."
+        >
+          <input
+            id="decisions-scope"
+            type="checkbox"
+            role="switch"
+            className="local-switch"
+            checked={draft.scope}
+            disabled={off}
+            onChange={(event) => change({ scope: event.target.checked })}
           />
         </SettingRow>
         <SettingRow

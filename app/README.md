@@ -2197,7 +2197,9 @@ and puts the control back. **Fixes** chooses the agent that fixes: "Same as
 reviews (agent · model)" (the default) or Claude Code or Codex, then a model
 and a reasoning effort, sent as `fix_backend`, `fix_model` and `fix_effort`
 (`""` returns to the reviews', effort included) and reported by `GET
-api/settings`. A chosen fix agent applies in every repository. A
+api/settings`. Its Model list starts with "Agent default", an empty
+`fix_model`: the agent then runs its own default model, so a chosen agent
+starts there and an empty saved model shows as that, never as a preset. A chosen fix agent applies in every repository. A
 **Network access** switch (on by default) is sent alone as `fix_network` and
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
@@ -2215,7 +2217,12 @@ except…" or "Only act on these bots…") and a list of logins, saved together 
 Enter) and reported by `GET api/settings`; no logins means every bot, as before.
 It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
-(agent)" by default.
+(agent)" by default. Under its switch, **Extract session goals** (on by
+default, off while extraction is) is sent as `scope` with the rest of the
+section to `PUT api/settings/decisions`: it turns off reading what each agent
+session set out to do in every repository, and existing session units then
+stay as they are without updates. A repository's **Agent sessions** grouping
+is separate: it removes that repository's session units only.
 
 Reviews ends with **Generate reviews as tiles (experimental)** (`TileReviewsRow`),
 off by default: read with `GET api/settings/labs` and saved with `PUT
