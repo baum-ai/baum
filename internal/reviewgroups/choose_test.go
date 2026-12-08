@@ -378,8 +378,8 @@ func TestChooseKeepsTheChoiceOfAUnitWithNoOpenWork(t *testing.T) {
 	lost := candidate("l", "feature", "Lost", 1)
 	lost.Chosen, lost.Choice = false, `"Session" (agent session) was chosen over it. The firmer link wins: agent session.`
 	got := Choose([]Unit{session, issue, lost}, openPulls())
-	if ids := chosenIDs(got); !slices.Equal(ids, []string{"s"}) || got[2].Choice != lost.Choice ||
-		got[1].Choice != `"Session" (agent session) was chosen over it. The unit chosen before stays.` {
+	stays := `"Session" (agent session) was chosen over it. The unit chosen before stays.`
+	if ids := chosenIDs(got); !slices.Equal(ids, []string{"s"}) || got[2].Choice != stays || got[1].Choice != stays {
 		t.Fatalf("chosen %v: %+v", ids, got)
 	}
 	// A second run keeps it, now that the issue has a choice too.
@@ -620,5 +620,37 @@ func TestUsingAGroupingAgainRenamesWhatTheKeptUnitsLostTo(t *testing.T) {
 		if u.ID != ids[2] && u.Choice != want {
 			t.Errorf("after choosing: %s: choice %q", u.Title, u.Choice)
 		}
+	}
+}
+
+// A settled unit not chosen comes back once the unit chosen over it is
+// gone; of two chosen ones sharing done work, one stays chosen; a firmer
+// one chosen before keeps its done work by that rule, not by firmness.
+func TestChooseSettledUnitsKeepDoneWorkInOneUnit(t *testing.T) {
+	issue := candidate("i", "linear_issue", "Issue", 1, 2)
+	issue.Choice = "No other unit holds its work."
+	session := candidate("s", "session", "Session", 1, 2)
+	session.Chosen, session.Choice = false, chosenOver(issue)+" The firmer link wins: Linear issue."
+	if got := Choose([]Unit{issue, session}, openPulls()); !slices.Equal(chosenIDs(got), []string{"i"}) {
+		t.Fatalf("with its winner: %v", chosenIDs(got))
+	}
+	// The issue unit is removed: the session unit is chosen again.
+	if got := Choose([]Unit{session}, openPulls()); !slices.Equal(chosenIDs(got), []string{"s"}) || got[0].Choice != "No other unit holds its work." {
+		t.Fatalf("without its winner: %+v", got)
+	}
+	// Both chosen, sharing #2: the better ranked keeps it.
+	both := candidate("s", "session", "Session", 2, 3)
+	both.Choice = "No other unit holds its work."
+	got := Choose([]Unit{both, issue}, openPulls())
+	if !slices.Equal(chosenIDs(got), []string{"i"}) || got[0].Choice != chosenOver(issue)+" The firmer link wins: Linear issue." {
+		t.Fatalf("two chosen: %+v", got)
+	}
+	// A feature chosen before keeps its done work from a new, less firm
+	// sprint, saying so.
+	feature := candidate("f", "feature", "Feature", 4)
+	feature.Choice = "No other unit holds its work."
+	got = Choose([]Unit{feature, candidate("w", "time_window", "Week", 4)}, openPulls())
+	if !slices.Equal(chosenIDs(got), []string{"f"}) || got[1].Choice != chosenOver(feature)+" The unit chosen before stays." {
+		t.Fatalf("firmer: %+v", got)
 	}
 }

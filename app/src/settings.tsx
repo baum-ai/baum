@@ -3529,10 +3529,12 @@ function RepositoryReviews({
               htmlFor={`repository-unit-scoper-${scoper}`}
               detail={
                 <>
+                  {/* Both groupings read decision capture: off says so,
+                      else the global switch's pause does. */}
                   {!draft.decisions && (scoper === "session" || scoper === "feature")
                     ? `${detail} Needs Capture decisions.`
                     : detail}
-                  {paused && (scoper === "session" || scoper === "feature") ? (
+                  {paused && draft.decisions && (scoper === "session" || scoper === "feature") ? (
                     <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span>
                   ) : null}
                   {draft.scopers.includes(scoper) && failures[scoper] ? (

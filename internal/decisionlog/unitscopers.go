@@ -139,7 +139,9 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 	}
 	// A run that failed after saving its units still has them chosen among.
 	err = runner.Run(ctx, repository)
-	u.ran(repository, name, err)
+	if ctx.Err() == nil {
+		u.ran(repository, name, err)
+	}
 	return errors.Join(err, u.choose(ctx, repository, before))
 }
 

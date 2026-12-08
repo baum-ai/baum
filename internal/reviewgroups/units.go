@@ -640,7 +640,7 @@ func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error)
 }
 
 // Saved reads a unit that is not shown, as Reviewable reads a shown one: a
-// scoper's unit not chosen or removed that has saved versions, so its page
+// scoper's unit not chosen or removed (not combined) that has saved versions, so its page
 // still shows them, read only. ErrNotFound for any other.
 func (s *Store) Saved(ctx context.Context, id string) (Group, *Unit, error) {
 	var saved bool
@@ -650,8 +650,10 @@ func (s *Store) Saved(ctx context.Context, id string) (Group, *Unit, error) {
 	if !saved {
 		return Group{}, nil, ErrNotFound
 	}
-	// Any state: chosen or not, live or removed; a group is never read.
-	return s.reviewable(ctx, scoperUnits, id)
+	// Any state: chosen or not, live or removed, but not combined into
+	// another unit, whose page leads there (CombinedInto); a group is never
+	// read.
+	return s.reviewable(ctx, scoperUnits+` AND combined_into=''`, id)
 }
 
 // reviewable is Reviewable reading units in state.

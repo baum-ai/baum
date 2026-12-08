@@ -489,11 +489,33 @@ func TestSavedReviewsOfAUnitNoLongerShownStayReadable(t *testing.T) {
 		t.Fatalf("the session unit is still shown: %v", err)
 	}
 	readable("not chosen", true)
+	// Nothing changes it from its page: approving and reviewing read shown
+	// units only (Store.Unit, Reviewable).
+	refused := func(when string) {
+		t.Helper()
+		if _, err := f.store.Unit(ctx, id); !errors.Is(err, ErrUnitNotFound) {
+			t.Fatalf("%s: approval reads it: %v", when, err)
+		}
+		if _, _, err := f.store.Reviewable(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: a review job reads it: %v", when, err)
+		}
+	}
+	refused("not chosen")
 	// Its scoper removes it.
 	if _, err := f.store.ReplaceUnits(ctx, "acme/demo", "session", nil); err != nil {
 		t.Fatal(err)
 	}
 	readable("removed", true)
+	refused("removed")
+	for _, change := range []struct{ method, path, body string }{
+		{http.MethodPatch, "/api/groups/" + id, `{"name":"Mine"}`},
+		{http.MethodPost, "/api/groups/" + id + "/use", `{}`},
+		{http.MethodPost, "/api/groups/" + id + "/split", `{"name":"Part","members":[{"type":"pull_request","id":"7"}]}`},
+	} {
+		if status, raw := f.do(t, change.method, change.path, change.body); status != http.StatusNotFound {
+			t.Fatalf("%s %s on a removed unit: %d %s", change.method, change.path, status, raw)
+		}
+	}
 	// A unit not shown without saved versions is not found.
 	week, err := f.store.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: pulls}})
 	if err != nil {
@@ -504,4 +526,32 @@ func TestSavedReviewsOfAUnitNoLongerShownStayReadable(t *testing.T) {
 	}
 	id = week[0].ID
 	readable("never saved", false)
+}
+
+// A unit combined into another leads to it, as before: its page is not
+// opened read only, though it has saved versions.
+func TestACombinedUnitWithSavedReviewsIsNotOpenedReadOnly(t *testing.T) {
+	f := newAPI(t)
+	ctx := context.Background()
+	made, err := f.store.ReplaceUnits(ctx, "acme/demo", "session", []Unit{
+		{Title: "A", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}},
+		{Title: "B", Members: []Member{{Ref: PullRequestRef(3)}, {Ref: PullRequestRef(4)}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Put(ctx, made[1].ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 3, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.Combine(ctx, made[0].ID, made[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := f.do(t, http.MethodGet, "/api/groups/"+made[1].ID, ""); status != http.StatusNotFound {
+		t.Fatalf("combined unit's page %d %s", status, raw)
+	}
+	rec := httptest.NewRecorder()
+	(&UnitsAPI{Store: f.store}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+made[1].ID, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"combined_into":{"id":"`+made[0].ID) {
+		t.Fatalf("combined unit %d %s", rec.Code, rec.Body)
+	}
 }

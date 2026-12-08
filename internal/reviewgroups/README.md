@@ -556,10 +556,12 @@ they are always shown, as before.
   where it lost to a unit holding less (a sprint's "A sprint wins nothing
   by size over work a firmer unit holds.").
 - A unit holding only merged or closed pull requests that an earlier
-  choice decided keeps that choice: done work stays in the unit that held
-  it, so a new unit sharing that work never takes it (it loses: "The unit
-  chosen before stays."), and one not chosen stays so. Only a unit a person
-  changed takes such a unit's work.
+  choice decided keeps that choice while it can. One chosen is taken right
+  after the person's units (ranked among such units, so of two sharing done
+  work one stays chosen), and a new unit sharing that work never takes it
+  ("The unit chosen before stays."); only a unit a person changed does. One
+  not chosen is taken last, so it is chosen again once no chosen unit holds
+  any of its work, as when the unit chosen over it was removed.
 - A unit of the person's that another was chosen over with `use` records
   the unit now holding its open work ("You chose another grouping over
   it." when none does), so its choice never names a unit chosen no more;

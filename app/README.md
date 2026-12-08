@@ -205,8 +205,8 @@ overlap, is a switch per unit scoper the repository runs side by side,
 on, sprints and features off), each saying what it groups: agent
 sessions, features, Linear issues, Linear projects and sprints (agent sessions
 and features say "Needs Capture decisions." while decision capture is off for
-the repository, as both are made from it, and, with decision capture, that
-they are paused while the global Automatic reviews switch is off; a scoper
+the repository, as both are made from it, or, while it is on, that they
+are paused while the global Automatic reviews switch is off; a scoper
 that is on and whose last run failed says so under its row with what failed,
 `GET api/units/scopers`, read with the settings and every 10 seconds), with **Sprint
 length** (`unit_window_days`, one to four weeks) while sprints are on. While a
