@@ -666,7 +666,7 @@ func TestPrepareDetailsAfterApprovingAUnitWithAnOwnPullRequest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		raw, _ := io.ReadAll(res.Body)
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("%s %s: %d %s", method, path, res.StatusCode, raw)
