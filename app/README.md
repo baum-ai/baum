@@ -246,8 +246,9 @@ Onboarding sets two models: one for reviews and data extraction, and one for
 fixes, which defaults to Same as reviews. A model starts at Agent default, no
 saved model, which the agent runs as its own default. Each compact model row includes an
 effort selector, using the model-specific CLI levels documented in
-[desktop setup](../desktop/README.md#model-effort-choices). Default leaves the
-choice to the agent; other and custom models offer Low to Max. Changing a model
+[desktop setup](../desktop/README.md#model-effort-choices). Default effort
+leaves the level to the agent; other and custom models, and Agent default,
+offer Low to Max. Changing a model
 clears an effort it does not support. A fix agent that is no longer installed
 falls back to Same as reviews. The native setup bridge saves the review and fix
 choices, and saves extraction as the review choice only when onboarding
@@ -3256,7 +3257,9 @@ explains that baum could not open its sessions, and no page is reported.
 
 Settings › Session panel (`section=panel`) holds the panel's setting
 (`api/settings/panel`): its agent (**Same as fixes** follows the fix agent and
-its model), the model of an agent chosen there, the access of a new session
+its model), the model of an agent chosen there (its list starts with **Agent
+default**, and choosing an agent saves an empty model, which the agent runs as
+its own default), the access of a new session
 and the edge it opens from (**Opens from**). On the Sessions page a panel's session carries a
 **Panel** tag, a session in its own empty folder is named "Session panel" and
 placed in "Own folder", and its menu offers **Open in panel** instead of

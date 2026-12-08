@@ -398,7 +398,9 @@ const assert = require('node:assert/strict');
   // The saved Claude Code fixes are not installed, so fixes follow the reviews.
   await expect(page.locator(`${fixHarness} input[value=""]`)).toBeChecked();
   await expect(page.locator(`${fixHarness} input[value=claude]`)).toBeDisabled();
-  await expect(page.locator('#review-model')).toHaveValue('');
+  // The saved agent, found again, keeps its saved model and effort.
+  await expect(page.locator('#review-model')).toHaveValue('gpt-6.1-sol');
+  await expect(page.locator('#review-effort')).toHaveValue('ultra');
   await expect(page.locator('#continue')).toBeEnabled();
   github = { ...disconnected, saved: true, login: 'octocat', error: 'sso_required' };
   await page.reload();

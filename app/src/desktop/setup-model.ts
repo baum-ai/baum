@@ -310,8 +310,8 @@ export type ReviewSettings = {
 
 const claudeModels = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 
-/** Models offered per harness, its default first; anything else is typed as
- *  a custom model. */
+/** Models offered per harness after "Agent default" (no model, which the
+ *  agent runs as its own default); anything else is typed as a custom model. */
 export const modelPresets: Record<string, string[]> = {
   claude: claudeModels,
   codex: ["gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra"],
@@ -410,6 +410,17 @@ export function setupSave(settings: ReviewSettings, saved: ReviewSettings): Revi
     decisions_model: next.model === decisionModelDefaults[next.backend] ? "" : next.model,
     decisions_effort: next.effort ?? "",
   };
+}
+
+/** The review model and effort setup shows for backend: the saved ones while
+ *  it is the saved agent, else the agent's default and its own effort. */
+export function savedModelFor(
+  backend: string,
+  saved: ReviewSettings | null,
+): Pick<ReviewSettings, "model" | "effort"> {
+  return saved?.backend === backend
+    ? { model: saved.model, effort: saved.effort ?? "" }
+    : { model: "", effort: "" };
 }
 
 /** Fixes follow the reviews again when their saved agent is not installed. */

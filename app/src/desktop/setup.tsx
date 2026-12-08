@@ -21,6 +21,7 @@ import {
   signedOutHarnesses,
   displayPath,
   withModel,
+  savedModelFor,
   setupSave,
   shownFix,
   shownHarness,
@@ -149,11 +150,13 @@ export function Setup() {
       const detected = detectedHarnesses(view.hooks.agents);
       const backend = shownHarness(current, detected);
       const next = shownFix(current, detected);
+      // Another agent starts at its default, but the saved agent found again
+      // keeps its saved model and effort.
       return backend === current.backend
         ? next
-        : withModel({ ...next, backend, model: "", effort: "" });
+        : withModel({ ...next, backend, ...savedModelFor(backend, savedReviews) });
     });
-  }, [view]);
+  }, [view, savedReviews]);
   useEffect(() => {
     if (!view) return;
     if (formScroll.current) formScroll.current.scrollTop = 0;

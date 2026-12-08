@@ -5,6 +5,7 @@ import {
   displayPath,
   signedOutHarnesses,
   repositoryPath,
+  savedModelFor,
   shownHarness,
   setupSave,
   shownFix,
@@ -345,4 +346,22 @@ it("calls Claude Code connected unless its settings stop baum's hooks", async ()
   expect(describeAgent(managed)).toBe("Blocked by your organization");
   const unknown = { ...claude, trust: { state: "unknown" as const } };
   expect(describeAgent(unknown)).toBe("Claude Code settings could not be read");
+});
+
+it("keeps the saved model and effort while the saved agent is the one shown", () => {
+  const saved = {
+    backend: "codex",
+    model: "gpt-6.1-sol",
+    effort: "ultra",
+    automatic: true,
+    pull_requests: "both" as const,
+  };
+  expect(savedModelFor("codex", saved)).toEqual({ model: "gpt-6.1-sol", effort: "ultra" });
+  // Another agent, or an auto choice, starts at the agent's default.
+  expect(savedModelFor("claude", saved)).toEqual({ model: "", effort: "" });
+  expect(savedModelFor("codex", { ...saved, backend: "auto", model: "" })).toEqual({
+    model: "",
+    effort: "",
+  });
+  expect(savedModelFor("codex", null)).toEqual({ model: "", effort: "" });
 });

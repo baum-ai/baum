@@ -852,8 +852,9 @@ function AgentSelect({
   );
 }
 
-/** The harness's models, its default first, and a name typed in by hand,
- *  which is saved when the field is left or Enter is pressed. */
+/** The harness's models, after "Agent default" when offered, and a name
+ *  typed in by hand, which is saved when the field is left or Enter is
+ *  pressed. */
 function ModelField({
   id,
   backend,
