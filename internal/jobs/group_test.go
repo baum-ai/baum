@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -15,13 +16,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/config"
+	"github.com/baum-ai/baum/internal/discovery"
 	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
+	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/uistate"
 )
@@ -310,6 +314,18 @@ func TestGroupJobRefusalsOverHTTP(t *testing.T) {
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusConflict || refusal.Code != "too_many_pull_requests" {
 		t.Fatalf("a unit of nine pull requests answered %d %+v", response.StatusCode, refusal)
+	}
+	// An agent that cannot run is named, in words.
+	f.prepareErr = &generate.Error{Category: generate.CategoryBackend, Err: &generate.UnavailableError{Backend: config.BackendCodex, Err: &exec.Error{Name: "codex", Err: exec.ErrNotFound}}}
+	response, err = http.Post(server.URL+"/api/jobs", "application/json", strings.NewReader(`{"items":[{"clone":"clone","pr":0,"group":"unit"}],"mode":"single"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unavailable struct{ Code, Agent, Message string }
+	_ = json.NewDecoder(response.Body).Decode(&unavailable)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusConflict || unavailable.Code != "agent_unavailable" || unavailable.Agent != "codex" || !strings.HasPrefix(unavailable.Message, "Codex isn't installed") {
+		t.Fatalf("an agent not installed answered %d %+v", response.StatusCode, unavailable)
 	}
 }
 
@@ -600,6 +616,85 @@ func TestPrepareDetailsFollowsTheUnitsApprovals(t *testing.T) {
 	}
 }
 
+// Once the reader approves a whole unit that holds their own pull request,
+// which the approval leaves, nothing is left to review: the unit's page
+// calls its review current and a retry of its details runs, rather than
+// standing down as though the head changed.
+func TestPrepareDetailsAfterApprovingAUnitWithAnOwnPullRequest(t *testing.T) {
+	ctx := context.Background()
+	registry, clone := registeredClone(t)
+	groups, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = groups.Close() })
+	pr := func(n int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "made by the session"}
+	}
+	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{{Title: "Notes", Intent: "Keep notes.", Members: []reviewgroups.Member{pr(1), pr(2)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := units[0].ID
+	saveReview(t, clone.CommonDir, 1)
+	saveReview(t, clone.CommonDir, 2)
+	// #2 is the reader's own.
+	index := func(context.Context) (reviewindex.Snapshot, error) {
+		return reviewindex.Snapshot{Entries: []reviewindex.Entry{
+			{PullRequest: discovery.PullRequest{Repository: "owner/repo", Number: 1, HeadSHA: "first", State: "OPEN"}},
+			{PullRequest: discovery.PullRequest{Repository: "owner/repo", Number: 2, HeadSHA: "first", State: "OPEN", AuthoredByMe: true}},
+		}}, nil
+	}
+	local := localRunner(registry, "owner/repo", "write", 200)
+	local.Groups = groups
+	local.Reviews = &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
+	local.Index = index
+	document := `{"review":{"repository":"owner/repo","version":1},"stack":{"members":[{"number":1,"head_sha":"first","review_version":1},{"number":2,"head_sha":"first","review_version":1}]},"sections":[{"id":"sec_a","details":"failed"}]}`
+	v := store.Version{Metadata: store.Metadata{Version: 1, Head: "first", Backend: "claude", Model: "claude-opus-5-5"}, Document: []byte(document)}
+	if err := (reviewgroups.Publisher{Store: groups, Group: unit}).Put(ctx, store.Key{}, store.Version{}, v); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer((&reviewgroups.API{Store: groups, Registry: registry, Index: index, Reviews: local.Reviews}).Handler())
+	t.Cleanup(server.Close)
+	call := func(method, path, body string) []byte {
+		t.Helper()
+		req, err := http.NewRequest(method, server.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", method, path, res.StatusCode, raw)
+		}
+		return raw
+	}
+	var approval reviewgroups.Approval
+	if err := json.Unmarshal(call(http.MethodPost, "/api/groups/"+unit+"/approve", `{"version":1}`), &approval); err != nil {
+		t.Fatal(err)
+	}
+	if len(approval.Approved) != 1 || approval.Approved[0].Number != 1 || len(approval.Skipped) != 1 || approval.Skipped[0] != (reviewgroups.Skipped{Number: 2, Reason: reviewgroups.SkipOwn}) {
+		t.Fatalf("approval %+v", approval)
+	}
+	var view struct {
+		Outdated bool `json:"outdated"`
+	}
+	if err := json.Unmarshal(call(http.MethodGet, "/api/groups/"+unit, ""), &view); err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: unit, Kind: KindDetails, Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Outdated || p.BlockedReason != "" {
+		t.Fatalf("the page calls the review outdated %v; the retry stands down with %q", view.Outdated, p.BlockedReason)
+	}
+}
+
 func TestGroupReviewTimeoutGrowsWithMembers(t *testing.T) {
 	for _, c := range []struct {
 		members int
@@ -827,5 +922,32 @@ func TestUnitReviewKeepsMergedAndLeavesOutClosedPullRequests(t *testing.T) {
 	}
 	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: pair(4)}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {
 		t.Fatalf("open and closed: %v", err)
+	}
+}
+
+// A job that failed says why in its own words: the agent signed out while
+// mapping, or a details retry whose prompts changed since the version.
+func TestJobFailureReasons(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"signed out", &generate.Error{Category: generate.CategoryBackend, Err: errors.New("the pull request could not be mapped: " + agent.ProviderRejectedReason("authentication_error") + ": Invalid API key")}, ReasonSignedOut},
+		{"prompts changed", &generate.Error{Category: generate.CategoryInput, Err: generate.ErrPromptsChanged}, ReasonPromptsChanged},
+		{"other input", &generate.Error{Category: generate.CategoryInput, Err: errors.New("unpacking the checkout")}, "input"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			q, f := newQueue(t)
+			f.groupFail = c.err
+			jobs, err := q.Generate(context.Background(), []Item{{Clone: "clone", Group: "g1"}}, "single", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-f.started
+			if j := waitState(t, q, jobs[0].ID, "failed"); j.Reason != c.want {
+				t.Fatalf("reason %q, want %q", j.Reason, c.want)
+			}
+		})
 	}
 }

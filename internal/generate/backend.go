@@ -240,7 +240,7 @@ func selectFrom(ctx context.Context, requested config.Backend, order []config.Ba
 	explicit := func(name config.Backend, build func(string) CheckedBackend) (Selected, error) {
 		selected, err := try(name, build, model)
 		if err != nil {
-			return fail(err)
+			return fail(&UnavailableError{Backend: name, Err: err})
 		}
 		return selected, nil
 	}
@@ -272,10 +272,38 @@ func selectFrom(ctx context.Context, requested config.Backend, order []config.Ba
 				_, _ = fmt.Fprintf(skipped, "%s skipped: %v\n", choice, err)
 			}
 		}
-		return fail(fmt.Errorf("no usable model backend: %s", strings.Join(reasons, "; ")))
+		return fail(&UnavailableError{Err: fmt.Errorf("no usable model backend: %s", strings.Join(reasons, "; "))})
 	default:
 		return fail(fmt.Errorf("unknown backend %q", requested))
 	}
+}
+
+// UnavailableError is an agent a job asked for that cannot run here: not
+// installed, too old or refusing to start. Backend is empty when auto found
+// none.
+type UnavailableError struct {
+	Backend config.Backend
+	Err     error
+}
+
+func (e *UnavailableError) Error() string { return e.Err.Error() }
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+// Message says in words which agent cannot run and what to do.
+func (e *UnavailableError) Message() string {
+	name := string(e.Backend)
+	switch e.Backend {
+	case config.BackendClaude:
+		name = agentdirs.Claude.Product
+	case config.BackendCodex:
+		name = agentdirs.Codex.Product
+	case "":
+		return "Neither Claude Code nor Codex can run on this computer. Install one and sign in, or check the agent in Settings."
+	}
+	if errors.Is(e.Err, exec.ErrNotFound) {
+		return name + " isn't installed on this computer. Install it, or choose another agent in Settings."
+	}
+	return name + " can't run: " + e.Err.Error() + "."
 }
 
 // AutoOrder is the order in which auto tries the backends. The model a run

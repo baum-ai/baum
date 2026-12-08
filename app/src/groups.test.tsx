@@ -18,6 +18,7 @@ import {
   unitLabel,
   unitLabelParts,
 } from "./api";
+import { versionNote } from "./group";
 import { inboxGroups } from "./inbox";
 import { forgetLastRows } from "./shortcuts";
 
@@ -1117,4 +1118,78 @@ it("lists and reads a group's files for the earlier version on screen", async ()
     (paths: string[]) =>
       paths.length > 0 && paths.every((path) => path.includes("version=2&path=queue%2Fearlier.go")),
   );
+});
+
+it("says what changed in a unit's review version since the one before", () => {
+  const v = (members: [number, string][], approved?: number[] | null, commits: string[] = []) => ({
+    version: 1,
+    model: "m",
+    recorded_cost_usd: null,
+    members: members.map(([number, head_sha]) => ({ number, head_sha, review_version: 1 })),
+    commits,
+    approved,
+  });
+  const first = v(
+    [
+      [7, "a"],
+      [8, "b"],
+    ],
+    [],
+    ["c1"],
+  );
+  expect(versionNote(first)).toBe("First review of 2 pull requests and 1 commit");
+  expect(
+    versionNote(
+      v(
+        [
+          [7, "a2"],
+          [9, "c"],
+        ],
+        [9],
+        [],
+      ),
+      first,
+    ),
+  ).toBe("#9 joined · #8 left · #7 pushed · 1 commit left · #9 approved");
+  expect(
+    versionNote(
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        [],
+        ["c1"],
+      ),
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        [8],
+        ["c1"],
+      ),
+    ),
+  ).toBe("#8 no longer approved");
+  // A version that did not record approvals compares none.
+  expect(
+    versionNote(
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        [7],
+        ["c1"],
+      ),
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        null,
+        ["c1"],
+      ),
+    ),
+  ).toBe("Same pull requests as the version before");
 });

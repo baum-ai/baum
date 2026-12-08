@@ -338,7 +338,7 @@ function JobHeader({ job }: { job: Job }) {
       )}
       {meta.length ? <p className="local-job-head-meta">{meta.join(" · ")}</p> : null}
       {!active && job.reason && !changedNothing(job) ? (
-        <p>{jobReasonText(job.reason, job.kind)}</p>
+        <p>{jobReasonText(job.reason, job.kind, job.unit)}</p>
       ) : null}
       {job.kind === "feature_build" && job.build_workflow === "legacy" ? (
         <p>This saved build covers full history.</p>

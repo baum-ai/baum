@@ -2963,7 +2963,7 @@ function JobRow({
         </p>
         {job.reason ? (
           <p role="status" className="local-job-meta">
-            {jobReasonText(job.reason, job.kind)}
+            {jobReasonText(job.reason, job.kind, job.unit)}
           </p>
         ) : null}
         {keptReview(job) && summaryLead(job.summary) ? (

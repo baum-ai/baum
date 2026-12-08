@@ -13,7 +13,6 @@ import { useHistoryView } from "@baum/viewer/use-review-version";
 import { ViewerLink, useUrlState } from "@baum/viewer/navigation";
 import {
   contextRefUrl,
-  shortSha,
   type ReviewContextRef,
   type ReviewDocument,
 } from "@baum/viewer/review-document";
@@ -91,18 +90,48 @@ function numberList(numbers: number[]) {
     : (named[0] ?? "");
 }
 
-/** What a group's or unit's review version covered, for its line in the
- *  version menu: each pull request at the head it read, then the commits
- *  without a pull request, named while there are few. */
-function versionNote({ members = [], commits = [] }: Provenance): string {
-  const pulls = members.map((m) => `#${m.number} at ${shortSha(m.head_sha)}`).join(", ");
-  const loose =
-    commits.length === 0
-      ? ""
-      : commits.length <= 3
-        ? `${commits.length === 1 ? "commit" : "commits"} ${commits.map(shortSha).join(", ")}`
-        : `${commits.length} commits`;
-  return [pulls, loose].filter(Boolean).join(" · ");
+/** What changed in a group's or unit's review version since `previous`, the
+ *  version before it, for its line in the version menu: pull requests that
+ *  joined, left or were pushed to, commits without a pull request that
+ *  joined or left, and approvals given or withdrawn. The first version says
+ *  what it covered. */
+export function versionNote(
+  { members = [], commits = [], approved }: Provenance,
+  previous?: Provenance,
+): string {
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  if (!previous) {
+    return [
+      `First review of ${count(members.length, "pull request", "pull requests")}`,
+      commits.length ? count(commits.length, "commit", "commits") : "",
+    ]
+      .filter(Boolean)
+      .join(" and ");
+  }
+  const before = new Map((previous.members ?? []).map((m) => [m.number, m.head_sha]));
+  const now = new Set(members.map((m) => m.number));
+  const joined = members.filter((m) => !before.has(m.number)).map((m) => m.number);
+  const left = [...before.keys()].filter((n) => !now.has(n));
+  const pushed = members
+    .filter((m) => before.has(m.number) && before.get(m.number) !== m.head_sha)
+    .map((m) => m.number);
+  const earlier = previous.commits ?? [];
+  const commitsJoined = commits.filter((c) => !earlier.includes(c)).length;
+  const commitsLeft = earlier.filter((c) => !commits.includes(c)).length;
+  // Approvals compare only when both versions recorded them.
+  const was = previous.approved;
+  const approvedNow = approved && was ? approved.filter((n) => !was.includes(n)) : [];
+  const withdrawn = approved && was ? was.filter((n) => now.has(n) && !approved.includes(n)) : [];
+  const changes = [
+    joined.length ? `${numberList(joined)} joined` : "",
+    left.length ? `${numberList(left)} left` : "",
+    pushed.length ? `${numberList(pushed)} pushed` : "",
+    commitsJoined ? `${count(commitsJoined, "commit", "commits")} joined` : "",
+    commitsLeft ? `${count(commitsLeft, "commit", "commits")} left` : "",
+    approvedNow.length ? `${numberList(approvedNow)} approved` : "",
+    withdrawn.length ? `${numberList(withdrawn)} no longer approved` : "",
+  ].filter(Boolean);
+  return changes.length ? changes.join(" · ") : "Same pull requests as the version before";
 }
 
 /** What a stack group says of a member that is no longer open. */
@@ -646,7 +675,22 @@ function GroupReviewPage({
   );
   const saved = provenance.find((p) => p.version === doc?.review.version);
   const versionNotes = useMemo(
-    () => Object.fromEntries(provenance.map((p) => [p.version, versionNote(p)])),
+    () =>
+      Object.fromEntries(
+        provenance.map((p) => [
+          p.version,
+          versionNote(
+            p,
+            // The version before it: the newest older one.
+            provenance
+              .filter((q) => q.version < p.version)
+              .reduce<Provenance | undefined>(
+                (a, q) => (!a || q.version > a.version ? q : a),
+                undefined,
+              ),
+          ),
+        ]),
+      ),
     [provenance],
   );
   // As on a pull request's page: j and k step through the review, g
@@ -813,6 +857,7 @@ function GroupReviewPage({
               linkPrefix={back.prefix}
               edit={editing}
               approved={group.unit.approved}
+              own={group.unit.own}
             />
           ) : (
             <div className="local-group-fold">

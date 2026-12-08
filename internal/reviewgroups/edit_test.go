@@ -753,7 +753,8 @@ func TestAChangeOfMembersReplacesTheScopersReasons(t *testing.T) {
 }
 
 // A unit combined into another leads to it, through later combines too; a
-// live unit, or one removed otherwise, leads nowhere.
+// live unit, or one removed otherwise, leads nowhere, and one removed
+// otherwise says it was removed.
 func TestACombinedUnitLeadsToTheUnitItWentInto(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
@@ -777,8 +778,19 @@ func TestACombinedUnitLeadsToTheUnitItWentInto(t *testing.T) {
 	if into, err := s.CombinedInto(ctx, second.ID); err != nil || into.ID != third[0].ID {
 		t.Fatalf("through two combines %+v %v", into, err)
 	}
-	if _, err := s.CombinedInto(ctx, "missing"); !errors.Is(err, ErrUnitNotFound) {
+	if _, err := s.CombinedInto(ctx, "missing"); !errors.Is(err, ErrUnitNotFound) || errors.Is(err, ErrUnitRemoved) {
 		t.Fatalf("a missing unit led somewhere: %v", err)
+	}
+	// A unit its scoper dropped was a unit, and says so.
+	gone, err := s.ReplaceUnits(ctx, "acme/demo", "linear", []Unit{{Title: "Gone", Members: pullMembers(11)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceUnits(ctx, "acme/demo", "linear", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CombinedInto(ctx, gone[0].ID); !errors.Is(err, ErrUnitRemoved) || !errors.Is(err, ErrUnitNotFound) {
+		t.Fatalf("a removed unit: %v", err)
 	}
 }
 

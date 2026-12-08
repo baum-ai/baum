@@ -451,6 +451,21 @@ export function signedOutHarnesses(agents: readonly Agent[]): string[] {
   );
 }
 
+/** What stops an agent CLI from running jobs, by harness: "not installed"
+ *  (only when `detected` says the app could look) or "not signed in". A ready
+ *  agent, or one the app cannot tell about, is absent. */
+export type AgentStates = Readonly<Record<string, "not installed" | "not signed in">>;
+
+export function agentStates(agents: readonly Agent[], detected: boolean): AgentStates {
+  const found = detectedHarnesses(agents);
+  const out: Record<string, "not installed" | "not signed in"> = {};
+  for (const backend of ["claude", "codex"]) {
+    if (detected && !found.includes(backend)) out[backend] = "not installed";
+  }
+  for (const backend of signedOutHarnesses(agents)) out[backend] = "not signed in";
+  return out;
+}
+
 /** Keep a saved choice only while its CLI is installed. Never select a missing agent. */
 export function shownHarness(settings: ReviewSettings, available: readonly string[]): string {
   const backend =

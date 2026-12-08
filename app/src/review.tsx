@@ -1629,7 +1629,16 @@ export function DetailsGaps({
   const missing = retry.failed.length;
   if (!missing && !contextMissing) return null;
   return (
-    <Notice>
+    <Notice
+      action={
+        // Retries every section that failed, as each section's own Retry does.
+        missing && !retry.retrying ? (
+          <button type="button" disabled={retry.starting} onClick={() => void retry.retry()}>
+            {retry.starting ? "Starting…" : "Retry details"}
+          </button>
+        ) : null
+      }
+    >
       {retry.retrying
         ? "Writing the details that couldn't be written."
         : [
@@ -1665,7 +1674,14 @@ export function DetailsRetryNotices({
       {retry.error ? <Alert>{retry.error}</Alert> : null}
       {retry.outcome && retry.job ? (
         <div className="local-job-outcome">
-          <GenerationOutcome job={retry.job} compact />
+          {retry.job.reason === "prompts_changed" ? (
+            // Only a new review uses the new prompts.
+            <Alert>
+              {jobReasonText(retry.job.reason)} {regenerate}
+            </Alert>
+          ) : (
+            <GenerationOutcome job={retry.job} compact />
+          )}
           <Button variant="secondary" size="compact" onClick={retry.dismiss}>
             Dismiss
           </Button>
@@ -1871,7 +1887,7 @@ export function GenerationOutcome({ job, compact = false }: { job: Job; compact?
       </span>
       <div className="min-w-0">
         <h2 role="status">{title}</h2>
-        {job.reason ? <p>{jobReasonText(job.reason, job.kind)}</p> : null}
+        {job.reason ? <p>{jobReasonText(job.reason, job.kind, job.unit)}</p> : null}
         {started ? <p className="local-outcome-meta">{started}</p> : null}
         {job.detail ? (
           <details>

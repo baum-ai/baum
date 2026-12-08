@@ -188,6 +188,8 @@ func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			respond(w, http.StatusOK, map[string]any{"combined_into": map[string]string{"id": into.ID, "title": into.Group().Name}})
+		case errors.Is(err, ErrUnitRemoved):
+			failure(w, http.StatusNotFound, "unit_removed", "The review unit was removed.")
 		case errors.Is(err, ErrUnitNotFound):
 			failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
 		default:

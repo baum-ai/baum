@@ -183,7 +183,9 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 	}
 	result.Outcome = outcome.Outcome
 	if genErr != nil {
-		if errors.Is(genErr, orchestrate.ErrMapFailed) && ctx.Err() == nil && runCtx.Err() == nil {
+		// A map the provider refused to sign in for is the backend's
+		// failure, as any other stage's is: signing in again fixes it.
+		if errors.Is(genErr, orchestrate.ErrMapFailed) && !agent.SignInRejected(genErr) && ctx.Err() == nil && runCtx.Err() == nil {
 			return result, fail(CategoryValidation, genErr)
 		}
 		category, cause := classify(ctx, runCtx, genErr)

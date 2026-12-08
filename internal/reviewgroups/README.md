@@ -750,7 +750,7 @@ Behind the daemon's authenticated host. JSON is decoded strictly; errors are
 | `POST /api/groups/{id}/combine` `{"unit"}` | combine another unit into a unit |
 | `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}` | split members off into a new unit (201) |
 | `POST /api/groups/{id}/use` | make a unit the chosen one of its work, the person's |
-| `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape) and, for a unit, `commits` (the commits without a pull request it read), newest first |
+| `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape), for a unit `commits` (the commits without a pull request it read), and `approved` (the members it read as approved; null for a version made before versions recorded them), newest first |
 | `GET /api/groups/{id}/document?version=` | the latest or the named version |
 | `GET /api/groups/{id}/patch?version=&path=&hunk=` | `{"patch": string or null}` |
 
@@ -770,11 +770,15 @@ the app asks for no review of one whose open members are all approved. Its
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
 A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
 members) adds `unit`: `{kind, intent, scoper, commits, merged, closed,
-approved}`, `commits` counting its commits without a pull request, `merged`
+approved, own}`, `commits` counting its commits without a pull request, `merged`
 and `closed` its pull requests that merged or closed unmerged (as `Store.Facts`
 reads them), and `approved` its other ones the reader approved from the app
-at their current head (their review records' standing verdict): the app
-counts what is left to review from these. It adds `reviewed_commits`, those
+at their current head (their review records' standing verdict), and `own`
+the reader's own open ones not approved (`Authored`, from the review index),
+which a unit approval leaves and which are not left to review: the app counts
+what is left to review from these. The page and a retry of the unit's
+details decide this per member in one place (`MemberVerdict`), so both call
+the review current or outdated alike. It adds `reviewed_commits`, those
 its latest version read, and `reviewed_approved`, the open members its latest
 version read as approved (absent when none); the list holds, after the groups, every live unit with a pull
 request the review index lists.
@@ -808,7 +812,8 @@ Each unit has its `choice` too, naming units by title and scoper ("…
 person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answers
 `{"unit":UnitView}`, one chosen unit as its page shows it,
 `{"combined_into":{"id","title"}}` for a unit combined into one that is
-shown, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
+shown, `unit_removed` (404) for a unit removed otherwise, so the app names it
+a unit, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
 live units not chosen that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,
 with `chosen_over` when that is this one and `chosen_why` the rule that decided (none when a person's change decided).

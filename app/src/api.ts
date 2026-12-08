@@ -261,12 +261,14 @@ export type ReviewGroup = {
     /** How many commits without a pull request it holds; absent from an
      *  older daemon. */
     commits?: number;
-    /** Its pull requests that merged or closed unmerged, and its open ones
-     *  the reader approved at their current head; absent from an older
-     *  daemon. */
+    /** Its pull requests that merged or closed unmerged, its open ones
+     *  the reader approved at their current head, and the reader's own
+     *  open ones not approved, which are not left to review; absent from
+     *  an older daemon. */
     merged?: number[];
     closed?: number[];
     approved?: number[];
+    own?: number[];
   };
 };
 /** What a stack's page shows beside its pull requests, from their saved
@@ -311,17 +313,19 @@ export function unitProgress(group: Pick<ReviewGroup, "members" | "unit" | "appr
 }
 
 /** Pull requests by what is left: `toReview` (open, not in `approved`, the
- *  reader's approvals) and the done ones, `approved`, `merged` and `closed`;
- *  `open` is to review and approved. A state other than merged or closed is
- *  open. */
+ *  reader's approvals, nor in `own`, the reader's own), the reader's own
+ *  `own` and the done ones, `approved`, `merged` and `closed`; `open` is to
+ *  review, own and approved. A state other than merged or closed is open. */
 export function splitDone<P extends { number: number; state: string }>(
   pulls: P[],
   approved: number[],
+  own: number[] = [],
 ) {
   const open = pulls.filter((p) => p.state !== "merged" && p.state !== "closed");
   return {
     open,
-    toReview: open.filter((p) => !approved.includes(p.number)),
+    toReview: open.filter((p) => !approved.includes(p.number) && !own.includes(p.number)),
+    own: open.filter((p) => !approved.includes(p.number) && own.includes(p.number)),
     approved: open.filter((p) => approved.includes(p.number)),
     merged: pulls.filter((p) => p.state === "merged"),
     closed: pulls.filter((p) => p.state === "closed"),
@@ -495,6 +499,9 @@ export type Provenance = {
   members?: { number: number; head_sha: string; review_version: number }[];
   /** A unit version's commits without a pull request. */
   commits?: string[];
+  /** The pull requests a unit version read as approved; null or absent
+   *  when the version did not record them. */
+  approved?: number[] | null;
 };
 /** Evidence made available during a feature build, not proof every title was read. */
 export type BuildCoverage = {
@@ -640,6 +647,8 @@ const jobReasons: Record<string, string> = {
   superseded: "A newer commit replaced it.",
   version_changed: "A newer review replaced this version, so its details weren't written.",
   nothing_to_retry: "Every section of this review already has its details.",
+  prompts_changed:
+    "The review prompts changed since this review was written. Regenerate the review.",
   // A job an older baum stopped for its daily spending cap, which is gone.
   daily_cap: "It stopped before it started.",
   draft: "The pull request became a draft.",
@@ -712,13 +721,22 @@ export function summaryLead(summary: string | undefined): string {
     .split(/\n\s*\n/, 1)[0]!
     .trim();
 }
-/** A job's reason in words: a feature build's in its own, others' as
- *  reviews and fixes say them. */
-export function jobReasonText(reason: string, kind?: Job["kind"]): string {
+/** A job's reason in words: a feature build's in its own, a review unit's
+ *  (`unit`) naming the unit, others' as reviews and fixes say them. */
+export function jobReasonText(reason: string, kind?: Job["kind"], unit?: boolean): string {
   if (kind === "details" && Object.hasOwn(detailsReasons, reason)) return detailsReasons[reason]!;
   if (kind === "feature_build" && Object.hasOwn(buildReasons, reason)) return buildReasons[reason]!;
+  if (unit && Object.hasOwn(unitReasons, reason)) return unitReasons[reason]!;
   return jobReasons[reason] ?? reason.replaceAll("_", " ");
 }
+/** Why a review unit's review failed, where a group's words would say group. */
+const unitReasons: Record<string, string> = {
+  members_changed:
+    "The pull requests in the unit kept changing while its review waited. Generate it again.",
+  group_removed: "The review unit was removed before its review ran.",
+  members_need_reviews:
+    "A pull request's own review failed or was cancelled, and the unit review builds on it. Generate it again to retry.",
+};
 /** Why a retry of a review's details stopped or cannot run. */
 const detailsReasons: Record<string, string> = {
   superseded:
