@@ -3637,10 +3637,14 @@ builds the rail's model (the sections and the file list) from it.
   does, and a narrow tile is a numbered list with the exits and skips under
   their step and the band a shaded block. A `graph` is boxes and labelled
   arrows in layers (`graph-layout.ts`: back edges found by a depth-first
-  search and drawn round the outside, layers by longest path, nodes ordered
-  by their predecessors), left to right when the tile has the room and top
-  to bottom otherwise; boxes are sized from their text and the picture from
-  its boxes, so nothing is clipped or scaled. A `decision` is a table of the
+  search and laid out turned round, then dagre for the layers, the order
+  in each layer and the boxes lined up with the boxes they join; a line that
+  skips layers gets a lane of its own and a label a space of its own on its
+  line, so no line runs through a box or another label and no label sits on
+  a box), left to right when the tile has the room and top to bottom
+  otherwise; boxes are sized from their text (measured again in the page
+  where the estimate falls short) and the picture from its boxes, so
+  nothing is clipped or scaled. A `decision` is a table of the
   conditions in the order they are checked, numbered, each with its outcome
   (`new` marked New, `bad` and `good` coloured, `muted` quiet); the first
   that holds wins. A code
