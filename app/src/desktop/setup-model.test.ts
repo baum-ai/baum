@@ -5,6 +5,7 @@ import {
   displayPath,
   signedOutHarnesses,
   repositoryPath,
+  savedModelFor,
   shownHarness,
   setupSave,
   shownFix,
@@ -79,10 +80,10 @@ it("saves fixes and gives extraction the review choice only when setup changes i
     decisions_effort: "low",
   };
   const shown = withModel({ ...saved, backend: "codex" });
-  // Luna is the harness's default decision model, so extraction follows it.
+  // An unset model stays the agent's default, and extraction follows its own.
   expect(setupSave(shown, saved)).toMatchObject({
     backend: "codex",
-    model: "gpt-6-luna",
+    model: "",
     decisions_model: "",
     decisions_effort: "",
   });
@@ -94,11 +95,11 @@ it("saves fixes and gives extraction the review choice only when setup changes i
   // Unchanged settings save nothing; a fix change alone leaves extraction be.
   expect(setupSave(chosen, chosen)).toBeNull();
   const fixes = withModel({ ...chosen, fix_backend: "claude", fix_model: "", fix_effort: "max" });
-  expect(fixes).toMatchObject({ fix_model: "claude-haiku-5-5", fix_effort: "max" });
+  expect(fixes).toMatchObject({ fix_model: "", fix_effort: "max" });
   const fixOnly = setupSave(fixes, chosen);
   expect(fixOnly).toMatchObject({
     fix_backend: "claude",
-    fix_model: "claude-haiku-5-5",
+    fix_model: "",
     fix_effort: "max",
   });
   expect(fixOnly).not.toHaveProperty("decisions_model");
@@ -345,4 +346,24 @@ it("calls Claude Code connected unless its settings stop baum's hooks", async ()
   expect(describeAgent(managed)).toBe("Blocked by your organization");
   const unknown = { ...claude, trust: { state: "unknown" as const } };
   expect(describeAgent(unknown)).toBe("Claude Code settings could not be read");
+});
+
+it("keeps the saved model and effort while the saved agent is the one shown", () => {
+  const saved = {
+    backend: "codex",
+    model: "gpt-6.1-sol",
+    effort: "ultra",
+    automatic: true,
+    pull_requests: "both" as const,
+  };
+  expect(savedModelFor("codex", saved)).toEqual({ model: "gpt-6.1-sol", effort: "ultra" });
+  // A saved auto keeps its model and effort for the agent it picks.
+  expect(savedModelFor("claude", { ...saved, backend: "auto", model: "" })).toEqual({
+    model: "",
+    effort: "ultra",
+  });
+  // Another agent, or none, starts at the agent's default.
+  expect(savedModelFor("claude", saved)).toEqual({ model: "", effort: "" });
+  expect(savedModelFor("", saved)).toEqual({ model: "", effort: "" });
+  expect(savedModelFor("codex", null)).toEqual({ model: "", effort: "" });
 });

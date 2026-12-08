@@ -115,6 +115,33 @@ func TestReviewsCLI(t *testing.T) {
 	if got := show(); !got.FixNetwork {
 		t.Fatalf("after turning fix network on %+v", got)
 	}
+	// The unit reviews' agent follows the reviews' until chosen; a chosen
+	// agent with no model runs its own default.
+	if _, e := run("set", "--unit-backend=claude", "--unit-effort=high"); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.UnitBackend != "claude" || got.UnitModel != "" || got.UnitEffort != "high" || got.Backend != "codex" {
+		t.Fatalf("after choosing the unit agent %+v", got)
+	}
+	if _, e := run("set", "--unit-model=claude-opus-5-5"); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.UnitBackend != "claude" || got.UnitModel != "claude-opus-5-5" || got.UnitEffort != "high" {
+		t.Fatalf("after choosing the unit model %+v", got)
+	}
+	if _, e := run("set", "--unit-effort=extreme"); e == nil {
+		t.Fatal("an unknown unit effort was accepted")
+	}
+	if _, e := run("set", "--unit-backend=nope"); e == nil {
+		t.Fatal("an unknown unit agent was accepted")
+	}
+	// Following the reviews again drops the model and effort with it.
+	if _, e := run("set", "--unit-backend="); e != nil {
+		t.Fatal(e)
+	}
+	if got := show(); got.UnitBackend != "" || got.UnitModel != "" || got.UnitEffort != "" {
+		t.Fatalf("after following the reviews again %+v", got)
+	}
 	// Each use case's reasoning effort; empty is the agent's own.
 	if _, e := run("set", "--effort=high", "--decisions-effort=low"); e != nil {
 		t.Fatal(e)

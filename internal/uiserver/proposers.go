@@ -232,6 +232,7 @@ var settingsTargetSections = []struct{ prefix, section string }{
 	{agentcontext.TargetPlanUsage, "general"},
 	{agentcontext.TargetReviews, "reviews"},
 	{agentcontext.TargetDecisions, "reviews"},
+	{agentcontext.TargetUnitReviews, "reviews"},
 	{agentcontext.TargetLabs, "reviews"},
 	{agentcontext.TargetFixes, "fixes"},
 	{agentcontext.TargetTimeLimits, "computer"},
@@ -276,10 +277,8 @@ func (p *Proposers) settingsTarget(page agentcontext.PageContext, name string) (
 		return p.appearanceTarget(), nil
 	case strings.HasPrefix(name, agentcontext.TargetPlanUsage):
 		return p.planUsageTarget(strings.TrimPrefix(name, agentcontext.TargetPlanUsage)), nil
-	case name == agentcontext.TargetReviews:
-		return p.automaticTarget(false)
-	case name == agentcontext.TargetFixes:
-		return p.automaticTarget(true)
+	case name == agentcontext.TargetReviews, name == agentcontext.TargetFixes, name == agentcontext.TargetUnitReviews:
+		return p.automaticTarget(name)
 	case name == agentcontext.TargetDecisions:
 		return p.decisionsTarget(), nil
 	case name == agentcontext.TargetTimeLimits:
@@ -690,10 +689,12 @@ func (p *Proposers) planUsageTarget(provider string) *target {
 		})
 }
 
-// automaticTarget is the Reviews section's automatic review choices, or with
-// fixes the Fixes section's harness for fixes: both are saved by
-// PUT /api/automatic (Scheduler.SavePreferences).
-func (p *Proposers) automaticTarget(fixes bool) (*target, error) {
+// automaticTarget is the Reviews section's automatic review choices
+// (TargetReviews), or an agent of its own beside the reviews': the Fixes
+// section's for fixes (TargetFixes) or the Reviews section's for unit reviews
+// (TargetUnitReviews). All are saved by PUT /api/automatic
+// (Scheduler.SavePreferences).
+func (p *Proposers) automaticTarget(name string) (*target, error) {
 	if p.Automatic == nil {
 		return nil, errors.New("automatic reviews are not available in this daemon")
 	}
@@ -706,19 +707,22 @@ func (p *Proposers) automaticTarget(fixes bool) (*target, error) {
 		Model        *string `json:"model,omitempty"`
 		Effort       *string `json:"effort,omitempty"`
 	}
-	type fixesChange struct {
+	type agentChange struct {
 		Backend *string `json:"backend,omitempty"`
 		Model   *string `json:"model,omitempty"`
 		Effort  *string `json:"effort,omitempty"`
 	}
 	decode := func(after json.RawMessage) (automatic.PreferencesInput, error) {
-		if fixes {
-			var in fixesChange
+		if name != agentcontext.TargetReviews {
+			var in agentChange
 			if err := decodeAfter(after, &in); err != nil {
 				return automatic.PreferencesInput{}, err
 			}
-			if in == (fixesChange{}) {
+			if in == (agentChange{}) {
 				return automatic.PreferencesInput{}, errors.New("propose a backend, model or effort")
+			}
+			if name == agentcontext.TargetUnitReviews {
+				return automatic.PreferencesInput{UnitBackend: in.Backend, UnitModel: in.Model, UnitEffort: in.Effort}, nil
 			}
 			return automatic.PreferencesInput{FixBackend: in.Backend, FixModel: in.Model, FixEffort: in.Effort}, nil
 		}
@@ -740,32 +744,40 @@ func (p *Proposers) automaticTarget(fixes bool) (*target, error) {
 		Model        *string
 		Effort       *string
 	}
-	type fixesState struct {
+	type agentState struct {
 		Backend *config.Backend
 		Model   *string
 		Effort  *string
 	}
+	// The agent of its own the target names, as saved.
+	own := func(prefs repos.Preferences) agentState {
+		if name == agentcontext.TargetUnitReviews {
+			return agentState{prefs.UnitBackend, prefs.UnitModel, prefs.UnitEffort}
+		}
+		return agentState{prefs.FixBackend, prefs.FixModel, prefs.FixEffort}
+	}
 	state := func(prefs repos.Preferences) any {
-		if fixes {
-			return fixesState{prefs.FixBackend, prefs.FixModel, prefs.FixEffort}
+		if name != agentcontext.TargetReviews {
+			return own(prefs)
 		}
 		return reviewsState{prefs.Automatic, prefs.PullRequests, prefs.Updates, prefs.AutomaticMaxLines, prefs.Backend, prefs.Model, prefs.Effort}
 	}
 	value := func(prefs repos.Preferences) any {
-		if fixes {
+		if name != agentcontext.TargetReviews {
+			saved := own(prefs)
 			out := struct {
 				Backend string `json:"backend"`
 				Model   string `json:"model"`
 				Effort  string `json:"effort"`
 			}{}
-			if prefs.FixBackend != nil {
-				out.Backend = string(*prefs.FixBackend)
+			if saved.Backend != nil {
+				out.Backend = string(*saved.Backend)
 			}
-			if prefs.FixModel != nil {
-				out.Model = *prefs.FixModel
+			if saved.Model != nil {
+				out.Model = *saved.Model
 			}
-			if prefs.FixEffort != nil {
-				out.Effort = *prefs.FixEffort
+			if saved.Effort != nil {
+				out.Effort = *saved.Effort
 			}
 			return out
 		}
@@ -808,6 +820,7 @@ func (p *Proposers) automaticTarget(fixes bool) (*target, error) {
 func (p *Proposers) decisionsTarget() *target {
 	type change struct {
 		Enabled *bool   `json:"enabled,omitempty"`
+		Scope   *bool   `json:"scope,omitempty"`
 		Backend *string `json:"backend,omitempty"`
 		Model   *string `json:"model,omitempty"`
 		Effort  *string `json:"effort,omitempty"`
@@ -818,12 +831,15 @@ func (p *Proposers) decisionsTarget() *target {
 			return decisionsInput{}, err
 		}
 		if in == (change{}) {
-			return decisionsInput{}, errors.New("propose enabled, backend, model or effort")
+			return decisionsInput{}, errors.New("propose enabled, scope, backend, model or effort")
 		}
 		current := decisionSettingsOf(prefs)
-		out := decisionsInput{Enabled: &current.Enabled, Backend: &current.Backend, Model: &current.Model, Effort: &current.Effort}
+		out := decisionsInput{Enabled: &current.Enabled, Scope: &current.Scope, Backend: &current.Backend, Model: &current.Model, Effort: &current.Effort}
 		if in.Enabled != nil {
 			out.Enabled = in.Enabled
+		}
+		if in.Scope != nil {
+			out.Scope = in.Scope
 		}
 		if in.Backend != nil {
 			out.Backend = in.Backend

@@ -1045,12 +1045,16 @@ it("saves the session panel's setting as it changes", async () => {
   });
   const puts = () => calls.filter((c) => c.path === "api/settings/panel" && c.method === "PUT");
   await until(() => expect(puts()).toHaveLength(1));
+  // A chosen agent starts at its own default model, saved as none.
   expect(puts().at(-1)!.body).toEqual({
     agent: "codex",
-    model: "gpt-6-luna",
+    model: "",
     mode: "auto",
     position: "bottom",
   });
+  expect(
+    node.querySelector<HTMLSelectElement>("#panel-model")!.selectedOptions[0]!.textContent,
+  ).toBe("Agent default");
   await act(async () => button("Workspace")!.click());
   await until(() => expect(puts().at(-1)!.body).toMatchObject({ mode: "workspace" }));
   // The edge it opens from is in the same section.

@@ -243,10 +243,12 @@ guides and Check again, and waits for an agent before advancing to the final
 step. Rechecking selects a newly installed agent without reloading setup. A
 failed detection offers a retry rather than claiming nothing is installed.
 Onboarding sets two models: one for reviews and data extraction, and one for
-fixes, which defaults to Same as reviews. Each compact model row includes an
+fixes, which defaults to Same as reviews. A model starts at Agent default, no
+saved model, which the agent runs as its own default. Each compact model row includes an
 effort selector, using the model-specific CLI levels documented in
-[desktop setup](../desktop/README.md#model-effort-choices). Default leaves the
-choice to the agent; other and custom models offer Low to Max. Changing a model
+[desktop setup](../desktop/README.md#model-effort-choices). Default effort
+leaves the level to the agent; other and custom models, and Agent default,
+offer Low to Max. Changing a model
 clears an effort it does not support. A fix agent that is no longer installed
 falls back to Same as reviews. The native setup bridge saves the review and fix
 choices, and saves extraction as the review choice only when onboarding
@@ -2178,7 +2180,9 @@ review page below). Its rows: whether reviews run automatically,
 for which pull requests (a select of authored, requested, both, all open
 pull requests in the repository, or "In my inboxes": those held by an inbox
 whose own **Review automatically** switch is on), the **Agent** (Claude Code or Codex) and the
-**Model**, a select of the agent's models with a custom name (saved when its
+**Model**, a select of "Agent default" (no model: the agent runs its own
+default, which is what an empty saved model and `auto` show, and where a newly
+chosen agent starts), the agent's models and a custom name (saved when its
 field is left or Enter is pressed) beside the reasoning effort ("Default
 effort", which leaves it to the agent, then Low, Medium or High; a higher level
 selected in onboarding stays visible). The rows of choices (`SettingRow`'s
@@ -2199,7 +2203,8 @@ and puts the control back. **Fixes** chooses the agent that fixes: "Same as
 reviews (agent · model)" (the default) or Claude Code or Codex, then a model
 and a reasoning effort, sent as `fix_backend`, `fix_model` and `fix_effort`
 (`""` returns to the reviews', effort included) and reported by `GET
-api/settings`. A chosen fix agent applies in every repository. A
+api/settings`. Its Model list starts with "Agent default", an empty
+`fix_model`, as the reviews' Model has. A chosen fix agent applies in every repository. A
 **Network access** switch (on by default) is sent alone as `fix_network` and
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
@@ -2217,7 +2222,12 @@ except…" or "Only act on these bots…") and a list of logins, saved together 
 Enter) and reported by `GET api/settings`; no logins means every bot, as before.
 It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
-(agent)" by default.
+(agent)" by default. Under its switch, **Extract session goals** (on by
+default, disabled but kept as it is while extraction is off) is sent as `scope` with the rest of the
+section to `PUT api/settings/decisions`: it turns off reading what each agent
+session set out to do in every repository, and existing session units then
+stay as they are without updates. A repository's **Agent sessions** grouping
+is separate: it removes that repository's session units only.
 
 Reviews ends with **Generate reviews as tiles (experimental)** (`TileReviewsRow`),
 off by default: read with `GET api/settings/labs` and saved with `PUT
@@ -3249,7 +3259,9 @@ explains that baum could not open its sessions, and no page is reported.
 
 Settings › Session panel (`section=panel`) holds the panel's setting
 (`api/settings/panel`): its agent (**Same as fixes** follows the fix agent and
-its model), the model of an agent chosen there, the access of a new session
+its model), the model of an agent chosen there (its list starts with **Agent
+default**, and choosing an agent saves an empty model, which the agent runs as
+its own default), the access of a new session
 and the edge it opens from (**Opens from**). On the Sessions page a panel's session carries a
 **Panel** tag, a session in its own empty folder is named "Session panel" and
 placed in "Own folder", and its menu offers **Open in panel** instead of
