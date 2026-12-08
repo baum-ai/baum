@@ -6,9 +6,10 @@ import { ViewerLink } from "@baum/viewer/navigation";
 import pluralize from "pluralize";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { appURL } from "../api";
-import { useContextMenu } from "../context-menu";
+import { type MenuItem, useContextMenu } from "../context-menu";
 import { NineDots } from "../nine-dots";
 import { MAC } from "../shortcuts";
+import { useTileHost } from "../tiles/host";
 import { useTopLayer } from "../top-layer";
 import {
   type IntelLocation,
@@ -134,6 +135,7 @@ function Live({
   const [panel, setPanel] = useState<Panel | null>(null);
   const [, bump] = useState(0);
   const menu = useContextMenu();
+  const host = useTileHost();
   // The name under the pointer, for the hover and the ⌘ underline.
   const pointed = useRef<string | null>(null);
   const under = useRef<Target | null>(null);
@@ -229,11 +231,21 @@ function Live({
     [source, path, open, hide],
   );
 
-  const items = (target: Target) =>
-    (["definition", "references", "typeDefinition", "implementation"] as const).map((action) => ({
-      label: ITEM_LABEL[action],
-      onSelect: () => void go(action, target),
-    }));
+  // A right click on a name still comments on what is under it, as one
+  // anywhere else in the review does (the review pane's menu, which this one
+  // takes the place of), then offers the name's own actions.
+  const items = (target: Target, at: Element): MenuItem[] => {
+    const comment = host.commentAt?.(at);
+    return [
+      ...(comment ? [{ label: "Comment", hint: "c", onSelect: comment }] : []),
+      ...(["definition", "references", "typeDefinition", "implementation"] as const).map(
+        (action) => ({
+          label: ITEM_LABEL[action],
+          onSelect: () => void go(action, target),
+        }),
+      ),
+    ];
+  };
 
   // The names stop being underlined with the key.
   useEffect(() => {
@@ -425,7 +437,7 @@ function Live({
       }}
       onContextMenu={(event) => {
         const target = targetAtPoint(event.clientX, event.clientY, event.target);
-        if (target) menu.open(event, items(target), target.text);
+        if (target) menu.open(event, items(target, event.target as Element), target.text);
       }}
     >
       {children}

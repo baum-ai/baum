@@ -148,6 +148,29 @@ test("⌘ or Ctrl and a click goes to the definition in another changed file", a
   await expect(page.locator(`tr[data-new-line="26"]`)).toBeVisible();
 });
 
+test("a right click on a name offers Comment on its line, then the name's actions", async ({
+  page,
+}) => {
+  await open(page, (query) =>
+    query.kind === "definition" ? { locations: [location(REMOTE_TEST, 5)] } : { hover: null },
+  );
+  const at = await settledPoint(page, 26, "remoteRoutes");
+  await page.mouse.click(at.x, at.y, { button: "right" });
+  const items = page.getByRole("menuitem");
+  await expect(items.first()).toHaveAccessibleName(/^Comment/);
+  await expect(page.getByRole("menuitem", { name: /^Go to definition/ })).toBeVisible();
+  await page.getByRole("menuitem", { name: /^Comment/ }).click();
+  const composer = page.locator(".review-thread-compose .review-comment-box");
+  await expect(composer.locator(".review-comment-where")).toHaveText("remote.go:26");
+  await composer.getByRole("button", { name: /^Cancel/ }).click();
+
+  // The composer came and went, so the line may have moved.
+  const again = await settledPoint(page, 26, "remoteRoutes");
+  await page.mouse.click(again.x, again.y, { button: "right" });
+  await page.getByRole("menuitem", { name: /^Go to definition/ }).click();
+  await expect(page).toHaveURL(/tile_item=diff%3Aoss%2Finternal%2Fuiserver%2Fremote_test\.go%23L5/);
+});
+
 test("references open a peek panel that the keys walk through", async ({ page }) => {
   await open(page, (query) =>
     query.kind === "references"

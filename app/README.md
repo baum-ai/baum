@@ -3603,7 +3603,8 @@ builds the rail's model (the sections and the file list) from it.
   **Set up** link to Settings › Reviews › Language support when a server or
   toolchain is missing—and dismisses when the pointer leaves. Holding `⌘` (Ctrl
   elsewhere) underlines the name under the pointer, and `⌘`-click goes to its
-  definition; a right click offers the same actions; with a word selected in a
+  definition; a right click offers Comment (on that line, as anywhere in the
+  review) and then the same actions; with a word selected in a
   line, `F12` goes to the definition, `⇧F12` finds references and `⌥F12` peeks
   at the definitions. One definition in a changed file opens it in Files
   changed at the line, which scrolls to the middle and flashes; a line outside
