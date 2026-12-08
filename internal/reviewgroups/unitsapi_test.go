@@ -210,7 +210,26 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/missing", nil))
-	if rec.Code != http.StatusNotFound {
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
 		t.Errorf("missing unit: %d %s", rec.Code, rec.Body)
+	}
+	// A unit its scoper dropped says it was a unit, unless it has saved
+	// reviews.
+	dropped, err := s.ReplaceUnits(ctx, "acme/demo", "linear", []Unit{{Title: "Gone", Members: []Member{{Ref: PullRequestRef(31)}}}, {Title: "Reviewed", Members: []Member{{Ref: PullRequestRef(32)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(ctx, dropped[1].ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 32, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceUnits(ctx, "acme/demo", "linear", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ id, code string }{{dropped[0].ID, "unit_removed"}, {dropped[1].ID, "not_found"}} {
+		rec = httptest.NewRecorder()
+		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+c.id, nil))
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"`+c.code+`"`) {
+			t.Errorf("removed unit %s: %d %s", c.id, rec.Code, rec.Body)
+		}
 	}
 }

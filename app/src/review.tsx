@@ -75,6 +75,7 @@ import {
   redirect,
   type LiveSession,
   type Provenance,
+  type UnitDone,
 } from "./api";
 import { FixNotice, FixRuns, type FixState, phases, useDismissedFixes } from "./fix";
 import { useArchive } from "./up-next";
@@ -357,8 +358,9 @@ export function LocalReview({
   live?: LiveSession[];
   /** The review groups this pull request belongs to. */
   groups?: { id: string; name: string; stack?: boolean }[];
-  /** Each review unit's open pull requests the reader approved, by unit ID. */
-  unitApprovals?: Record<string, number[]>;
+  /** Each review unit's open pull requests the reader approved and those
+   *  that are the reader's own, by unit ID. */
+  unitApprovals?: Record<string, UnitDone>;
   /** Starts the fix at once; absent when the pull request has no clone. */
   fix?: () => void;
   /** The fix asked for here: starting, or why it did not start. */
@@ -778,9 +780,15 @@ export function LocalReview({
     !doc?.summary.context &&
     job?.context_failed === true &&
     job.state === "completed";
+  // Retries the failed sections' details: each section's Retry and the
+  // gaps notice's offer it under the same conditions.
+  const retryDetails =
+    doc && !showingDraft && !generating && details.failed.length > 0
+      ? () => void details.retry()
+      : undefined;
   const gaps =
     !doc || showingDraft || viewedVersion ? null : (
-      <DetailsGaps retry={details} contextMissing={contextMissing} />
+      <DetailsGaps retry={details} onRetry={retryDetails} contextMissing={contextMissing} />
     );
   const retryNotices = (
     <DetailsRetryNotices
@@ -1039,11 +1047,7 @@ export function LocalReview({
                     : undefined
                 }
                 contextPending={contextPending}
-                onRetryDetails={
-                  doc && !showingDraft && !generating && details.failed.length > 0
-                    ? () => details.retry()
-                    : undefined
-                }
+                onRetryDetails={retryDetails}
                 steps={steps}
                 places={places}
                 detailsChecks={(shown) =>
@@ -1621,9 +1625,13 @@ export function useDetailsRetry(
  *  they are being written again. */
 export function DetailsGaps({
   retry,
+  onRetry,
   contextMissing = false,
 }: {
   retry: DetailsRetry;
+  /** Retries the failed sections, as each one's Retry does; absent when
+   *  they can't be retried now. */
+  onRetry?: () => void;
   contextMissing?: boolean;
 }) {
   const missing = retry.failed.length;
@@ -1632,8 +1640,8 @@ export function DetailsGaps({
     <Notice
       action={
         // Retries every section that failed, as each section's own Retry does.
-        missing && !retry.retrying ? (
-          <button type="button" disabled={retry.starting} onClick={() => void retry.retry()}>
+        missing && onRetry && !retry.retrying ? (
+          <button type="button" disabled={retry.starting} onClick={onRetry}>
             {retry.starting ? "Starting…" : "Retry details"}
           </button>
         ) : null

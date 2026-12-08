@@ -296,8 +296,9 @@ export function parseGroups(body: unknown): ReviewGroup[] {
     ? (list as ReviewGroup[])
     : [];
 }
-/** A unit's pull requests by what is left: those still to review (open and
- *  not approved by the reader), and its done work, approved or merged. A
+/** A unit's pull requests by what is left: those still to review (open, not
+ *  approved by the reader and not the reader's own), the reader's own, and
+ *  its done work, approved or merged. A
  *  group's or a stack's are all open (a stack's landed ones are not members),
  *  with its approved ones. */
 export function unitProgress(group: Pick<ReviewGroup, "members" | "unit" | "approved">) {
@@ -309,8 +310,13 @@ export function unitProgress(group: Pick<ReviewGroup, "members" | "unit" | "appr
       state: merged.includes(number) ? "merged" : closed.includes(number) ? "closed" : "open",
     })),
     group.unit?.approved ?? group.approved ?? [],
+    group.unit?.own ?? [],
   );
 }
+
+/** A unit's pull requests that are not left to review though open: those
+ *  the reader approved and the reader's own, as `api/groups` reports them. */
+export type UnitDone = { approved?: number[]; own?: number[] };
 
 /** Pull requests by what is left: `toReview` (open, not in `approved`, the
  *  reader's approvals, nor in `own`, the reader's own), the reader's own
@@ -372,17 +378,19 @@ export function unitLabelParts(
   held?: number[],
   elsewhere: number[] = [],
 ) {
-  const { toReview, approved, merged } = unitProgress(group);
+  const { toReview, own, approved, merged } = unitProgress(group);
   const mine = <P extends { number: number }>(pulls: P[]) =>
     held ? pulls.filter((p) => held.includes(p.number)) : pulls;
   const here = mine(toReview);
   const done = mine(approved);
+  const yours = mine(own);
   const away = toReview.filter((p) => elsewhere.includes(p.number)).map((p) => `#${p.number}`);
   return [
     here.length > 0 ? `Unit of ${here.length}` : "Unit",
     away.length > 0
       ? `${away.join(", ")} in ${away.length > 1 ? "other rows" : "another row"}`
       : "",
+    yours.length > 0 ? `${yours.length} yours` : "",
     done.length > 0 ? `${done.length} approved` : "",
     merged.length > 0 ? `${merged.length} merged` : "",
   ].filter(Boolean);

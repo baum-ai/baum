@@ -812,7 +812,8 @@ Each unit has its `choice` too, naming units by title and scoper ("…
 person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answers
 `{"unit":UnitView}`, one chosen unit as its page shows it,
 `{"combined_into":{"id","title"}}` for a unit combined into one that is
-shown, `unit_removed` (404) for a unit removed otherwise, so the app names it
+shown, `unit_removed` (404) for a unit removed otherwise that has no saved
+review version, so the app names it
 a unit, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
 live units not chosen that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,

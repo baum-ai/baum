@@ -17,7 +17,9 @@ import {
   groupRows,
   unitLabel,
   unitLabelParts,
+  groupSettled,
 } from "./api";
+import { unitCounts } from "./units";
 import { versionNote } from "./group";
 import { inboxGroups } from "./inbox";
 import { forgetLastRows } from "./shortcuts";
@@ -414,6 +416,50 @@ it("counts a unit's row by the pull requests it holds", () => {
   // An approved pull request another row holds is not this row's.
   expect(unitLabelParts(unit, [7, 9])).toEqual(["Unit of 2", "1 merged"]);
   expect(unitLabelParts(unit)).toEqual(["Unit of 2", "1 approved", "1 merged"]);
+});
+
+it("counts the reader's own pull requests apart from those left to review, everywhere", () => {
+  const unit = group([7, 9, 10], {
+    unit: {
+      kind: "feature",
+      intent: "",
+      scoper: "session",
+      merged: [],
+      closed: [],
+      approved: [10],
+      own: [9],
+    },
+  });
+  expect(unitLabelParts(unit)).toEqual(["Unit of 1", "1 yours", "1 approved"]);
+  expect(groupSettled(unit)).toBe(false);
+  // Only the reader's own is left besides approved work: nothing asks for review.
+  const settled = { ...unit, unit: { ...unit.unit!, approved: [7, 10] } };
+  expect(unitLabelParts(settled)).toEqual(["Unit", "1 yours", "2 approved"]);
+  expect(groupSettled(settled)).toBe(true);
+  // The "Part of" line and the unit page count the same way.
+  const pulls = [7, 9, 10].map((number) => ({
+    number,
+    title: "",
+    state: "open",
+    url: "",
+    review_page: true,
+    method: "",
+    confidence: 1,
+    reason: "",
+  }));
+  const read = {
+    id: "u",
+    repository: "acme/demo",
+    scoper: "session",
+    kind: "feature",
+    title: "",
+    intent: "",
+    reasons: [],
+    pull_requests: pulls,
+    issues: [],
+    sessions: [],
+  };
+  expect(unitCounts(read as never, 0, unit.unit)).toBe("1 to review · 1 yours · 1 approved");
 });
 
 it("shows a unit's row with the pull requests it holds, their worst state and highest risk", async () => {
@@ -1171,6 +1217,21 @@ it("says what changed in a unit's review version since the one before", () => {
       ),
     ),
   ).toBe("#8 no longer approved");
+  // #8 joined; #7, approved before, merged since: not "no longer approved".
+  expect(
+    versionNote(
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        [],
+        [],
+      ),
+      v([[7, "a"]], [7], []),
+      [7],
+    ),
+  ).toBe("#8 joined");
   // A version that did not record approvals compares none.
   expect(
     versionNote(

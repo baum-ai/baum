@@ -98,6 +98,7 @@ function numberList(numbers: number[]) {
 export function versionNote(
   { members = [], commits = [], approved }: Provenance,
   previous?: Provenance,
+  done: number[] = [],
 ): string {
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   if (!previous) {
@@ -121,7 +122,12 @@ export function versionNote(
   // Approvals compare only when both versions recorded them.
   const was = previous.approved;
   const approvedNow = approved && was ? approved.filter((n) => !was.includes(n)) : [];
-  const withdrawn = approved && was ? was.filter((n) => now.has(n) && !approved.includes(n)) : [];
+  // A member that merged or closed since is recorded approved only while
+  // open, so its approval is not withdrawn: `done` are those no longer open.
+  const withdrawn =
+    approved && was
+      ? was.filter((n) => now.has(n) && !approved.includes(n) && !done.includes(n))
+      : [];
   const changes = [
     joined.length ? `${numberList(joined)} joined` : "",
     left.length ? `${numberList(left)} left` : "",
@@ -674,6 +680,12 @@ function GroupReviewPage({
     </Button>
   );
   const saved = provenance.find((p) => p.version === doc?.review.version);
+  // Retries the failed sections' details: each section's Retry and the gaps
+  // notice's offer it under the same conditions.
+  const retryDetails =
+    doc && clone && !showingDraft && !generating && details.failed.length > 0
+      ? () => void details.retry()
+      : undefined;
   const versionNotes = useMemo(
     () =>
       Object.fromEntries(
@@ -688,10 +700,11 @@ function GroupReviewPage({
                 (a, q) => (!a || q.version > a.version ? q : a),
                 undefined,
               ),
+            [...(group.unit?.merged ?? []), ...(group.unit?.closed ?? [])],
           ),
         ]),
       ),
-    [provenance],
+    [provenance, group.unit?.merged, group.unit?.closed],
   );
   // As on a pull request's page: j and k step through the review, g
   // generates it again.
@@ -794,11 +807,7 @@ function GroupReviewPage({
         versionsFailed={
           historyFailed && !showingDraft ? { retry: () => setRetry((n) => n + 1) } : undefined
         }
-        onRetryDetails={
-          doc && clone && !showingDraft && !generating && details.failed.length > 0
-            ? () => void details.retry()
-            : undefined
-        }
+        onRetryDetails={retryDetails}
         steps={steps}
         // Every file of the stack's change, as GitHub's Files changed shows
         // them: a file's diff is its hunks' patches, read when it is opened.
@@ -1238,7 +1247,7 @@ function GroupReviewPage({
                 <Button onClick={() => setRetry((n) => n + 1)}>Retry review</Button>
               </Alert>
             ) : null}
-            {doc && !viewedVersion ? <DetailsGaps retry={details} /> : null}
+            {doc && !viewedVersion ? <DetailsGaps retry={details} onRetry={retryDetails} /> : null}
             <DetailsRetryNotices retry={details} regenerate={regenerate} />
           </>
         }

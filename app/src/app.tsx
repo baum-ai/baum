@@ -2177,7 +2177,7 @@ function Workspace({ url }: { url: UrlState }) {
                     g.members.includes(selectedEntry.pull_request.number),
                 )}
                 unitApprovals={Object.fromEntries(
-                  groups.flatMap((g) => (g.unit?.approved ? [[g.id, g.unit.approved]] : [])),
+                  groups.flatMap((g) => (g.unit ? [[g.id, g.unit]] : [])),
                 )}
                 generate={() => void generate([selectedEntry], "single")}
                 automatic={automatic}

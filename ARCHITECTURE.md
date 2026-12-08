@@ -5599,6 +5599,11 @@ unavailable, which includes every repository picked without a clone, is
 and a queued job whose clone was removed ends with the reason `needs_clone`
 without running (`cancelled` when automatic, so its head is not used up;
 `failed` when manual). Pull requests of such a repository are still discovered.
+An item whose agent cannot run here (not installed, too old, or refusing to
+start; `generate.UnavailableError` from backend selection) answers `409` with
+`{"code":"agent_unavailable","agent","message"}`, the message naming the
+agent ("Codex isn't installed on this computer…"), which the app shows where
+the job was asked for.
 The runner has no subprocess invocation of baum itself. Only the agent
 backends and a fix's git commands run child processes, cancelled through their
 context.
@@ -5635,7 +5640,11 @@ model that wrote the version, and is refused (`409`, `blocked_reason`) with
 `head_changed` when the pull request's head is no longer the version's (the
 app offers to regenerate instead), `base_changed` when its base branch has
 moved from the version's base commit (likewise), `version_changed` when the version is not
-the latest, and `nothing_to_retry` when no section of it failed. It runs only
+the latest, and `nothing_to_retry` when no section of it failed. A retry
+whose review prompts changed since the version (its recorded prompt digest
+differs from the prompts the run would send, `generate.ErrPromptsChanged`)
+fails before any model call with the reason `prompts_changed`, which the app
+shows with Regenerate. It runs only
 the details stage, for every section of the version published without its
 details (`generate.Options.Continue`): the outline and context come from the
 stored version (`review.StoredOutline`), its complete sections are reused as
@@ -5930,7 +5939,9 @@ failed fix records a reason (`head_changed`, `threads_changed`, `no_remote`,
 `push_failed`, `signed_out`) and a bounded detail. `signed_out` is an agent
 failure whose provider refused its sign-in (`agent.SignInRejected`); review
 jobs (and the chat jobs of the earlier Ask did) report the same reason in
-place of `backend`. A
+place of `backend`, including a review whose map the provider refused to sign
+in for (not `validation`). A details retry that stood down because the
+prompts changed records `prompts_changed` in place of `input`. A
 `budget` detail names the limit the agent reached (its time limit, in
 minutes, or its call or token budget); a `backend` one points to the daemon
 log, where `fix.Options.Logger` (the job's logger) has the agent's own error,
