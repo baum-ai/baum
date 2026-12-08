@@ -765,13 +765,15 @@ func (p Publisher) Put(ctx context.Context, _ store.Key, previous, next store.Ve
 // reviewed), a member's current head differs from the head reviewed, or
 // the reader's approvals of reviewed open members changed while one is left
 // to review, so the review's done and open work is no longer the reader's.
-// approved holds each open member, true when the reader approved it at its
-// current head; wasApproved those the review read as approved (nil when
-// the version did not record them). Once every open member is approved,
-// as approving the unit does, nothing is left to review again. A member
-// that merged, or whose head is unknown, changes nothing until the unit is
-// reviewed again.
-func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string, closed map[int]bool, approved map[int]bool, wasApproved []int) bool {
+// verdicts holds each open member with a known head: SkipApproved when the
+// reader approved it at that head, SkipChangesRequested or SkipOwn when a
+// unit approval would leave it (asked changes on, or the reader's own), and
+// "" when it is left to review; wasApproved are those the review read as
+// approved (nil when the version did not record them). Once the reader
+// approved every member they can, as approving the unit does, nothing is
+// left to review again. A member that merged, or whose head is unknown,
+// changes nothing until the unit is reviewed again.
+func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string, closed map[int]bool, verdicts map[int]string, wasApproved []int) bool {
 	if len(reviewed) == 0 {
 		return false
 	}
@@ -785,9 +787,9 @@ func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string
 		if head := heads[member.Number]; head != "" && !strings.EqualFold(head, member.HeadSHA) {
 			return true
 		}
-		if now, open := approved[member.Number]; open {
-			left = left || !now
-			approvals = approvals || now != slices.Contains(wasApproved, member.Number)
+		if verdict, open := verdicts[member.Number]; open {
+			left = left || verdict == ""
+			approvals = approvals || (verdict == SkipApproved) != slices.Contains(wasApproved, member.Number)
 		}
 	}
 	for _, number := range members {

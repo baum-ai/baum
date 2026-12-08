@@ -26,12 +26,15 @@ var firmness = map[string]float64{
 // part cut from one), and the unit an earlier choice chose gets
 // stickyBonus, so another candidate must be clearly better to replace it.
 // A new unit, stored chosen until the next choice, gets no bonus: it has no
-// Choice yet.
+// Choice yet. A whole unit holding all of another's open work and more
+// scores at least containBonus more than it (Choose), unless it is a Linear
+// project holding an issue unit's work.
 const (
 	coverageWeight  = 12
 	splitPenalty    = 12
 	catchAllPenalty = 4
 	stickyBonus     = 1
+	containBonus    = 0.5
 )
 
 // splitTitle is a unit a scoper cut by count or by time: "… (3 of 21)".
@@ -104,6 +107,25 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 		scores[i] = score(u, covers[i])
 		rest = append(rest, i)
 	}
+	// A whole unit (not a sprint, a split or a catch-all) with two or more
+	// open pull requests that holds all of another unit's open work and
+	// more outranks it, so coherent work is not shattered into the single
+	// pull requests firmer scopers hold. A Linear project holding an issue
+	// unit's work (no coverage) is never raised, so an issue unit always
+	// wins over its project unit. Fewest open pull requests first, so a
+	// containing unit's raised score carries to the units holding it.
+	byOpen := slices.Clone(rest)
+	slices.SortStableFunc(byOpen, func(a, b int) int { return len(live[a]) - len(live[b]) })
+	for _, i := range byOpen {
+		if out[i].Scoper == "linear_project" && covers[i] == 0 {
+			continue
+		}
+		for _, j := range rest {
+			if contains(out[i], live[i], live[j]) {
+				scores[i] = max(scores[i], scores[j]+containBonus)
+			}
+		}
+	}
 	slices.SortStableFunc(rest, func(a, b int) int {
 		return cmp.Or(
 			cmp.Compare(scores[b], scores[a]),
@@ -133,7 +155,7 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 		}
 		out[i].Chosen = winner[i] < 0
 		if !out[i].Chosen {
-			out[i].Choice = chosenOver(out[winner[i]]) + " " + why(units, winner[i], i, covers)
+			out[i].Choice = chosenOver(out[winner[i]]) + " " + why(units, winner[i], i, live, covers)
 			continue
 		}
 		for _, ref := range all[i] {
@@ -183,7 +205,7 @@ const personWins = "A unit a person changed wins."
 // why names the rule by which units[w] was chosen over units[l], from the
 // part of their scores that decided it, as Choose ranks them; covers are
 // the units' coverage.
-func why(units []Unit, w, l int, covers []float64) string {
+func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 	won, lost := units[w], units[l]
 	firmer := firmness[won.Scoper] - firmness[lost.Scoper]
 	more := coverageWeight * (covers[w] - covers[l])
@@ -192,6 +214,8 @@ func why(units []Unit, w, l int, covers []float64) string {
 		return personWins
 	case won.Scoper == "linear_issue" && lost.Scoper == "linear_project":
 		return "A Linear issue wins over its project."
+	case contains(won, live[w], live[l]):
+		return "A unit holding all of another's open work and more wins."
 	case isSplit(lost) && whole(won):
 		return "A unit cut by count or time loses to a whole unit."
 	case isCatchAll(lost) && !isCatchAll(won):
@@ -250,6 +274,18 @@ func isCatchAll(u Unit) bool {
 // whole reports whether u is a unit of whole work: not a sprint, a split
 // or a catch-all.
 func whole(u Unit) bool { return u.Scoper != "time_window" && !isSplit(u) && !isCatchAll(u) }
+
+// contains reports whether outer, a whole unit with two or more open pull
+// requests, holds all of inner's open work and more, which raises it over
+// inner (Choose).
+func contains(outer Unit, outerLive, innerLive []Ref) bool {
+	return len(outerLive) >= 2 && whole(outer) && len(innerLive) > 0 && len(innerLive) < len(outerLive) && holdsAll(outerLive, innerLive)
+}
+
+// holdsAll reports whether outer holds every ref of inner.
+func holdsAll(outer, inner []Ref) bool {
+	return !slices.ContainsFunc(inner, func(r Ref) bool { return !slices.Contains(outer, r) })
+}
 
 func pullNumber(ref Ref) int {
 	var n int

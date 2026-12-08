@@ -46,7 +46,6 @@ import {
   groupRows,
   groupKind,
   unitLabelParts,
-  groupSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -76,6 +75,7 @@ import {
   MergeReadyDialog,
   stackBases,
   upNextKey,
+  settledGroups,
   useSavedReview,
   type SavedReviews,
 } from "./up-next";
@@ -184,18 +184,18 @@ export function inboxGroups(
         : row.pull_request.authored_by_me
           ? own(row)
           : 4;
+  const settled = settledGroups(reviewGroups, all);
   const grouped = new Set<Entry>();
   for (const line of groupRows(reviewGroups, rows, (row) => row.pull_request, { units })) {
     const { group, members } = line;
     for (const member of members) grouped.add(member);
     // Saved history is the lowest bucket, so the highest-priority member
     // puts the group there only when every shown member is historical.
-    const asked = !groupSettled(group);
+    const asked = !settled.includes(group);
     groups[Math.min(...members.map((row) => bucket(row, asked)))]!.groups.push(line);
   }
   // A pull request of a settled unit, group or stack asks for no review on
   // its own row either, as when the list shows its units one by one.
-  const settled = reviewGroups.filter(groupSettled);
   const asked = (row: Entry) =>
     !settled.some(
       (group) =>

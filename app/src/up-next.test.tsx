@@ -186,6 +186,9 @@ it("asks for no review of a group's or stack's pull requests once the reader app
   expect(asked(settled(false, [1]))).toEqual([1, 2]);
   expect(asked(settled(false, [1, 2]))).toEqual([]);
   expect(asked(settled(true, [1, 2]))).toEqual([]);
+  // A member that merged or is not listed open does not count.
+  const mine = { ...settled(false, [1, 2]), members: [1, 2, 3] };
+  expect(asked(mine)).toEqual([]);
 });
 
 it("holds a unit's pull requests in one row, whatever the Pull requests list's setting", () => {

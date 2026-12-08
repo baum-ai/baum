@@ -120,11 +120,13 @@ type UnitAbout struct {
 }
 
 // unitView is a review unit's view as a group with summary: states are its
-// members' states (memberStates) and records the review records
-// (reviewRecords).
-func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record) View {
+// members' states (memberStates), records the review records
+// (reviewRecords) and own the reader's pull requests (authored).
+func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record, own map[int]bool) View {
 	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Approved: []int{}}
-	closed, approved := map[int]bool{}, map[int]bool{}
+	// verdicts are the open members with a known head, by what the reader
+	// did about each (UnitOutdated).
+	closed, verdicts := map[int]bool{}, map[int]string{}
 	for _, n := range g.Members {
 		switch states[n] {
 		case StateMerged:
@@ -133,15 +135,20 @@ func unitView(g Group, u Unit, summary Summary, current map[int]string, states m
 			about.Closed = append(about.Closed, n)
 			closed[n] = true
 		default:
-			approved[n] = approvedAt(records[reviewKey(g.Repository, n)].Value, current[n])
-			if approved[n] {
+			if current[n] == "" {
+				break
+			}
+			verdicts[n] = verdictSkip(records[reviewKey(g.Repository, n)].Value, current[n], false)
+			if verdicts[n] == SkipApproved {
 				about.Approved = append(about.Approved, n)
+			} else if own[n] {
+				verdicts[n] = SkipOwn
 			}
 		}
 	}
 	// A commit that joined or left since the version outdates it too.
 	commits := len(summary.Reviewed) > 0 && !sameSet(u.Commits(), summary.ReviewedCommits)
-	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current, closed, approved, summary.ReviewedApproved), Unit: about}
+	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current, closed, verdicts, summary.ReviewedApproved), Unit: about}
 }
 
 const maxPatchReads = 4
@@ -248,6 +255,23 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 	return out
 }
 
+// authored are the reader's own pull requests the review index lists, by
+// repository.
+func authored(snapshot reviewindex.Snapshot) map[string]map[int]bool {
+	out := map[string]map[int]bool{}
+	for _, entry := range snapshot.Entries {
+		if !entry.PullRequest.AuthoredByMe {
+			continue
+		}
+		repository := strings.ToLower(entry.PullRequest.Repository)
+		if out[repository] == nil {
+			out[repository] = map[int]bool{}
+		}
+		out[repository][entry.PullRequest.Number] = true
+	}
+	return out
+}
+
 // memberStates are a repository's pull requests' states ("open", "merged"
 // or "closed"), as Facts reads them; none without Facts or when it fails,
 // since they only mark a unit review outdated and count a unit's done work.
@@ -310,7 +334,7 @@ func (h *API) view(ctx context.Context, g Group, unit *Unit, snapshot reviewinde
 	}
 	current := heads(snapshot)[g.Repository]
 	if unit != nil {
-		return unitView(g, *unit, summary, current, h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords()), nil
+		return unitView(g, *unit, summary, current, h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords(), authored(snapshot)[g.Repository]), nil
 	}
 	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current), Approved: approvedOf(g.Repository, g.Members, current, h.reviewRecords())}, nil
 }
@@ -340,7 +364,7 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snapshot := h.snapshot(r.Context())
-	current := heads(snapshot)
+	current, own := heads(snapshot), authored(snapshot)
 	records := h.reviewRecords()
 	views := make([]View, 0, len(groups))
 	for _, g := range groups {
@@ -395,7 +419,7 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			summary = Summary{Reviewed: []ReviewedMember{}}
 		}
-		views = append(views, unitView(g, u, summary, current[g.Repository], states[g.Repository], records))
+		views = append(views, unitView(g, u, summary, current[g.Repository], states[g.Repository], records, own[g.Repository]))
 	}
 	respond(w, http.StatusOK, map[string]any{"available": true, "groups": views})
 }

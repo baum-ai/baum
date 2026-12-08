@@ -568,3 +568,71 @@ func TestApprovePartly(t *testing.T) {
 		t.Fatalf("unreadable records %+v", out)
 	}
 }
+
+// Approving a unit leaves its review current, though it skips the reader's
+// own pull request and one they asked changes on; approving a member alone
+// while one is left to review outdates it.
+func TestApprovalsOutdateAUnitReview(t *testing.T) {
+	ctx := context.Background()
+	groups := openStore(t)
+	reviews := &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
+	entries := []reviewindex.Entry{}
+	pull := func(number int, head string, mine bool) {
+		entries = append(entries, reviewindex.Entry{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: number, HeadSHA: head, State: "OPEN", AuthoredByMe: mine}})
+	}
+	pull(7, "aaaaaaa", false)
+	pull(8, "bbbbbbb", false)
+	pull(9, "ccccccc", false) // changes requested
+	pull(11, "eeeeeee", true)
+	api := &API{Store: groups, Registry: fakeRegistry{}, Reviews: reviews, Reviewer: &fakeReviewer{},
+		Index: func(context.Context) (reviewindex.Snapshot, error) {
+			return reviewindex.Snapshot{Entries: entries}, nil
+		}}
+	server := httptest.NewServer(api.Handler())
+	t.Cleanup(server.Close)
+	f := &apiFixture{server: server}
+	var members []Member
+	for _, n := range []int{7, 8, 9, 11} {
+		members = append(members, Member{Ref: PullRequestRef(n), Method: "test", Confidence: 1, Reason: "r"})
+	}
+	units, err := groups.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Ship notes", Members: members}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := units[0].ID
+	if _, err := reviews.Replace("review", "acme/demo#9", 0, "window-client-1:1", json.RawMessage(`{"comments":[],"note":"","sent":[{"url":"https://github.com/acme/demo/pull/9#r","event":"REQUEST_CHANGES","at":1,"head":"ccccccc","note":"Fix it","comments":[]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1},
+		{Number: 9, HeadSHA: "ccccccc", ReviewVersion: 1}, {Number: 11, HeadSHA: "eeeeeee", ReviewVersion: 1}}
+	if err := groups.Put(ctx, id, 0, groupReview(t, "acme/demo", 1, reviewed...)); err != nil {
+		t.Fatal(err)
+	}
+	outdated := func() bool {
+		t.Helper()
+		var view View
+		if status, raw := f.do(t, http.MethodGet, "/api/groups/"+id, ""); status != http.StatusOK || json.Unmarshal(raw, &view) != nil {
+			t.Fatalf("view %d %s", status, raw)
+		}
+		return view.Outdated
+	}
+	if outdated() {
+		t.Fatal("a current unit reads outdated")
+	}
+	// #7 approved alone: #8 is left to review in a review that reads #7 as
+	// open work.
+	if _, err := reviews.Replace("review", "acme/demo#7", 0, "window-client-1:1", json.RawMessage(`{"comments":[],"note":"","sent":[{"url":"https://github.com/acme/demo/pull/7#pullrequestreview-1","event":"APPROVE","at":1,"head":"aaaaaaa","note":"","comments":[]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !outdated() {
+		t.Fatal("an approval with work left kept the unit current")
+	}
+	// Approving the unit approves #8 too and skips #9 and #11: nothing is
+	// left that a new review would read differently.
+	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+id+"/approve", `{"version":1,"message":""}`); status != http.StatusOK {
+		t.Fatalf("approve %d %s", status, raw)
+	}
+	if outdated() {
+		t.Fatal("approving the unit outdated its review")
+	}
+}

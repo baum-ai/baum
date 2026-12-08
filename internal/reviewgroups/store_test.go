@@ -223,31 +223,36 @@ func TestUnitOutdated(t *testing.T) {
 	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaa"}, {Number: 8, HeadSHA: "bbb"}, {Number: 9, HeadSHA: "ccc"}}
 	members := []int{7, 8, 9}
 	heads := map[int]string{7: "aaa", 8: "bbb", 9: "ccc"}
+	const yes, asked, own = SkipApproved, SkipChangesRequested, SkipOwn
 	for name, test := range map[string]struct {
 		members     []int
 		heads       map[int]string
 		closed      map[int]bool
-		approved    map[int]bool
+		verdicts    map[int]string
 		wasApproved []int
 		want        bool
 	}{
-		"current":                        {members, heads, nil, map[int]bool{7: false, 8: true, 9: false}, []int{8}, false},
-		"a member approved since":        {members, heads, nil, map[int]bool{7: true, 8: true, 9: false}, []int{8}, true},
-		"an approval withdrawn":          {members, heads, nil, map[int]bool{7: false, 8: false, 9: false}, []int{8}, true},
-		"every open member approved":     {members, heads, nil, map[int]bool{7: true, 8: true, 9: true}, []int{}, false},
-		"approvals not recorded":         {members, heads, nil, map[int]bool{7: true, 8: true, 9: false}, nil, false},
-		"an approved member merged":      {members, map[int]string{7: "aaa", 9: "ccc"}, nil, map[int]bool{7: false, 9: false}, []int{8}, false},
+		"current":                        {members, heads, nil, map[int]string{7: "", 8: yes, 9: ""}, []int{8}, false},
+		"a member approved since":        {members, heads, nil, map[int]string{7: yes, 8: yes, 9: ""}, []int{8}, true},
+		"an approval withdrawn":          {members, heads, nil, map[int]string{7: "", 8: "", 9: ""}, []int{8}, true},
+		"changes asked on an approved":   {members, heads, nil, map[int]string{7: "", 8: asked, 9: ""}, []int{8}, true},
+		"every open member approved":     {members, heads, nil, map[int]string{7: yes, 8: yes, 9: yes}, []int{}, false},
+		"the rest the reader's own":      {members, heads, nil, map[int]string{7: yes, 8: yes, 9: own}, []int{}, false},
+		"the rest asked changes on":      {members, heads, nil, map[int]string{7: yes, 8: yes, 9: asked}, []int{}, false},
+		"a member's head unknown":        {members, map[int]string{7: "aaa", 8: "bbb"}, nil, map[int]string{7: yes, 8: yes}, []int{}, false},
+		"approvals not recorded":         {members, heads, nil, map[int]string{7: yes, 8: yes, 9: ""}, nil, false},
+		"an approved member merged":      {members, map[int]string{7: "aaa", 9: "ccc"}, nil, map[int]string{7: "", 9: ""}, []int{8}, false},
 		"a member closed unmerged":       {members, heads, map[int]bool{8: true}, nil, []int{}, true},
 		"a head moved":                   {members, map[int]string{7: "zzz", 8: "bbb", 9: "ccc"}, nil, nil, []int{}, true},
 		"an open member joined":          {[]int{7, 8, 9, 10}, map[int]string{7: "aaa", 10: "ddd"}, nil, nil, []int{}, true},
 		"a joined member's head unknown": {[]int{7, 8, 9, 10}, heads, nil, nil, []int{}, false},
 		"a member left":                  {[]int{7, 8}, heads, nil, nil, []int{}, true},
 	} {
-		if got := UnitOutdated(test.members, reviewed, test.heads, test.closed, test.approved, test.wasApproved); got != test.want {
+		if got := UnitOutdated(test.members, reviewed, test.heads, test.closed, test.verdicts, test.wasApproved); got != test.want {
 			t.Errorf("%s: outdated %v, want %v", name, got, test.want)
 		}
 	}
-	if UnitOutdated(members, nil, heads, nil, map[int]bool{7: true}, []int{}) {
+	if UnitOutdated(members, nil, heads, nil, map[int]string{7: yes}, []int{}) {
 		t.Error("a unit never reviewed is outdated")
 	}
 }

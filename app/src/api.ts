@@ -345,10 +345,16 @@ export function doneSection(
 }
 
 /** A unit, group or stack that asks the reader for no review: it has open
- *  pull requests and the reader approved them all. */
-export function groupSettled(group: Pick<ReviewGroup, "members" | "unit" | "approved">) {
-  const { open, toReview } = unitProgress(group);
-  return open.length > 0 && toReview.length === 0;
+ *  pull requests and the reader approved them all. `open`, when given, says
+ *  which of a group's or a stack's members are still open, as a person's
+ *  group keeps those that merged or closed; a unit knows its own. */
+export function groupSettled(
+  group: Pick<ReviewGroup, "members" | "unit" | "approved">,
+  open?: (number: number) => boolean,
+) {
+  const members = group.unit || !open ? group.members : group.members.filter(open);
+  const progress = unitProgress({ ...group, members });
+  return progress.open.length > 0 && progress.toReview.length === 0;
 }
 
 /** A unit's label by what is left to review, then its done work:

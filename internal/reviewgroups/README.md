@@ -481,8 +481,9 @@ When several scopers give the same work a unit, one of them is **chosen**
 sees and reviews each piece of open work once. Each unit records whether it
 was chosen and why (`chosen`, `choice`: "Chosen over …", or which unit was
 chosen over it and the rule that decided, such as "The firmer link wins:
-Linear issue.", "A Linear issue wins over its project.",
-"A unit cut by count or time loses to a whole unit." or "The unit
+Linear issue.", "A Linear issue wins over its project.", "A unit holding
+all of another's open work and more wins.", "A unit cut by count or time
+loses to a whole unit." or "The unit
 grouping more of the work wins."; `chosenOver` builds its first sentence,
 so a change to the winning unit can find these choices by it). Units that were not chosen are kept, with their IDs, and
 read only by their scoper and the chooser: every read that lists, shows,
@@ -526,6 +527,13 @@ they are always shown, as before.
     back and forth. A new unit is stored chosen, so new work is never
     hidden, but has no choice recorded yet and gets no bonus.
 
+  A whole unit (not a sprint, a split or a catch-all) with two or more
+  open pull requests that holds all of another unit's open work and more
+  scores at least 0.5 more than that unit, so coherent work is not shattered
+  into the single pull requests a firmer scoper holds. Units are raised
+  fewest open pull requests first, so a raise carries to the units that
+  hold them. A Linear project holding an issue unit's open work is never
+  raised, so it never wins over that issue unit.
 - A unit without a pull request or commit competes with none and is
   chosen.
 
