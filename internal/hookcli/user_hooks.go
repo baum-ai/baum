@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -437,8 +436,8 @@ func keyed(agent string, env []string) bool {
 }
 
 // agentEnvNames are the names of the variables baum gives agents (the
-// config file's agent_env, or the app's), none when they cannot be read. A
-// variable, so tests do not read the user's.
+// config file's agent_env, or the app's) whose expanded value is not empty,
+// none when they cannot be read. A variable, so tests do not read the user's.
 var agentEnvNames = func(ctx context.Context) []string {
 	cfg, err := config.Load(config.Overrides{})
 	if err != nil {
@@ -450,7 +449,20 @@ var agentEnvNames = func(ctx context.Context) []string {
 		}
 		_ = r.Close()
 	}
-	return slices.Collect(maps.Keys(cfg.AgentEnv))
+	return setNames(cfg.AgentEnviron())
+}
+
+// setNames are the names of environ's NAME=value entries whose value is not
+// empty: an empty key, or a reference that expands to nothing, signs no
+// agent in.
+func setNames(environ []string) []string {
+	var names []string
+	for _, entry := range environ {
+		if name, value, _ := strings.Cut(entry, "="); value != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // agentVersion reads a detected agent CLI's version. A variable, so tests do

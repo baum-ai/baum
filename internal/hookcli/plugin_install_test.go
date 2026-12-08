@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -219,5 +220,9 @@ func TestAnAgentKeyInTheAgentEnvironmentSignsItIn(t *testing.T) {
 	}
 	if !got["claude-code"] || got["codex"] {
 		t.Fatalf("signed in: %v", got)
+	}
+	// An empty key, or a reference that expands to nothing, is not set.
+	if names := setNames([]string{"ANTHROPIC_API_KEY=", "OPENAI_API_KEY=sk-x", "GIT_CONFIG_GLOBAL=/g"}); !slices.Equal(names, []string{"OPENAI_API_KEY", "GIT_CONFIG_GLOBAL"}) {
+		t.Fatalf("set names %v", names)
 	}
 }

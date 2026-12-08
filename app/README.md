@@ -2295,7 +2295,7 @@ that it needs installing. A job the daemon refuses because its agent can't
 run answers `409` with `code: "agent_unavailable"`, the agent, and a message
 naming it ("Codex isn't installed on this computer…"), which the app shows
 where the job was asked for. An agent whose key the environment for agents
-sets (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
+sets to a value that is not empty once expanded (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
 for Claude Code, `OPENAI_API_KEY` or `CODEX_API_KEY` for Codex) counts as
 signed in (`baum hooks status`). **Connections** holds the GitHub connection and, in the
 desktop app, the Agent hooks card with installation, enablement, update
