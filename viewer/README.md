@@ -804,6 +804,18 @@ up to it renders plain.
 - **Fallbacks.** Diffs over 3,000 lines or 200,000 characters
   (`MAX_HIGHLIGHT_LINES`, `MAX_HIGHLIGHT_CHARS`), unknown languages and any
   failure to load or run the highlighter render plain.
+- **Colour swatches.** A colour literal in a line gets a small square of its
+  colour before it, over a checkerboard so a translucent one shows as such
+  (`src/code-colours.ts`, drawn by `HighlightedText`). The literals are hex
+  (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) and the CSS colour functions
+  (`rgb`, `rgba`, `hsl`, `hsla`, `hwb`, `lab`, `lch`, `oklab`, `oklch`) with
+  only literal arguments; named colours are not, as `red` is as often a word.
+  Hex inside a word, an HTML entity or a URL, and a CSS id selector spelt in
+  hex digits (`#fade {`), is not a colour. A hex of digits only is an issue
+  number as often as a colour, so it counts only where the tokens show code
+  that is not a comment, and a four-digit one (`#1648`) never does. The
+  swatch holds no text, so selecting and copying the line give the code as
+  written, and it shows in plain lines too.
 - **API.** `useHighlightedHunks(path, hunks)` returns the tokens per hunk and
   line, or null; `highlightCode(code, lang, signal?)` returns the tokens per
   line of one block, or null (also when `signal` aborts).
@@ -817,8 +829,10 @@ unmounted tree, are dropped, and tokens that do not add up to the source leave
 the block plain. The `<pre>` and `<code>` markup and the block's text are
 unchanged. Inline code, fences with no or an unknown language, blocks over the
 limits and blocks holding raw HTML elements render as before. Text reaches the
-page only as React text children, and colours only as `var(--syntax-*)`, so
-the highlighter adds no path for contributor markup.
+page only as React text children, and colours only as `var(--syntax-*)` or,
+for a swatch, a colour literal whose characters the swatch's pattern limits
+to hex digits, numbers, units and separators (no `url(`, quote or `;`), set as
+a custom property, so the highlighter adds no path for contributor markup.
 
 `Markdown` parses raw HTML into sanitized elements, as GitHub renders a
 comment. With `html={false}` it skips that step and raw HTML prints as the

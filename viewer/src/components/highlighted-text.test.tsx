@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import { HighlightedText } from "./highlighted-text";
 
+const swatch = (colour: string) =>
+  `<span aria-hidden="true" class="code-colour-swatch" style="--swatch:${colour}"></span>`;
+
 describe("HighlightedText", () => {
   it("renders the bare text without tokens", () => {
     expect(renderToStaticMarkup(<HighlightedText text="a < b" />)).toBe("a &lt; b");
@@ -17,6 +20,25 @@ describe("HighlightedText", () => {
       />,
     );
     expect(html).toBe('<span style="color:var(--syntax-keyword)">a</span><span>b</span>');
+  });
+
+  it("draws a swatch before a colour literal, in plain text and across tokens", () => {
+    expect(renderToStaticMarkup(<HighlightedText text="a: #fff;" />)).toBe(
+      `a: ${swatch("#fff")}#fff;`,
+    );
+    const html = renderToStaticMarkup(
+      <HighlightedText
+        text="c: rgb(1, 2, 3)"
+        tokens={[
+          { content: "c: " },
+          { content: "rgb", color: "var(--syntax-token-function)" },
+          { content: "(1, 2, 3)" },
+        ]}
+      />,
+    );
+    expect(html).toBe(
+      `<span>c: </span><span style="color:var(--syntax-token-function)">${swatch("rgb(1, 2, 3)")}rgb</span><span>(1, 2, 3)</span>`,
+    );
   });
 
   it("maps font style flags to italic, bold, underline and strikethrough", () => {

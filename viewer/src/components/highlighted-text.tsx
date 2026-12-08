@@ -1,5 +1,6 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
+import { codeColours, type CodeColour } from "../code-colours";
 import type { HighlightToken } from "../highlight";
 
 const FONT_ITALIC = 1;
@@ -22,9 +23,38 @@ function tokenStyle({ color, fontStyle = 0 }: HighlightToken): CSSProperties {
   };
 }
 
+/** A small square of the colour, drawn before its literal. It holds no text,
+ *  so selecting and copying the line give the code as written. */
+function Swatch({ colour }: { colour: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="code-colour-swatch"
+      style={{ "--swatch": colour } as CSSProperties}
+    />
+  );
+}
+
+/** The pieces of `content`, which starts at `offset` in the line, with a
+ *  swatch before each colour literal that starts inside it. */
+function withSwatches(content: string, offset: number, colours: readonly CodeColour[]) {
+  const pieces: ReactNode[] = [];
+  let from = 0;
+  for (const { start, colour } of colours) {
+    const at = start - offset;
+    if (at < 0 || at >= content.length) continue;
+    if (at > from) pieces.push(content.slice(from, at));
+    pieces.push(<Swatch key={start} colour={colour} />);
+    from = at;
+  }
+  pieces.push(content.slice(from));
+  return pieces;
+}
+
 /** A line of code, coloured when tokens are available. Without tokens it is
  *  the bare text; with them, one inline span per token and the same text, so a
- *  cell that holds it keeps its layout, selection and copied text. */
+ *  cell that holds it keeps its layout, selection and copied text. A colour
+ *  literal (`#0a7`, `rgb(…)`) gets a swatch before it. */
 export function HighlightedText({
   text,
   tokens,
@@ -32,10 +62,16 @@ export function HighlightedText({
   text: string;
   tokens?: readonly HighlightToken[] | null;
 }) {
-  if (!tokens) return text;
-  return tokens.map((token, index) => (
-    <span key={index} style={tokenStyle(token)}>
-      {token.content}
-    </span>
-  ));
+  const colours = codeColours(text, tokens);
+  if (!tokens) return colours.length ? withSwatches(text, 0, colours) : text;
+  let offset = 0;
+  return tokens.map((token, index) => {
+    const start = offset;
+    offset += token.content.length;
+    return (
+      <span key={index} style={tokenStyle(token)}>
+        {colours.length ? withSwatches(token.content, start, colours) : token.content}
+      </span>
+    );
+  });
 }
