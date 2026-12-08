@@ -198,14 +198,8 @@ func TestStagedInstructions(t *testing.T) {
 				t.Fatalf("%s %s: not the stage text then %s naming %s", backend, stage, file, parts[stage])
 			}
 		}
-		// The outline with units has the units section before its
-		// Submitting heading.
-		outline := strings.TrimSuffix(readFile(t, stages[agent.StageOutline].file), "## Submitting\n")
-		if got.OutlineUnits != outline+readFile(t, "review-outline-units-public-v1.md")+"\n## Submitting\n\n"+strings.ReplaceAll(submit, "{part}", parts[agent.StageOutline]) {
-			t.Fatalf("%s: the outline with units is not the outline with its units section", backend)
-		}
 		digest := sha256.New()
-		for _, text := range []string{got.Shared, got.Outline, got.OutlineUnits, got.Details, got.Context} {
+		for _, text := range []string{got.Shared, got.Outline, got.Details, got.Context} {
 			digest.Write([]byte(text + "\x00"))
 		}
 		if got.Digest != hex.EncodeToString(digest.Sum(nil)) {

@@ -981,6 +981,16 @@ function shortcutGroups(
         { keys: ["t"], label: TRANSCRIPT_LABEL },
         { keys: [GITHUB_KEY_LABEL], label: "Open the pull request on GitHub" },
         {
+          keys: MAC ? ["/", "⌘P"] : ["/"],
+          label: "On Files changed, search the changed files; ↑ ↓ pick one, Enter opens it",
+          short: "search",
+        },
+        {
+          keys: [`${COMMAND}F`],
+          label: `On Files changed, find in the open file; Enter, Shift+Enter or ${COMMAND}G step through the matches`,
+          short: "find",
+        },
+        {
           keys: ["c"],
           label: `Comment on the section, risk, file or tile being read; ${COMMAND}↵ saves it`,
           short: "comment",

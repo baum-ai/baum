@@ -9,8 +9,10 @@ import (
 )
 
 // FileFunc reads one file at the document's head (review.Head) from this
-// machine, for GET /api/file. It is only ever asked about a path the document
-// cites, and it should stop when ctx ends.
+// machine, for GET /api/file, which only asks about a path the document
+// cites, and GET /api/intel/file, which asks about any repository path. It
+// must read the head's tree, never the file system, and it should stop when
+// ctx ends.
 type FileFunc func(ctx context.Context, review Review, path string) (locallink.FileResult, error)
 
 // handleFile serves GET /api/file?path=<repository-relative path>: one file

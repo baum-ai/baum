@@ -81,7 +81,7 @@ func TestChainLimitAndNamesAndMissingFacts(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 	// The cap on cases refers to chains.
-	_, _, err = execute(t, replay.Plan{Dataset: ds, Chain: true, MaxCases: 2, Settings: staged(&generatetest.Backend{})})
+	_, _, err = execute(t, replay.Plan{Dataset: ds, Chain: true, MaxCases: 2, Settings: v2Settings(&generatetest.Backend{})})
 	if err == nil || !strings.Contains(err.Error(), "3 cases in 1 chains") || !strings.Contains(err.Error(), "lower --limit") {
 		t.Errorf("error %v", err)
 	}

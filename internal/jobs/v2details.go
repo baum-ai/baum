@@ -26,7 +26,7 @@ func (l *Local) completeV2Details(ctx context.Context, versions *store.Store, ma
 	v := *o.V2
 	v.Previous, v.PreviousVersion, v.NoReuse = latest.Document, p.Version-1, false
 	o.V2 = &v
-	o.Continue, o.Request.Previous = nil, nil
+	o.Request.Previous = nil
 	if p.Version > 1 {
 		if earlier, e := versions.Get(ctx, key, p.Version-1); e == nil {
 			// A baum.review/1 version before it reconciles the bundle as a

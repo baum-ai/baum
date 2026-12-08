@@ -9,6 +9,10 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "@baum/viewer/components/classnames";
+import {
+  CodeColourVariables,
+  useColourVariables,
+} from "@baum/viewer/components/code-colour-variables";
 import { HighlightedText } from "@baum/viewer/components/highlighted-text";
 import { ExternalLinkIcon } from "@baum/viewer/components/icons";
 import { RetryButton } from "./page-state";
@@ -70,11 +74,18 @@ export function RepositoryFileView({
   source,
   href,
   fill = false,
+  line: asked,
+  changed,
 }: {
   reference: ReviewContextRef;
   source: string;
   href?: string;
   fill?: boolean;
+  /** The 1-based line to scroll to, mark and flash, in place of the
+   *  symbol's definition. */
+  line?: number;
+  /** The 1-based lines this pull request changed, tinted. */
+  changed?: ReadonlySet<number>;
 }) {
   const code = useRef<HTMLDivElement>(null);
   // The code box as state too: a long file's lines mount with it, before its
@@ -124,10 +135,12 @@ export function RepositoryFileView({
     () => (content === null ? [] : content.replace(/\n$/, "").split("\n")),
     [content],
   );
-  const target = useMemo(
-    () => (content === null ? null : symbolLine(lines, symbol)),
-    [content, lines, symbol],
-  );
+  const variables = useColourVariables(lines);
+  const target = useMemo(() => {
+    if (content === null) return null;
+    if (asked) return Math.min(Math.max(asked - 1, 0), lines.length - 1);
+    return symbolLine(lines, symbol);
+  }, [content, lines, symbol, asked]);
   const drawAll = lines.length <= DRAW_ALL_UP_TO;
   // Only the code scrolls to the symbol: the page around it stays put. A long
   // file's lines scroll it themselves.
@@ -161,20 +174,31 @@ export function RepositoryFileView({
             role="region"
             aria-label={`Contents of ${path}`}
           >
-            {drawAll ? (
-              lines.map((line, index) => (
-                <FileLine
-                  key={index}
-                  index={index}
-                  line={line}
-                  tokens={tokens?.[index]}
-                  marked={index === target}
-                  rowRef={index === target ? marked : undefined}
+            <CodeColourVariables value={variables}>
+              {drawAll ? (
+                lines.map((line, index) => (
+                  <FileLine
+                    key={index}
+                    index={index}
+                    line={line}
+                    tokens={tokens?.[index]}
+                    marked={index === target}
+                    flash={asked !== undefined && index === target}
+                    changed={changed?.has(index + 1)}
+                    rowRef={index === target ? marked : undefined}
+                  />
+                ))
+              ) : (
+                <VisibleLines
+                  lines={lines}
+                  tokens={tokens}
+                  target={target}
+                  flash={asked !== undefined}
+                  changed={changed}
+                  scroller={codeBox}
                 />
-              ))
-            ) : (
-              <VisibleLines lines={lines} tokens={tokens} target={target} scroller={codeBox} />
-            )}
+              )}
+            </CodeColourVariables>
           </div>
         </>
       ) : null}
@@ -211,17 +235,28 @@ function FileLine({
   line,
   tokens,
   marked,
+  flash,
+  changed,
   rowRef,
 }: {
   index: number;
   line: string;
   tokens: HighlightedLine | undefined;
   marked: boolean;
+  flash?: boolean;
+  changed?: boolean;
   rowRef?: Ref<HTMLDivElement>;
 }) {
   const fits = tokens?.map((token) => token.content).join("") === line;
   return (
-    <div ref={rowRef} className="local-file-line" data-marked={marked ? "" : undefined}>
+    <div
+      ref={rowRef}
+      className="local-file-line"
+      data-line={index + 1}
+      data-marked={marked ? "" : undefined}
+      data-flash={flash && marked ? "" : undefined}
+      data-changed={changed ? "" : undefined}
+    >
       <span className="local-file-number" aria-hidden="true">
         {index + 1}
       </span>
@@ -254,11 +289,15 @@ function VisibleLines({
   lines,
   tokens,
   target,
+  flash,
+  changed,
   scroller,
 }: {
   lines: string[];
   tokens: HighlightedLine[] | null;
   target: number | null;
+  flash: boolean;
+  changed?: ReadonlySet<number>;
   scroller: HTMLDivElement | null;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -301,6 +340,8 @@ function VisibleLines({
             line={lines[row.index] ?? ""}
             tokens={tokens?.[row.index]}
             marked={row.index === target}
+            flash={flash && row.index === target}
+            changed={changed?.has(row.index + 1)}
           />
         ))}
       </div>

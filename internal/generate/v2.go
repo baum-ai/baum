@@ -67,7 +67,13 @@ type V2 struct {
 // the map is in, fails it.
 func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, captured []store.Attachment, runDir string, redactor *bundle.Redactor,
 	fail func(Category, error) error, progress func(string, ...any), started time.Time, now func() time.Time) (result Result, err error) {
-	v := o.V2
+	var v V2
+	if o.V2 != nil {
+		v = *o.V2
+	}
+	if o.KeepRunDir {
+		result.RunDir = runDir
+	}
 	b := assembled.Bundle
 	prompts := v.Prompts
 	if prompts == nil {
@@ -178,14 +184,25 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 	outcome.ShellOff = shellOff
 	result.V2 = &outcome
 	redactCtx := context.WithoutCancel(ctx)
+	maskedCalls := outcome.OutputMaskedSpans
 	if _, _, err := agent.RedactOutput(redactCtx, nil, redactor, nil, nil, nil, &outcome.Outcome); err != nil {
 		return result, fail(CategoryInternal, fmt.Errorf("masking the outcome: %w", err))
 	}
+	outcome.OutputMaskedSpans += maskedCalls
 	result.Outcome = outcome.Outcome
 	if genErr != nil {
+		if ctx.Err() != nil {
+			return result, &Error{Category: CategoryInterrupted, Err: errors.New("interrupted")}
+		}
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) || strings.Contains(genErr.Error(), "the level's time ran out") {
+			return result, fail(CategoryBudget, errors.New(agent.GenerationBudgetExceededReason("wall_clock")))
+		}
+		if strings.Contains(genErr.Error(), agent.GenerationBudgetExceededReason("")) {
+			return result, fail(CategoryBudget, genErr)
+		}
 		// A map the provider refused to sign in for is the backend's
 		// failure, as any other stage's is: signing in again fixes it.
-		if errors.Is(genErr, orchestrate.ErrMapFailed) && !agent.SignInRejected(genErr) && ctx.Err() == nil && runCtx.Err() == nil {
+		if errors.Is(genErr, orchestrate.ErrMapFailed) && !agent.SignInRejected(genErr) && (strings.Contains(genErr.Error(), agent.ReasonValidationRejected) || strings.Contains(genErr.Error(), "no reply was accepted")) {
 			return result, fail(CategoryValidation, genErr)
 		}
 		category, cause := classify(ctx, runCtx, genErr)
@@ -198,9 +215,11 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 	if err != nil {
 		return result, err
 	}
+	maskedOutcome := result.Outcome.OutputMaskedSpans
 	if encoded, err = agent.RedactTaskOutput(redactCtx, redactor, encoded, &result.Outcome); err != nil {
 		return result, fail(CategoryInternal, fmt.Errorf("masking the document: %w", err))
 	}
+	result.Outcome.OutputMaskedSpans += maskedOutcome
 	var header struct {
 		Review struct {
 			Version     int    `json:"version"`

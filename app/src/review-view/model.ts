@@ -16,6 +16,7 @@ import {
   type ViewTile,
 } from "./document";
 import { isRecord, isString } from "../tiles/types";
+import { formatCodeItem, parseCodeItem } from "./code-place";
 import { fromV1 } from "./from-v1";
 
 import type { Tone, V2VerdictPoint } from "./document";
@@ -93,6 +94,11 @@ export type PathData = Captioned & {
 export type GraphNode = { title: string; note?: string; tone?: Tone };
 export type GraphEdge = { from: number; to: number; label?: string; tone?: Tone; dashed?: boolean };
 export type GraphData = Captioned & { nodes: GraphNode[]; edges: GraphEdge[] };
+
+/** A diagram in Mermaid's language, any kind Mermaid draws: the daemon has
+ *  taken out its own styling, so its classes are tones (`new`, `good`,
+ *  `bad`, `muted`, `missing`) and the app's theme colours it. */
+export type MermaidData = Captioned & { mermaid: string };
 
 /** Which outcome a condition picks: the rows in the order they are checked,
  *  the first match winning. */
@@ -352,7 +358,7 @@ export function defaultSection(list: ListedSection[]): string | null {
 export type ViewPlace =
   | { tab: "overview" }
   | { tab: "sections"; section: string; item?: string; view?: SectionView }
-  | { tab: "code"; file: string | null };
+  | { tab: "code"; file: string | null; line?: number; whole?: "repo" | "external" };
 
 /** The page's place for a selection: the Summary is the Overview, a section
  *  or risk is How it works there (the Changes at its first section), the
@@ -381,7 +387,11 @@ export function placeOf(selection: Selection, review: ReviewV2): ViewPlace {
         ? { tab: "sections", section: selection.section, item: selection.id }
         : { tab: "overview" };
     case "tile": {
-      if (selection.id === CODE_PLACE) return { tab: "code", file: selection.item ?? null };
+      if (selection.id === CODE_PLACE) {
+        if (!selection.item) return { tab: "code", file: null };
+        const { path, line, whole } = parseCodeItem(selection.item);
+        return { tab: "code", file: path, ...(line ? { line } : {}), ...(whole ? { whole } : {}) };
+      }
       const section = sectionOfTile(review, selection.id);
       return section && known(section)
         ? { tab: "sections", section, item: `tile-${selection.id}` }
@@ -404,15 +414,28 @@ export function selectionOf(place: ViewPlace): Selection {
         ...(place.view && place.view !== "overview" ? { view: place.view } : {}),
       };
     case "code":
-      return { kind: "tile", id: CODE_PLACE, ...(place.file ? { item: place.file } : {}) };
+      return {
+        kind: "tile",
+        id: CODE_PLACE,
+        ...(place.file ? { item: formatCodeItem({ ...place, path: place.file }) } : {}),
+      };
   }
 }
 
 /** What a comment started on the page is about: the section read, the file
  *  open in Code, or the pull request on the Overview. */
-export function commentSelection(selection: Selection): Selection {
-  if (selection.kind === "tile" && selection.id === CODE_PLACE)
-    return selection.item ? { kind: "file", id: selection.item } : { kind: "summary" };
+export function commentSelection(
+  selection: Selection,
+  changed?: (path: string) => boolean,
+): Selection {
+  if (selection.kind === "tile" && selection.id === CODE_PLACE) {
+    const target = selection.item ? parseCodeItem(selection.item) : null;
+    // A file the pull request does not change, or one outside the
+    // repository, has no diff to comment on: the comment is the general one.
+    return target && target.whole !== "external" && (!changed || changed(target.path))
+      ? { kind: "file", id: target.path }
+      : { kind: "summary" };
+  }
   return selection;
 }
 
@@ -476,13 +499,14 @@ export function shownFile(files: ViewFile[], asked: string | null): ViewFile | u
   );
 }
 
-/** How the Files changed list groups the files: by what they are, by the
- *  directory they are in, or by the section that explains them. */
+/** How the Files changed list groups the files: by what they are, in a tree of
+ *  the directories they are in, or by the section that explains them. The tree
+ *  is stored as `folder`, as it was named before it was a tree. */
 export type FileGrouping = "type" | "folder" | "feature";
 
 export const FILE_GROUPINGS: { value: FileGrouping; label: string }[] = [
+  { value: "folder", label: "Tree" },
   { value: "type", label: "Type" },
-  { value: "folder", label: "Folder" },
   { value: "feature", label: "Feature" },
 ];
 
@@ -493,8 +517,6 @@ const NO_SECTION = "Not in a section";
 export type FileGroupRow = {
   key: string;
   title: string;
-  /** Indentation, for a folder inside a folder. */
-  depth: number;
   files: ViewFile[];
   /** The title is a section's, which may carry inline markdown. */
   markdown?: boolean;
@@ -502,70 +524,15 @@ export type FileGroupRow = {
   generated?: boolean;
 };
 
-type Folder = { name: string; files: ViewFile[]; folders: Map<string, Folder> };
-
-const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-
-/** The directories of the changed files as groups, depth first. A directory
- *  holding no file of its own and one directory is joined to that one
- *  (`oss/internal/jobs`), so the list never has a heading with a single
- *  heading under it. Files of the repository root come first. */
-function folderGroups(files: ViewFile[]): FileGroupRow[] {
-  const root: Folder = { name: "", files: [], folders: new Map() };
-  for (const file of files) {
-    let at = root;
-    const parts = file.path.split("/").slice(0, -1);
-    for (const part of parts) {
-      let next = at.folders.get(part);
-      if (!next) {
-        next = { name: part, files: [], folders: new Map() };
-        at.folders.set(part, next);
-      }
-      at = next;
-    }
-    at.files.push(file);
-  }
-  const rows: FileGroupRow[] = [];
-  const walk = (start: Folder, depth: number, prefix: string) => {
-    let folder = start;
-    let name = start.name;
-    while (folder.files.length === 0 && folder.folders.size === 1) {
-      folder = [...folder.folders.values()][0]!;
-      name = `${name}/${folder.name}`;
-    }
-    const path = prefix ? `${prefix}/${name}` : name;
-    const sorted = folder.files.toSorted((a, b) =>
-      baseName(a.path).localeCompare(baseName(b.path)),
-    );
-    if (folder.files.length > 0 || folder.folders.size > 1)
-      rows.push({ key: `folder:${path}`, title: name, depth, files: sorted });
-    const inner = folder.files.length > 0 || folder.folders.size > 1 ? depth + 1 : depth;
-    for (const child of [...folder.folders.values()].toSorted((a, b) =>
-      a.name.localeCompare(b.name),
-    ))
-      walk(child, inner, path);
-  };
-  if (root.files.length > 0)
-    rows.push({
-      key: "folder:",
-      title: "Repository root",
-      depth: 0,
-      files: root.files.toSorted((a, b) => a.path.localeCompare(b.path)),
-    });
-  for (const child of [...root.folders.values()].toSorted((a, b) => a.name.localeCompare(b.name)))
-    walk(child, 0, "");
-  return rows;
-}
-
 /** The changed files in the groups of a grouping: the type groups in their
- *  fixed order, the directories, or the sections in the list's order with the
- *  files of no section last. Groups without files are left out. */
+ *  fixed order, or the sections in the list's order with the files of no
+ *  section last. Groups without files are left out. (The tree has no groups:
+ *  see `buildFileTree`.) */
 export function groupFiles(
   files: ViewFile[],
-  grouping: FileGrouping,
+  grouping: Exclude<FileGrouping, "folder">,
   sections: ListedSection[],
 ): FileGroupRow[] {
-  if (grouping === "folder") return folderGroups(files);
   if (grouping === "feature") {
     const rows = sections.flatMap((section): FileGroupRow[] => {
       const members = files.filter((file) => file.sections.includes(section.id));
@@ -574,7 +541,6 @@ export function groupFiles(
             {
               key: `feature:${section.id}`,
               title: section.title,
-              depth: 0,
               files: members,
               markdown: true,
             },
@@ -583,7 +549,7 @@ export function groupFiles(
     });
     const loose = files.filter((file) => file.sections.length === 0);
     return loose.length > 0
-      ? [...rows, { key: "feature:", title: NO_SECTION, depth: 0, files: loose }]
+      ? [...rows, { key: "feature:", title: NO_SECTION, files: loose }]
       : rows;
   }
   return FILE_GROUPS.flatMap((group): FileGroupRow[] => {
@@ -593,7 +559,6 @@ export function groupFiles(
           {
             key: `type:${group}`,
             title: group,
-            depth: 0,
             files: members,
             ...(group === "Generated" ? { generated: true } : {}),
           },

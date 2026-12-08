@@ -32,6 +32,7 @@ import (
 	"github.com/baum-ai/baum/internal/automatic"
 	"github.com/baum-ai/baum/internal/chat"
 	"github.com/baum-ai/baum/internal/clonefind"
+	"github.com/baum-ai/baum/internal/codeintel"
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/console"
 	"github.com/baum-ai/baum/internal/daemon"
@@ -602,9 +603,10 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		b, _ := json.Marshal(body)
 		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
 	})})
-	// Reviews are written in stages, each taking its time. The first review of
-	// pull request 8 loses one section's details and its context, so the page
-	// shows a published version with gaps; its retry, a later run, writes them.
+	// Single-PR reviews run in levels (baum.review/2); group reviews run in
+	// stages (baum.review/1). The first review of pull request 8 loses one
+	// section's details and its context, so the page shows a published version
+	// with gaps; its retry, a later run, writes them.
 	var gapMu sync.Mutex
 	gappedDir := ""
 	gapped := func(r agent.Request, stage string) bool {
@@ -619,12 +621,28 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}
 		gapMu.Lock()
 		defer gapMu.Unlock()
-		if gappedDir == "" && stage == agent.StageOutline {
+		if gappedDir == "" && (stage == "map" || stage == agent.StageOutline) {
 			gappedDir = r.Directory
 		}
 		return r.Directory == gappedDir
 	}
 	backend := &generatetest.Backend{Version: "fixture", RunFunc: func(ctx context.Context, r agent.Request, n int) (agent.Result, error) {
+		if generatetest.IsV2Stage(r.Stage) {
+			delay := map[string]time.Duration{"map": time.Second, "context": 500 * time.Millisecond, "overview": 500 * time.Millisecond}[r.Stage]
+			if delay == 0 {
+				delay = time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return agent.Result{}, ctx.Err()
+			case <-time.After(delay):
+			}
+			if gapped(r, r.Stage) && (r.Stage == "section-sec-rest" || r.Stage == "context") {
+				return agent.Result{Calls: 1}, errors.New("unavailable")
+			}
+			doc, e := generatetest.V2ReplyWith(r, true)
+			return agent.Result{Document: doc, Model: cfg.Model, Calls: 1, Tokens: 100, Usage: agent.Usage{Input: 60, Output: 40, CacheRead: 900}}, e
+		}
 		stage := generatetest.Stage(r)
 		delay := map[string]time.Duration{agent.StageOutline: time.Second, agent.StageDetails: 1500 * time.Millisecond, agent.StageContext: 500 * time.Millisecond}[stage]
 		if stage == "" {
@@ -793,8 +811,9 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		drafts := &tiledrafts.Store{Changed: func(pr string) {
 			_ = server.Publish("added_tiles", map[string]any{"pr": pr})
 		}}
+		codeIntel := codeintel.New(codeintel.Options{Dir: filepath.Join(state, "code-intel"), ServersDir: filepath.Join(state, "language-servers")})
 		linearFixture := &fixtureIntegration{}
-		local := uiserver.LocalAPI{Integrations: integrations.Handler(linearFixture), LinkedIssues: uiserver.LinkedIssuesHandler(registry, &githubreads.Service{Client: client}, linearFixture), Drafts: drafts, TileTypes: tileLibrary, TileChecks: tileChecks.Handler(), TileImportCheck: tileChecks.ImportCheck, Added: added, Fills: fixtureFiller{versions: versions, added: added}, Console: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { consoleRoutes.ServeHTTP(w, r) }), Clones: finder.Handler(), GitHubRepositories: repositoryService.Handler(), GitHubAuth: auth.Handler(), Registry: registry, Config: cfg, PRs: uiserver.DiscoveryHandler(registry, disc, nil), Merge: uiserver.MergeHandler(registry, actions.RecordMerges(client), func(ctx context.Context, repo github.Repository, _ int, _ string) { _, _ = disc.Poll(ctx, repo) }, changed), Update: uiserver.UpdateHandler(registry, actions.RecordUpdates(prupdate.Service{Client: client}), func(ctx context.Context, repo github.Repository) { _, _ = disc.Poll(ctx, repo) }, changed), Index: index.Handler(), Jobs: runner.Handler(), Chat: uiserver.ChatHandler(registry, runner), Automatic: scheduler.Handler(), Live: transcripts.Handler(), Changed: scheduler.Wake, Diagnostics: browserDiagnostics, CurrentName: func(_ context.Context, repository string) (string, error) {
+		local := uiserver.LocalAPI{Integrations: integrations.Handler(linearFixture), LinkedIssues: uiserver.LinkedIssuesHandler(registry, &githubreads.Service{Client: client}, linearFixture), Drafts: drafts, TileTypes: tileLibrary, TileChecks: tileChecks.Handler(), TileImportCheck: tileChecks.ImportCheck, Added: added, Fills: fixtureFiller{versions: versions, added: added}, Console: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { consoleRoutes.ServeHTTP(w, r) }), Clones: finder.Handler(), GitHubRepositories: repositoryService.Handler(), GitHubAuth: auth.Handler(), Registry: registry, Config: cfg, PRs: uiserver.DiscoveryHandler(registry, disc, nil), Merge: uiserver.MergeHandler(registry, actions.RecordMerges(client), func(ctx context.Context, repo github.Repository, _ int, _ string) { _, _ = disc.Poll(ctx, repo) }, changed), Update: uiserver.UpdateHandler(registry, actions.RecordUpdates(prupdate.Service{Client: client}), func(ctx context.Context, repo github.Repository) { _, _ = disc.Poll(ctx, repo) }, changed), Index: index.Handler(), Jobs: runner.Handler(), Chat: uiserver.ChatHandler(registry, runner), Automatic: scheduler.Handler(), Live: transcripts.Handler(), Changed: scheduler.Wake, CodeIntel: codeIntel, Diagnostics: browserDiagnostics, CurrentName: func(_ context.Context, repository string) (string, error) {
 			if repository == "acme/old-renamed" {
 				return "acme/renamed", nil
 			}
@@ -859,6 +878,7 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		return daemon.App{API: fixtureSubmit(api, tileChecks), MCP: mcp, Assets: localapp.Handler(), Sample: sample, Shutdown: runner.Shutdown, Close: func() {
 			sample.Close()
 			api.Close()
+			codeIntel.Close()
 			_ = tileChecks.Close()
 			_ = conversations.CloseStore()
 			_ = events.Close()

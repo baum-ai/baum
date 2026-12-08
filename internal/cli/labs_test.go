@@ -22,20 +22,20 @@ func TestLabsCLI(t *testing.T) {
 		}
 		return strings.TrimSpace(out)
 	}
-	if got := show(); got != `{"tile_reviews":false,"sync":false}` {
+	if got := show(); got != `{"sync":false}` {
 		t.Fatalf("defaults %s", got)
 	}
 	out, e := run("set", "sync", "on")
 	if e != nil || !strings.Contains(out, "Restart") {
 		t.Fatalf("set on: %q %v", out, e)
 	}
-	if got := show(); got != `{"tile_reviews":false,"sync":true}` {
+	if got := show(); got != `{"sync":true}` {
 		t.Fatalf("after on %s", got)
 	}
 	if _, e = run("set", "sync", "off"); e != nil {
 		t.Fatal(e)
 	}
-	if got := show(); got != `{"tile_reviews":false,"sync":false}` {
+	if got := show(); got != `{"sync":false}` {
 		t.Fatalf("after off %s", got)
 	}
 	for _, bad := range [][]string{{"set", "sync", "maybe"}, {"set", "tile_reviews", "on"}, {"set", "sync"}} {

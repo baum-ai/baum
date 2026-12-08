@@ -58,6 +58,13 @@ func (b *Backend) Run(ctx context.Context, request agent.Request) (agent.Result,
 	if b.RunFunc != nil {
 		return b.RunFunc(ctx, request, n)
 	}
+	if Stage(request) == "" && IsV2Stage(request.Stage) {
+		document, err := V2Reply(request)
+		if err != nil {
+			return agent.Result{}, err
+		}
+		return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 100, Usage: agent.Usage{Input: 60, Output: 40}}, nil
+	}
 	document, err := Document(request.Directory, nil)
 	if err != nil {
 		return agent.Result{}, err
@@ -272,4 +279,107 @@ func WithoutSection(id string) Answer {
 		encoded, _ := json.Marshal(map[string]any{"sections": kept})
 		return agent.Result{Document: encoded, Model: "stub-model", Calls: 1, Tokens: 100}, err, true
 	}
+}
+
+// IsV2Stage reports whether stage is a level call of a baum.review/2 run
+// (agent/orchestrate).
+func IsV2Stage(stage string) bool {
+	return stage == "map" || stage == "context" || stage == "overview" ||
+		strings.HasPrefix(stage, "section-") || strings.HasPrefix(stage, "tile-")
+}
+
+// V2Reply returns a valid reply for one level call of a baum.review/2 run
+// against the bundle.json in request.Directory: one logical section covering
+// every hunk, or two when twoSections is false/true via V2ReplyWith.
+func V2Reply(request agent.Request) ([]byte, error) {
+	return V2ReplyWith(request, false)
+}
+
+// V2ReplyWith returns a valid baum.review/2 level reply for request. With
+// twoSections and at least two hunks in the bundle, the map splits them into
+// sec_changes and sec_rest so tests can fail or retry one section.
+func V2ReplyWith(request agent.Request, twoSections bool) ([]byte, error) {
+	raw, err := os.ReadFile(filepath.Join(request.Directory, "bundle.json"))
+	if err != nil {
+		return nil, err
+	}
+	var b bundle.Bundle
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return nil, err
+	}
+	if len(b.Diff) == 0 {
+		return nil, fmt.Errorf("the bundle has no hunks")
+	}
+	ids := make([]string, len(b.Diff))
+	for i, h := range b.Diff {
+		ids[i] = h.ID
+	}
+	cite := func(id string) []any {
+		return []any{map[string]any{"type": "hunk", "id": id, "lines": nil}}
+	}
+	var reply any
+	switch {
+	case request.Stage == "map":
+		var sections []any
+		if twoSections && len(ids) >= 2 {
+			sections = []any{
+				map[string]any{
+					"id": "sec_changes", "title": "Changes", "kind": "logical", "hunks": ids[:1],
+					"gist": "Changes the first file.", "scope": nil, "level": 3,
+					"level_reasons": []any{map[string]any{"text": "Settings come from the environment.", "cites": cite(ids[0])}},
+				},
+				map[string]any{
+					"id": "sec_rest", "title": "The rest", "kind": "logical", "hunks": ids[1:],
+					"gist": "Changes the rest of the files.", "scope": nil, "level": 2,
+					"level_reasons": []any{map[string]any{"text": "Small.", "cites": cite(ids[1])}},
+				},
+			}
+		} else {
+			sections = []any{
+				map[string]any{
+					"id": "sec_changes", "title": "Changes", "kind": "logical", "hunks": ids,
+					"gist": "The whole change.", "scope": nil, "level": 3,
+					"level_reasons": []any{map[string]any{"text": "Settings come from the environment.", "cites": cite(ids[0])}},
+				},
+			}
+		}
+		reply = map[string]any{"change_kind": "feature", "sections": sections, "tiles": []any{}}
+	case strings.HasPrefix(request.Stage, "section-"):
+		hunkID := ids[0]
+		if request.Stage == "section-sec-rest" && len(ids) >= 2 {
+			hunkID = ids[1]
+		}
+		reply = map[string]any{
+			"keep": false,
+			"body": []any{
+				map[string]any{"type": "prose", "title": nil, "kind": nil, "text": "The whole change.", "items": nil, "tile": nil},
+				map[string]any{"type": "points", "title": nil, "kind": nil, "text": nil, "items": []any{
+					map[string]any{"text": "Updates the code.", "more": nil, "tone": nil, "cites": cite(hunkID)},
+				}, "tile": nil},
+			},
+			"risks": []any{}, "tiles": []any{}, "propose": nil,
+		}
+	case request.Stage == "context":
+		reply = map[string]any{
+			"area":       map[string]any{"text": "The demo app keeps notes and settings beside its guide.", "files": []string{b.Diff[0].Path}},
+			"reached_by": map[string]any{"text": "", "files": []string{}},
+			"contracts":  map[string]any{"text": "", "files": []string{}},
+			"related":    map[string]any{"text": "", "files": []string{}},
+		}
+	case request.Stage == "overview":
+		reply = map[string]any{
+			"summary":     "Adds notes, settings and a renamed guide.",
+			"verdict":     map[string]any{"decision": "approve", "text": "Merge it.", "points": []any{}},
+			"risk_why":    "Settings come from the environment.",
+			"screenshots": []any{},
+			"videos":      []any{},
+			"diagram":     nil,
+			"intent":      []any{},
+		}
+	case strings.HasPrefix(request.Stage, "tile-"):
+		reply = map[string]any{}
+	default:
+		return nil, fmt.Errorf("unexpected v2 stage %q", request.Stage)
+	}
+	return json.Marshal(reply)
 }

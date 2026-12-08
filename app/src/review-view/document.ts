@@ -159,6 +159,7 @@ type ViewTileType =
   | "table"
   | "path"
   | "graph"
+  | "mermaid"
   | "decision"
   | "code"
   | "prose"
@@ -215,6 +216,7 @@ export const NATIVE_TYPES = new Set([
   "table",
   "path",
   "graph",
+  "mermaid",
   "decision",
 ]);
 

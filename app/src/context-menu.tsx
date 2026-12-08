@@ -129,12 +129,14 @@ export function useMenuFocus(open: boolean, close: () => void) {
 export function useContextMenu() {
   const [state, setState] = useState<Open | null>(null);
   const id = useId();
-  const open = (event: MouseEvent, items: MenuItem[], label?: string) => {
+  /** `overSelection`: open over selected text too, which otherwise keeps the
+   *  browser's own menu (the caller's items then carry Copy). */
+  const open = (event: MouseEvent, items: MenuItem[], label?: string, overSelection = false) => {
     const target = event.target as HTMLElement;
     if (
       items.length === 0 ||
       target.closest("input, textarea, select, [contenteditable]") ||
-      window.getSelection()?.toString()
+      (!overSelection && window.getSelection()?.toString())
     )
       return;
     event.preventDefault();

@@ -11,6 +11,7 @@
   "exports": {
     "./agent-names": "./src/agent-names.ts",
     "./brands": "./src/brands.ts",
+    "./code-colours": "./src/code-colours.ts",
     "./combobox": "./src/combobox.ts",
     "./components/actions": "./src/components/actions.ts",
     "./components/avatar": "./src/components/avatar.tsx",
@@ -18,6 +19,7 @@
     "./components/chat": "./src/components/chat.tsx",
     "./components/chip-classes": "./src/components/chip-classes.ts",
     "./components/classnames": "./src/components/classnames.ts",
+    "./components/code-colour-variables": "./src/components/code-colour-variables.ts",
     "./components/code-diff": "./src/components/code-diff.tsx",
     "./components/code-file-link": "./src/components/code-file-link.tsx",
     "./components/combobox": "./src/components/combobox.tsx",

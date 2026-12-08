@@ -70,23 +70,23 @@ deterministically, and `--limit` cuts the list):
 | `--with-sessions claude_code\|codex\|none` | Keep cases whose bundle has sessions of that agent, or none. |
 | `--with-images`, `--with-threads`, `--with-previous` | Keep cases that have images, review threads or a previous version. Each is yes or no: `--with-images` or `--with-images=true` keeps cases with images, `--with-images=false` those without, and leaving it out keeps both. |
 | `--detector schema\|api\|any\|none` | Keep cases a structural detector matches, either one (`any`) or neither (`none`); see [Detectors](#detectors). |
-| `--generator`, `--generator-option KEY=VALUE` | What to generate (`review`, the default), by name from the generator registry, and options for generators that take them; see [Adding another kind of output](#adding-another-kind-of-output). |
+| `--generator`, `--generator-option KEY=VALUE` | What to generate (`v2`, the default), by name from the generator registry, and options for generators that take them; see [Adding another kind of output](#adding-another-kind-of-output). |
 | `--detector-report` | Write the case ids by kind of detector evidence; see [Detectors](#detectors). |
 | `--case-file <path>` | Case ids from a file, one per line; blank lines and `#` comments are ignored. Same as repeating `--case`, and not combined with filters. |
 | `--chain` | Replay each pull request's revisions in order; see [Chains](#chains). |
 | `--limit N`, `--shuffle-seed N` | Cut the selection, after a seeded shuffle if given. |
 
 Settings. The defaults are the desktop app's built-in ones: Claude Code, the
-agent's own model and effort, a staged review, ten minutes per case. Replay
-does not read the developer's baum configuration or the desktop's preferences,
-so a run does not depend on them; the backend is `claude` unless named.
+agent's own model and effort, a `baum.review/2` tile review in levels, ten
+minutes per case. Replay does not read the developer's baum configuration or the
+desktop's preferences, so a run does not depend on them; the backend is `claude`
+unless named.
 
 | Flag | Meaning |
 | --- | --- |
 | `--backend claude\|codex`, `--model`, `--effort` | The agent. Empty model and effort are the agent's own. `--model` takes what the agent takes, such as an alias like `sonnet`. |
-| `--staged` (default), `--no-staged` | Write the review in stages, or in one pass. `--no-staged` wins over `--staged`. |
 | `--reuse` | See [Previous versions](#previous-versions). |
-| `--prompt-override <id>=<file>` | Replace a staged prompt with the file's text; repeatable. The ids are `review-staged-shared`, `review-staged-outline`, `review-staged-details` and `review-staged-context`. The text replaces the built-in text before the `Submitting` heading, which stays baum's, exactly as a custom prompt does in the app. Needs a staged run. |
+| `--prompt-override <id>=<file>` | Replace a `baum.review/2` prompt with the file's text; repeatable. The ids are `review-v2-shared`, `review-map`, `review-section`, `review-context`, `review-tile` and `review-overview`. |
 | `--time-limit 10m` | Time limit of one case. |
 | `--claude-config-dir`, `--codex-home`, `--agent-env KEY=VALUE` | The config fields the app sets for its agents (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `agent_env`); repeatable for `--agent-env`. Without them the agent runs with the ambient login. |
 | `--no-transcript` | Do not keep the agent's transcript. |
@@ -104,7 +104,7 @@ Guards and control:
 | `--max-cost-usd X` | Stop starting cases once the priced cost so far, cases a `--resume` skips included, reaches X. A case that made calls but has no cost (the backend reported no usage, or the model is not priced) also stops the run, with the reason printed, because the guard cannot be enforced. Cases in flight finish, so with concurrency N the total can pass X by up to N cases. Default: no guard. |
 | `--max-cases N` | Refuse a selection of more than N cases (after `--resume` skips); default 20, 0 is no guard. |
 | `--name <run>` | The run's directory name; default is the start time. |
-| `--resume` | With `--name`, skip the cases whose outcome there succeeded and run the rest. It refuses when the saved backend, model, effort, generator settings (staged, reuse, prompt version and digest, override hashes) differ from the current ones, unless `--resume-anyway` is given. |
+| `--resume` | With `--name`, skip the cases whose outcome there succeeded and run the rest. It refuses when the saved backend, model, effort, generator settings (reuse, concurrency, prompt version and digest, override hashes) differ from the current ones, unless `--resume-anyway` is given. |
 | `--dry-run` | List the cases that would run, checking that each loads, and call no model. It also prints how many cases pass the index filters, how many of them have images, threads and a previous version in each combination, how many each detector matches, and how many pass every filter: counts only. |
 
 An argument that is not a flag is refused: the flag package would stop reading
@@ -479,10 +479,10 @@ type Generator interface {
 `Describe` reports the generator's settings and its prompt versions and digests
 for the manifest, which `--resume` compares. `Generate` returns the document
 bytes, the agent outcome and format-specific notes and details that the runner
-only records. `Validate` checks the document against its case. `ReviewGenerator`
-(`review.go`) is the only implementation that knows the review format; set
-another one in `Settings.Generator`. The selection, guards, files and summary do
-not depend on the document's format.
+only records. `Validate` checks the document against its case. `V2Generator`
+(`v2.go`) is the built-in implementation; set another one in
+`Settings.Generator`. The selection, guards, files and summary do not depend on
+the document's format.
 
 `Generated.Artifacts` maps names to bytes. The runner writes each beside the
 document, in the case's directory (a name may have directories, and cannot leave
@@ -505,10 +505,10 @@ Two optional interfaces add what depends on the format:
   aggregation do not change.
 
 A generator also registers a constructor with `RegisterGenerator(name, build)`,
-which receives the command line's `GeneratorConfig` (staged, reuse, prompt
+which receives the command line's `GeneratorConfig` (reuse, prompt
 overrides, and `--generator-option` values); `replay --generator <name>` then
-selects it with no change to `cmd/replay`. The review generator registers itself
-as `review`, the default.
+selects it with no change to `cmd/replay`. The `baum.review/2` generator
+registers itself as `v2`, the default.
 
 ## Tests
 

@@ -81,7 +81,7 @@ func v2DetailsFixture(t *testing.T) (generate.Options, *store.Store, store.Key, 
 		return agent.Result{Document: []byte(reply), Model: "stub-model", Calls: 1, Tokens: 100}, nil
 	}
 	o := reviewOptions(t, backend)
-	o.Staged, o.Budgets.MaxCalls = true, 0
+	o.Budgets.MaxCalls = 0
 	o.V2 = &generate.V2{}
 	versions, err := store.Open("", t.TempDir(), true)
 	if err != nil {
@@ -149,6 +149,23 @@ func TestCompleteDetailsRetriesAV2VersionInPlace(t *testing.T) {
 		latest, _ := versions.Latest(ctx, key)
 		if !slices.Equal(result.FailedSections, []string{"sec_two"}) || string(latest.Document) != string(saved.Document) {
 			t.Errorf("failed %v; the version changed", result.FailedSections)
+		}
+	})
+	t.Run("earlier format rejected", func(t *testing.T) {
+		versions, err := store.Open("", t.TempDir(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := store.Key{Repository: assembletest.Repository.String(), Number: assembletest.Number}
+		v1 := store.Version{
+			Metadata: store.Metadata{Version: 1, Schema: "baum.review/1"},
+			Document: []byte(`{"schema":"baum.review/1","review":{"repository":"acme/demo","pull_request":7,"version":1},"sections":[{"id":"sec_a","details":"failed"}]}`),
+		}
+		if err := versions.Put(ctx, key, store.Version{}, v1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := local.completeDetails(ctx, versions, nil, key, details, generate.Options{}); err == nil || !strings.Contains(err.Error(), "earlier format") {
+			t.Fatalf("err = %v", err)
 		}
 	})
 }

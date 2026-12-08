@@ -24,6 +24,10 @@ const (
 	imagesAddSchema = `{"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1,"description":"The image file's absolute path on this computer: PNG, JPEG, GIF or WebP."},"caption":{"type":"string","maxLength":200,"description":"What the image shows, one plain line."}}}}}}`
 )
 
+// mermaidNote is the mermaid type's note: its diagram is Mermaid's
+// language, not plain text.
+const mermaidNote = "Write the diagram as fill_schema gives it, from this pull request's diff and checkout: every field, null where it has nothing; source lists the ids of the hunks it rests on, as the diff tool gives them. mermaid is the diagram in Mermaid's language, any kind Mermaid draws, in the shape you choose: place boxes with the grid layout. The reference below has the syntax and the app's rules."
+
 const diagramNote = "Write the diagram as fill_schema gives it, from this pull request's diff and checkout: every field, null where it has nothing; source lists the ids of the hunks it rests on, as the diff tool gives them. Plain text, within each maxLength: the host refuses a text over its limit or a source that is not a hunk of the version shown, never cutting it."
 
 // BuiltinTypes are the built-in types add_tile takes, in the order it
@@ -33,7 +37,11 @@ var BuiltinTypes = builtinTypes()
 func builtinTypes() []BuiltinType {
 	var out []BuiltinType
 	for _, kind := range view.NativeTypes {
-		out = append(out, BuiltinType{Name: kind, Title: view.NativeTitles[kind], UseWhen: view.NativeUseWhen[kind], Schema: view.DiagramSchema(kind), Note: diagramNote})
+		note := diagramNote
+		if kind == view.TypeMermaid {
+			note = mermaidNote + "\n\n" + view.MermaidReference
+		}
+		out = append(out, BuiltinType{Name: kind, Title: view.NativeTitles[kind], UseWhen: view.NativeUseWhen[kind], Schema: view.DiagramSchema(kind), Note: note})
 	}
 	return append(out, []BuiltinType{
 		{Name: "code", Title: "Code", UseWhen: "the few lines of one hunk the reader must see; the host reads them from the clone", Schema: json.RawMessage(codeAddSchema),

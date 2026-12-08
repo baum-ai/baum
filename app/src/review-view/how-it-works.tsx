@@ -190,6 +190,7 @@ const Part = memo(function Part({
   return (
     <article
       data-part={entry.id}
+      data-comment-section={entry.id === CONTEXT_ID ? undefined : entry.id}
       data-reading={reading ? "" : undefined}
       aria-current={reading ? "location" : undefined}
       aria-label={entry.title}

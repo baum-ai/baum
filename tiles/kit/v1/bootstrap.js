@@ -603,6 +603,56 @@ listen(window, "keydown", (event) => {
 });
 
 // ---------------------------------------------------------------------------
+// A right click in a detail opens the page's menu (Comment and the tile's
+// actions) where it was made, told the code under it: the diff line, else
+// the nearest citation outward (a chip, a diff, else the first in the
+// smallest part around it that has one). A field and selected text keep the
+// browser's menu, for cut, copy and paste.
+
+const CITED = "baum-cite[data-state='ok'][data-key], baum-diff[data-state='ok'][data-key]";
+
+function menuSpot(target) {
+  if (!(target instanceof Element)) return {};
+  const row = target.closest("baum-diff tr[data-kind]");
+  const code = row && row.closest(CITED);
+  if (code) {
+    const added = int(Number(row.dataset.new));
+    const removed = int(Number(row.dataset.old));
+    if (added) return { key: code.dataset.key, line: added, side: "RIGHT" };
+    if (removed) return { key: code.dataset.key, line: removed, side: "LEFT" };
+  }
+  const own = target.closest(CITED);
+  if (own) return { key: own.dataset.key };
+  const root = docGet("documentElement");
+  for (let node = target; node && node !== root; node = node.parentElement) {
+    const near = node.querySelector(CITED);
+    if (near) return { key: near.dataset.key };
+  }
+  return {};
+}
+
+listen(window, "contextmenu", (event) => {
+  if (state.face !== "detail" || event.defaultPrevented) return;
+  const target = event.target;
+  if (
+    target instanceof Element &&
+    target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")
+  ) {
+    return;
+  }
+  const selection = window.getSelection();
+  if (selection && String(selection)) return;
+  event.preventDefault();
+  post(
+    "menu",
+    Object.assign(
+      { x: Math.max(0, Math.round(event.clientX)), y: Math.max(0, Math.round(event.clientY)) },
+      menuSpot(target),
+    ),
+  );
+});
+
+// ---------------------------------------------------------------------------
 // The author API.
 
 function tile(definition) {

@@ -1623,8 +1623,8 @@ The notice has **Retry details** too, which does the same from wherever the
 review is open. If the pull request has new commits (`head_changed`) the page
 says the details can't be retried and offers **Regenerate**; a details job that
 ends cancelled or failed shows why until dismissed, and one that failed because
-the review prompts changed since the version (`prompts_changed`) says so with
-**Regenerate**. A review group's or unit's page does the
+the review prompts changed since the version (`prompts_changed`, only a
+group's or unit's retry checks this) says so with **Regenerate**. A review group's or unit's page does the
 same through the same code (`group` in place of `pr` in the job item), its
 retry blocked when a member has new commits or pull requests joined or left. Repository settings, including automatic reviews, decision capture, backend and model overrides, are shared across registered clones.
 GitHub discovery and the latest saved review's free evidence refresh periodically
@@ -2275,12 +2275,6 @@ units, and on again brings them back, also while goals are off; while
 Extract session goals is off, its row says so. While the
 automatic reviews are set to Never, which pauses extraction too, both
 switches say so.
-
-Reviews ends with **Generate reviews as tiles (experimental)** (`TileReviewsRow`),
-off by default: read with `GET api/settings/labs` and saved with `PUT
-api/settings/labs` as `{"tile_reviews": true}`; a refusal puts the switch back
-and says why. It applies to reviews that start after the change. A pull
-request's page is the same whether it is on or off.
 
 While the agent of Reviews, Fixes or (its own) Data extraction is Claude Code
 or Codex, a closed **Advanced** disclosure at the end of the section
@@ -3069,7 +3063,7 @@ error count. States are the `STATES` list at the top of the
 spec: the page as it opens (`landing`, the Overview), a
 detail (the first section) and its first hunk excerpt opened, and
 "Where this fits" (`context`), the section's Code and Tests views,
-Files changed grouped by type, folder and feature (`code`, `code-folder`,
+Files changed grouped by type, tree and feature (`code`, `code-folder`,
 `code-feature`), and the rail's Sessions and Commits pages and the first
 session (`sessions`, `session`, `commits`).
 `BAUM_APP_REAL_COMPOSITIONS` names a directory of presentations to serve in
@@ -3364,9 +3358,8 @@ session is running in a terminal, until that terminal exits it.
 Every single pull request's review opens on the viewer's rail
 (`src/review-view/`, drawn through the viewer's places seam by `useViewPlaces`,
 with the viewer's `flatRail` and `ownFiles`) in every state; there is no other
-layout, and no setting for it (the stored `review_page` and `arranged_tiles`
-appearance values are ignored). The page always passes its places, with or
-without a document:
+layout, and no setting for it (the stored `review_page` appearance value is
+ignored). The page always passes its places, with or without a document:
 
 - **No review yet** (none asked for, queued, being written with no draft
   yet, failed, needing a clone, or still loading): the rail has Overview, How
@@ -3613,23 +3606,112 @@ builds the rail's model (the sections and the file list) from it.
   Overview keeps one column. The full review's check
   callouts and line counts are not shown.
 - **Files changed** (`code-tab.tsx`) lists every changed file beside the open
-  file, or above it when the review pane is narrow. The list scrolls on its own
-  in smaller panes so opening a file keeps its diff in view. **Group files by**
-  has three modes. **Type**
-  groups them as code, tests, docs, config and generated (folded, and a
-  generated file's diff waits for Show the diff). **Folder** groups them by
-  directory, a directory with no file of its own and one directory joined to it
-  (`oss/internal/jobs`), files by name under their folder. **Feature** groups
-  them by the sections that explain them (`ViewFile.sections`), in the
-  sections' order; a file explained by several sections is listed under each
-  (and marked in each), and the files no section explains come last under "Not
-  in a section". A row shows the file's name (and its folder, where the heading
-  does not) and its added and removed lines. The mode is kept in the
-  browser (`localStorage` `baum.review.fileGrouping`; when storage is refused it
-  holds for the page). The open file shows its hunks under a header that
-  names the sections explaining it, each a link; nothing is pinned under a
-  hunk, since a section's steps and risks are read in its Overview. A code
-  chip anywhere on the page opens its file here.
+  file, or above it when the review pane is narrow. Beside the diff the list
+  holds its place (`sticky`, as tall as the panel that scrolls it, with its own
+  scrollbar) while the diff scrolls, and scrolling the diff never moves it; the
+  open file's row is kept in view by scrolling the list alone. Opening a file,
+  from the list or with the keys, takes the diff back to its top. Above the
+  list a **search field** narrows it, in every grouping, to the files whose path
+  holds every space-separated word, each as a run of the path or as characters
+  in order (`rmgo` finds `remote.go`), without regard to case
+  (`file-search.ts`); the matched characters of a name are marked. A search
+  opens every directory of the tree that holds a match, hides the rest, and
+  says "No files match" when there is none. `/` (and `⌘P` on a Mac, where
+  Ctrl+P is the app's ↑) focuses the field; `↓` and `↑` move through the
+  matches, `Enter` opens the one marked (the first), and `Escape` clears the
+  field, then leaves it. **Group files by** has three modes, the choice kept in
+  the browser (`localStorage` `baum.review.fileGrouping`; when storage is
+  refused it holds for the page). **Tree**, the default (stored as `folder`,
+  as it was before it was a tree), draws the directories as rows that fold and
+  unfold (`file-tree.ts`): directories first by name, then the files by name,
+  a directory with no file of its own and one directory joined to it
+  (`oss/internal/jobs`), each level in from the one above with a quiet guide
+  down its side. Opening a file opens the directories that hold it, and the
+  reader may close them after; the folds are kept per pull request while the
+  page is open, also across other tabs, and a search holds every directory with
+  a match open without recording a fold. Its rows are buttons: a directory has `aria-expanded`,
+  `↑` and `↓` move between the rows on show, `→` opens a directory or goes into
+  it, `←` closes it or goes out to the one holding it (the page's own `j`/`k`
+  and arrow keys stay out of the way while a row has the focus). **Type**
+  groups the files as code, tests, docs, config and generated (folded, and a
+  generated file's diff waits for Show the diff; a search opens the group).
+  **Feature** groups them by the sections that explain them
+  (`ViewFile.sections`), in the sections' order; a file explained by several
+  sections is listed under each (and marked in each), and the files no section
+  explains come last under "Not in a section". A row shows the file's name (and
+  its folder, under Type and Feature) and its added and removed lines. `j` and
+  `k` step through the files in the order the list shows them. The open file
+  shows its hunks under a header that names the sections explaining it, each a
+  link; nothing is pinned under a hunk, since a section's steps and risks are
+  read in its Overview. A code chip anywhere on the page opens its file here.
+  `/`, `⌘P`, `⌘F` and `⌘G` go to the pane the reader is in when two versions
+  are compared (the one last clicked or focused, else the current one's).
+  `⌘F` (Ctrl+F elsewhere), when a file is open, opens a **find bar** pinned at the top of the diff's
+  column (`find-bar.tsx`): it searches the text of the open file's code lines,
+  not their numbers or +/− marks, counts the matches ("3 of 12"), and has
+  previous and next buttons, a match-case toggle and a close button. `Enter` and
+  `Shift+Enter` (or `⌘G`, and `⇧⌘G` from the bar, which elsewhere opens the pull
+  request on GitHub) go to the next and previous match, going round at the
+  ends, and `Escape` closes it. The matches are marked with the CSS Custom
+  Highlight API (`::highlight(code-find-0)` and `code-find-current-0`, with a `-1` pair for the second of two compared versions, in
+  `style.css`, in palette tokens), so the diff is not touched; the current one
+  comes to the middle of the panel. The diff is read again when its DOM changes
+  (the syntax highlighter swaps the text after the first draw, debounced), when
+  the open file changes and when the query changes. A generated file that is
+  still folded says so in the bar. The highlights are cleared when the bar
+  closes. The pure parts (finding matches in lines, stepping, ranges over a
+  highlighted line's text nodes) are in `find-in-file.ts`.
+  **Code intelligence** (`code-intel-*.ts(x)`, `code-token.ts`, `code-place.ts`):
+  the daemon's `api/intel/*` routes (see the daemon's README) answer for the
+  head being reviewed, so the diff's lines with a new-side number (context and
+  added) and the whole-file view are interactive; removed lines are not, and
+  an earlier version, a draft and the sample review have none. The page reads
+  the line and the name under the pointer from the DOM (the caret position in
+  the row's code cell, then the identifier around it: letters, digits, `_` and
+  `$` of any script, as a UTF-16 index), so the diff's own components know
+  nothing of it. On supported languages, a name hovered for 400 ms highlights
+  the token and shows a compact **Loading…** status pill with `NineDots` if the
+  language server takes more than 150 ms to answer (avoiding flashes on words
+  without hover info such as string literals or comments), and then shows the
+  language server's hover (markdown, rendered without raw HTML) with
+  **Definition** and **References** and, under ⋯, **Type definition** and
+  **Implementations**. If the language server reports unavailable (starting,
+  missing server or missing toolchain), a compact status note says why—with a
+  **Set up** link to Settings › Reviews › Language support when a server or
+  toolchain is missing—and dismisses when the pointer leaves. Holding `⌘` (Ctrl
+  elsewhere) underlines the name under the pointer, and `⌘`-click goes to its
+  definition; a right click offers Comment (on that line, as anywhere in the
+  review) and then the same actions; with a word selected in a
+  line, `F12` goes to the definition, `⇧F12` finds references and `⌥F12` peeks
+  at the definitions. One definition in a changed file opens it in Files
+  changed at the line, which scrolls to the middle and flashes; a line outside
+  the diff, or a file this pull request does not change, opens the **file
+  view**; several definitions, and any references, open a **peek panel** under
+  the line, grouped by file with the target line marked (`↑`, `↓`, `Enter`,
+  `Escape`; "Showing the first 500" when the daemon cut the list). A file
+  outside the repository (a dependency, or the language's library) opens read-only in
+  the file view, labelled "Outside this repository" with the daemon's display
+  path, without navigation of its own; one with no preview is listed by name
+  only. When the daemon cannot answer (no server, no `go` or `cargo`) a small
+  note says why. The file view is the whole file at the head (`repository-file.tsx`,
+  virtualised and highlighted) scrolled to and flashing the line, with the
+  lines this pull request added tinted; a changed file's header has **View
+  whole file**, and the file view's, **View the diff**. Its place is in the
+  address as the Files changed `tile_item`: `path` (the diff), `path#L42` (the
+  diff at a line), `file:path#L42` (the whole file) and `external:/abs/path#L42`
+  (outside the repository), so Back returns to the place left, at the scroll it
+  was left at. A status line above the file search says, per language of the pull
+  request, installing, starting, indexing, ready or unavailable (the reason in
+  its tooltip), read again every 2 s while one is not ready; when a language
+  server or its toolchain is missing (`missing: true`), it shows a **Set up**
+  link to Settings › Reviews (`#language-support`). Settings › Reviews includes
+  a **Language support** section (`settings-language-support.tsx`, backed by
+  `api/settings/language-servers`) showing each supported server and letting the
+  person download (or remove) pinned servers into baum's own state folder
+  (`<state>/language-servers`), separate from `PATH`. The languages are
+  TypeScript and JavaScript, Go, Rust and Python; Go needs the `go` command and
+  Rust `cargo` on the machine.
+  Names are marked with `::highlight(code-intel-token)` and `code-intel-link`.
 - **Tiles** always show their title. Flows, columns, sequences and tables are
   drawn by the page (`native-tiles.tsx`) in palette tones, with the tile's
   caption and citations, and lay themselves out by the room they have: lanes
@@ -3683,10 +3765,24 @@ builds the rail's model (the sections and the file list) from it.
   does, and a narrow tile is a numbered list with the exits and skips under
   their step and the band a shaded block. A `graph` is boxes and labelled
   arrows in layers (`graph-layout.ts`: back edges found by a depth-first
-  search and drawn round the outside, layers by longest path, nodes ordered
-  by their predecessors), left to right when the tile has the room and top
-  to bottom otherwise; boxes are sized from their text and the picture from
-  its boxes, so nothing is clipped or scaled. A `decision` is a table of the
+  search and laid out turned round, then dagre for the layers, the order
+  in each layer and the boxes lined up with the boxes they join; a line that
+  skips layers gets a lane of its own and a label a space of its own on its
+  line, so no line runs through a box or another label and no label sits on
+  a box), left to right when the tile has the room and top to bottom
+  otherwise; boxes are sized from their text (measured again in the page
+  where the estimate falls short) and the picture from its boxes, so
+  nothing is clipped or scaled. A `mermaid` tile is a diagram in Mermaid's
+  language, any kind, drawn by Mermaid (`mermaid-tile.tsx`, loaded the first
+  time one is drawn) with `securityLevel: strict`. The daemon has taken out
+  the diagram's own styling, so its colours are the app's: the theme's
+  tokens, resolved where the tile is (a custom theme's and a preview's
+  included), become Mermaid's theme variables, and the tone classes a node
+  may carry (`new`, `good`, `bad`, `muted`, `missing`) are styled in
+  `mermaid.css`; it draws again when the theme changes. It keeps its own
+  size, centred, shrinks to fit the tile down to 80% and scrolls beyond
+  that. Mermaid that does not draw shows Mermaid's error and the source.
+  A `decision` is a table of the
   conditions in the order they are checked, numbered, each with its outcome
   (`new` marked New, `bad` and `good` coloured, `muted` quiet); the first
   that holds wins. A code
@@ -3702,8 +3798,19 @@ builds the rail's model (the sections and the file list) from it.
   chat-made tiles (those with a `definition`) in their sandboxed frames. A tile being written, one that
   failed and one that cannot be read say so in its place.
 - **Comments and keys.** `c` comments on the section read (in any of its
-  views), the file open in Code, or the pull request on the Overview; on a tile the keys are on
-  (`j`/`k`), on that tile, placed on the code it cites. `a` asks the session
+  views), the file open in Code, or the pull request on the Overview; on a block the keys are on
+  (`j`/`k`), on that block. A right click anywhere in the current version
+  offers Comment (and Copy over selected text) on what is under it
+  (`commentAt` in `comment-at.ts`): the nearest tile, risk or section around
+  it, else what is being read, placed on the most precise code there is: the
+  diff line under the pointer, or the lines selected in one diff, when the
+  pull request's diff has them (a commit's own diff may show lines it lacks);
+  else the code the nearest point or risk cites; else where its target
+  lands. Elements carry `data-comment-*` marks for it, and every `CodeDiff`
+  its `data-diff-path`. A right click in a tile drawn in a frame opens the
+  tile's menu too: the kit tells the page the cited code under the pointer
+  (a diff line, else the nearest citation), and the comment goes there (see
+  the frame protocol's `menu` in ARCHITECTURE.md). An earlier version takes no comment. `a` asks the session
   panel about the tile the keys are on, else the pull request. `←`/`→`
   (and `Shift+J`/`Shift+K`) step through the rail's rows: the
   Overview, each section, then Files changed, where `→` goes on from file to
@@ -3840,10 +3947,15 @@ their bullets and numbers.
 
 A dev page (`gallery/`, served by `vite.gallery.config.ts`, never part of the
 app's build) draws the review page's native diagrams (flow, columns, sequence,
-table, path, graph, decision) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
+table, path, graph, mermaid, decision) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
 overview and in "Where this fits", bare in a section, and a failed, pending or
 unreadable tile as the page shows it. Editing `native-tiles.tsx`, `flow.css`,
-the palette or a sample redraws it in place. From the repository root:
+the palette or a sample redraws it in place. The mermaid samples
+(`gallery/mermaid-samples.ts`) include every example of the Mermaid reference
+the model is given (`oss/tiles/view/mermaid-reference.md`), and
+`e2e/mermaid-tiles.spec.ts` draws them all in the app under its content
+security policy, so the reference shows only what draws. From the
+repository root:
 
 ```sh
 just local_app::diagram-gallery [stores-dir]

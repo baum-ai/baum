@@ -373,6 +373,7 @@ node.append(chip);
 return node;
 }
 node.dataset.state="ok";
+if(key)node.dataset.key=key;
 const{text,title}=citeText(citation,payload);
 const interactive=state.face==="detail"&&payload.navigable===true;
 const chip=el(interactive?"button":"span","baum-chip");
@@ -417,6 +418,8 @@ function lineRow(line){
 const kind=line.kind==="add"||line.kind==="remove"?line.kind:"context";
 const row=el("tr");
 row.dataset.kind=kind;
+if(kind!=="add"&&int(line.old)!==null)row.dataset.old=String(line.old);
+if(kind!=="remove"&&int(line.new)!==null)row.dataset.new=String(line.new);
 row.append(
 el("td","baum-n",kind==="add"?"":int(line.old)??""),
 el("td","baum-n",kind==="remove"?"":int(line.new)??""),
@@ -479,6 +482,7 @@ box.append(diffHead(citation,payload,key));
 if(payload.status!=="ok")return unavailable(reason(payload));
 if(citation.type!=="hunk"&&citation.type!=="file")return unavailable("not code");
 node.dataset.state="ok";
+if(key)node.dataset.key=key;
 if(node.dataset.face==="glance"||citation.type==="file")return node;
 const excerpt=payload.excerpt;
 if(!isRecord(excerpt)||!Array.isArray(excerpt.lines))return unavailable("no excerpt");
@@ -1344,6 +1348,46 @@ target.closest("input, textarea, select, [contenteditable]:not([contenteditable=
 return;
 }
 post("key",{key:event.key,shift:event.shiftKey});
+});
+const CITED="baum-cite[data-state='ok'][data-key], baum-diff[data-state='ok'][data-key]";
+function menuSpot(target){
+if(!(target instanceof Element))return{};
+const row=target.closest("baum-diff tr[data-kind]");
+const code=row&&row.closest(CITED);
+if(code){
+const added=int(Number(row.dataset.new));
+const removed=int(Number(row.dataset.old));
+if(added)return{key:code.dataset.key,line:added,side:"RIGHT"};
+if(removed)return{key:code.dataset.key,line:removed,side:"LEFT"};
+}
+const own=target.closest(CITED);
+if(own)return{key:own.dataset.key};
+const root=docGet("documentElement");
+for(let node=target;node&&node!==root;node=node.parentElement){
+const near=node.querySelector(CITED);
+if(near)return{key:near.dataset.key};
+}
+return{};
+}
+listen(window,"contextmenu",(event)=>{
+if(state.face!=="detail"||event.defaultPrevented)return;
+const target=event.target;
+if(
+target instanceof Element&&
+target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")
+){
+return;
+}
+const selection=window.getSelection();
+if(selection&&String(selection))return;
+event.preventDefault();
+post(
+"menu",
+Object.assign(
+{x:Math.max(0,Math.round(event.clientX)),y:Math.max(0,Math.round(event.clientY))},
+menuSpot(target),
+),
+);
 });
 function tile(definition){
 if(spec)throw new Error("baum.tile() was already called: a tile registers once.");

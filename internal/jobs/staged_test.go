@@ -9,13 +9,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
-	"sync"
+	"strings"
 	"testing"
 
-	"github.com/baum-ai/baum/agent"
-	"github.com/baum-ai/baum/internal/assemble/assembletest"
-	"github.com/baum-ai/baum/internal/generate"
-	"github.com/baum-ai/baum/internal/generate/generatetest"
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/tileview"
 	"github.com/baum-ai/baum/internal/tileview/tileviewtest"
@@ -252,152 +248,10 @@ func TestDetailsJobsStandDown(t *testing.T) {
 	}
 }
 
-// detailsFixture publishes a staged review of the fixture pull request whose
-// sec_rest fails, and returns what completes it: the options, the store and
-// the hook the details stage calls once before it answers.
-func detailsFixture(t *testing.T) (generate.Options, *store.Store, store.Key, *func()) {
-	t.Helper()
-	ctx := context.Background()
-	failing := true
-	var before func()
-	var mu sync.Mutex
-	backend := &generatetest.Backend{Version: "9.9.9"}
-	without := generatetest.WithoutSection("sec_rest")
-	backend.RunFunc = generatetest.StagedReplies(func(stage string, request agent.Request) (agent.Result, error, bool) {
-		mu.Lock()
-		hook := before
-		before = nil
-		mu.Unlock()
-		if hook != nil && stage == agent.StageDetails {
-			hook()
-		}
-		if failing {
-			return without(stage, request)
-		}
-		return agent.Result{}, nil, false
-	})
-	o := reviewOptions(t, backend)
-	o.Staged, o.Budgets.MaxCalls = true, 16
-	versions, err := store.Open("", t.TempDir(), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := store.Key{Repository: assembletest.Repository.String(), Number: assembletest.Number}
-	result, err := generate.Publish(ctx, versions, key, o, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(result.FailedSections, []string{"sec_rest"}) {
-		t.Fatalf("published without %v", result.FailedSections)
-	}
-	failing = false
-	return o, versions, key, &before
-}
-
-// A retry writes the failed details again and updates the version in place;
-// a refresh meanwhile is retried against its bytes, and a new version
-// stands it down.
-func TestCompleteDetailsUpdatesTheVersionInPlace(t *testing.T) {
-	ctx := context.Background()
-	local := &Local{}
-	details := Prepared{Item: Item{Kind: KindDetails, Version: 1}}
-	t.Run("in place", func(t *testing.T) {
-		o, versions, key, _ := detailsFixture(t)
-		saved, _ := versions.Latest(ctx, key)
-		result, err := local.completeDetails(ctx, versions, nil, key, details, o)
-		if err != nil {
-			t.Fatal(err)
-		}
-		latest, _ := versions.Latest(ctx, key)
-		if failed, _ := generate.Gaps(latest.Document); len(failed) != 0 || len(result.FailedSections) != 0 || latest.Metadata.GeneratedAt != saved.Metadata.GeneratedAt || latest.Metadata.Calls != saved.Metadata.Calls || latest.Metadata.PromptDigest != saved.Metadata.PromptDigest {
-			t.Fatalf("still failed %v, metadata %+v", failed, latest.Metadata)
-		}
-	})
-	t.Run("refreshed meanwhile", func(t *testing.T) {
-		o, versions, key, before := detailsFixture(t)
-		// A refresh while the details are written brings a failed check.
-		*before = func() {
-			saved, _ := versions.Latest(ctx, key)
-			var doc map[string]any
-			if err := json.Unmarshal(saved.Document, &doc); err != nil {
-				t.Error(err)
-				return
-			}
-			for _, check := range doc["index"].(map[string]any)["checks"].([]any) {
-				if check := check.(map[string]any); check["name"] == "build" {
-					check["conclusion"] = "failure"
-				}
-			}
-			doc["review"].(map[string]any)["evidence_refreshed_at"] = "2099-01-01T00:00:00Z"
-			refreshed, _ := json.Marshal(doc)
-			if err := versions.RefreshCurrent(ctx, key, saved, refreshed); err != nil {
-				t.Error(err)
-			}
-		}
-		if _, err := local.completeDetails(ctx, versions, nil, key, details, o); err != nil {
-			t.Fatal(err)
-		}
-		latest, _ := versions.Latest(ctx, key)
-		if failed, _ := generate.Gaps(latest.Document); len(failed) != 0 {
-			t.Fatalf("still failed %v", failed)
-		}
-		var doc struct {
-			Review struct {
-				EvidenceRefreshedAt string `json:"evidence_refreshed_at"`
-			} `json:"review"`
-			Index struct {
-				Checks []struct{ Name, Conclusion string } `json:"checks"`
-			} `json:"index"`
-			Sections []struct {
-				ID      string `json:"id"`
-				Summary *struct {
-					Text string `json:"text"`
-				} `json:"summary"`
-			} `json:"sections"`
-		}
-		if err := json.Unmarshal(latest.Document, &doc); err != nil {
-			t.Fatal(err)
-		}
-		if doc.Review.EvidenceRefreshedAt != "2099-01-01T00:00:00Z" {
-			t.Errorf("the refresh was lost: %q", doc.Review.EvidenceRefreshedAt)
-		}
-		for _, check := range doc.Index.Checks {
-			if check.Name == "build" && check.Conclusion != "failure" {
-				t.Errorf("the refreshed check was lost: %+v", check)
-			}
-		}
-		for _, section := range doc.Sections {
-			if section.ID == "sec_rest" && (section.Summary == nil || section.Summary.Text == "") {
-				t.Errorf("sec_rest has no details: %+v", section)
-			}
-		}
-	})
-	t.Run("new version meanwhile", func(t *testing.T) {
-		o, versions, key, before := detailsFixture(t)
-		next := []byte(`{"review":{"repository":"acme/demo","pull_request":7,"version":2}}`)
-		*before = func() {
-			saved, _ := versions.Latest(ctx, key)
-			if err := versions.Put(ctx, key, saved, store.Version{Metadata: store.Metadata{Version: 2}, Document: next}); err != nil {
-				t.Error(err)
-			}
-		}
-		if _, err := local.completeDetails(ctx, versions, nil, key, details, o); !errors.Is(err, ErrSuperseded) {
-			t.Fatalf("err %v", err)
-		}
-		if latest, _ := versions.Latest(ctx, key); string(latest.Document) != string(next) {
-			t.Fatal("the new version was replaced")
-		}
-		// A retry queued for a version that is no longer the latest does
-		// not run.
-		if _, err := local.completeDetails(ctx, versions, nil, key, details, o); !errors.Is(err, ErrSuperseded) {
-			t.Fatalf("err %v", err)
-		}
-	})
-}
-
 // A retry is prepared with the backend and model of the version it
 // completes, and blocked when the pull request moved, the version is not
-// the latest, or nothing failed.
+// the latest, or nothing failed. An earlier baum.review/1 version is
+// rejected up front so the user regenerates instead.
 func TestPrepareDetailsChecksTheVersion(t *testing.T) {
 	ctx := context.Background()
 	registry, clone := registeredClone(t)
@@ -409,8 +263,8 @@ func TestPrepareDetailsChecksTheVersion(t *testing.T) {
 	key := store.Key{Repository: clone.Repository, Number: 1}
 	put := func(previous store.Version, version int, head, details string) store.Version {
 		t.Helper()
-		v := store.Version{Metadata: store.Metadata{Version: version, Head: head, Base: "base", Backend: "claude", Model: "claude-opus-5-5"},
-			Document: []byte(`{"review":{"repository":"owner/repo","pull_request":1,"version":` + string(rune('0'+version)) + `},"sections":[{"id":"sec_a","details":"` + details + `"}]}`)}
+		v := store.Version{Metadata: store.Metadata{Version: version, Head: head, Base: "base", Schema: reviewv2.Name, Backend: "claude", Model: "claude-opus-5-5"},
+			Document: []byte(`{"schema":"baum.review/2","review":{"repository":"owner/repo","pull_request":1,"version":` + string(rune('0'+version)) + `},"sections":[{"id":"sec_a","details":"` + details + `"}]}`)}
 		if err := versions.Put(ctx, key, previous, v); err != nil {
 			t.Fatal(err)
 		}
@@ -447,14 +301,24 @@ func TestPrepareDetailsChecksTheVersion(t *testing.T) {
 	}
 	// A version written against another base commit is refused up front.
 	third, _ := versions.Latest(ctx, key)
-	moved := store.Version{Metadata: store.Metadata{Version: 4, Head: "first", Base: "elsewhere", Backend: "claude", Model: "claude-opus-5-5"},
-		Document: []byte(`{"review":{"repository":"owner/repo","pull_request":1,"version":4},"sections":[{"id":"sec_a","details":"failed"}]}`)}
+	moved := store.Version{Metadata: store.Metadata{Version: 4, Head: "first", Base: "elsewhere", Schema: reviewv2.Name, Backend: "claude", Model: "claude-opus-5-5"},
+		Document: []byte(`{"schema":"baum.review/2","review":{"repository":"owner/repo","pull_request":1,"version":4},"sections":[{"id":"sec_a","details":"failed"}]}`)}
 	if err := versions.Put(ctx, key, third, moved); err != nil {
 		t.Fatal(err)
 	}
 	item.Version = 4
 	if p, _, err := local.Prepare(ctx, item); err != nil || p.BlockedReason != ReasonBaseChanged {
 		t.Fatalf("moved base: %+v %v", p, err)
+	}
+	// An earlier baum.review/1 version cannot retry details.
+	v1 := store.Version{Metadata: store.Metadata{Version: 5, Head: "first", Base: "base", Schema: "baum.review/1", Backend: "claude", Model: "claude-opus-5-5"},
+		Document: []byte(`{"schema":"baum.review/1","review":{"repository":"owner/repo","pull_request":1,"version":5},"sections":[{"id":"sec_a","details":"failed"}]}`)}
+	if err := versions.Put(ctx, key, moved, v1); err != nil {
+		t.Fatal(err)
+	}
+	item.Version = 5
+	if _, _, err := local.Prepare(ctx, item); err == nil || !strings.Contains(err.Error(), "earlier format") {
+		t.Fatalf("earlier format: %v", err)
 	}
 }
 

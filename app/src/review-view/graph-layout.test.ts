@@ -1,92 +1,142 @@
 import { describe, expect, it } from "vitest";
-import { arrangeGraph, boxHeight, layerGraph, layoutGraph, wrapText } from "./graph-layout";
+import {
+  arrangeGraph,
+  backEdges,
+  boxHeight,
+  edgePath,
+  type Geometry,
+  type GraphIn,
+  layoutGraph,
+  type Point,
+  type Rect,
+  wrapText,
+} from "./graph-layout";
+import graphs from "./testdata/graphs.json" with { type: "json" };
 
 const edge = (from: number, to: number) => ({ from, to });
 const same = { w: 100, h: 40 };
 
-describe("layerGraph", () => {
-  it("puts a chain in successive layers and finds no back edge", () => {
-    const result = layerGraph(3, [edge(0, 1), edge(1, 2)]);
-    expect(result.layer).toEqual([0, 1, 2]);
-    expect(result.layers).toEqual([[0], [1], [2]]);
-    expect(result.back).toEqual([false, false]);
-  });
+const overlap = (a: Rect, b: Rect) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-  it("layers a node by its longest path from a source", () => {
-    // 0 -> 1 -> 2 and 0 -> 2: node 2 is two layers in, the short way ignored.
-    const result = layerGraph(3, [edge(0, 1), edge(1, 2), edge(0, 2)]);
-    expect(result.layer).toEqual([0, 1, 2]);
+/** The rectangle shrunk by `by` on every side. */
+const inset = (r: Rect, by: number): Rect => ({
+  x: r.x + by,
+  y: r.y + by,
+  w: r.w - 2 * by,
+  h: r.h - 2 * by,
+});
+
+/** Whether the segment (a, b) passes through the rectangle. */
+function crosses(a: Point, b: Point, r: Rect): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const sides: [number, number][] = [
+    [-dx, a.x - r.x],
+    [dx, r.x + r.w - a.x],
+    [-dy, a.y - r.y],
+    [dy, r.y + r.h - a.y],
+  ];
+  for (const [p, q] of sides) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t);
+      else t1 = Math.min(t1, t);
+      if (t0 > t1) return false;
+    }
+  }
+  return t1 - t0 > 1e-6;
+}
+
+const segments = (points: Point[]) => points.slice(1).map((b, i) => [points[i]!, b] as const);
+
+/** Everything that makes a graph hard to read: boxes on boxes, a label on a
+ *  box or another label, a line through a box it doesn't join or through
+ *  another edge's label, or anything outside the picture. */
+function defects(data: GraphIn, geometry: Geometry): string[] {
+  const found: string[] = [];
+  const title = (node: number) => JSON.stringify(data.nodes[node]!.title);
+  const name = (at: number) => `${data.edges[at]!.from}->${data.edges[at]!.to}`;
+  const inside = (r: Rect) =>
+    r.x >= 0 && r.y >= 0 && r.x + r.w <= geometry.width && r.y + r.h <= geometry.height;
+  geometry.nodes.forEach((a, i) => {
+    if (!inside(a)) found.push(`box ${title(i)} outside the picture`);
+    geometry.nodes.forEach((b, j) => {
+      if (j > i && overlap(a, b)) found.push(`boxes ${title(i)} and ${title(j)} overlap`);
+    });
+  });
+  for (const placed of geometry.edges) {
+    const { from, to } = data.edges[placed.at]!;
+    for (const p of placed.points)
+      if (!inside({ ...p, w: 0, h: 0 })) found.push(`edge ${name(placed.at)} outside the picture`);
+    geometry.nodes.forEach((box, node) => {
+      if (node === from || node === to) return;
+      if (segments(placed.points).some(([a, b]) => crosses(a, b, inset(box, 1))))
+        found.push(`edge ${name(placed.at)} through box ${title(node)}`);
+    });
+    const label = placed.label?.box;
+    if (!label) continue;
+    if (!inside(label)) found.push(`label of ${name(placed.at)} outside the picture`);
+    geometry.nodes.forEach((box, node) => {
+      if (overlap(label, box)) found.push(`label of ${name(placed.at)} on box ${title(node)}`);
+    });
+    for (const other of geometry.edges) {
+      if (other.at === placed.at) continue;
+      if (other.label && other.at > placed.at && overlap(label, other.label.box))
+        found.push(`labels of ${name(placed.at)} and ${name(other.at)} overlap`);
+      if (segments(other.points).some(([a, b]) => crosses(a, b, inset(label, 1))))
+        found.push(`edge ${name(other.at)} through the label of ${name(placed.at)}`);
+    }
+  }
+  return found;
+}
+
+describe("backEdges", () => {
+  it("finds no back edge in a chain", () => {
+    expect(backEdges(3, [edge(0, 1), edge(1, 2)])).toEqual([false, false]);
   });
 
   it("finds the edge that points back, and a cycle does not loop forever", () => {
     // The refused session: stopped, made again, then cleared, ended or stopped again.
-    const result = layerGraph(4, [edge(0, 1), edge(1, 2), edge(1, 3), edge(1, 0)]);
-    expect(result.back).toEqual([false, false, false, true]);
-    expect(result.layer).toEqual([0, 1, 2, 2]);
+    expect(backEdges(4, [edge(0, 1), edge(1, 2), edge(1, 3), edge(1, 0)])).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
     // A longer cycle and a self-loop.
-    const ring = layerGraph(3, [edge(0, 1), edge(1, 2), edge(2, 0), edge(1, 1)]);
-    expect(ring.back).toEqual([false, false, true, true]);
-    expect(ring.layer).toEqual([0, 1, 2]);
-    // Every node of a cycle with no source at all still gets a layer.
-    const loop = layerGraph(2, [edge(0, 1), edge(1, 0)]);
-    expect(loop.layer).toEqual([0, 1]);
-    expect(loop.back).toEqual([false, true]);
+    expect(backEdges(3, [edge(0, 1), edge(1, 2), edge(2, 0), edge(1, 1)])).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
+    expect(backEdges(2, [edge(0, 1), edge(1, 0)])).toEqual([false, true]);
   });
 
   it("starts from the nodes in index order", () => {
     // Entering the cycle at 1 instead would mark the other edge back.
-    const result = layerGraph(2, [edge(1, 0), edge(0, 1)]);
-    expect(result.back).toEqual([true, false]);
+    expect(backEdges(2, [edge(1, 0), edge(0, 1)])).toEqual([true, false]);
   });
 
-  it("orders a layer by the barycentre of its predecessors, ties by index", () => {
-    // 0 and 1 are sources; 4 hangs off 1, 3 off 0, 2 off both.
-    const result = layerGraph(5, [edge(1, 4), edge(0, 3), edge(0, 2), edge(1, 2)]);
-    expect(result.layers[0]).toEqual([0, 1]);
-    expect(result.layers[1]).toEqual([3, 2, 4]);
-    // Equal barycentres fall back to the index.
-    const tied = layerGraph(4, [edge(0, 3), edge(0, 2), edge(0, 1)]);
-    expect(tied.layers[1]).toEqual([1, 2, 3]);
-  });
-
-  it("is deterministic", () => {
-    const edges = [edge(0, 1), edge(0, 2), edge(2, 3), edge(1, 3), edge(3, 0)];
-    expect(layerGraph(4, edges)).toEqual(layerGraph(4, edges));
-    const a = layoutGraph(4, edges, Array(4).fill(same), true);
-    const b = layoutGraph(4, edges, Array(4).fill(same), true);
-    expect(a).toEqual(b);
-  });
-
-  it("ignores an edge to a node that isn't there", () => {
-    const result = layerGraph(2, [edge(0, 1), edge(0, 5)]);
-    expect(result.back).toEqual([false, true]);
+  it("marks an edge to a node that isn't there", () => {
+    expect(backEdges(2, [edge(0, 1), edge(0, 5)])).toEqual([false, true]);
   });
 });
 
 describe("layoutGraph", () => {
-  const overlap = (a: { x: number; y: number; w: number; h: number }, b: typeof a) =>
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-
-  it("runs layers left to right with no two boxes overlapping, all inside the picture", () => {
+  it("runs layers left to right, the boxes apart and inside the picture", () => {
     const edges = [edge(0, 1), edge(1, 2), edge(1, 3), edge(1, 0), edge(0, 3)];
     const geometry = layoutGraph(4, edges, Array(4).fill(same), true);
     expect(geometry.nodes[0]!.x).toBeLessThan(geometry.nodes[1]!.x);
     expect(geometry.nodes[1]!.x).toBeLessThan(geometry.nodes[2]!.x);
     expect(geometry.nodes[2]!.x).toBe(geometry.nodes[3]!.x);
-    for (const [i, a] of geometry.nodes.entries()) {
-      expect(a.x).toBeGreaterThanOrEqual(0);
-      expect(a.y).toBeGreaterThanOrEqual(0);
-      expect(a.x + a.w).toBeLessThanOrEqual(geometry.width);
-      expect(a.y + a.h).toBeLessThanOrEqual(geometry.height);
-      for (const b of geometry.nodes.slice(i + 1)) expect(overlap(a, b)).toBe(false);
-    }
-    for (const placed of geometry.edges)
-      for (const p of placed.points) {
-        expect(p.x).toBeGreaterThanOrEqual(0);
-        expect(p.y).toBeGreaterThanOrEqual(0);
-        expect(p.x).toBeLessThanOrEqual(geometry.width);
-        expect(p.y).toBeLessThanOrEqual(geometry.height);
-      }
+    const data = { nodes: ["A", "B", "C", "D"].map((title) => ({ title })), edges };
+    expect(defects(data, geometry)).toEqual([]);
   });
 
   it("runs layers top to bottom when asked", () => {
@@ -96,7 +146,22 @@ describe("layoutGraph", () => {
     expect(geometry.nodes[1]!.x).not.toBe(geometry.nodes[2]!.x);
   });
 
-  it("draws a back edge round the outside, below every box, with its label", () => {
+  it("lines a box up under the one box it comes from", () => {
+    // 2 hangs off 1 alone: it sits straight under 1, not in the middle.
+    const geometry = layoutGraph(
+      4,
+      [edge(0, 3), edge(1, 2), edge(2, 3)],
+      Array(4).fill(same),
+      false,
+    );
+    const centre = (r: Rect) => r.x + r.w / 2;
+    expect(centre(geometry.nodes[2]!)).toBeCloseTo(centre(geometry.nodes[1]!));
+    expect(geometry.edges[1]!.points.every((p) => p.x === geometry.edges[1]!.points[0]!.x)).toBe(
+      true,
+    );
+  });
+
+  it("draws a back edge from its source to its target, with its label", () => {
     const geometry = layoutGraph(
       2,
       [edge(0, 1), { from: 1, to: 0, label: "again" }],
@@ -105,75 +170,72 @@ describe("layoutGraph", () => {
     );
     const placed = geometry.edges[1]!;
     expect(placed.back).toBe(true);
-    const bottom = Math.max(...geometry.nodes.map((node) => node.y + node.h));
-    expect(Math.max(...placed.points.map((p) => p.y))).toBeGreaterThan(bottom);
     expect(placed.label?.lines).toEqual(["again"]);
+    const [a, b] = geometry.nodes as [Rect, Rect];
     // It leaves the later box and arrives at the earlier one.
-    expect(placed.points[0]!.x).toBeGreaterThan(geometry.nodes[1]!.x);
-    expect(placed.points.at(-1)!.x).toBeLessThan(geometry.nodes[0]!.x + geometry.nodes[0]!.w + 1);
-  });
-
-  it("turns a back edge past a taller box beside the one it leaves", () => {
-    // Top to bottom: 1 and 2 share a layer, 2 is taller, and 1 points back.
-    const sizes = [same, same, { w: 100, h: 120 }];
-    const geometry = layoutGraph(3, [edge(0, 1), edge(0, 2), edge(1, 0)], sizes, false);
-    const placed = geometry.edges[2]!;
-    expect(placed.back).toBe(true);
-    const tall = geometry.nodes[2]!;
-    for (const [i, a] of placed.points.slice(0, -1).entries()) {
-      const b = placed.points[i + 1]!;
-      const hits =
-        Math.max(a.x, b.x) > tall.x &&
-        Math.min(a.x, b.x) < tall.x + tall.w &&
-        Math.max(a.y, b.y) > tall.y &&
-        Math.min(a.y, b.y) < tall.y + tall.h;
-      expect(hits).toBe(false);
-    }
+    expect(placed.points[0]!.x).toBeCloseTo(b.x);
+    expect(placed.points.at(-1)!.x).toBeCloseTo(a.x + a.w);
+    // The two arrows between the same boxes don't lie on each other.
+    const there = geometry.edges[0]!.points.map((p) => p.y);
+    const back = placed.points.map((p) => p.y);
+    expect(there).not.toEqual(back.toReversed());
   });
 
   it("goes round a box an edge skipping a layer would cross", () => {
-    // 0 -> 1 -> 2, and 0 -> 2 straight through the box of 1.
-    const geometry = layoutGraph(
-      3,
-      [edge(0, 1), edge(1, 2), edge(0, 2)],
-      Array(3).fill(same),
-      true,
-    );
-    const skip = geometry.edges[2]!;
-    expect(skip.points.length).toBeGreaterThan(2);
-    const middle = geometry.nodes[1]!;
-    for (const [i, a] of skip.points.slice(0, -1).entries()) {
-      const b = skip.points[i + 1]!;
-      const hits =
-        Math.max(a.x, b.x) > middle.x &&
-        Math.min(a.x, b.x) < middle.x + middle.w &&
-        Math.max(a.y, b.y) > middle.y &&
-        Math.min(a.y, b.y) < middle.y + middle.h;
-      expect(hits).toBe(false);
+    // 0 -> 1 -> 2, and 0 -> 2 past the box of 1.
+    const edges = [edge(0, 1), edge(1, 2), edge(0, 2)];
+    for (const horizontal of [true, false]) {
+      const geometry = layoutGraph(3, edges, Array(3).fill(same), horizontal);
+      const data = { nodes: ["A", "B", "C"].map((title) => ({ title })), edges };
+      expect(defects(data, geometry)).toEqual([]);
     }
-    // One that clears the boxes stays straight.
-    const clear = layoutGraph(
-      4,
-      [edge(0, 1), edge(1, 2), edge(0, 3), edge(3, 2)],
-      Array(4).fill(same),
-      true,
-    );
-    expect(clear.edges.every((placed) => placed.points.length === 2)).toBe(true);
   });
 
-  it("puts a forward edge's label at its middle, above it", () => {
+  it("makes room for a label on its edge, its line behind it", () => {
     const geometry = layoutGraph(2, [{ from: 0, to: 1, label: "go" }], Array(2).fill(same), true);
     const placed = geometry.edges[0]!;
-    const [a, b] = placed.points as [{ x: number; y: number }, { x: number; y: number }];
-    expect(placed.label!.x).toBeCloseTo((a.x + b.x) / 2);
-    expect(placed.label!.y).toBeLessThan((a.y + b.y) / 2);
+    const label = placed.label!;
+    const [a, b] = geometry.nodes as [Rect, Rect];
+    expect(label.box.x).toBeGreaterThan(a.x + a.w);
+    expect(label.box.x + label.box.w).toBeLessThan(b.x);
+    expect(segments(placed.points).some(([p, q]) => crosses(p, q, label.box))).toBe(true);
     expect(placed.angle).toBeCloseTo(0);
   });
 
-  it("spreads the arrows leaving one box along its side", () => {
+  it("spreads the arrows leaving one box", () => {
     const geometry = layoutGraph(3, [edge(0, 1), edge(0, 2)], Array(3).fill(same), true);
-    const [a, b] = geometry.edges.map((placed) => placed.points[0]!.y);
+    const [a, b] = geometry.edges.map((placed) => placed.points.at(-1)!.y);
     expect(a).not.toBe(b);
+  });
+
+  it("is deterministic", () => {
+    const edges = [edge(0, 1), edge(0, 2), edge(2, 3), edge(1, 3), edge(3, 0)];
+    const a = layoutGraph(4, edges, Array(4).fill(same), true);
+    const b = layoutGraph(4, edges, Array(4).fill(same), true);
+    expect(a).toEqual(b);
+  });
+
+  it("leaves out an edge to a node that isn't there", () => {
+    const geometry = layoutGraph(2, [edge(0, 5), edge(0, 1)], Array(2).fill(same), true);
+    expect(geometry.edges.map((placed) => placed.at)).toEqual([1]);
+  });
+});
+
+describe("edgePath", () => {
+  it("is straight for two points and rounded at the points between", () => {
+    expect(
+      edgePath([
+        { x: 0, y: 0 },
+        { x: 10, y: 0 },
+      ]),
+    ).toBe("M0 0 L10 0");
+    expect(
+      edgePath([
+        { x: 0, y: 0 },
+        { x: 10, y: 0 },
+        { x: 10, y: 10 },
+      ]),
+    ).toBe("M0 0 L5 0 Q10 0 10 5 L10 10");
   });
 });
 
@@ -208,7 +270,7 @@ describe("arrangeGraph", () => {
     expect(wide.horizontal).toBe(true);
     const narrow = arrangeGraph(jobs, 358);
     expect(narrow.horizontal).toBe(false);
-    // Four boxes in a row can't share 358 pixels at a readable width: the
+    // Three boxes in a row can't share 358 pixels at a readable width: the
     // picture is as wide as they need, and scrolls.
     expect(narrow.nodes[0]!.w).toBe(120);
     const small = arrangeGraph(
@@ -220,4 +282,19 @@ describe("arrangeGraph", () => {
     // Not measured yet: the layout that needs no room.
     expect(arrangeGraph(jobs, 0).horizontal).toBe(false);
   });
+
+  // Graphs from real reviews, which the earlier layout drew with labels
+  // under boxes and over each other and lines through labels.
+  const reviews: { title: string; data: GraphIn }[] = graphs;
+
+  it.each(reviews.map((review) => [review.title, review.data] as const))(
+    "draws %s with nothing over anything else",
+    (_, data) => {
+      for (const room of [0, 360, 720, 1000, 1400]) {
+        const geometry = arrangeGraph(data, room);
+        expect(defects(data, geometry), `at ${room} pixels`).toEqual([]);
+        expect(geometry.edges).toHaveLength(data.edges.length);
+      }
+    },
+  );
 });

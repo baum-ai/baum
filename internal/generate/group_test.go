@@ -267,9 +267,12 @@ func TestGroupRunStopsWhenAMemberHeadMoved(t *testing.T) {
 func TestUnitRunReusesMemberSections(t *testing.T) {
 	f := newFixture(t)
 	// #7's own review: sec_changes covers its first hunk, sec_rest the rest.
-	f.backend.RunFunc = generatetest.StagedReplies(nil)
+	f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
+		doc, err := generatetest.V2ReplyWith(request, true)
+		return agent.Result{Document: doc, Model: "stub-model", Calls: 1, Tokens: 100}, err
+	}
 	single := f.options(t)
-	single.Staged, single.Budgets.MaxCalls = true, 16
+	single.Budgets.MaxCalls = 16
 	own, err := generate.Run(context.Background(), single)
 	if err != nil {
 		t.Fatalf("member review: %v\n%s", err, f.progress.String())
@@ -362,8 +365,8 @@ func TestUnitRunReusesMemberSections(t *testing.T) {
 	if err := json.Unmarshal(result.Document, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "The whole change. Details are in #7's review." ||
-		doc.Sections[1].Summary.Text != "The rest of the change. Details are in #7's review." || !slices.Equal(result.ReusedSections, []string{reused, "sec_rest"}) || !slices.Contains(doc.Sections[1].PullRequests, 8) {
+	if len(doc.Sections) != 2 || doc.Sections[0].ID != reused || doc.Sections[0].Summary.Text != "Changes the first file. Details are in #7's review." ||
+		doc.Sections[1].Summary.Text != "Changes the rest of the files. Details are in #7's review." || !slices.Equal(result.ReusedSections, []string{reused, "sec_rest"}) || !slices.Contains(doc.Sections[1].PullRequests, 8) {
 		t.Errorf("sections %+v", doc.Sections)
 	}
 	f.requireClean(t)
@@ -431,4 +434,29 @@ func TestContinueCompletesAGroupVersion(t *testing.T) {
 		t.Fatalf("still failed %v", failed)
 	}
 	f.requireClean(t)
+}
+
+// A continuation writes sections with the prompts the version was written
+// with: a version written under other prompts stands it down before any
+// model call.
+func TestContinueRefusesChangedPrompts(t *testing.T) {
+	f := newFixture(t)
+	without := generatetest.WithoutSection("sec_rest")
+	f.backend.RunFunc = generatetest.StagedReplies(without)
+	first, err := generate.Run(context.Background(), f.groupOptions(t))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, f.progress.String())
+	}
+	saved := store.Version{Metadata: first.Metadata, Document: first.Document}
+	saved.Metadata.PromptDigest = "written-with-other-prompts"
+	f.backend.Requests = nil
+	o := f.groupOptions(t)
+	o.Continue = &saved
+	_, err = generate.Run(context.Background(), o)
+	if !errors.Is(err, generate.ErrPromptsChanged) || generate.CategoryOf(err) != generate.CategoryInput {
+		t.Fatalf("err %v", err)
+	}
+	if len(f.backend.Requests) != 0 {
+		t.Fatalf("%d model request(s)", len(f.backend.Requests))
+	}
 }

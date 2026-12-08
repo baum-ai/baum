@@ -48,7 +48,8 @@ const (
 )
 
 // The native tile types: drawn by the app, with the data shapes of
-// tiles/view (path, graph, decision, sequence, table, columns, flow) and
+// tiles/view (path, graph, mermaid, decision, sequence, table, columns,
+// flow) and
 // the code excerpt the host fills.
 const (
 	TypeFlow     = view.TypeFlow
@@ -58,6 +59,7 @@ const (
 	TypePath     = view.TypePath
 	TypeGraph    = view.TypeGraph
 	TypeDecision = view.TypeDecision
+	TypeMermaid  = view.TypeMermaid
 	TypeCode     = "code"
 )
 
@@ -476,7 +478,9 @@ func (f *findings) nativeData(where, typ string, data json.RawMessage, refs *Ref
 	if n := counts[view.FixCut]; n > 0 {
 		f.add(where, "%d of its texts are over their limits (titles of steps and boxes 40 to 60 and items 80, notes 60 to 80, labels and headings 24 to 40, sequence and decision text 80, cells 120)", n)
 	}
-	if n := counts[view.FixNativeItem]; n > 0 {
+	if n := counts[view.FixNativeItem]; n > 0 && typ == TypeMermaid {
+		f.add(where, "%d of its Mermaid lines or classes style the diagram itself (a theme, classDef, style, linkStyle, click, %%%%{init}%%%% or a class not one of %s); the app styles every diagram, so leave them out", n, strings.Join(view.MermaidClasses, ", "))
+	} else if n > 0 {
 		f.add(where, "%d of its rows, ways out, skips or arrows do not fit: a row not as long as its columns or past the limit, or one that names a step or box it does not have", n)
 	}
 	if n := counts[view.FixAnchor]; n > 0 {

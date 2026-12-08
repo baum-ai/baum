@@ -63,12 +63,6 @@ type StagedRun struct {
 	// section, and only sections holding one count toward UnitMaxSections.
 	// Nil holds every hunk to the outline's own rules.
 	OpenHunks []string
-	// UnitContext is the review units the pull request is in, as the
-	// outline reads them (assemble.UnitContext.Text), masked; empty when it
-	// is in none, and then the outline's prompt is as without units. Only the
-	// outline reads it, after the source excerpts, with the outline's text
-	// on review units (StagedPrompt.OutlineUnits).
-	UnitContext string
 }
 
 // UnitOverviewWords bounds the overview text of a review of several pull
@@ -433,9 +427,6 @@ func (s *stagedReview) outlineStage(ctx context.Context) error {
 	var outline []byte
 	task := s.task(StageOutline, s.outlineSchema, outlineBudgets(s.run.Budgets))
 	text := s.prefix + "\n\n" + s.prompt.Outline
-	if s.run.UnitContext != "" && s.prompt.OutlineUnits != "" {
-		text = s.prefix + "\n\n" + s.run.UnitContext + "\n\n" + s.prompt.OutlineUnits
-	}
 	task.PassPrompt = func(pass TaskPass) (string, error) {
 		if pass.Number == 1 {
 			return text, nil
@@ -817,6 +808,7 @@ func (o *Outcome) add(stage Outcome) {
 	o.ErroredAttempts += stage.ErroredAttempts
 	o.ValidationRepairs += stage.ValidationRepairs
 	o.StructuredOutputRejections += stage.StructuredOutputRejections
+	o.OutputMaskedSpans = saturatingSum(o.OutputMaskedSpans, stage.OutputMaskedSpans)
 	if stage.ProviderAttempts > 0 {
 		o.Usage.Add(stage.Usage)
 	}

@@ -116,6 +116,22 @@
   scrollbar-color: var(--border-strong) transparent;
 }
 
+/* The swatch before a colour literal in code (`HighlightedText`). The
+   colour lies over a checkerboard, so a translucent one shows as such; the
+   ring keeps a colour close to the page's own visible. */
+.code-colour-swatch {
+  display: inline-block;
+  width: 0.75em;
+  height: 0.75em;
+  margin-right: 0.3em;
+  vertical-align: -0.05em;
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  background:
+    linear-gradient(var(--swatch), var(--swatch)),
+    repeating-conic-gradient(var(--border-default) 0 25%, var(--surface-card) 0 50%) 0 0 / 50% 50%;
+}
+
 /* A hidden window (closed tray panel, minimised or covered window) must not
    repaint: the app sets data-hidden on <html> while the page is hidden, and
    the infinite animations (spinners, shimmer, pings) stand still. */

@@ -1865,6 +1865,14 @@ untrusted:
   `c` (comment), `a` (ask), `f` (fix), `t`, `g`, or any key with Ctrl, Alt
   or Meta; the frame's kit forwards none of those, and the page drops any
   other key a frame names.
+- **Right clicks.** A detail's right click opens the page's menu for the
+  tile where it was made, with a citation the frame names. The page opens
+  it only with the pointer over that frame and a user activation, at a
+  point inside the frame's box, and uses the citation only if it resolved
+  it for that frame; the menu acts only when the reader picks an item, and
+  Comment opens a draft, sending nothing. A frame can at most open the menu
+  under the reader's pointer, or place a comment's draft on code its tile
+  cites.
 - A frame that does not start, does not draw in time, says hello twice,
   floods or keeps taking the keyboard is unmounted and its tile says it
   couldn't load, in the host's own words; what the tile reported is shown

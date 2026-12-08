@@ -642,6 +642,8 @@ it("lists exactly the keys that work in the sheet", async () => {
     "f",
     "t",
     "Ctrl+Shift+G",
+    "/",
+    "Ctrl+F",
     "c",
     "v",
     "d",

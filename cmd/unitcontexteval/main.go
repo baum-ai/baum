@@ -44,7 +44,7 @@ type settings struct {
 	cases, clone, db, out, linear, model string
 	numbers                              []int
 	maxCost                              float64
-	withOnly, staged                     bool
+	withOnly                             bool
 }
 
 func main() {
@@ -67,7 +67,6 @@ func run(ctx context.Context, args []string) error {
 	fs.StringVar(&s.model, "model", "", "the Claude Code model; empty is its own")
 	fs.Float64Var(&s.maxCost, "max-cost-usd", 10, "stop starting reviews once the priced cost reaches this")
 	fs.BoolVar(&s.withOnly, "with-only", false, "write only the review with the unit context, as version 1 (to try a prompt change that only that review reads)")
-	fs.BoolVar(&s.staged, "staged", false, "write staged reviews (baum.review/1, the default with tile reviews off) instead of tile reviews")
 	numbers := fs.String("prs", "", "pull request numbers, comma-separated")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -205,25 +204,16 @@ func evaluate(ctx context.Context, s settings) error {
 			}
 			label := "without"
 			var overviewInput string
-			if s.staged {
-				o.Staged = true
-			} else {
-				o.V2 = &generate.V2{Clone: s.clone, PreviousVersion: i, Record: func(c orchestrate.Call) {
-					if c.Level == orchestrate.LevelOverview {
-						overviewInput = c.Input
-					}
-				}}
-			}
+			o.V2 = &generate.V2{Clone: s.clone, PreviousVersion: i, Record: func(c orchestrate.Call) {
+				if c.Level == orchestrate.LevelOverview {
+					overviewInput = c.Input
+				}
+			}}
 			if withUnit {
 				label = "with"
 				unitContext := &assemble.UnitContext{Units: unitsOf{number: unit}, Index: pulls.index, Read: pulls.read, Linear: linear.NewSource(issues), Warn: os.Stderr}
 				o.Unit = func(ctx context.Context, b *bundle.Bundle) string {
-					text := unitContext.Text(ctx, set.Repository, b)
-					if s.staged {
-						// A staged review's outline reads the context as it is.
-						overviewInput = text
-					}
-					return text
+					return unitContext.Text(ctx, set.Repository, b)
 				}
 			}
 			result, err := generate.Run(ctx, o)
@@ -236,13 +226,6 @@ func evaluate(ctx context.Context, s settings) error {
 			}
 			v := store.Version{Metadata: result.Metadata, Document: result.Document, Attachments: result.Attachments}
 			v.Metadata.Version = i + 1
-			if s.staged {
-				// A staged review is written as version 1, with no previous
-				// version to revise; it is stored as the next one.
-				if v.Document, err = numbered(v.Document, i+1); err != nil {
-					return fmt.Errorf("#%d %s: %w", number, label, err)
-				}
-			}
 			if err := written.Put(ctx, store.Key{Repository: set.Repository, Number: number}, previous, v); err != nil {
 				return fmt.Errorf("#%d %s: %w", number, label, err)
 			}
@@ -446,23 +429,4 @@ func versionCount(withOnly bool) int {
 		return 1
 	}
 	return 2
-}
-
-// numbered is a baum.review/1 document with its review.version set to n.
-func numbered(document []byte, n int) ([]byte, error) {
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(document, &doc); err != nil {
-		return nil, err
-	}
-	var identity map[string]json.RawMessage
-	if err := json.Unmarshal(doc["review"], &identity); err != nil {
-		return nil, err
-	}
-	identity["version"] = json.RawMessage(strconv.Itoa(n))
-	raw, err := json.Marshal(identity)
-	if err != nil {
-		return nil, err
-	}
-	doc["review"] = raw
-	return json.Marshal(doc)
 }

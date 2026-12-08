@@ -25,15 +25,10 @@ type appearanceSettings struct {
 	HowItWorks   string `json:"how_it_works"`
 	// PullRequestUnits is whether the Pull requests list folds units into
 	// rows; the Inbox always does.
-	PullRequestUnits bool `json:"pull_request_units"`
-	// ArrangedTiles says a version whose tiles were arranged (it has a
-	// composition) opens on the tiles page: tile reviews are on, which turns
-	// it on, and the review page is not tiles already. ?view=full in an
-	// address still opens the full review. It is read only.
-	ArrangedTiles bool              `json:"arranged_tiles"`
-	LightTheme    string            `json:"light_theme"`
-	DarkTheme     string            `json:"dark_theme"`
-	Themes        []appearanceTheme `json:"themes"`
+	PullRequestUnits bool              `json:"pull_request_units"`
+	LightTheme       string            `json:"light_theme"`
+	DarkTheme        string            `json:"dark_theme"`
+	Themes           []appearanceTheme `json:"themes"`
 }
 
 // appearanceTheme is a colour theme as the app lists it: the built-ins first
@@ -90,7 +85,6 @@ func appearanceOf(p repos.Preferences) appearanceSettings {
 		ReviewPage:       reviewPage,
 		HowItWorks:       howItWorks,
 		PullRequestUnits: p.Appearance.PullRequestUnits,
-		ArrangedTiles:    p.Labs.TileReviewsOn() && reviewPage != "tiles",
 		LightTheme:       slot(p.Appearance.LightTheme, themes.DefaultLight),
 		DarkTheme:        slot(p.Appearance.DarkTheme, themes.DefaultDark),
 		Themes:           list,

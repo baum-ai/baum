@@ -107,7 +107,7 @@ type Settings struct {
 	Backends generate.Backends
 	// Prices prices the run; nil is the active price list.
 	Prices *pricing.List
-	// Generator defaults to a staged ReviewGenerator.
+	// Generator defaults to a V2Generator.
 	Generator Generator
 	// OutputDir, when set, receives the case's files: document.json (when
 	// one was generated), outcome.json, diagnostics.json, progress.log and
@@ -215,7 +215,7 @@ func NewRunner(ctx context.Context, s Settings) (*Runner, error) {
 		s.PassTimeout = time.Duration(cfg.Budgets.PassTimeout)
 	}
 	if s.Generator == nil {
-		s.Generator = &ReviewGenerator{Staged: true}
+		s.Generator = &V2Generator{}
 	}
 	if s.Backends.Claude == nil && s.Backends.Codex == nil {
 		s.Backends = generate.DefaultBackendsFor(cfg)

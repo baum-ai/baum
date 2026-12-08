@@ -452,6 +452,61 @@ describe("a custom tile's frame", () => {
     expect(host.ask).toHaveBeenCalledTimes(1);
   });
 
+  it("opens the page's menu where the reader right-clicked a detail, marked with the code there", () => {
+    activation(true);
+    const review = {
+      index: { hunks: [{ id: "h_000000000003", path: "internal/routes.go" }] },
+    } as unknown as ReviewDocument;
+    const { frame, post, start } = mount("detail", freshTile(), { review });
+    start();
+    const iframe = frame()!;
+    iframe.getBoundingClientRect = () =>
+      ({ left: 100, top: 50, width: 400, height: 300 }) as DOMRect;
+    const seen: unknown[] = [];
+    const listen = (event: MouseEvent) =>
+      seen.push({
+        target: event.target,
+        x: event.clientX,
+        y: event.clientY,
+        place: iframe.getAttribute("data-comment-place"),
+        cites: iframe.getAttribute("data-comment-cites"),
+      });
+    window.addEventListener("contextmenu", listen);
+    const cited = '["hunk","h_000000000003",[21,25]]';
+    // Not with the pointer elsewhere: the frame cannot open the page's menu
+    // by itself.
+    post({ protocol: PROTOCOL, kind: "menu", x: 10, y: 20, key: cited });
+    act(() => {
+      iframe.dispatchEvent(new Event("pointerenter"));
+    });
+    post({ protocol: PROTOCOL, kind: "menu", x: 10, y: 20, key: cited, line: 22, side: "RIGHT" });
+    post({ protocol: PROTOCOL, kind: "menu", x: 30, y: 40, key: cited });
+    // A citation it was not given, or a point outside its box, is not taken.
+    post({ protocol: PROTOCOL, kind: "menu", x: 5, y: 5, key: '["hunk","h_0000000000ff",null]' });
+    post({ protocol: PROTOCOL, kind: "menu", x: 500, y: 5, key: cited });
+    window.removeEventListener("contextmenu", listen);
+    expect(seen).toEqual([
+      {
+        target: iframe,
+        x: 110,
+        y: 70,
+        place: JSON.stringify({ path: "internal/routes.go", line: 22, side: "RIGHT" }),
+        cites: null,
+      },
+      {
+        target: iframe,
+        x: 130,
+        y: 90,
+        place: null,
+        cites: JSON.stringify([{ type: "hunk", id: "h_000000000003", lines: [21, 25] }]),
+      },
+      { target: iframe, x: 105, y: 55, place: null, cites: null },
+    ]);
+    // The marks last only while the page's menu reads them.
+    expect(iframe.hasAttribute("data-comment-place")).toBe(false);
+    expect(iframe.hasAttribute("data-comment-cites")).toBe(false);
+  });
+
   it("does not take the pointer resting on a detail while the reader types elsewhere as a click", () => {
     activation(true);
     const { frame, post, start } = mount("detail");

@@ -5,15 +5,13 @@ import (
 	"maps"
 	"slices"
 	"sync"
-
-	"github.com/baum-ai/baum/agent/prompt"
 )
 
-// GeneratorConfig is what the command line offers a generator: the settings
-// the review generator takes, and Options for any other generator's own
+// GeneratorConfig is what the command line offers a generator: Reuse and
+// PromptOverrides, plus Options for a generator's own
 // (--generator-option key=value). A generator refuses what it does not use.
 type GeneratorConfig struct {
-	Staged, Reuse bool
+	Reuse bool
 	// PromptOverrides are replacement prompts by id (--prompt-override).
 	PromptOverrides map[string]string
 	Options         map[string]string
@@ -58,20 +56,4 @@ func NewGenerator(name string, c GeneratorConfig) (Generator, error) {
 		return nil, fmt.Errorf("unknown generator %q; use one of %v", name, GeneratorNames())
 	}
 	return build(c)
-}
-
-func init() {
-	RegisterGenerator("review", func(c GeneratorConfig) (Generator, error) {
-		if len(c.Options) > 0 {
-			return nil, fmt.Errorf("the review generator takes no --generator-option (got %v)", slices.Sorted(maps.Keys(c.Options)))
-		}
-		g := &ReviewGenerator{Staged: c.Staged, Reuse: c.Reuse}
-		for id, text := range c.PromptOverrides {
-			if g.PromptOverrides == nil {
-				g.PromptOverrides = prompt.Overrides{}
-			}
-			g.PromptOverrides[prompt.ID(id)] = text
-		}
-		return g, nil
-	})
 }

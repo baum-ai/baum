@@ -23,9 +23,8 @@ func newLabsCommand() *cobra.Command {
 			return e
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {
-			TileReviews bool `json:"tile_reviews"`
-			Sync        bool `json:"sync"`
-		}{prefs.Labs.TileReviewsOn(), prefs.Labs.SyncOn()})
+			Sync bool `json:"sync"`
+		}{prefs.Labs.SyncOn()})
 	}}
 	set := &cobra.Command{Use: "set sync on|off", Short: "Turn desktop sync on or off", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		if args[0] != "sync" {

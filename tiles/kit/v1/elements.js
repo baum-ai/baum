@@ -436,6 +436,8 @@ function cite(citation, label) {
     return node;
   }
   node.dataset.state = "ok";
+  // The citation a right click near it comments on (bootstrap's menuSpot).
+  if (key) node.dataset.key = key;
   const { text, title } = citeText(citation, payload);
   const interactive = state.face === "detail" && payload.navigable === true;
   const chip = el(interactive ? "button" : "span", "baum-chip");
@@ -488,6 +490,9 @@ function lineRow(line) {
   const kind = line.kind === "add" || line.kind === "remove" ? line.kind : "context";
   const row = el("tr");
   row.dataset.kind = kind;
+  // The lines a right click on the row comments on (bootstrap's menuSpot).
+  if (kind !== "add" && int(line.old) !== null) row.dataset.old = String(line.old);
+  if (kind !== "remove" && int(line.new) !== null) row.dataset.new = String(line.new);
   row.append(
     el("td", "baum-n", kind === "add" ? "" : int(line.old) ?? ""),
     el("td", "baum-n", kind === "remove" ? "" : int(line.new) ?? ""),
@@ -556,6 +561,7 @@ function diff(citation, options) {
   if (payload.status !== "ok") return unavailable(reason(payload));
   if (citation.type !== "hunk" && citation.type !== "file") return unavailable("not code");
   node.dataset.state = "ok";
+  if (key) node.dataset.key = key;
   if (node.dataset.face === "glance" || citation.type === "file") return node;
   const excerpt = payload.excerpt;
   if (!isRecord(excerpt) || !Array.isArray(excerpt.lines)) return unavailable("no excerpt");

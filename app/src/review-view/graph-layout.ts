@@ -2,44 +2,38 @@
  *  nodes and edges always draw the same picture.
  *
  *  1. A depth-first search from the nodes in index order marks the edges that
- *     point back (to a node still on the search's stack); they are ignored
- *     for layering, which makes the rest a DAG.
- *  2. A node's layer is its longest path from a source.
- *  3. Within a layer, nodes sort by the barycentre of their predecessors'
- *     positions, ties by index.
- *  4. Layers run along one axis (left to right, or top to bottom when
- *     narrow); the geometry is worked out along (`u`) and across (`v`) that
- *     axis and mapped to the screen at the end.
- *  5. Forward edges are straight lines between box sides; one that skips
- *     layers goes round the boxes it would cross.
- *  6. Back edges leave a box's trailing side, run round the outside (below
- *     the boxes when the layers run across, to their right when they run
- *     down) and enter the target's leading side. */
+ *     point back (to a node still on the search's stack). They are laid out
+ *     turned round, which makes the graph a DAG, and drawn the right way.
+ *  2. dagre (Sugiyama's method) does the rest: layers by network simplex,
+ *     crossings cut by ordering each layer, boxes lined up with the boxes
+ *     they join (Brandes–Köpf), and a point in every layer an edge passes, so
+ *     a line that skips layers has a lane of its own.
+ *  3. A label is a box in the middle of its edge that dagre makes room for,
+ *     so no box, other label or other lane runs over it; its own line passes
+ *     behind it.
+ *  4. Layers run left to right, or top to bottom when that is too wide. */
+
+import dagre from "@dagrejs/dagre";
 
 export type EdgeIn = { from: number; to: number; label?: string };
 
-export type Layering = {
-  /** Per edge: whether it points back and is left out of the layering. */
-  back: boolean[];
-  /** Per node: its layer, from 0. */
-  layer: number[];
-  /** The nodes of each layer in the order they are drawn. */
-  layers: number[][];
-};
-
-/** Which edges point back, the layer of each node and the order of the
- *  nodes in each layer. Edges naming a node that isn't there are marked
- *  back and otherwise ignored. */
-export function layerGraph(count: number, edges: EdgeIn[]): Layering {
+/** Whether an edge joins two different nodes that are there. */
+function drawable(count: number, edge: EdgeIn): boolean {
   const valid = (at: number) => Number.isInteger(at) && at >= 0 && at < count;
+  return valid(edge.from) && valid(edge.to) && edge.from !== edge.to;
+}
+
+/** Per edge, whether it points back: to a node still on the stack of a
+ *  depth-first search from the nodes in index order, each node's edges in
+ *  the order given. An edge naming a node that isn't there, or joining a
+ *  node to itself, counts as back too; it is left out of the picture. */
+export function backEdges(count: number, edges: EdgeIn[]): boolean[] {
   const out: number[][] = Array.from({ length: count }, () => []);
   const back = edges.map(() => false);
   edges.forEach((edge, at) => {
-    if (valid(edge.from) && valid(edge.to)) out[edge.from]!.push(at);
+    if (drawable(count, edge)) out[edge.from]!.push(at);
     else back[at] = true;
   });
-  // Step 1: an iterative depth-first search, nodes in index order, each
-  // node's edges in the order given.
   const state = new Uint8Array(count);
   for (let start = 0; start < count; start++) {
     if (state[start]) continue;
@@ -62,46 +56,7 @@ export function layerGraph(count: number, edges: EdgeIn[]): Layering {
       }
     }
   }
-  // Step 2: the longest path, in the order of a topological sort (Kahn's,
-  // taking the lowest index first).
-  const forward = edges.flatMap((edge, at) => (back[at] ? [] : [edge]));
-  const into = Array.from({ length: count }, () => 0);
-  const next: number[][] = Array.from({ length: count }, () => []);
-  for (const edge of forward) {
-    into[edge.to]!++;
-    next[edge.from]!.push(edge.to);
-  }
-  const layer = Array.from({ length: count }, () => 0);
-  const ready = Array.from({ length: count }, (_, at) => at).filter((at) => into[at] === 0);
-  while (ready.length > 0) {
-    ready.sort((a, b) => a - b);
-    const node = ready.shift()!;
-    for (const to of next[node]!) {
-      layer[to] = Math.max(layer[to]!, layer[node]! + 1);
-      into[to] = into[to]! - 1;
-      if (into[to] === 0) ready.push(to);
-    }
-  }
-  // Step 3: order each layer by its predecessors' positions in the layers
-  // before, as a fraction of their layer so a far layer weighs like a near one.
-  const depth = Math.max(-1, ...layer) + 1;
-  const layers: number[][] = Array.from({ length: depth }, () => []);
-  layer.forEach((at, node) => layers[at]!.push(node));
-  const place = new Map<number, number>();
-  const preds: number[][] = Array.from({ length: count }, () => []);
-  for (const edge of forward) preds[edge.to]!.push(edge.from);
-  layers.forEach((nodes, at) => {
-    if (at > 0) {
-      const centre = (node: number) => {
-        const before = preds[node]!;
-        return before.reduce((sum, each) => sum + place.get(each)!, 0) / before.length;
-      };
-      const keys = new Map(nodes.map((node) => [node, centre(node)]));
-      nodes.sort((a, b) => keys.get(a)! - keys.get(b)! || a - b);
-    }
-    nodes.forEach((node, position) => place.set(node, (position + 0.5) / nodes.length));
-  });
-  return { back, layer, layers };
+  return back;
 }
 
 // ---------- text sizes ----------
@@ -140,8 +95,8 @@ export function boxHeight(
   width: number,
 ): number {
   const room = Math.max(40, width - 26);
-  const title = wrapText(node.title, Math.max(6, Math.floor(room / 8.4))).length;
-  const note = node.note ? wrapText(node.note, Math.max(8, Math.floor(room / 6.6))).length : 0;
+  const title = wrapText(node.title, Math.max(6, Math.floor(room / 9.2))).length;
+  const note = node.note ? wrapText(node.note, Math.max(8, Math.floor(room / 7.2))).length : 0;
   return 20 + title * 22 + note * 17 + (node.mark ? 26 : 0);
 }
 
@@ -149,8 +104,12 @@ export function boxHeight(
 
 export type Point = { x: number; y: number };
 export type Rect = { x: number; y: number; w: number; h: number };
-export type PlacedLabel = { lines: string[]; x: number; y: number; anchor: "middle" | "start" };
+/** An edge's label: its lines centred on `x`, the first line's baseline at
+ *  `y`, over a backing `box` that hides the line passing behind it. */
+export type PlacedLabel = { lines: string[]; x: number; y: number; box: Rect };
 export type PlacedEdge = {
+  /** The edge's index in the graph's data. */
+  at: number;
   /** The line, its last point where the arrowhead's tip is. */
   points: Point[];
   /** The arrowhead's direction at the tip, in degrees. */
@@ -167,56 +126,43 @@ export type Geometry = {
 };
 
 const LABEL_CHARS = 18;
-const BESIDE_CHARS = 11;
 const LABEL_LINE = 14;
-const LABEL_CHAR_WIDTH = 6.6;
+/** Generous for 12 px text, so a label's box always covers its text. */
+const LABEL_CHAR_WIDTH = 6.8;
+/** Room round a label's text inside its backing box. */
+const LABEL_PAD_X = 4;
+const LABEL_PAD_Y = 3;
+/** From the top of a label line to its baseline, for 12 px text. */
+const LABEL_ASCENT = 11;
 const PAD = 10;
 
-/** Whether the segment (a, b) passes through the rectangle. */
-function crosses(a: Point, b: Point, r: Rect): boolean {
-  // Liang–Barsky clipping of the segment to the rectangle.
-  let t0 = 0;
-  let t1 = 1;
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const edges: [number, number][] = [
-    [-dx, a.x - r.x],
-    [dx, r.x + r.w - a.x],
-    [-dy, a.y - r.y],
-    [dy, r.y + r.h - a.y],
-  ];
-  for (const [p, q] of edges) {
-    if (p === 0) {
-      if (q < 0) return false;
-    } else {
-      const t = q / p;
-      if (p < 0) t0 = Math.max(t0, t);
-      else t1 = Math.min(t1, t);
-      if (t0 > t1) return false;
-    }
-  }
-  return true;
+/** How far a line runs straight out of a layer, and straight into the box
+ *  it points at, so the arrowhead lines up with its box. */
+const LEAD_OUT = 4;
+const LEAD_IN = 10;
+
+const round = (n: number) => Math.round(n * 10) / 10;
+
+const centreOf = (r: Rect): Point => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+
+/** The points without one that repeats the point before it. */
+function dedupe(points: Point[]): Point[] {
+  return points.filter(
+    (p, i) => i === 0 || Math.abs(p.x - points[i - 1]!.x) + Math.abs(p.y - points[i - 1]!.y) > 0.01,
+  );
 }
 
-/** Where a label goes against the segment it names: above its middle when
- *  the segment runs mostly along the screen, beside it otherwise. */
-function labelFor(
-  text: string | undefined,
-  a: Point,
-  b: Point,
-  chars = LABEL_CHARS,
-): PlacedLabel | undefined {
-  if (!text?.trim()) return undefined;
-  const lines = wrapText(text, chars);
-  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  if (Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) * 0.8)
-    return { lines, x: mid.x, y: mid.y - 6 - (lines.length - 1) * LABEL_LINE, anchor: "middle" };
-  return {
-    lines,
-    x: mid.x + 8,
-    y: mid.y - ((lines.length - 1) * LABEL_LINE) / 2 + 4,
-    anchor: "start",
-  };
+/** The SVG path through an edge's points: straight out of the first point,
+ *  rounded at each point between, straight into the last, so the arrowhead
+ *  lines up with the end of the line. */
+export function edgePath(points: Point[]): string {
+  const at = (p: Point) => `${round(p.x)} ${round(p.y)}`;
+  if (points.length < 3) return points.map((p, i) => `${i === 0 ? "M" : "L"}${at(p)}`).join(" ");
+  const mid = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  let d = `M${at(points[0]!)} L${at(mid(points[0]!, points[1]!))}`;
+  for (let i = 1; i < points.length - 1; i++)
+    d += ` Q${at(points[i]!)} ${at(mid(points[i]!, points[i + 1]!))}`;
+  return `${d} L${at(points[points.length - 1]!)}`;
 }
 
 /** The graph's boxes and lines. `sizes`: each node's box. `horizontal`:
@@ -227,207 +173,198 @@ export function layoutGraph(
   sizes: { w: number; h: number }[],
   horizontal: boolean,
 ): Geometry {
-  const { back, layer, layers } = layerGraph(count, edges);
-  // Along the layers' axis (u) and across it (v).
-  const along = (node: number) => (horizontal ? sizes[node]!.w : sizes[node]!.h);
-  const across = (node: number) => (horizontal ? sizes[node]!.h : sizes[node]!.w);
-  const gapV = 24;
-  // The room after a layer: across, a label needs a wide gap and an
-  // unlabelled arrow a short one; down, a label sits beside its line.
-  const gapAfter = (at: number) =>
-    !horizontal
-      ? 56
-      : edges.some(
-            (edge, each) =>
-              !back[each] && edge.label?.trim() && layer[edge.from] === at && layer[edge.to]! > at,
-          )
-        ? 120
-        : 64;
-  const u0: number[] = [];
-  let cursor = 0;
-  layers.forEach((nodes, at) => {
-    u0.push(cursor);
-    cursor += Math.max(0, ...nodes.map(along)) + gapAfter(at);
+  const back = backEdges(count, edges);
+  const g = new dagre.graphlib.Graph({ multigraph: true });
+  g.setGraph({
+    rankdir: horizontal ? "LR" : "TB",
+    // dagre halves the layer gap and gives every edge a point in a layer of
+    // its own between, where its label goes: an unlabelled arrow is as long
+    // as ranksep, a labelled one that plus its label.
+    ranksep: 60,
+    nodesep: 28,
+    edgesep: 20,
+    marginx: 0,
+    marginy: 0,
   });
-  const totals = layers.map(
-    (nodes) => nodes.reduce((sum, node) => sum + across(node), 0) + gapV * (nodes.length - 1),
+  g.setDefaultEdgeLabel(() => ({}));
+  for (let node = 0; node < count; node++)
+    g.setNode(String(node), { width: sizes[node]!.w, height: sizes[node]!.h });
+  const labels = edges.map((edge) =>
+    edge.label?.trim() ? wrapText(edge.label, LABEL_CHARS) : undefined,
   );
-  const widest = Math.max(0, ...totals);
-  const box: { u: number; v: number; a: number; c: number }[] = Array.from(
-    { length: count },
-    () => ({ u: 0, v: 0, a: 0, c: 0 }),
-  );
-  layers.forEach((nodes, at) => {
-    let v = (widest - totals[at]!) / 2;
-    for (const node of nodes) {
-      box[node] = { u: u0[at]!, v, a: along(node), c: across(node) };
-      v += across(node) + gapV;
-    }
-  });
-  const maxV = Math.max(0, ...box.map((each) => each.v + each.c));
-  const centreV = (node: number) => box[node]!.v + box[node]!.c / 2;
-
-  // Where each edge meets its boxes: out of a node's trailing side and into
-  // a node's leading side, spread down the side in the order of the other
-  // end's position.
-  const outs: number[][] = Array.from({ length: count }, () => []);
-  const ins: number[][] = Array.from({ length: count }, () => []);
-  edges.forEach((edge, at) => {
-    if (edge.from < 0 || edge.from >= count || edge.to < 0 || edge.to >= count) return;
-    outs[edge.from]!.push(at);
-    ins[edge.to]!.push(at);
-  });
-  const portOut = new Map<number, number>();
-  const portIn = new Map<number, number>();
-  for (let node = 0; node < count; node++) {
-    const o = [...outs[node]!].sort(
-      (a, b) => centreV(edges[a]!.to) - centreV(edges[b]!.to) || a - b,
+  // A back edge is laid out turned round, so the graph has no cycle.
+  const ends = (at: number) => {
+    const edge = edges[at]!;
+    return back[at] ? [String(edge.to), String(edge.from)] : [String(edge.from), String(edge.to)];
+  };
+  const drawn = edges.flatMap((edge, at) => (drawable(count, edge) ? [at] : []));
+  for (const at of drawn) {
+    const lines = labels[at];
+    const [v, w] = ends(at);
+    g.setEdge(
+      v!,
+      w!,
+      {
+        width: lines
+          ? Math.max(...lines.map((line) => line.length)) * LABEL_CHAR_WIDTH + 2 * LABEL_PAD_X
+          : 0,
+        height: lines ? lines.length * LABEL_LINE + 2 * LABEL_PAD_Y : 0,
+        labelpos: "c",
+        minlen: 1,
+        // Keeping the forward lines straight matters more than a back one.
+        weight: back[at] ? 1 : 2,
+      },
+      String(at),
     );
-    o.forEach((at, k) => portOut.set(at, box[node]!.v + (box[node]!.c * (k + 1)) / (o.length + 1)));
-    const i = [...ins[node]!].sort(
-      (a, b) => centreV(edges[a]!.from) - centreV(edges[b]!.from) || a - b,
-    );
-    i.forEach((at, k) => portIn.set(at, box[node]!.v + (box[node]!.c * (k + 1)) / (i.length + 1)));
   }
+  dagre.layout(g);
 
-  // Back edges are stacked by how far they reach, the shortest innermost.
-  const backs = edges
-    .map((_, at) => at)
-    .filter((at) => back[at] && portOut.has(at))
-    .sort(
-      (a, b) =>
-        Math.abs(layer[edges[a]!.from]! - layer[edges[a]!.to]!) -
-          Math.abs(layer[edges[b]!.from]! - layer[edges[b]!.to]!) || a - b,
-    );
-
-  // Where a node's layer ends: a line that turns to run round the outside
-  // turns past it, so it clears a longer box beside the one it leaves.
-  const layerEnd = (node: number) =>
-    Math.max(...layers[layer[node]!]!.map((each) => box[each]!.u + box[each]!.a));
-
-  type Line = { uv: [number, number][]; label: [number, number] };
-  const lines = new Map<number, Line>();
-  edges.forEach((edge, at) => {
-    if (!portOut.has(at)) return;
-    const a = box[edge.from]!;
-    const b = box[edge.to]!;
-    const start: [number, number] = [a.u + a.a, portOut.get(at)!];
-    const end: [number, number] = [b.u, portIn.get(at)!];
-    if (back[at]) {
-      const rank = backs.indexOf(at);
-      const channel = maxV + 24 + 22 * rank;
-      const leave = layerEnd(edge.from) + 14 + 8 * rank;
-      const enter = end[0] - 14 - 8 * rank;
-      lines.set(at, {
-        uv: [start, [leave, start[1]], [leave, channel], [enter, channel], [enter, end[1]], end],
-        label: [2, 3],
-      });
-      return;
-    }
-    const skipped = layers.slice(layer[edge.from]! + 1, layer[edge.to]!).flat();
-    if (skipped.length > 0) {
-      const toScreen = (p: [number, number]): Point =>
-        horizontal ? { x: p[0], y: p[1] } : { x: p[1], y: p[0] };
-      const hit = skipped.some((node) =>
-        crosses(
-          toScreen(start),
-          toScreen(end),
-          horizontal
-            ? {
-                x: box[node]!.u - 6,
-                y: box[node]!.v - 6,
-                w: box[node]!.a + 12,
-                h: box[node]!.c + 12,
-              }
-            : {
-                x: box[node]!.v - 6,
-                y: box[node]!.u - 6,
-                w: box[node]!.c + 12,
-                h: box[node]!.a + 12,
-              },
-        ),
-      );
-      if (hit) {
-        const top = Math.min(...skipped.map((node) => box[node]!.v)) - 18;
-        const bottom = Math.max(...skipped.map((node) => box[node]!.v + box[node]!.c)) + 18;
-        const channel =
-          Math.abs((start[1] + end[1]) / 2 - top) <= Math.abs(bottom - (start[1] + end[1]) / 2)
-            ? top
-            : bottom;
-        const leave = layerEnd(edge.from) + 16;
-        const enter = end[0] - 16;
-        lines.set(at, {
-          uv: [start, [leave, start[1]], [leave, channel], [enter, channel], [enter, end[1]], end],
-          label: [2, 3],
-        });
-        return;
-      }
-    }
-    lines.set(at, { uv: [start, end], label: [0, 1] });
+  const rects: Rect[] = Array.from({ length: count }, (_, node) => {
+    const box = g.node(String(node));
+    return { x: box.x! - box.width / 2, y: box.y! - box.height / 2, w: box.width, h: box.height };
   });
 
-  // To the screen, and the box round all of it.
-  const screen = (p: [number, number]): Point =>
-    horizontal ? { x: p[0], y: p[1] } : { x: p[1], y: p[0] };
-  const rects: Rect[] = box.map((each) =>
+  // Along the layers' axis (u) and across it (v).
+  const u = (p: Point) => (horizontal ? p.x : p.y);
+  const v = (p: Point) => (horizontal ? p.y : p.x);
+  const uv = (along: number, across: number): Point =>
+    horizontal ? { x: along, y: across } : { x: across, y: along };
+  const span = (r: Rect) =>
     horizontal
-      ? { x: each.u, y: each.v, w: each.a, h: each.c }
-      : { x: each.v, y: each.u, w: each.c, h: each.a },
-  );
-  const placed: PlacedEdge[] = [];
-  const extent = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-  const grow = (x: number, y: number) => {
-    extent.minX = Math.min(extent.minX, x);
-    extent.minY = Math.min(extent.minY, y);
-    extent.maxX = Math.max(extent.maxX, x);
-    extent.maxY = Math.max(extent.maxY, y);
+      ? { u0: r.x, u1: r.x + r.w, v0: r.y, v1: r.y + r.h }
+      : { u0: r.y, u1: r.y + r.h, v0: r.x, v1: r.x + r.w };
+
+  // Each layer's band along the axis: from the start of its longest box or
+  // label to the end. dagre puts every point of a line on the centre of a
+  // layer; a line crosses a band straight, so it bends only in the empty
+  // gaps between bands and never clips a box or label beside it.
+  const key = (along: number) => Math.round(along * 2) / 2;
+  const bands = new Map<number, [number, number]>();
+  const band = (centre: number, from: number, to: number) => {
+    const known = bands.get(key(centre));
+    bands.set(key(centre), known ? [Math.min(known[0], from), Math.max(known[1], to)] : [from, to]);
   };
   for (const r of rects) {
-    grow(r.x, r.y);
-    grow(r.x + r.w, r.y + r.h);
+    const s = span(r);
+    band((s.u0 + s.u1) / 2, s.u0, s.u1);
   }
-  edges.forEach((edge, at) => {
-    const line = lines.get(at);
-    if (!line) return;
-    const points = line.uv.map(screen);
-    const [i, j] = line.label;
-    // A label beside the channel a back edge runs down is kept narrow.
-    const label = labelFor(
-      edge.label,
-      points[i!]!,
-      points[j!]!,
-      !horizontal && back[at] ? BESIDE_CHARS : LABEL_CHARS,
-    );
-    const last = points[points.length - 1]!;
-    const before = points[points.length - 2]!;
-    for (const p of points) grow(p.x, p.y);
-    if (label) {
-      const wide = Math.max(...label.lines.map((each) => each.length)) * LABEL_CHAR_WIDTH;
-      const left = label.anchor === "middle" ? label.x - wide / 2 : label.x;
-      grow(left, label.y - LABEL_LINE);
-      grow(left + wide, label.y + (label.lines.length - 1) * LABEL_LINE + 4);
+  const laidOut = new Map(
+    drawn.map((at) => [at, g.edge(...(ends(at) as [string, string]), String(at))]),
+  );
+  for (const laid of laidOut.values())
+    if (laid.x !== undefined && laid.y !== undefined && laid.width && laid.height) {
+      const along = horizontal ? laid.x : laid.y;
+      const size = horizontal ? laid.width : laid.height;
+      band(along, along - size / 2, along + size / 2);
     }
-    placed.push({
+  const bandAt = (along: number) => bands.get(key(along)) ?? [along, along];
+
+  // Where lines meet a box: out of its trailing side and into its leading
+  // side, in the order of where they go next, spread along the side; a lone
+  // line meets the side straight across from where it goes, if it can.
+  const inner = new Map(
+    drawn.map((at) => [at, (laidOut.get(at)!.points ?? []).slice(1, -1) as Point[]]),
+  );
+  const ports = new Map<string, number>();
+  const sides = new Map<string, { at: number; toward: number }[]>();
+  for (const at of drawn) {
+    const [from, to] = ends(at).map(Number) as [number, number];
+    const points = inner.get(at)!;
+    const first = points[0] ? v(points[0]) : v(centreOf(rects[to]!));
+    const last = points.at(-1) ? v(points.at(-1)!) : v(centreOf(rects[from]!));
+    for (const [side, toward] of [
+      [`out:${from}`, first],
+      [`in:${to}`, last],
+    ] as const) {
+      const list = sides.get(side) ?? [];
+      list.push({ at, toward });
+      sides.set(side, list);
+    }
+  }
+  for (const [side, list] of sides) {
+    const s = span(rects[Number(side.split(":")[1])]!);
+    const margin = Math.min(12, (s.v1 - s.v0) / 4);
+    list.sort((a, b) => a.toward - b.toward || a.at - b.at);
+    list.forEach(({ at, toward }, k) => {
+      const across =
+        list.length === 1
+          ? Math.min(s.v1 - margin, Math.max(s.v0 + margin, toward))
+          : s.v0 + ((s.v1 - s.v0) * (k + 1)) / (list.length + 1);
+      ports.set(`${side}:${at}`, across);
+    });
+  }
+
+  const placed: PlacedEdge[] = drawn.map((at) => {
+    const laid = laidOut.get(at)!;
+    const [from, to] = ends(at).map(Number) as [number, number];
+    const out = span(rects[from]!);
+    const into = span(rects[to]!);
+    const start = ports.get(`out:${from}:${at}`)!;
+    const end = ports.get(`in:${to}:${at}`)!;
+    const startBand = bandAt((out.u0 + out.u1) / 2);
+    const endBand = bandAt((into.u0 + into.u1) / 2);
+    // A back edge is drawn from the far end, where its arrowhead goes.
+    const [leadOut, leadIn] = back[at] ? [LEAD_IN, LEAD_OUT] : [LEAD_OUT, LEAD_IN];
+    const route: Point[] = [uv(out.u1, start), uv(Math.max(out.u1, startBand[1]) + leadOut, start)];
+    for (const p of inner.get(at)!) {
+      const [from, to] = bandAt(u(p));
+      route.push(uv(from, v(p)));
+      if (to > from) route.push(uv(to, v(p)));
+    }
+    route.push(uv(Math.min(into.u0, endBand[0]) - leadIn, end), uv(into.u0, end));
+    const points = dedupe(route);
+    if (back[at]) points.reverse();
+    const last = points[points.length - 1]!;
+    const before = points[points.length - 2] ?? last;
+    const lines = labels[at];
+    const label: PlacedLabel | undefined =
+      lines && laid.x !== undefined && laid.y !== undefined
+        ? {
+            lines,
+            x: laid.x,
+            y: laid.y - laid.height! / 2 + LABEL_PAD_Y + LABEL_ASCENT,
+            box: {
+              x: laid.x - laid.width! / 2,
+              y: laid.y - laid.height! / 2,
+              w: laid.width!,
+              h: laid.height!,
+            },
+          }
+        : undefined;
+    return {
+      at,
       points,
       angle: (Math.atan2(last.y - before.y, last.x - before.x) * 180) / Math.PI,
       ...(label ? { label } : {}),
       back: back[at] === true,
-    });
+    };
   });
+
+  // The box round all of it, and everything moved inside the padding.
+  const extent = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  const grow = (r: Rect) => {
+    extent.minX = Math.min(extent.minX, r.x);
+    extent.minY = Math.min(extent.minY, r.y);
+    extent.maxX = Math.max(extent.maxX, r.x + r.w);
+    extent.maxY = Math.max(extent.maxY, r.y + r.h);
+  };
+  rects.forEach(grow);
+  for (const edge of placed) {
+    for (const p of edge.points) grow({ ...p, w: 0, h: 0 });
+    if (edge.label) grow(edge.label.box);
+  }
   const dx = PAD - extent.minX;
   const dy = PAD - extent.minY;
-  const shift = (p: Point): Point => ({ x: p.x + dx, y: p.y + dy });
+  const move = <T extends Point>(p: T): T => ({ ...p, x: p.x + dx, y: p.y + dy });
   return {
     width: Math.ceil(extent.maxX - extent.minX + 2 * PAD),
     height: Math.ceil(extent.maxY - extent.minY + 2 * PAD),
     horizontal,
-    nodes: rects.map((r) => ({ ...r, x: r.x + dx, y: r.y + dy })),
+    nodes: rects.map(move),
     edges: placed.map((edge) => ({
       ...edge,
-      points: edge.points.map(shift),
-      ...(edge.label
-        ? { label: { ...edge.label, x: edge.label.x + dx, y: edge.label.y + dy } }
-        : {}),
+      points: edge.points.map(move),
+      ...(edge.label ? { label: { ...move(edge.label), box: move(edge.label.box) } } : {}),
     })),
   };
 }
@@ -439,25 +376,41 @@ export type GraphIn = {
 };
 
 const BOX_WIDTH = 164;
+const MIN_BOX = 120;
+const MAX_BOX = 200;
+
+/** The key of a box's measured height: its node at a box width. */
+export const measuredKey = (width: number, node: number) => `${Math.round(width)}:${node}`;
 
 /** The picture of a graph in `room` pixels: layers left to right when that
  *  fits, else top to bottom with boxes as wide as the room allows (never
- *  under 120, where it scrolls). Room 0 is a width not measured yet. */
-export function arrangeGraph(data: GraphIn, room: number): Geometry {
-  const sized = (width: number) =>
-    data.nodes.map((node) => ({
-      w: width,
-      h: boxHeight({ ...node, mark: node.tone === "new" }, width),
-    }));
-  const across = layoutGraph(data.nodes.length, data.edges, sized(BOX_WIDTH), true);
-  if (room > 0 && across.width <= room) return across;
-  const { layers, back } = layerGraph(data.nodes.length, data.edges);
-  const widest = Math.max(1, ...layers.map((nodes) => nodes.length));
-  const channels = back.filter(Boolean).length;
-  // The channels back edges run down, and the room for their labels.
-  const labelled = data.edges.some((edge, at) => back[at] && edge.label?.trim());
-  const outside = channels > 0 ? 40 + 22 * channels + (labelled ? 80 : 0) : 0;
-  const free = room - 20 - (widest - 1) * 24 - outside;
-  const width = room > 0 ? Math.min(200, Math.max(120, Math.floor(free / widest))) : 172;
-  return layoutGraph(data.nodes.length, data.edges, sized(width), false);
+ *  under 120, where it scrolls). Room 0 is a width not measured yet.
+ *  `measured`: heights the page found a box's text needs at a width
+ *  (`measuredKey`), where the estimate fell short. */
+export function arrangeGraph(
+  data: GraphIn,
+  room: number,
+  measured: ReadonlyMap<string, number> = new Map(),
+): Geometry {
+  const lay = (width: number, horizontal: boolean) =>
+    layoutGraph(
+      data.nodes.length,
+      data.edges,
+      data.nodes.map((node, at) => ({
+        w: width,
+        h: Math.max(
+          boxHeight({ ...node, mark: node.tone === "new" }, width),
+          measured.get(measuredKey(width, at)) ?? 0,
+        ),
+      })),
+      horizontal,
+    );
+  if (room <= 0) return lay(172, false);
+  const across = lay(BOX_WIDTH, true);
+  if (across.width <= room) return across;
+  for (let width = MAX_BOX; width > MIN_BOX; width -= 8) {
+    const down = lay(width, false);
+    if (down.width <= room) return down;
+  }
+  return lay(MIN_BOX, false);
 }

@@ -8,7 +8,7 @@ the starter in [`starter/`](starter/) and change it; do not start from an
 empty file.
 
 **Before you write a tile**, look for one that already does the job, and
-write one only when nothing else makes sense. The review page draws paths, graphs, decisions, flows,
+write one only when nothing else makes sense. The review page draws paths, graphs, Mermaid diagrams, decisions, flows,
 columns, sequences, tables, code excerpts and images (screenshots) itself:
 in a chat, add_tile adds them with data you write, an image by its file's
 path. Check those, the saved tile library and baum's library types (their
@@ -53,9 +53,9 @@ my_type/
 | `kit` | `1`. The kit version the component uses. |
 | `applies_with` | Optional: the top-level arrays of the data that show what the type is for, such as `["items"]`. Data with all of them empty is refused as a fill: the filling model answers that the type does not apply instead of writing a tile that says "nothing". |
 
-Reserved names, which no type may have (the check refuses them): `custom`, `overview`, `change`, `risks`, `evidence`, `intent`, `decisions`, `context`, `media`, `everything_else`, `prose`, `table`, `diagram`, `code`, `path`, `graph`, `decision`, `flow`, `columns`, `sequence`, `images`, `schema_change`, `api_change`. A name also cannot start with `sec_`, `table_`, `code_`, `prose_`, `diagram_` or `library_`. Most of these are only reserved: `overview`, `change`, `risks`, `evidence`, `intent`, `decisions`, `context`, `media`, `everything_else`, `prose` and `diagram` belong to an older layout, and no tile of them can be added.
+Reserved names, which no type may have (the check refuses them): `custom`, `overview`, `change`, `risks`, `evidence`, `intent`, `decisions`, `context`, `media`, `everything_else`, `prose`, `table`, `diagram`, `code`, `path`, `graph`, `mermaid`, `decision`, `flow`, `columns`, `sequence`, `images`, `schema_change`, `api_change`. A name also cannot start with `sec_`, `table_`, `code_`, `prose_`, `diagram_` or `library_`. Most of these are only reserved: `overview`, `change`, `risks`, `evidence`, `intent`, `decisions`, `context`, `media`, `everything_else`, `prose` and `diagram` belong to an older layout, and no tile of them can be added.
 
-Types you can add instead of writing one: add_tile adds `path`, `graph`, `decision`, `sequence`, `table`, `columns`, `flow`, `code` and `images` (screenshots and other image files, by path) with data you write (read tile_type for each one's data), and the library types `schema_change` and `api_change`.
+Types you can add instead of writing one: add_tile adds `path`, `graph`, `mermaid`, `decision`, `sequence`, `table`, `columns`, `flow`, `code` and `images` (screenshots and other image files, by path) with data you write (read tile_type for each one's data), and the library types `schema_change` and `api_change`.
 
 `fill.md` is at most 8000 characters, `review_checks.md` at most 1500. The
 host adds `digest` when it loads the type; never write it.

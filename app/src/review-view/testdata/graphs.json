@@ -1,0 +1,2985 @@
+[
+  {
+    "title": "How the Features page fits together",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "view, sort, filters"
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "label": "features and counts"
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "label": "open a row",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "reads by id"
+        },
+        {
+          "from": 3,
+          "to": 2,
+          "label": "decisions, sessions, dates"
+        },
+        {
+          "from": 2,
+          "to": 0,
+          "label": "Back, Esc or u",
+          "tone": "good"
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "open feature",
+          "dashed": true
+        },
+        {
+          "from": 0,
+          "to": 4,
+          "label": "view and filters",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Features directory",
+          "note": "Views, people, sorts and paging",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline service",
+          "note": "Feature lists by view and sort, facet counts",
+          "tone": "new"
+        },
+        {
+          "title": "Feature page",
+          "note": "Leads with key decisions, then history",
+          "tone": "new"
+        },
+        {
+          "title": "Feature detail read",
+          "note": "Now dates each pull request",
+          "tone": "new"
+        },
+        {
+          "title": "Chat context",
+          "note": "Names the page and the open feature"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Opening a feature and going back",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "row, card or Go to",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "Show prompt or Open session"
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "label": "Escape closes it"
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "label": "Back, Escape, u or browser Back",
+          "tone": "good"
+        },
+        {
+          "from": 3,
+          "to": 0,
+          "label": "Back writes the directory",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Feature directory",
+          "note": "View, filters, rows shown and scroll"
+        },
+        {
+          "title": "Feature page",
+          "note": "Over the hidden directory, title focused",
+          "tone": "new"
+        },
+        {
+          "title": "Key card prompt or session",
+          "note": "Opened in place on the page",
+          "tone": "new"
+        },
+        {
+          "title": "Feature page with no opener",
+          "note": "The window opened on the feature",
+          "tone": "muted"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How the code maps are built",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 2,
+          "label": "packages and history"
+        },
+        {
+          "from": 0,
+          "to": 3,
+          "label": "packages"
+        },
+        {
+          "from": 1,
+          "to": 3,
+          "label": "sessions"
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "ratings"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "ratings"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "rows and earlier judgements"
+        },
+        {
+          "from": 0,
+          "to": 5,
+          "label": "layout and commits"
+        },
+        {
+          "from": 5,
+          "to": 6
+        },
+        {
+          "from": 5,
+          "to": 7
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Default branch layout",
+          "note": "Files placed in packages, plus recent commits",
+          "tone": "new"
+        },
+        {
+          "title": "Local agent transcripts",
+          "note": "The person's sessions of the last 90 days",
+          "tone": "muted"
+        },
+        {
+          "title": "Criticality builder",
+          "note": "A model rates each package High, Medium or Low",
+          "tone": "new"
+        },
+        {
+          "title": "Understanding builder",
+          "note": "A model rates the person's grasp of each package",
+          "tone": "new"
+        },
+        {
+          "title": "Map tables",
+          "note": "Ratings, plus replaced judgements kept for drift",
+          "tone": "new"
+        },
+        {
+          "title": "Maps route",
+          "note": "Works out gaps and weekly drift on each read",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "Treemap with an inspector",
+          "tone": "new"
+        },
+        {
+          "title": "Chat agent tool",
+          "note": "Same answer without the file list",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How the code maps are built",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 2,
+          "label": "packages, each minute"
+        },
+        {
+          "from": 0,
+          "to": 3,
+          "label": "packages, each minute"
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "label": "package of each file"
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "levels"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "levels"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "ratings and their history"
+        },
+        {
+          "from": 1,
+          "to": 5,
+          "label": "who changed what"
+        },
+        {
+          "from": 0,
+          "to": 5,
+          "label": "packages and files",
+          "dashed": true
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "full reply"
+        },
+        {
+          "from": 5,
+          "to": 7,
+          "label": "reply without files"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Default branch layout",
+          "note": "Files grouped into packages, large ones split",
+          "tone": "muted"
+        },
+        {
+          "title": "Recent commits",
+          "note": "Latest 200, with agent co-author trailers"
+        },
+        {
+          "title": "Criticality rating",
+          "note": "Small model, packages in batches"
+        },
+        {
+          "title": "Understanding rating",
+          "note": "Model reads the person's local transcripts"
+        },
+        {
+          "title": "Map tables",
+          "note": "Current ratings and replaced judgements"
+        },
+        {
+          "title": "Maps route",
+          "note": "Works out gaps and drift on each read",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "Treemap with an inspector"
+        },
+        {
+          "title": "Chat agent tool",
+          "note": "Only on the maps page"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How a map's session opens",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "tree and history"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "saved maps",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "maps and readable sessions",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 6,
+          "label": "can it be read?",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 4,
+          "to": 7,
+          "label": "session link",
+          "tone": "new"
+        },
+        {
+          "from": 0,
+          "to": 5,
+          "label": "checkpoint refs",
+          "tone": "new"
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "when the store has none",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "label": "transcript",
+          "tone": "good"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Picked clones",
+          "note": "code, history and Entire checkpoints",
+          "tone": "muted"
+        },
+        {
+          "title": "Maps worker",
+          "note": "builds both maps with model calls",
+          "tone": "new"
+        },
+        {
+          "title": "Map tables",
+          "note": "in the decision log",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline maps route",
+          "note": "marks which cited sessions can open",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "treemap, gaps and session links",
+          "tone": "new"
+        },
+        {
+          "title": "Entire index",
+          "note": "which clone recorded a session",
+          "tone": "new"
+        },
+        {
+          "title": "Transcript route",
+          "note": "agent's own store first"
+        },
+        {
+          "title": "Sessions page",
+          "tone": "muted"
+        }
+      ]
+    }
+  },
+  {
+    "title": "What feeds each map",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "line counts"
+        },
+        {
+          "from": 1,
+          "to": 5,
+          "label": "packages"
+        },
+        {
+          "from": 1,
+          "to": 6,
+          "label": "packages"
+        },
+        {
+          "from": 2,
+          "to": 5,
+          "label": "model call per batch",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 5,
+          "label": "skipped if unreadable",
+          "dashed": true
+        },
+        {
+          "from": 4,
+          "to": 6,
+          "label": "model call per package",
+          "tone": "new"
+        },
+        {
+          "from": 5,
+          "to": 7,
+          "label": "with 30 days of replaced"
+        },
+        {
+          "from": 6,
+          "to": 7
+        },
+        {
+          "from": 3,
+          "to": 7,
+          "label": "recent commits"
+        },
+        {
+          "from": 1,
+          "to": 7,
+          "label": "layout"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Clone at default branch",
+          "note": "lines of every text file",
+          "tone": "muted"
+        },
+        {
+          "title": "Package layout",
+          "note": "counted once per commit",
+          "tone": "new"
+        },
+        {
+          "title": "Docs and Timeline",
+          "note": "readmes, product doc, features, decisions",
+          "tone": "muted"
+        },
+        {
+          "title": "Commit history",
+          "note": "recent commits other than merges",
+          "tone": "muted"
+        },
+        {
+          "title": "Quiet sessions and pulls",
+          "note": "last 90 days, with their decisions",
+          "tone": "muted"
+        },
+        {
+          "title": "Criticality rows",
+          "note": "one per package",
+          "tone": "new"
+        },
+        {
+          "title": "Understanding rows",
+          "note": "one per person and package",
+          "tone": "new"
+        },
+        {
+          "title": "Maps route",
+          "note": "gaps and drift, no model call",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How the code maps are built",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "packages"
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "label": "packages"
+        },
+        {
+          "from": 1,
+          "to": 3,
+          "label": "level per package"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "level per person"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "ratings and earlier judgements"
+        },
+        {
+          "from": 0,
+          "to": 4,
+          "label": "commits with co-author trailers"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "maps, gaps, drift"
+        },
+        {
+          "from": 4,
+          "to": 6,
+          "label": "same reply without files"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Default branch layout",
+          "note": "Packages by README, large ones split; recent commits",
+          "tone": "new"
+        },
+        {
+          "title": "Criticality builder",
+          "note": "Model rates each package High, Medium or Low",
+          "tone": "new"
+        },
+        {
+          "title": "Understanding builder",
+          "note": "Model reads the person's local transcripts",
+          "tone": "new"
+        },
+        {
+          "title": "Map tables",
+          "note": "Ratings, plus replaced judgements kept 30 days",
+          "tone": "new"
+        },
+        {
+          "title": "Maps route",
+          "note": "Works out gaps and drift on each read",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "Treemap with an inspector",
+          "tone": "new"
+        },
+        {
+          "title": "Chat agent tool",
+          "note": "Chat only, hidden from reviews",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "From clones to open sessions",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "layout and history"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "stored maps",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3
+        },
+        {
+          "from": 0,
+          "to": 3,
+          "label": "layout at default branch",
+          "dashed": true
+        },
+        {
+          "from": 6,
+          "to": 3,
+          "label": "readable sessions",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 3,
+          "to": 4
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "session link",
+          "tone": "new"
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "transcript request"
+        },
+        {
+          "from": 7,
+          "to": 6,
+          "label": "1st"
+        },
+        {
+          "from": 8,
+          "to": 6,
+          "label": "2nd, only if store has none",
+          "tone": "new"
+        },
+        {
+          "from": 0,
+          "to": 8,
+          "label": "checkpoint refs, every 30 s",
+          "tone": "new",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Picked clones",
+          "note": "Code, history and Entire checkpoints",
+          "tone": "muted"
+        },
+        {
+          "title": "Maps worker",
+          "note": "Builds both maps with model calls",
+          "tone": "new"
+        },
+        {
+          "title": "Maps tables",
+          "note": "Criticality, understanding, history",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline maps API",
+          "note": "Adds which cited sessions can open",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "Treemap, gaps and session links",
+          "tone": "new"
+        },
+        {
+          "title": "Sessions page",
+          "tone": "muted"
+        },
+        {
+          "title": "Transcript route",
+          "note": "Finds a session's transcript"
+        },
+        {
+          "title": "Agent's own store",
+          "tone": "muted"
+        },
+        {
+          "title": "Entire index",
+          "note": "Which clone records a session",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Where a right-click comment starts",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 5,
+          "label": "right click"
+        },
+        {
+          "from": 1,
+          "to": 5,
+          "label": "right click"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "menu message",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 5,
+          "label": "replayed with code marks",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "a check fails",
+          "tone": "bad",
+          "dashed": true
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "Comment"
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "label": "target and line",
+          "tone": "good"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Section, risk or tile",
+          "note": "a block of the current version"
+        },
+        {
+          "title": "Diff row",
+          "note": "carries its file and line numbers"
+        },
+        {
+          "title": "Sandboxed tile frame",
+          "note": "the kit reports a click it did not handle",
+          "tone": "new"
+        },
+        {
+          "title": "Frame message check",
+          "note": "detail, pointer, activation, resolved key",
+          "tone": "good"
+        },
+        {
+          "title": "Ignored",
+          "note": "no menu opens",
+          "tone": "bad"
+        },
+        {
+          "title": "Review menu",
+          "note": "Comment, plus Copy over a selection",
+          "tone": "new"
+        },
+        {
+          "title": "Comment placement",
+          "note": "nearest item, then the most precise diff line",
+          "tone": "new"
+        },
+        {
+          "title": "Comments thread box",
+          "note": "opens at the thread's foot",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "From clones to an opened session",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "files, line counts, history"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "ratings"
+        },
+        {
+          "from": 2,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "maps with session links"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "open a cited session"
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "transcript request"
+        },
+        {
+          "from": 7,
+          "to": 6,
+          "label": "1st"
+        },
+        {
+          "from": 0,
+          "to": 8,
+          "label": "checkpoint refs, every 30 s",
+          "tone": "new"
+        },
+        {
+          "from": 8,
+          "to": 6,
+          "label": "2nd, when the store has none",
+          "tone": "new"
+        },
+        {
+          "from": 6,
+          "to": 3,
+          "label": "which links can open",
+          "tone": "new",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Picked clones",
+          "note": "each picked repository's available clone"
+        },
+        {
+          "title": "Maps worker",
+          "note": "builds both maps with model calls",
+          "tone": "new"
+        },
+        {
+          "title": "Stored maps",
+          "note": "criticality and understanding rows",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline maps API",
+          "note": "joins layout, maps, gaps and drift",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "treemap, gaps and session links",
+          "tone": "new"
+        },
+        {
+          "title": "Sessions page",
+          "note": "shows a session's transcript",
+          "tone": "muted"
+        },
+        {
+          "title": "Transcript route",
+          "note": "finds and renders the transcript"
+        },
+        {
+          "title": "Agent's own store",
+          "note": "native transcript, tried first",
+          "tone": "muted"
+        },
+        {
+          "title": "Checkpoint index",
+          "note": "which clone's checkpoints hold a session",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How a feature is reached",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "view, sort, filters"
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "label": "rows and counts"
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "label": "open a row",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "reads by feature"
+        },
+        {
+          "from": 2,
+          "to": 0,
+          "label": "Back, Esc or u",
+          "tone": "good"
+        },
+        {
+          "from": 0,
+          "to": 4,
+          "label": "page shown",
+          "dashed": true
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "feature shown",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Features directory",
+          "note": "Views, filters and rows with a top key decision",
+          "tone": "new"
+        },
+        {
+          "title": "Features list and counts",
+          "note": "Lists by view and sort, counts per view and person",
+          "tone": "new"
+        },
+        {
+          "title": "Feature page",
+          "note": "Key decisions first, laid over the hidden directory",
+          "tone": "new"
+        },
+        {
+          "title": "Feature detail read",
+          "note": "Now dates when pull requests opened and merged",
+          "tone": "new"
+        },
+        {
+          "title": "Chat context",
+          "note": "Names the Features page and the open feature"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Opening a feature and going back",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 2,
+          "label": "open, adds a history entry",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "feature address"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "Show prompt or Open session"
+        },
+        {
+          "from": 3,
+          "to": 2,
+          "label": "Escape closes it first"
+        },
+        {
+          "from": 2,
+          "to": 0,
+          "label": "Back, Escape, u or browser Back",
+          "tone": "good"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Directory shown",
+          "note": "view, filters, rows shown and scroll"
+        },
+        {
+          "title": "Window opened on a feature",
+          "note": "a link or address with no opener behind it",
+          "tone": "muted"
+        },
+        {
+          "title": "Feature page",
+          "note": "over the hidden directory; the title takes focus",
+          "tone": "new"
+        },
+        {
+          "title": "Key card prompt or session",
+          "note": "opened in place on the page",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "From map links to transcripts",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "history and layout"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "stored maps",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "maps with session links",
+          "tone": "new"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "session link opens",
+          "tone": "new"
+        },
+        {
+          "from": 5,
+          "to": 8,
+          "label": "asks for transcript"
+        },
+        {
+          "from": 6,
+          "to": 8,
+          "label": "1st"
+        },
+        {
+          "from": 0,
+          "to": 7,
+          "label": "checkpoint refs, every 30 s",
+          "tone": "new"
+        },
+        {
+          "from": 7,
+          "to": 8,
+          "label": "2nd, when the store has none",
+          "tone": "new"
+        },
+        {
+          "from": 8,
+          "to": 3,
+          "label": "which sessions open",
+          "tone": "new",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Picked clones",
+          "note": "Git history and Entire checkpoints",
+          "tone": "muted"
+        },
+        {
+          "title": "Maps worker",
+          "note": "Builds both maps with model calls",
+          "tone": "new"
+        },
+        {
+          "title": "Decision log tables",
+          "note": "Stored maps for each repository",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline maps route",
+          "note": "Serves maps and marks openable sessions",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "Treemap, gaps and session links",
+          "tone": "new"
+        },
+        {
+          "title": "Sessions page",
+          "tone": "muted"
+        },
+        {
+          "title": "Agent's own store",
+          "note": "Still the first choice",
+          "tone": "muted"
+        },
+        {
+          "title": "Checkpoint index",
+          "note": "Which clone records a session",
+          "tone": "new"
+        },
+        {
+          "title": "Transcript route",
+          "note": "Falls back to checkpoints",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "What feeds each map",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "line counts"
+        },
+        {
+          "from": 1,
+          "to": 5,
+          "label": "packages"
+        },
+        {
+          "from": 1,
+          "to": 6,
+          "label": "packages"
+        },
+        {
+          "from": 2,
+          "to": 5
+        },
+        {
+          "from": 3,
+          "to": 5,
+          "label": "fixes and reverts",
+          "dashed": true
+        },
+        {
+          "from": 4,
+          "to": 6,
+          "label": "last 90 days"
+        },
+        {
+          "from": 5,
+          "to": 7,
+          "label": "current and 30-day past"
+        },
+        {
+          "from": 6,
+          "to": 7
+        },
+        {
+          "from": 3,
+          "to": 7,
+          "label": "who changed what"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Files at the default branch",
+          "note": "counted once per commit",
+          "tone": "muted"
+        },
+        {
+          "title": "Package layout",
+          "note": "shared with the Timeline",
+          "tone": "new"
+        },
+        {
+          "title": "Docs and Timeline",
+          "note": "package README, product doc, features, decisions"
+        },
+        {
+          "title": "Commit history",
+          "note": "recent commits other than merges"
+        },
+        {
+          "title": "Your steered work",
+          "note": "sessions, decisions and pull requests"
+        },
+        {
+          "title": "Criticality map",
+          "note": "model call per batch of packages",
+          "tone": "new"
+        },
+        {
+          "title": "Understanding map",
+          "note": "model call per package, per person",
+          "tone": "new"
+        },
+        {
+          "title": "Gaps and drift",
+          "note": "no model call, worked out on read",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How the code maps are built",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 3,
+          "label": "packages"
+        },
+        {
+          "from": 0,
+          "to": 4,
+          "label": "packages"
+        },
+        {
+          "from": 1,
+          "to": 3,
+          "label": "change history"
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "redacted transcripts"
+        },
+        {
+          "from": 1,
+          "to": 4,
+          "label": "others' changes for blind spots",
+          "dashed": true
+        },
+        {
+          "from": 3,
+          "to": 5,
+          "label": "level per package"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "level per person"
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "ratings and past ratings"
+        },
+        {
+          "from": 1,
+          "to": 6,
+          "label": "commits by others or agents"
+        },
+        {
+          "from": 6,
+          "to": 7
+        },
+        {
+          "from": 6,
+          "to": 8
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Default branch layout",
+          "note": "Files grouped into packages",
+          "tone": "new"
+        },
+        {
+          "title": "Recent commit history",
+          "note": "Agent co-author trailers now read",
+          "tone": "new"
+        },
+        {
+          "title": "Person's own sessions",
+          "note": "Own agent stores and own Entire checkpoints",
+          "tone": "new"
+        },
+        {
+          "title": "Criticality rater",
+          "note": "Small model, in batches",
+          "tone": "new"
+        },
+        {
+          "title": "Understanding rater",
+          "note": "Model, one call per changed package",
+          "tone": "new"
+        },
+        {
+          "title": "Map tables",
+          "note": "Ratings, plus every replaced criticality",
+          "tone": "new"
+        },
+        {
+          "title": "Maps route",
+          "note": "Computes gaps and drift on request",
+          "tone": "new"
+        },
+        {
+          "title": "Desktop maps page",
+          "tone": "new"
+        },
+        {
+          "title": "Chat agent tool",
+          "note": "Offered on the maps page only",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How the Features page reads its data",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 2,
+          "label": "rows"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "counts"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "open a row",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 2,
+          "label": "Back, Esc or u",
+          "tone": "good"
+        },
+        {
+          "from": 4,
+          "to": 3,
+          "label": "feature and dated history"
+        },
+        {
+          "from": 5,
+          "to": 3,
+          "label": "per key decision"
+        },
+        {
+          "from": 2,
+          "to": 6,
+          "label": "view and filters",
+          "dashed": true
+        },
+        {
+          "from": 3,
+          "to": 6,
+          "label": "feature shown",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Features list read",
+          "note": "Views, sorts and key decision counts",
+          "tone": "new"
+        },
+        {
+          "title": "Facet counts read",
+          "note": "How many features per view and person",
+          "tone": "new"
+        },
+        {
+          "title": "Features directory",
+          "note": "Views, filters and rows",
+          "tone": "new"
+        },
+        {
+          "title": "Feature page",
+          "note": "Leads with the key decisions",
+          "tone": "new"
+        },
+        {
+          "title": "Feature detail read",
+          "note": "Now dates each pull request",
+          "tone": "new"
+        },
+        {
+          "title": "Decision detail read",
+          "note": "Prompts and session for each key card",
+          "tone": "muted"
+        },
+        {
+          "title": "Chat page context",
+          "note": "Names the page features, with its view",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Opening a feature and going back",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "open adds a history entry",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "label": "Back, Esc, u: history back",
+          "tone": "good"
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "label": "feature address"
+        },
+        {
+          "from": 1,
+          "to": 3,
+          "label": "back with no opener",
+          "dashed": true
+        },
+        {
+          "from": 1,
+          "to": 4,
+          "label": "successor link replaces entry",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 4,
+          "to": 0,
+          "label": "back skips the merged one",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Feature directory",
+          "note": "view, filters, rows, scroll and focused row"
+        },
+        {
+          "title": "Feature page",
+          "note": "over the hidden directory; title takes focus",
+          "tone": "new"
+        },
+        {
+          "title": "Window opened on a feature",
+          "note": "no earlier place in history",
+          "tone": "muted"
+        },
+        {
+          "title": "Directory from its address",
+          "note": "view and filters read from the link",
+          "tone": "muted"
+        },
+        {
+          "title": "Successor feature's page",
+          "note": "for a feature merged into another",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How map sessions open",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "code and history"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "built maps",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "maps and readable sessions",
+          "tone": "new"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "session link opens",
+          "tone": "new"
+        },
+        {
+          "from": 6,
+          "to": 5,
+          "label": "1st"
+        },
+        {
+          "from": 0,
+          "to": 7,
+          "label": "checkpoint refs",
+          "tone": "new"
+        },
+        {
+          "from": 7,
+          "to": 5,
+          "label": "2nd, when the store has none",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 7,
+          "to": 3,
+          "label": "is it readable",
+          "tone": "new",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Picked clones",
+          "note": "Available clones of the picked repositories",
+          "tone": "muted"
+        },
+        {
+          "title": "Maps worker",
+          "note": "Builds both maps with model calls",
+          "tone": "new"
+        },
+        {
+          "title": "Map tables",
+          "note": "Stored in the decision log",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline maps route",
+          "note": "Marks which cited sessions can be read",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "Treemap, gaps and session links",
+          "tone": "new"
+        },
+        {
+          "title": "Session transcript route",
+          "note": "What the sessions page reads"
+        },
+        {
+          "title": "Agent's own store",
+          "note": "Still the first choice",
+          "tone": "muted"
+        },
+        {
+          "title": "Entire checkpoint index",
+          "note": "Session id to clone, refreshed every 30 s",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How a feature is reached",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "reads list and counts"
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "label": "open a row",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "reads its detail"
+        },
+        {
+          "from": 2,
+          "to": 0,
+          "label": "Back, Esc or u",
+          "tone": "good"
+        },
+        {
+          "from": 0,
+          "to": 4,
+          "label": "page and filters",
+          "dashed": true
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "the feature",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Features directory",
+          "note": "Views, people and sorts of features",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline API",
+          "note": "Views, facet counts and key decision marks",
+          "tone": "new"
+        },
+        {
+          "title": "Feature page",
+          "note": "Key decisions first, then the rest",
+          "tone": "new"
+        },
+        {
+          "title": "Feature detail read",
+          "note": "Now dates each pull request",
+          "tone": "new"
+        },
+        {
+          "title": "Chat context",
+          "note": "Names the page and the open feature",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Opening a feature and going back",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "open adds a history entry",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "Show prompt or Open session",
+          "dashed": true
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "label": "Escape closes it first",
+          "dashed": true
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "label": "Back, Escape, u: one step back",
+          "tone": "good"
+        },
+        {
+          "from": 3,
+          "to": 1,
+          "label": "address names the feature"
+        },
+        {
+          "from": 1,
+          "to": 4,
+          "label": "back with no opener",
+          "dashed": true
+        },
+        {
+          "from": 4,
+          "to": 0
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Directory shown",
+          "note": "View, filters, rows shown, scroll, focused row"
+        },
+        {
+          "title": "Feature page",
+          "note": "Over the hidden directory, focus on its title",
+          "tone": "new"
+        },
+        {
+          "title": "Key card prompt or session",
+          "note": "Opened in place on the page"
+        },
+        {
+          "title": "Window opened on a feature",
+          "note": "No place in history to step back to",
+          "tone": "muted"
+        },
+        {
+          "title": "Directory address written",
+          "note": "Back falls back to the plain directory"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How the code maps are built",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "packages"
+        },
+        {
+          "from": 0,
+          "to": 3,
+          "label": "packages"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "transcripts",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 4,
+          "label": "every judgement"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "ratings"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "rows and rating history"
+        },
+        {
+          "from": 0,
+          "to": 5,
+          "label": "commits with agent co-authors",
+          "tone": "new"
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "gaps and drift"
+        },
+        {
+          "from": 5,
+          "to": 7,
+          "label": "same answer",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Default branch layout",
+          "note": "Packages, files and recent commits"
+        },
+        {
+          "title": "Criticality builder",
+          "note": "A model rates each package High, Medium or Low"
+        },
+        {
+          "title": "The person's sessions",
+          "note": "Own agent stores and own Entire checkpoints",
+          "tone": "new"
+        },
+        {
+          "title": "Understanding builder",
+          "note": "A model rates how well the person knows a package"
+        },
+        {
+          "title": "Map tables",
+          "note": "Criticality, its replaced judgements, understanding"
+        },
+        {
+          "title": "Maps route",
+          "note": "Works out gaps and drift on each read",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "Treemap with an inspector"
+        },
+        {
+          "title": "Chat agent tool"
+        }
+      ]
+    }
+  },
+  {
+    "title": "From maps to opened sessions",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "code and history"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "both maps",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "maps and openable sessions",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 8,
+          "label": "can this session open?",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "session link",
+          "tone": "new"
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "asks for transcript"
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "label": "1st"
+        },
+        {
+          "from": 0,
+          "to": 8,
+          "label": "Entire checkpoints",
+          "tone": "new"
+        },
+        {
+          "from": 6,
+          "to": 8,
+          "label": "2nd, when the store has none",
+          "tone": "new"
+        },
+        {
+          "from": 8,
+          "to": 6,
+          "label": "newest snapshot",
+          "tone": "good"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Picked clones",
+          "note": "Available clones of picked repositories",
+          "tone": "muted"
+        },
+        {
+          "title": "Maps worker",
+          "note": "Builds both maps with model calls",
+          "tone": "new"
+        },
+        {
+          "title": "Decision log tables",
+          "note": "Hold the stored maps",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline maps route",
+          "note": "Adds which cited sessions can open",
+          "tone": "new"
+        },
+        {
+          "title": "Code maps page",
+          "note": "Treemap, gaps and session links",
+          "tone": "new"
+        },
+        {
+          "title": "Sessions page",
+          "tone": "muted"
+        },
+        {
+          "title": "Transcript route",
+          "note": "Serves a session's transcript"
+        },
+        {
+          "title": "Agent's own store",
+          "note": "Still tried first",
+          "tone": "muted"
+        },
+        {
+          "title": "Checkpoint index",
+          "note": "Session id to clone, refreshed every 30 s",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "From directory to feature page",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "view, sort, filters",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "label": "rows and counts"
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "label": "open a row",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "reads its detail"
+        },
+        {
+          "from": 2,
+          "to": 0,
+          "label": "Back, Esc or u",
+          "tone": "good"
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "page and feature",
+          "dashed": true
+        },
+        {
+          "from": 0,
+          "to": 4,
+          "label": "view and filters",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Features directory",
+          "note": "Views, sorts and paged rows",
+          "tone": "new"
+        },
+        {
+          "title": "Directory reads",
+          "note": "Features by view and sort, with facet counts",
+          "tone": "new"
+        },
+        {
+          "title": "A feature's page",
+          "note": "Key decisions first, directory hidden beneath",
+          "tone": "new"
+        },
+        {
+          "title": "Feature detail read",
+          "note": "Now dates when pull requests opened and merged"
+        },
+        {
+          "title": "Chat context",
+          "note": "Names the Features page and the open feature"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Opening a feature and going back",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "open: adds a history entry",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "Show prompt or Open session"
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "label": "Esc closes it first"
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "label": "Back, Esc, u or browser Back",
+          "tone": "good"
+        },
+        {
+          "from": 3,
+          "to": 1,
+          "label": "address names the feature",
+          "dashed": true
+        },
+        {
+          "from": 3,
+          "to": 0,
+          "label": "back writes the directory",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Features directory",
+          "note": "view, filters, rows shown and scroll"
+        },
+        {
+          "title": "Feature page",
+          "note": "laid over the hidden directory; title takes focus",
+          "tone": "new"
+        },
+        {
+          "title": "Prompt or session open",
+          "note": "in place on a key decision card",
+          "tone": "new"
+        },
+        {
+          "title": "Window opened on a feature",
+          "note": "no earlier place in history",
+          "tone": "muted"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How the code maps are built",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "packages"
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "label": "packages"
+        },
+        {
+          "from": 1,
+          "to": 3,
+          "label": "ratings"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "ratings per person"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "rows and rating history"
+        },
+        {
+          "from": 0,
+          "to": 4,
+          "label": "recent commits"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "gaps and drift"
+        },
+        {
+          "from": 4,
+          "to": 6,
+          "label": "same answer"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Default branch layout",
+          "note": "Packages, files and recent commits of the clone",
+          "tone": "new"
+        },
+        {
+          "title": "Criticality builder",
+          "note": "Model rates each package High, Medium or Low",
+          "tone": "new"
+        },
+        {
+          "title": "Understanding builder",
+          "note": "Model reads own transcripts and own Entire checkpoints",
+          "tone": "new"
+        },
+        {
+          "title": "Map tables",
+          "note": "Criticality, understanding, every replaced judgement",
+          "tone": "new"
+        },
+        {
+          "title": "Maps route",
+          "note": "Computes gaps and drift on each request",
+          "tone": "new"
+        },
+        {
+          "title": "Desktop maps page",
+          "note": "Treemap with an inspector",
+          "tone": "new"
+        },
+        {
+          "title": "Chat agent tool",
+          "note": "Only on the maps page",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How a group settles",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 2,
+          "label": "verdict approves"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "at this head"
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "approved list",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "which members count",
+          "tone": "new"
+        },
+        {
+          "from": 4,
+          "to": 6,
+          "label": "all open approved",
+          "tone": "good"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "one left or none open",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Reader's review records",
+          "note": "Each member's standing verdict",
+          "tone": "muted"
+        },
+        {
+          "title": "Index's current heads",
+          "note": "No known head means never approved",
+          "tone": "muted"
+        },
+        {
+          "title": "Approved members",
+          "note": "Groups and stacks, from the groups list",
+          "tone": "new"
+        },
+        {
+          "title": "App's open pull requests",
+          "note": "Members the list shows as open",
+          "tone": "muted"
+        },
+        {
+          "title": "Settled check",
+          "note": "Open members exist and all are approved",
+          "tone": "new"
+        },
+        {
+          "title": "Still asks for review",
+          "note": "Review requested, Needs your eyes"
+        },
+        {
+          "title": "Asks for none",
+          "note": "Group and its own rows leave both",
+          "tone": "good"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How a feature is reached",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "filters"
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "label": "view and sort"
+        },
+        {
+          "from": 0,
+          "to": 3,
+          "label": "open a row",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "feature id"
+        },
+        {
+          "from": 3,
+          "to": 0,
+          "label": "Back, Esc or u",
+          "tone": "good"
+        },
+        {
+          "from": 0,
+          "to": 5,
+          "label": "page and view",
+          "dashed": true
+        },
+        {
+          "from": 3,
+          "to": 5,
+          "label": "feature id",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Features directory",
+          "note": "Views, sorts and paged rows",
+          "tone": "new"
+        },
+        {
+          "title": "Counts read",
+          "note": "Features per view and per person",
+          "tone": "new"
+        },
+        {
+          "title": "Features list read",
+          "note": "Key counts and a top key decision",
+          "tone": "new"
+        },
+        {
+          "title": "Feature page",
+          "note": "Leads with key decisions",
+          "tone": "new"
+        },
+        {
+          "title": "Feature detail read",
+          "note": "Pull requests now carry dates",
+          "tone": "new"
+        },
+        {
+          "title": "Chat context",
+          "note": "Names the page Features"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Where each review job goes",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 2,
+          "label": "one pull request",
+          "tone": "new"
+        },
+        {
+          "from": 0,
+          "to": 3,
+          "label": "group or unit"
+        },
+        {
+          "from": 1,
+          "to": 4,
+          "label": "tile version"
+        },
+        {
+          "from": 1,
+          "to": 5,
+          "label": "older format",
+          "tone": "bad",
+          "dashed": true
+        },
+        {
+          "from": 2,
+          "to": 7
+        },
+        {
+          "from": 3,
+          "to": 7
+        },
+        {
+          "from": 4,
+          "to": 7
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "label": "still render",
+          "tone": "muted"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "New review job"
+        },
+        {
+          "title": "Section retry",
+          "note": "rewrites the failed sections of the latest version"
+        },
+        {
+          "title": "Tile review levels",
+          "note": "now the only path for one pull request",
+          "tone": "new"
+        },
+        {
+          "title": "Staged pipeline",
+          "note": "kept for groups and units only",
+          "tone": "muted"
+        },
+        {
+          "title": "Tile completion",
+          "note": "rewrites failed sections in place"
+        },
+        {
+          "title": "Refused",
+          "note": "asks the person to regenerate",
+          "tone": "bad"
+        },
+        {
+          "title": "Stored older reviews",
+          "note": "no longer written for one pull request",
+          "tone": "muted"
+        },
+        {
+          "title": "Review page"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How the code maps are built",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "packages"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "each pass"
+        },
+        {
+          "from": 1,
+          "to": 3,
+          "label": "each pass"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "author is not the person",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 2,
+          "to": 5,
+          "label": "ratings and history"
+        },
+        {
+          "from": 3,
+          "to": 5,
+          "label": "ratings"
+        },
+        {
+          "from": 5,
+          "to": 6
+        },
+        {
+          "from": 0,
+          "to": 6,
+          "label": "commits with agent co-authors",
+          "tone": "new"
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "label": "maps with gaps and drift"
+        },
+        {
+          "from": 6,
+          "to": 8,
+          "label": "maps without the files list"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Default branch layout",
+          "note": "files grouped into packages, plus recent commits"
+        },
+        {
+          "title": "Maps worker",
+          "note": "runs each minute for every picked repository"
+        },
+        {
+          "title": "Criticality builder",
+          "note": "small model rates High, Medium or Low"
+        },
+        {
+          "title": "Understanding builder",
+          "note": "model reads own transcripts and own Entire sessions",
+          "tone": "new"
+        },
+        {
+          "title": "Teammates' Entire sessions",
+          "note": "remembered as ignored, checked again later",
+          "tone": "muted"
+        },
+        {
+          "title": "Map tables",
+          "note": "ratings and every replaced judgement"
+        },
+        {
+          "title": "Maps route",
+          "note": "works out gaps and drift on each request",
+          "tone": "new"
+        },
+        {
+          "title": "Desktop maps page"
+        },
+        {
+          "title": "Chat agent tool"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How a feature is found and opened",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "view, filters, sort"
+        },
+        {
+          "from": 1,
+          "to": 0,
+          "label": "counts and a page of rows"
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "label": "open a row",
+          "tone": "new"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "feature id"
+        },
+        {
+          "from": 3,
+          "to": 2,
+          "label": "decisions and dated PRs"
+        },
+        {
+          "from": 2,
+          "to": 0,
+          "label": "Back, Esc or u",
+          "tone": "good"
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "feature id",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Features directory",
+          "note": "views, filters and paged rows",
+          "tone": "new"
+        },
+        {
+          "title": "Timeline API",
+          "note": "counts per view and person, rows by sort",
+          "tone": "new"
+        },
+        {
+          "title": "Feature page",
+          "note": "key decisions first, over the directory",
+          "tone": "new"
+        },
+        {
+          "title": "Feature detail read",
+          "note": "now dates its pull requests"
+        },
+        {
+          "title": "Chat context",
+          "note": "knows which feature is open"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Where a raised link version goes",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "next sync, at once"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "label": "every range read",
+          "tone": "good"
+        },
+        {
+          "from": 1,
+          "to": 3,
+          "label": "a range unread, 1st or 2nd",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 1,
+          "label": "daily re-link due",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 4,
+          "label": "third unread re-link",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 0,
+          "label": "newer version raised",
+          "dashed": true
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Pending, no failures",
+          "note": "the version was just raised"
+        },
+        {
+          "title": "Full re-link since activation",
+          "note": "reads every commit range again"
+        },
+        {
+          "title": "Recorded",
+          "note": "failure count cleared",
+          "tone": "good"
+        },
+        {
+          "title": "Pending with failures",
+          "note": "syncs in between stay cheap",
+          "tone": "new"
+        },
+        {
+          "title": "Recorded with ranges left out",
+          "note": "a warning is logged",
+          "tone": "bad"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Where a right-click comment comes from",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 4,
+          "label": "right click"
+        },
+        {
+          "from": 1,
+          "to": 4,
+          "label": "right click"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "menu message",
+          "tone": "new"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "marked line or citation",
+          "tone": "new"
+        },
+        {
+          "from": 4,
+          "to": 6,
+          "label": "Comment"
+        },
+        {
+          "from": 5,
+          "to": 6
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "label": "target and diff line",
+          "tone": "good"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Page block",
+          "note": "A tile, risk, section or point"
+        },
+        {
+          "title": "Diff row",
+          "note": "Each diff now names its file",
+          "tone": "new"
+        },
+        {
+          "title": "Sandboxed tile frame",
+          "note": "The kit reports a right click it left alone",
+          "tone": "new"
+        },
+        {
+          "title": "Frame message check",
+          "note": "Detail, pointer, activation, resolved key",
+          "tone": "good"
+        },
+        {
+          "title": "Review menu",
+          "note": "Comment, plus Copy over selected text",
+          "tone": "new"
+        },
+        {
+          "title": "The comment key",
+          "note": "Acts on the block under the keys"
+        },
+        {
+          "title": "Comment placement",
+          "note": "Nearest target, then the most precise line",
+          "tone": "new"
+        },
+        {
+          "title": "Comments thread composer",
+          "note": "The box at the thread's foot",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Where a swatch's colour comes from",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 5,
+          "label": "its hunks' lines"
+        },
+        {
+          "from": 1,
+          "to": 5,
+          "label": "the file's lines"
+        },
+        {
+          "from": 2,
+          "to": 5,
+          "label": "the block's lines"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "first definition of each name",
+          "tone": "new"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "names not already set",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 5,
+          "to": 7,
+          "label": "colours of var() uses",
+          "tone": "new"
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "label": "literal colours and positions",
+          "tone": "new"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Diff view",
+          "note": "added and unchanged lines before removed"
+        },
+        {
+          "title": "Whole-file view",
+          "note": "every line of the file"
+        },
+        {
+          "title": "Markdown code block",
+          "note": "the block's own lines"
+        },
+        {
+          "title": "Daemon variables route",
+          "note": "searches style files at the review's head",
+          "tone": "new"
+        },
+        {
+          "title": "Repository definitions",
+          "note": "desktop app only",
+          "tone": "new"
+        },
+        {
+          "title": "Variables context",
+          "note": "own definitions first, then the repository's",
+          "tone": "new"
+        },
+        {
+          "title": "Literal scan",
+          "note": "hex and colour functions in the line",
+          "tone": "new"
+        },
+        {
+          "title": "Shared line renderer",
+          "note": "draws an empty square before the colour",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How code gets a swatch",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 5,
+          "label": "its lines"
+        },
+        {
+          "from": 1,
+          "to": 5,
+          "label": "its lines"
+        },
+        {
+          "from": 2,
+          "to": 5,
+          "label": "its lines"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "label": "first definition per name",
+          "tone": "new"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "label": "repository definitions",
+          "tone": "new",
+          "dashed": true
+        },
+        {
+          "from": 5,
+          "to": 7,
+          "label": "resolved variable colours",
+          "tone": "new"
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "label": "literal colours",
+          "tone": "new"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Diff view",
+          "note": "added and unchanged lines before removed"
+        },
+        {
+          "title": "Whole-file view",
+          "note": "the file's lines"
+        },
+        {
+          "title": "Markdown code block",
+          "note": "the block's lines"
+        },
+        {
+          "title": "Daemon variables route",
+          "note": "greps style files at the head",
+          "tone": "new"
+        },
+        {
+          "title": "Review page",
+          "note": "desktop app only, once per version",
+          "tone": "new"
+        },
+        {
+          "title": "Variables context",
+          "note": "own lines first, browser computes after mount",
+          "tone": "new"
+        },
+        {
+          "title": "Literal scan",
+          "note": "hex and colour functions in the line",
+          "tone": "new"
+        },
+        {
+          "title": "Shared line renderer",
+          "note": "draws a swatch before each colour",
+          "tone": "new"
+        }
+      ]
+    }
+  },
+  {
+    "title": "How a group retry runs",
+    "data": {
+      "edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "label": "Retry",
+          "tone": "new"
+        },
+        {
+          "from": 1,
+          "to": 2
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "label": "members, heads or approvals",
+          "tone": "bad",
+          "dashed": true
+        },
+        {
+          "from": 2,
+          "to": 4,
+          "label": "latest and unchanged",
+          "tone": "good"
+        },
+        {
+          "from": 4,
+          "to": 3,
+          "label": "unit commits changed",
+          "tone": "bad",
+          "dashed": true
+        },
+        {
+          "from": 4,
+          "to": 5
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "label": "completed document",
+          "tone": "new"
+        },
+        {
+          "from": 6,
+          "to": 5,
+          "label": "conflict, splice once more",
+          "tone": "bad",
+          "dashed": true
+        },
+        {
+          "from": 6,
+          "to": 0,
+          "label": "same version, now complete",
+          "tone": "good"
+        }
+      ],
+      "nodes": [
+        {
+          "title": "Group or unit page",
+          "note": "shows failed sections and offers Retry",
+          "tone": "new"
+        },
+        {
+          "title": "Details job",
+          "note": "names the group and its version"
+        },
+        {
+          "title": "Preparation",
+          "note": "compares the version with the group now",
+          "tone": "new"
+        },
+        {
+          "title": "Retry blocked",
+          "note": "shown on the page with its reason",
+          "tone": "bad"
+        },
+        {
+          "title": "Execution",
+          "note": "reads commits again before writing",
+          "tone": "new"
+        },
+        {
+          "title": "Generation",
+          "note": "continues the version's own details",
+          "tone": "new"
+        },
+        {
+          "title": "Group store",
+          "note": "replaces the document, updates risk score",
+          "tone": "new"
+        }
+      ]
+    }
+  }
+]

@@ -58,9 +58,7 @@ its HTTP handler uses.
   (`agent`, `model`, `mode`, `position`) is the session panel's defaults;
   `ResolvePanel` fills what is unset from the fix agent, `auto` and `bottom`
   (see "Session panel conversations" in `ARCHITECTURE.md`). Its `labs`
-  object turns experimental features on, each off by default:
-  `tile_reviews` arranges every new review of one pull request as tiles
-  (`generate.Options.Tiles`; `LabsPreferences.TileReviewsOn`). `sync` is a
+  object turns experimental features on, each off by default: `sync` is a
   hidden lab for unreleased desktop sync: it has no switch in the app and the
   in-app agent neither sees nor proposes it. `baum internal labs set sync on`
   turns it on, and sync code asks only `LabsPreferences.SyncOn`.

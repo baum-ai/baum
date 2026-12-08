@@ -198,3 +198,48 @@ test("a custom tile still being written, then written", async ({ page }) => {
   await frameReady(page, "widget_health");
   await expect(widget(page).locator("body")).toContainText("widget_tags");
 });
+
+// A right click in the frame opens the tile's menu there, and Comment goes
+// on the code under the pointer: a line of its diff, else the nearest chip.
+test("a right click in the frame comments on the code under it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await showOnly(page, ["widget_health"]);
+  await servePatch(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, detail("widget_health"));
+  await frameReady(page, "widget_health");
+  await frameStill(page, "widget_health");
+  const composer = page.locator(".review-thread-compose .review-comment-box");
+  const where = composer.locator(".review-comment-where");
+  // As a person does: on what is in sight. A menu closes on a scroll, and
+  // the one Playwright makes to reach the element lands after the click.
+  const commentOn = async (target: import("@playwright/test").Locator) => {
+    await target.scrollIntoViewIfNeeded();
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    await target.click({ button: "right" });
+    await page.getByRole("menuitem", { name: /^Comment/ }).click();
+    await expect(composer).toBeVisible();
+    await expect(composer.locator(".review-comment-title")).toHaveText(/./);
+  };
+  const cancel = () => composer.getByRole("button", { name: /^Cancel/ }).click();
+
+  // An added line of its diff: that line.
+  const row = widget(page).locator('baum-diff tr[data-kind="add"][data-new]').first();
+  const line = await row.getAttribute("data-new");
+  await commentOn(row.locator("td").last());
+  await expect(where).toHaveText(new RegExp(`:${line}$`));
+  await cancel();
+
+  // A chip: the code it cites.
+  const chip = widget(page).locator('baum-cite[data-kind="hunk"][data-key]').first();
+  // Its label is the cited file and lines, as "name.ext:a–b".
+  const cited = (await chip.textContent())?.trim() ?? "";
+  const file = cited.split("/").at(-1)!.split(":")[0]!;
+  expect(file).not.toBe("");
+  await commentOn(chip);
+  await expect(where).toHaveText(new RegExp(`^${file.replaceAll(".", "\\.")}:\\d+$`));
+  await cancel();
+  expect(errors).toEqual([]);
+});

@@ -437,13 +437,11 @@ copy:
   ("the outline can cite only section IDs; cite the section"); a section's
   details (`PrepareSectionDetails`) are checked without the outline around
   them (summary, section title and assessment belong to the outline, which a
-  details reply cannot change, and a continued run's stored outline is
-  unchecked), citing their own items and any section; details a previous version wrote
+  details reply cannot change), citing their own items and any section; details a previous version wrote
   (`PrepareReusedSectionDetails`) get the wording rules but no identifier is
   resolved against the bundle, since a check or hunk of an earlier head does
   not exist now and the section would be rewritten on every push; the context
-  stage, a stored outline that is continued (`PrepareStoredOutline`) and the
-  final assembly (`PrepareStaged`, `CompleteStaged`) apply none, since each
+  stage and the final assembly (`PrepareStaged`, `CompleteStaged`) apply none, since each
   part was checked when it was written or accepted.
 - A host that writes the summary's review exchange itself, as a stack review
   does from its members' exchanges, uses `PrepareHostExchange` and
@@ -662,7 +660,7 @@ has two parts.
   `code` (`tiles.Builtins` gives each a title, a use-when line and whether a
   document has at most one). These are the v1 composition types; the types
   the review page draws and chat's `add_tile` takes are `path`, `graph`,
-  `decision`, `sequence`, `table`, `columns`, `flow`, `code` and `images`. A custom type may have none of
+  `mermaid`, `decision`, `sequence`, `table`, `columns`, `flow`, `code` and `images`. A custom type may have none of
   these names, nor a library type's, nor `custom` (`tilelibrary.ReservedNames`, which the tile
   guide lists, kept equal by a test). A single tile's ID is its
   type, and a change tile's ID is its change's, which is its section's, so
@@ -1112,7 +1110,7 @@ label: the served definition is marked by its digest (`library.IsBuiltin`),
 never by data.
 
 **Built-in added tiles.** A `native` added tile is a type the review page
-draws with its own components: `path`, `graph`, `decision`, `sequence`,
+draws with its own components: `path`, `graph`, `mermaid`, `decision`, `sequence`,
 `table`, `columns`, `flow`, `code` and `images` (`uiserver.NativeAddTypes`, the same list as
 `agentcontext.BuiltinTypes`). Its ID is `added_<type>_<10 hex>`, so a page
 may have several of one type, and its digest is `native`. It always has
@@ -1501,8 +1499,15 @@ when it grows ten times in a second by the same amount), `error {code,
 message, line?, column?, blocked?}` (`script_error`, `unhandled_rejection`,
 `console_error`, `csp_violation` with the scheme and host only,
 `render_failed`, `timeout`, `layout_loop`; at most 10 of each), `jump {key}`, `ask`,
-`open`, and `key {key, shift}` for Escape, u, j, k, the arrows, `[`, `]` and
-`?` from a detail when the tile did not handle them and no field has focus.
+`open`, `key {key, shift}` for Escape, u, j, k, the arrows, `[`, `]` and
+`?` from a detail when the tile did not handle them and no field has focus,
+and `menu {x, y, key?, line?, side?}` for a right click in a detail the tile
+did not handle, off a field and with no text selected: the point in the
+frame, and the citation under it (`baum-cite` and `baum-diff` carry the key
+of one the page resolved as `data-key`): on a diff row its line, the new
+side's for an added or unchanged line, else the old side's; else the
+nearest chip or diff around it, else the first one in the smallest part
+around it that has one.
 An `init` with `check` (sent only by the render check's runner) settles on
 the frame's fonts and a message turn instead of two animation frames, since
 a hidden window runs none, and the runner may then send `measure`, which a
@@ -1570,6 +1575,9 @@ are rules for whoever writes the page's side:
 - Honour `jump`, `ask`, `open` and `key` only while that iframe is
   `document.activeElement`. A `jump` key must be one the page resolved for
   that frame and marked navigable.
+- Open a menu for `menu` only from a detail with the pointer over that
+  iframe and a user activation, at a point inside it, and use its key only
+  if the page resolved it for that frame.
 - Cap every string (1 KiB) and show tile-supplied text only as text.
   `error.message` and `blocked` are written by the author and may hold review
   data: they go to the local UI and the render check's result, nowhere else.
@@ -1657,7 +1665,15 @@ written (`pending`) is drawn as built-in ones are, without a frame.
   tile, a tile its detail; anything else is ignored. A forwarded key (the
   whitelist in `SECURITY.md`) is dispatched on the iframe element as a
   `keydown` with only the key's name and Shift, so the page's own keys act
-  on it. `open` is ignored: only a glance would send it.
+  on it. `open` is ignored: only a glance would send it. A `menu` counts
+  from a detail with the pointer over its element and a user activation
+  (the right click gives one), at a point within its box: the page marks
+  the iframe with the code under it (`menuMarks`: a cited hunk's line as
+  `data-comment-place`, else the hunk as `data-comment-cites`, only for a
+  hunk key the page resolved for that frame), dispatches a `contextmenu` on
+  it at that point, so the tile's menu opens there with Comment on that
+  code (`comment-at.ts`, which also checks the line is in the pull
+  request's diff), and removes the marks.
 - **Failure.** A frame that sends no `hello` within 5 seconds is mounted
   again once after the page read its tile routes again (`TileHost.reread`;
   frames silent together share one reading), then shows "This tile couldn't
@@ -2113,7 +2129,7 @@ review header, index, stats, risk score, section derived facts, anchors and
 IDs, merged into its `$defs` (`schema.CompileReview2`,
 `ValidateReview2`); its revision is `$defs/v2SchemaRevision/const`
 (`Review2Revision`), recorded in `review.generator.schema_revision`. Native
-tile types have their data shape: `path`, `graph`, `decision`, `flow`,
+tile types have their data shape: `path`, `graph`, `mermaid`, `decision`, `flow`,
 `columns`, `sequence` and `table` are `tiles/view`'s shapes without `caption`
 and `source`, which a tile carries beside its data as `caption` and `cites`
 (a test keeps the last four equal to the composition's), and `code` is `{hunk, lines?, focus?, text?}`. Any other type (a library,
@@ -2653,15 +2669,10 @@ changes for the reader, and use nothing the units do not say. A library tile's f
 `review-tiles-fill-public-v1.md` (`prompt.TilesPrompts`, version
 `review-tiles-public-v1`), which is built in and not replaceable.
 
-A staged review takes its instructions through `StagedPrompts`, whose
+A staged review (used for reviews of several pull requests) takes its instructions through `StagedPrompts`, whose
 `StagedInstructions(ctx, backend)` returns a `StagedPrompt`: `Shared` and
 one text per stage (`Outline`, `Details`, `Context`), with a `Version` and a
-`Digest` covering them all. `OutlineUnits` is the outline with
-`review-outline-units-public-v1.md` before its "Submitting" heading, which
-says how to use the review units the pull request is in, as the tile
-overview does; the outline is sent it, after the source excerpts and the unit
-context (`agent.StagedRun.UnitContext`), only when the pull request is in a
-unit. The module's `prompt.StagedPrompts`
+`Digest` covering them all. The module's `prompt.StagedPrompts`
 (`review-staged-public-v9`) embeds `review-shared-public-v1.md` (the stages
 and what each writes, so none repeats another, plus the ground rules,
 inputs, checks, anchors, writing and calibration of `review-public-v6.md`)
@@ -2669,6 +2680,8 @@ and `review-outline-public-v1.md`, `review-details-public-v1.md` and
 `review-context-public-v1.md`, which carry the v6 rules for the parts each
 stage writes, name the stage's own schema file and end with a "Submitting"
 heading under which the backend's submit block goes, as for `Prompts`.
+`prompt.UnitPrompts` appends `review-group-public-v1.md` for reviews of several
+pull requests.
 
 The loop owns the rest of what a run sends:
 
@@ -2892,18 +2905,6 @@ records the backend session of its call; the details stage's is its first
 pass, the one that wrote most of the document, and it is the run's
 `SessionID` (the outline's when nothing was sent to the details stage).
 
-**Continuing a version.** A run given `StagedRun.Outline` (a saved version's
-outline, `review.StoredOutline`: its summary and the sections it wrote, not the
-stale ones it carried) writes no outline and no context: the outline is
-prepared as an outline reply, `StagedRun.Context` is kept when it still
-validates, and the details of every section `StagedRun.Reuse` (that version,
-refitted to the diff) holds complete are reused, so only the sections it
-published without their details are written, with every call and token of the
-run's budgets. The bundle's previous version stays the one before, which
-completion reconciles against. An outline that no longer validates fails the
-run before any call. The daemon's details retry is its only host (see
-"Persistent generation jobs").
-
 ### Tasks
 
 ```go
@@ -3032,23 +3033,15 @@ the levels. Each landed part publishes a draft, completed as the final
 document is, and `Publish` stores the document with no composition: a
 `baum.review/2` document holds its own tiles and overview.
 
-A `baum.review/1` version stored before tile reviews were written in levels
+A `baum.review/1` version stored before tile reviews became the default
 may carry a composition (`baum.composition/2`, see "Review view"), which the
-tile routes still read (`tileview.Serve`). A details retry of such a version
-keeps it: the drafts of the retry carry it (`generate.Draft.Composition`)
-and `CompleteCurrent` leaves it as it is.
+tile routes still read (`tileview.Serve`).
 
-The daemon turns tile reviews on with the global preference
-`labs.tile_reviews` (`repos.LabsPreferences`, off by default;
-`GET`/`PUT /api/settings/labs`, the "Generate reviews as tiles
-(experimental)" switch in Settings › Reviews) for every new review of one
-pull request, manual or automatic. While it is on,
-`GET /api/settings/appearance` reports `arranged_tiles` (read only, unless
-the review page is already tiles), and a pull request's review page then
-reads the version through `/api/tiles` and opens it on the overview tabs when
-its view has more than the review alone, and on the full review otherwise;
-`?view=` in the address still decides. The job's phase follows the levels
-(`Step`: "Mapping the pull request" and so on).
+Every new review of a single pull request, manual or automatic, is written
+as a `baum.review/2` tile review in levels (`generate.Options.V2`). The job's
+phase follows the levels (`Step`: "Mapping the pull request" and so on).
+Reviews of several pull requests (groups and review units) still run the
+staged `baum.review/1` pipeline (`prompt.UnitPrompts`).
 
 ## `decisions`
 
@@ -3297,7 +3290,7 @@ fixture review is `internal/tileview/testdata/view-example.json`.
 `internal/viewserver` is the reference host used by package integrations and
 viewer tests. The desktop uses its handlers behind the authenticated local
 application boundary. The standalone CLI launcher has been removed.
-The server has ten API routes and an asset fallback:
+The server has fourteen API routes and an asset fallback:
 
 | Route | Serves |
 | --- | --- |
@@ -3311,6 +3304,11 @@ The server has ten API routes and an asset fallback:
 | `GET /api/commit?oid=` | one of those commits' message body and changed files, as below; `no-store` |
 | `GET /api/commit-patch?oid=&path=` | the patch of one file one of those commits changed, as below; `no-store` |
 | `GET /api/file?path=` | one file the document cites, as it is at the document's head, as below; `no-store` |
+| `GET /api/intel/status` | the code intelligence state of each language among the document's changed files, as below; `no-store` |
+| `POST /api/intel/query` | go to definition, type definition, implementations, references or hover at a position of a file at the head, as below; `no-store` |
+| `GET /api/intel/file?path=` | any file at the document's head, in `/api/file`'s shape; `no-store` |
+| `GET /api/intel/external?path=` | a file outside the repository that a code intelligence answer named, in `/api/file`'s shape; `no-store` |
+| `GET /api/css-variables` | the CSS custom properties the repository's style files define at the document's head, as below; `no-store` |
 | any other `GET` | the embedded file of that name, or `index.html` for a path that names none, so the app's own URLs work as deep links |
 
 Only the embedded files and the one document are ever served; a request path
@@ -3318,7 +3316,8 @@ is looked up in the embedded file system and never reaches the disk. A request
 whose `Host` is not the bound `127.0.0.1:port` or `localhost:port` is refused
 with 403, which stops DNS rebinding. Every response carries a `'self'`-only
 Content-Security-Policy, `nosniff` and `no-referrer`; there are no CORS
-headers, and any method but `GET` and `HEAD` gets 405. An unknown `/api/` path
+headers, and any method but `GET` and `HEAD` gets 405, apart from
+`POST /api/intel/query`. An unknown `/api/` path
 is 404.
 
 ### Hunk evidence in saved documents
@@ -3379,7 +3378,7 @@ fields are optional in `review-1.json`, so the schema is unchanged.
   finishes first; the clone is opened and the range resolved once, then each
   file costs one `git diff`.
 - Nothing else hands a stored document on. The other readers use only
-  fields the store keeps: refresh, `PreviousVersionOf` and `StoredOutline`
+  fields the store keeps: refresh, `PreviousVersionOf`
   (ranges, sections), group reviews (`reviewgroups.MembersFile`: summaries,
   sections and risks), the decision log and feature log (summary text), the
   index projection (summary fields) and validation. No command exports a
@@ -3680,6 +3679,67 @@ file in the app (see the app README). `GET /api/file?path=<path>` answers
   head, or its top member's for a stack whose document names none, from a
   registered clone; it shares the group's patch reads' pool and a 20-second
   limit.
+
+### Code intelligence
+
+The desktop review's Files changed tab asks language servers about the
+review's head (`internal/codeintel`, whose README has the servers, the
+workspaces and the safety rules). The viewer serves it through
+`viewserver.Options.IntelStatus`, `IntelQuery` and `IntelExternal`, which the
+app's per-document viewer cache wires to the daemon's `codeintel.Manager`; the
+app routes the four paths to the viewer as it does `/api/file`, but gives the
+request slot back once it has the viewer, since a query may wait thirty
+seconds. `POST /api/intel/query` goes through the app's same-origin JSON check
+like every other `POST`.
+
+- `GET /api/intel/status` is `{"head","languages":[{"id","label","state","detail","missing"}]}`
+  for the languages among the hunks' paths (`typescript`, `go`, `rust`,
+  `python`), `state` one of `installing`, `preparing`, `starting`, `indexing`,
+  `ready`, `unavailable` and `failed` (`missing: true` when the server binary
+  or required toolchain is absent so the UI can link to Settings). Reading it
+  starts preparing the workspace and the servers. Without a manager, and for
+  the sample, it is `{"head","languages":[],"unavailable":"<reason>"}`.
+- `GET /api/settings/language-servers`, `POST /api/settings/language-servers/{id}/install`
+  and `DELETE /api/settings/language-servers/{id}` report each supported
+  language server's status and source (`bundled`, `downloaded`, `path`, `env`),
+  download pinned servers into baum's app-specific `<state>/language-servers`
+  directory (checksum-verified against the embedded manifest), and remove
+  downloaded servers.
+- `POST /api/intel/query` takes `{"kind","path","line","character"}` (`line`
+  1-based, `character` in UTF-16 code units) and answers
+  `{"locations":[...],"truncated":false}`, `{"hover":{"markdown","range"}|null}`
+  or `{"unavailable":"<reason>"}`. A body that is not such a query is 400, a
+  path the head does not have as a text file 404.
+- `GET /api/intel/file?path=` reads any repository path at the head with
+  `Options.File`, with `/api/file`'s bounds. Requests share a read in flight
+  but no answer is kept, since any file may be asked for; a path that is not
+  clean and relative is 404.
+- `GET /api/intel/external?path=` reads an absolute path only when a query
+  returned it as a `dependency` or `external` location with a preview within
+  the last hour (only files under trusted directories get one, see the
+  package README); anything else is 404.
+### CSS custom properties
+
+Code in the review shows a colour swatch beside `var(--name)` whatever file
+defines `--name` (see the viewer README's syntax highlighting).
+`GET /api/css-variables` answers `locallink.ReadCustomProperties` over the
+same clone and remote matching as the patches
+(`viewserver.Options.CustomProperties`).
+
+- The definitions are read at the document's head, never the working tree,
+  with `gitlocal.Repo.CustomProperties`: one `git grep -I -h -o -E` of
+  `--name: value` over the head's `*.css`, `*.scss`, `*.sass`, `*.less`,
+  `*.pcss`, `*.postcss`, `*.styl`, `*.vue`, `*.svelte` and `*.astro` files,
+  in the private mirror, which fetches nothing. Output past 4 MiB is
+  `too_large`. A value that runs onto another line is cut at its end.
+- The answer is `200 {"variables":{name:value},"truncated"}`, each name's
+  first definition by path and line, at most 20,000 names. `variables` is
+  `null` when the clone cannot answer, without the reader, and for the
+  built-in sample.
+- It shares `/api/patch`'s bounds and pool; an available answer is kept per
+  document. The app routes it through the per-document viewer cache.
+- The values are only data to the viewer: it resolves them to colours in the
+  page (see the viewer README) and never runs or loads anything they name.
 
 ### Local session linkage
 
@@ -5633,45 +5693,48 @@ counts are locked, and it forwards `agent.ConcurrentCaller`, as the pass
 timeout's and `backend_paths`' wrappers do, so the details and the context run
 at once where the backend allows it.
 
-A section's Retry on the latest saved version queues a `details` job
+A section's Retry on the latest saved `baum.review/2` version queues a `details` job
 (`jobs.KindDetails`, `{"clone", "pr", "kind": "details", "version"}`, single
 mode). It is prepared like the pull request's review, with the backend and
 model that wrote the version, and is refused (`409`, `blocked_reason`) with
 `head_changed` when the pull request's head is no longer the version's (the
 app offers to regenerate instead), `base_changed` when its base branch has
 moved from the version's base commit (likewise), `version_changed` when the version is not
-the latest, and `nothing_to_retry` when no section of it failed. A retry
-whose review prompts changed since the version (its recorded prompt digest
-differs from the prompts the run would send, `generate.ErrPromptsChanged`)
-fails before any model call with the reason `prompts_changed`, which the app
-shows with Regenerate. It runs only
-the details stage, for every section of the version published without its
-details (`generate.Options.Continue`): the outline and context come from the
-stored version (`review.StoredOutline`), its complete sections are reused as
-they are, and the bundle is assembled again against the same head, base and
-merge base (anything else fails the job before a model call), with the
-version before it as the previous version, so completion reconciles risks and
-sections as it did. The document keeps the version's number, model, prompt
-version and generation time, and its metadata is unchanged. The write
-rebases on the version as it is then: the sections it wrote are spliced into
-the latest bytes by ID (`review.DocumentValidator.SpliceSections`), with the
-risk score, the reading time and the risk line counts taken from the
-completion, which derived them from the same sections, and the open agent
-findings per section counted again, so a refresh in the meantime keeps its
-newer checks, threads and sessions. The result is checked with
+the latest, and `nothing_to_retry` when no section of it failed. Retrying an
+earlier `baum.review/1` version is refused with a message asking to regenerate
+instead. For `baum.review/2`, `completeV2Details` runs the v2 orchestration
+with the stored version as `Previous` so complete sections are reused and only
+the failed sections (and their owned tiles) are written again, then splices the
+newly written sections and tiles into the stored version in place
+(`spliceV2Sections`) with `store.Store.CompleteCurrent`, fenced like
+`RefreshCurrent` by the generation identity, the exact previous bytes and the
+version being the latest; a conflict reads and splices once more. A second
+conflict, a changed generation, or a newer version stands the job down,
+`cancelled` with reason `superseded`, and so does a moved head, base or
+replaced version when the job starts (`head_changed`, `base_changed`,
+`version_changed`). A review queued for the pull request at another head,
+manual or automatic, supersedes a queued or running retry at once (`cancelled`,
+`superseded`); a retry never makes the pull request busy or a head duplicate
+for the automatic scheduler. A section that fails again stays `failed`. A
+failed retry's notice is `details_failed`; a completed one has none.
+
+A group's or unit's Retry (`{"group", "kind": "details", "version"}`) completes
+its staged `baum.review/1` version instead (`completeStaged`). A retry whose
+review prompts changed since the version (its recorded prompt digest differs
+from the prompts the run would send, `generate.ErrPromptsChanged`) fails
+before any model call with the reason `prompts_changed`, which the app shows
+with Regenerate. It runs only the details stage, for every section of the
+version published without its details (`generate.Options.Continue`): the
+outline and context come from the stored version (`review.StoredOutline`),
+its complete sections are reused as they are, and the bundle is assembled
+again against the same heads, with the version before it as the previous
+version, so completion reconciles risks and sections as it did. The document
+keeps the version's number, model, prompt version and generation time. The
+write splices the sections it wrote into the latest bytes by ID
+(`review.DocumentValidator.SpliceSections`), checks the result with
 `ValidateStored` and replaces the version in place with
-`store.Store.CompleteCurrent`, fenced like `RefreshCurrent` by the generation
-identity, the exact previous bytes and the version being the latest; a
-conflict reads and splices once more. A second conflict, a changed
-generation, or a newer version stands the job down, `cancelled` with reason
-`superseded`, and so does a moved head, base or replaced version when the job
-starts (`head_changed`, `base_changed`, `version_changed`). A review queued
-for the pull request at another head, manual or automatic, supersedes a
-queued or running retry at once (`cancelled`, `superseded`); a retry never
-makes the pull request busy or a head duplicate for the automatic scheduler.
-It never writes the outline or the context again, keeps no agent session, and
-a section that fails again stays `failed`. A failed retry's notice is
-`details_failed`; a completed one has none.
+`reviewgroups.Store.CompleteCurrent`, fenced and retried on a conflict as
+above. It never writes the outline or the context again.
 
 A retry of a `baum.review/2` version (its metadata's schema) runs the levels
 instead (`completeV2Details`), whatever the tile reviews setting is now, with
@@ -8204,7 +8267,7 @@ home folder:
 | --- | --- | --- | --- |
 | `settings_general` | global | General | `/api/settings/appearance` (key hints, page shortcut modifier, review page) and `Options.PlanChoices` (each plan's shown, default and explicit) |
 | `settings_appearance` | global | Appearance | `/api/settings/appearance`: the `theme` mode, `light_theme` and `dark_theme`, `themes` as `{id, name, base, tokens, builtin}`. It adds `theme_tokens` (`themes.Seeds` and `themes.Roles()`), `theme_defaults` (`light` and `dark`: `themes.Resolve` with no overrides, allowlisted tokens as `#rrggbb` or `#rrggbbaa`), `slot_values` (the same for each slot's theme) and `theme_note` (the `theme` setting picks the active slot; system follows the operating system) |
-| `settings_reviews` | global | Reviews | `/api/automatic` (enabled, `pull_requests`), the review backend, model and effort of `/api/settings`, the unit reviews' agent (`unit_reviews`: the `unit_*` backend, model and effort of `/api/settings`, and whether they follow the reviews'), and decision capture (with its `scope` switch, on when an older daemon leaves it out) as chosen and as resolved from `Options.DecisionSettings` (above: one resolution of an auto backend's harness checks per 45 seconds for unchanged preferences), and `tile_reviews` from `/api/settings/labs` |
+| `settings_reviews` | global | Reviews | `/api/automatic` (enabled, `pull_requests`), the review backend, model and effort of `/api/settings`, the unit reviews' agent (`unit_reviews`: the `unit_*` backend, model and effort of `/api/settings`, and whether they follow the reviews'), and decision capture (with its `scope` switch, on when an older daemon leaves it out) as chosen and as resolved from `Options.DecisionSettings` (above: one resolution of an auto backend's harness checks per 45 seconds for unchanged preferences) |
 | `settings_fixes` | global | Fixes | the fix backend, model and effort of `/api/settings`, and whether they follow the reviews' |
 | `settings_panel` | global | Session panel | `/api/settings/panel`: the agent and model a new session opens with, whether each is chosen (`panel`) or follows the fix agent (`fix`), its access `mode` and the `position` the panel opens from |
 | `settings_connections` | global | Connections | `/api/github-auth`: state, host (`github.com` or `other host`), login, the kind of place the token comes from (`baum`, `environment`, `config_file`), override, saved, workflow, the error code and message (scrubbed) and the organizations the sign-in cannot reach; a waiting sign-in is decoded for its presence alone, so its user code and address are never copied out of the body; the read may start the background check of those organizations, as the section's does (at most every 30 seconds, from a five-minute cache). The Codex hooks state and when it was read, from `Options.CodexHooks`. The desktop app's agent panel is the desktop shell's, not the daemon's |
@@ -8333,7 +8396,6 @@ their tools, and `current_page` lists a section's with its `section_tools`.
 | `settings` (`reviews`) | `propose_reviews` | `reviews` | `PUT /api/automatic` (`automatic.Scheduler.SavePreferences`): enabled, pull requests, backend, model, effort |
 | `settings` (`reviews`) | `propose_unit_reviews` | `unit_reviews` | `PUT /api/automatic`: unit backend, model, effort |
 | `settings` (`reviews`) | `propose_decision_capture` | `decisions` | `PUT /api/settings/decisions` (enabled, scope, backend, model, effort), the fields left out as the section shows them |
-| `settings` (`reviews`) | `propose_labs` | `labs` | `PUT /api/settings/labs` (`tile_reviews`) |
 | `settings` (`fixes`) | `propose_fixes` | `fixes` | `PUT /api/automatic`: fix backend, model, effort |
 | `settings` (`computer`) | `propose_time_limits` | `time_limits` | `PUT /api/settings/time-limits`, a limit left out as the section shows it |
 | `settings` (`computer`) | `propose_job_concurrency` | `job_concurrency` | `PUT /api/settings/job-concurrency`, then the queue's concurrency |

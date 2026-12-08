@@ -24,7 +24,7 @@ func TestPublishAfterRefreshDuringGeneration(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	valid := func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
-		document, err := generatetest.Document(request.Directory, nil)
+		document, err := generatetest.V2Reply(request)
 		return agent.Result{Document: document, Model: "stub-model", Calls: 1}, err
 	}
 	f.backend.RunFunc = valid
@@ -47,8 +47,12 @@ func TestPublishAfterRefreshDuringGeneration(t *testing.T) {
 	doc["refreshed"] = json.RawMessage(`true`)
 	refreshed, _ := json.Marshal(doc)
 	var refreshErr error
+	refreshedOnce := false
 	f.backend.RunFunc = func(ctx context.Context, request agent.Request, n int) (agent.Result, error) {
-		refreshErr = s.RefreshCurrent(ctx, key, first, refreshed)
+		if !refreshedOnce {
+			refreshedOnce = true
+			refreshErr = s.RefreshCurrent(ctx, key, first, refreshed)
+		}
 		return valid(ctx, request, n)
 	}
 	if _, err = generate.Publish(ctx, s, key, f.options(t), nil); err != nil {
@@ -99,7 +103,7 @@ func TestPublishCancellationDuringRepairKeepsStoreEmptyAndCleansTrees(t *testing
 func TestPublishPreservesConfiguredModelEstimateWithCostCallback(t *testing.T) {
 	f := newFixture(t)
 	f.backend.RunFunc = func(_ context.Context, r agent.Request, _ int) (agent.Result, error) {
-		doc, err := generatetest.Document(r.Directory, nil)
+		doc, err := generatetest.V2Reply(r)
 		return agent.Result{Document: doc, Model: "claude-sonnet-4-5", ModelSource: "configured", Calls: 1, Tokens: 10, Usage: agent.Usage{Input: 6, Output: 4, Speed: new("standard")}}, err
 	}
 	s, err := store.Open("", t.TempDir(), true)
@@ -125,7 +129,7 @@ func TestPublishPreservesConfiguredModelEstimateWithCostCallback(t *testing.T) {
 func TestPublishKeepsRetryUsageAndOldRecordsUnknown(t *testing.T) {
 	f := newFixture(t)
 	f.backend.RunFunc = func(_ context.Context, r agent.Request, n int) (agent.Result, error) {
-		doc, err := generatetest.Document(r.Directory, nil)
+		doc, err := generatetest.V2Reply(r)
 		if n == 0 {
 			doc = []byte(`{}`)
 		}
@@ -145,7 +149,7 @@ func TestPublishKeepsRetryUsageAndOldRecordsUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := saved.Metadata.Accounting
-	if a == nil || len(a.Attempts) != 2 || a.Usage.CacheRead != 200 || a.ChargedTokens != 20 || result.Metadata.CostReason != "model_or_prompt_rates_unknown" {
+	if a == nil || len(a.Attempts) != 5 || a.Usage.CacheRead != 500 || a.ChargedTokens != 50 || result.Metadata.CostReason != "model_or_prompt_rates_unknown" {
 		t.Fatalf("lost repaired usage: %+v %+v", saved.Metadata, a)
 	}
 	var old store.Metadata

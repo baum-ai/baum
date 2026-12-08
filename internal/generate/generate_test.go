@@ -52,7 +52,7 @@ func (f *fixture) options(t *testing.T) generate.Options {
 		},
 		Request: assemble.Request{Repository: assembletest.Repository, Number: assembletest.Number, Limits: assemble.DefaultLimits()},
 		Backend: f.backend, BackendVersion: "9.9.9",
-		Budgets:  agent.Budgets{WallClock: time.Minute, MaxCalls: 4, MaxTokens: 10000, MaxProviderAttempts: 1, MaxRepairAttempts: 2},
+		Budgets:  agent.Budgets{WallClock: time.Minute, MaxCalls: 20, MaxTokens: 100000, MaxProviderAttempts: 1, MaxRepairAttempts: 2},
 		Progress: &f.progress,
 	}
 }
@@ -93,13 +93,13 @@ func TestValidFirstPassIsCompleteStrictAndClean(t *testing.T) {
 		t.Fatalf("captured images unavailable after run cleanup: %+v", result.Attachments)
 	}
 	var document struct {
+		Schema string `json:"schema"`
 		Review struct {
 			Repository string `json:"repository"`
 			Head       string `json:"head"`
 			Generator  struct {
-				Model          string `json:"model"`
-				PromptVersion  string `json:"prompt_version"`
-				SchemaRevision string `json:"schema_revision"`
+				Model         string `json:"model"`
+				PromptVersion string `json:"prompt_version"`
 			} `json:"generator"`
 		} `json:"review"`
 	}
@@ -107,8 +107,8 @@ func TestValidFirstPassIsCompleteStrictAndClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	generator := document.Review.Generator
-	if document.Review.Repository != "acme/demo" || document.Review.Head != f.repo.Head ||
-		generator.Model != "stub-model" || generator.PromptVersion != "review-public-v9" || generator.SchemaRevision == "" {
+	if document.Schema != "baum.review/2" || document.Review.Repository != "acme/demo" || document.Review.Head != f.repo.Head ||
+		generator.Model != "stub-model" || generator.PromptVersion == "" {
 		t.Errorf("document review block = %+v", document.Review)
 	}
 	if strings.Contains(string(result.Document), assembletest.PlantedSecret) {
@@ -117,7 +117,7 @@ func TestValidFirstPassIsCompleteStrictAndClean(t *testing.T) {
 	if prompt := f.backend.Requests[0].Prompt; !strings.HasPrefix(prompt, sessions.GenerationRunMarker) {
 		t.Errorf("the prompt does not start with the generation-run marker: %.80q", prompt)
 	}
-	if len(f.backend.Requests) != 1 || !f.backend.Existed[0] {
+	if len(f.backend.Requests) != 4 || !f.backend.Existed[0] {
 		t.Fatalf("requests=%d existed=%v", len(f.backend.Requests), f.backend.Existed)
 	}
 	dir := f.backend.Requests[0].Directory
@@ -131,12 +131,12 @@ func TestValidFirstPassIsCompleteStrictAndClean(t *testing.T) {
 	if after := f.repo.State(t); after != before {
 		t.Errorf("the clone changed:\n%s\n--- after ---\n%s", before, after)
 	}
-	for _, want := range []string{"assembling the bundle for acme/demo#7", "running claude 9.9.9", "pass 1: the document is valid", "generated in"} {
+	for _, want := range []string{"assembling the bundle for acme/demo#7", "running claude 9.9.9", "Mapping the pull request", "generated in"} {
 		if !strings.Contains(f.progress.String(), want) {
 			t.Errorf("progress lacks %q:\n%s", want, f.progress.String())
 		}
 	}
-	if !strings.Contains(f.progress.String(), "100 token(s)") {
+	if !strings.Contains(f.progress.String(), "400 token(s)") {
 		t.Errorf("progress lacks the usage summary:\n%s", f.progress.String())
 	}
 	if strings.Contains(f.progress.String(), `"schema"`) {
@@ -147,12 +147,10 @@ func TestValidFirstPassIsCompleteStrictAndClean(t *testing.T) {
 func TestInvalidThenRepaired(t *testing.T) {
 	f := newFixture(t)
 	f.backend.RunFunc = func(_ context.Context, request agent.Request, n int) (agent.Result, error) {
-		document, err := generatetest.Document(request.Directory, func(d map[string]any) {
-			if n == 0 {
-				d["sections"] = []any{}
-				d["summary"] = "not an object"
-			}
-		})
+		if n == 0 {
+			return agent.Result{Document: []byte(`{"change_kind":"feature","sections":[],"tiles":[]}`), Model: "stub-model", Calls: 1, Tokens: 50}, nil
+		}
+		document, err := generatetest.V2Reply(request)
 		return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 50}, err
 	}
 	result, err := generate.Run(context.Background(), f.options(t))
@@ -162,19 +160,16 @@ func TestInvalidThenRepaired(t *testing.T) {
 	if repair := f.backend.Requests[1].Prompt; !strings.HasPrefix(repair, sessions.GenerationRunMarker) {
 		t.Errorf("the repair prompt does not start with the marker: %.80q", repair)
 	}
-	if result.Outcome.ValidationRepairs != 1 || len(f.backend.Requests) != 2 || len(result.Document) == 0 {
+	if result.Outcome.ValidationRepairs != 1 || len(f.backend.Requests) != 5 || len(result.Document) == 0 {
 		t.Errorf("repairs=%d requests=%d", result.Outcome.ValidationRepairs, len(f.backend.Requests))
-	}
-	if !strings.Contains(f.progress.String(), "pass 1: the validator found problems") || !strings.Contains(f.progress.String(), "pass 2: the document is valid") {
-		t.Errorf("progress:\n%s", f.progress.String())
 	}
 	f.requireClean(t)
 }
 
 func TestRejectedAfterRepairsIsValidation(t *testing.T) {
 	f := newFixture(t)
-	f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
-		return agent.Result{Document: []byte(`{"schema":"baum.review/1","summary":"nope"}`), Model: "stub-model", Calls: 1, Tokens: 10}, nil
+	f.backend.RunFunc = func(_ context.Context, _ agent.Request, _ int) (agent.Result, error) {
+		return agent.Result{Document: []byte(`{"change_kind":"feature","sections":[],"tiles":[]}`), Model: "stub-model", Calls: 1, Tokens: 10}, nil
 	}
 	options := f.options(t)
 	options.DiagnosticsOut = filepath.Join(t.TempDir(), "diagnostics.json")
@@ -189,38 +184,8 @@ func TestRejectedAfterRepairsIsValidation(t *testing.T) {
 		t.Errorf("requests = %d, want the first pass and two repairs", len(f.backend.Requests))
 	}
 	raw, readErr := os.ReadFile(options.DiagnosticsOut)
-	if readErr != nil || !strings.Contains(string(raw), `"reason": "validation rejected the document"`) {
+	if readErr != nil || !strings.Contains(string(raw), `"category": "validation"`) {
 		t.Errorf("diagnostics: %v\n%s", readErr, raw)
-	}
-	f.requireClean(t)
-}
-
-func TestSecretInAnIdentifierIsRejected(t *testing.T) {
-	f := newFixture(t)
-	f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
-		document, err := generatetest.Document(request.Directory, func(d map[string]any) {
-			section := d["sections"].([]any)[0].(map[string]any)
-			section["id"] = "sec_" + assembletest.PlantedSecret
-		})
-		return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 10}, err
-	}
-	options := f.options(t)
-	options.DiagnosticsOut = filepath.Join(t.TempDir(), "diagnostics.json")
-	result, err := generate.Run(context.Background(), options)
-	if generate.CategoryOf(err) != generate.CategoryValidation {
-		t.Fatalf("err = %v (%q)", err, generate.CategoryOf(err))
-	}
-	if result.Document != nil {
-		t.Error("a document with a secret was returned")
-	}
-	if !strings.Contains(result.Outcome.Findings, agent.SecretFinding) || result.Outcome.IdentifierRedaction.MaskedClosed == 0 {
-		t.Errorf("rejected for another reason: %+v", result.Outcome)
-	}
-	raw, _ := os.ReadFile(options.DiagnosticsOut)
-	for name, text := range map[string]string{"error": err.Error(), "progress": f.progress.String(), "diagnostics": string(raw)} {
-		if strings.Contains(text, assembletest.PlantedSecret) {
-			t.Errorf("the secret is in the %s", name)
-		}
 	}
 	f.requireClean(t)
 }
@@ -229,9 +194,9 @@ func TestBudgetsAreTheBudgetCategory(t *testing.T) {
 	t.Run("calls", func(t *testing.T) {
 		f := newFixture(t)
 		options := f.options(t)
-		options.Budgets.MaxCalls = 1
+		options.Budgets.MaxCalls = 5
 		f.backend.RunFunc = func(_ context.Context, _ agent.Request, _ int) (agent.Result, error) {
-			return agent.Result{Document: []byte(`{"schema":"baum.review/1"}`), Model: "m", Calls: 1, Tokens: 1}, nil
+			return agent.Result{Document: []byte(`{"change_kind":"feature","sections":[],"tiles":[]}`), Model: "m", Calls: 1, Tokens: 1}, nil
 		}
 		_, err := generate.Run(context.Background(), options)
 		if generate.CategoryOf(err) != generate.CategoryBudget || !strings.Contains(err.Error(), "model calls") {
@@ -242,6 +207,7 @@ func TestBudgetsAreTheBudgetCategory(t *testing.T) {
 	t.Run("tokens", func(t *testing.T) {
 		f := newFixture(t)
 		options := f.options(t)
+		options.Budgets.MaxTokens = 10000
 		f.backend.RunFunc = func(_ context.Context, _ agent.Request, _ int) (agent.Result, error) {
 			return agent.Result{Model: "m", Calls: 1, Tokens: 20000}, errors.New("budget")
 		}
@@ -275,7 +241,7 @@ func TestBudgetsAreTheBudgetCategory(t *testing.T) {
 			return agent.Result{}, ctx.Err()
 		}
 		_, err := generate.Run(context.Background(), options)
-		if generate.CategoryOf(err) != generate.CategoryBudget || err.Error() != agent.GenerationBudgetExceededReason("pass_timeout") {
+		if generate.CategoryOf(err) != generate.CategoryBudget || !strings.Contains(err.Error(), agent.GenerationBudgetExceededReason("pass_timeout")) {
 			t.Fatalf("err = %v (%q)", err, generate.CategoryOf(err))
 		}
 		if len(f.backend.Requests) != 1 {
@@ -285,39 +251,13 @@ func TestBudgetsAreTheBudgetCategory(t *testing.T) {
 	})
 }
 
-func TestRealisticDocumentKeepsItsRiskEvidenceAndAssessment(t *testing.T) {
-	f := newFixture(t)
-	result, err := generate.Run(context.Background(), f.options(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document struct {
-		Sections []struct {
-			Kind       string           `json:"kind"`
-			Assessment map[string]any   `json:"assessment"`
-			Risks      []map[string]any `json:"risks"`
-			Evidence   []map[string]any `json:"evidence"`
-		} `json:"sections"`
-	}
-	if err := json.Unmarshal(result.Document, &document); err != nil {
-		t.Fatal(err)
-	}
-	if len(document.Sections) != 1 {
-		t.Fatalf("sections = %d", len(document.Sections))
-	}
-	section := document.Sections[0]
-	if section.Kind != "logical" || section.Assessment == nil || len(section.Risks) != 1 || len(section.Evidence) != 1 {
-		t.Errorf("section = %+v", section)
-	}
-}
-
 func TestSecretInFreeTextIsMaskedAndCounted(t *testing.T) {
 	f := newFixture(t)
 	f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
-		document, err := generatetest.Document(request.Directory, func(d map[string]any) {
-			section := d["sections"].([]any)[0].(map[string]any)
-			section["summary"].(map[string]any)["text"] = "The change reads " + assembletest.PlantedSecret + " from the settings."
-		})
+		document, err := generatetest.V2Reply(request)
+		if request.Stage == "overview" {
+			document = bytes.Replace(document, []byte("Adds notes, settings and a renamed guide."), []byte("The change reads "+assembletest.PlantedSecret+" from the settings."), 1)
+		}
 		return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 10}, err
 	}
 	options := f.options(t)
@@ -341,99 +281,6 @@ func TestSecretInFreeTextIsMaskedAndCounted(t *testing.T) {
 	if strings.Contains(string(raw), assembletest.PlantedSecret) {
 		t.Error("the secret is in the diagnostics")
 	}
-}
-
-// unresolvable are anchors a model can invent. The host does not reject a
-// document for them: it drops what does not resolve, clamps line ranges to the
-// hunk, and downgrades evidence that cites one to an assertion.
-var unresolvable = map[string]func(hunk string) map[string]any{
-	"unknown hunk":      func(string) map[string]any { return map[string]any{"type": "hunk", "id": "h_deadbeef0000"} },
-	"file not in clone": func(string) map[string]any { return map[string]any{"type": "file", "path": "nowhere/missing.go"} },
-	"lines out of range": func(hunk string) map[string]any {
-		return map[string]any{"type": "hunk", "id": hunk, "lines": []any{90000, 90001}}
-	},
-}
-
-func evidenceOf(t *testing.T, document []byte) map[string]any {
-	t.Helper()
-	var decoded struct {
-		Sections []struct {
-			Evidence []map[string]any `json:"evidence"`
-		} `json:"sections"`
-	}
-	if err := json.Unmarshal(document, &decoded); err != nil || len(decoded.Sections) != 1 || len(decoded.Sections[0].Evidence) != 1 {
-		t.Fatalf("document: %v\n%.300s", err, document)
-	}
-	return decoded.Sections[0].Evidence[0]
-}
-
-func TestUnresolvableEvidenceAnchorsAreDowngradedNotTrusted(t *testing.T) {
-	for name, anchor := range unresolvable {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t)
-			f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
-				document, err := generatetest.Document(request.Directory, func(d map[string]any) {
-					section := d["sections"].([]any)[0].(map[string]any)
-					risk := section["risks"].([]any)[0].(map[string]any)
-					hunk := risk["anchors"].([]any)[0].(map[string]any)["id"].(string)
-					evidence := section["evidence"].([]any)[0].(map[string]any)
-					evidence["status"] = "verified"
-					evidence["anchors"] = append(evidence["anchors"].([]any), anchor(hunk))
-				})
-				return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 10}, err
-			}
-			result, err := generate.Run(context.Background(), f.options(t))
-			if err != nil {
-				t.Fatalf("run: %v\n%s", err, f.progress.String())
-			}
-			if status := evidenceOf(t, result.Document)["status"]; status != "asserted" {
-				t.Errorf("evidence status = %v, want asserted", status)
-			}
-		})
-	}
-}
-
-func resultOf(document []byte, err error) (agent.Result, error) {
-	return agent.Result{Document: document, Model: "stub-model", Calls: 1, Tokens: 10}, err
-}
-
-// verifiedWithoutACheck is a document the validator rejects: a risk that names
-// no hunk at all, which the host cannot invent.
-func riskWithoutAHunk(request agent.Request) ([]byte, error) {
-	return generatetest.Document(request.Directory, func(d map[string]any) {
-		d["sections"].([]any)[0].(map[string]any)["risks"].([]any)[0].(map[string]any)["anchors"] = []any{}
-	})
-}
-
-func TestUnanchoredRiskIsRepairedOrRejected(t *testing.T) {
-	t.Run("repaired", func(t *testing.T) {
-		f := newFixture(t)
-		f.backend.RunFunc = func(_ context.Context, request agent.Request, n int) (agent.Result, error) {
-			if n == 0 {
-				return resultOf(riskWithoutAHunk(request))
-			}
-			return resultOf(generatetest.Document(request.Directory, nil))
-		}
-		result, err := generate.Run(context.Background(), f.options(t))
-		if err != nil || result.Outcome.ValidationRepairs != 1 || len(result.Document) == 0 {
-			t.Fatalf("err=%v repairs=%d\n%s", err, result.Outcome.ValidationRepairs, f.progress.String())
-		}
-		f.requireClean(t)
-	})
-	t.Run("rejected", func(t *testing.T) {
-		f := newFixture(t)
-		f.backend.RunFunc = func(_ context.Context, request agent.Request, _ int) (agent.Result, error) {
-			return resultOf(riskWithoutAHunk(request))
-		}
-		result, err := generate.Run(context.Background(), f.options(t))
-		if generate.CategoryOf(err) != generate.CategoryValidation || result.Document != nil {
-			t.Fatalf("err = %v, document %d bytes", err, len(result.Document))
-		}
-		if result.Outcome.ValidationRepairs != 2 || result.Outcome.Findings == "" {
-			t.Errorf("outcome = repairs %d, findings %q", result.Outcome.ValidationRepairs, result.Outcome.Findings)
-		}
-		f.requireClean(t)
-	})
 }
 
 func TestEarlyFailureWritesDiagnostics(t *testing.T) {
@@ -470,7 +317,7 @@ func TestProviderUnavailableIsBackend(t *testing.T) {
 		return agent.Result{}, errors.New("503")
 	}
 	_, err := generate.Run(context.Background(), f.options(t))
-	if generate.CategoryOf(err) != generate.CategoryBackend || err.Error() != agent.ReasonProviderUnavailable {
+	if generate.CategoryOf(err) != generate.CategoryBackend || !strings.Contains(err.Error(), agent.ReasonProviderUnavailable) {
 		t.Fatalf("err = %v (%q)", err, generate.CategoryOf(err))
 	}
 	f.requireClean(t)

@@ -20,7 +20,10 @@
 # packages the app ships (third_party/electron.txt, written by
 # desktop/scripts/third-party-notices.sh). THIRD_PARTY_NOTICES.txt is for the
 # command-line archives; the desktop app ships desktop/THIRD_PARTY_NOTICES.txt,
-# which adds Electron's part.
+# which adds Electron's part and the language servers' (third_party/
+# language-servers.txt, kept by hand: see "Bundled language servers" in
+# desktop/README.md; check fails when it does not cover the versions pinned in
+# desktop/language-servers.json).
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -84,6 +87,14 @@ generate_go() {
   rm -rf "$work"
 }
 
+# The pinned versions as third_party/language-servers.txt states them.
+language_server_versions() {
+  version() {
+    sed -n "/^  \"$1\": {/,/\"version\"/s/.*\"version\": \"\(.*\)\".*/\1/p" desktop/language-servers.json
+  }
+  echo "TypeScript $(version tsgo), gopls $(version gopls), rust-analyzer $(version rust-analyzer), ty $(version ty)"
+}
+
 # assemble OUTPUT [desktop]: the notices file for the archives, or for the
 # desktop app when the second argument is given.
 assemble() {
@@ -102,6 +113,7 @@ Contents
 HEADER
     if [ "${2:-}" = desktop ]; then
       echo "  4. Electron and npm packages (the desktop app)"
+      echo "  5. Language servers (the desktop app)"
     fi
     echo
     echo "$rule"
@@ -136,6 +148,12 @@ HEADER
       echo "$rule"
       echo
       cat third_party/electron.txt
+      echo
+      echo "$rule"
+      echo "5. Language servers"
+      echo "$rule"
+      echo
+      cat third_party/language-servers.txt
     fi
   } >"$1"
 }
@@ -153,6 +171,13 @@ check)
   generate_go
   if ! cmp -s third_party/go.txt "$tmp/go.txt"; then
     echo "third_party/go.txt is stale; run 'just third-party-notices' and commit the result" >&2
+    exit 1
+  fi
+  # The language servers' notices name the versions they were written for.
+  versions=$(sed -n 's/^Versions covered by this file: //p' third_party/language-servers.txt)
+  pinned=$(language_server_versions)
+  if [ "$versions" != "$pinned." ]; then
+    echo "third_party/language-servers.txt covers '$versions', but desktop/language-servers.json pins '$pinned'; update the notices and the versions line" >&2
     exit 1
   fi
   assemble "$tmp/notices.txt"

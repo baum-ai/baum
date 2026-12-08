@@ -6,7 +6,12 @@ import {
   CircleCrossIcon,
   CommentsIcon,
   ExternalLinkIcon,
+  FilesIcon,
   PlusIcon,
+  PullRequestIcon,
+  RiskIcon,
+  SectionIcon,
+  SummaryIcon,
 } from "@baum/viewer/components/icons";
 import { Part } from "@baum/viewer/components/review-parts";
 import { Markdown } from "@baum/viewer/components/markdown";
@@ -439,8 +444,32 @@ export type Composer =
   | { kind: "new"; target: CommentTarget; place: CommentPlace | null; head: string }
   | { kind: "edit"; id: string };
 
+/** The icon beside a comment: what it is on. */
+const TARGET_ICONS: Record<CommentTarget["kind"], typeof CommentsIcon> = {
+  general: PullRequestIcon,
+  section: SectionIcon,
+  risk: RiskIcon,
+  file: FilesIcon,
+  tile: SummaryIcon,
+};
+
+/** What a comment is on: its icon, the item's title and the lines. */
+function CommentOn({ target, where }: { target: CommentTarget; where: string }) {
+  const Icon = TARGET_ICONS[target.kind];
+  return (
+    <span className="review-comment-on">
+      <Icon size={13} className="review-comment-icon" />
+      <span className="review-comment-title">
+        {target.title}
+        {where ? <code className="review-comment-where">{where}</code> : null}
+      </span>
+    </span>
+  );
+}
+
 /** The side pane's Comments tab: the comments of the reader's review, in the
- *  order written, a box for the one being written, and the way to send. */
+ *  order written, as one thread with the box for the next one at its foot,
+ *  and the way to send them under it. */
 export function CommentsPane({
   entry,
   current,
@@ -468,25 +497,23 @@ export function CommentsPane({
     { label: "Delete", danger: true, onSelect: () => draft.remove(comment.id) },
   ];
   const adding = composer?.kind === "new" ? composer : null;
-  // The button says only Comment; what it is on shows in the box it opens.
   const on =
     current.target.kind === "general"
       ? "Comment on the pull request"
       : `Comment on ${current.target.title}`;
+  const waiting = comments.length;
   return (
     <div className="space-y-7">
-      <Part
-        label="Your review"
-        aside={<ReviewButton entry={entry} count={comments.length} review={review} />}
-      >
-        <div className="review-comments">
-          {comments.length ? (
-            <ol className="review-comments-list">
+      <Part label="Your review">
+        <div className="review-thread">
+          {waiting ? (
+            <ol className="review-thread-list">
               {comments.map((comment) =>
                 editing === comment.id ? (
-                  <li key={comment.id}>
+                  <li key={comment.id} className="review-thread-item">
                     <CommentBox
                       label={`Edit the comment on ${comment.target.title}`}
+                      target={comment.target}
                       where={placeText(comment.place)}
                       initial={comment.body}
                       save={(body) => {
@@ -499,18 +526,13 @@ export function CommentsPane({
                 ) : (
                   <li
                     key={comment.id}
-                    className="review-comment"
+                    className="review-thread-item review-comment"
                     onContextMenu={(event) =>
                       menu.open(event, items(comment), comment.target.title)
                     }
                   >
                     <div className="review-comment-head">
-                      <span className="review-comment-title">
-                        {comment.target.title}
-                        {placeText(comment.place) ? (
-                          <code className="review-comment-where">{placeText(comment.place)}</code>
-                        ) : null}
-                      </span>
+                      <CommentOn target={comment.target} where={placeText(comment.place)} />
                       <MenuButton
                         label={`Comment on ${comment.target.title}`}
                         items={() => items(comment)}
@@ -524,39 +546,59 @@ export function CommentsPane({
                 ),
               )}
             </ol>
-          ) : null}
-          {adding ? (
-            <CommentBox
-              label={
-                adding.target.kind === "general" ? "Comment" : `Comment on ${adding.target.title}`
-              }
-              where={placeText(adding.place)}
-              initial=""
-              save={(body) => {
-                draft.add(adding.target, adding.place, adding.head, body);
-                setComposer(null);
-              }}
-              cancel={() => setComposer(null)}
-            />
-          ) : (
-            <Button
-              variant="secondary"
-              size="compact"
-              className="gap-1.5 self-start"
-              title={on}
-              aria-keyshortcuts="c"
-              onClick={() => setComposer({ kind: "new", ...current })}
-            >
-              <PlusIcon size={14} className="flex-none text-tertiary" />
-              Comment
-              <kbd aria-hidden="true" className="key-hint">
-                c
-              </kbd>
-            </Button>
+          ) : adding ? null : (
+            <div className="review-thread-empty">
+              <CommentsIcon size={18} className="text-tertiary" />
+              <p className="font-medium text-secondary">No comments yet</p>
+              <p className="text-tertiary">
+                What you write here waits in your review and goes to GitHub when you send it.
+              </p>
+            </div>
           )}
-          {menu.menu}
-          {draft.error ? <SavedStateNotice state={draft} label="comments" /> : null}
+          <div className="review-thread-compose">
+            {adding ? (
+              <CommentBox
+                label={
+                  adding.target.kind === "general" ? "Comment" : `Comment on ${adding.target.title}`
+                }
+                target={adding.target}
+                where={placeText(adding.place)}
+                initial=""
+                save={(body) => {
+                  draft.add(adding.target, adding.place, adding.head, body);
+                  setComposer(null);
+                }}
+                cancel={() => setComposer(null)}
+              />
+            ) : (
+              <button
+                type="button"
+                className="review-compose-prompt"
+                title={on}
+                aria-keyshortcuts="c"
+                onClick={() => setComposer({ kind: "new", ...current })}
+              >
+                <PlusIcon size={14} className="flex-none" />
+                <span className="min-w-0 flex-1 truncate">{on}…</span>
+                <kbd aria-hidden="true" className="key-hint">
+                  c
+                </kbd>
+              </button>
+            )}
+          </div>
         </div>
+        {/* The page's header has the review button too; here it is the way
+            to send what waits, so it shows only once something does. */}
+        {waiting ? (
+          <div className="review-thread-foot">
+            <span title="They go to GitHub with your review">
+              {waiting === 1 ? "1 comment" : `${waiting} comments`} waiting
+            </span>
+            <ReviewButton entry={entry} count={waiting} review={review} />
+          </div>
+        ) : null}
+        {menu.menu}
+        {draft.error ? <SavedStateNotice state={draft} label="comments" /> : null}
       </Part>
       <SentReviews sent={draft.value.sent ?? []} fresh={fresh} />
     </div>
@@ -578,18 +620,23 @@ function SentReviews({ sent, fresh }: { sent: SentReview[]; fresh: string | null
   const latest = sent[sent.length - 1]!;
   return (
     <Part label="Sent">
-      <ol className="review-comments-list">
+      <ol className="review-thread review-thread-list">
         {[...sent].reverse().map((review) => {
           const isFresh = review === latest && review.url === fresh;
+          const Icon = SENT_STATES[review.event].icon;
           return (
             <li
               key={`${review.url}@${review.at}`}
-              className={cn("review-sent", isFresh && `fresh fresh-${review.event.toLowerCase()}`)}
+              className={cn(
+                "review-thread-item review-sent",
+                isFresh && `fresh fresh-${review.event.toLowerCase()}`,
+              )}
               data-autofocus={isFresh ? "" : undefined}
               tabIndex={isFresh ? -1 : undefined}
             >
               <div className="review-sent-head">
                 <span className={`review-sent-verdict review-sent-${review.event.toLowerCase()}`}>
+                  <Icon size={14} className="flex-none" />
                   {SENT_LABELS[review.event]}
                 </span>
                 {review.unit ? (
@@ -622,11 +669,13 @@ function SentReviews({ sent, fresh }: { sent: SentReview[]; fresh: string | null
                 <ul className="review-sent-comments">
                   {review.comments.map((comment, index) => (
                     <li key={index}>
-                      <span className="review-comment-title">
-                        {comment.title}
-                        {comment.where ? (
-                          <code className="review-comment-where">{comment.where}</code>
-                        ) : null}
+                      <span className="review-comment-on">
+                        <span className="review-comment-title">
+                          {comment.title}
+                          {comment.where ? (
+                            <code className="review-comment-where">{comment.where}</code>
+                          ) : null}
+                        </span>
                       </span>
                       <Markdown html={false} className="review-comment-body">
                         {comment.body}
@@ -643,15 +692,19 @@ function SentReviews({ sent, fresh }: { sent: SentReview[]; fresh: string | null
   );
 }
 
-/** The box a comment is written in: ⌘↵ saves it, Esc puts it away. */
+/** The box a comment is written in, under what it is on: ⌘↵ saves it, Esc
+ *  puts it away. */
 function CommentBox({
   label,
+  target,
   where,
   initial,
   save,
   cancel,
 }: {
+  /** The box's accessible name. */
   label: string;
+  target: CommentTarget;
   where: string;
   initial: string;
   save: (body: string) => void;
@@ -671,40 +724,37 @@ function CommentBox({
         done();
       }}
     >
-      <label className="review-field">
-        <span>
-          {label}
-          {where ? <code className="review-comment-where">{where}</code> : null}
-        </span>
-        <textarea
-          ref={box}
-          data-autofocus=""
-          className="review-textarea"
-          value={body}
-          onChange={(change) => setBody(change.target.value)}
-          onKeyDown={(key) => {
-            if (key.key === "Enter" && (key.metaKey || key.ctrlKey)) {
-              key.preventDefault();
-              done();
-            } else if (key.key === "Escape") {
-              key.preventDefault();
-              key.stopPropagation();
-              cancel();
-            }
-          }}
-        />
-      </label>
-      <div className="flex gap-2">
-        <Button size="compact" type="submit" disabled={!body.trim()}>
-          Save
-          <kbd aria-hidden="true" className="key-hint">
-            {COMMAND}↵
-          </kbd>
-        </Button>
+      <CommentOn target={target} where={where} />
+      <textarea
+        ref={box}
+        aria-label={label}
+        placeholder="Write a comment…"
+        data-autofocus=""
+        className="review-textarea"
+        value={body}
+        onChange={(change) => setBody(change.target.value)}
+        onKeyDown={(key) => {
+          if (key.key === "Enter" && (key.metaKey || key.ctrlKey)) {
+            key.preventDefault();
+            done();
+          } else if (key.key === "Escape") {
+            key.preventDefault();
+            key.stopPropagation();
+            cancel();
+          }
+        }}
+      />
+      <div className="flex justify-end gap-2">
         <Button variant="ghost" size="compact" type="button" onClick={cancel}>
           Cancel
           <kbd aria-hidden="true" className="key-hint">
             Esc
+          </kbd>
+        </Button>
+        <Button size="compact" type="submit" disabled={!body.trim()}>
+          Save
+          <kbd aria-hidden="true" className="key-hint">
+            {COMMAND}↵
           </kbd>
         </Button>
       </div>

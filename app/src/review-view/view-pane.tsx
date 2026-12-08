@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { ReviewFilesProvider } from "@baum/viewer/components/code-file-link";
 import type { ReviewPlaceContext } from "@baum/viewer/components/review-viewer";
 import { reviewRefs, type ReviewDocument } from "@baum/viewer/review-document";
+import { useContextMenu } from "../context-menu";
+import { useTileHost } from "../tiles/host";
 import { tileSourceOf, type TileContext } from "../tiles/types";
 import { CodeTab } from "./code-tab";
 import { usePreferences } from "../preferences";
@@ -40,7 +43,18 @@ export function ViewPane({
   const prefix = historical ? `history-v${snapshot.review.version}-` : "";
   const list = useMemo(() => listedSections(review), [review]);
   const files = useMemo(() => viewFiles(review), [review]);
-  const file = place.tab === "code" ? shownFile(files, place.file) : undefined;
+  // A whole file read from the repository opens without the first changed
+  // file taking its place; its own diff, when it has one, is its file.
+  const file =
+    place.tab !== "code"
+      ? undefined
+      : place.whole
+        ? files.find((each) => each.path === place.file)
+        : shownFile(files, place.file);
+  const target =
+    place.tab === "code" && place.file
+      ? { path: place.file, line: place.line, whole: place.whole }
+      : null;
   const ctx = useViewTileContext(snapshot, review, historical, context);
   // A section the reader stayed on is read once they leave it (for another
   // place, or the page), which ticks its row in the rail. An earlier version
@@ -85,9 +99,37 @@ export function ViewPane({
   // A baum.review/1 version keeps its own Summary and section pages (the
   // viewer's), in this rail; the Files changed list is the same for both.
   const builtIn = servedReview(snapshot) === null && place.tab !== "code";
+  const host = useTileHost();
+  const menu = useContextMenu();
   return (
     <ReviewFilesProvider files={reviewFiles}>
-      <div className="@container min-w-0 flex-1">
+      {/* A right click anywhere in the current version comments on what is
+          under it (a menu of its own, a tile's, comes first); an earlier
+          version takes none. */}
+      <div
+        className="@container min-w-0 flex-1"
+        data-comment-off={historical ? "" : undefined}
+        onContextMenu={(event) => {
+          const target = event.target as Element;
+          if (event.defaultPrevented || historical || !host.commentAt) return;
+          // A link keeps the browser's menu (Copy link, Open).
+          if (target.closest("a[href]")) return;
+          const start = host.commentAt(target);
+          if (!start) return;
+          const text = window.getSelection()?.toString() ?? "";
+          menu.open(
+            event,
+            [
+              { label: "Comment", hint: "c", onSelect: start },
+              ...(text
+                ? [{ label: "Copy", onSelect: () => void navigator.clipboard?.writeText(text) }]
+                : []),
+            ],
+            "Review",
+            true,
+          );
+        }}
+      >
         {builtIn ? (
           context.builtInPane(
             snapshot,
@@ -138,12 +180,17 @@ export function ViewPane({
             document={snapshot}
             files={files}
             file={file}
+            target={target}
             list={list}
             idPrefix={prefix}
             context={context}
+            historical={historical}
           />
         )}
       </div>
+      {/* On the body: the tab panel is a size container, which would hold
+          the menu's fixed box inside it. */}
+      {menu.menu ? createPortal(menu.menu, document.body) : null}
     </ReviewFilesProvider>
   );
 }

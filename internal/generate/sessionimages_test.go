@@ -50,9 +50,10 @@ func TestSessionImageSurvivesGenerationAndStoreReopen(t *testing.T) {
 		if err != nil || !bytes.Equal(data, assembletest.PNG) {
 			t.Fatalf("native image not readable by model: %v", err)
 		}
-		doc, err := generatetest.Document(req.Directory, func(d map[string]any) {
-			d["sections"].([]any)[0].(map[string]any)["blocks"] = []any{map[string]any{"kind": "images", "items": []any{map[string]any{"attachment": offered.ID}}, "source": []any{map[string]any{"type": "attachment", "id": offered.ID}}}}
-		})
+		doc, err := generatetest.V2Reply(req)
+		if req.Stage == "overview" {
+			doc = bytes.Replace(doc, []byte(`"screenshots":[]`), []byte(`"screenshots":[{"attachment":"`+offered.ID+`","caption":"Native image."}]`), 1)
+		}
 		return agent.Result{Document: doc, Model: "stub-model", Calls: 1, Tokens: 100}, err
 	}
 	result, err := generate.Run(context.Background(), o)

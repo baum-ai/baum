@@ -49,7 +49,7 @@ const (
 
 // nativeTitles are the titles a native tile gets when the agent gives none.
 var nativeTitles = map[string]string{
-	reviewv2.TypePath: "Path", reviewv2.TypeGraph: "Diagram", reviewv2.TypeDecision: "Decision",
+	reviewv2.TypePath: "Path", reviewv2.TypeGraph: "Diagram", reviewv2.TypeMermaid: "Diagram", reviewv2.TypeDecision: "Decision",
 	reviewv2.TypeFlow: "Flow", reviewv2.TypeColumns: "Comparison", reviewv2.TypeSequence: "Sequence",
 	reviewv2.TypeTable: "Table", reviewv2.TypeCode: "Code", reviewv2.TypeImages: "Screenshots",
 }
