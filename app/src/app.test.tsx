@@ -3,10 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { inboxGroups } from "./inbox";
-import { App, jobModel } from "./app";
+import { App } from "./app";
 import { ReviewSettingsForm } from "./desktop/reviews";
 import { useLocation } from "./location";
-import { appBase, cost, filtered, type Entry, type Clone, type Job } from "./api";
+import { appBase, cost, filtered, jobModel, type Entry, type Clone, type Job } from "./api";
 import { openExternal } from "./outside-links";
 import { forgetLastRows } from "./shortcuts";
 

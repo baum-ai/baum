@@ -182,6 +182,7 @@ import {
   type Snapshot,
   type Job,
   type LiveSession,
+  jobModel,
 } from "./api";
 import { useModal } from "./modal";
 import { PageRead, ReadFailed, RetryButton, readState } from "./page-state";
@@ -3004,14 +3005,6 @@ function JobRow({
       ) : null}
     </li>
   );
-}
-
-/** The model a job ran: the one chosen, else, for the agent's default, the
- *  one its calls reported; empty while neither is known. */
-export function jobModel(job: Job): string {
-  if (job.model) return job.model;
-  const reported = (job.accounting?.attempts ?? []).map((a) => a.model).filter(Boolean);
-  return reported.at(-1) ?? "";
 }
 
 function repositoryList(names: string[]) {

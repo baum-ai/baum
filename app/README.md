@@ -1583,7 +1583,7 @@ jobs and finished ones a page of 50 at a time (`GET api/jobs?limit=&before=`, **
 starting again from the newest page when the jobs change more than a page since; a transcript page
 for a job the current jobs lack reads it with `GET api/jobs/{id}`. Each row shows the job's
 tokens, its cost when known, and the model it ran: the one chosen, else, for the agent's default,
-the one its calls reported (`jobModel`). Existing reviews stay readable
+the one its calls reported (`jobModel` in `src/api.ts`). Existing reviews stay readable
 while regeneration runs. A PR page uses the queue’s active job for that
 repository and PR across registered clones, showing queued/running progress
 and cancellation even before its first document exists. Duplicate generation
@@ -1599,7 +1599,7 @@ is a draft; before that it keeps the facts view. A page with a saved version
 keeps showing it until the new one is saved; it offers no view of the draft.
 The job's line above it names its step in words: gathering the evidence,
 mapping the changes, writing the sections or the context, and checking
-what the agent wrote (`reviewPhase`).
+what the agent wrote (`reviewPhase` in `src/fix.tsx`).
 A draft is never a version: no version menu or
 retry, and nothing is read or written under its number. A version published
 without some sections' details or without its context says so in a notice

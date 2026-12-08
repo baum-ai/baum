@@ -51,6 +51,21 @@ export const phases: Record<string, string> = {
  *  to the daemon, or refused with the reason in words. */
 export type FixState = { starting: boolean; error: string };
 
+/** The steps of a review job the daemon names by a word, in words; a staged
+ *  or tile review names its other steps in words itself. */
+const reviewPhases: Record<string, string> = {
+  assembling: "Gathering the evidence",
+  validating: "Checking what the agent wrote",
+  publishing: "Saving the new version",
+};
+
+/** What a running review job is doing, in words: a unit's or group's
+ *  checks its pull requests. */
+export function reviewPhase(job: Job) {
+  if (job.phase === "preparing" && job.group) return "Checking the pull requests";
+  return reviewPhases[job.phase] ?? phases[job.phase] ?? job.phase;
+}
+
 /** What a running fix is doing, in words. */
 export function phaseText(job: Job) {
   return job.state === "queued" ? "Queued" : (phases[job.phase] ?? job.phase);

@@ -76,7 +76,7 @@ import {
   type LiveSession,
   type Provenance,
 } from "./api";
-import { FixNotice, FixRuns, type FixState, phases, useDismissedFixes } from "./fix";
+import { FixNotice, FixRuns, type FixState, reviewPhase, useDismissedFixes } from "./fix";
 import { useArchive } from "./up-next";
 import { CloneActions } from "./repositories";
 import { useModal } from "./modal";
@@ -1944,21 +1944,6 @@ export function useJobDraft(
   }, [job?.id, count, tiles, key]);
   return draft;
 }
-/** The steps of a review job the daemon names by a word, in words; a staged
- *  or tile review names its other steps in words itself. */
-const reviewPhases: Record<string, string> = {
-  assembling: "Gathering the evidence",
-  validating: "Checking what the agent wrote",
-  publishing: "Saving the new version",
-};
-
-/** What a running review job is doing, in words: a unit's or group's
- *  checks its pull requests. */
-export function reviewPhase(job: Job) {
-  if (job.phase === "preparing" && job.group) return "Checking the pull requests";
-  return reviewPhases[job.phase] ?? phases[job.phase] ?? job.phase;
-}
-
 /** A new version being generated above the review the reader is on. */
 export function ReviewJob({
   job,

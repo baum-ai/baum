@@ -576,6 +576,14 @@ export type Job = {
   fix_threads?: FixThread[];
   thread_outcomes?: ThreadOutcome[];
 };
+/** The model a job ran: the one chosen, else, for the agent's default, the
+ *  one its calls reported; empty while neither is known. */
+export function jobModel(job: Job): string {
+  if (job.model) return job.model;
+  const reported = (job.accounting?.attempts ?? []).map((a) => a.model).filter(Boolean);
+  return reported.at(-1) ?? "";
+}
+
 /** What a fix was started for. `threads`, when set, identifies the review
  *  threads it addresses. */
 export type FixInputs = {
