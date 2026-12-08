@@ -372,9 +372,9 @@ func TestUnitRunReusesMemberSections(t *testing.T) {
 	f.requireClean(t)
 }
 
-// A group's or unit's saved version with a failed section is completed as a
-// pull request's is: only that section's details are written again, and the
-// result is the same version, stack and all.
+// A group's or unit's saved version with a failed section is completed in
+// place: only that section's details are written again, and the result is
+// the same version, stack and all.
 func TestContinueCompletesAGroupVersion(t *testing.T) {
 	f := newFixture(t)
 	failing := true

@@ -5718,8 +5718,19 @@ manual or automatic, supersedes a queued or running retry at once (`cancelled`,
 for the automatic scheduler. A section that fails again stays `failed`. A
 failed retry's notice is `details_failed`; a completed one has none.
 
+A retry of a `baum.review/2` version (its metadata's schema) runs the levels
+(`completeV2Details`) with the version itself as the previous version: its complete sections and their
+tiles are reused without a call, so the map, the failed sections, their
+tiles, the context and the overview run, under the prompts in use now (the
+staged prompts' digest is not compared). Only the failed sections the new run
+wrote complete over the same hunks, and the tiles they own, are spliced into
+the version's latest bytes by ID (`spliceV2Sections`); its overview, other
+sections and metadata stay, and the write is fenced and retried on a
+conflict as described above.
+
 A group's or unit's Retry (`{"group", "kind": "details", "version"}`) completes
-its staged `baum.review/1` version instead (`completeStaged`). A retry whose
+its staged `baum.review/1` version instead (`completeStaged`), as groups
+and units are still written in stages. A retry whose
 review prompts changed since the version (its recorded prompt digest differs
 from the prompts the run would send, `generate.ErrPromptsChanged`) fails
 before any model call with the reason `prompts_changed`, which the app shows
@@ -5735,17 +5746,6 @@ write splices the sections it wrote into the latest bytes by ID
 `ValidateStored` and replaces the version in place with
 `reviewgroups.Store.CompleteCurrent`, fenced and retried on a conflict as
 above. It never writes the outline or the context again.
-
-A retry of a `baum.review/2` version (its metadata's schema) runs the levels
-instead (`completeV2Details`), whatever the tile reviews setting is now, with
-the version itself as the previous version: its complete sections and their
-tiles are reused without a call, so the map, the failed sections, their
-tiles, the context and the overview run, under the prompts in use now (the
-staged prompts' digest is not compared). Only the failed sections the new run
-wrote complete over the same hunks, and the tiles they own, are spliced into
-the version's latest bytes by ID (`spliceV2Sections`); its overview, other
-sections and metadata stay, and the write is fenced and retried on a
-conflict as a staged retry's is.
 
 `Queue.SubmitAutomatic` is how the automatic scheduler (see "Automatic
 generation") queues a job nobody confirmed. It prepares the item like a
