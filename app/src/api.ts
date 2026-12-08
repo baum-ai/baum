@@ -45,7 +45,8 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
     id: "session",
     one: "Agent session",
     name: "Agent sessions",
-    detail: "A session's goal and the pull requests it opened or committed to.",
+    detail:
+      "A session's goal and the pull requests it opened or committed to. Off hides this repository's session units; Extract session goals in Settings › Reviews stops reading goals everywhere.",
   },
   {
     id: "feature",
@@ -1160,6 +1161,9 @@ export type PullRequestDecisions = {
  *  reviews' harness; an empty `model` is the harness's default. */
 export type DecisionSettings = {
   enabled: boolean;
+  /** Whether the goal of each agent session is extracted, for session
+   *  units; absent (an older daemon) is on. */
+  scope?: boolean;
   backend: string;
   model: string;
   /** The reasoning effort; empty or absent is the agent's own. */

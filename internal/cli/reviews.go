@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/baum-ai/baum/internal/automatic"
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/generate"
@@ -36,6 +37,12 @@ type reviewSettings struct {
 	FixEffort  string `json:"fix_effort"`
 	// FixNetwork is whether the fix agent's commands get network access.
 	FixNetwork bool `json:"fix_network"`
+	// UnitBackend, UnitModel and UnitEffort are the agent of unit reviews,
+	// a review unit's or a group's: empty when they follow the reviews. An
+	// empty UnitModel with a UnitBackend is that agent's default.
+	UnitBackend string `json:"unit_backend"`
+	UnitModel   string `json:"unit_model"`
+	UnitEffort  string `json:"unit_effort"`
 	// DecisionsChosenBackend and DecisionsModel are the data extraction
 	// backend and model the app chose, decision capture's and the feature
 	// log's: empty for the reviews' backend and its default model.
@@ -95,6 +102,15 @@ func newReviewsCommand() *cobra.Command {
 		if prefs.FixEffort != nil {
 			settings.FixEffort = *prefs.FixEffort
 		}
+		if prefs.UnitBackend != nil {
+			settings.UnitBackend = string(*prefs.UnitBackend)
+		}
+		if prefs.UnitModel != nil {
+			settings.UnitModel = *prefs.UnitModel
+		}
+		if prefs.UnitEffort != nil {
+			settings.UnitEffort = *prefs.UnitEffort
+		}
 		if prefs.Decisions.Effort != nil {
 			settings.DecisionsEffort = *prefs.Decisions.Effort
 		}
@@ -107,7 +123,7 @@ func newReviewsCommand() *cobra.Command {
 		settings.DecisionsBackend, settings.DecisionsEffectiveModel, settings.DecisionsModelIgnored = effective.Backend, effective.Model, effective.Ignored
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(settings)
 	}}
-	set := &cobra.Command{Use: "set", Short: "Change the backend, model and reasoning effort of reviews, fixes and data extraction, automatic generation or which pull requests it covers", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	set := &cobra.Command{Use: "set", Short: "Change the backend, model and reasoning effort of reviews, fixes, unit reviews and data extraction, automatic generation or which pull requests it covers", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		flags := cmd.Flags()
 		var backend *config.Backend
 		if flags.Changed("backend") {
@@ -140,6 +156,17 @@ func newReviewsCommand() *cobra.Command {
 					return e
 				}
 				decisionsBackend = &b
+			}
+		}
+		// The unit reviews' agent changes as PUT /api/automatic changes it.
+		var unit automatic.PreferencesInput
+		for _, f := range []struct {
+			flag   string
+			target **string
+		}{{"unit-backend", &unit.UnitBackend}, {"unit-model", &unit.UnitModel}, {"unit-effort", &unit.UnitEffort}} {
+			if flags.Changed(f.flag) {
+				v, _ := flags.GetString(f.flag)
+				*f.target = &v
 			}
 		}
 		var pullRequests *string
@@ -230,6 +257,11 @@ func newReviewsCommand() *cobra.Command {
 			if invalid = next.ValidateChange(p); invalid != nil {
 				return p
 			}
+			if unit != (automatic.PreferencesInput{}) {
+				if next, invalid = automatic.EditPreferences(next, unit); invalid != nil {
+					return p
+				}
+			}
 			return next
 		})
 		if e != nil {
@@ -249,6 +281,9 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().String("effort", "", "reasoning effort for reviews: "+efforts+" (empty uses the agent's own)")
 	set.Flags().Bool("fix-network", true, "whether the fix agent's commands get network access")
 	set.Flags().String("fix-effort", "", "reasoning effort for fixes: "+efforts+" (empty uses the fix agent's own)")
+	set.Flags().String("unit-backend", "", "agent of unit reviews, a review unit's or a group's: claude or codex (empty follows reviews again)")
+	set.Flags().String("unit-model", "", "model for unit reviews (empty uses the unit agent's default)")
+	set.Flags().String("unit-effort", "", "reasoning effort for unit reviews: "+efforts+" (empty uses the unit agent's own)")
 	set.Flags().String("decisions-effort", "", "reasoning effort for data extraction: "+efforts+" (empty uses the agent's own)")
 	set.Flags().Bool("automatic", true, "generate reviews automatically (--automatic=false turns it off)")
 	set.Flags().String("pull-requests", "", "which pull requests get automatic reviews: authored, requested, both, all, or inboxes (those in a saved inbox with automatic reviews on)")

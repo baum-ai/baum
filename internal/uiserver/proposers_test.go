@@ -396,6 +396,13 @@ func proposalCases() []proposalCase {
 		route:  fixed("PUT", "/api/settings/decisions", `{"enabled":false,"backend":"","model":"haiku","effort":""}`),
 		change: fixed("PUT", "/api/settings/decisions", `{"enabled":true,"backend":"codex","model":"","effort":""}`),
 	}, {
+		name: "session scope", page: settingsAt("reviews"), tool: "propose_decision_capture", args: map[string]any{"scope": false},
+		route:  fixed("PUT", "/api/settings/decisions", `{"enabled":true,"scope":false,"backend":"","model":"","effort":""}`),
+		change: fixed("PUT", "/api/settings/decisions", `{"enabled":true,"scope":true,"backend":"codex","model":"","effort":""}`),
+	}, {
+		name: "unit reviews", page: settingsAt("reviews"), tool: "propose_unit_reviews", args: map[string]any{"backend": "codex", "model": "", "effort": "high"},
+		route:  fixed("PUT", "/api/automatic", `{"unit_backend":"codex","unit_model":"","unit_effort":"high"}`),
+		change: fixed("PUT", "/api/automatic", `{"unit_backend":"claude"}`)}, {
 		name: "fixes", page: settingsAt("fixes"), tool: "propose_fixes", args: map[string]any{"backend": "codex", "model": "gpt-5", "effort": "low"},
 		route:  fixed("PUT", "/api/automatic", `{"fix_backend":"codex","fix_model":"gpt-5","fix_effort":"low"}`),
 		change: fixed("PUT", "/api/automatic", `{"fix_backend":"claude"}`),

@@ -1158,9 +1158,11 @@ it("saves each review setting as it changes", async () => {
   const puts = stubAutomatic();
   await act(async () => root.render(<App />));
   const section = () => node.querySelector('[aria-labelledby="settings-reviews-heading"]')!;
-  // "auto" shows as the harness it runs first, with that harness's default model.
+  // "auto" shows as the harness it runs first, at that agent's own default model.
   expect(node.querySelector<HTMLSelectElement>("#review-agent")!.value).toBe("claude");
-  expect(node.querySelector<HTMLSelectElement>("#review-model")!.value).toBe("claude-haiku-5-5");
+  const reviewModel = node.querySelector<HTMLSelectElement>("#review-model")!;
+  expect(reviewModel.value).toBe("");
+  expect(reviewModel.selectedOptions[0]!.textContent).toBe("Agent default");
   const global = node.querySelector<HTMLSelectElement>("#review-automatic")!;
   // A daemon that sends no `updates` reviews every push.
   expect([...global.options].map((o) => o.textContent)).toEqual([
@@ -1209,9 +1211,9 @@ it("saves each review setting as it changes", async () => {
       pull_requests: "all",
     },
   });
-  // A new agent starts at its default model.
+  // A new agent starts at its default model, saved as none.
   await choose(node.querySelector<HTMLSelectElement>("#review-agent")!, "codex");
-  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "gpt-6-luna" });
+  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "" });
   // A custom model saves once the field is left, not on every key.
   await choose(node.querySelector<HTMLSelectElement>("#review-model")!, "\u0000custom");
   const count = puts.length;
@@ -1226,6 +1228,23 @@ it("saves each review setting as it changes", async () => {
   expect(puts.length).toBe(count);
   await act(async () => custom.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "gpt-6-terra" });
+});
+it("shows a review agent with no saved model at the agent's default", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, { backend: "codex", model: "" });
+  await act(async () => root.render(<App />));
+  expect(node.querySelector<HTMLSelectElement>("#review-agent")!.value).toBe("codex");
+  const model = node.querySelector<HTMLSelectElement>("#review-model")!;
+  expect(model.value).toBe("");
+  expect(model.selectedOptions[0]!.textContent).toBe("Agent default");
+  expect(node.querySelector('[aria-label="Custom model"]')).toBeNull();
+  // The default keeps an effort: the agent's default model takes the standard levels.
+  await choose(
+    node.querySelector<HTMLSelectElement>('select[aria-label="Review reasoning effort"]')!,
+    "high",
+  );
+  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "", effort: "high" });
 });
 it("chooses a separate agent and model for fixes", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=fixes");
@@ -1249,8 +1268,12 @@ it("chooses a separate agent and model for fixes", async () => {
   await choose(agent, "claude");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/automatic",
-    body: { fix_backend: "claude", fix_model: "claude-haiku-5-5", fix_effort: "" },
+    body: { fix_backend: "claude", fix_model: "", fix_effort: "" },
   });
+  // No model of its own is the agent's default, which is what runs.
+  expect(node.querySelector<HTMLSelectElement>("#fix-model")!.selectedOptions[0]!.textContent).toBe(
+    "Agent default",
+  );
   await choose(node.querySelector<HTMLSelectElement>("#fix-model")!, "claude-opus-5-5");
   expect(puts.at(-1)!.body).toEqual({
     fix_backend: "claude",
@@ -1485,12 +1508,12 @@ it("saves one change at a time and only the newest of those made meanwhile", asy
   await choose(agent, "codex");
   // The first save is still running, so nothing else is sent yet.
   expect(puts.map((p) => p.body)).toEqual([
-    { fix_backend: "claude", fix_model: "claude-haiku-5-5", fix_effort: "" },
+    { fix_backend: "claude", fix_model: "", fix_effort: "" },
   ]);
   await act(async () => held.shift()!());
   expect(puts.map((p) => p.body).at(-1)).toEqual({
     fix_backend: "codex",
-    fix_model: "gpt-6-luna",
+    fix_model: "",
     fix_effort: "",
   });
   expect(puts).toHaveLength(2);
@@ -2162,7 +2185,7 @@ it("shows a saved extraction model the agent ignores, and lets it be replaced", 
   await choose(section.querySelector<HTMLSelectElement>("#decisions-model")!, "gpt-6-luna");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "", effort: "" },
+    body: { enabled: true, scope: true, backend: "", model: "", effort: "" },
   });
 });
 it("says when the harness extraction uses could not be determined in time", async () => {
@@ -2202,12 +2225,12 @@ it("saves the data extraction switch and model as they change", async () => {
   await choose(model(), "gpt-6.1-sol");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "gpt-6.1-sol", effort: "" },
+    body: { enabled: true, scope: true, backend: "", model: "gpt-6.1-sol", effort: "" },
   });
   await act(async () => section().querySelector<HTMLInputElement>("#decisions-enabled")!.click());
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: false, backend: "", model: "gpt-6.1-sol", effort: "" },
+    body: { enabled: false, scope: true, backend: "", model: "gpt-6.1-sol", effort: "" },
   });
   expect(model().disabled).toBe(true);
 });
@@ -2228,7 +2251,7 @@ it("chooses the data extraction agent apart from the reviews'", async () => {
   await choose(agent, "claude");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "claude", model: "", effort: "" },
+    body: { enabled: true, scope: true, backend: "claude", model: "", effort: "" },
   });
   expect(section.querySelector<HTMLSelectElement>("#decisions-model")!.value).toBe(
     "claude-haiku-5-5",
@@ -2264,6 +2287,7 @@ it("chooses a Claude Code configuration directory for extraction with its own ag
     path: "/s/test-ns/api/settings/decisions",
     body: {
       enabled: true,
+      scope: true,
       backend: "claude",
       model: "",
       effort: "",
@@ -2290,7 +2314,7 @@ it("goes back to the reviews' agent from a chosen one", async () => {
   // The empty backend is sent, not left out, so the daemon clears the saved one.
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "", effort: "" },
+    body: { enabled: true, scope: true, backend: "", model: "", effort: "" },
   });
   expect(agent.value).toBe("");
 });
@@ -2314,7 +2338,7 @@ it("saves a reasoning effort per use case", async () => {
   await pick("Extraction reasoning effort", "low");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "", effort: "low" },
+    body: { enabled: true, scope: true, backend: "", model: "", effort: "low" },
   });
   await pick("Review reasoning effort", "");
   expect(puts.at(-1)!.body).toMatchObject({ effort: "" });
@@ -2336,7 +2360,7 @@ it("offers a fix effort only with a fix agent of its own", async () => {
   );
   expect(puts.at(-1)!.body).toEqual({
     fix_backend: "codex",
-    fix_model: "gpt-6-luna",
+    fix_model: "",
     fix_effort: "medium",
   });
   // Following the reviews again drops the fix effort with the agent.
@@ -2372,6 +2396,49 @@ it("chooses the unit reviews' agent and model, following the reviews' until chos
   // Following the reviews again drops the model and effort with the agent.
   await choose(agent, "");
   expect(puts.at(-1)!.body).toEqual({ unit_backend: "", unit_model: "", unit_effort: "" });
+});
+it("shows a unit agent with no model of its own at the agent's default", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, {
+    backend: "claude",
+    model: "claude-sonnet-5-5",
+    unit_backend: "codex",
+    unit_model: "",
+  });
+  await act(async () => root.render(<App />));
+  const model = node.querySelector<HTMLSelectElement>("#unit-model")!;
+  expect(model.value).toBe("");
+  expect(model.selectedOptions[0]!.textContent).toBe("Agent default");
+  expect(node.querySelector('[aria-label="Custom model"]')).toBeNull();
+  await choose(model, "gpt-6.1-sol");
+  await choose(model, "");
+  expect(puts.at(-1)!.body).toEqual({ unit_backend: "codex", unit_model: "", unit_effort: "" });
+});
+it("turns session goal extraction off and on, only while capture is on", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, {
+    backend: "codex",
+    model: "gpt-6.1-sol",
+    decisions: { enabled: true, backend: "", model: "", effective_backend: "codex" },
+  });
+  await act(async () => root.render(<App />));
+  const goals = () => node.querySelector<HTMLInputElement>("#decisions-scope")!;
+  // Absent, as from an older daemon, is on.
+  expect(goals().checked).toBe(true);
+  expect(goals().closest(".settings-row")!.textContent).toContain(
+    "Turned off, existing session units stay but are no longer updated.",
+  );
+  await act(async () => goals().click());
+  expect(puts.at(-1)).toEqual({
+    path: "/s/test-ns/api/settings/decisions",
+    body: { enabled: true, scope: false, backend: "", model: "", effort: "" },
+  });
+  expect(goals().checked).toBe(false);
+  await act(async () => node.querySelector<HTMLInputElement>("#decisions-enabled")!.click());
+  expect(goals().disabled).toBe(true);
+  expect(puts.at(-1)!.body).toMatchObject({ enabled: false, scope: false });
 });
 it("says when the reviews' agent cannot extract", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
@@ -2410,7 +2477,7 @@ it("types a custom data extraction model", async () => {
   await act(async () => custom.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "gpt-6-custom", effort: "" },
+    body: { enabled: true, scope: true, backend: "", model: "gpt-6-custom", effort: "" },
   });
 });
 it("puts the saved data extraction model back when the custom field is left empty", async () => {
