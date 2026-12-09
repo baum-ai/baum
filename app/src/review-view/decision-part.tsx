@@ -1,5 +1,6 @@
 import pluralize from "pluralize";
-import { useId } from "react";
+import { useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@baum/viewer/components/classnames";
 import { InlineMarkdown, Markdown } from "@baum/viewer/components/markdown";
 import { JumpLink } from "@baum/viewer/components/review-parts";
@@ -13,6 +14,10 @@ import {
   type Tone,
 } from "@baum/viewer/review-document";
 import type { Selection } from "@baum/viewer/review-selection";
+import { citesData } from "../comment-at";
+import { MenuButton, useContextMenu, type MenuItem } from "../context-menu";
+import { firstSentence } from "../pending-review-model";
+import { useTileHost } from "../tiles/host";
 import { useAfterSteps } from "../up-next";
 import {
   decisionChecks,
@@ -50,6 +55,67 @@ const ROW =
   "grid gap-x-4 gap-y-0.5 px-4 py-2.5 @2xl:grid-cols-[7rem_minmax(0,1fr)_auto] @2xl:items-baseline";
 const ROW_LABEL = "text-xs font-medium tracking-[0.08em] uppercase";
 
+/** A point or a risk of the list. Its menu (the ⋯, or a right click) offers
+ *  Add as comment: a comment on it (a risk, or a point's section, placed on
+ *  the code it cites, as `commentAt` reads the row's marks) written with its
+ *  text, in the Comments tab, to edit before saving. */
+function CheckRow({
+  check,
+  label,
+  ink,
+  text,
+  marks,
+  commentable,
+  link,
+}: {
+  check: "point" | "risk";
+  label: string;
+  ink: string;
+  text: string;
+  /** The row's `data-comment-*` marks. */
+  marks: Record<`data-comment-${string}`, string | undefined>;
+  commentable: boolean;
+  link: ReactNode;
+}) {
+  const host = useTileHost();
+  const menu = useContextMenu();
+  const row = useRef<HTMLLIElement>(null);
+  const hasMenu = commentable && Boolean(host.commentAt);
+  const items = (at: Element | null = row.current): MenuItem[] => {
+    const start = hasMenu && at ? host.commentAt?.(at) : null;
+    return start ? [{ label: "Add as comment", onSelect: () => start(text) }] : [];
+  };
+  const name = firstSentence(text.trim()) || label;
+  return (
+    <li
+      ref={row}
+      data-check={check}
+      data-list-row=""
+      {...marks}
+      className={ROW}
+      onContextMenu={
+        hasMenu ? (event) => menu.open(event, items(event.target as Element), name) : undefined
+      }
+    >
+      <span className={cn(ROW_LABEL, ink)}>{label}</span>
+      <span className="min-w-0 text-base leading-[1.55] text-primary">
+        <InlineMarkdown>{text}</InlineMarkdown>
+      </span>
+      {link || hasMenu ? (
+        <span className="flex items-center gap-1 justify-self-start @2xl:justify-self-end">
+          {link}
+          {hasMenu ? (
+            <span className="-my-1.5 inline-flex">
+              <MenuButton label={name} items={() => items()} menu={menu} />
+            </span>
+          ) : null}
+        </span>
+      ) : null}
+      {menu.menu ? createPortal(menu.menu, document.body) : null}
+    </li>
+  );
+}
+
 /** What to decide, first on the Overview: the verdict (its two words and its
  *  sentence) beside the risk score, then what to check before merging (the
  *  verdict's points and the open risks of the sections rated medium or
@@ -58,15 +124,18 @@ const ROW_LABEL = "text-xs font-medium tracking-[0.08em] uppercase";
  *  shows it, points or not.
  *
  *  `listed` is false on a brief, whose one section is on the Overview
- *  itself: its risks are right below, so the list keeps to the points. */
+ *  itself: its risks are right below, so the list keeps to the points.
+ *  `commentable` is false on an earlier version, which takes no comment. */
 export function DecisionPart({
   review,
   listed,
+  commentable,
   titleOf,
   select,
 }: {
   review: ReviewV2;
   listed: boolean;
+  commentable: boolean;
   titleOf: (id: string) => string | undefined;
   select: (selection: Selection) => void;
 }) {
@@ -154,20 +223,26 @@ export function DecisionPart({
     const tier = TIER[risk.tier] ?? TIER.low!;
     const title = titleOf(section);
     return (
-      <li key={risk.id} data-check="risk" className={ROW}>
-        <span className={cn(ROW_LABEL, tier.ink)}>{tier.label}</span>
-        <span className="min-w-0 text-base leading-[1.55] text-primary">
-          <InlineMarkdown>{risk.text}</InlineMarkdown>
-        </span>
-        {title ? (
-          <JumpLink
-            className="justify-self-start @2xl:justify-self-end"
-            onClick={() => select({ kind: "risk", section, id: risk.id })}
-          >
-            <InlineMarkdown>{title}</InlineMarkdown> →
-          </JumpLink>
-        ) : null}
-      </li>
+      <CheckRow
+        key={risk.id}
+        check="risk"
+        label={tier.label}
+        ink={tier.ink}
+        text={risk.text}
+        marks={{
+          "data-comment-risk": risk.id,
+          "data-comment-title": firstSentence(risk.text.trim()),
+          "data-comment-cites": citesData(risk.cites),
+        }}
+        commentable={commentable}
+        link={
+          title ? (
+            <JumpLink onClick={() => select({ kind: "risk", section, id: risk.id })}>
+              <InlineMarkdown>{title}</InlineMarkdown> →
+            </JumpLink>
+          ) : null
+        }
+      />
     );
   };
   return (
@@ -230,20 +305,22 @@ export function DecisionPart({
                   .some((next) => next.section === point.section);
                 const title = listed && point.section && !later ? titleOf(point.section) : "";
                 return (
-                  <li key={`point-${at}`} data-check="point" className={ROW}>
-                    <span className={cn(ROW_LABEL, "text-status-caution")}>Before merging</span>
-                    <span className="min-w-0 text-base leading-[1.55] text-primary">
-                      <InlineMarkdown>{point.text}</InlineMarkdown>
-                    </span>
-                    {title && point.section ? (
-                      <JumpLink
-                        className="justify-self-start @2xl:justify-self-end"
-                        onClick={() => select({ kind: "section", id: point.section! })}
-                      >
-                        <InlineMarkdown>{title}</InlineMarkdown> →
-                      </JumpLink>
-                    ) : null}
-                  </li>
+                  <CheckRow
+                    key={`point-${at}`}
+                    check="point"
+                    label="Before merging"
+                    ink="text-status-caution"
+                    text={point.text}
+                    marks={{ "data-comment-section": point.section }}
+                    commentable={commentable}
+                    link={
+                      title && point.section ? (
+                        <JumpLink onClick={() => select({ kind: "section", id: point.section! })}>
+                          <InlineMarkdown>{title}</InlineMarkdown> →
+                        </JumpLink>
+                      ) : null
+                    }
+                  />
                 );
               })}
               {risks.map(riskRow)}

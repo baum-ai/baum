@@ -82,7 +82,13 @@ export function OverviewTab({
           <Markdown className={cn(PROSE, "text-lg leading-[1.6]")}>{review.summary.text}</Markdown>
         </div>
       ) : null}
-      <DecisionPart review={review} listed={!brief} titleOf={titleOf} select={context.select} />
+      <DecisionPart
+        review={review}
+        listed={!brief}
+        commentable={!historical}
+        titleOf={titleOf}
+        select={context.select}
+      />
       {section ? (
         <>
           <div data-brief-section="">

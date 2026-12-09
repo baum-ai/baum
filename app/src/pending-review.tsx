@@ -439,9 +439,16 @@ function SaidBefore({ review }: { review: SentReview & { current: boolean } }) {
   );
 }
 
-/** A comment being written: a new one on `target`, or an edit of `id`. */
+/** A comment being written: a new one on `target` (starting from `body`,
+ *  as Add as comment on a risk starts it), or an edit of `id`. */
 export type Composer =
-  | { kind: "new"; target: CommentTarget; place: CommentPlace | null; head: string }
+  | {
+      kind: "new";
+      target: CommentTarget;
+      place: CommentPlace | null;
+      head: string;
+      body?: string;
+    }
   | { kind: "edit"; id: string };
 
 /** The icon beside a comment: what it is on. */
@@ -558,12 +565,14 @@ export function CommentsPane({
           <div className="review-thread-compose">
             {adding ? (
               <CommentBox
+                // A comment started from other text starts its box afresh.
+                key={adding.body ?? ""}
                 label={
                   adding.target.kind === "general" ? "Comment" : `Comment on ${adding.target.title}`
                 }
                 target={adding.target}
                 where={placeText(adding.place)}
-                initial=""
+                initial={adding.body ?? ""}
                 save={(body) => {
                   draft.add(adding.target, adding.place, adding.head, body);
                   setComposer(null);
@@ -712,7 +721,13 @@ function CommentBox({
 }) {
   const [body, setBody] = useState(initial);
   const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => box.current?.focus(), []);
+  // The caret goes after what is already written, ready to add to it.
+  useEffect(() => {
+    const field = box.current;
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, []);
   const done = () => {
     if (body.trim()) save(body.trim());
   };

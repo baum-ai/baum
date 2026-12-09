@@ -763,8 +763,8 @@ export function LocalReview({
             const { viewedDocument, commentOn } = latestHost.current;
             const start = commentAt(viewedDocument ?? null, at, commentOn, window.getSelection());
             if (!start) return null;
-            return () => {
-              setComposer({ kind: "new", ...start });
+            return (body?: string) => {
+              setComposer({ kind: "new", ...start, ...(body ? { body } : {}) });
               setRevealComments((n) => n + 1);
             };
           }
