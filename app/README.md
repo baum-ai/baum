@@ -3685,8 +3685,9 @@ builds the rail's model (the sections and the file list) from it.
   table. Three more native types: a `path` is one thing's path as a line
   with a dot for each step (a `new` step has a filled dot and a New mark), a
   dashed drop under a step for each way it can end (`exits`, in the colour of
-  their tone), a dashed bracket under the line for a `skip` that rejoins
-  later and a thicker stretch of the line for the `band` of steps that share
+  their tone), a dashed bracket under the exits for a `skip` that rejoins
+  later (its legs near the edges of the steps it leaves and rejoins, clear of
+  their exits' text; skips that share a step sit one under the other) and a thicker stretch of the line for the `band` of steps that share
   something; a step with `more` opens its detail under the path as a flow's
   does, and a narrow tile is a numbered list with the exits and skips under
   their step and the band a shaded block. A `graph` is boxes and labelled

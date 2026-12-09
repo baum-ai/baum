@@ -501,6 +501,38 @@ const pathArchive: Sample = {
   expect: "valid",
 };
 
+const pathSkipOverExits: Sample = {
+  id: "dg_path_skip_over_exits",
+  type: "path",
+  title: "How a turn reaches the output",
+  placement: SECTION,
+  data: {
+    source: [],
+    steps: [
+      { title: "Inside the sequence range" },
+      { title: "Role is selected" },
+      { title: "Has something to show", tone: "new" },
+      { title: "Counted as matching" },
+      { title: "Cut to first or last N", tone: "new" },
+      { title: "Printed with its number" },
+    ],
+    exits: [
+      { after: 1, label: "Outside from or to", outcome: "dropped, not counted" },
+      { after: 2, label: "Role not asked for", outcome: "dropped, not counted" },
+      {
+        after: 3,
+        label: "Blank or hidden turn",
+        why: "thinking only, empty tool summary, or hidden tool",
+        outcome: "dropped from text output, not counted",
+      },
+      { after: 5, label: "Beyond head or tail", outcome: "dropped but still counted as matching" },
+    ],
+    skips: [{ from: 2, to: 4, label: "JSON output", note: "keeps blank and tool turns" }],
+    band: { from: 1, to: 4, label: "Checked one turn at a time" },
+  },
+  expect: "valid",
+};
+
 const pathInvalid: Sample = {
   id: "dg_path_invalid",
   type: "path",
@@ -738,6 +770,7 @@ export const SAMPLES: Sample[] = [
   pathMinimal,
   pathImport,
   pathArchive,
+  pathSkipOverExits,
   pathInvalid,
   graphMinimal,
   graphLifecycle,

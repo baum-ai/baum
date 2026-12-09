@@ -7,7 +7,7 @@ import { SAMPLES } from "../../gallery/samples";
 import { tileData } from "./document";
 import { review1303 } from "./fixture-1303";
 import { reviewOf, type ViewTile } from "./model";
-import { DecisionDiagram, GraphDiagram, NATIVE, PathDiagram } from "./native-tiles";
+import { DecisionDiagram, GraphDiagram, NATIVE, PathDiagram, skipLevels } from "./native-tiles";
 import { ViewTileCard } from "./view-tile";
 import type { TileContext } from "../tiles/types";
 
@@ -95,8 +95,49 @@ describe("a path", () => {
     const skip = container.querySelector<HTMLElement>('[data-skip="4:6"]')!;
     expect(skip.textContent).toContain("Not baum's to remove");
     expect(skip.textContent).toContain("own or shared worktree: only hidden");
-    expect(skip.style.gridColumn).toBe("4 / 7");
+    const bracket = skip.querySelector<HTMLElement>("[data-skip-bracket]")!;
+    expect(bracket.style.gridColumn).toBe("4 / 7");
     expect(container.querySelector('[data-exits="3"]')?.textContent).toContain("Work at stake");
+  });
+
+  it("puts a skip's label under the exits it passes, its legs clear of their text", async () => {
+    widthOf(900);
+    const container = await render(<PathDiagram data={sample("dg_path_skip_over_exits")} />);
+    const skip = container.querySelector<HTMLElement>('[data-skip="2:4"]')!;
+    const [bracket, label] = [...skip.children] as HTMLElement[];
+    // The bracket runs down through the exits' row; the label is in the row
+    // under it, never beside an exit.
+    expect(bracket!.style.gridRow).toBe("4 / 5");
+    expect(label!.style.gridRow).toBe("5");
+    expect(label!.textContent).toBe("JSON outputkeeps blank and tool turns");
+    for (const exits of container.querySelectorAll<HTMLElement>("[data-exits]"))
+      expect(exits.style.gridRow).toBe("4");
+    // The exits after the step it leaves make room for its leg.
+    expect(container.querySelector<HTMLElement>('[data-exits="2"]')!.style.paddingRight).toBe(
+      "24px",
+    );
+    expect(container.querySelector<HTMLElement>('[data-exits="3"]')!.style.paddingRight).toBe("");
+  });
+
+  it("puts skips that share a step one under the other", () => {
+    expect(
+      skipLevels([
+        { from: 1, to: 3 },
+        { from: 4, to: 6 },
+      ]),
+    ).toEqual([0, 0]);
+    expect(
+      skipLevels([
+        { from: 1, to: 3 },
+        { from: 3, to: 5 },
+      ]),
+    ).toEqual([0, 1]);
+    expect(
+      skipLevels([
+        { from: 2, to: 5 },
+        { from: 3, to: 4 },
+      ]),
+    ).toEqual([0, 1]);
   });
 
   it("opens a step's detail under the path when it is clicked", async () => {
