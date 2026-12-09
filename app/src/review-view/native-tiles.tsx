@@ -1850,15 +1850,48 @@ function ExitText({ exit }: { exit: PathExit }) {
   );
 }
 
+/** How far in from the edge of its first and last step's column a skip's
+ *  legs stand, in pixels: off the step's middle, where its exits drop and
+ *  their text sits. */
+const SKIP_LEG_PX = 12;
+
+/** The level of each skip under the exits, from 0: skips that share a step
+ *  go one under the other, so neither bracket runs through the other's
+ *  label. */
+export function skipLevels(skips: { from: number; to: number }[]): number[] {
+  const levels: number[] = [];
+  skips.forEach((skip, at) => {
+    let level = 0;
+    while (
+      skips
+        .slice(0, at)
+        .some(
+          (other, before) =>
+            levels[before] === level && other.from <= skip.to && skip.from <= other.to,
+        )
+    )
+      level++;
+    levels.push(level);
+  });
+  return levels;
+}
+
 /** The path as one line: each step a dot on it with its name above, each
  *  exit a dashed drop under its step, each skip a dashed bracket under the
- *  line, and the band a thicker stretch of it. */
+ *  exits, and the band a thicker stretch of it. */
 function PathLine({ data, press }: { data: PathData; press: (at: number) => Press }) {
   const count = data.steps.length;
   const exits = data.exits ?? [];
   const skips = data.skips ?? [];
   const { band } = data;
-  // Rows: 1 names, 2 the line, 3 the band's label, 4 exits, 5 skips.
+  const levels = skipLevels(skips);
+  // Rows: 1 names, 2 the line, 3 the band's label, 4 exits, then a row for
+  // each level of skips' labels. A skip's bracket runs down through the
+  // exits and any shallower skips, so it never crosses their text: its legs
+  // stand near the edges of its columns, after the step it leaves and before
+  // the one it rejoins, and the exits there keep clear of them.
+  const leaves = new Set(skips.map((skip) => skip.from));
+  const rejoins = new Set(skips.map((skip) => skip.to));
   return (
     <div
       className="grid min-w-0"
@@ -1930,7 +1963,12 @@ function PathLine({ data, press }: { data: PathData; press: (at: number) => Pres
           <ul
             key={at}
             data-exits={at + 1}
-            style={{ gridColumn: at + 1, gridRow: 4 }}
+            style={{
+              gridColumn: at + 1,
+              gridRow: 4,
+              paddingRight: leaves.has(at + 1) ? SKIP_LEG_PX * 2 : undefined,
+              paddingLeft: rejoins.has(at + 1) ? SKIP_LEG_PX * 2 : undefined,
+            }}
             className="flex min-w-0 flex-col items-center px-0.5 pt-1"
           >
             <li aria-hidden className="flex flex-col items-center">
@@ -1951,30 +1989,30 @@ function PathLine({ data, press }: { data: PathData; press: (at: number) => Pres
       })}
       {skips.map((skip, position) => {
         const span = skip.to - skip.from + 1;
-        // Beside a drop from the same step, or one that arrives at it, the
-        // bracket's leg moves over so the two don't share a line.
-        const nudgeFrom = exits.some((exit) => exit.after === skip.from);
-        const nudgeTo = exits.some((exit) => exit.after === skip.to);
+        const level = levels[position] ?? 0;
+        const columns = `${skip.from} / ${skip.to + 1}`;
+        const leg = `calc(${100 / span}% - ${SKIP_LEG_PX}px)`;
         return (
-          <div
-            key={position}
-            data-skip={`${skip.from}:${skip.to}`}
-            style={{ gridColumn: `${skip.from} / ${skip.to + 1}`, gridRow: "4 / 6" }}
-            className="relative flex min-w-0 flex-col pt-1"
-          >
+          <div key={position} data-skip={`${skip.from}:${skip.to}`} className="contents">
             <div
               aria-hidden
-              style={{
-                marginLeft: `calc(${50 / span}% + ${nudgeFrom ? 12 : 0}px)`,
-                marginRight: `calc(${50 / span}% + ${nudgeTo ? 12 : 0}px)`,
-              }}
-              className="relative min-h-6 flex-1 rounded-b-xl border-x-2 border-b-2 border-dashed border-strong"
+              data-skip-bracket=""
+              style={{ gridColumn: columns, gridRow: `4 / ${5 + level}` }}
+              className="flex min-w-0 flex-col pt-1"
             >
-              <span className="absolute -top-1 -right-[5px]">
-                <DropHead up />
-              </span>
+              <div
+                style={{ marginLeft: leg, marginRight: leg }}
+                className="relative min-h-6 flex-1 rounded-b-xl border-x-2 border-b-2 border-dashed border-strong"
+              >
+                <span className="absolute -top-1 -right-[5px]">
+                  <DropHead up />
+                </span>
+              </div>
             </div>
-            <div className="px-2 pt-1.5 text-center [overflow-wrap:anywhere]">
+            <div
+              style={{ gridColumn: columns, gridRow: 5 + level }}
+              className="min-w-0 px-2 pt-1.5 text-center [overflow-wrap:anywhere]"
+            >
               <InlineMarkdown className="block text-base leading-snug font-semibold text-primary">
                 {skip.label}
               </InlineMarkdown>
