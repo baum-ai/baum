@@ -7,7 +7,15 @@
  *  convention: `cursor-grok-4.5-high-fast` is a Grok model served by Cursor,
  *  and wears Grok's mark, as does a gateway id such as `openai/gpt-5.5`. Anything unrecognised gets no mark rather than a
  *  guess. */
-export type Brand = "claude" | "cursor" | "deepseek" | "gemini" | "grok" | "openai" | "pi";
+export type Brand =
+  | "claude"
+  | "cursor"
+  | "deepseek"
+  | "gemini"
+  | "grok"
+  | "openai"
+  | "opencode"
+  | "pi";
 
 const HARNESS_BRANDS: Record<string, Brand> = {
   claudecode: "claude",
@@ -16,6 +24,7 @@ const HARNESS_BRANDS: Record<string, Brand> = {
   // prompt, reads as a blot at the sizes these rows draw it.
   codex: "openai",
   cursor: "cursor",
+  opencode: "opencode",
   pi: "pi",
   geminicli: "gemini",
   gemini: "gemini",

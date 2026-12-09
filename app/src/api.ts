@@ -934,6 +934,7 @@ const agentNames: Record<string, string> = {
   claude_code: "Claude Code",
   codex: "Codex",
   cursor: "Cursor",
+  opencode: "OpenCode",
 };
 export function agentName(agent: string): string {
   return agentNames[agent] ?? agent;

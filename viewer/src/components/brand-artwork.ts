@@ -9,5 +9,6 @@ export const BRAND_ARTWORK = {
   cursor: "currentColor",
   grok: "currentColor",
   openai: "currentColor",
+  opencode: "currentColor",
   pi: "currentColor",
 } as const satisfies Record<Brand, string>;
