@@ -393,6 +393,36 @@ describe("the Overview", () => {
     expect(railRow(container, title).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("offers Add as comment on a risk, starting the comment on the risk with its text", async () => {
+    const started = vi.fn();
+    const commentAt = vi.fn((_at: Element) => started);
+    const container = await render(
+      <Host>
+        <TileHostContext.Provider value={{ draft: false, commentAt }}>
+          <Page document={review1303()} />
+        </TileHostContext.Provider>
+      </Host>,
+    );
+    const { risks } = decisionChecks(REVIEW_1303);
+    const row = panel(container).querySelector<HTMLElement>(
+      '[aria-label="Check these"] li[data-check="risk"]',
+    )!;
+    expect(row.dataset.commentRisk).toBe(risks[0]!.risk.id);
+    await click(row.querySelector<HTMLElement>('button[aria-label^="Actions for"]')!);
+    const add = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (each) => each.textContent === "Add as comment",
+    )!;
+    await click(add);
+    expect(commentAt).toHaveBeenCalledWith(row);
+    expect(started).toHaveBeenCalledWith(risks[0]!.risk.text);
+  });
+
+  it("offers no row menu where the page takes no comment", async () => {
+    const container = await page();
+    const checks = panel(container).querySelector<HTMLElement>('[aria-label="Check these"]')!;
+    expect(checks.querySelector('button[aria-label^="Actions for"]')).toBeNull();
+  });
+
   it("shows the verdict's line when it has no points, and a safe one by its name", async () => {
     const safe: ReviewV2 = {
       ...REVIEW_1303,

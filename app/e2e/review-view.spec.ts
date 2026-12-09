@@ -1481,6 +1481,33 @@ test("a right click comments on what is under it, on the most precise code", asy
   await expect(composer.locator(".review-comment-where")).toHaveText("remote.go:64");
   await cancel();
 
+  // Add as comment on a risk the Overview lists: the risk's, written with
+  // its text, ready to edit.
+  await open(page, PR7);
+  const check = page.locator("[aria-label='Check these'] li[data-check='risk']").first();
+  const title = (await check.getAttribute("data-comment-title")) ?? "";
+  const card = page.locator("[aria-label='Risk']").first();
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await check.scrollIntoViewIfNeeded();
+    await check.hover();
+    await card.screenshot({ path: join(SHOTS, "add-as-comment-row.png"), animations: "disabled" });
+    await check.getByRole("button", { name: /^Actions for/ }).click();
+    await expect(page.getByRole("menuitem", { name: "Add as comment" })).toBeVisible();
+    await page.screenshot({ path: join(SHOTS, "add-as-comment-menu.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+  }
+  await rightClick(check);
+  await page.getByRole("menuitem", { name: "Add as comment" }).click();
+  await expect(composer).toBeVisible();
+  if (SHOTS)
+    await page.screenshot({ path: join(SHOTS, "add-as-comment-box.png"), animations: "disabled" });
+  await expect(composer.locator(".review-comment-title")).toContainText(title);
+  const box = composer.locator("textarea");
+  await expect(box).toBeFocused();
+  expect((await box.inputValue()).startsWith(title)).toBe(true);
+  await cancel();
+
   // A line of a diff: that line, on what is being read.
   await open(page, `${PR7}&pane=tile&tile=code&tile_item=oss%2Finternal%2Fuiserver%2Fremote.go`);
   const row = page.locator("#review-view-file tr.bg-status-positive-bg[data-new-line]").first();

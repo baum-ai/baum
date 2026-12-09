@@ -3398,8 +3398,11 @@ builds the rail's model (the sections and the file list) from it.
   sections still in the code that are above low, the most severe first, each
   opening its section at the risk. The low risks are folded under their count
   ("7 low risks in 5 sections"), since most risks are low and the list is for
-  what needs a look. Last comes why the score is what it is (`risk_why`, or
-  else the score's first reason). The risks still stand on their sections; a
+  what needs a look. A point's or a risk's menu (its ⋯, or a right click)
+  offers **Add as comment**, which opens the Comments tab on it (the risk, or
+  the point's section, placed on the code it cites) with its text already
+  written, to edit before saving; an earlier version offers none. Last comes
+  why the score is what it is (`risk_why`, or else the score's first reason). The risks still stand on their sections; a
   brief lists none here, since its section is on the same page. A ticked step
   is saved in the inbox's record (`steps`, by pull request, each step by its
   text, so a new version that keeps a step word for word keeps its tick) by
