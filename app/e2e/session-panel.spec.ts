@@ -200,14 +200,20 @@ test("the panel follows the page the person has open", async ({ page }) => {
   await page.getByRole("button", { name: /^Session panel/ }).click();
   await expect(page.getByTestId("session-panel-page")).toHaveText("Settings · Session panel");
   await expect.poll(() => reported.at(-1)).toEqual({ page: "settings", section: "panel" });
-  // The page scrolls clear of the panel: the section's footnote comes into
-  // view above it.
-  const section = page.getByRole("heading", { name: "Session panel", exact: true });
-  await section.scrollIntoViewIfNeeded();
-  const footnote = page.getByText("Agent and access changes apply to the next session you start");
-  await footnote.scrollIntoViewIfNeeded();
-  const panelTop = (await panel(page).boundingBox())!.y;
-  expect((await footnote.boundingBox())!.y + 10).toBeLessThan(panelTop);
+  // From the foot, the page scrolls clear of the panel: the section's
+  // footnote comes into view above it.
+  await page.getByRole("button", { name: "Bottom", exact: true }).click();
+  await expect(panel(page)).toHaveAttribute("data-position", "bottom");
+  try {
+    const section = page.getByRole("heading", { name: "Session panel", exact: true });
+    await section.scrollIntoViewIfNeeded();
+    const footnote = page.getByText("Agent and access changes apply to the next session you start");
+    await footnote.scrollIntoViewIfNeeded();
+    const panelTop = (await panel(page).boundingBox())!.y;
+    expect((await footnote.boundingBox())!.y + 10).toBeLessThan(panelTop);
+  } finally {
+    await page.getByRole("button", { name: "Right", exact: true }).click();
+  }
 
   // ⌘K (Ctrl+K here) hides it as the key does.
   await page.keyboard.press("Control+k");
@@ -244,7 +250,7 @@ test("from the top, the panel leaves the pull request's bar in view", async ({ p
       fetch("api/settings/panel", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ position: "bottom" }),
+        body: JSON.stringify({ position: "right" }),
       }),
     );
   }
@@ -382,7 +388,7 @@ test("a menu opened beside the panel draws over it, and the panel stays open", a
       fetch("api/settings/panel", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ position: "bottom" }),
+        body: JSON.stringify({ position: "right" }),
       }),
     );
   }

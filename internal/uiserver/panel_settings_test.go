@@ -52,7 +52,7 @@ func TestPanelSettingsRoundTrip(t *testing.T) {
 		return panel
 	}
 	server, registry, closeFirst := start()
-	if got := call(server, "GET", "", 200); got != (repos.Panel{Agent: "claude-code", Mode: "auto", Position: "bottom", AgentSource: "fix", ModelSource: "fix"}) {
+	if got := call(server, "GET", "", 200); got != (repos.Panel{Agent: "claude-code", Mode: "auto", Position: "right", AgentSource: "fix", ModelSource: "fix"}) {
 		t.Fatalf("defaults: %#v", got)
 	}
 	if got := call(server, "PUT", `{"mode":"full"}`, 200); got.Mode != "full" {

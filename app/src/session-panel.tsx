@@ -563,7 +563,7 @@ function SessionPanel({
   go: (href: string) => void;
 }) {
   const sideFits = useSideFits();
-  const chosen = settings?.position ?? "bottom";
+  const chosen = settings?.position ?? "right";
   // A window too narrow for the panel beside the page opens it from the foot.
   const position = (chosen === "left" || chosen === "right") && !sideFits ? "bottom" : chosen;
   const side = position === "left" || position === "right";

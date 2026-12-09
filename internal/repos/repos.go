@@ -360,7 +360,7 @@ func (l LabsPreferences) SyncOn() bool { return l.Sync != nil && *l.Sync }
 // PanelPreferences are the session panel's defaults. An empty Agent follows
 // the fix agent, model included; a nil Model is the fix agent's model when
 // Agent is that agent, else the agent's own default. An empty Mode is
-// PanelModeAuto and an empty Position PanelBottom.
+// PanelModeAuto and an empty Position PanelRight.
 type PanelPreferences struct {
 	Agent    string  `json:"agent,omitempty"`
 	Model    *string `json:"model,omitempty"`
@@ -408,7 +408,7 @@ func (p Preferences) ResolvePanel(review config.Config) Panel {
 	case config.BackendClaude:
 		fixModel = fix.Model
 	}
-	out := Panel{Agent: fixAgent, Model: fixModel, Mode: cmp.Or(p.Panel.Mode, PanelModeAuto), Position: cmp.Or(p.Panel.Position, PanelBottom),
+	out := Panel{Agent: fixAgent, Model: fixModel, Mode: cmp.Or(p.Panel.Mode, PanelModeAuto), Position: cmp.Or(p.Panel.Position, PanelRight),
 		AgentSource: "fix", ModelSource: "fix"}
 	if p.Panel.Agent != "" {
 		out.Agent, out.AgentSource = p.Panel.Agent, "panel"
