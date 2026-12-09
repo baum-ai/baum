@@ -444,16 +444,37 @@ export function CodeTab({
               ) : null}
             </div>
           ) : (
-            <FileTree
-              rows={rows}
-              openPath={openPath}
-              cursorPath={cursorPath}
-              controls={controls}
-              marksOf={marksOf}
-              onSelect={open}
-              onToggle={toggle}
-              canFold={!searching}
-            />
+            <>
+              {/* The kinds left out carry over to the next pull request, so
+                  the list says what it leaves out. */}
+              {filtered ? (
+                <p
+                  role="status"
+                  className="flex items-baseline justify-between gap-2 px-2.5 pb-1 text-sm text-secondary"
+                >
+                  <span>
+                    {files.length - kept.length} of {files.length} files hidden
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFilter(EVERY_FILE)}
+                    className={cn("shrink-0 rounded-sm text-link hover:underline", FOCUS_RING)}
+                  >
+                    Show all
+                  </button>
+                </p>
+              ) : null}
+              <FileTree
+                rows={rows}
+                openPath={openPath}
+                cursorPath={cursorPath}
+                controls={controls}
+                marksOf={marksOf}
+                onSelect={open}
+                onToggle={toggle}
+                canFold={!searching}
+              />
+            </>
           )}
         </nav>
         <div ref={column} className="min-w-0">
