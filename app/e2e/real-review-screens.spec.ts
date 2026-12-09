@@ -111,22 +111,16 @@ export const STATES: State[] = [
     },
   },
   {
-    // Files changed on its first file, grouped by type.
+    // Files changed on its first file, the list a tree of every file.
     name: "code",
     views: ["tiles"],
-    open: async (c) => openFiles(c, "type"),
+    open: async (c) => openFiles(c, false),
   },
   {
-    // The same list grouped by folder.
-    name: "code-folder",
+    // The same list with its filter open: kinds of file and sections.
+    name: "code-filter",
     views: ["tiles"],
-    open: async (c) => openFiles(c, "folder"),
-  },
-  {
-    // The same list grouped by feature (the sections).
-    name: "code-feature",
-    views: ["tiles"],
-    open: async (c) => openFiles(c, "feature"),
+    open: async (c) => openFiles(c, true),
   },
   {
     // The rail's Sessions row: the pane listing the sessions.
@@ -161,24 +155,21 @@ export const STATES: State[] = [
   },
 ];
 
-/** Files changed, grouped the way the reader chose last (kept in the browser). */
-async function openFiles({ page, address }: Context, grouping: string) {
+/** Files changed, with its filter's menu open when `filter`. */
+async function openFiles({ page, address }: Context, filter: boolean) {
   await page.goto(address({ pane: "tile", tile: "code" }));
-  await page.evaluate((value) => localStorage.setItem("baum.review.fileGrouping", value), grouping);
-  await page.reload();
-  const by = page.getByRole("group", { name: "Group files by" });
+  const button = page.locator('summary[aria-label^="Filter files"]');
   if (
-    !(await by.waitFor().then(
+    !(await button.waitFor().then(
       () => true,
       () => false,
     ))
   )
     return false;
-  const label = grouping === "folder" ? "Tree" : grouping;
-  await expect(by.getByRole("button", { name: new RegExp(`^${label}$`, "i") })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  if (filter) {
+    await button.click();
+    await expect(page.getByRole("menu", { name: "Show files" })).toBeVisible();
+  }
 }
 
 /** The pane the rail's Sessions, Commits or Decisions row opens. False when

@@ -22,7 +22,7 @@ import {
   CODE_PLACE,
   CONTEXT_ID,
   defaultSection,
-  groupFiles,
+  keptFiles,
   listedSections,
   placeOf,
   reviewOf,
@@ -30,12 +30,10 @@ import {
   servedReview,
   shownFile,
   viewFiles,
-  type FileGrouping,
-  type ListedSection,
   type ViewFile,
   type ViewPlace,
 } from "./model";
-import { readFileGrouping } from "./file-grouping";
+import { readFileFilter } from "./file-filter";
 import { buildFileTree, treeFiles } from "./file-tree";
 import { askJump } from "./scroll-spy";
 import { ViewPane } from "./view-pane";
@@ -415,10 +413,17 @@ function stepsOf(
   const step = (stop: (typeof stops)[number] | undefined) =>
     stop ? { label: stop.label, go: () => context.select(selectionOf(stop.place)) } : null;
   const sections = stops.filter((stop) => stop.key.startsWith("section:")).length;
-  // On Files changed, j and k open the next and previous file of the list in
-  // the order it shows (the grouping on the page; a file listed under several
-  // sections, by its first), and stop at its ends.
-  const item = place.tab === "code" ? fileItemSteps(files, place.file, list, context) : undefined;
+  // On Files changed, j and k open the next and previous file of the tree in
+  // the order it shows (the files the filter leaves), and stop at its ends.
+  const item =
+    place.tab === "code"
+      ? fileItemSteps(
+          files,
+          place.file,
+          `${document.review.repository}#${document.review.pull_request}`,
+          context,
+        )
+      : undefined;
   return {
     ...(item ? { item } : {}),
     label:
@@ -441,28 +446,21 @@ function stepsOf(
   };
 }
 
-/** The changed files in the order the file list shows them, each once. */
-function listedFiles(files: ViewFile[], grouping: FileGrouping, list: ListedSection[]): ViewFile[] {
-  if (grouping === "folder") return treeFiles(buildFileTree(files));
-  const seen = new Set<string>();
-  return groupFiles(files, grouping, list)
-    .flatMap((group) => group.files)
-    .filter((file) => !seen.has(file.path) && seen.add(file.path));
-}
-
-/** The steps are read when a key is pressed, so a grouping switched on the
- *  page orders them without the viewer drawing again. */
+/** The steps are read when a key is pressed, so a filter changed on the
+ *  page steps through the files it leaves without the viewer drawing again.
+ *  A file the filter leaves out, opened by a link, steps on to the first
+ *  file the list shows. */
 function fileItemSteps(
   files: ViewFile[],
   open: string | null,
-  list: ListedSection[],
+  review: string,
   context: ReviewPlaceContext,
 ): NonNullable<ReviewPlaceSteps["item"]> {
   const around = (offset: -1 | 1, label: string) => {
-    const ordered = listedFiles(files, readFileGrouping(), list);
+    const ordered = treeFiles(buildFileTree(keptFiles(files, readFileFilter(review))));
     const shown = shownFile(files, open);
     const at = shown ? ordered.findIndex((file) => file.path === shown.path) : -1;
-    const file = at < 0 ? undefined : ordered[at + offset];
+    const file = at < 0 ? (offset === 1 ? ordered[0] : undefined) : ordered[at + offset];
     return file
       ? { label, go: () => context.select(selectionOf({ tab: "code", file: file.path })) }
       : null;

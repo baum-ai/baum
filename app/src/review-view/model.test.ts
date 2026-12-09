@@ -11,7 +11,9 @@ import {
   CONTEXT_ID,
   defaultSection,
   detailsOf,
-  groupFiles,
+  EVERY_FILE,
+  keptFiles,
+  NO_SECTION,
   intentRows,
   isBrief,
   listedSections,
@@ -1006,15 +1008,9 @@ describe("a section's body", () => {
   });
 });
 
-describe("grouping the changed files", () => {
+describe("filtering the changed files", () => {
   const file = (path: string, sections: string[] = [], group: ViewFile["group"] = "Code") =>
     ({ path, group, hunks: [], sections }) as ViewFile;
-  const sections = [
-    { id: CONTEXT_ID, title: "Where this fits" },
-    { id: "a", title: "Pairing" },
-    { id: "b", title: "Relay" },
-    { id: "c", title: "Nothing changed here" },
-  ];
   const files = [
     file("oss/internal/jobs/run.go", ["a"]),
     file("oss/internal/jobs/queue.go", ["a", "b"]),
@@ -1024,44 +1020,44 @@ describe("grouping the changed files", () => {
     file("go.mod", [], "Config"),
     file("oss/go.sum", [], "Generated"),
   ];
-  const shape = (rows: ReturnType<typeof groupFiles>) =>
-    rows.map((row) => [row.title, row.files.map((each) => each.path)]);
-
-  it("by type: Code, Tests, Docs, Config and Generated, empty groups left out", () => {
-    const rows = groupFiles(files, "type", sections);
-    expect(rows.map((row) => row.title)).toEqual(["Code", "Tests", "Docs", "Config", "Generated"]);
-    expect(rows.find((row) => row.title === "Generated")?.generated).toBe(true);
-    expect(groupFiles([file("a.go")], "type", sections).map((row) => row.title)).toEqual(["Code"]);
+  const paths = (list: ViewFile[]) => list.map((each) => each.path);
+  const filter = (hidden: ViewFile["group"][], hiddenSections: string[] = []) => ({
+    hidden: new Set(hidden),
+    hiddenSections: new Set(hiddenSections),
   });
 
-  it("by feature: the sections in order, a file under each of its sections, the rest last", () => {
-    const rows = groupFiles(files, "feature", sections);
-    expect(shape(rows)).toEqual([
-      ["Pairing", ["oss/internal/jobs/run.go", "oss/internal/jobs/queue.go"]],
-      [
-        "Relay",
-        [
-          "oss/internal/jobs/queue.go",
-          "oss/internal/jobs/z_test.go",
-          "oss/internal/remote/relay.go",
-        ],
-      ],
-      ["Not in a section", ["oss/README.md", "go.mod", "oss/go.sum"]],
+  it("keeps every file with nothing left out", () => {
+    expect(keptFiles(files, EVERY_FILE)).toBe(files);
+  });
+
+  it("leaves out the kinds hidden", () => {
+    expect(paths(keptFiles(files, filter(["Tests", "Generated"])))).toEqual([
+      "oss/internal/jobs/run.go",
+      "oss/internal/jobs/queue.go",
+      "oss/internal/remote/relay.go",
+      "oss/README.md",
+      "go.mod",
     ]);
-    // Sections that explain no file have no heading.
-    expect(rows.map((row) => row.title)).not.toContain("Nothing changed here");
   });
 
-  it("by feature, a review with every file in a section has no 'Not in a section'", () => {
-    const rows = groupFiles([file("a.go", ["a"])], "feature", sections);
-    expect(rows.map((row) => row.title)).toEqual(["Pairing"]);
+  it("keeps a file while any of its sections shows", () => {
+    expect(paths(keptFiles(files, filter([], ["a"])))).toEqual([
+      "oss/internal/jobs/queue.go",
+      "oss/internal/jobs/z_test.go",
+      "oss/internal/remote/relay.go",
+      "oss/README.md",
+      "go.mod",
+      "oss/go.sum",
+    ]);
   });
 
-  it("lists every file of the real review under some feature", () => {
-    const real = viewFiles(REVIEW);
-    const rows = groupFiles(real, "feature", listedSections(REVIEW));
-    const listed = new Set(rows.flatMap((row) => row.files.map((each) => each.path)));
-    expect([...listed].toSorted()).toEqual(real.map((each) => each.path).toSorted());
+  it("hides the files of no section with NO_SECTION", () => {
+    expect(paths(keptFiles(files, filter([], [NO_SECTION])))).toEqual([
+      "oss/internal/jobs/run.go",
+      "oss/internal/jobs/queue.go",
+      "oss/internal/jobs/z_test.go",
+      "oss/internal/remote/relay.go",
+    ]);
   });
 });
 

@@ -24,13 +24,20 @@ function copyDirectory(source: string, destination: string) {
 // the tray panel are taken out of the daemon's copy.
 function desktopBundle(): Plugin {
   let output = "";
+  let failed = false;
   return {
     name: "desktop-bundle",
     apply: "build",
     configResolved(config) {
       output = resolve(config.root, config.build.outDir);
     },
+    // A failed build still closes the bundle, with nothing written: the copy
+    // would fail too and hide the build's own error.
+    buildEnd(error) {
+      failed = error !== undefined;
+    },
     closeBundle() {
+      if (failed) return;
       const destination = resolve(import.meta.dirname, "../desktop/dist");
       rmSync(destination, { recursive: true, force: true });
       copyDirectory(output, destination);
