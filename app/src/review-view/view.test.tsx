@@ -1099,7 +1099,7 @@ describe("Code", () => {
     const again = await page("pane=tile&tile=code");
     expect(fileRows(again)).toEqual(kept);
     // The next page says what the remembered filter leaves out, and shows it all.
-    const hidden = [...again.querySelectorAll('[role="status"]')].find((each) =>
+    const hidden = [...again.querySelectorAll("nav p")].find((each) =>
       each.textContent?.includes("files hidden"),
     );
     expect(hidden?.textContent).toContain(
@@ -1107,6 +1107,7 @@ describe("Code", () => {
     );
     await click([...hidden!.querySelectorAll("button")].find((b) => b.textContent === "Show all")!);
     expect(fileRows(again)).toEqual(all);
+    expect(document.activeElement?.getAttribute("placeholder")).toBe("Search files");
   });
 
   it("shows one section's files alone with Only, and every file again with Show all", async () => {

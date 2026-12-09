@@ -152,6 +152,11 @@ export function CodeTab({
   const searching = query.trim() !== "";
   const kept = useMemo(() => keptFiles(files, filter), [files, filter]);
   const filtered = kept.length < files.length;
+  // Show all removes the button pressed, so the search field takes the focus.
+  const showAll = () => {
+    setFilter(EVERY_FILE);
+    search.current?.focus();
+  };
   const matched = useMemo(() => filterFiles(kept, query), [kept, query]);
   const tree = useMemo(() => buildFileTree(matched), [matched]);
   const openPath = file?.path;
@@ -438,7 +443,7 @@ export function CodeTab({
             <div role="status" className="space-y-2 px-2.5 text-base text-secondary">
               <p>No files match</p>
               {filtered ? (
-                <Button variant="secondary" size="compact" onClick={() => setFilter(EVERY_FILE)}>
+                <Button variant="secondary" size="compact" onClick={showAll}>
                   Show all files
                 </Button>
               ) : null}
@@ -446,18 +451,15 @@ export function CodeTab({
           ) : (
             <>
               {/* The kinds left out carry over to the next pull request, so
-                  the list says what it leaves out. */}
+                  the list says when the filter hides any files. */}
               {filtered ? (
-                <p
-                  role="status"
-                  className="flex items-baseline justify-between gap-2 px-2.5 pb-1 text-sm text-secondary"
-                >
+                <p className="flex items-baseline justify-between gap-2 px-2.5 pb-1 text-xs text-secondary">
                   <span>
                     {files.length - kept.length} of {files.length} files hidden
                   </span>
                   <button
                     type="button"
-                    onClick={() => setFilter(EVERY_FILE)}
+                    onClick={showAll}
                     className={cn("shrink-0 rounded-sm text-link hover:underline", FOCUS_RING)}
                   >
                     Show all
