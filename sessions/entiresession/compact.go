@@ -236,6 +236,8 @@ func (s *compactState) tool(record entirecheckpoint.CompactRecord, block entirec
 var compactSpawnTools = map[string]map[string]bool{
 	"Claude Code": {"Agent": true, "Task": true},
 	"Codex":       {"spawn_agent": true},
+	"OpenCode":    {"subagent": true, "task": true},
+	"opencode":    {"subagent": true, "task": true},
 }
 
 func toolStatus(tool *entirecheckpoint.CompactToolUseBlock) (session.ToolStatus, error) {

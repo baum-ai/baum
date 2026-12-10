@@ -1,4 +1,4 @@
-// Command transcriptcheck reads Claude Code, Codex and Cursor sessions with
+// Command transcriptcheck reads Claude Code, Codex, Cursor and OpenCode sessions with
 // baum's own readers and reports what they could not read: transcripts that
 // do not decode or map, records of unknown types and, with -scripted, fields
 // the scripted session of the agent matrix must have. It prints counts,
@@ -29,14 +29,15 @@ func run(args []string) int {
 	claude := flags.String("claude", "", "a Claude Code transcript, project directory, projects directory or ~/.claude")
 	codex := flags.String("codex", "", "a Codex rollout or Codex home (~/.codex)")
 	cursor := flags.String("cursor", "", "a Cursor store (state.vscdb)")
+	opencode := flags.String("opencode", "", "an OpenCode store (opencode.db) or OpenCode's data directory")
 	since := flags.Duration("since", 0, "only sessions modified within this long (0: all)")
 	scripted := flags.Bool("scripted", false, "check each session as a run of the agent matrix's scripted prompt")
 	asJSON := flags.Bool("json", false, "print the results as JSON")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *claude == "" && *codex == "" && *cursor == "" {
-		fmt.Fprintln(os.Stderr, "transcriptcheck: name at least one of -claude, -codex and -cursor")
+	if *claude == "" && *codex == "" && *cursor == "" && *opencode == "" {
+		fmt.Fprintln(os.Stderr, "transcriptcheck: name at least one of -claude, -codex, -cursor and -opencode")
 		return 2
 	}
 	var after time.Time
@@ -54,6 +55,7 @@ func run(args []string) int {
 		{vendors.ClaudeCode, *claude, transcriptcheck.ClaudeSessions},
 		{vendors.Codex, *codex, transcriptcheck.CodexSessions},
 		{vendors.Cursor, *cursor, transcriptcheck.CursorSessions},
+		{vendors.OpenCode, *opencode, transcriptcheck.OpenCodeSessions},
 	} {
 		if source.path == "" {
 			continue

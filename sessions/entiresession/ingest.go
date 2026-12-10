@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
+	"github.com/baum-ai/baum/sessions/opencodesession"
 	"github.com/baum-ai/baum/sessions/session"
 	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/baum/sessions/vendors"
 )
 
 type FidelityRank int
@@ -53,6 +55,8 @@ var vendorSlugs = map[string]string{
 	"Claude Code": "claude_code",
 	"Codex":       "codex",
 	"Cursor":      "cursor",
+	"OpenCode":    string(vendors.OpenCode),
+	"opencode":    string(vendors.OpenCode),
 }
 
 // vendorSlug answers what ran. An agent Entire names but we have no mapper for
@@ -330,6 +334,8 @@ func compactSessionID(snapshot *entirecheckpoint.SessionSnapshot) string {
 		return session.MintID("session", "codex", vendorSessionID)
 	case "Cursor":
 		return session.MintID("session", "cursor", vendorSessionID)
+	case "OpenCode", "opencode":
+		return opencodesession.SessionID(vendorSessionID)
 	default:
 		return session.MintID("session", "entire", vendorSessionID, "")
 	}

@@ -3,7 +3,7 @@
 // read: a transcript that fails to decode or map, a record of a type the
 // reader does not know, and, for the scripted session the agent matrix runs,
 // a field baum depends on that came out empty. It is how a change to the
-// transcript format of Claude Code, Codex or Cursor is noticed before people
+// transcript format of Claude Code, Codex, Cursor or OpenCode is noticed before people
 // run into it. See the sessions README.
 package transcriptcheck
 
@@ -77,6 +77,16 @@ var unknownPrefixes = map[vendors.Slug]string{
 	vendors.Codex:      "unknown/",
 }
 
+// knownOpenCodeContext are the OpenCode message types that carry no model
+// call and that the mapper leaves out on purpose (opencodesession names them:
+// notices, idle markers, compaction summaries, shell commands the person ran,
+// agent and model switches). Any other type it discards as context/<type> is
+// new to baum.
+var knownOpenCodeContext = map[string]bool{
+	"system": true, "idle": true, "compaction": true, "shell": true,
+	"agent": true, "model": true, "fork_notice": true,
+}
+
 // Check reads and maps each session of one source with the readers the
 // desktop app uses (sessions.Inspect) and reports what went wrong.
 func Check(source vendors.Slug, list []collector.Session, opts Options) Result {
@@ -148,6 +158,9 @@ func checkSession(s collector.Session, opts Options, unread map[string]int) (str
 		addCounts(unread, inspection.Codex.Transcript.UnreadKeys)
 	case inspection.Cursor != nil:
 		discarded = inspection.Cursor.Bubbles.Discarded
+	case inspection.OpenCode != nil:
+		version = openCodeVersion(s)
+		discarded = inspection.OpenCode.Messages.Discarded
 	}
 
 	problems := warnings
@@ -155,6 +168,13 @@ func checkSession(s collector.Session, opts Options, unread map[string]int) (str
 		for _, reason := range traceprocessing.SortedDiscardReasons(discarded) {
 			if strings.HasPrefix(reason, prefix) {
 				problems = append(problems, "a record of unknown type was left out: "+reason)
+			}
+		}
+	}
+	if s.Source == vendors.OpenCode {
+		for _, reason := range traceprocessing.SortedDiscardReasons(discarded) {
+			if kind, ok := strings.CutPrefix(reason, "context/"); ok && !knownOpenCodeContext[kind] {
+				problems = append(problems, "a message of unknown type was left out: "+reason)
 			}
 		}
 	}

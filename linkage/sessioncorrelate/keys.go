@@ -27,6 +27,9 @@ var vendorKeys = map[string]attributeKeys{
 	// Cursor records neither a working directory nor a branch of its own; a
 	// Cursor session relativizes through the anchor rule.
 	"cursor": {},
+	// OpenCode keeps its working directory on the session row, not as an
+	// attribute, and records no branch.
+	"opencode": {},
 }
 
 // keysFor falls back to the union of every vendor's spellings for a slug the

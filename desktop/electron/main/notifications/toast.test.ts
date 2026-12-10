@@ -120,6 +120,11 @@ describe("toast", () => {
     data =
       '{"kind":"session_permission","repository":"acme/demo","pr":0,"agent":"codex","session":"c-1"}';
     expect(fromEvent("notice", data)?.body).toBe("It asks to run a tool.");
+    data =
+      '{"kind":"session_input","repository":"acme/demo","pr":0,"agent":"opencode","session":"ses_1"}';
+    expect(fromEvent("notice", data)?.title).toBe(
+      "OpenCode is waiting for your answer · acme/demo",
+    );
     // Without the session it names, there is nothing to open.
     expect(
       fromEvent("notice", '{"kind":"session_input","repository":"acme/demo","agent":"codex"}'),

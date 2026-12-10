@@ -211,6 +211,7 @@ const LIVE_AGENTS: Record<string, string> = {
   claude_code: "claude-code",
   codex: "codex",
   cursor: "cursor",
+  opencode: "opencode",
 };
 
 /** Linked sessions whose transcript the daemon has on this computer, by
