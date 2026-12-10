@@ -1,10 +1,11 @@
 package hookcli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -16,19 +17,16 @@ import (
 // permission request (permission.asked) or a question (form.created) as an
 // event, keeps OpenCode's own dialog open, and runs `baum hooks agent --user
 // opencode app-request` beside the session's other calls with the request
-// as its payload. The call shows it in the app, waits, and prints the app's
-// answer as OpenCode's reply, which the plugin applies through OpenCode's
-// API. When the dialog is answered first, the plugin ends the call, which
-// withdraws the request from the app. The call records no event.
+// as the first line of its input, which it keeps open. The call shows it in
+// the app, waits, and prints the app's answer as OpenCode's reply, which the
+// plugin applies through OpenCode's API. When the dialog is answered first,
+// the plugin closes the input, which withdraws the request from the app. The
+// call records no event.
 const (
 	openCodeRequestEvent = "app-request"
-	// openCodeHold bounds a request nobody answers. The plugin ends the call
-	// sooner when OpenCode settles the request, and when the server goes
-	// away (openCodeParentGone).
+	// openCodeHold bounds a request nobody answers. The input's end ends the
+	// call sooner: OpenCode settled the request, or the server went away.
 	openCodeHold = time.Hour
-	// openCodeParentPoll is how often the call checks that the OpenCode
-	// server that started it still runs.
-	openCodeParentPoll = time.Second
 )
 
 // openCodeRequest is the plugin's payload: the root session's id (baum
@@ -96,12 +94,23 @@ type openCodePrompt struct {
 }
 
 // answerOpenCode shows the plugin's request in the app and prints OpenCode's
-// reply to the app's decision, or nothing.
-func answerOpenCode(ctx context.Context, input *hookInput, started time.Time, stdout io.Writer) {
-	payload, ok := input.complete(fullInputWait)
+// reply to the app's decision, or nothing. The plugin writes the request as
+// one line and keeps the input open while the request waits: the input's
+// end (the plugin closed it because OpenCode settled the request, or the
+// server went away, on any OS) withdraws it.
+func answerOpenCode(ctx context.Context, in io.Reader, started time.Time, stdout io.Writer) {
+	ctx, cancel := context.WithTimeout(ctx, openCodeHold)
+	defer cancel()
+	reader := bufio.NewReader(in)
+	payload, ok := readOpenCodeRequest(reader)
 	if !ok {
 		return
 	}
+	// What follows the request is ignored until the input ends.
+	go func() {
+		_, _ = io.Copy(io.Discard, reader)
+		cancel()
+	}()
 	prompt, ok := parseOpenCodeRequest(payload)
 	if !ok {
 		return
@@ -110,10 +119,6 @@ func answerOpenCode(ctx context.Context, input *hookInput, started time.Time, st
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, openCodeHold)
-	defer cancel()
-	stop := openCodeParentGone(ctx, cancel)
-	defer stop()
 	ask := prompt.ask
 	ask.StartedAt = started.UTC()
 	client := &daemon.Client{Paths: paths, Version: version()}
@@ -130,33 +135,39 @@ func answerOpenCode(ctx context.Context, input *hookInput, started time.Time, st
 	}
 }
 
-// openCodeParentGone ends the wait when the process that started the call,
-// the OpenCode server, goes away: the plugin starts it detached, so nothing
-// else would end a request whose server crashed.
-func openCodeParentGone(ctx context.Context, cancel context.CancelFunc) func() {
-	parent := os.Getppid()
-	if parent <= 1 {
-		return func() {}
+// readOpenCodeRequest reads the request's line, within fullInputWait and
+// maxFullHookInput; false when the input ended or stalled before the line
+// did, or the line was longer.
+func readOpenCodeRequest(reader *bufio.Reader) ([]byte, bool) {
+	type line struct {
+		data []byte
+		ok   bool
 	}
-	ticker := time.NewTicker(openCodeParentPoll)
-	done := make(chan struct{})
+	read := make(chan line, 1)
 	go func() {
-		defer ticker.Stop()
+		var data []byte
 		for {
-			select {
-			case <-ctx.Done():
+			chunk, err := reader.ReadSlice('\n')
+			data = append(data, chunk...)
+			switch {
+			case len(data) > maxFullHookInput:
+				read <- line{}
 				return
-			case <-done:
+			case err == nil:
+				read <- line{data, true}
 				return
-			case <-ticker.C:
-				if os.Getppid() != parent {
-					cancel()
-					return
-				}
+			case !errors.Is(err, bufio.ErrBufferFull):
+				read <- line{}
+				return
 			}
 		}
 	}()
-	return func() { close(done) }
+	select {
+	case l := <-read:
+		return l.data, l.ok
+	case <-time.After(fullInputWait):
+		return nil, false
+	}
 }
 
 // parseOpenCodeRequest reads the plugin's payload: a permission request, or
@@ -238,27 +249,44 @@ func openCodeRows(permission *openCodePermission, tool *openCodeToolCall) []agen
 		_ = json.Unmarshal(tool.Input, &input)
 	}
 	resources := strings.Join(permission.Resources, "\n")
-	if len(permission.Resources) == 1 && permission.Resources[0] == "*" {
-		resources = ""
-	}
 	// shown are the members of the tool's input a row already shows; nil
 	// leaves the input out, as an edit's diff shows all of it.
 	shown := map[string]bool{}
 	switch permission.Action {
 	case "shell":
-		if command := memberText(input, "command"); command != "" && toolName == "shell" {
+		command := memberText(input, "command")
+		if command != "" && toolName == "shell" {
 			row("Command", command, true)
 			shown["command"] = true
+			// The request approves its resources (the commands OpenCode
+			// found); when the call's command does not show each of them,
+			// they are shown as well.
+			for _, resource := range permission.Resources {
+				if !strings.Contains(command, resource) {
+					row("Approves", resources, true)
+					break
+				}
+			}
 		} else {
 			row("Command", resources, true)
 		}
+		var reason string
+		if json.Unmarshal(permission.Metadata["reason"], &reason) == nil {
+			row("Why OpenCode asks", reason, false)
+		}
 	case "edit":
 		row("Files", resources, true)
-		row("Change", openCodeDiff(permission.Metadata), true)
-		if toolName == "edit" || toolName == "write" || toolName == "patch" {
+		change, whole := openCodeDiff(permission.Metadata, permission.Resources)
+		row("Change", change, true)
+		// The call's input (an edit's text, a file's content) is left out
+		// only when the change shows what every file becomes.
+		if whole && (toolName == "edit" || toolName == "write" || toolName == "patch") {
 			shown = nil
 		}
 	case "external_directory":
+		if resources == "*" {
+			resources = "Anywhere: OpenCode could not tell which directories"
+		}
 		row("Outside the project", resources, true)
 	case "read":
 		row("File", resources, true)
@@ -306,25 +334,32 @@ func openCodeRows(permission *openCodePermission, tool *openCodeToolCall) []agen
 }
 
 // openCodeDiff is the change an edit request shows: its unified diff, or
-// the patches of the files it changes.
-func openCodeDiff(metadata map[string]json.RawMessage) string {
-	var diff string
-	if json.Unmarshal(metadata["diff"], &diff) == nil && strings.TrimSpace(diff) != "" {
-		return diff
-	}
+// the patches of the files it changes. whole reports that the metadata
+// carries a patch for every file the request names, so the change shows all
+// that approving writes.
+func openCodeDiff(metadata map[string]json.RawMessage, resources []string) (change string, whole bool) {
 	var files []struct {
+		File  string `json:"file"`
 		Patch string `json:"patch"`
 	}
-	if json.Unmarshal(metadata["files"], &files) != nil {
-		return ""
-	}
+	_ = json.Unmarshal(metadata["files"], &files)
+	patched := map[string]bool{}
 	patches := make([]string, 0, len(files))
 	for _, file := range files {
 		if file.Patch != "" {
+			patched[file.File] = true
 			patches = append(patches, strings.TrimRight(file.Patch, "\n"))
 		}
 	}
-	return strings.Join(patches, "\n")
+	whole = len(patched) > 0
+	for _, resource := range resources {
+		whole = whole && patched[resource]
+	}
+	var diff string
+	if json.Unmarshal(metadata["diff"], &diff) == nil && strings.TrimSpace(diff) != "" {
+		return diff, whole
+	}
+	return strings.Join(patches, "\n"), whole
 }
 
 // output is OpenCode's reply to the app's decision, which the plugin

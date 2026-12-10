@@ -179,19 +179,24 @@ and questions, beside OpenCode's own dialog, which stays open: whichever is
 answered first wins. For each `permission.asked`, and each `form.created`
 of OpenCode's question tool, it runs `app-request` with the request and the
 tool call it belongs to (remembered from `session.tool.input.started` and
-`session.tool.called`), once the session's earlier calls ran but outside
-their queue, since it waits as long as the request does. A subagent's
-request is shown on its top-level session. `baum hooks agent --user opencode
+`session.tool.called` by session and call id, and used only when it is in
+the message the request names), once the session's earlier calls ran but
+outside their queue, since it waits as long as the request does. A
+subagent's request is shown on its top-level session. The request is the
+first line of the call's stdin, which stays open while it waits; closing it
+withdraws the request. `baum hooks agent --user opencode
 app-request` records no event: it shows the request in the app, waits, and
 prints OpenCode's reply (`{"decision":"once"|"always"|"reject","message"}`
 for a permission, `{"answer"}` or `{"cancel":true,"message"}` for a
 question). The plugin applies it with OpenCode's own API
 (`ctx.permission.reply`, `ctx.session.form.reply` or `cancel`), so nothing
 waits on baum. When `permission.replied`, `form.replied` or `form.cancelled`
-says the request was settled first, or its session is deleted or the server
-shuts down, the plugin stops the call, which withdraws the request from the
-app. The call also ends when the server that started it goes away, and
-after an hour. It is started like the other calls (the same dispatcher,
+says the request was settled first, when the session that asked ends its run
+(`session.execution.*`: OpenCode drops the requests of an interrupted run
+without a reply), or when its session is deleted or the server shuts down,
+the plugin closes the call's stdin and stops it, which withdraws the request
+from the app. A server that goes away closes it too, on any OS. The call
+also ends after an hour. It is started like the other calls (the same dispatcher,
 `BAUM` folder on PATH, and nothing without `sh`), so where it cannot run
 OpenCode's dialog alone answers.
 

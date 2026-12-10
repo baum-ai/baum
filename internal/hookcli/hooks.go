@@ -150,15 +150,15 @@ func newAgentHooksCommand(stdout io.Writer) *cobra.Command {
 				return hooksEnabled()
 			}
 			started := time.Now()
+			if agent == agentrequests.AgentOpenCode && event == openCodeRequestEvent {
+				answerOpenCode(cmd.Context(), cmd.InOrStdin(), started, stdout)
+				return nil
+			}
 			input := newHookInput(cmd.InOrStdin())
 			if input != nil && readsFullInput(agent, event) {
 				input.limit = maxFullHookInput
 			}
 			input.read()
-			if agent == agentrequests.AgentOpenCode && event == openCodeRequestEvent {
-				answerOpenCode(cmd.Context(), input, started, stdout)
-				return nil
-			}
 			fullInputReady := true
 			if readsFullInput(agent, event) {
 				_, fullInputReady = input.complete(fullInputWait)

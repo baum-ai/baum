@@ -141,7 +141,10 @@ function run(event, payload, cwd) {
 }
 
 // hold runs a call that waits for the app (app-request) and resolves with
-// what it printed, or "" when it failed or was stopped. stop() ends it.
+// what it printed, or "" when it failed or was stopped. The request is the
+// first line of the call's input, which stays open while it waits: stop()
+// closes it, which withdraws the request (and so does this process's end,
+// on any OS), then ends the call.
 function hold(payload, cwd) {
   let child
   let stopped = false
@@ -167,13 +170,17 @@ function hold(payload, cwd) {
     child.on("error", done)
     child.on("close", done)
     child.stdin?.on("error", () => {})
-    try { child.stdin?.end(payload) } catch {}
+    try { child.stdin?.write(payload + "\n") } catch {}
     child.unref?.()
+    child.stdin?.unref?.()
+    child.stdout?.unref?.()
   })
   function stop() {
     if (stopped) return
     stopped = true
-    // The shell execs baum, so the child is baum itself.
+    try { child?.stdin?.end() } catch {}
+    // The shell execs baum, so the child is baum itself; where a signal
+    // does not reach it, the input's end does.
     try { child?.kill("SIGTERM") } catch {}
   }
   return { result, stop }
@@ -322,7 +329,7 @@ async function setup(ctx) {
       case "form.replied":
       case "form.cancelled": {
         if (type === "session.tool.success" || type === "session.tool.failed") {
-          calls.delete(data.id)
+          calls.delete(id + ":" + data.id)
         } else {
           // Answered, in OpenCode's dialog or from the app: the app's
           // request, if still shown, is withdrawn.
@@ -338,8 +345,11 @@ async function setup(ctx) {
         if (!s) return
         s.waiting = true
         report(s, "permission-request", { hook_event_name: type })
-        const call = data.source?.type === "tool" ? calls.get(data.source.id) : undefined
-        askApp(s, id, type, data.id, { permission: data, tool: call?.input ? call : undefined })
+        // The tool call the request belongs to: the same session's call of
+        // that id, in the message the request names.
+        const call = data.source?.type === "tool" ? calls.get(id + ":" + data.source.id) : undefined
+        const known = call?.input && call.messageID === data.source.messageID
+        askApp(s, id, type, data.id, { permission: data, tool: known ? { name: call.name, input: call.input } : undefined })
         return
       }
       case "form.created": {
@@ -357,6 +367,12 @@ async function setup(ctx) {
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted": {
+        // OpenCode drops a session's pending requests when its run ends
+        // (an interrupt) without saying they were replied to; a subagent's
+        // are not ended by its top-level session's turn in baum either.
+        for (const a of [...asks.values()]) {
+          if (a.session === id) withdraw(a.id)
+        }
         const s = await lookup(id)
         s.waiting = false
         report(s, "stop", { hook_event_name: type, reason: type.slice("session.execution.".length) })
@@ -375,16 +391,19 @@ async function setup(ctx) {
     }
   }
 
-  // remember keeps a tool call's name and input: a permission request it
-  // raises names it only by its call id.
+  // remember keeps a tool call's name, input and message, by session and
+  // call id: a permission request it raises names it only by its call id
+  // and message.
   function remember(type, data) {
-    if (typeof data?.id !== "string") return
-    let call = calls.get(data.id)
+    if (typeof data?.id !== "string" || typeof data.sessionID !== "string") return
+    const key = data.sessionID + ":" + data.id
+    let call = calls.get(key)
     if (!call) {
       call = {}
-      calls.set(data.id, call)
+      calls.set(key, call)
       if (calls.size > MAX_CALLS) calls.delete(calls.keys().next().value)
     }
+    if (typeof data.assistantMessageID === "string") call.messageID = data.assistantMessageID
     if (type === "session.tool.input.started" && typeof data.name === "string") call.name = data.name
     if (type === "session.tool.called" && data.input && typeof data.input === "object") call.input = data.input
   }
