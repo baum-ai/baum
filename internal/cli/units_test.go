@@ -84,6 +84,15 @@ func TestUnitsCLIRunKeepsTheOtherScopersUnits(t *testing.T) {
 			t.Fatalf("%q units %+v %v", scoper, units, err)
 		}
 	}
+	// --scoper takes the earlier name too.
+	out.Reset()
+	if err := Run([]string{"internal", "units", "o/r", "--scoper", "linear_issue"}, nil, &out, &errOut); err != nil {
+		t.Fatal(err, errOut.String())
+	}
+	var listed []reviewgroups.Unit
+	if err := json.Unmarshal(out.Bytes(), &listed); err != nil || len(listed) != 1 || listed[0].Scoper != "issue" {
+		t.Fatalf("%s %v", out.String(), err)
+	}
 }
 
 type disconnected struct{}

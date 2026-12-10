@@ -235,12 +235,22 @@ CREATE TABLE IF NOT EXISTS commit_approvals(repository TEXT NOT NULL, sha TEXT N
 }
 
 // renamedChoices are the words of recorded choices (Unit.Choice) that named
-// the scopers repos.RenamedUnitScopers renamed, and their current words.
+// the scopers repos.RenamedUnitScopers renamed, and their current words:
+// the scoper after a unit's quoted title (describe), and the rule a choice
+// ends with (why).
 var renamedChoices = [][2]string{
-	{"(Linear issue", "(issue"}, {"(Linear project", "(project"},
+	{`" (Linear issue)`, `" (issue)`}, {`" (Linear issue, yours)`, `" (issue, yours)`},
+	{`" (Linear project)`, `" (project)`}, {`" (Linear project, yours)`, `" (project, yours)`},
+}
+
+// renamedRules are the rules a recorded choice ends with that named the
+// renamed scopers, and their current words.
+var renamedRules = [][2]string{
 	{"A Linear issue wins over its project.", "An issue wins over its project."},
-	{"A Linear project packing", "A project packing"}, {"A Linear project wins nothing", "A project wins nothing"},
-	{"The firmer link wins: Linear issue.", "The firmer link wins: issue."}, {"The firmer link wins: Linear project.", "The firmer link wins: project."},
+	{"A Linear project packing several issues loses to a narrower unit.", "A project packing several issues loses to a narrower unit."},
+	{"A Linear project wins nothing by size over work its issues' units hold.", "A project wins nothing by size over work its issues' units hold."},
+	{"The firmer link wins: Linear issue.", "The firmer link wins: issue."},
+	{"The firmer link wins: Linear project.", "The firmer link wins: project."},
 }
 
 // renameScopers moves the units of the scopers renamed since they were
@@ -265,6 +275,11 @@ func renameScopers(db *sql.DB) error {
 	}
 	for _, words := range renamedChoices {
 		if _, err := tx.Exec(`UPDATE units SET choice=replace(choice,?,?) WHERE instr(choice,?)>0`, words[0], words[1], words[0]); err != nil {
+			return err
+		}
+	}
+	for _, words := range renamedRules {
+		if _, err := tx.Exec(`UPDATE units SET choice=substr(choice,1,length(choice)-length(?1))||?2 WHERE substr(choice,-length(?1))=?1`, words[0], words[1]); err != nil {
 			return err
 		}
 	}

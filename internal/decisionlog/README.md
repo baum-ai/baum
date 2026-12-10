@@ -1153,10 +1153,8 @@ description, link, project, parent and labels; a tracker not connected is
 `baum internal units` adapt `linear.Provider` to it (`cli`,
 `linearTracker`), mapping `linear.ErrNotConnected` to
 `ErrTrackerNotConnected`. The keys and links it reads in pull requests
-are Linear's. Repository settings and units that an older baum stored
-under the earlier names `linear_issue` and `linear_project` are renamed
-when their stores open, and older apps' settings saves are read under the
-current names (`repos.RenamedUnitScopers`).
+are Linear's. The old IDs `linear_issue` and `linear_project` are accepted
+and migrated to `issue` and `project` (`repos.RenamedUnitScopers`).
 
 - **Work read.** The repository's open pull requests and those merged and
   updated in the last 30 days (`IssueWindow`), from the feature log's

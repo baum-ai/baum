@@ -207,6 +207,8 @@ func TestOpenRenamesTheIssueScopersUnits(t *testing.T) {
 		`UPDATE units SET choice='"Issue" (Linear issue) was chosen over it. A Linear issue wins over its project.', chosen=0 WHERE scoper='linear_project'`,
 		`UPDATE units SET choice='Chosen over "Project" (Linear project).' WHERE scoper='linear_issue'`,
 		`INSERT INTO units(id,repository,scoper,taken_from,kind,title,intent,reasons,created,updated) VALUES('mine','acme/demo','manual','linear_project','','Mine','','[]',1,1)`,
+		// A unit title quoting a rule is left as written.
+		`UPDATE units SET choice='Chosen over "A Linear issue wins over its project." (session).' WHERE scoper='session'`,
 	} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -221,7 +223,7 @@ func TestOpenRenamesTheIssueScopersUnits(t *testing.T) {
 			t.Fatal(err)
 		}
 		var earlier int
-		if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM units WHERE scoper LIKE 'linear%' OR taken_from LIKE 'linear%' OR choice LIKE '%Linear%')
+		if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM units WHERE scoper LIKE 'linear%' OR taken_from LIKE 'linear%' OR choice LIKE '%(Linear%')
  + (SELECT count(*) FROM unit_members WHERE added_by LIKE 'linear%')`).Scan(&earlier); err != nil || earlier != 0 {
 			t.Fatal(earlier, err)
 		}
@@ -233,7 +235,7 @@ func TestOpenRenamesTheIssueScopersUnits(t *testing.T) {
 			}
 		}
 		for id, want := range map[string]string{project[0].ID: `"Issue" (issue) was chosen over it. An issue wins over its project.`,
-			issue[0].ID: `Chosen over "Project" (project).`} {
+			issue[0].ID: `Chosen over "Project" (project).`, session[0].ID: `Chosen over "A Linear issue wins over its project." (session).`} {
 			var choice string
 			if err := s.db.QueryRow(`SELECT choice FROM units WHERE id=?`, id).Scan(&choice); err != nil || choice != want {
 				t.Fatalf("%q %v", choice, err)

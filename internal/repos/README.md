@@ -213,10 +213,11 @@ a repository nobody set follows the default. An older app's `unit_scoper`
 (one name) only turns that scoper on: it never turns another off, and it is
 not stored; settings stored with it read as the default set and that
 scoper.
-The earlier names `linear_issue` and `linear_project`
-(`RenamedUnitScopers`) are read as `issue` and `project`, in a PUT
+The old IDs `linear_issue` and `linear_project`
+(`RenamedUnitScopers`) are accepted as `issue` and `project`, in a PUT
 (`unit_scopers` and `unit_scoper`) and in stored settings, and opening the
-registry renames them in the stored settings, leaving the rest as stored.
+registry migrates them in the stored settings, leaving the rest as stored
+and a settings row saved meanwhile alone.
 An unknown name is refused with a 400. `unit_window_days` is the
 time-window scoper's window in days without Linear cycles (`WindowDays`: 14
 when absent, else 7 to 28); a PUT without it keeps the stored one.

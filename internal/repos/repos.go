@@ -913,7 +913,8 @@ func migrateUnitScopers(db *sql.DB) error {
 	if e != nil {
 		return e
 	}
-	renamed := map[string]string{}
+	type rename struct{ from, to string }
+	renamed := map[string]rename{}
 	for rows.Next() {
 		var identity, raw string
 		if e = rows.Scan(&identity, &raw); e != nil {
@@ -947,14 +948,16 @@ func migrateUnitScopers(db *sql.DB) error {
 				_ = rows.Close()
 				return e
 			}
-			renamed[identity] = string(out)
+			renamed[identity] = rename{raw, string(out)}
 		}
 	}
 	if e = errors.Join(rows.Err(), rows.Close()); e != nil {
 		return e
 	}
+	// Only settings still as read, so a save in between is kept; its own
+	// names are current.
 	for identity, settings := range renamed {
-		if _, e = db.Exec(`UPDATE repositories SET settings=? WHERE identity=?`, settings, identity); e != nil {
+		if _, e = db.Exec(`UPDATE repositories SET settings=? WHERE identity=? AND settings=?`, settings.to, identity, settings.from); e != nil {
 			return e
 		}
 	}

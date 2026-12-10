@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
@@ -930,4 +932,49 @@ func chosenOfSession(t *testing.T, units *reviewgroups.Store, repository, id str
 	return slices.DeleteFunc(chosenUnits(t, units, repository), func(u reviewgroups.Unit) bool {
 		return !slices.ContainsFunc(u.Members, func(m reviewgroups.Member) bool { return m.Ref == reviewgroups.SessionRef(id) })
 	})
+}
+
+// A unit an older baum stored under the earlier name (linear_issue) and one
+// of the same issue under the current name both read as the issue scoper's
+// once the store opens; its next run keeps one of them, under its ID.
+func TestIssueScoperKeepsOneUnitOfAnIssueStoredUnderBothNames(t *testing.T) {
+	ctx := context.Background()
+	f, _, issues := newIssueFixture(t)
+	path := filepath.Join(appdbtest.TempDir(t), "app.sqlite")
+	units, err := reviewgroups.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := []reviewgroups.Unit{{Title: "Cache sessions", Members: []reviewgroups.Member{
+		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-1"}, Method: MethodLinearIssue, Confidence: 1, Reason: "The Linear issue this unit is."},
+		{Ref: reviewgroups.PullRequestRef(10), Method: MethodPullNamed, Confidence: 0.9, Reason: "Names WID-1 in its branch and title."}}}}
+	earlier, err := units.ReplaceUnits(ctx, "o/r", "linear_issue", cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := units.ReplaceUnits(ctx, "o/r", IssueScoperName, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = units.Close()
+	if units, err = reviewgroups.Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = units.Close() })
+	if both, _ := units.Units(ctx, "o/r", IssueScoperName); len(both) != 2 {
+		t.Fatalf("%+v", both)
+	}
+	if err := (&IssueScoper{Store: f.store, Units: units, Tracker: issues}).Run(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := units.Units(ctx, "o/r", IssueScoperName)
+	var ofCache []string
+	for _, u := range got {
+		if slices.Contains(unitMembers(u), "lWID-1") {
+			ofCache = append(ofCache, u.ID)
+		}
+	}
+	if len(got) != 2 || len(ofCache) != 1 || ofCache[0] != earlier[0].ID && ofCache[0] != current[0].ID {
+		t.Fatalf("%+v", got)
+	}
 }

@@ -613,12 +613,12 @@ Opening the store gives each `groups` row without a unit one under its ID,
 with its members (`migrateGroups`): a stack group's, dissolved ones
 included, is the stack scoper's, any other the person's, and a deleted
 group's is deleted. Its versions and stack summary, keyed by that ID,
-resolve through it. A group that has a unit is left alone. It also moves
-units stored under a scoper's earlier name (`repos.RenamedUnitScopers`:
-`linear_issue` and `linear_project`, now `issue` and `project`) to the
-current one (`renameScopers`): `scoper`, `taken_from`, the members'
-`added_by` and the scoper names in `choice`. Unit IDs stay, so units keep
-their saved reviews.
+resolve through it. A group that has a unit is left alone. It also migrates
+the old scoper IDs `linear_issue` and `linear_project`
+(`repos.RenamedUnitScopers`) to `issue` and `project` (`renameScopers`):
+`scoper`, `taken_from`, the members' `added_by`, and in `choice` the scoper
+after a quoted unit title and the rule it ends with. Unit IDs stay, so units
+keep their saved reviews.
 
 A stack summary is not a review version: it has no document and no
 history, and keeping the member review versions it read in the row lets
