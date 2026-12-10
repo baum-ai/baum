@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -164,7 +165,8 @@ func TestOpenCodeInboxHandsTheMessageToThePlugin(t *testing.T) {
 	if expires := time.UnixMilli(body.Expires); expires.Before(start) || expires.After(start.Add(3*time.Second)) {
 		t.Fatalf("expires %s", expires)
 	}
-	if info, err := os.Stat(inbox); err != nil || info.Mode().Perm() != 0o700 {
+	// Windows has no permission bits for a folder.
+	if info, err := os.Stat(inbox); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
 		t.Fatalf("inbox: %v %v", info, err)
 	}
 	if names := inboxEntries(t, inbox); len(names) != 0 {

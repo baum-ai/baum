@@ -3,9 +3,11 @@ package agentplugins
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ import (
 func TestOpenCodePluginsDirFollowsOpenCodesConfigFolder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("OPENCODE_CONFIG_DIR", "")
 	for _, tc := range []struct{ config, xdg, want string }{
@@ -63,11 +66,13 @@ func TestOpenCodePluginIsOneFileBaumOwns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line := "\nconst BAUM = \"" + baum + "\"\n"; !bytes.Contains(file, []byte(line)) ||
+	quoted, _ := json.Marshal(baum) // a Windows path's backslashes are escaped
+	if line := "\nconst BAUM = " + string(quoted) + "\n"; !bytes.Contains(file, []byte(line)) ||
 		!bytes.Equal(bytes.Replace(file, []byte(line), []byte("\nconst BAUM = \"\"\n"), 1), plugins.OpenCode) {
 		t.Fatalf("installed file differs:\n%s", file)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+	// Windows reports any writable file as 0666.
+	if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o644) {
 		t.Fatalf("mode: %v %v", info, err)
 	}
 	// An older plugin of baum's is replaced by this build's.

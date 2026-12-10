@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -121,26 +122,43 @@ func waitServerState(t *testing.T, m *Manager, id, want string) ServerInfo {
 	}
 }
 
+// testInstallPlatform is the platform the install tests download for: Linux
+// archives, or Windows ones on Windows, where the locator looks for .exe
+// files and would not find the Linux binaries' names.
+func testInstallPlatform() (goos, triple string) {
+	if runtime.GOOS == "windows" {
+		return "windows", "x86_64-pc-windows-msvc"
+	}
+	return "linux", "x86_64-unknown-linux-gnu"
+}
+
 func TestInstallTsgoRustAnalyzerTyAndRemove(t *testing.T) {
-	triple := "x86_64-unknown-linux-gnu"
+	goos, triple := testInstallPlatform()
 	tsBytes, tsSum := makeTarGz(t, map[string]string{
-		"package/lib/tsc":             "#!/bin/sh\necho tsgo\n",
-		"package/lib/lib.d.ts":        "// core\n",
-		"package/lib/lib.esnext.d.ts": "// esnext\n",
-		"package/README.md":           "ignored",
+		"package/lib/" + binaryName("tsc"): "#!/bin/sh\necho tsgo\n",
+		"package/lib/lib.d.ts":             "// core\n",
+		"package/lib/lib.esnext.d.ts":      "// esnext\n",
+		"package/README.md":                "ignored",
 	})
-	raBytes, raSum := makeGz(t, "#!/bin/sh\necho rust-analyzer\n")
-	tyBytes, tySum := makeTarGz(t, map[string]string{
-		"ty-" + triple + "/ty": "#!/bin/sh\necho ty\n",
-	})
+	var raBytes, tyBytes []byte
+	var raSum, tySum string
+	if goos == "windows" {
+		raBytes, raSum = makeZip(t, map[string]string{"rust-analyzer.exe": "win-ra"})
+		tyBytes, tySum = makeZip(t, map[string]string{"ty.exe": "win-ty"})
+	} else {
+		raBytes, raSum = makeGz(t, "#!/bin/sh\necho rust-analyzer\n")
+		tyBytes, tySum = makeTarGz(t, map[string]string{
+			"ty-" + triple + "/ty": "#!/bin/sh\necho ty\n",
+		})
+	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tsgo.tgz":
 			_, _ = w.Write(tsBytes)
-		case "/rust-analyzer.gz":
+		case "/rust-analyzer":
 			_, _ = w.Write(raBytes)
-		case "/ty.tar.gz":
+		case "/ty":
 			_, _ = w.Write(tyBytes)
 		default:
 			http.NotFound(w, r)
@@ -164,16 +182,16 @@ func TestInstallTsgoRustAnalyzerTyAndRemove(t *testing.T) {
 				},
 				RustAnalyzer: manifestBinary{
 					Version: "2026-11-30",
-					Assets:  map[string]manifestAsset{triple: {URL: srv.URL + "/rust-analyzer.gz", SHA256: raSum}},
+					Assets:  map[string]manifestAsset{triple: {URL: srv.URL + "/rust-analyzer", SHA256: raSum}},
 				},
 				Ty: manifestBinary{
 					Version: "1.2.0",
-					Assets:  map[string]manifestAsset{triple: {URL: srv.URL + "/ty.tar.gz", SHA256: tySum}},
+					Assets:  map[string]manifestAsset{triple: {URL: srv.URL + "/ty", SHA256: tySum}},
 				},
 			}, nil
 		},
 		client: srv.Client(),
-		goos:   "linux",
+		goos:   goos,
 		goarch: "amd64",
 	}
 
@@ -200,7 +218,7 @@ func TestInstallTsgoRustAnalyzerTyAndRemove(t *testing.T) {
 	}
 
 	// Verify tsgo and its lib*.d.ts files were extracted into serversDir only.
-	for _, name := range []string{"tsgo", "lib.d.ts", "lib.esnext.d.ts", "rust-analyzer", "ty"} {
+	for _, name := range []string{binaryName("tsgo"), "lib.d.ts", "lib.esnext.d.ts", binaryName("rust-analyzer"), binaryName("ty")} {
 		if _, err := os.Stat(filepath.Join(serversDir, name)); err != nil {
 			t.Fatalf("expected %s in %s: %v", name, serversDir, err)
 		}
@@ -213,7 +231,7 @@ func TestInstallTsgoRustAnalyzerTyAndRemove(t *testing.T) {
 	if err := m.RemoveServer(TypeScript); err != nil {
 		t.Fatalf("RemoveServer(typescript): %v", err)
 	}
-	for _, name := range []string{"tsgo", "lib.d.ts", "lib.esnext.d.ts"} {
+	for _, name := range []string{binaryName("tsgo"), "lib.d.ts", "lib.esnext.d.ts"} {
 		if _, err := os.Stat(filepath.Join(serversDir, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expected %s removed, err=%v", name, err)
 		}
@@ -288,8 +306,8 @@ func TestInstallGoplsVerifiesSumAndInstallsToServersDir(t *testing.T) {
 				},
 			}, nil
 		},
-		goos:   "linux",
-		goarch: "amd64",
+		goos:   runtime.GOOS,
+		goarch: runtime.GOARCH,
 		goCmd: func(_ context.Context, env []string, args ...string) ([]byte, error) {
 			if len(args) >= 2 && args[0] == "mod" && args[1] == "download" {
 				return []byte("go: downloading go1.27.4\n{\"Sum\":\"h1:expectedsum=\"}\n"), nil
@@ -303,7 +321,7 @@ func TestInstallGoplsVerifiesSumAndInstallsToServersDir(t *testing.T) {
 				if sawGobin == "" {
 					t.Error("expected GOBIN to isolate build from user directories")
 				}
-				if err := os.WriteFile(filepath.Join(sawGobin, "gopls"), []byte("fake-gopls"), 0o755); err != nil {
+				if err := os.WriteFile(filepath.Join(sawGobin, binaryName("gopls")), []byte("fake-gopls"), 0o755); err != nil {
 					return nil, err
 				}
 				return nil, nil
@@ -319,7 +337,7 @@ func TestInstallGoplsVerifiesSumAndInstallsToServersDir(t *testing.T) {
 	if info.Source != sourceDownloaded || !info.CanRemove {
 		t.Fatalf("gopls installed info = %+v", info)
 	}
-	got, err := os.ReadFile(filepath.Join(serversDir, "gopls"))
+	got, err := os.ReadFile(filepath.Join(serversDir, binaryName("gopls")))
 	if err != nil || string(got) != "fake-gopls" {
 		t.Fatalf("installed gopls = %q, err = %v", got, err)
 	}

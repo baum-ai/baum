@@ -208,10 +208,19 @@ func TestServerLifecycleAndQueries(t *testing.T) {
 	if got := gitIn(t, w.dir, "rev-parse", "HEAD"); got != f.head {
 		t.Errorf("the worktree is at %s", got)
 	}
-	for _, gone := range []string{"rust-analyzer.toml", ".cargo/config.toml", "rust-toolchain.toml", "rust-project.json", "leak.go"} {
+	for _, gone := range []string{"rust-analyzer.toml", ".cargo/config.toml", "rust-toolchain.toml", "rust-project.json"} {
 		if _, err := os.Lstat(filepath.Join(w.dir, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s is in the worktree", gone)
 		}
+	}
+	// The link out of the repository is gone. Where git checks links out as
+	// plain files holding their target's path (core.symlinks is off by
+	// default on Windows), it stays as that file, which leads nowhere.
+	if info, err := os.Lstat(filepath.Join(w.dir, "leak.go")); err == nil &&
+		(runtime.GOOS != "windows" || info.Mode()&os.ModeSymlink != 0) {
+		t.Errorf("leak.go is in the worktree (%s)", info.Mode())
+	} else if err != nil && !os.IsNotExist(err) {
+		t.Errorf("leak.go: %v", err)
 	}
 	if info, err := os.Lstat(filepath.Join(w.dir, "web", "node_modules")); err == nil && info.Mode()&os.ModeSymlink == 0 {
 		t.Error("web/node_modules is not a link")
