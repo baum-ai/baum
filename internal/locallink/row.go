@@ -3,7 +3,6 @@ package locallink
 import (
 	"time"
 
-	"github.com/baum-ai/baum/linkage/sessioncorrelate"
 	"github.com/baum-ai/baum/redact"
 	"github.com/baum-ai/baum/sessions"
 	"github.com/baum-ai/baum/sessions/session"
@@ -24,21 +23,6 @@ type Row struct {
 	EditedFiles int                 `json:"edited_files"`
 	Path        string              `json:"path"`
 	Notes       []string            `json:"notes,omitempty"`
-}
-
-// RowOf summarises s for a listing, redacting its title with engine.
-func RowOf(engine *redact.Engine, s sessions.Session) (Row, error) {
-	return rowOf(engine, s, sessioncorrelate.Correlate(s.Graph, s.Vendor))
-}
-
-func rowOf(engine *redact.Engine, s sessions.Session, correlated sessioncorrelate.Result) (Row, error) {
-	facts := sessionFacts{correlated: correlated}
-	if root := s.Root(); root != nil {
-		facts.root = true
-		facts.startedAt, facts.endedAt, facts.gitBranch = root.StartedAt, root.EndedAt, root.GitBranch
-		facts.title, facts.outcome = root.Title, root.Outcome
-	}
-	return rowOfFacts(engine, s, facts)
 }
 
 func rowOfFacts(engine *redact.Engine, s sessions.Session, facts sessionFacts) (Row, error) {
