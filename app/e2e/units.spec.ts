@@ -517,24 +517,6 @@ test("a unit's page shows its intent, members and review in each state", async (
     .catch(() => undefined);
   await expect(members.getByText(answers.unit.reasons[0]!)).toBeVisible();
   await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
-
-  // A unit with one pull request to review has its review stand in: over a
-  // saved unit review it says so, and without one it says so in its place.
-  answers.unit = unitView([
-    OPEN[0]!,
-    { number: 11, title: "A branch behind its base", state: "closed" },
-  ]);
-  await page.reload();
-  await expect(page.getByText(/This unit now has one pull request to review/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
-  answers.groups = [unitGroup({ versions: 0 })];
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "One pull request" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);
-  // Its open pull request is still merged from here.
-  await expect(page.getByRole("button", { name: "Merge…" })).toBeVisible();
-  await page.getByRole("link", { name: "Open #7's review" }).click();
-  await expect(page).toHaveURL(/pr=7$/);
 });
 
 test("a unit's first review shows its draft as each stage is written", async ({ page }) => {
@@ -645,58 +627,6 @@ test("a unit's failed section details are retried, and read as being written mea
     },
   ]);
   await shoot(page, "unit-details-retrying");
-});
-
-test("a unit with nothing to review of its own says why, without Generate", async ({ page }) => {
-  const answers: Answers = {
-    groups: [unitGroup({ versions: 0 })],
-    unit: unitView([
-      { number: 7, title: "Reuse the existing PR page", state: "merged" },
-      { number: 11, title: "A branch behind its base", state: "closed" },
-    ]),
-  };
-  await routeUnit(page, answers);
-  await signIn(page);
-  await go(page, `page=pulls&group=${ID}`);
-  const generate = page.getByRole("button", { name: "Generate review" });
-
-  // Its one pull request left is merged: that review stands in.
-  await expect(page.getByRole("heading", { name: "One merged pull request" })).toBeVisible();
-  await expect(
-    page.getByText(/only open or merged pull request is #7, which is merged/),
-  ).toBeVisible();
-  await expect(generate).toHaveCount(0);
-  // The side pane starts folded on the Overview, as on a pull request's page.
-  await page.getByRole("button", { name: "Expand side pane" }).click();
-  await expect(
-    page.getByText("This unit has no review of its own: #7's review stands in for it."),
-  ).toBeVisible();
-
-  // Every pull request closed unmerged: nothing is left to review.
-  answers.unit = unitView(OPEN.map((p) => ({ ...p, state: "closed" })));
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "Nothing left to review" })).toBeVisible();
-  await expect(page.getByText(/review stands in/)).toHaveCount(0);
-  await expect(generate).toHaveCount(0);
-  await shoot(page, "unit-all-closed");
-
-  // Over a saved review it says so, and the review stays.
-  answers.groups = [unitGroup({ versions: 1 })];
-  await page.reload();
-  await expect(page.getByText(/so it has nothing left to review/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
-
-  // Commits without a pull request have no review yet.
-  answers.groups = [unitGroup({ versions: 0 }, [])];
-  answers.unit = { ...unitView([]), commits: COMMITS };
-  await page.reload();
-  await expect(page.getByText(/A review needs at least one pull request/)).toBeVisible();
-  await page.getByRole("button", { name: "Expand side pane" }).click();
-  await expect(
-    page.getByText("This pane fills in once a pull request joins the unit and it has a review."),
-  ).toBeVisible();
-  await expect(generate).toHaveCount(0);
-  await shoot(page, "unit-commits-only");
 });
 
 test("a unit's long intent folds to three lines and a long title wraps", async ({ page }) => {

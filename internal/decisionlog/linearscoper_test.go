@@ -130,7 +130,7 @@ func TestLinearIssueScoperMakesAUnitPerIssue(t *testing.T) {
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := units.UnitsOfPullRequest(ctx, "o/r", 14)
+	again, _ := units.ChosenOfPullRequest(ctx, "o/r", 14)
 	if all, _ := units.Units(ctx, "o/r", LinearIssueScoperName); len(all) != 1 || len(again) != 1 || again[0].ID != cache.ID ||
 		!slices.Equal(unitMembers(again[0]), []string{"lWID-1", "p10", "p14"}) {
 		t.Fatalf("%+v", again)
@@ -139,7 +139,7 @@ func TestLinearIssueScoperMakesAUnitPerIssue(t *testing.T) {
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	back, _ := units.UnitsOfPullRequest(ctx, "o/r", 12)
+	back, _ := units.ChosenOfPullRequest(ctx, "o/r", 12)
 	if len(back) != 1 || back[0].ID != login.ID {
 		t.Fatalf("%+v", back)
 	}
@@ -585,7 +585,7 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: units, Session: session,
 		Others: map[string]UnitRunner{LinearIssueScoperName: &LinearScoper{Store: f.store, Units: units, Linear: issues}}}
 	count := func() map[string]int {
-		got, _ := units.Units(ctx, "o/r", "")
+		got := chosenUnits(t, units, "o/r")
 		n := map[string]int{}
 		for _, u := range got {
 			n[u.Scoper]++
@@ -622,7 +622,7 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	if failed := scopers.Failures("o/r"); len(failed) != 0 {
 		t.Fatalf("failures after a run that worked %v", failed)
 	}
-	before, _ := units.Units(ctx, "o/r", "")
+	before := chosenUnits(t, units, "o/r")
 	// Linear disconnected: its scoper is skipped on a review, and nothing
 	// fails; a session's scope runs the session scoper alone.
 	issues.err = linear.ErrNotConnected
@@ -643,7 +643,7 @@ func TestUnitScopersRunTheScopersTurnedOnSideBySide(t *testing.T) {
 	}
 	f.registry.settings.UnitScopers = nil
 	scopers.Refresh(ctx, "o/r", true)
-	after, _ := units.Units(ctx, "o/r", "")
+	after := chosenUnits(t, units, "o/r")
 	ids := func(us []reviewgroups.Unit) []string {
 		out := []string{}
 		for _, u := range us {
@@ -795,7 +795,7 @@ func TestUnitScopersChooseAmongTheirUnits(t *testing.T) {
 	run := func() (chosen, all []reviewgroups.Unit) {
 		t.Helper()
 		scopers.Refresh(ctx, "o/r", false, RefreshScopers...)
-		chosen, _ = units.Units(ctx, "o/r", "")
+		chosen = chosenUnits(t, units, "o/r")
 		all, _ = units.Candidates(ctx, "o/r")
 		return chosen, all
 	}
@@ -868,7 +868,7 @@ func TestUnitScopersRefreshRemovesTheUnitsOfScopersOffByDefault(t *testing.T) {
 	}
 	f.registry.settings.UnitScopers = nil
 	scopers.Refresh(ctx, "o/r", false)
-	got, _ := units.Units(ctx, "o/r", "")
+	got := chosenUnits(t, units, "o/r")
 	if len(got) != 1 || got[0].Scoper != SessionScoperName || window.runs != 0 {
 		t.Fatalf("%d runs %+v", window.runs, got)
 	}
@@ -908,4 +908,24 @@ func TestUnitScopersBringSessionUnitsBackWhileGoalsAreOff(t *testing.T) {
 	if got, _ := units.Units(ctx, "o/r", SessionScoperName); f.backend.calls != 1 || len(got) != 2 {
 		t.Fatalf("calls=%d %+v", f.backend.calls, got)
 	}
+}
+
+// chosenUnits are the chosen units of repository, of every scoper, oldest
+// first: what the chooser chose, units of one pull request included, which
+// the unit lookups leave out (reviewgroups.Unit.isUnit).
+func chosenUnits(t *testing.T, units *reviewgroups.Store, repository string) []reviewgroups.Unit {
+	t.Helper()
+	all, err := units.Candidates(context.Background(), repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(all, func(u reviewgroups.Unit) bool { return !u.Chosen })
+}
+
+// chosenOfSession are the chosen units holding root session id.
+func chosenOfSession(t *testing.T, units *reviewgroups.Store, repository, id string) []reviewgroups.Unit {
+	t.Helper()
+	return slices.DeleteFunc(chosenUnits(t, units, repository), func(u reviewgroups.Unit) bool {
+		return !slices.ContainsFunc(u.Members, func(m reviewgroups.Member) bool { return m.Ref == reviewgroups.SessionRef(id) })
+	})
 }

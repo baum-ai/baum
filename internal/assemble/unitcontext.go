@@ -33,10 +33,12 @@ const (
 	maxStackWalk = 10
 )
 
-// UnitLookup finds the review units a pull request is in;
-// *reviewgroups.Store is one.
+// UnitLookup finds the chosen review units a pull request is in, one whose
+// only pull request it is included (reviewgroups.Store.ChosenOfPullRequest):
+// no unit, but its intent, issues and sessions still inform the pull
+// request's review. *reviewgroups.Store is one.
 type UnitLookup interface {
-	UnitsOfPullRequest(ctx context.Context, repository string, number int) ([]reviewgroups.Unit, error)
+	ChosenOfPullRequest(ctx context.Context, repository string, number int) ([]reviewgroups.Unit, error)
 }
 
 // UnitContext reads what a pull request's review units tell its review: each
@@ -98,7 +100,7 @@ func (u *UnitContext) Text(ctx context.Context, repository string, b *bundle.Bun
 	} else if u.Ensure != nil {
 		u.Ensure(ctx, repository, b.Sessions)
 	}
-	units, err := u.Units.UnitsOfPullRequest(ctx, repository, number)
+	units, err := u.Units.ChosenOfPullRequest(ctx, repository, number)
 	if err != nil {
 		u.warn("review units of #%d left out: %v", number, err)
 		return ""

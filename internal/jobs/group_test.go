@@ -717,7 +717,7 @@ func (s unitSource) Gather(context.Context, reviewgroups.Unit) (reviewgroups.Gat
 
 // A review unit is prepared and generated as a group of its pull requests,
 // with its kind, intent and its sources' evidence about its other members;
-// one with a single pull request has no review of its own.
+// one with a single pull request, commits beside it or not, is no unit.
 func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	ctx := context.Background()
 	registry, clone := registeredClone(t)
@@ -733,7 +733,9 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	units, err := groups.ReplaceUnits(ctx, "owner/repo", "test", []reviewgroups.Unit{
 		{Kind: reviewgroups.KindFeature, Title: "Ship notes", Intent: "Let people keep notes.", Members: []reviewgroups.Member{pr(2), pr(1), session}},
 		{Title: "One change", Intent: "Fix a typo.", Members: []reviewgroups.Member{pr(1)}},
-		{Title: "Sprint", Intent: "The sprint's work.", Members: []reviewgroups.Member{pr(1),
+		{Title: "Sprint", Intent: "The sprint's work.", Members: []reviewgroups.Member{pr(1), pr(2),
+			{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: "c0ffee"}, Method: "test", Confidence: 0.9, Reason: "landed on main"}}},
+		{Title: "Small sprint", Members: []reviewgroups.Member{pr(1),
 			{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: "c0ffee"}, Method: "test", Confidence: 0.9, Reason: "landed on main"}}},
 	})
 	if err != nil {
@@ -771,14 +773,16 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	if len(group.MemberSections) != 2 || len(group.Members) != 2 || group.Members[0].ReviewVersion != 1 {
 		t.Errorf("group %+v", group)
 	}
-	if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: units[1].ID}); !errors.Is(err, reviewgroups.ErrOnePullRequest) {
-		t.Fatalf("a unit of one pull request: %v", err)
+	for _, single := range []reviewgroups.Unit{units[1], units[3]} {
+		if _, _, err := local.Prepare(ctx, Item{Clone: clone.ID, Group: single.ID}); !errors.Is(err, reviewgroups.ErrNotFound) {
+			t.Fatalf("%s, of one pull request: %v", single.Title, err)
+		}
 	}
-	// Beside a commit without a pull request, one pull request has a unit
-	// review, which reads the commit as evidence and records it.
+	// A unit's review reads its commits without a pull request as evidence
+	// and records them.
 	p, _, err = local.Prepare(ctx, Item{Clone: clone.ID, Group: units[2].ID})
-	if err != nil || p.Members != "1@first" || p.head() != "1@first;c0ffee" {
-		t.Fatalf("a unit of one pull request and a commit: %v %+v", err, p)
+	if err != nil || p.Members != "1@first,2@first" || p.head() != "1@first,2@first;c0ffee" {
+		t.Fatalf("a unit of pull requests and a commit: %v %+v", err, p)
 	}
 	group, commits, err := local.groupRequest(ctx, p, versions, oneCommit{})
 	if err != nil || !slices.Equal(commits, []string{"c0ffee"}) || group.Commits != 1 ||

@@ -1328,7 +1328,11 @@ A repository's settings turn on the scopers it runs, side by side
 `linear_project`; `time_window` and `feature` only when turned on). Each keeps
 its own units, so the same work can be in a unit of each; after every run
 the chooser picks one unit per piece of open work, and only the chosen ones
-are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
+of two or more pull requests are shown and reviewed (`reviewgroups`,
+"Choosing among scopers" and "Review units"). The chooser still weighs a
+scoper's unit of one pull request, so a Linear issue's unit of one keeps its
+pull request out of the project's unit, and that pull request's own review
+reads the unit it was chosen in. Stacks
 and a person's groups are units of their own scopers, which no setting
 turns off (`reviewgroups`, "Group scopers"). So is a unit a person changed
 on its page: it is the person's, and no scoper makes a unit holding any of

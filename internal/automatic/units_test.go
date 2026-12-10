@@ -518,41 +518,46 @@ func TestUnitReviewMovedTwiceIsPutBackOnce(t *testing.T) {
 func TestUnitWithCommitsIsReviewedAfterItsPullRequestsMerge(t *testing.T) {
 	h := newHarness(t)
 	_, groups := withUnits(t, h)
-	h.observe(h.authored("a1")...)
-	h.reviewed[1] = "a1"
+	h.observe(h.authored("a1", "b1")...)
+	h.reviewed[1], h.reviewed[2] = "a1", "b1"
 	member := func(sha string) reviewgroups.Member {
 		return reviewgroups.Member{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: sha}, Method: "test", Confidence: 1, Reason: "landed"}
 	}
-	sprint := reviewgroups.Unit{Title: "Sprint", Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(1), Method: "test", Confidence: 1, Reason: "merged"}, member("c1")}}
-	saved, err := groups.ReplaceUnits(context.Background(), "org/repo", "time_window", []reviewgroups.Unit{sprint})
+	pull := func(n int) reviewgroups.Member {
+		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n), Method: "test", Confidence: 1, Reason: "merged"}
+	}
+	sprint := reviewgroups.Unit{Title: "Sprint", Members: []reviewgroups.Member{pull(1), pull(2), member("c1")}}
+	// One pull request beside commits is no unit: it gets no review.
+	small := reviewgroups.Unit{Title: "Small sprint", Members: []reviewgroups.Member{pull(1), member("c9")}}
+	saved, err := groups.ReplaceUnits(context.Background(), "org/repo", "time_window", []reviewgroups.Unit{sprint, small})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.pass()
-	first := "org/repo#group@1@a1;c1:unit_changed"
+	first := "org/repo#group@1@a1,2@b1;c1:unit_changed"
 	h.want(first)
 	h.waitIdle()
 
-	// #1 merges; then a commit lands.
+	// #1 and #2 merge; then a commit lands.
 	h.observe()
 	h.pass()
 	h.want(first)
-	sprint.ID = saved[0].ID
+	sprint.ID, small.ID = saved[0].ID, saved[1].ID
 	sprint.Members = append(sprint.Members, member("c2"))
-	if _, err := groups.ReplaceUnits(context.Background(), "org/repo", "time_window", []reviewgroups.Unit{sprint}); err != nil {
+	if _, err := groups.ReplaceUnits(context.Background(), "org/repo", "time_window", []reviewgroups.Unit{sprint, small}); err != nil {
 		t.Fatal(err)
 	}
 	h.pass()
-	h.want(first, "org/repo#group@1@a1;c1,c2:unit_changed")
+	h.want(first, "org/repo#group@1@a1,2@b1;c1,c2:unit_changed")
 	h.waitIdle()
 
 	// A unit first seen with nothing open waits.
-	late := reviewgroups.Unit{Title: "Earlier sprint", Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(1), Method: "test", Confidence: 1, Reason: "merged"}, member("c0")}}
-	if _, err := groups.ReplaceUnits(context.Background(), "org/repo", "time_window", []reviewgroups.Unit{sprint, late}); err != nil {
+	late := reviewgroups.Unit{Title: "Earlier sprint", Members: []reviewgroups.Member{pull(1), pull(2), member("c0")}}
+	if _, err := groups.ReplaceUnits(context.Background(), "org/repo", "time_window", []reviewgroups.Unit{sprint, small, late}); err != nil {
 		t.Fatal(err)
 	}
 	h.pass()
-	h.want(first, "org/repo#group@1@a1;c1,c2:unit_changed")
+	h.want(first, "org/repo#group@1@a1,2@b1;c1,c2:unit_changed")
 }
 
 // A unit with commits whose open pull requests automatic generation does not
@@ -560,9 +565,10 @@ func TestUnitWithCommitsIsReviewedAfterItsPullRequestsMerge(t *testing.T) {
 func TestUnitWithCommitsFollowsAutomaticCoverage(t *testing.T) {
 	h := newHarness(t)
 	_, groups := withUnits(t, h)
-	h.observe(pr{number: 3, head: "c1", updated: h.now})
-	h.reviewed[3] = "c1"
+	h.observe(pr{number: 3, head: "c1", updated: h.now}, pr{number: 4, head: "d1", updated: h.now})
+	h.reviewed[3], h.reviewed[4] = "c1", "d1"
 	sprint := reviewgroups.Unit{Title: "Sprint", Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(3), Method: "test", Confidence: 1, Reason: "open"},
+		{Ref: reviewgroups.PullRequestRef(4), Method: "test", Confidence: 1, Reason: "open"},
 		{Ref: reviewgroups.Ref{Type: reviewgroups.MemberCommit, ID: "c1"}, Method: "test", Confidence: 1, Reason: "landed"}}}
 	if _, err := groups.ReplaceUnits(context.Background(), "org/repo", "time_window", []reviewgroups.Unit{sprint}); err != nil {
 		t.Fatal(err)

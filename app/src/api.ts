@@ -270,8 +270,9 @@ export type ReviewGroup = {
     approved?: number[];
     own?: number[];
   };
-  /** A unit no longer shown (not chosen, or removed) whose saved reviews
-   *  its page still shows, read only. Only `api/groups/<id>` answers one. */
+  /** A unit no longer shown (not chosen, removed, or of fewer than two pull
+   *  requests) whose saved reviews its page still shows, read only. Only
+   *  `api/groups/<id>` answers one. */
   read_only?: boolean;
 };
 /** What a stack's page shows beside its pull requests, from their saved

@@ -141,7 +141,7 @@ func review(ctx context.Context, s reviewSettings) error {
 		}
 		c := set.Cases[i]
 		for n, u := range c.Expected {
-			if len(u.PullRequests) < (reviewgroups.Unit{Members: commitMembers(u.Commits)}).MinPullRequests() {
+			if len(u.PullRequests) < reviewgroups.MinMembers {
 				continue
 			}
 			if s.maxCost > 0 && spent >= s.maxCost {

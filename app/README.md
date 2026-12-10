@@ -1798,15 +1798,12 @@ changed since the version before: pull requests that joined, left or were
 pushed to, commits without a pull request that joined or left, and approvals
 given or withdrawn ("#11 joined · #7 pushed"); the first says what it covered
 ("First review of 3 pull requests") (`versionNote`, from
-`api/groups/{id}/versions`), on a line of its own under the version's row. A unit with fewer than two open or merged pull
-requests (one, beside commits without a pull request) has no review of its own
-and offers no Generate: with one left, open or merged, the page says so and
-links to that pull request's review; with every pull request closed unmerged
-it says nothing is left to review; with only commits it says a review needs
-at least one pull request. Over a unit review saved before, a notice says the
-same. Until the unit
-is read the page offers neither Generate nor Regenerate, so it never offers
-them for such a unit; a failed read says so with Retry in their place. The
+`api/groups/{id}/versions`), on a line of its own under the version's row.
+The daemon shows only units of two or more open or merged pull requests: one
+left with fewer is no unit, and its page opens read only while it has saved
+reviews, saying it is no longer shown. Until the unit
+is read the page offers neither Generate nor Regenerate; a failed read says
+so with Retry in their place. The
 units, in the lists and on their page, are read again on the decisions event,
 which the daemon sends once it chose among new or changed units. A pull request's page
 leaves its units out of the stacks and groups it links on its subtitle line;
@@ -1831,8 +1828,8 @@ request's page names an approval given this way "via unit", "via group" or
 "via stack", as it was given.
 
 A unit with an open pull request offers **Merge…** beside Regenerate and
-Approve unit, and on its own while the unit has no review yet or none of its
-own (one pull request): merging does not depend on the unit review
+Approve unit, and on its own while the unit has no review yet: merging does
+not depend on the unit review
 (`src/unit-merge.tsx`). A person's group and a
 stack are units too (read by their ID from `api/units/<id>`) and take the same
 dialogs, named for them: a group's page offers **Approve group…** at its

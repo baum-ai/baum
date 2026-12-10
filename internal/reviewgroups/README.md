@@ -212,9 +212,24 @@ feature, a Linear issue), with pull requests as members.
 - The [session and feature
   sources](../decisionlog/README.md#review-unit-sources) read a unit's
   sessions and the features its members are in.
-- `UnitsOfPullRequest` and `UnitsOfSession` look up the chosen units a pull
+- **A unit holds two or more pull requests.** A chosen unit of a scoper is
+  shown as a unit only when its review would read at least two pull requests
+  (`MinMembers`): its open ones and its merged ones, not those closed
+  unmerged (states from `Store.Facts`; a pull request it does not know
+  counts). Commits without a pull request do not count. `Unit.isUnit` decides
+  it in one place and `Store.shown` applies it to every read that lists,
+  shows, reviews, approves or merges units (`Units` with no scoper,
+  `AllUnits`, `UnitsOfPullRequest`, `UnitsOfSession`, `Unit`,
+  `Reviewable`), so a chosen unit with fewer has no page, "Part of" line,
+  row, automatic review, approval or merge. It is still a candidate: the
+  chooser and a scoper's own reads see it, so a Linear issue's unit of one
+  pull request still keeps that pull request out of its project's unit, and
+  `ChosenOfPullRequest` returns it with the pull request's other chosen units
+  for its own review's unit context (`assemble.UnitContext`). One with saved
+  versions opens read only (`Store.Saved`).
+- `UnitsOfPullRequest` and `UnitsOfSession` look up the units a pull
   request or a session is in; `Units` lists a repository's units of one
-  scoper, chosen or not, or the chosen units of all; `RemovedUnits` lists a
+  scoper, chosen or not, or the units of all; `RemovedUnits` lists a
   scoper's removed units, which it can bring back.
 - **Group scopers.** Two scopers run beside the ones a repository turns on,
   and no setting removes their units: the stack scoper (`stack`, Stack groups) and
@@ -240,16 +255,14 @@ feature, a Linear issue), with pull requests as members.
   context:** a merged member, and an open one the reader approved from the
   app at the head prepared (`ApprovedAt`, `jobs.Local.Reviews`), is read in
   full but marked done (`Prepared.Done`), and the review presents it as
-  done rather than as work to review. One with fewer
-  than two such pull requests has none (`ErrOnePullRequest`, a 409
-  `one_pull_request` from `POST /api/jobs`): its pull request's review stands
-  in for it. A unit with commit members, commits without a pull request,
-  needs one (`Unit.MinPullRequests`): only its review covers those commits.
-  One with more than 8 is refused too
+  done rather than as work to review. One GitHub shows with fewer
+  than two such pull requests is refused (`ErrOnePullRequest`, a 409
+  `one_pull_request` from `POST /api/jobs`), commits without a pull request
+  beside them or not: it is no unit. Only the unit's review covers its
+  commits. One with more than 8 is refused too
   (`ErrTooManyPullRequests`, `too_many_pull_requests`); every scoper cuts its
   units to that many (`MaxUnitPullRequests`, which `generate.MaxGroupMembers`
-  is). A unit of commits alone has no review: a review document is of at
-  least one pull request. Every kind of unit,
+  is). Every kind of unit,
   of any scoper, is reviewed the same way, with no setting to turn on.
 - A unit's review is **generated automatically** (`internal/automatic`) once
   its open members' own automatic reviews are done, and again whenever a
@@ -506,10 +519,10 @@ so a change to the winning unit can find these choices by it). Units that were n
 read only by their scoper and the chooser: every read that lists, shows,
 reviews, approves or merges units (`Units` with no scoper, `AllUnits`,
 `UnitsOfPullRequest`, `UnitsOfSession`, `Unit`, `Reviewable`) reads chosen
-units alone, so they get no list row, "Part of" line, automatic review,
+units of two or more pull requests alone, so the others get no list row, "Part of" line, automatic review,
 approval or merge. Saving a review reads any live unit, so a review
 that finishes after its unit lost the choice is kept. A unit no longer
-shown, not chosen or removed, that has saved versions stays readable
+shown, not chosen, removed or left with fewer than two pull requests, that has saved versions stays readable
 (`Store.Saved`): `GET /api/groups/{id}` answers it with `read_only` true,
 and its `versions`, `document`, `patch` and `file` routes and
 `GET /api/units/{id}` answer as for a shown unit, so its page shows its
@@ -839,7 +852,7 @@ A missing or invalid `repository` or `pr` is `invalid_request` (400).
 Each unit has its `choice` too, naming units by title and scoper ("…
 (agent session) was chosen over it.", "(sprint, yours)" for one of the
 person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answers
-`{"unit":UnitView}`, one chosen unit as its page shows it,
+`{"unit":UnitView}`, one unit (chosen, of two or more pull requests) as its page shows it,
 `{"combined_into":{"id","title"}}` for a unit combined into one that is
 shown, a unit no longer shown that has saved versions (`Store.Saved`, without
 `alternatives`), `unit_removed` (404) for a unit removed otherwise that has no

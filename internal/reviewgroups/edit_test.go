@@ -51,7 +51,7 @@ func TestAPersonsChangeSurvivesTheScoper(t *testing.T) {
 	if err != nil || g.Name != name || !slices.Equal(g.Members, []int{1, 4}) || g.Stack {
 		t.Fatalf("changed %+v %v", g, err)
 	}
-	unit, err := s.Unit(ctx, first.ID)
+	unit, err := chosenByID(ctx, s, first.ID)
 	if err != nil || unit.Scoper != ScoperManual || unit.TakenFrom != scoper.Name() || unit.Kind != KindFeature || !slices.Contains(unit.Reasons, takenReason) {
 		t.Fatalf("taken unit %+v %v", unit, err)
 	}
@@ -67,7 +67,7 @@ func TestAPersonsChangeSurvivesTheScoper(t *testing.T) {
 	if len(again) != 2 || !slices.Equal(refs(again[0]), []Ref{PullRequestRef(2)}) {
 		t.Fatalf("the scoper made the person's work again: %+v", again)
 	}
-	if after, err := s.Unit(ctx, first.ID); err != nil || after.Title != name || !slices.Equal(refs(after), refs(unit)) {
+	if after, err := chosenByID(ctx, s, first.ID); err != nil || after.Title != name || !slices.Equal(refs(after), refs(unit)) {
 		t.Fatalf("the scoper changed the person's unit: %+v %v", after, err)
 	}
 	// A pull request s1 opens later gets a unit, without the person's members.
@@ -76,11 +76,11 @@ func TestAPersonsChangeSurvivesTheScoper(t *testing.T) {
 	if len(again) != 2 || !slices.Equal(refs(again[0]), []Ref{PullRequestRef(2), PullRequestRef(5)}) {
 		t.Fatalf("s1's later pull request %+v", again)
 	}
-	if after, _ := s.Unit(ctx, first.ID); !slices.Equal(refs(after), refs(unit)) {
+	if after, _ := chosenByID(ctx, s, first.ID); !slices.Equal(refs(after), refs(unit)) {
 		t.Fatalf("the scoper changed the person's unit: %+v", after.Members)
 	}
 	// It is still a unit: the lookups find it, Get does not read it as a group.
-	if units, err := s.UnitsOfPullRequest(ctx, "acme/demo", 4); err != nil || len(units) != 1 || units[0].ID != first.ID {
+	if units, err := s.ChosenOfPullRequest(ctx, "acme/demo", 4); err != nil || len(units) != 1 || units[0].ID != first.ID {
 		t.Fatalf("units of #4 %+v %v", units, err)
 	}
 	if _, unit, err := s.Reviewable(ctx, first.ID); err != nil || unit == nil {
@@ -97,7 +97,7 @@ func TestAPersonsChangeSurvivesTheScoper(t *testing.T) {
 	if _, err := s.ReplaceUnits(ctx, "acme/demo", scoper.Name(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Unit(ctx, first.ID); err != nil {
+	if _, err := chosenByID(ctx, s, first.ID); err != nil {
 		t.Fatalf("switching the scoper removed the person's unit: %v", err)
 	}
 	other := scope(t, s, namedScoper{scoper, "test_other"}, "acme/demo")
@@ -124,7 +124,7 @@ func TestRemovingAUnitsMembers(t *testing.T) {
 	if _, err := s.UpdateWith(ctx, first.ID, keep, SessionRef("s1")); err != nil {
 		t.Fatal(err)
 	}
-	unit, _ := s.Unit(ctx, first.ID)
+	unit, _ := chosenByID(ctx, s, first.ID)
 	if slices.Contains(refs(unit), SessionRef("s1")) || len(unit.Members) != 2 {
 		t.Fatalf("members %+v", unit.Members)
 	}
@@ -133,7 +133,7 @@ func TestRemovingAUnitsMembers(t *testing.T) {
 	if len(again) != 1 || slices.ContainsFunc(again[0].Members, func(m Member) bool { return m.Ref == SessionRef("s1") }) {
 		t.Fatalf("the scoper made the removed session's unit again: %+v", again)
 	}
-	if after, _ := s.Unit(ctx, first.ID); !slices.Equal(refs(after), refs(unit)) {
+	if after, _ := chosenByID(ctx, s, first.ID); !slices.Equal(refs(after), refs(unit)) {
 		t.Fatalf("the scoper changed the person's unit: %+v", after.Members)
 	}
 	var refused *InvalidError
@@ -173,7 +173,7 @@ func TestCombiningAndSplittingUnits(t *testing.T) {
 	if err != nil || g.ID != first.ID || !slices.Equal(g.Members, []int{1, 2, 3}) {
 		t.Fatalf("combined %+v %v", g, err)
 	}
-	if _, err := s.Unit(ctx, second.ID); !errors.Is(err, ErrUnitNotFound) {
+	if _, err := chosenByID(ctx, s, second.ID); !errors.Is(err, ErrUnitNotFound) {
 		t.Fatalf("the other unit stayed: %v", err)
 	}
 	if latest, err := s.Latest(ctx, first.ID); err != nil || latest.Metadata.Version != 1 {
@@ -187,11 +187,11 @@ func TestCombiningAndSplittingUnits(t *testing.T) {
 	if err != nil || split.ID == first.ID || split.Name != "The notes page" || !slices.Equal(split.Members, []int{3}) {
 		t.Fatalf("split %+v %v", split, err)
 	}
-	unit, err := s.Unit(ctx, split.ID)
+	unit, err := chosenByID(ctx, s, split.ID)
 	if err != nil || unit.Scoper != ScoperManual || unit.TakenFrom != scoper.Name() || unit.Kind != KindFeature {
 		t.Fatalf("split unit %+v %v", unit, err)
 	}
-	if left, _ := s.Unit(ctx, first.ID); !slices.Equal(left.PullRequests(), []int{1, 2}) || slices.Contains(refs(left), SessionRef("s2")) {
+	if left, _ := chosenByID(ctx, s, first.ID); !slices.Equal(left.PullRequests(), []int{1, 2}) || slices.Contains(refs(left), SessionRef("s2")) {
 		t.Fatalf("left %+v", left.Members)
 	}
 	if versions, err := s.Versions(ctx, split.ID); err != nil || len(versions) != 0 {
@@ -200,10 +200,10 @@ func TestCombiningAndSplittingUnits(t *testing.T) {
 	if again := scope(t, s, scoper, "acme/demo"); len(again) != 0 {
 		t.Fatalf("the scoper made split work again: %+v", again)
 	}
-	if left, _ := s.Unit(ctx, first.ID); !slices.Equal(left.PullRequests(), []int{1, 2}) {
+	if left, _ := chosenByID(ctx, s, first.ID); !slices.Equal(left.PullRequests(), []int{1, 2}) {
 		t.Fatalf("the scoper changed the unit split from: %+v", left.Members)
 	}
-	if after, _ := s.Unit(ctx, split.ID); !slices.Equal(after.PullRequests(), []int{3}) || after.Title != "The notes page" {
+	if after, _ := chosenByID(ctx, s, split.ID); !slices.Equal(after.PullRequests(), []int{3}) || after.Title != "The notes page" {
 		t.Fatalf("the scoper changed the split unit: %+v", after)
 	}
 
@@ -354,7 +354,7 @@ func TestAChangeTakesOnlyTheOpenWorkItAdds(t *testing.T) {
 	}
 	shown := func(n int) []string {
 		t.Helper()
-		got, err := f.store.UnitsOfPullRequest(ctx, "acme/demo", n)
+		got, err := f.store.ChosenOfPullRequest(ctx, "acme/demo", n)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -398,7 +398,7 @@ func TestAChangeTakesOnlyTheOpenWorkItAdds(t *testing.T) {
 		t.Fatalf("after the sprint's run #6 is in %v, #5 in %v", shown(6), shown(5))
 	}
 	// Merged #9 stays in the sprint as context: only open work is the person's.
-	if rest, err := f.store.Unit(ctx, sprint.ID); err != nil || !slices.Equal(rest.PullRequests(), []int{6, 9}) {
+	if rest, err := chosenByID(ctx, f.store, sprint.ID); err != nil || !slices.Equal(rest.PullRequests(), []int{6, 9}) {
 		t.Fatalf("the sprint after its run %+v %v", rest, err)
 	}
 }
@@ -427,7 +427,7 @@ func TestCombiningTakesTheOtherUnitsOpenWork(t *testing.T) {
 	if _, named := f.settle(); len(named) != 0 {
 		t.Fatalf("rescoped %v", named)
 	}
-	if got, _ := f.store.UnitsOfPullRequest(ctx, "acme/demo", 6); len(got) != 1 || got[0].Title != "Sprint" {
+	if got, _ := f.store.ChosenOfPullRequest(ctx, "acme/demo", 6); len(got) != 1 || got[0].Title != "Sprint" {
 		t.Fatalf("units of #6 %+v", got)
 	}
 }
@@ -457,7 +457,7 @@ func TestAUnitKeepsOpenWork(t *testing.T) {
 	if _, err := s.Split(ctx, id, "Open", []Ref{PullRequestRef(1)}); !errors.As(err, &refused) {
 		t.Fatalf("split off the open work, leaving merged work alone: %v", err)
 	}
-	if left, err := s.Unit(ctx, id); err != nil || !slices.Equal(left.PullRequests(), []int{1, 9}) {
+	if left, err := chosenByID(ctx, s, id); err != nil || !slices.Equal(left.PullRequests(), []int{1, 9}) {
 		t.Fatalf("a refused change changed the unit: %+v %v", left, err)
 	}
 	// Removing the merged one, or anything but the open work, goes through.
@@ -479,10 +479,10 @@ func TestAPersonsUnitGivesUpWhatAnotherOfTheirsTakes(t *testing.T) {
 	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{1, 2, 4}, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", 4); !slices.Equal(unitIDs(got), []string{first.ID}) {
+	if got, _ := s.ChosenOfPullRequest(ctx, "acme/demo", 4); !slices.Equal(unitIDs(got), []string{first.ID}) {
 		t.Fatalf("#4 is in %v", unitIDs(got))
 	}
-	if other, err := s.Unit(ctx, second.ID); err != nil || !slices.Equal(other.PullRequests(), []int{3}) {
+	if other, err := chosenByID(ctx, s, second.ID); err != nil || !slices.Equal(other.PullRequests(), []int{3}) {
 		t.Fatalf("the other unit %+v %v", other, err)
 	}
 }
@@ -502,7 +502,7 @@ func TestAChangeKeepsAnotherOfThePersonsUnitsOpenWork(t *testing.T) {
 		if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{1, 2, 4}, nil }); !errors.As(err, &refused) || !strings.Contains(refused.Message, "combine") {
 			t.Fatalf("%s: took the other unit's last open work: %v", name, err)
 		}
-		if kept, err := s.Unit(ctx, other.ID); err != nil || !slices.Equal(kept.PullRequests(), second) {
+		if kept, err := chosenByID(ctx, s, other.ID); err != nil || !slices.Equal(kept.PullRequests(), second) {
 			t.Fatalf("%s: the other unit %+v %v", name, kept, err)
 		}
 		if g, _, err := s.Combine(ctx, first.ID, other.ID); err != nil || !slices.Contains(g.Members, 4) {
@@ -537,10 +537,10 @@ func TestChangingAKeptCandidateKeepsTheChoice(t *testing.T) {
 	if _, err := s.Split(ctx, week[0].ID, "Five", []Ref{PullRequestRef(5)}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", 1); !slices.Equal(unitIDs(got), []string{week[0].ID}) {
+	if got, _ := s.ChosenOfPullRequest(ctx, "acme/demo", 1); !slices.Equal(unitIDs(got), []string{week[0].ID}) {
 		t.Fatalf("#1 is in %v", unitIDs(got))
 	}
-	if chosen, err := s.Unit(ctx, week[0].ID); err != nil || !slices.Equal(chosen.PullRequests(), []int{1}) {
+	if chosen, err := chosenByID(ctx, s, week[0].ID); err != nil || !slices.Equal(chosen.PullRequests(), []int{1}) {
 		t.Fatalf("the chosen unit %+v %v", chosen, err)
 	}
 	candidates, _ := s.Candidates(ctx, "acme/demo")
@@ -574,7 +574,7 @@ func TestSplittingAndCombiningIntoAKeptCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	shown := func(n int) []string {
-		got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", n)
+		got, _ := s.ChosenOfPullRequest(ctx, "acme/demo", n)
 		return unitIDs(got)
 	}
 	part, err := s.Split(ctx, feature[0].ID, "Two", []Ref{PullRequestRef(2)})
@@ -618,7 +618,7 @@ func TestSplittingAUnitNotChosenTakesItsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	for n, want := range map[int]string{1: project[0].ID, 2: part.ID} {
-		if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", n); !slices.Equal(unitIDs(got), []string{want}) {
+		if got, _ := s.ChosenOfPullRequest(ctx, "acme/widgets", n); !slices.Equal(unitIDs(got), []string{want}) {
 			t.Fatalf("#%d is in %v, want %s (the issue was %s)", n, unitIDs(got), want, issue[0].ID)
 		}
 	}
@@ -630,7 +630,7 @@ func TestSplittingAUnitNotChosenTakesItsWork(t *testing.T) {
 func TestCombiningIntoAUnitNotChosenTakesItsWork(t *testing.T) {
 	ctx := context.Background()
 	shown := func(s *Store, n int) []string {
-		got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", n)
+		got, _ := s.ChosenOfPullRequest(ctx, "acme/demo", n)
 		return unitIDs(got)
 	}
 	// A: a scoper's unit not chosen.
@@ -732,24 +732,24 @@ func TestAChangeOfMembersReplacesTheScopersReasons(t *testing.T) {
 	}
 	// A scoper's reasons may name its title ("The title and intent are the
 	// feature's."): a rename replaces them too.
-	if u, _ := s.Unit(ctx, first.ID); !slices.Equal(u.Reasons, []string{takenReason}) {
+	if u, _ := chosenByID(ctx, s, first.ID); !slices.Equal(u.Reasons, []string{takenReason}) {
 		t.Fatalf("renamed: reasons %q", u.Reasons)
 	}
 	if _, err := s.UpdateWith(ctx, first.ID, func(g Group) (*string, []int, error) { return nil, append(g.Members, 4), nil }); err != nil {
 		t.Fatal(err)
 	}
-	if u, _ := s.Unit(ctx, first.ID); !slices.Equal(u.Reasons, []string{takenReason}) {
+	if u, _ := chosenByID(ctx, s, first.ID); !slices.Equal(u.Reasons, []string{takenReason}) {
 		t.Fatalf("members changed: reasons %q", u.Reasons)
 	}
 	split, err := s.Split(ctx, first.ID, "Two", []Ref{PullRequestRef(2)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, _ := s.Unit(ctx, split.ID)
+	u, _ := chosenByID(ctx, s, split.ID)
 	if u.Intent != "Split from “Ship the notes”." || !slices.Equal(u.Reasons, []string{takenReason}) {
 		t.Fatalf("split unit: intent %q reasons %q", u.Intent, u.Reasons)
 	}
-	if left, _ := s.Unit(ctx, first.ID); left.Intent != first.Intent || !slices.Equal(left.Reasons, []string{takenReason}) {
+	if left, _ := chosenByID(ctx, s, first.ID); left.Intent != first.Intent || !slices.Equal(left.Reasons, []string{takenReason}) {
 		t.Fatalf("unit split from: intent %q reasons %q", left.Intent, left.Reasons)
 	}
 }
