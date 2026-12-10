@@ -69,7 +69,7 @@ func TestNativeStatusShapes(t *testing.T) {
 }
 
 func TestNativePluginLifecycleCommandsAndVerification(t *testing.T) {
-	for _, agent := range Agents() {
+	for _, agent := range []string{"claude-code", "codex"} { // OpenCode has no plugin CLI: opencode_test.go
 		t.Run(agent, func(t *testing.T) {
 			installed := false
 			var calls [][]string
@@ -171,7 +171,7 @@ func TestNativeErrorsCancellationAndUnverifiedInstall(t *testing.T) {
 }
 
 func TestUpdateRefreshesMarketplaceThenPlugin(t *testing.T) {
-	for _, agent := range Agents() {
+	for _, agent := range []string{"claude-code", "codex"} { // OpenCode has no plugin CLI: opencode_test.go
 		t.Run(agent, func(t *testing.T) {
 			version := "1.0.0"
 			var calls [][]string

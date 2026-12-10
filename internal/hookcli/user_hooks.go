@@ -43,7 +43,10 @@ func newChangeUserPluginsCommand(action string, stdout, stderr io.Writer) *cobra
 	}
 	cmd := &cobra.Command{Use: action + " --user [--agent AGENT]...", Short: strings.ToUpper(action[:1]) + action[1:] + " baum's user-scoped agent marketplace plugins", Long: `Uses Claude Code or Codex's native plugin CLI to manage baum@baum.
 Installation registers the public baum-ai/baum Git marketplace, downloads the
-plugin and enables it. Update refreshes the marketplace and brings an installed
+plugin and enables it. OpenCode has no marketplace: baum writes its plugin,
+baum.js, into OpenCode's plugins folder (in $OPENCODE_CONFIG_DIR, else
+$XDG_CONFIG_HOME/opencode or ~/.config/opencode), replaces it on update and
+removes it on uninstall. Update refreshes the marketplace and brings an installed
 plugin to its latest version. The agent owns plugin settings; baum edits no hook
 files. Review hook trust in the agent afterwards (Codex: /hooks). Installed and enabled
 do not mean trusted. No baum sign-in is needed and no baum server is contacted.
@@ -72,7 +75,7 @@ sessions kept there.`, Args: cobra.NoArgs,
 			if len(agents) == 0 {
 				agents = detectedUserHookAgents()
 				if len(agents) == 0 {
-					return errors.New("no supported coding-agent CLI on PATH; install/update Claude Code or Codex, then retry")
+					return errors.New("no supported coding-agent CLI on PATH; install/update Claude Code, Codex or OpenCode, then retry")
 				}
 			}
 			return changeUserHooks(cmd.Context(), agents, action, stdout, stderr)
@@ -194,7 +197,7 @@ func rememberSessionDir(agent string) {
 func newUserHooksStatusCommand(stdout io.Writer) *cobra.Command {
 	var user, asJSON bool
 	var claudeDir, codexHome string
-	cmd := &cobra.Command{Use: "status --user [--json]", Short: "Show native agent plugin installation and enablement", Long: `Reads Claude Code and Codex's native plugin registries. Reports baum@baum's
+	cmd := &cobra.Command{Use: "status --user [--json]", Short: "Show native agent plugin installation and enablement", Long: `Reads Claude Code and Codex's native plugin registries, and OpenCode's plugins folder. Reports baum@baum's
 user installation, enablement and version separately. Trust belongs to the
 agent: inspect its hooks UI. This does not edit hook settings.`, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -221,6 +224,10 @@ agent: inspect its hooks UI. This does not edit hook settings.`, Args: cobra.NoA
 					state = "installed, disabled"
 				case s.Installed:
 					state = "installed, enabled (review hook trust in agent)"
+					// OpenCode runs every plugin in its folder; it has no trust.
+					if s.Agent == "opencode" {
+						state = "installed, enabled"
+					}
 					if s.Trust != nil {
 						state = "installed, enabled (hooks: " + s.Trust.State + ")"
 					}
@@ -358,6 +365,9 @@ func changeUserHooks(ctx context.Context, agents []string, action string, stdout
 			} else {
 				_, _ = fmt.Fprintf(stdout, ". New %s sessions will appear in baum.\n", name)
 			}
+			if agent == "opencode" {
+				_, _ = fmt.Fprintln(stdout, openCodeRestart)
+			}
 		case action == "update" && status.Version != "" && before == status.Version:
 			_, _ = fmt.Fprintf(stdout, "%s for %s is already the latest version (%s).\n", agentplugins.Plugin, name, status.Version)
 		case action == "update":
@@ -370,6 +380,9 @@ func changeUserHooks(ctx context.Context, agents []string, action string, stdout
 				_, _ = fmt.Fprint(stdout, " Trust new or changed hooks with /hooks in Codex.")
 			}
 			_, _ = fmt.Fprintln(stdout)
+			if agent == "opencode" {
+				_, _ = fmt.Fprintln(stdout, openCodeRestart)
+			}
 		default:
 			_, _ = fmt.Fprintf(stdout, "Removed baum's hooks from %s. baum won't see new %s sessions until you connect it again.\n", name, name)
 		}
@@ -421,7 +434,15 @@ func agentDisplayName(slug string) string {
 	if agent, ok := agentcli.Lookup(slug); ok {
 		return agent.Name
 	}
+	if slug == "opencode" {
+		return "OpenCode"
+	}
 	return slug
 }
+
+// openCodeRestart tells the person how a running OpenCode loads the plugin:
+// OpenCode reads its plugins when its server starts, and its background
+// service keeps running after its terminal UI exits.
+const openCodeRestart = "OpenCode loads plugins when it starts: run `opencode service restart` if its background service is running."
 
 var lookPath = exec.LookPath

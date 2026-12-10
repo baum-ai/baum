@@ -323,6 +323,28 @@ it("tells a status from the action that resolves it", async () => {
   expect(agentNeedsAction({ ...claude, installed: false })).toBe(false);
 });
 
+it("calls OpenCode connected once its plugin file is in", async () => {
+  const { agentConnected, agentHookNote, agentNeedsAction, agentUpdatable, describeAgent } =
+    await import("./setup-model");
+  const opencode = {
+    agent: "opencode",
+    name: "OpenCode",
+    detected: true,
+    installed: true,
+    enabled: true,
+    plugin: "baum@baum",
+  };
+  expect(agentConnected(opencode)).toBe(true);
+  expect(describeAgent(opencode)).toBe("Connected");
+  expect(agentNeedsAction(opencode)).toBe(false);
+  expect(agentHookNote(opencode)).toContain("opencode service restart");
+  expect(agentUpdatable({ ...opencode, update_available: true })).toBe(true);
+  // A baum.js baum did not write is reported, not replaced.
+  const foreign = { ...opencode, installed: false, enabled: false, error: "not baum's plugin" };
+  expect(agentConnected(foreign)).toBe(false);
+  expect(describeAgent(foreign)).toBe("not baum's plugin");
+});
+
 it("calls Claude Code connected unless its settings stop baum's hooks", async () => {
   const { agentConnected, describeAgent, agentHookNote } = await import("./setup-model");
   const claude = {

@@ -1,7 +1,8 @@
 # baum agent plugins
 
 The public [baum repository](https://github.com/baum-ai/baum) is a Git
-marketplace for versioned Claude Code and Codex lifecycle-hook plugins. This
+marketplace for versioned Claude Code and Codex lifecycle-hook plugins, and
+holds baum's OpenCode plugin (see [OpenCode](#opencode)). This
 directory and both catalogs are published from the monorepo's `oss/` subtree:
 paths resolve from the public repository root. Plugins contain only hooks;
 they install no binary, skills, MCP servers, credentials or daemon.
@@ -103,6 +104,48 @@ marketplaces, plugin lifecycle hooks and hook trust review (`/hooks`). These
 are capability requirements; update the agent if these controls are missing.
 Codex supports manually installed/Git marketplace lifecycle-hook plugins;
 they are not eligible for OpenAI's universal public plugin directory.
+
+## OpenCode
+
+OpenCode has no plugin marketplace: it loads every JavaScript file in its
+plugins folder when its server starts. `baum-opencode/baum.js` is baum's
+OpenCode plugin, embedded in the CLI. `baum hooks install --user --agent
+opencode` writes it as `baum.js` into OpenCode's plugins folder
+(`$OPENCODE_CONFIG_DIR/plugins`, else `$XDG_CONFIG_HOME/opencode/plugins`,
+else `~/.config/opencode/plugins`), `update` replaces it with this build's,
+and `uninstall` removes it. baum knows the file by its first line,
+`// baum-opencode-plugin VERSION`; a `baum.js` without it is reported and
+never replaced or removed. OpenCode runs every plugin in the folder, so an
+installed plugin is enabled and there is no trust to review. OpenCode's
+background service keeps running after its terminal UI exits: run
+`opencode service restart` after installing or updating so it loads the plugin.
+
+The plugin needs OpenCode 2.5 or newer (its `{id, setup}` plugin module). In
+an OpenCode server it subscribes to the server's events and reports each top-level session (subagent
+sessions are skipped) through the same user-wide dispatcher as the other
+plugins, `sh -c` with the event's JSON on stdin:
+
+| OpenCode event | baum event |
+| --- | --- |
+| `session.created` (or the first event of a session the plugin has not seen) | `session-start` |
+| `session.execution.started` | `user-prompt-submit` |
+| `session.tool.success`, `session.tool.failed`, `permission.replied`, `form.replied`, `form.cancelled` | `post-tool-use` |
+| `permission.asked` | `permission-request` (record-only) |
+| `form.created` (a question) | `notification` (`elicitation_dialog`) |
+| `session.execution.succeeded`, `failed`, `interrupted` | `stop` |
+| `session.deleted`, and every started session when the server shuts down | `session-end` |
+
+Each call is fire-and-forget: it never blocks OpenCode, a session's calls run
+in order, tool events are throttled to one per 15 seconds, a session's queue
+is capped, and each call is killed after 10 seconds. A missing or too-old
+baum makes it do nothing. The payload names OpenCode's database
+(`opencode.db`) as the transcript, which the daemon reads for titles and
+activity. The plugin adds `BAUM_OPENCODE_PID` (the server's process) to the
+shell commands OpenCode runs, beside OpenCode's own `OPENCODE_SESSION_ID`, so a
+commit names its session. It also delivers the app's messages: it takes
+`baum-inbox/<session id>.json` beside the database every second and prompts
+that session with it. `TestOpenCodePluginMatchesUserWideHooks` checks its
+dispatcher and events against `agenthookdefs`.
 
 ## Supported agent versions
 

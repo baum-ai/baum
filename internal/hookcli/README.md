@@ -1,7 +1,7 @@
 # Local desktop hooks
 
 `hookcli` provides the `baum hooks` commands used by the desktop app and its
-Claude Code and Codex marketplace plugins. Native plugin installation, update,
+Claude Code and Codex marketplace plugins and OpenCode plugin. Native plugin installation, update,
 removal and status remain `hooks install/update/uninstall/status --user`.
 The JSON status shape is the desktop onboarding contract. Agent definitions
 live in [agenthookdefs](../agenthookdefs); native operations and trust checks
@@ -62,8 +62,20 @@ exited is not taken for it. The id is sent as `session.agent_pid`; nothing
 else of the environment is kept. The ancestors are always sent: the daemon
 prefers a tracked agent nearer the hook than `agent_pid`, and falls back to them
 for agents that name no session. `post-rewrite` keeps its `amend` or `rebase`
-argument and the `old new` lines Git writes. Adding an agent's variables is one
-entry of `sessionEnv`.
+argument and the `old new` lines Git writes. OpenCode exports
+`OPENCODE_SESSION_ID` to its shell commands and baum's OpenCode plugin adds
+`BAUM_OPENCODE_PID`, its server's process (named `opencode` or `bun`); they
+name an `opencode` session the same way. When several agents' variables
+qualify (OpenCode started from a Claude Code command inherits Claude's), the
+agent whose process is nearest the hook ran Git. Adding an agent's variables is
+one entry of `sessionEnv`.
+
+OpenCode has no plugin CLI: `hooks install/update/uninstall --user --agent
+opencode` write and remove baum's plugin file in OpenCode's plugins folder
+(see [OpenCode](../../plugins/README.md#opencode)), and `status` reads it. It
+is detected by an `opencode` on PATH like the other agents; after installing
+or updating, the command says to run `opencode service restart`, since
+OpenCode loads plugins when its server starts.
 
 `hooks git --check-dispatcher HOOK` is the check of the dispatchers the daemon
 installs: like the user-wide agent check, it succeeds only in a Git worktree

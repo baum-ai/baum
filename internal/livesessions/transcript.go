@@ -450,7 +450,7 @@ func Locate(home, cursorStore, agent, id, path string) (Location, error) {
 		}
 		return Location{Vendor: vendors.Cursor, ID: id, store: resolved}, nil
 	case AgentOpenCode:
-		store, found := opencodetranscript.FindStore(opencodetranscript.DefaultStorePaths(), id)
+		store, found := opencodetranscript.FindStore(openCodeStores(path), id)
 		if !found {
 			return Location{}, unavailable("OpenCode's database on this computer has no record of this session.")
 		}

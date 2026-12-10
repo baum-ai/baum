@@ -22,7 +22,10 @@ const (
 	marketplaceName = "baum"
 )
 
-func Agents() []string { return []string{"claude-code", "codex"} }
+// Agents are the coding agents baum has a plugin for. Claude Code and Codex
+// install it through their native plugin CLIs; OpenCode loads it as a file
+// (opencode.go).
+func Agents() []string { return []string{"claude-code", "codex", "opencode"} }
 
 func Binary(agent string) string {
 	switch agent {
@@ -30,6 +33,8 @@ func Binary(agent string) string {
 		return "claude"
 	case "codex":
 		return "codex"
+	case "opencode":
+		return "opencode"
 	default:
 		return ""
 	}
@@ -77,6 +82,9 @@ func (c *Client) command(ctx context.Context, agent string, args ...string) ([]b
 }
 
 func (c *Client) Status(ctx context.Context, agent string) (Status, error) {
+	if agent == "opencode" {
+		return openCodeStatus()
+	}
 	ctx, cancel := context.WithTimeout(ctx, StatusTimeout)
 	defer cancel()
 	args := []string{"plugin", "list", "--json"}
@@ -159,6 +167,9 @@ func parseStatus(agent string, output []byte) (Status, error) {
 }
 
 func (c *Client) Install(ctx context.Context, agent string) (Status, error) {
+	if agent == "opencode" {
+		return writeOpenCodePlugin()
+	}
 	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()
 	if _, err := c.command(ctx, agent, "plugin", "marketplace", "add", Marketplace); err != nil {
@@ -178,6 +189,9 @@ func (c *Client) Install(ctx context.Context, agent string) (Status, error) {
 // latest version. Installing again does not: both agents keep the installed
 // version. It returns the version before the update and the status after.
 func (c *Client) Update(ctx context.Context, agent string) (string, Status, error) {
+	if agent == "opencode" {
+		return openCodeUpdate()
+	}
 	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()
 	before, err := c.Status(ctx, agent)
@@ -222,6 +236,9 @@ func (c *Client) verifyInstalled(ctx context.Context, agent string) (Status, err
 }
 
 func (c *Client) Uninstall(ctx context.Context, agent string) (Status, error) {
+	if agent == "opencode" {
+		return openCodeUninstall()
+	}
 	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()
 	status, err := c.Status(ctx, agent)

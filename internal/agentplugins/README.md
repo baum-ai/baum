@@ -1,7 +1,8 @@
 # Native agent plugin installation
 
 `agentplugins` registers the public `baum-ai/baum` marketplace and installs
-`baum@baum` through Claude Code or Codex's native CLI. It never edits hook
+`baum@baum` through Claude Code or Codex's native CLI, and writes baum's
+OpenCode plugin file (below). It never edits hook
 settings or keeps migration markers. Claude Code's install, uninstall and
 update commands run without `--json`, which baum does not read and which
 Claude Code 2.1.248 refuses. Native list JSON reports installation,
@@ -39,6 +40,21 @@ Focus after a successful install or update. This is a terminal preference,
 separate from plugin installation and hook trust. See
 [Codex focus configuration](../codexconfig/README.md) and
 [plugin usage](../../plugins/README.md) for trust and network behavior.
+
+## OpenCode
+
+OpenCode has no plugin CLI or marketplace; it loads every file in its plugins
+folder: `$OPENCODE_CONFIG_DIR/plugins` (that variable replaces its global
+configuration folder), else `$XDG_CONFIG_HOME/opencode/plugins`, else
+`~/.config/opencode/plugins`, on every platform. Install writes the plugin
+this build embeds (`plugins.OpenCode`) there as `baum.js`, through a temporary
+file renamed into place so OpenCode never loads half a file. Status reads its
+version from the file's first line; a missing file is not installed, and an
+installed one is enabled. A `baum.js` without baum's first line is someone
+else's: status reports an error and install, update and uninstall leave it
+alone. Update requires an installed plugin and reports the version before and
+after; uninstall removes only baum's file. Nothing is run, so the timeouts
+above do not apply.
 
 ## Codex hook readiness
 

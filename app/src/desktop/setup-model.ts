@@ -171,6 +171,10 @@ export function agentNeedsAction(agent: Agent) {
 /** The line under an installed agent: how its hooks come to run, or how to
  *  unblock them. */
 export function agentHookNote(agent: Agent) {
+  // OpenCode reads its plugins when its server starts; its background
+  // service outlives the terminal UI.
+  if (agent.agent === "opencode")
+    return "OpenCode loads the plugin when it starts. Run opencode service restart if its background service is running.";
   if (agent.agent === "codex") {
     if (agent.trust?.state === "trusted") return "Codex hooks are approved.";
     if (agent.trust?.state === "missing" && agentUpdatable(agent))

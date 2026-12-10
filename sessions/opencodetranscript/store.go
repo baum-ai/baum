@@ -308,6 +308,16 @@ func (s *Store) Tree(rootID string) (*Tree, error) {
 	return tree, nil
 }
 
+// Transcript reads one session with its messages, without its subagent
+// sessions.
+func (s *Store) Transcript(id string) (*Session, error) {
+	info := s.sessions[id]
+	if info == nil {
+		return nil, fmt.Errorf("no OpenCode session %s", id)
+	}
+	return s.transcript(info)
+}
+
 func (s *Store) transcript(info *SessionInfo) (*Session, error) {
 	var messages []Message
 	var err error
