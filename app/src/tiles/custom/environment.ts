@@ -162,8 +162,3 @@ export function useFrameSlot(ref: RefObject<Element | null>, eager: boolean): bo
   }, [lazy, ref]);
   return on;
 }
-
-/** The frames mounted through slots now, for tests. */
-export function mountedSlots(): number {
-  return mounted;
-}

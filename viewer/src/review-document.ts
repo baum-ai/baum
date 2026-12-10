@@ -213,12 +213,6 @@ export const RECOMMENDATION_LABEL: Record<RecommendationDecision, string> = {
   request_changes: "Request changes",
 };
 
-export const RECOMMENDATION_TONE: Record<RecommendationDecision, Tone> = {
-  approve: "positive",
-  look_first: "caution",
-  request_changes: "critical",
-};
-
 /** The recommendation a document states, or null when it has none: an older
  *  document lacks the key, and a review that could not give one stores null. */
 export function reviewRecommendation(document: Pick<ReviewDocument, "summary">) {
@@ -751,19 +745,6 @@ export const CHECK_CONCLUSION_TONES: Record<string, Tone> = {
   skipped: "neutral",
   neutral: "neutral",
 };
-
-export function checkTone(conclusion: CheckConclusion): Tone {
-  switch (conclusion) {
-    case "success":
-      return "positive";
-    case "failure":
-      return "critical";
-    case "cancelled":
-      return "caution";
-    default:
-      return "neutral";
-  }
-}
 
 export function verdictTone(verdict: Verdict): Tone {
   switch (verdict) {
