@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/sessions/collector"
+	"github.com/baum-ai/baum/sessions/opencodetranscript/opencodetest"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
 
@@ -55,6 +56,25 @@ func writeCodex(t *testing.T, lines []string) string {
 	return dir
 }
 
+// writeOpenCode writes a store holding a run of Prompt in the shape OpenCode 2
+// records it, plus extra, and returns its path.
+func writeOpenCode(t *testing.T, extra func(*opencodetest.Store, time.Time)) string {
+	t.Helper()
+	at := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	store := opencodetest.New(t, t.TempDir())
+	store.Session("ses_1", "", "/work", at)
+	store.User("ses_1", Prompt, at.Add(time.Second))
+	store.Assistant("ses_1", at.Add(2*time.Second), "", opencodetest.Tool{
+		Name: "shell", Input: map[string]string{"command": "echo " + Marker}, Output: Marker + "\n",
+		Start: at.Add(3 * time.Second), End: at.Add(4 * time.Second),
+	})
+	store.Assistant("ses_1", at.Add(5*time.Second), "done")
+	if extra != nil {
+		extra(store, at)
+	}
+	return store.Path
+}
+
 func write(t *testing.T, path string, lines []string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
@@ -65,7 +85,7 @@ func write(t *testing.T, path string, lines []string) {
 func check(t *testing.T, source vendors.Slug, path string, opts Options) Result {
 	t.Helper()
 	find := map[vendors.Slug]func(string, time.Time) ([]collector.Session, error){
-		vendors.ClaudeCode: ClaudeSessions, vendors.Codex: CodexSessions,
+		vendors.ClaudeCode: ClaudeSessions, vendors.Codex: CodexSessions, vendors.OpenCode: OpenCodeSessions,
 	}[source]
 	list, err := find(path, time.Time{})
 	if err != nil {
@@ -93,6 +113,7 @@ func TestScriptedSessionsPass(t *testing.T) {
 	}{
 		{vendors.ClaudeCode, writeClaude(t, claudeScripted), "2.1.400"},
 		{vendors.Codex, writeCodex(t, codexScripted), "0.180.0"},
+		{vendors.OpenCode, writeOpenCode(t, nil), "2.4.6"},
 	} {
 		r := check(t, tc.source, tc.path, Options{Scripted: true})
 		if r.Failed() {
@@ -187,5 +208,38 @@ func TestUnreadableTranscriptIsReportedWithoutItsPath(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "claude_code: FAIL: 1 sessions") {
 		t.Errorf("report:\n%s", out.String())
+	}
+}
+
+// A message type the OpenCode mapper leaves out as context is reported unless
+// it is one baum knows to carry no model call.
+func TestOpenCodeUnknownMessageTypesAreProblems(t *testing.T) {
+	path := writeOpenCode(t, func(store *opencodetest.Store, at time.Time) {
+		store.Message("ses_1", "idle", at.Add(6*time.Second), map[string]any{})
+		store.Message("ses_1", "brand-new-message", at.Add(7*time.Second), map[string]any{})
+	})
+	r := check(t, vendors.OpenCode, path, Options{})
+	got := problems(r)
+	if !strings.Contains(got, "context/brand-new-message") || strings.Contains(got, "context/idle") {
+		t.Errorf("problems = %q", got)
+	}
+	if r.Problems[0].Versions[0] != "2.4.6" {
+		t.Errorf("versions = %v, want the session row's", r.Problems[0].Versions)
+	}
+}
+
+// A shell call without the marker's output fails the scripted check.
+func TestOpenCodeScriptedSessionMissingOutputFails(t *testing.T) {
+	at := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	store := opencodetest.New(t, t.TempDir())
+	store.Session("ses_1", "", "/work", at)
+	store.User("ses_1", Prompt, at.Add(time.Second))
+	store.Assistant("ses_1", at.Add(2*time.Second), "done", opencodetest.Tool{
+		Name: "shell", Input: map[string]string{"command": "echo " + Marker}, Output: "nothing",
+		Start: at.Add(3 * time.Second), End: at.Add(4 * time.Second),
+	})
+	r := check(t, vendors.OpenCode, store.Path, Options{Scripted: true})
+	if got := problems(r); !strings.Contains(got, "the shell tool call's output") {
+		t.Errorf("problems = %q", got)
 	}
 }

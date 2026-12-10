@@ -14,6 +14,7 @@ import (
 	collectcodex "github.com/baum-ai/baum/sessions/collector/codex"
 	"github.com/baum-ai/baum/sessions/collector/model"
 	"github.com/baum-ai/baum/sessions/cursortranscript"
+	"github.com/baum-ai/baum/sessions/opencodetranscript"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
 
@@ -146,6 +147,44 @@ func CursorSessions(path string, since time.Time) ([]collector.Session, error) {
 			s.Warnings = []string{fmt.Sprintf("reading the conversation's tree: %v", err)}
 		}
 		out = append(out, s)
+	}
+	return out, nil
+}
+
+// OpenCodeSessions lists the top-level sessions of the OpenCode store at
+// path (opencode.db, or a directory holding one such as OpenCode's data
+// directory) updated at or after since, each with its whole tree, as
+// discovery reads them but without keeping only one repository's.
+func OpenCodeSessions(path string, since time.Time) ([]collector.Session, error) {
+	stores := []string{path}
+	if isDir(path) {
+		stores = opencodetranscript.StoresIn(path)
+	}
+	var out []collector.Session
+	for _, file := range stores {
+		store, err := opencodetranscript.Open(file)
+		if err != nil {
+			return nil, err
+		}
+		for _, root := range store.Roots() {
+			updated := time.UnixMilli(root.LastUpdatedAt)
+			if !since.IsZero() && root.LastUpdatedAt != 0 && updated.Before(since) {
+				continue
+			}
+			s := model.Session{Source: vendors.OpenCode, Path: file + "#" + root.ID, SessionID: root.ID, ModifiedAt: updated}
+			tree, err := store.Tree(root.ID)
+			if err == nil {
+				var body []byte
+				body, err = opencodetranscript.EncodeTreePayload(tree)
+				s.Files = []model.SessionFile{{Data: body, Name: "opencode-tree.json", Kind: model.KindTranscript}}
+			}
+			if err != nil {
+				s.Files = nil
+				s.Warnings = []string{fmt.Sprintf("reading the session's tree: %v", err)}
+			}
+			out = append(out, s)
+		}
+		_ = store.Close()
 	}
 	return out, nil
 }

@@ -353,8 +353,9 @@ session that:
 
 * does not decode or map, as `Map` would refuse it;
 * has a record of a type the reader does not know (Claude Code's
-  `unrecognised type/...` and Codex's `unknown/...` discards), which the
-  reader leaves out without failing the session;
+  `unrecognised type/...` and Codex's `unknown/...` discards, OpenCode's
+  `context/...` discards of a message type outside the ones baum knows carry
+  no model call), which the reader leaves out without failing the session;
 * maps to a graph `session.Validate` rejects;
 * with `-scripted`, is a run of its scripted prompt that lacks a field the
   desktop app shows: the start time and working directory, the human prompt,
@@ -374,7 +375,7 @@ just transcript-check -since 720h -json
 The recipe mounts `~/.claude/projects`, `~/.codex/sessions` (and
 `archived_sessions`) and Cursor's global storage read-only into the `oss-test`
 container and runs `go run ./cmd/transcriptcheck`. The command also takes a
-single transcript, rollout or store (`-claude`, `-codex`, `-cursor`). The
+single transcript, rollout or store (`-claude`, `-codex`, `-cursor`, `-opencode`). The
 agent matrix's `--live` run checks a fresh scripted session of each agent's
 latest release with `-scripted`, every day in CI
 ([agent matrix](../scripts/agent-matrix/README.md#live-transcript-check)).

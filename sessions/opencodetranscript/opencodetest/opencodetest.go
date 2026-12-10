@@ -135,6 +135,13 @@ func (s *Store) User(sessionID, text string, at time.Time) {
 	s.message(sessionID, "user", at, map[string]any{"time": map[string]int64{"created": at.UnixMilli()}, "text": text, "files": []any{}})
 }
 
+// Message adds a message of any type with data as its stored body, for a
+// shape a test wants the readers to meet.
+func (s *Store) Message(sessionID, kind string, at time.Time, data any) {
+	s.t.Helper()
+	s.message(sessionID, kind, at, data)
+}
+
 // Tool is one tool call of an assistant message.
 type Tool struct {
 	Name string
