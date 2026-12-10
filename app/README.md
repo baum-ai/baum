@@ -201,9 +201,10 @@ capture and **Review units**, setting rows saved as they change with "Saved" by
 the heading, as Settings' sections are; **Review units**, under its own
 subheading that says how baum picks one unit per piece of work where groupings
 overlap, is a switch per unit scoper the repository runs side by side,
-`unit_scopers` (when absent, agent sessions and Linear issues and projects
+`unit_scopers` (when absent, agent sessions and issues and projects
 on, sprints and features off), each saying what it groups: agent
-sessions, features, Linear issues, Linear projects and sprints (agent sessions
+sessions, features, **Issues** and **Projects** (of the connected issue
+tracker, which their rows name: Linear, the one supported) and sprints (agent sessions
 and features say "Needs Capture decisions." while decision capture is off for
 the repository, as both are made from it, or, while it is on, that they
 are paused while automatic reviews are set to Never in Settings; agent
@@ -211,9 +212,9 @@ sessions also say when Extract session goals is off in Settings, as only
 sessions whose goal was already read then make units; a scoper
 that is on and whose last run failed says so under its row with what failed,
 `GET api/units/scopers`, read with the settings and every 10 seconds), with **Sprint
-length** (`unit_window_days`, one to four weeks) while sprints are on. While a
-Linear one is on and Linear is not connected, a notice under the Linear rows
-says they make no units until it is, with **Connect Linear** (which starts the
+length** (`unit_window_days`, one to four weeks) while sprints are on. While
+issues or projects are on and Linear is not connected, a notice under their
+rows says they make no units until it is, with **Connect Linear** (which starts the
 same sign-in as Settings › Integrations) or **Reconnect Linear**; where
 connecting cannot help it shows the daemon's message instead, with **Try
 again** while the credential store is locked. With every switch off, a line
@@ -1884,7 +1885,7 @@ they end. A dialog the reader closed gets no toast.
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
 each: "Part of", a pill naming what grouped the unit and its kind
-("Linear issue · Fix", a feature of the Features grouping "Feature", a unit
+("Issue · Fix", a feature of the Features grouping "Feature", a unit
 the person changed "Edited by you · Fix"), its title and how many pull
 requests and Linear issues it holds. A pull request in no unit has no such
 line. "Open unit", at the line's end, opens the unit's page (above). The

@@ -171,6 +171,10 @@ CREATE TABLE IF NOT EXISTS versions(group_id TEXT NOT NULL, version INTEGER NOT 
 		_ = db.Close()
 		return nil, err
 	}
+	if err = renameScopers(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 

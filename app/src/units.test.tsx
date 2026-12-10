@@ -156,7 +156,7 @@ it("says what moving a pull request does to the unit it leaves", () => {
   const from = (scoper: string) =>
     ({ id: "u", name: "Approve the fork's change", unit: { scoper } }) as unknown as ReviewGroup;
   // A scoper's unit is no longer chosen at all.
-  expect(movingText(9, from("linear_issue"), [41, 40])).toBe(
+  expect(movingText(9, from("issue"), [41, 40])).toBe(
     "#9 is in “Approve the fork's change”. Adding it here takes it out of that unit, so “Approve the fork's change” is no longer a unit: baum groups the rest of its work again.",
   );
   // The person's keeps the rest, which may be too little for a unit.

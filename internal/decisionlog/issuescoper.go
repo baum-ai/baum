@@ -3,6 +3,7 @@ package decisionlog
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -14,72 +15,93 @@ import (
 	"unicode/utf8"
 
 	"github.com/baum-ai/baum/bundle"
-	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
 
-// The names of the Linear scopers on the units they make, as a repository's
+// The names of the issue scopers on the units they make, as a repository's
 // settings turn them on (repos.Settings.UnitScopers).
 const (
-	LinearIssueScoperName   = "linear_issue"
-	LinearProjectScoperName = "linear_project"
+	IssueScoperName   = "issue"
+	ProjectScoperName = "project"
 )
 
-// The methods a Linear scoper member records.
+// The methods an issue scoper member records.
 const (
-	// MethodLinearIssue is the Linear issue a unit of the issue scoper is.
+	// MethodLinearIssue is the issue a unit of the issue scoper is.
 	MethodLinearIssue = "linear_issue"
-	// MethodInProject is a Linear issue of the project a unit is.
+	// MethodInProject is an issue of the project a unit is.
 	MethodInProject = "in_project"
 	// MethodPullNamed is a pull request whose branch, title or description
 	// names the issue.
 	MethodPullNamed = "pr_named"
 )
 
-// Bounds of the Linear scopers.
+// Bounds of the issue scopers.
 const (
-	// LinearWindow is how far back the Linear scopers read work: open pull
+	// IssueWindow is how far back the issue scopers read work: open pull
 	// requests, and pull requests updated and sessions scoped since.
-	LinearWindow = 30 * 24 * time.Hour
-	// maxLinearKeys bounds the issue keys one run asks Linear for, the most
-	// recently active first.
-	maxLinearKeys = 500
+	IssueWindow = 30 * 24 * time.Hour
+	// maxIssueKeys bounds the issue keys one run asks the tracker for, the
+	// most recently active first.
+	maxIssueKeys = 500
 	// maxBodyKeys bounds the keys one pull request's description adds.
 	maxBodyKeys = 8
-	// maxLinearIntent bounds the intent a unit takes from a description.
-	maxLinearIntent = 600
+	// maxIssueIntent bounds the intent a unit takes from a description.
+	maxIssueIntent = 600
 )
 
-// IssueLookup reads many Linear issues by key; *linear.Provider is one. An
-// error means Linear could not be asked, not that an issue is missing.
-type IssueLookup interface {
-	LookupIssues(ctx context.Context, keys []string) (map[string]linear.Issue, error)
+// TrackerIssue is an issue of the connected issue tracker, as the issue
+// scopers and the sprint scoper read it.
+type TrackerIssue struct {
+	// Key is the issue's key, such as WID-12, upper-case.
+	Key, Title, Description, URL string
+	// Project is the issue's project name, "" when it has none; ProjectID
+	// and ProjectDescription are its ID and short description.
+	Project, ProjectID, ProjectDescription string
+	// Parent is the key of the issue this one is a sub-issue of, "" for
+	// none.
+	Parent string
+	// Labels are the names of the issue's labels.
+	Labels []string
 }
 
-// LinearScoper is a review unit scoper over Linear (README.md, "Linear
-// scopers"): a unit per Linear issue, or with Project a unit per Linear
-// project, of the pull requests and root sessions that name its issues.
-type LinearScoper struct {
-	// Project makes a unit per Linear project instead of per issue.
+// IssueTracker reads many issues of the connected issue tracker by key; the
+// daemon's is Linear's. It returns those the tracker has by upper-case key.
+// An error means the tracker could not be asked, not that an issue is
+// missing: ErrTrackerNotConnected while none is connected.
+type IssueTracker interface {
+	LookupIssues(ctx context.Context, keys []string) (map[string]TrackerIssue, error)
+}
+
+// ErrTrackerNotConnected is a lookup that could not ask the issue tracker
+// because it is not connected or needs reconnecting. The issue scopers
+// then make no units and keep the ones they have.
+var ErrTrackerNotConnected = errors.New("the issue tracker is not connected")
+
+// IssueScoper is a review unit scoper over the issue tracker (README.md,
+// "Issue scopers"): a unit per issue, or with Project a unit per project, of
+// the pull requests and root sessions that name its issues.
+type IssueScoper struct {
+	// Project makes a unit per project instead of per issue.
 	Project bool
 	Store   *Store
 	Units   *reviewgroups.Store
-	Linear  IssueLookup
+	Tracker IssueTracker
 
 	mu sync.Mutex
 }
 
 // Name is the scoper's name on its units.
-func (x *LinearScoper) Name() string {
+func (x *IssueScoper) Name() string {
 	if x.Project {
-		return LinearProjectScoperName
+		return ProjectScoperName
 	}
-	return LinearIssueScoperName
+	return IssueScoperName
 }
 
 // Run scopes the repository's units and saves them, one run at a time. When
-// Linear cannot be read the units stay as they are.
-func (x *LinearScoper) Run(ctx context.Context, repository string) error {
+// the issue tracker cannot be read the units stay as they are.
+func (x *IssueScoper) Run(ctx context.Context, repository string) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	current, err := x.Units.Units(ctx, repository, x.Name())
@@ -97,10 +119,10 @@ func (x *LinearScoper) Run(ctx context.Context, repository string) error {
 	return nil
 }
 
-// linearMention is a pull request or root session naming an issue key, and
+// issueMention is a pull request or root session naming an issue key, and
 // where: "branch", "title" or "description" of a pull request, or a session
 // scope's issue key sources ("prompt", "branch", "pull_request").
-type linearMention struct {
+type issueMention struct {
 	ref   reviewgroups.Ref
 	key   string
 	where []string
@@ -114,11 +136,11 @@ type linearMention struct {
 	workspaces []string
 }
 
-// Scope returns a unit per Linear issue (or project) an open pull request
+// Scope returns a unit per issue (or project) an open pull request
 // names, with the window's other pull requests and sessions naming it,
 // keeping the IDs of current units of the same issues, else of removed ones.
-func (x *LinearScoper) Scope(ctx context.Context, repository string, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
-	mentions, err := x.Store.linearMentions(ctx, repository, x.Store.now().Add(-LinearWindow).UnixMilli())
+func (x *IssueScoper) Scope(ctx context.Context, repository string, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
+	mentions, err := x.Store.issueMentions(ctx, repository, x.Store.now().Add(-IssueWindow).UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -131,13 +153,13 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 		keys = append(keys, k)
 	}
 	slices.SortFunc(keys, func(a, b string) int { return cmp.Or(cmp.Compare(latest[b], latest[a]), strings.Compare(a, b)) })
-	keys = keys[:min(len(keys), maxLinearKeys)]
-	issues, err := lookupWithAncestors(ctx, x.Linear, keys)
+	keys = keys[:min(len(keys), maxIssueKeys)]
+	issues, err := lookupWithAncestors(ctx, x.Tracker, keys)
 	if err != nil {
 		return nil, err
 	}
 	// Links to other workspaces' issues name none of the connected one's.
-	mentions = slices.DeleteFunc(mentions, func(m linearMention) bool {
+	mentions = slices.DeleteFunc(mentions, func(m issueMention) bool {
 		issue, ok := issues[m.key]
 		return ok && len(m.workspaces) > 0 && !slices.ContainsFunc(m.workspaces, func(ws string) bool {
 			return strings.EqualFold(ws, workspaceOf(issue.URL))
@@ -154,8 +176,8 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 		return slices.ContainsFunc(named[ref], func(k string) bool { return slices.Contains(ancestors(issues, k), key) })
 	}
 	// Each unit is keyed by its issue's current identifier, or its project's
-	// ID; text keys Linear does not know (UTF-8) make none.
-	drafts := map[string]*linearDraft{}
+	// ID; text keys the tracker does not know (UTF-8) make none.
+	drafts := map[string]*issueDraft{}
 	var order []string
 	for _, m := range mentions {
 		issue, ok := issues[m.key]
@@ -171,7 +193,7 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 		}
 		d := drafts[group]
 		if d == nil {
-			d = &linearDraft{all: issues, issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}}
+			d = &issueDraft{all: issues, issues: map[string]TrackerIssue{}, members: map[reviewgroups.Ref]*issueNamed{}}
 			drafts[group] = d
 			order = append(order, group)
 		}
@@ -213,12 +235,12 @@ func (x *LinearScoper) Scope(ctx context.Context, repository string, current []r
 	return units, nil
 }
 
-// linearDraft is one unit's issues and the work naming them.
-type linearDraft struct {
+// issueDraft is one unit's issues and the work naming them.
+type issueDraft struct {
 	// all is every issue the run read, ancestors of named ones included.
-	all     map[string]linear.Issue
-	issues  map[string]linear.Issue
-	members map[reviewgroups.Ref]*linearNamed
+	all     map[string]TrackerIssue
+	issues  map[string]TrackerIssue
+	members map[reviewgroups.Ref]*issueNamed
 	refs    []reviewgroups.Ref
 	// firm is whether a branch, title, closing words or pull request names
 	// an issue.
@@ -240,7 +262,7 @@ type linearDraft struct {
 // reviewgroups.MaxUnitPullRequests open pull requests, never a single issue
 // with a tree, and only a tree with more is cut (cut). Each part holds the
 // issues its pull requests name and the sessions naming any of them.
-func (d *linearDraft) parts(project bool) []*linearDraft {
+func (d *issueDraft) parts(project bool) []*issueDraft {
 	var trees []string
 	pieces := map[string][]reviewgroups.Ref{}
 	open := map[string]int{}
@@ -300,7 +322,7 @@ func (d *linearDraft) parts(project bool) []*linearDraft {
 	if len(bins) == 1 {
 		bins[0].pulls = append(bins[0].pulls, spare...)
 	}
-	var out []*linearDraft
+	var out []*issueDraft
 	for _, b := range bins {
 		for _, part := range d.cut(b.pulls) {
 			if len(bins) > 1 {
@@ -327,7 +349,7 @@ func (d *linearDraft) parts(project bool) []*linearDraft {
 // first, as fit beside them; or, with more open pull requests than a unit
 // holds (reviewgroups.MaxUnitPullRequests), the fewest even parts of consecutive numbers
 // of the open ones alone, as the session scoper cuts one session's work.
-func (d *linearDraft) cut(pulls []reviewgroups.Ref) []*linearDraft {
+func (d *issueDraft) cut(pulls []reviewgroups.Ref) []*issueDraft {
 	var open, done []reviewgroups.Ref
 	for _, ref := range pulls {
 		if d.members[ref].open {
@@ -342,13 +364,13 @@ func (d *linearDraft) cut(pulls []reviewgroups.Ref) []*linearDraft {
 		return cmp.Or(cmp.Compare(d.members[b].at, d.members[a].at), number(b)-number(a))
 	})
 	n := (len(open) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
-	out := make([]*linearDraft, n)
+	out := make([]*issueDraft, n)
 	for i := range out {
 		in := open[i*len(open)/n : (i+1)*len(open)/n]
 		if n == 1 {
 			in = append(in, done[:min(len(done), reviewgroups.MaxUnitPullRequests-len(open))]...)
 		}
-		part := &linearDraft{all: d.all, issues: map[string]linear.Issue{}, members: map[reviewgroups.Ref]*linearNamed{}, firm: true, open: len(open)}
+		part := &issueDraft{all: d.all, issues: map[string]TrackerIssue{}, members: map[reviewgroups.Ref]*issueNamed{}, firm: true, open: len(open)}
 		if n > 1 {
 			part.part, part.of = i+1, n
 		}
@@ -366,10 +388,10 @@ func (d *linearDraft) cut(pulls []reviewgroups.Ref) []*linearDraft {
 	return out
 }
 
-// linearNamed is what one pull request or session named of a draft's
+// issueNamed is what one pull request or session named of a draft's
 // issues: where it named each key, and its latest activity, whether it is
 // an open pull request and a session's kind.
-type linearNamed struct {
+type issueNamed struct {
 	keys  []string
 	where map[string][]string
 	at    int64
@@ -377,10 +399,10 @@ type linearNamed struct {
 	kind  reviewgroups.Kind
 }
 
-func (d *linearDraft) add(m linearMention, key string) {
+func (d *issueDraft) add(m issueMention, key string) {
 	n := d.members[m.ref]
 	if n == nil {
-		n = &linearNamed{where: map[string][]string{}}
+		n = &issueNamed{where: map[string][]string{}}
 		d.members[m.ref] = n
 		d.refs = append(d.refs, m.ref)
 	}
@@ -414,14 +436,14 @@ type linearPlace struct {
 // sessions naming them, each with why it belongs. Title and intent are the
 // issue's, or the project's; both are text people wrote, which a review
 // quotes.
-func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
+func (d *issueDraft) unit(repository string, project bool) reviewgroups.Unit {
 	keys := make([]string, 0, len(d.issues))
 	for k := range d.issues {
 		keys = append(keys, k)
 	}
 	slices.SortFunc(keys, compareKeys)
 	first := d.issues[keys[0]]
-	days := int(LinearWindow.Hours() / 24)
+	days := int(IssueWindow.Hours() / 24)
 	u := reviewgroups.Unit{Repository: repository, Kind: d.kind()}
 	name := cmp.Or(strings.TrimSpace(first.Project), "Linear project")
 	if project {
@@ -517,7 +539,7 @@ func (d *linearDraft) unit(repository string, project bool) reviewgroups.Unit {
 
 // kind is the kind most of the draft's sessions' scopes give (mostKind),
 // else the one most of its issues' labels give (labelKind).
-func (d *linearDraft) kind() reviewgroups.Kind {
+func (d *issueDraft) kind() reviewgroups.Kind {
 	var kinds []reviewgroups.Kind
 	for _, ref := range d.refs {
 		if k := d.members[ref].kind; k != "" {
@@ -573,7 +595,7 @@ func mostKind(kinds []reviewgroups.Kind) reviewgroups.Kind {
 // ancestors are key's parent, its parent's, and so on, as far as issues
 // has them. Linear keeps sub-issue trees acyclic; the bound only guards a
 // loop.
-func ancestors(issues map[string]linear.Issue, key string) []string {
+func ancestors(issues map[string]TrackerIssue, key string) []string {
 	var out []string
 	for p := issues[key].Parent; p != "" && len(out) < 32; p = issues[p].Parent {
 		out = append(out, p)
@@ -582,7 +604,7 @@ func ancestors(issues map[string]linear.Issue, key string) []string {
 }
 
 // rootOf is the root of key's sub-issue tree: its last ancestor, else key.
-func rootOf(issues map[string]linear.Issue, key string) string {
+func rootOf(issues map[string]TrackerIssue, key string) string {
 	if a := ancestors(issues, key); len(a) > 0 {
 		return a[len(a)-1]
 	}
@@ -595,7 +617,7 @@ const maxAncestorReads = 4
 // lookupWithAncestors reads keys and then, a level a request round, the
 // parents of the issues read that it has not read, so sub-issue trees can be
 // walked to their roots: a parent no work names still links a grandparent.
-func lookupWithAncestors(ctx context.Context, lookup IssueLookup, keys []string) (map[string]linear.Issue, error) {
+func lookupWithAncestors(ctx context.Context, lookup IssueTracker, keys []string) (map[string]TrackerIssue, error) {
 	issues, err := lookup.LookupIssues(ctx, keys)
 	if err != nil {
 		return nil, err
@@ -654,14 +676,14 @@ func compareKeys(a, b string) int {
 }
 
 // brief is the start of a description as a unit's intent: all of it when
-// short, else its lines up to maxLinearIntent bytes, marked as cut.
+// short, else its lines up to maxIssueIntent bytes, marked as cut.
 func brief(text string) string {
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
-	if len(text) <= maxLinearIntent {
+	if len(text) <= maxIssueIntent {
 		return text
 	}
-	cut := maxLinearIntent
-	if i := strings.LastIndexByte(text[:cut], '\n'); i > maxLinearIntent/3 {
+	cut := maxIssueIntent
+	if i := strings.LastIndexByte(text[:cut], '\n'); i > maxIssueIntent/3 {
 		cut = i
 	}
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
@@ -670,13 +692,13 @@ func brief(text string) string {
 	return strings.TrimSpace(text[:cut]) + " …"
 }
 
-// linearMentions reads the issue keys the repository's work since since
+// issueMentions reads the issue keys the repository's work since since
 // names: each open pull request's, or one updated since, branch, title and
 // description keys after closing words (maxBodyKeys at most), its other
 // description keys when it names none of those, and each root session's
 // scope keys, its prompts' only when its branches and pull requests name
 // none, when its scope was extracted since.
-func (s *Store) linearMentions(ctx context.Context, repository string, since int64) ([]linearMention, error) {
+func (s *Store) issueMentions(ctx context.Context, repository string, since int64) ([]issueMention, error) {
 	out, err := s.pullMentions(ctx, repository, since)
 	if err != nil {
 		return nil, err
@@ -688,17 +710,17 @@ func (s *Store) linearMentions(ctx context.Context, repository string, since int
 	return append(out, sessionMentions(sessions, since)...), nil
 }
 
-// pullMentions are linearMentions' pull request mentions: of open and
+// pullMentions are issueMentions' pull request mentions: of open and
 // merged pull requests, as a pull request closed unmerged is no work of
 // the issue.
-func (s *Store) pullMentions(ctx context.Context, repository string, since int64) ([]linearMention, error) {
+func (s *Store) pullMentions(ctx context.Context, repository string, since int64) ([]issueMention, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT number, title, body, head_ref, updated_at, state='open' FROM pull_request
 WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=? AND merged_at IS NOT NULL) ORDER BY number`, repository, since)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []linearMention
+	var out []issueMention
 	for rows.Next() {
 		var number int
 		var title, body, head string
@@ -722,7 +744,7 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=? AND merged_
 					limit--
 					i = len(out)
 					named[r.Value] = i
-					out = append(out, linearMention{ref: ref, key: r.Value, at: updated, open: open})
+					out = append(out, issueMention{ref: ref, key: r.Value, at: updated, open: open})
 				}
 				if !slices.Contains(out[i].where, where) {
 					out[i].where = append(out[i].where, where)
@@ -758,9 +780,9 @@ WHERE repository=? COLLATE NOCASE AND (state='open' OR updated_at>=? AND merged_
 	return out, rows.Err()
 }
 
-// sessionMentions are linearMentions' root session mentions.
-func sessionMentions(sessions []unitSession, since int64) []linearMention {
-	var out []linearMention
+// sessionMentions are issueMentions' root session mentions.
+func sessionMentions(sessions []unitSession, since int64) []issueMention {
+	var out []issueMention
 	for _, session := range sessions {
 		at := session.scope.ExtractedAt.UnixMilli()
 		if at < since {
@@ -773,7 +795,7 @@ func sessionMentions(sessions []unitSession, since int64) []linearMention {
 			if firm && slices.Equal(k.Sources, []string{"prompt"}) {
 				continue
 			}
-			out = append(out, linearMention{ref: reviewgroups.SessionRef(session.scope.SessionID), key: k.Key, where: k.Sources, at: at, kind: session.scope.Kind})
+			out = append(out, issueMention{ref: reviewgroups.SessionRef(session.scope.SessionID), key: k.Key, where: k.Sources, at: at, kind: session.scope.Kind})
 		}
 	}
 	return out

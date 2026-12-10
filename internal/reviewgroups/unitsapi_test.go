@@ -257,7 +257,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	}
 	// A chosen unit of one pull request is no unit: not a unit, and read
 	// only once it has saved reviews.
-	single, err := s.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "One", Members: []Member{{Ref: PullRequestRef(40)}}}})
+	single, err := s.ReplaceUnits(ctx, "acme/demo", "issue", []Unit{{Title: "One", Members: []Member{{Ref: PullRequestRef(40)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

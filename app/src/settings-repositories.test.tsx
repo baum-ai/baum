@@ -200,23 +200,22 @@ it("turns review unit scopers on and off and offers to connect Linear while a Li
   const toggle = (scoper: string) =>
     node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!;
   // Agent sessions and Linear are on by default; features and sprints are not.
-  for (const scoper of ["session", "linear_issue", "linear_project"])
-    expect(toggle(scoper).checked).toBe(true);
+  for (const scoper of ["session", "issue", "project"]) expect(toggle(scoper).checked).toBe(true);
   for (const scoper of ["feature", "time_window"]) expect(toggle(scoper).checked).toBe(false);
   expect(node.querySelector("#repository-unit-window")).toBeNull();
   await act(async () => toggle("time_window").click());
   expect(node.querySelector("#repository-unit-window")).not.toBeNull();
-  await act(async () => toggle("linear_issue").click());
+  await act(async () => toggle("issue").click());
   expect(puts).toEqual([
     {
       automatic: null,
       decisions: null,
-      unit_scopers: ["session", "linear_issue", "linear_project", "time_window"],
+      unit_scopers: ["session", "issue", "project", "time_window"],
     },
     {
       automatic: null,
       decisions: null,
-      unit_scopers: ["session", "linear_project", "time_window"],
+      unit_scopers: ["session", "project", "time_window"],
     },
   ]);
   const connect = [...node.querySelectorAll("button")].find(
@@ -224,32 +223,32 @@ it("turns review unit scopers on and off and offers to connect Linear while a Li
   );
   await act(async () => connect!.click());
   expect(connects).toHaveLength(1);
-  await act(async () => toggle("linear_project").click());
+  await act(async () => toggle("project").click());
   expect(node.textContent).not.toContain("Connect Linear");
 });
 
 it.each([
   {
     state: "disconnected",
-    text: "Linear issues and Linear projects make no units until Linear is connected.",
+    text: "Issues and projects make no units until Linear is connected.",
     button: "Connect Linear",
   },
   {
     state: "reconnect",
-    text: "Linear needs you to sign in again. Linear issues and Linear projects make no units until Linear is connected.",
+    text: "Linear needs you to sign in again. Issues and projects make no units until Linear is connected.",
     button: "Reconnect Linear",
   },
   { state: "pending", text: "Finish signing in to Linear in your browser.", button: null },
   {
     state: "unconfigured",
     message: "Configure the Linear OAuth application to connect.",
-    text: "Configure the Linear OAuth application to connect. Linear issues and Linear projects make no units until Linear is connected.",
+    text: "Configure the Linear OAuth application to connect. Issues and projects make no units until Linear is connected.",
     button: null,
   },
   {
     state: "unavailable",
     message: "Unlock your operating system credential store and try again.",
-    text: "Unlock your operating system credential store and try again. Linear issues and Linear projects make no units until Linear is connected.",
+    text: "Unlock your operating system credential store and try again. Issues and projects make no units until Linear is connected.",
     button: "Try again",
   },
   { state: "connected", text: null, button: null },
@@ -290,9 +289,9 @@ it("shows an older app's picked grouping as on and keeps it on the next save", a
     node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!;
   expect(toggle("feature").checked).toBe(true);
   expect(toggle("time_window").checked).toBe(false);
-  await act(async () => toggle("linear_project").click());
+  await act(async () => toggle("project").click());
   expect(puts).toEqual([
-    { automatic: null, decisions: null, unit_scopers: ["session", "feature", "linear_issue"] },
+    { automatic: null, decisions: null, unit_scopers: ["session", "feature", "issue"] },
   ]);
 });
 
@@ -306,7 +305,7 @@ it("says what all groupings off means and which groupings need decision capture"
   expect(status.getAttribute("role")).toBe("status");
   expect(status.textContent).toBe("");
   expect(node.textContent).not.toContain("Needs Capture decisions.");
-  for (const scoper of ["session", "linear_issue", "linear_project"])
+  for (const scoper of ["session", "issue", "project"])
     await act(async () =>
       node.querySelector<HTMLInputElement>(`#repository-unit-scoper-${scoper}`)!.click(),
     );
@@ -425,7 +424,7 @@ it("lists each repository's groupings in Settings and changes them in place with
   const links = [...node.querySelectorAll(".settings-units-repository a")];
   expect(links.map((a) => a.textContent)).toEqual(["acme/api", "solo/tool"]);
   expect(links[0]!.getAttribute("href")).toContain("page=repositories&repository=acme%2Fapi");
-  expect(summary("acme/api")).toBe("Agent sessions, Linear issues, Linear projects");
+  expect(summary("acme/api")).toBe("Agent sessions, Issues, Projects");
   // Closed, no switches show; opened, the repository page's do.
   expect(node.querySelector('input[role="switch"]')).toBeNull();
   const button = changeButton("acme/api");
@@ -436,7 +435,7 @@ it("lists each repository's groupings in Settings and changes them in place with
   const group = node.querySelector('[role="group"][aria-label="Review units of acme/api"]')!;
   expect(
     [...group.querySelectorAll(".settings-row-label")].map((label) => label.textContent),
-  ).toEqual(["Agent sessions", "Features", "Linear issues", "Linear projects", "Sprints"]);
+  ).toEqual(["Agent sessions", "Features", "Issues", "Projects", "Sprints"]);
   const toggle = (scoper: string) =>
     node.querySelector<HTMLInputElement>(`#settings-units-acme-api-unit-scoper-${scoper}`)!;
   await act(async () => toggle("feature").click());
@@ -450,20 +449,18 @@ it("lists each repository's groupings in Settings and changes them in place with
     {
       automatic: null,
       decisions: null,
-      unit_scopers: ["session", "feature", "linear_issue", "linear_project"],
+      unit_scopers: ["session", "feature", "issue", "project"],
     },
     {
       automatic: null,
       decisions: null,
-      unit_scopers: ["session", "feature", "linear_issue", "linear_project", "time_window"],
+      unit_scopers: ["session", "feature", "issue", "project", "time_window"],
     },
   ]);
-  expect(summary("acme/api")).toBe(
-    "Agent sessions, Features, Linear issues, Linear projects, Sprints (2 wk)",
-  );
+  expect(summary("acme/api")).toBe("Agent sessions, Features, Issues, Projects, Sprints (2 wk)");
   expect(node.querySelector("#settings-units-acme-api-unit-window")).not.toBeNull();
   // The other repository is untouched and stays closed.
-  expect(summary("solo/tool")).toBe("Agent sessions, Linear issues, Linear projects");
+  expect(summary("solo/tool")).toBe("Agent sessions, Issues, Projects");
   expect(node.querySelector("#settings-units-solo-tool-unit-scoper-session")).toBeNull();
   await act(async () => button.click());
   expect(node.querySelector('input[role="switch"]')).toBeNull();
@@ -511,13 +508,9 @@ it("keeps Settings and the repository page in step without a reload", async () =
   // And back.
   await act(async () => page("session").click());
   await act(async () => {});
-  expect(daemon.stored["acme/api"]!.unit_scopers).toEqual([
-    "feature",
-    "linear_issue",
-    "linear_project",
-  ]);
+  expect(daemon.stored["acme/api"]!.unit_scopers).toEqual(["feature", "issue", "project"]);
   expect(settings("session").checked).toBe(false);
-  expect(summary("acme/api")).toBe("Features, Linear issues, Linear projects");
+  expect(summary("acme/api")).toBe("Features, Issues, Projects");
 });
 
 it("says while the repositories are read, when they can't be, and when there are none", async () => {
@@ -545,7 +538,7 @@ it("offers to connect Linear once while a repository's Linear groupings are on",
   const notices = () => [...node.querySelectorAll(".local-notice")];
   expect(notices()).toHaveLength(1);
   expect(notices()[0]!.textContent).toContain(
-    "Linear issues and Linear projects make no units until Linear is connected.",
+    "Issues and projects make no units until Linear is connected.",
   );
   expect(notices()[0]!.querySelector("button")?.textContent).toBe("Connect Linear");
   // An opened repository does not repeat it under its Linear rows.
@@ -597,7 +590,7 @@ it("says Saving… then Saved on a Settings row, and puts a failed save back wit
   );
   await saves.answer(false);
   expect(features().checked).toBe(false);
-  expect(summary("acme/api")).toBe("Agent sessions, Linear issues, Linear projects");
+  expect(summary("acme/api")).toBe("Agent sessions, Issues, Projects");
   expect(row.querySelector(".settings-row-notice")?.textContent).toContain("disk full");
   expect(status()).toBe("");
 });
@@ -634,9 +627,7 @@ it("offers to connect Linear from what the switches hold, before the save lands"
   expect(node.querySelectorAll(".local-notice")).toHaveLength(0);
   await act(async () => changeButton("acme/api").click());
   await act(async () =>
-    node
-      .querySelector<HTMLInputElement>("#settings-units-acme-api-unit-scoper-linear_issue")!
-      .click(),
+    node.querySelector<HTMLInputElement>("#settings-units-acme-api-unit-scoper-issue")!.click(),
   );
   expect(node.querySelectorAll(".local-notice")).toHaveLength(1);
 });

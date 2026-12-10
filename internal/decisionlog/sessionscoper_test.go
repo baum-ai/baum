@@ -507,9 +507,9 @@ func TestSessionScoperReportsSavedUnits(t *testing.T) {
 	pull(t, f, 10, "open", "Ten", "", "ten", f.clock.now)
 	pull(t, f, 11, "open", "Eleven", "", "eleven", f.clock.now)
 	// Another scoper's unit holds #10 too: one of the two is chosen.
-	other := &savingRunner{units: scoper.Units, scoper: LinearProjectScoperName, pulls: []int{10, 11}}
+	other := &savingRunner{units: scoper.Units, scoper: ProjectScoperName, pulls: []int{10, 11}}
 	scopers := &UnitScopers{Registry: f.registry, Store: f.store, Units: scoper.Units, Session: scoper,
-		Others: map[string]UnitRunner{LinearProjectScoperName: other}}
+		Others: map[string]UnitRunner{ProjectScoperName: other}}
 	changed := 0
 	f.store.Changed = func() {
 		changed++
@@ -523,12 +523,12 @@ func TestSessionScoperReportsSavedUnits(t *testing.T) {
 	if err := scoper.Run(ctx, "o/r"); err != nil || changed != 0 || f.backend.calls != 0 {
 		t.Fatalf("a scoper's run told the app %d times with %d calls: %v", changed, f.backend.calls, err)
 	}
-	scopers.Refresh(ctx, "o/r", true, LinearProjectScoperName)
+	scopers.Refresh(ctx, "o/r", true, ProjectScoperName)
 	if changed != 1 {
 		t.Errorf("changed %d times, want once", changed)
 	}
 	// The same units again change nothing.
-	scopers.Refresh(ctx, "o/r", false, LinearProjectScoperName)
+	scopers.Refresh(ctx, "o/r", false, ProjectScoperName)
 	if err := scopers.Run(ctx, "o/r"); err != nil || changed != 1 {
 		t.Errorf("an unchanged run sent a change (%d), err %v", changed, err)
 	}
@@ -564,19 +564,19 @@ func TestRunScoperChoosesAfterAFailedRun(t *testing.T) {
 	ctx := context.Background()
 	f, scoper := newScoperFixture(t)
 	pull(t, f, 10, "open", "Ten", "", "ten", f.clock.now)
-	first := &savingRunner{units: scoper.Units, scoper: LinearIssueScoperName, pulls: []int{10}}
-	failing := &savingRunner{units: scoper.Units, scoper: LinearProjectScoperName, pulls: []int{10}, err: errors.New("Linear went away")}
+	first := &savingRunner{units: scoper.Units, scoper: IssueScoperName, pulls: []int{10}}
+	failing := &savingRunner{units: scoper.Units, scoper: ProjectScoperName, pulls: []int{10}, err: errors.New("Linear went away")}
 	scopers := &UnitScopers{Store: f.store, Units: scoper.Units,
-		Others: map[string]UnitRunner{LinearIssueScoperName: first, LinearProjectScoperName: failing}}
-	if err := scopers.RunScoper(ctx, "o/r", LinearIssueScoperName); err != nil {
+		Others: map[string]UnitRunner{IssueScoperName: first, ProjectScoperName: failing}}
+	if err := scopers.RunScoper(ctx, "o/r", IssueScoperName); err != nil {
 		t.Fatal(err)
 	}
 	changed := 0
 	f.store.Changed = func() { changed++ }
-	if err := scopers.RunScoper(ctx, "o/r", LinearProjectScoperName); err == nil || changed != 1 {
+	if err := scopers.RunScoper(ctx, "o/r", ProjectScoperName); err == nil || changed != 1 {
 		t.Fatalf("failed run: %v, told the app %d times", err, changed)
 	}
-	if shown, _ := scoper.Units.ChosenOfPullRequest(ctx, "o/r", 10); len(shown) != 1 || shown[0].Scoper != LinearIssueScoperName {
+	if shown, _ := scoper.Units.ChosenOfPullRequest(ctx, "o/r", 10); len(shown) != 1 || shown[0].Scoper != IssueScoperName {
 		t.Fatalf("units of #10 after a failed run: %+v", shown)
 	}
 }

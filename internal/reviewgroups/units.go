@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/baum-ai/baum/internal/repos"
 )
 
 // Kind is what a review unit's work is.
@@ -230,6 +232,58 @@ CREATE TABLE IF NOT EXISTS commit_approvals(repository TEXT NOT NULL, sha TEXT N
 		}
 	}
 	return nil
+}
+
+// renamedChoices are the words of recorded choices (Unit.Choice) that named
+// the scopers repos.RenamedUnitScopers renamed, and their current words:
+// the scoper after a unit's quoted title (describe), and the rule a choice
+// ends with (why).
+var renamedChoices = [][2]string{
+	{`" (Linear issue)`, `" (issue)`}, {`" (Linear issue, yours)`, `" (issue, yours)`},
+	{`" (Linear project)`, `" (project)`}, {`" (Linear project, yours)`, `" (project, yours)`},
+}
+
+// renamedRules are the rules a recorded choice ends with that named the
+// renamed scopers, and their current words.
+var renamedRules = [][2]string{
+	{"A Linear issue wins over its project.", "An issue wins over its project."},
+	{"A Linear project packing several issues loses to a narrower unit.", "A project packing several issues loses to a narrower unit."},
+	{"A Linear project wins nothing by size over work its issues' units hold.", "A project wins nothing by size over work its issues' units hold."},
+	{"The firmer link wins: Linear issue.", "The firmer link wins: issue."},
+	{"The firmer link wins: Linear project.", "The firmer link wins: project."},
+}
+
+// renameScopers moves the units of the scopers renamed since they were
+// stored (repos.RenamedUnitScopers) to their current names: each unit's
+// scoper and the scoper a person's unit was taken from, the scoper its
+// members were added by, and the scoper names its recorded choice uses.
+// Unit IDs stay, so a unit keeps its saved reviews. Units already renamed
+// are left alone, so it changes each unit once.
+func renameScopers(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for earlier, current := range repos.RenamedUnitScopers {
+		for _, statement := range []string{`UPDATE units SET scoper=? WHERE scoper=?`, `UPDATE units SET taken_from=? WHERE taken_from=?`,
+			`UPDATE unit_members SET added_by=? WHERE added_by=?`} {
+			if _, err := tx.Exec(statement, current, earlier); err != nil {
+				return err
+			}
+		}
+	}
+	for _, words := range renamedChoices {
+		if _, err := tx.Exec(`UPDATE units SET choice=replace(choice,?,?) WHERE instr(choice,?)>0`, words[0], words[1], words[0]); err != nil {
+			return err
+		}
+	}
+	for _, words := range renamedRules {
+		if _, err := tx.Exec(`UPDATE units SET choice=substr(choice,1,length(choice)-length(?1))||?2 WHERE substr(choice,-length(?1))=?1`, words[0], words[1]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // checkUnitMembers validates members added by addedBy and returns them sorted,

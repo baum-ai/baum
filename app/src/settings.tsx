@@ -1577,7 +1577,7 @@ export function ReviewUnitsSection({
   }
   const linear = repositories.some((repository) =>
     (drafts[repository.repository] ?? storedScopers(primaryClone(repository))).some(
-      (scoper) => scoper === "linear_issue" || scoper === "linear_project",
+      (scoper) => scoper === "issue" || scoper === "project",
     ),
   );
   const paused = automatic !== null && !automatic.enabled;
@@ -3735,8 +3735,7 @@ function RepositoryReviews({
 const UNITS_OVERLAP =
   "Each grouping on makes its own units. Where they overlap, baum shows one per piece of work, preferring the firmest link and whole units over parts; a unit's page lists the others.";
 const ALL_UNITS_OFF = "With every grouping off, only stacks and groups you make are units.";
-const LINEAR_UNITS_NEEDED =
-  "Linear issues and Linear projects make no units until Linear is connected.";
+const LINEAR_UNITS_NEEDED = "Issues and projects make no units until Linear is connected.";
 
 /** Why session goals are not read in Settings › Reviews: data extraction or
  *  Extract session goals off; "" while they are. Read again on the decision
@@ -3841,8 +3840,8 @@ function UnitScoperRows({
             />
           </SettingRow>
           {linearNotice &&
-          scoper === "linear_project" &&
-          (draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project")) ? (
+          scoper === "project" &&
+          (draft.scopers.includes("issue") || draft.scopers.includes("project")) ? (
             <div className="settings-row-notice">
               <LinearConnectPrompt needed={LINEAR_UNITS_NEEDED} />
             </div>

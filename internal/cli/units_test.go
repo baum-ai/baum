@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/internal/appdb"
+	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
@@ -38,7 +39,7 @@ func TestUnitsCLIListsARepositorysUnits(t *testing.T) {
 	}
 }
 
-func TestUnitsCLIRunsALinearScoperOnlyThroughLinear(t *testing.T) {
+func TestUnitsCLIRunsAnIssueScoperOnlyThroughLinear(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var out, errOut bytes.Buffer
 	if err := Run([]string{"internal", "units", "o/r", "--run", "sprint"}, nil, &out, &errOut); err == nil {
@@ -48,8 +49,10 @@ func TestUnitsCLIRunsALinearScoperOnlyThroughLinear(t *testing.T) {
 	original := linearLookup
 	t.Cleanup(func() { linearLookup = original })
 	linearLookup = func(context.Context) linearConnection { return disconnected{} }
-	if err := Run([]string{"internal", "units", "o/r", "--run", "linear_issue"}, nil, &out, &errOut); !errors.Is(err, linear.ErrNotConnected) {
-		t.Fatal(err)
+	for _, name := range []string{"issue", "project", "linear_issue"} {
+		if err := Run([]string{"internal", "units", "o/r", "--run", name}, nil, &out, &errOut); !errors.Is(err, decisionlog.ErrTrackerNotConnected) || !errors.Is(err, linear.ErrNotConnected) {
+			t.Fatal(name, err)
+		}
 	}
 }
 
@@ -66,7 +69,7 @@ func TestUnitsCLIRunKeepsTheOtherScopersUnits(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	ctx := context.Background()
-	for i, scoper := range []string{"session", "linear_issue", reviewgroups.ScoperStack} {
+	for i, scoper := range []string{"session", "issue", reviewgroups.ScoperStack} {
 		if _, err := store.ReplaceUnits(ctx, "o/r", scoper, []reviewgroups.Unit{{Title: scoper, Kind: reviewgroups.KindFeature,
 			Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(i + 1), Method: "pr_created", Confidence: 1, Reason: "Test."}}}}); err != nil {
 			t.Fatal(err)
@@ -76,10 +79,19 @@ func TestUnitsCLIRunKeepsTheOtherScopersUnits(t *testing.T) {
 	if err := Run([]string{"internal", "units", "o/r", "--run", "feature"}, nil, &out, &errOut); err != nil {
 		t.Fatal(err, errOut.String())
 	}
-	for scoper, want := range map[string]int{"session": 1, "linear_issue": 1, reviewgroups.ScoperStack: 1} {
+	for scoper, want := range map[string]int{"session": 1, "issue": 1, reviewgroups.ScoperStack: 1} {
 		if units, err := store.Units(ctx, "o/r", scoper); err != nil || len(units) != want {
 			t.Fatalf("%q units %+v %v", scoper, units, err)
 		}
+	}
+	// --scoper takes the earlier name too.
+	out.Reset()
+	if err := Run([]string{"internal", "units", "o/r", "--scoper", "linear_issue"}, nil, &out, &errOut); err != nil {
+		t.Fatal(err, errOut.String())
+	}
+	var listed []reviewgroups.Unit
+	if err := json.Unmarshal(out.Bytes(), &listed); err != nil || len(listed) != 1 || listed[0].Scoper != "issue" {
+		t.Fatalf("%s %v", out.String(), err)
 	}
 }
 

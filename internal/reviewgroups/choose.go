@@ -13,11 +13,11 @@ import (
 // part of a candidate's score (README.md, "Choosing among scopers"). A
 // scoper not named here scores 0.
 var firmness = map[string]float64{
-	"linear_issue":   5,
-	"session":        4,
-	"feature":        3,
-	"linear_project": 2,
-	"time_window":    1,
+	"issue":       5,
+	"session":     4,
+	"feature":     3,
+	"project":     2,
+	"time_window": 1,
 }
 
 // The other parts of the score: coverage (0 to 1) is weighed by
@@ -27,7 +27,7 @@ var firmness = map[string]float64{
 // stickyBonus, so another candidate must be clearly better to replace it.
 // A new unit, stored chosen until the next choice, gets no bonus: it has no
 // Choice yet. A whole unit holding all of another's open work and more
-// scores at least containBonus more than it (Choose), unless it is a Linear
+// scores at least containBonus more than it (Choose), unless it is a
 // project holding an issue unit's work.
 const (
 	coverageWeight  = 12
@@ -40,7 +40,7 @@ const (
 // splitTitle is a unit a scoper cut by count or by time: "… (3 of 21)".
 var splitTitle = regexp.MustCompile(`\(\d+ of \d+\)$`)
 
-// catchAllTitle is a Linear project unit that packs several issue trees.
+// catchAllTitle is a project unit that packs several issue trees.
 var catchAllTitle = regexp.MustCompile(` and \d+ more$`)
 
 // Choose decides which of a repository's live units are chosen, so each
@@ -86,14 +86,14 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 		}
 	}
 	// firmest is the firmest scoper's firmness holding each piece of work,
-	// and issues the open work a Linear issue unit holds.
+	// and issues the open work an issue unit holds.
 	firmest, issues := map[Ref]float64{}, map[Ref]bool{}
 	for i, u := range out {
 		for _, ref := range all[i] {
 			firmest[ref] = max(firmest[ref], firmness[u.Scoper])
 		}
 		for _, ref := range live[i] {
-			issues[ref] = issues[ref] || u.Scoper == "linear_issue"
+			issues[ref] = issues[ref] || u.Scoper == "issue"
 		}
 	}
 	scores := make([]float64, len(out))
@@ -124,14 +124,14 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	// A whole unit (not a sprint, a split or a catch-all) with two or more
 	// open pull requests that holds all of another unit's open work and
 	// more outranks it, so coherent work is not shattered into the single
-	// pull requests firmer scopers hold. A Linear project holding an issue
+	// pull requests firmer scopers hold. A project holding an issue
 	// unit's work (no coverage) is never raised, so an issue unit always
 	// wins over its project unit. Fewest open pull requests first, so a
 	// containing unit's raised score carries to the units holding it.
 	byOpen := slices.Clone(rest)
 	slices.SortStableFunc(byOpen, func(a, b int) int { return len(live[a]) - len(live[b]) })
 	for _, i := range byOpen {
-		if out[i].Scoper == "linear_project" && covers[i] == 0 {
+		if out[i].Scoper == "project" && covers[i] == 0 {
 			continue
 		}
 		for _, j := range rest {
@@ -259,21 +259,21 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 	case len(live[w]) == 0 && won.Chosen && won.Choice != "" && (!lost.Chosen || lost.Choice == ""):
 		// Done work stays in the unit chosen for it before.
 		return "The unit chosen before stays."
-	case won.Scoper == "linear_issue" && lost.Scoper == "linear_project":
-		return "A Linear issue wins over its project."
+	case won.Scoper == "issue" && lost.Scoper == "project":
+		return "An issue wins over its project."
 	case contains(won, live[w], live[l]):
 		return "A unit holding all of another's open work and more wins."
 	case isSplit(lost) && whole(won):
 		return "A unit cut by count or time loses to a whole unit."
 	case isCatchAll(lost) && !isCatchAll(won):
-		return "A Linear project packing several issues loses to a narrower unit."
+		return "A project packing several issues loses to a narrower unit."
 	// Coverage or firmness decided only when it outweighs the other: else
-	// the bonus of the unit chosen before did. A sprint or a Linear project
+	// the bonus of the unit chosen before did. A sprint or a project
 	// that got no coverage (coverage) may hold more work than the winner.
 	case more > 0 && more+firmer > 0 && more >= firmer && covers[l] == 0 && len(live[l]) > 0 && lost.Scoper == "time_window":
 		return "A sprint wins nothing by size over work a firmer unit holds."
-	case more > 0 && more+firmer > 0 && more >= firmer && covers[l] == 0 && len(live[l]) > 0 && lost.Scoper == "linear_project":
-		return "A Linear project wins nothing by size over work its issues' units hold."
+	case more > 0 && more+firmer > 0 && more >= firmer && covers[l] == 0 && len(live[l]) > 0 && lost.Scoper == "project":
+		return "A project wins nothing by size over work its issues' units hold."
 	case more > 0 && more+firmer > 0 && more >= firmer:
 		return "The unit grouping more of the work wins."
 	case firmer > 0 && firmer+more > 0:
@@ -290,13 +290,13 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 // unit holds (MaxUnitPullRequests). A sprint, a slice of time rather than of
 // the work, gets none while a firmer unit holds any of its open work, so a
 // big sprint never outweighs the goals, issues or features its work belongs
-// to; a Linear project none while one of its issues' units (issues) does,
+// to; a project none while one of its issues' units (issues) does,
 // so an issue unit always wins over its project unit.
 func coverage(u Unit, live []Ref, firmest map[Ref]float64, issues map[Ref]bool) float64 {
 	if u.Scoper == "time_window" && slices.ContainsFunc(live, func(ref Ref) bool { return firmest[ref] > firmness[u.Scoper] }) {
 		return 0
 	}
-	if u.Scoper == "linear_project" && slices.ContainsFunc(live, func(ref Ref) bool { return issues[ref] }) {
+	if u.Scoper == "project" && slices.ContainsFunc(live, func(ref Ref) bool { return issues[ref] }) {
 		return 0
 	}
 	return min(1, float64(len(live))/MaxUnitPullRequests)
@@ -320,7 +320,7 @@ func score(u Unit, coverage float64) float64 {
 
 func isSplit(u Unit) bool { return splitTitle.MatchString(u.Title) }
 func isCatchAll(u Unit) bool {
-	return u.Scoper == "linear_project" && catchAllTitle.MatchString(u.Title)
+	return u.Scoper == "project" && catchAllTitle.MatchString(u.Title)
 }
 
 // whole reports whether u is a unit of whole work: not a sprint, a split
@@ -348,11 +348,11 @@ func pullNumber(ref Ref) int {
 // scoperNames name the scopers in a choice; a scoper not named here is
 // named as it is.
 var scoperNames = map[string]string{
-	"session":        "agent session",
-	"feature":        "feature",
-	"linear_issue":   "Linear issue",
-	"linear_project": "Linear project",
-	"time_window":    "sprint",
+	"session":     "agent session",
+	"feature":     "feature",
+	"issue":       "issue",
+	"project":     "project",
+	"time_window": "sprint",
 }
 
 // describe names a unit in a choice: its title and scoper, or that the

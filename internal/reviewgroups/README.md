@@ -225,7 +225,7 @@ feature, a Linear issue), with pull requests as members.
   row, automatic review, approval or merge, and one not chosen is offered
   as no other grouping. A person's edit may leave a unit with fewer; it is
   then no unit either. It is still a candidate: the
-  chooser and a scoper's own reads see it, so a Linear issue's unit of one
+  chooser and a scoper's own reads see it, so an issue's unit of one
   pull request still keeps that pull request out of its project's unit, and
   `ChosenOfPullRequest` returns it with the pull request's other chosen units
   for its own review's unit context (`assemble.UnitContext`). One with saved
@@ -443,8 +443,8 @@ stack. Every grouping takes this route, a person's group and a stack too:
 The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper"). Beside it, the
-Linear scopers (`linear_issue`, `linear_project`; `internal/decisionlog`,
-"Linear scopers") are on by default, and a repository's settings turn on the
+issue scopers (`issue`, `project`: issues and projects of the issue
+tracker, Linear; `internal/decisionlog`, "Issue scopers") are on by default, and a repository's settings turn on the
 time-window scoper (`time_window`, "Time-window scoper" there), whose units
 hold commits without a pull request, or the feature scoper (`feature`,
 "Feature scoper" there);
@@ -514,7 +514,7 @@ When several scopers give the same work a unit, one of them is **chosen**
 sees and reviews each piece of open work once. Each unit records whether it
 was chosen and why (`chosen`, `choice`: "Chosen over …", or which unit was
 chosen over it and the rule that decided, such as "The firmer link wins:
-Linear issue.", "A Linear issue wins over its project.", "A unit holding
+issue.", "An issue wins over its project.", "A unit holding
 all of another's open work and more wins.", "A unit cut by count or time
 loses to a whole unit." or "The unit
 grouping more of the work wins."; `chosenOver` builds its first sentence,
@@ -546,19 +546,19 @@ they are always shown, as before.
   to the firmer scoper, then the older unit, then the lower ID, so a run
   with no change chooses the same units.
 - The **score** adds:
-  - how firm the scoper's links are: Linear issue 5, agent session 4,
-    feature 3, Linear project 2, sprint (time window) 1;
+  - how firm the scoper's links are: issue 5, agent session 4,
+    feature 3, project 2, sprint (time window) 1;
   - coverage: 12 × the unit's open pull requests and commits as a share of
     the most a unit holds (8, `MaxUnitPullRequests`), so a unit that groups
     more of the work outweighs a firmer one holding a single pull request.
     A sprint, a slice of time rather than of the work, gets no coverage
-    while a firmer unit holds any of its open work, and a Linear project
-    none while a Linear issue unit holds any of it, so an issue unit always
+    while a firmer unit holds any of its open work, and a project
+    none while an issue unit holds any of it, so an issue unit always
     wins over its project unit, even with one pull request;
   - −12 for a split, a unit a scoper cut by count or by time (a title
     ending "(3 of 21)"): as much as all of coverage, so a whole unit holding
     the same work beats a part cut from one;
-  - −4 for a catch-all, a Linear project unit packing several issue trees
+  - −4 for a catch-all, a project unit packing several issue trees
     (a title ending "and 2 more");
   - +1 for the unit an earlier choice chose, so another unit must be
     clearly better to replace it and units and their reviews do not flip
@@ -570,9 +570,9 @@ they are always shown, as before.
   scores at least 0.5 more than that unit, so coherent work is not shattered
   into the single pull requests a firmer scoper holds. Units are raised
   fewest open pull requests first, so a raise carries to the units that
-  hold them. A Linear project holding an issue unit's open work is never
+  hold them. A project holding an issue unit's open work is never
   raised, so it never wins over that issue unit; its choice then reads "A
-  Linear project wins nothing by size over work its issues' units hold."
+  project wins nothing by size over work its issues' units hold."
   where it lost to a unit holding less (a sprint's "A sprint wins nothing
   by size over work a firmer unit holds.").
 - A unit holding only merged or closed pull requests that an earlier
@@ -582,7 +582,7 @@ they are always shown, as before.
   ("The unit chosen before stays."); only a unit a person changed does. One
   not chosen is taken last, so it is chosen again once no chosen unit holds
   any of its work, as when the unit chosen over it was removed. So done
-  work stays where it was chosen, even a settled Linear project's from a
+  work stays where it was chosen, even a settled project's from a
   new issue unit: the one exception to an issue unit winning over its
   project. Each piece of done work is in one chosen unit among the units
   without open work; a unit with open work competes on that work only and
@@ -613,7 +613,12 @@ Opening the store gives each `groups` row without a unit one under its ID,
 with its members (`migrateGroups`): a stack group's, dissolved ones
 included, is the stack scoper's, any other the person's, and a deleted
 group's is deleted. Its versions and stack summary, keyed by that ID,
-resolve through it. A group that has a unit is left alone.
+resolve through it. A group that has a unit is left alone. It also migrates
+the old scoper IDs `linear_issue` and `linear_project`
+(`repos.RenamedUnitScopers`) to `issue` and `project` (`renameScopers`):
+`scoper`, `taken_from`, the members' `added_by`, and in `choice` the scoper
+after a quoted unit title and the rule it ends with. Unit IDs stay, so units
+keep their saved reviews.
 
 A stack summary is not a review version: it has no document and no
 history, and keeping the member review versions it read in the row lets
@@ -844,7 +849,7 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
   asking Linear, so the units never wait on it. A member Linear did not find
   keeps its key with the rest empty. An issue key a member pull request's
   branch or title names is added when Linear found it, with method
-  `named_by`, confidence 0.9 (as the Linear scopers weigh a branch or
+  `named_by`, confidence 0.9 (as the issue scopers weigh a branch or
   title), and a reason naming the pull requests, so text like `UTF-8`
   adds nothing. A key not read lately is `pending`, with its key only.
 - `sessions`, by root session ID, with the `agent` and scope `title` the
