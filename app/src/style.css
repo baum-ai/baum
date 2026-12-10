@@ -2666,6 +2666,21 @@ dialog.local-dialog-wide {
 .settings-row-notice + .settings-row {
   border-top: 1px solid var(--border-subtle);
 }
+/* Settings › Reviews' Review units: a repository per item, its switches
+   opened under it on a card of their own. */
+.settings-units-repository + .settings-units-repository {
+  border-top: 1px solid var(--border-subtle);
+}
+.settings-units-repository .settings-row-control {
+  align-items: center;
+  gap: 0.75rem;
+}
+.settings-units-scopers {
+  margin: 0 1.25rem 0.875rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
 .settings-saved {
   margin: 0;
   font-size: var(--text-xs);

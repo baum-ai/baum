@@ -421,6 +421,8 @@ function Workspace({ url }: { url: UrlState }) {
   // Why the latest refresh from GitHub failed, on the page it was asked on.
   const [refreshError, setRefreshError] = useState("");
   const [error, setError] = useState("");
+  // Why the repositories' last read failed; "" once one succeeds.
+  const [clonesError, setClonesError] = useState("");
   // When the latest read of the daemon completed, for Pull requests' bar.
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   // Changes when the index was read: what the pull request and
@@ -678,6 +680,7 @@ function Workspace({ url }: { url: UrlState }) {
             ]);
             if (signal.aborted) return;
             if (repos !== undefined) {
+              setClonesError("");
               setClones(repos);
               setPicked(Array.isArray(repositories) ? repositories : []);
             }
@@ -729,6 +732,7 @@ function Workspace({ url }: { url: UrlState }) {
           } catch (e) {
             if (!signal.aborted) {
               setError(errorText(e));
+              if (want.has("clones")) setClonesError(errorText(e));
               for (const part of want) failedParts.current.add(part);
             }
           } finally {
@@ -1950,6 +1954,11 @@ function Workspace({ url }: { url: UrlState }) {
               codexTrust={codexTrust}
               commandLine={commandLine}
               updates={appUpdates}
+              repositories={picked}
+              repositoriesLoading={loading}
+              repositoriesError={clonesError}
+              decisionsRevision={decisionsTick}
+              Link={LocalLink}
             />
           ) : page === "sessions" && openSession ? (
             <SessionTranscriptPage
