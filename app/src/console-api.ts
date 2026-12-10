@@ -286,10 +286,6 @@ export function readPanelSettings(): Promise<PanelSettings> {
   return request("api/settings/panel");
 }
 
-export function savePanelSettings(change: Partial<PanelSettings>): Promise<PanelSettings> {
-  return request("api/settings/panel", change, "PUT");
-}
-
 /** The agent session a conversation runs, split from its `agent:id` key. */
 export function sessionOf(key: string | undefined): { agent: string; id: string } | null {
   if (!key) return null;
