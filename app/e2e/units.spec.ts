@@ -2070,7 +2070,7 @@ test("approving a unit through the daemon previews, approves and links the unit"
     const members = page.getByRole("region", { name: "Unit members" });
     await expect(members.getByText("State unknown", { exact: true })).toBeVisible();
     await expect(members.locator("li", { hasText: "#40" })).toContainText("No title known");
-    await shoot(page, "unit-state-not-known", members);
+    await shoot(page, "unit-state-unknown", members);
     await count.click();
     await page.getByRole("button", { name: "Approve unit…" }).click();
     const dialog = page.getByRole("dialog", { name: "Approve unit" });
