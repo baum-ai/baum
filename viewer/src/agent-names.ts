@@ -5,6 +5,7 @@ const HARNESS_NAMES: Record<string, string> = {
   codex: "Codex",
   cursor: "Cursor",
   gemini_cli: "Gemini CLI",
+  opencode: "OpenCode",
   pi: "Pi",
 };
 

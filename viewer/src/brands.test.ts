@@ -12,6 +12,7 @@ describe("brand mark colours", () => {
       "gemini",
       "grok",
       "openai",
+      "opencode",
       "pi",
     ] satisfies Brand[];
     for (const brand of brands) expect(BRAND_ARTWORK[brand]).toBeTruthy();
@@ -25,6 +26,8 @@ describe("harnessBrand", () => {
     expect(harnessBrand("codex")).toBe("openai");
     expect(harnessBrand("cursor")).toBe("cursor");
     expect(harnessBrand("pi")).toBe("pi");
+    expect(harnessBrand("opencode")).toBe("opencode");
+    expect(harnessBrand("OpenCode")).toBe("opencode");
     expect(harnessBrand("gemini_cli")).toBe("gemini");
   });
 
