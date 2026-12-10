@@ -227,7 +227,8 @@ func TestApproveUnitCommits(t *testing.T) {
 	reviewer := &fakeReviewer{}
 	api := &API{Store: groups, Registry: fakeRegistry{}, Reviews: &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}, Reviewer: reviewer,
 		Index: func(context.Context) (reviewindex.Snapshot, error) {
-			return reviewindex.Snapshot{Entries: []reviewindex.Entry{{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 7, HeadSHA: "aaaaaaa", State: "OPEN"}}}}, nil
+			return reviewindex.Snapshot{Entries: []reviewindex.Entry{{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 7, HeadSHA: "aaaaaaa", State: "OPEN"}},
+				{PullRequest: discovery.PullRequest{Repository: "acme/demo", Number: 8, HeadSHA: "bbbbbbb", State: "MERGED"}}}}, nil
 		}}
 	server := httptest.NewServer(api.Handler())
 	t.Cleanup(server.Close)
@@ -235,16 +236,12 @@ func TestApproveUnitCommits(t *testing.T) {
 	commit := func(sha string) Member {
 		return Member{Ref: Ref{Type: MemberCommit, ID: sha}, Method: "pushed_in_window", Confidence: 0.9, Reason: "Landed on main."}
 	}
-	sprint := Unit{Title: "Sprint", Members: []Member{{Ref: PullRequestRef(7), Method: "merged_in_window", Confidence: 1, Reason: "r"}, commit("c1"), commit("c2")}}
+	sprint := Unit{Title: "Sprint", Members: []Member{{Ref: PullRequestRef(7), Method: "merged_in_window", Confidence: 1, Reason: "r"}, {Ref: PullRequestRef(8), Method: "merged_in_window", Confidence: 1, Reason: "r"}, commit("c1"), commit("c2")}}
 	units, err := groups.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{sprint})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := units[0].ID
-	// One pull request beside commits has a review of its own.
-	if units[0].MinPullRequests() != 1 {
-		t.Fatal("a unit with commits needs two pull requests")
-	}
 	if err := (Publisher{Store: groups, Group: id, Commits: []string{"c1", "c2"}}).Put(ctx, store.Key{}, store.Version{},
 		groupReview(t, "acme/demo", 1, ReviewedMember{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
 		t.Fatal(err)

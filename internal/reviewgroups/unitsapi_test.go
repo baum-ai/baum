@@ -34,7 +34,8 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Facts = func(_ context.Context, repository string, pulls []int, sessions, _ []string) (MemberFacts, error) {
-		if repository != "acme/demo" || !reflect.DeepEqual(pulls, []int{3, 7}) || !reflect.DeepEqual(sessions, []string{"s1"}) {
+		// The lookup reads the states alone first (Unit.isUnit).
+		if repository != "acme/demo" || !reflect.DeepEqual(pulls, []int{3, 7}) || sessions != nil && !reflect.DeepEqual(sessions, []string{"s1"}) {
 			t.Errorf("facts asked for %s %v %v", repository, pulls, sessions)
 		}
 		return MemberFacts{Pulls: map[int]PullFacts{3: {Title: "Extract the header", State: "merged", IssueKeys: []string{"DEMO-41", "UTF-8"}}},
@@ -101,6 +102,10 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	if code, body := get("repository=acme/demo&pr=10"); code != http.StatusOK || body["units"] == nil || len(body["units"]) != 0 {
 		t.Errorf("units of #10: %d %+v", code, body)
 	}
+	// #9's unit holds one pull request: no unit.
+	if code, body := get("repository=acme/demo&pr=9"); code != http.StatusOK || len(body["units"]) != 0 {
+		t.Errorf("units of #9: %d %+v", code, body)
+	}
 	if code, _ := get("repository=acme/demo"); code != http.StatusBadRequest {
 		t.Errorf("no pr: %d", code)
 	}
@@ -134,6 +139,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	ctx := context.Background()
 	saved, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Kind: KindFix, Title: "Retry", Intent: "Retry failed uploads.", Members: []Member{
 		{Ref: PullRequestRef(4), Method: "pr_created", Confidence: 1, Reason: "Opened by the session."},
+		{Ref: PullRequestRef(8), Method: "pr_created", Confidence: 1, Reason: "Opened by the session."},
 		{Ref: SessionRef("s2"), Method: "root_session", Confidence: 1, Reason: "The root session."},
 	}}})
 	if err != nil {
@@ -148,7 +154,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("unit %d %s", rec.Code, rec.Body)
 	}
-	if u := body.Unit; u.ID != saved[0].ID || u.Title != "Retry" || u.Kind != KindFix || len(u.PullRequests) != 1 || u.PullRequests[0].Number != 4 ||
+	if u := body.Unit; u.ID != saved[0].ID || u.Title != "Retry" || u.Kind != KindFix || len(u.PullRequests) != 2 || u.PullRequests[0].Number != 4 ||
 		u.PullRequests[0].URL != "https://github.com/acme/demo/pull/4" || len(u.Sessions) != 1 || u.Sessions[0].Reason != "The root session." {
 		t.Errorf("unit = %+v", u)
 	}
@@ -160,7 +166,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ChooseUnits(ctx, "acme/demo", map[int]bool{4: true, 5: true}); err != nil {
+	if _, err := s.ChooseUnits(ctx, "acme/demo", map[int]bool{4: true, 5: true, 8: true}); err != nil {
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()
@@ -169,8 +175,8 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 		t.Fatalf("unit %d %s", rec.Code, rec.Body)
 	}
 	if alts := body.Unit.Alternatives; len(alts) != 1 || alts[0].ID != other[0].ID || alts[0].Scoper != "time_window" || alts[0].Title != "Week 12" ||
-		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (agent session) was chosen over it. The firmer link wins: agent session.` || !alts[0].ChosenOver ||
-		alts[0].ChosenWhy != "The firmer link wins: agent session." || len(alts[0].Alternatives) != 0 {
+		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (agent session) was chosen over it. A sprint wins nothing by size over work a firmer unit holds.` || !alts[0].ChosenOver ||
+		alts[0].ChosenWhy != "A sprint wins nothing by size over work a firmer unit holds." || len(alts[0].Alternatives) != 0 {
 		t.Errorf("alternatives = %+v", alts)
 	}
 	// Renamed, the unit is named as it is now in the choice of the unit it
@@ -191,7 +197,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	}
 	// A unit the person's change took work from is one of its alternatives,
 	// chosen over by it with no rule to name.
-	docs, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Docs", Members: []Member{{Ref: PullRequestRef(7)}}}})
+	docs, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Docs", Members: []Member{{Ref: PullRequestRef(7)}, {Ref: PullRequestRef(33)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +254,35 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+dropped[1].ID, nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+dropped[1].ID+`"`) {
 		t.Errorf("removed unit with saved reviews: %d %s", rec.Code, rec.Body)
+	}
+	// A chosen unit of one pull request is no unit: not a unit, and read
+	// only once it has saved reviews.
+	single, err := s.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "One", Members: []Member{{Ref: PullRequestRef(40)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/demo", map[int]bool{40: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+single[0].ID, nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_a_unit"`) {
+		t.Errorf("unit of one pull request: %d %s", rec.Code, rec.Body)
+	}
+	if err := s.Put(ctx, single[0].ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 40, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+single[0].ID, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+single[0].ID+`"`) {
+		t.Errorf("unit of one pull request with saved reviews: %d %s", rec.Code, rec.Body)
+	}
+	// A unit of two that another unit was chosen over, without saved
+	// reviews, is not found: it is no unit left with one pull request.
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+other[0].ID, nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
+		t.Errorf("unit not chosen: %d %s", rec.Code, rec.Body)
 	}
 }
 

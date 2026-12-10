@@ -1751,7 +1751,14 @@ open pull requests and narrowed by a filter on title or number; its members
 join this one, which keeps its name and review history, and it goes away)
 and **Split…**
 (name a new unit and pick the members that move to it, merged and closed
-pull requests marked, then go on to its page). Remove on each member (an
+pull requests marked, then go on to its page). A change that leaves this
+unit, a new one or the unit a pull request moves from with fewer than two
+pull requests to review (neither closed ones nor the view's `unread`
+merged ones count; `leftAlone`: "#12 is left on its own, so this is
+no longer a unit") says so first: Remove of such a pull request asks in a
+dialog, Split notes it under the name, and the move dialog adds it. After
+it the page goes on to the pull request left (or Pull requests), or after a
+split to the new unit only when it holds two. Remove on each member (an
 issue key a pull request only names is no member) shows on hover or when its row has the focus. A name longer than
 80 characters is kept as typed and refused with how much it is over. The
 head's kind badge names the scoper that grouped the unit ("Grouped by Agent
@@ -1781,7 +1788,8 @@ hold any of its open pull requests, by number), then
 chosen unit, goes on to its page, where the unit left is one of its
 alternatives, and reads the lists again so their rows and "Part of" lines
 hold it. A unit page the list does not hold reads its group alone
-(`api/groups/<id>`): a unit no longer shown, not chosen or removed, that has
+(`api/groups/<id>`): a unit no longer shown, not chosen, removed or of fewer
+than two pull requests, that has
 saved reviews opens read only (`read_only`), saying so, with its saved
 reviews and members and no controls that change, approve, merge or review it. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,
@@ -1798,15 +1806,12 @@ changed since the version before: pull requests that joined, left or were
 pushed to, commits without a pull request that joined or left, and approvals
 given or withdrawn ("#11 joined · #7 pushed"); the first says what it covered
 ("First review of 3 pull requests") (`versionNote`, from
-`api/groups/{id}/versions`), on a line of its own under the version's row. A unit with fewer than two open or merged pull
-requests (one, beside commits without a pull request) has no review of its own
-and offers no Generate: with one left, open or merged, the page says so and
-links to that pull request's review; with every pull request closed unmerged
-it says nothing is left to review; with only commits it says a review needs
-at least one pull request. Over a unit review saved before, a notice says the
-same. Until the unit
-is read the page offers neither Generate nor Regenerate, so it never offers
-them for such a unit; a failed read says so with Retry in their place. The
+`api/groups/{id}/versions`), on a line of its own under the version's row.
+The daemon shows only units of two or more open or merged pull requests: one
+left with fewer is no unit, and its page opens read only while it has saved
+reviews, saying it is no longer shown. Until the unit
+is read the page offers neither Generate nor Regenerate; a failed read says
+so with Retry in their place. The
 units, in the lists and on their page, are read again on the decisions event,
 which the daemon sends once it chose among new or changed units. A pull request's page
 leaves its units out of the stacks and groups it links on its subtitle line;
@@ -1831,8 +1836,8 @@ request's page names an approval given this way "via unit", "via group" or
 "via stack", as it was given.
 
 A unit with an open pull request offers **Merge…** beside Regenerate and
-Approve unit, and on its own while the unit has no review yet or none of its
-own (one pull request): merging does not depend on the unit review
+Approve unit, and on its own while the unit has no review yet: merging does
+not depend on the unit review
 (`src/unit-merge.tsx`). A person's group and a
 stack are units too (read by their ID from `api/units/<id>`) and take the same
 dialogs, named for them: a group's page offers **Approve group…** at its

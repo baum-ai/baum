@@ -20,7 +20,7 @@ import (
 
 type unitsOf map[int][]reviewgroups.Unit
 
-func (u unitsOf) UnitsOfPullRequest(_ context.Context, _ string, number int) ([]reviewgroups.Unit, error) {
+func (u unitsOf) ChosenOfPullRequest(_ context.Context, _ string, number int) ([]reviewgroups.Unit, error) {
 	return u[number], nil
 }
 
@@ -242,6 +242,31 @@ func TestUnitContextFollowsAStackThroughOtherPullRequests(t *testing.T) {
 		"- #1590 (open), titled:\n> Part 1590\n  #1590 is stacked on this pull request through #1589: this pull request merges first.\n",
 		"- #1600 (open), titled:\n> Part 1600\n  Not reviewed.\n",
 	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+}
+
+// A pull request whose chosen unit holds it alone is in no unit the app
+// shows, yet its review still reads that unit's intent and issues.
+func TestUnitContextReadsAUnitOfOnePullRequest(t *testing.T) {
+	ctx := context.Background()
+	units, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = units.Close() })
+	if _, err := units.ReplaceUnits(ctx, "o/r", "linear_issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFix, Title: "Fix login", Intent: "Login fails on Safari.",
+		Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(10)}, {Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-1"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if shown, err := units.UnitsOfPullRequest(ctx, "o/r", 10); err != nil || len(shown) != 0 {
+		t.Fatalf("units shown for #10: %v %v", shown, err)
+	}
+	source := &issues{}
+	text := (&assemble.UnitContext{Units: units, Linear: source}).Text(ctx, "o/r", &bundle.Bundle{PullRequest: bundle.PullRequest{Number: 10}})
+	for _, want := range []string{"## A unit (fix)", "> Fix login\n", "> Login fails on Safari.\n", "- WID-1:\n> Videos in reviews\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in:\n%s", want, text)
 		}

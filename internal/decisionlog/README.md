@@ -1137,7 +1137,10 @@ requests they opened or made commits in form a unit.
   unit for that review, even one linked to the session after its scope was
   extracted (re-linked commits). Unchanged units cost no model call. It logs what fails and never fails the review.
 - `baum internal units <owner/name> [--scoper session]` prints a
-  repository's units as JSON.
+  repository's units as JSON. Without `--scoper` it prints the chosen units
+  of two or more open or merged pull requests; unlike the app it counts a
+  merged one without a saved review, since which have one needs the review
+  index, which reads GitHub.
 
 ## Linear scopers
 
@@ -1328,7 +1331,11 @@ A repository's settings turn on the scopers it runs, side by side
 `linear_project`; `time_window` and `feature` only when turned on). Each keeps
 its own units, so the same work can be in a unit of each; after every run
 the chooser picks one unit per piece of open work, and only the chosen ones
-are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
+of two or more pull requests are shown and reviewed (`reviewgroups`,
+"Choosing among scopers" and "Review units"). The chooser still weighs a
+scoper's unit of one pull request, so a Linear issue's unit of one keeps its
+pull request out of the project's unit, and that pull request's own review
+reads the unit it was chosen in. Stacks
 and a person's groups are units of their own scopers, which no setting
 turns off (`reviewgroups`, "Group scopers"). So is a unit a person changed
 on its page: it is the person's, and no scoper makes a unit holding any of

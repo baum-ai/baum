@@ -382,8 +382,13 @@ func (s *Store) Alternatives(ctx context.Context, u Unit) ([]Unit, error) {
 		return []Unit{}, nil
 	}
 	held, args := holding(open)
-	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+` AND `+held,
+	alternatives, err := s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+` AND `+held,
 		append([]any{u.Repository, u.ID}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	// One of fewer than two pull requests would be no unit to switch to.
+	return s.shown(ctx, alternatives)
 }
 
 // Candidates returns the repository's live units but the groups', chosen or

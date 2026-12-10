@@ -71,8 +71,8 @@ type groupInputs struct {
 //
 // id may name a review unit instead (reviewgroups.Store.Reviewable): its
 // open pull requests, and its merged ones with a saved review, are its
-// members, and one with fewer than two (one beside commits without a pull
-// request) has no review of its own (reviewgroups.ErrOnePullRequest).
+// members, and one with fewer than two is no unit
+// (reviewgroups.ErrOnePullRequest).
 func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.RESTReader, repository github.Repository, id string, await bool) (groupInputs, error) {
 	if l.Groups == nil {
 		return groupInputs{}, ErrGroupsUnavailable
@@ -140,7 +140,7 @@ func (l *Local) prepareGroup(ctx context.Context, c repos.Clone, reader *github.
 		out.Draft = out.Draft || pr.Draft
 		parts = append(parts, strconv.Itoa(number)+"@"+pr.Head)
 	}
-	if unit != nil && len(parts) < unit.MinPullRequests() {
+	if unit != nil && len(parts) < reviewgroups.MinMembers {
 		return groupInputs{}, reviewgroups.ErrOnePullRequest
 	}
 	if len(parts) > generate.MaxGroupMembers {

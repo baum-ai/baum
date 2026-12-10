@@ -139,11 +139,7 @@ repositories:
 				return
 			}
 			live[u.ID] = true
-			members := u.PullRequests()
-			if len(members) < u.MinPullRequests() {
-				continue
-			}
-			key, open, covered := unitKey(members, view.prs)
+			key, open, covered := unitKey(u.PullRequests(), view.prs)
 			// Commits without a pull request never move, but one that joins
 			// is reviewed with the unit (jobs.Prepared.Commits).
 			commits := u.Commits()

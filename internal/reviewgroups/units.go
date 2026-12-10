@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -102,8 +103,7 @@ type Unit struct {
 // ("Review together", or a stack group the person changed), or a unit of
 // another scoper the person changed (TakenFrom), which stays a unit. Groups
 // are read as groups (Get, List, Reviewable) and are left out of the unit
-// lookups (Units with no scoper, AllUnits, UnitsOfPullRequest,
-// UnitsOfSession).
+// lookups (Units with no scoper, AllUnits, UnitsOfPullRequest).
 const (
 	ScoperStack  = "stack"
 	ScoperManual = "manual"
@@ -123,10 +123,10 @@ const (
 )
 
 // The states a read takes units in: liveUnits are those not removed, and
-// shownUnits those of them a person sees and reviews, the chosen ones. Every
-// read that lists, shows, reviews, approves or merges units takes shownUnits;
-// only a scoper reading its own units and the chooser take liveUnits. A
-// group is always chosen.
+// shownUnits the chosen ones. Every read that lists, shows, reviews,
+// approves or merges units takes shownUnits and keeps only those that are
+// units (Unit.isUnit); only a scoper reading its own units and the chooser
+// take liveUnits. A group is always chosen.
 const (
 	liveUnits  = `deleted=0`
 	shownUnits = `deleted=0 AND chosen=1`
@@ -497,8 +497,8 @@ ON CONFLICT(unit_id,type,ref) DO UPDATE SET method=excluded.method, confidence=e
 }
 
 // Units returns the units scoper made for repository, oldest first, chosen
-// or not; the chosen units of every scoper but the group scopers' when
-// scoper is "".
+// or not and with any number of pull requests; the units (Unit.isUnit) of
+// every scoper but the group scopers' when scoper is "".
 func (s *Store) Units(ctx context.Context, repository, scoper string) ([]Unit, error) {
 	repository = strings.ToLower(strings.TrimSpace(repository))
 	if scoper == "" {
@@ -507,14 +507,15 @@ func (s *Store) Units(ctx context.Context, repository, scoper string) ([]Unit, e
 	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND scoper=?`, repository, scoper)
 }
 
-// AllUnits returns every chosen unit of every repository, oldest first, but
-// the group scopers'.
+// AllUnits returns every unit (Unit.isUnit) of every repository, oldest
+// first, but the group scopers'.
 func (s *Store) AllUnits(ctx context.Context) ([]Unit, error) {
 	return s.queryUnits(ctx, scoperUnits)
 }
 
-// Unit returns one chosen unit of any scoper, a group's included,
-// ErrUnitNotFound when it does not exist or was not chosen.
+// Unit returns one unit (Unit.isUnit) of any scoper, a group's included,
+// ErrUnitNotFound when it does not exist, was not chosen or holds fewer than
+// two pull requests.
 func (s *Store) Unit(ctx context.Context, id string) (Unit, error) {
 	units, err := s.queryUnits(ctx, `id=?`, id)
 	if err != nil {
@@ -553,17 +554,23 @@ func (s *Store) CombinedInto(ctx context.Context, id string) (Unit, error) {
 	return Unit{}, fmt.Errorf("unit %s: %w", id, ErrUnitNotFound)
 }
 
-// UnitsOfPullRequest returns the chosen units pull request number of
+// UnitsOfPullRequest returns the units (Unit.isUnit) pull request number of
 // repository is in, oldest first, but the group scopers'.
 func (s *Store) UnitsOfPullRequest(ctx context.Context, repository string, number int) ([]Unit, error) {
-	ref := PullRequestRef(number)
-	return s.queryUnits(ctx, `repository=? AND `+scoperUnits+` AND id IN (SELECT unit_id FROM unit_members WHERE type=? AND ref=?)`, strings.ToLower(strings.TrimSpace(repository)), string(ref.Type), ref.ID)
+	units, err := s.ChosenOfPullRequest(ctx, repository, number)
+	if err != nil {
+		return nil, err
+	}
+	return s.shown(ctx, units)
 }
 
-// UnitsOfSession returns the chosen units root session id is in, oldest
-// first, but the group scopers'.
-func (s *Store) UnitsOfSession(ctx context.Context, id string) ([]Unit, error) {
-	return s.queryUnits(ctx, scoperUnits+` AND id IN (SELECT unit_id FROM unit_members WHERE type=? AND ref=?)`, string(MemberSession), id)
+// ChosenOfPullRequest returns the chosen units pull request number of
+// repository is in, oldest first, but the group scopers', those with one
+// pull request included: no unit, but the pull request's own review reads
+// their intent, issues and sessions (assemble.UnitContext).
+func (s *Store) ChosenOfPullRequest(ctx context.Context, repository string, number int) ([]Unit, error) {
+	ref := PullRequestRef(number)
+	return s.queryUnitsIn(ctx, shownUnits, `repository=? AND `+scoperUnits+` AND id IN (SELECT unit_id FROM unit_members WHERE type=? AND ref=?)`, strings.ToLower(strings.TrimSpace(repository)), string(ref.Type), ref.ID)
 }
 
 // RemovedUnits returns the units scoper made for repository that it no
@@ -572,10 +579,77 @@ func (s *Store) RemovedUnits(ctx context.Context, repository, scoper string) ([]
 	return s.queryUnitsIn(ctx, "deleted!=0", `repository=? AND scoper=?`, strings.ToLower(strings.TrimSpace(repository)), scoper)
 }
 
-// queryUnits reads shown units and their members in one transaction, so a
-// unit never pairs one ReplaceUnits' metadata with another's members.
+// queryUnits reads the units (Unit.isUnit) matching where, and their
+// members in one transaction, so a unit never pairs one ReplaceUnits'
+// metadata with another's members.
 func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Unit, error) {
-	return s.queryUnitsIn(ctx, shownUnits, where, args...)
+	units, err := s.queryUnitsIn(ctx, shownUnits, where, args...)
+	if err != nil {
+		return nil, err
+	}
+	return s.shown(ctx, units)
+}
+
+// shown keeps those of units that are units (Unit.isUnit), reading their
+// pull requests' states (Facts) and, with a merged one, which have a saved
+// review (Reviewed), once per repository. What cannot be read counts every
+// pull request, as without Facts or Reviewed.
+func (s *Store) shown(ctx context.Context, units []Unit) ([]Unit, error) {
+	pulls := map[string][]int{}
+	for _, u := range units {
+		if numbers := u.PullRequests(); s.Facts != nil && !u.isGroup() && len(numbers) >= MinMembers {
+			pulls[u.Repository] = append(pulls[u.Repository], numbers...)
+		}
+	}
+	counts := map[string]map[int]bool{}
+	for repository, numbers := range pulls {
+		slices.Sort(numbers)
+		facts, err := s.Facts(ctx, repository, slices.Compact(numbers), nil, nil)
+		if err == nil && s.Reviewed != nil && slices.ContainsFunc(numbers, func(n int) bool { return facts.Pulls[n].State == StateMerged }) {
+			var reviewed map[int]bool
+			if reviewed, err = s.Reviewed(ctx, repository); err == nil {
+				for n, f := range facts.Pulls {
+					if f.State == StateMerged && !reviewed[n] {
+						f.State = StateClosed
+						facts.Pulls[n] = f
+					}
+				}
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			slog.Debug("review units: read members' states", "repository", repository, "error", err)
+			continue
+		}
+		counts[repository] = map[int]bool{}
+		for n, f := range facts.Pulls {
+			counts[repository][n] = f.State != StateClosed
+		}
+	}
+	return slices.DeleteFunc(units, func(u Unit) bool { return !u.isUnit(counts[u.Repository]) }), nil
+}
+
+// isUnit reports whether u is a unit: a group, or a scoper's unit whose
+// review reads two or more pull requests, its open ones and as context its
+// merged ones with a saved review. counts says whether each pull request
+// read counts (a closed unmerged one, or a merged one without a saved
+// review, does not); one not in it counts. A unit with fewer, commits
+// without a pull request beside them or not, is no unit: nothing lists,
+// shows, reviews, approves or merges it, while the chooser still weighs it
+// and its pull request's own review reads it (ChosenOfPullRequest).
+func (u Unit) isUnit(counts map[int]bool) bool {
+	if u.isGroup() {
+		return true
+	}
+	n := 0
+	for _, number := range u.PullRequests() {
+		if counted, known := counts[number]; counted || !known {
+			n++
+		}
+	}
+	return n >= MinMembers
 }
 
 // queryUnitsIn reads the units in state (liveUnits, shownUnits or
@@ -645,13 +719,23 @@ func readUnits(ctx context.Context, tx querier, state, where string, args ...any
 // without the unit, as Get reads it; any other scoper's with it, as a group
 // named after its title (falling back to "Review unit") with its pull request
 // members. Every review's versions are kept as a group's, keyed by the
-// unit's ID. ErrNotFound when no chosen unit has id.
+// unit's ID. ErrNotFound when no unit (Unit.isUnit) has id.
 func (s *Store) Reviewable(ctx context.Context, id string) (Group, *Unit, error) {
-	return s.reviewable(ctx, shownUnits, id)
+	g, unit, err := s.reviewable(ctx, shownUnits, id)
+	if err != nil || unit == nil {
+		return g, unit, err
+	}
+	if shown, err := s.shown(ctx, []Unit{*unit}); err != nil {
+		return Group{}, nil, err
+	} else if len(shown) == 0 {
+		return Group{}, nil, ErrNotFound
+	}
+	return g, unit, nil
 }
 
 // Saved reads a unit that is not shown, as Reviewable reads a shown one: a
-// scoper's unit not chosen or removed that has saved versions, but one
+// scoper's unit not chosen, removed or holding fewer than two pull requests
+// (Unit.isUnit) that has saved versions, but one
 // combined into a unit that is shown, so its page
 // still shows them, read only. ErrNotFound for any other.
 func (s *Store) Saved(ctx context.Context, id string) (Group, *Unit, error) {
@@ -734,16 +818,6 @@ func (u Unit) Commits() []string {
 	return out
 }
 
-// MinPullRequests is the fewest pull requests the unit's review reads: two,
-// as one pull request's own review stands in for its unit, or one beside
-// commits without a pull request, which only the unit's review covers.
-func (u Unit) MinPullRequests() int {
-	if len(u.Commits()) > 0 {
-		return 1
-	}
-	return MinMembers
-}
-
 // sameSet reports whether a and b hold the same strings.
 func sameSet(a, b []string) bool {
 	a, b = slices.Clone(a), slices.Clone(b)
@@ -783,10 +857,10 @@ func EvidenceText(evidence []Evidence) string {
 // review reads (generate.MaxGroupMembers).
 var ErrTooManyPullRequests = errors.New("more open pull requests than one review reads")
 
-// ErrOnePullRequest refuses the review of a unit with fewer open pull
-// requests than Unit.MinPullRequests: its pull request's own review stands in
-// for it.
-var ErrOnePullRequest = errors.New("a review unit with one open pull request has no review of its own: its pull request's review stands in for it")
+// ErrOnePullRequest refuses the review of a unit whose review would read
+// fewer than MinMembers pull requests: it is no unit (Unit.isUnit), which
+// GitHub can say before the unit's lookups do.
+var ErrOnePullRequest = errors.New("a review unit needs two or more open or merged pull requests")
 
 // About is the unit's kind and intent as its review's bundle opens with
 // them, the intent quoted: a scoper's model may have written it.

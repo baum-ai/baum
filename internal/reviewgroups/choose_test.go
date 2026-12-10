@@ -241,7 +241,7 @@ func TestChosenUnitsAreTheOnlyOnesShown(t *testing.T) {
 	if own, _ := s.Units(ctx, "acme/widgets", "linear_project"); len(own) != 1 || own[0].Chosen {
 		t.Fatalf("the project scoper's units %+v", own)
 	}
-	if _, err := s.Unit(ctx, project[0].ID); !errors.Is(err, ErrUnitNotFound) {
+	if _, err := chosenByID(ctx, s, project[0].ID); !errors.Is(err, ErrUnitNotFound) {
 		t.Fatalf("unit not chosen: %v", err)
 	}
 	if _, _, err := s.Reviewable(ctx, project[0].ID); !errors.Is(err, ErrNotFound) {
@@ -257,7 +257,7 @@ func TestChosenUnitsAreTheOnlyOnesShown(t *testing.T) {
 	if _, err := s.UpdateWith(ctx, project[0].ID, rename); err != nil {
 		t.Fatal(err)
 	}
-	if shown, _ := s.Units(ctx, "acme/widgets", ""); !slices.Equal(unitIDs(shown), []string{project[0].ID}) {
+	if shown, _ := chosenIn(ctx, s, "acme/widgets"); !slices.Equal(unitIDs(shown), []string{project[0].ID}) {
 		t.Fatalf("after the person's edit %v, want the project's %s", unitIDs(shown), project[0].ID)
 	}
 }
@@ -294,7 +294,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 	}
 	shown := func(want string) {
 		t.Helper()
-		if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", 1); !slices.Equal(unitIDs(got), []string{want}) {
+		if got, _ := s.ChosenOfPullRequest(ctx, "acme/widgets", 1); !slices.Equal(unitIDs(got), []string{want}) {
 			t.Fatalf("units of #1 %v, want %s", unitIDs(got), want)
 		}
 	}
@@ -305,7 +305,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 	if err := s.Put(ctx, issue.ID, 0, groupReview(t, "acme/widgets", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
 		t.Fatal(err)
 	}
-	chosen, _ := s.Unit(ctx, issue.ID)
+	chosen, _ := chosenByID(ctx, s, issue.ID)
 	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (Linear issue) was chosen over it. A Linear issue wins over its project.` {
 		t.Fatalf("alternatives %+v %v", alts, err)
 	}
@@ -314,7 +314,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 		t.Fatal(err)
 	}
 	shown(project.ID)
-	used, err := s.Unit(ctx, project.ID)
+	used, err := chosenByID(ctx, s, project.ID)
 	if err != nil || used.Scoper != ScoperManual || used.TakenFrom != "linear_project" {
 		t.Fatalf("used unit %+v %v", used, err)
 	}
@@ -338,7 +338,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 	shown(issue.ID)
 	rerun()
 	shown(issue.ID)
-	back, _ := s.Unit(ctx, issue.ID)
+	back, _ := chosenByID(ctx, s, issue.ID)
 	if alts, _ := s.Alternatives(ctx, back); !slices.Equal(unitIDs(alts), []string{project.ID}) {
 		t.Fatalf("alternatives after switching back %v", unitIDs(alts))
 	}
@@ -420,17 +420,17 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3)); err != nil {
+		if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3, 4)); err != nil {
 			t.Fatal(err)
 		}
 		return saved
 	}
 	shown := func(n int) []string {
-		got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", n)
+		got, _ := s.ChosenOfPullRequest(ctx, "acme/widgets", n)
 		return unitIDs(got)
 	}
-	sync := run("feature", "Sync", pulls(1, 2, 3))[0]
-	week := run("time_window", "Week", pulls(1))[0]
+	sync := run("feature", "Sync", pulls(1, 2, 3, 4))[0]
+	week := run("time_window", "Week", pulls(1, 2))[0]
 	if err := s.Put(ctx, sync.ID, 0, groupReview(t, "acme/widgets", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
 		t.Fatal(err)
 	}
@@ -440,17 +440,17 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		}
 		// The feature scoper makes a unit of the work the week does not
 		// hold: Sync is the person's now.
-		rest := run("feature", "Sync", pulls(1, 2, 3))
-		if len(rest) != 1 || rest[0].ID == sync.ID || !slices.Equal(refs(rest[0]), []Ref{PullRequestRef(2), PullRequestRef(3)}) {
+		rest := run("feature", "Sync", pulls(1, 2, 3, 4))
+		if len(rest) != 1 || rest[0].ID == sync.ID || !slices.Equal(refs(rest[0]), []Ref{PullRequestRef(3), PullRequestRef(4)}) {
 			t.Fatalf("round %d: the feature scoper's run %+v", round, rest)
 		}
-		run("time_window", "Week", pulls(1))
-		if !slices.Equal(shown(1), []string{week.ID}) || !slices.Equal(shown(2), []string{rest[0].ID}) {
-			t.Fatalf("round %d: units of #1 %v, of #2 %v", round, shown(1), shown(2))
+		run("time_window", "Week", pulls(1, 2))
+		if !slices.Equal(shown(1), []string{week.ID}) || !slices.Equal(shown(3), []string{rest[0].ID}) {
+			t.Fatalf("round %d: units of #1 %v, of #3 %v", round, shown(1), shown(3))
 		}
-		chosen, _ := s.Unit(ctx, week.ID)
+		chosen, _ := chosenByID(ctx, s, week.ID)
 		alts, _ := s.Alternatives(ctx, chosen)
-		if !slices.Equal(unitIDs(alts), []string{sync.ID}) || len(alts[0].Members) != 3 {
+		if !slices.Equal(unitIDs(alts), []string{sync.ID}) || len(alts[0].Members) != 4 {
 			t.Fatalf("round %d: alternatives of the week %+v", round, alts)
 		}
 		if latest, err := s.Latest(ctx, sync.ID); err != nil || latest.Metadata.Version != 1 {
@@ -462,14 +462,14 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		if _, _, err := s.UseUnit(ctx, sync.ID, week.ID); err != nil {
 			t.Fatal(err)
 		}
-		run("feature", "Sync", pulls(1, 2, 3))
-		run("time_window", "Week", pulls(1))
-		for _, n := range []int{1, 2, 3} {
+		run("feature", "Sync", pulls(1, 2, 3, 4))
+		run("time_window", "Week", pulls(1, 2))
+		for _, n := range []int{1, 2, 3, 4} {
 			if !slices.Equal(shown(n), []string{sync.ID}) {
 				t.Fatalf("round %d: units of #%d %v after switching back", round, n, shown(n))
 			}
 		}
-		chosen, _ = s.Unit(ctx, sync.ID)
+		chosen, _ = chosenByID(ctx, s, sync.ID)
 		if alts, _ := s.Alternatives(ctx, chosen); !slices.Equal(unitIDs(alts), []string{week.ID}) {
 			t.Fatalf("round %d: alternatives of Sync %v", round, unitIDs(alts))
 		}
@@ -500,14 +500,14 @@ func TestAlternativesShareOpenWork(t *testing.T) {
 	if _, err := s.ChooseUnits(ctx, "acme/demo", open); err != nil {
 		t.Fatal(err)
 	}
-	a, err := s.Unit(ctx, session[0].ID)
+	a, err := chosenByID(ctx, s, session[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if alts, err := s.Alternatives(ctx, a); err != nil || len(alts) != 0 {
 		t.Fatalf("alternatives of the session sharing only merged #9: %v %v", unitIDs(alts), err)
 	}
-	c, err := s.Unit(ctx, issue[0].ID)
+	c, err := chosenByID(ctx, s, issue[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestAlternativesShareOpenWork(t *testing.T) {
 		t.Fatalf("use replaced %v: %v", unitIDs(replaced), err)
 	}
 	for n, want := range map[int]string{1: session[0].ID, 5: sprint[0].ID} {
-		if got, _ := s.UnitsOfPullRequest(ctx, "acme/demo", n); !slices.Equal(unitIDs(got), []string{want}) {
+		if got, _ := s.ChosenOfPullRequest(ctx, "acme/demo", n); !slices.Equal(unitIDs(got), []string{want}) {
 			t.Fatalf("after using the sprint #%d is in %v, want %s", n, unitIDs(got), want)
 		}
 	}

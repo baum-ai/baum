@@ -150,7 +150,7 @@ func (e *executor) Prepare(_ context.Context, item jobs.Item) (jobs.Prepared, st
 				}
 			}
 		}
-		if unit != nil && len(heads) < unit.MinPullRequests() {
+		if unit != nil && len(heads) < reviewgroups.MinMembers {
 			return jobs.Prepared{}, "", reviewgroups.ErrOnePullRequest
 		}
 		if len(missing) > 0 {

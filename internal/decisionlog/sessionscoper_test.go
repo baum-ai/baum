@@ -132,9 +132,9 @@ func TestSessionScoperJoinsSessionsThroughTheirPullRequests(t *testing.T) {
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	later, err := scoper.Units.UnitsOfSession(ctx, "e")
-	if err != nil || len(later) != 1 || later[0].ID != joined.ID || f.backend.calls != 2 {
-		t.Fatalf("%+v %v calls=%d", later, err, f.backend.calls)
+	later := chosenOfSession(t, scoper.Units, "o/r", "e")
+	if len(later) != 1 || later[0].ID != joined.ID || f.backend.calls != 2 {
+		t.Fatalf("%+v calls=%d", later, f.backend.calls)
 	}
 	// The reply to the old member set is no longer kept.
 	var replies int
@@ -380,7 +380,7 @@ func TestSessionScoperLeavesARepositoryNotPicked(t *testing.T) {
 	if err := scoper.Run(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	if units, _ := scoper.Units.Units(ctx, "o/r", ""); len(units) != 0 {
+	if units := chosenUnits(t, scoper.Units, "o/r"); len(units) != 0 {
 		t.Fatalf("%+v", units)
 	}
 }
@@ -483,17 +483,17 @@ func TestSessionScoperEnsureUnitsExtractsOnlyWhatIsMissing(t *testing.T) {
 	write(t, f.path, claudeTurn("s1", 1, "Use SQLite for the cache.", "Done."))
 	f.backend.document = `{"intent":"Cache sessions in SQLite.","title":"SQLite session cache.","kind":"feature","other_work":[]}`
 	scoper.EnsureUnits(ctx, "o/r", []Target{{Agent: f.target.Agent, ID: f.target.ID}})
-	units, err := scoper.Units.UnitsOfSession(ctx, f.target.ID)
-	if err != nil || len(units) != 1 || units[0].Title != "SQLite session cache" || f.backend.calls != 1 {
-		t.Fatalf("%+v %v calls=%d", units, err, f.backend.calls)
+	units := chosenOfSession(t, scoper.Units, "o/r", f.target.ID)
+	if len(units) != 1 || units[0].Title != "SQLite session cache" || f.backend.calls != 1 {
+		t.Fatalf("%+v calls=%d", units, f.backend.calls)
 	}
 	// A pull request linked to the session later, through its commits,
 	// joins its unit at the next review without extracting again.
 	committed(t, f, f.target.ID, 12, "c9", "commit_ref")
 	scoper.EnsureUnits(ctx, "o/r", []Target{{Agent: f.target.Agent, ID: f.target.ID}})
-	units, err = scoper.Units.UnitsOfSession(ctx, f.target.ID)
-	if err != nil || len(units) != 1 || !slices.Contains(unitMembers(units[0]), "p12") || f.backend.calls != 1 {
-		t.Fatalf("%+v %v calls=%d", units, err, f.backend.calls)
+	units = chosenOfSession(t, scoper.Units, "o/r", f.target.ID)
+	if len(units) != 1 || !slices.Contains(unitMembers(units[0]), "p12") || f.backend.calls != 1 {
+		t.Fatalf("%+v calls=%d", units, f.backend.calls)
 	}
 }
 
@@ -515,7 +515,7 @@ func TestSessionScoperReportsSavedUnits(t *testing.T) {
 		changed++
 		// The app reads the units only once they were chosen among: no two
 		// shown units hold #10.
-		if shown, _ := scoper.Units.UnitsOfPullRequest(ctx, "o/r", 10); len(shown) != 1 {
+		if shown, _ := scoper.Units.ChosenOfPullRequest(ctx, "o/r", 10); len(shown) != 1 {
 			t.Errorf("the app was told while %d units hold #10", len(shown))
 		}
 	}
@@ -576,7 +576,7 @@ func TestRunScoperChoosesAfterAFailedRun(t *testing.T) {
 	if err := scopers.RunScoper(ctx, "o/r", LinearProjectScoperName); err == nil || changed != 1 {
 		t.Fatalf("failed run: %v, told the app %d times", err, changed)
 	}
-	if shown, _ := scoper.Units.UnitsOfPullRequest(ctx, "o/r", 10); len(shown) != 1 || shown[0].Scoper != LinearIssueScoperName {
+	if shown, _ := scoper.Units.ChosenOfPullRequest(ctx, "o/r", 10); len(shown) != 1 || shown[0].Scoper != LinearIssueScoperName {
 		t.Fatalf("units of #10 after a failed run: %+v", shown)
 	}
 }

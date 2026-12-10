@@ -71,7 +71,6 @@ import { kindLabel, UnitAbout, useUnit } from "./units";
 import { UnitApproveButton } from "./unit-approval";
 import { UnitMergeButton } from "./unit-merge";
 import { isPersons, useUnitEdit } from "./unit-edit";
-import { PRIMARY } from "./action-classes";
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Local request failed.";
@@ -345,37 +344,6 @@ function GroupReviewPage({
     others,
     changed,
   });
-  // A unit with fewer than two open or merged pull requests has no review of
-  // its own: its one pull request's review stands in for it, and with none
-  // there is nothing to review. Beside commits without a pull request, one
-  // pull request has a unit review.
-  const reviewable = unit?.pull_requests.filter((p) => p.state === "open" || p.state === "merged");
-  const unreviewable = Boolean(
-    group.unit && reviewable && reviewable.length < ((unit?.commits?.length ?? 0) > 0 ? 1 : 2),
-  );
-  const single = unreviewable ? reviewable?.[0] : undefined;
-  // Why a unit has no review of its own, for its page in place of one.
-  const noReview = !unreviewable
-    ? null
-    : single
-      ? single.state === "merged"
-        ? {
-            title: "One merged pull request",
-            text: `This unit's only open or merged pull request is #${single.number}, which is merged, so the unit has no review of its own: #${single.number}'s review stands in for it.`,
-          }
-        : {
-            title: "One pull request",
-            text: `This unit has one pull request to review, so it has no review of its own: #${single.number}'s review stands in for it.`,
-          }
-      : unit?.pull_requests.length
-        ? {
-            title: "Nothing left to review",
-            text: "Every pull request in this unit was closed without merging, and a review needs at least one open or merged pull request.",
-          }
-        : {
-            title: "No unit review yet",
-            text: "A review needs at least one pull request. This unit holds only commits without one, so it gets a review once a pull request joins it.",
-          };
   const job = groupJob(group, jobs);
   const generating = isActiveJob(job);
   // A first review shows its draft as each stage is written, as a pull
@@ -407,7 +375,6 @@ function GroupReviewPage({
       `?${back.prefix}${cloneId ? `clone=${encodeURIComponent(cloneId)}` : `repository=${encodeURIComponent(entry.pull_request.repository)}`}&pr=${entry.pull_request.number}`,
     );
   };
-  const singleEntry = single && members.find((m) => m.number === single.number)?.entry;
   // Member reviews still running: a group review cannot start before them.
   const reviewing = members.filter((m) => m.entry?.status === "generating").map((m) => m.number);
   const addable = [
@@ -1023,21 +990,18 @@ function GroupReviewPage({
           ),
           back: { href: back.href, label: back.label },
           generation: { state: generationState, rewriting: generating && Boolean(doc) },
-          // A unit's Regenerate waits for its read, which says whether it
-          // has a review of its own.
+          // A unit's Regenerate waits for its read.
           // A unit with open pull requests is approved as a whole beside it,
           // and its pull requests merged, with or without a review.
           // Merge… stays mounted once nothing is open, so its dialog outlives
-          // the last merge. A unit with no review of its own (one pull
-          // request) is merged here too.
+          // the last merge.
           beside:
             !readOnly && (doc || unit) && !(group.unit && !unit) ? (
               <div className="flex flex-wrap items-center gap-2">
-                {doc && !unreviewable ? regenerate : null}
+                {doc ? regenerate : null}
                 {/* Only the latest review, on screen, is approved. */}
                 {unit &&
                 doc &&
-                !unreviewable &&
                 !history.selection &&
                 doc.review.version === group.latest?.version &&
                 (unit.pull_requests.some((p) => p.state === "open") ||
@@ -1070,22 +1034,8 @@ function GroupReviewPage({
           ) : undefined,
         }}
         placeholder={
-          noReview ? (
-            <section aria-label={noReview.title} className="local-review-empty">
-              <h2>{noReview.title}</h2>
-              <p>{noReview.text}</p>
-              {!single ? null : singleEntry ? (
-                <ViewerLink href={memberHref(singleEntry)} className={PRIMARY}>
-                  Open #{single.number}'s review
-                </ViewerLink>
-              ) : single.url ? (
-                <a href={single.url} target="_blank" rel="noreferrer" className={PRIMARY}>
-                  Open #{single.number} on GitHub
-                </a>
-              ) : null}
-            </section>
-          ) : group.unit && !unit && !generating ? (
-            // Whether the unit has a review of its own waits for its read.
+          group.unit && !unit && !generating ? (
+            // The unit's page waits for its read.
             <div className="local-review-empty">
               {unitRead.failed ? (
                 <>
@@ -1185,18 +1135,7 @@ function GroupReviewPage({
           )
         }
         asidePlaceholder={
-          noReview && !single && !unit?.pull_requests.length ? (
-            <Empty title="No unit review yet">
-              This pane fills in once a pull request joins the unit and it has a review.
-            </Empty>
-          ) : noReview ? (
-            <Empty title="Nothing here">
-              This unit has no review of its own
-              {single ? `: #${single.number}'s review stands in for it` : ""}.
-            </Empty>
-          ) : (
-            <Empty title="Nothing here yet">This pane fills in once the {noun} has a review.</Empty>
-          )
+          <Empty title="Nothing here yet">This pane fills in once the {noun} has a review.</Empty>
         }
         detailsFooter={() =>
           saved ? <p className="local-generated-by">Generated with {saved.model}</p> : null
@@ -1205,15 +1144,15 @@ function GroupReviewPage({
           <>
             {readOnly ? (
               <Notice>
-                This unit is no longer shown: another unit holds its work, or baum no longer groups
-                it this way. Its saved reviews stay here to read.
+                This unit is no longer shown: another unit holds its work, it holds fewer than two
+                pull requests, or baum no longer groups it this way. Its saved reviews stay here to
+                read.
               </Notice>
             ) : null}
             {!readOnly &&
             group.outdated &&
             !generating &&
             group.version_count > 0 &&
-            !unreviewable &&
             !(group.unit && !unit) ? (
               <Notice
                 action={
@@ -1229,24 +1168,6 @@ function GroupReviewPage({
                 {group.unit
                   ? "Pull requests joined or left the unit, or got new commits, since this review was generated."
                   : "Members changed since this group review was generated."}
-              </Notice>
-            ) : null}
-            {noReview && doc ? (
-              <Notice
-                action={
-                  single && singleEntry ? (
-                    <ViewerLink href={memberHref(singleEntry)}>
-                      Open #{single.number}'s review
-                    </ViewerLink>
-                  ) : undefined
-                }
-              >
-                {single
-                  ? `This unit now has one ${single.state === "merged" ? "merged pull request" : "pull request to review"}, so #${single.number}'s review stands in for it.`
-                  : unit?.pull_requests.length
-                    ? "Every pull request in this unit was closed without merging, so it has nothing left to review."
-                    : "This unit no longer has a pull request, so it has no review of its own."}{" "}
-                This saved unit review remains available.
               </Notice>
             ) : null}
             {!clone && doc ? (
