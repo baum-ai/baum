@@ -1137,7 +1137,10 @@ requests they opened or made commits in form a unit.
   unit for that review, even one linked to the session after its scope was
   extracted (re-linked commits). Unchanged units cost no model call. It logs what fails and never fails the review.
 - `baum internal units <owner/name> [--scoper session]` prints a
-  repository's units as JSON.
+  repository's units as JSON. Without `--scoper` it prints the chosen units
+  of two or more open or merged pull requests; unlike the app it counts a
+  merged one without a saved review, since which have one needs the review
+  index, which reads GitHub.
 
 ## Linear scopers
 

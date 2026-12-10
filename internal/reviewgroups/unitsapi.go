@@ -230,9 +230,9 @@ func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 			failure(w, http.StatusNotFound, "unit_removed", "The review unit was removed.")
 			return
 		case errors.Is(err, ErrUnitNotFound) || errors.Is(err, ErrNotFound):
-			// A unit left with fewer than two pull requests, or not chosen,
-			// without saved reviews is no unit now.
-			if live, _ := readUnits(r.Context(), h.Store.db, liveUnits, `id=? AND `+scoperUnits, id); len(live) > 0 {
+			// A chosen unit left with fewer than two pull requests, without
+			// saved reviews, is no unit now; one not chosen is not found.
+			if live, _ := readUnits(r.Context(), h.Store.db, liveUnits, `id=? AND chosen=1 AND `+scoperUnits, id); len(live) > 0 {
 				failure(w, http.StatusNotFound, "not_a_unit", "The review unit is no longer a unit.")
 				return
 			}

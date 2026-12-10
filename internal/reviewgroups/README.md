@@ -861,8 +861,8 @@ person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answe
 shown, a unit no longer shown that has saved versions (`Store.Saved`, without
 `alternatives`), `unit_removed` (404) for a unit removed otherwise that has no
 saved review version, so the app names it a unit, `not_a_unit` (404) for a
-live unit not shown without one, such as one left with fewer than two pull
-requests, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
+chosen unit not shown without one, that is one left with fewer than two pull
+requests, or `not_found` (404), which a unit not chosen without one answers. It adds `alternatives` (`Store.Alternatives`), absent when none: the
 live units not chosen, of two or more pull requests, that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,
 with `chosen_over` when that is this one and `chosen_why` the rule that decided (none when a person's change decided).

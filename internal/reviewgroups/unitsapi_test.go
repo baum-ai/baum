@@ -277,6 +277,13 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+single[0].ID+`"`) {
 		t.Errorf("unit of one pull request with saved reviews: %d %s", rec.Code, rec.Body)
 	}
+	// A unit of two that another unit was chosen over, without saved
+	// reviews, is not found: it is no unit left with one pull request.
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+other[0].ID, nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
+		t.Errorf("unit not chosen: %d %s", rec.Code, rec.Body)
+	}
 }
 
 func TestUnitsAPIAnswersWhatFailedInTheScopersLastRuns(t *testing.T) {
