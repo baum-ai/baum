@@ -15,6 +15,7 @@ import (
 	"github.com/baum-ai/baum/sessions/collector/codex"
 	"github.com/baum-ai/baum/sessions/collector/cursor"
 	"github.com/baum-ai/baum/sessions/collector/model"
+	"github.com/baum-ai/baum/sessions/collector/opencode"
 )
 
 // Session and SessionFile are the shared discovery result shape.
@@ -40,6 +41,10 @@ type FindOptions struct {
 	// either a state.vscdb file or a directory searched for one; empty means
 	// the default global Cursor store.
 	CursorStorePaths []string
+	// OpenCodeStorePaths overrides OpenCode store discovery. Each entry is
+	// either an OpenCode database file or a directory searched for one; empty
+	// means the stores in OpenCode's data directory.
+	OpenCodeStorePaths []string
 	// PreviousPaths are directories the repository previously lived at.
 	PreviousPaths []string
 	// CheckoutParents are directories holding checkouts of the repository,
@@ -60,8 +65,8 @@ type FindOptions struct {
 	// within one of its passes, the scan of the store. Nil uses codex.Shared,
 	// the process-wide cache.
 	CodexCache *codex.Cache
-	// Since skips Claude Code transcripts and Cursor conversations last
-	// modified before it without opening them. Zero keeps every session.
+	// Since skips Claude Code transcripts and Cursor and OpenCode
+	// conversations last modified before it without opening them. Zero keeps every session.
 	Since time.Time
 	// ExcludeNestedClones drops sessions that ran in an independent clone
 	// nested inside one of the roots: they belong to that clone's own
@@ -69,7 +74,7 @@ type FindOptions struct {
 	ExcludeNestedClones bool
 }
 
-// FindSessions returns the local Claude Code, Codex, and Cursor sessions relevant to
+// FindSessions returns the local Claude Code, Codex, Cursor and OpenCode sessions relevant to
 // the git repository containing dir, ordered by modification time: those whose
 // recorded working directory is the checkout containing dir, one of
 // opts.Worktrees, opts.PreviousPaths or opts.CheckoutParents, or a directory
@@ -148,9 +153,15 @@ func FindSessions(dir string, opts FindOptions) ([]Session, ScanReport, error) {
 		return nil, report, err
 	}
 	sessions = append(sessions, cursorSessions...)
+	openCodeSessions, openCodeReport, err := opencode.FindSessionsSince(opts.OpenCodeStorePaths, roots, opts.Since)
+	if err != nil {
+		return nil, report, err
+	}
+	sessions = append(sessions, openCodeSessions...)
 	report.Merge(claudeReport)
 	report.Merge(codexReport)
 	report.Merge(cursorReport)
+	report.Merge(openCodeReport)
 
 	worktrees := slices.Clone(opts.Worktrees)
 	for _, root := range roots {

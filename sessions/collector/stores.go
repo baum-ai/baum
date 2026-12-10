@@ -12,12 +12,14 @@ import (
 	"github.com/baum-ai/baum/internal/agentdirs"
 	"github.com/baum-ai/baum/sessions/codextranscript"
 	"github.com/baum-ai/baum/sessions/collector/cursor"
+	"github.com/baum-ai/baum/sessions/collector/opencode"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
 
 // Store is one local file holding agent session data. Most sources write one
-// session per file; Cursor keeps every session of an editor profile in a
-// single SQLite state store, so a store is not the same thing as a session.
+// session per file; Cursor keeps every session of an editor profile, and
+// OpenCode every session of a machine, in a single SQLite store, so a store
+// is not the same thing as a session.
 type Store struct {
 	Source vendors.Slug `json:"source"`
 	Path   string       `json:"path"`
@@ -48,6 +50,9 @@ type StoreOptions struct {
 	// CursorStorePaths overrides Cursor state store discovery. Each entry is
 	// either a `state.vscdb` file or a directory searched for one.
 	CursorStorePaths []string
+	// OpenCodeStorePaths overrides OpenCode store discovery. Each entry is
+	// either an OpenCode database file or a directory searched for one.
+	OpenCodeStorePaths []string
 	// Sources restricts the search; empty means every known source.
 	Sources []vendors.Slug
 	// Since and Until, when set, bound a store's modification time.
@@ -96,6 +101,17 @@ func FindStores(opts StoreOptions) ([]Store, error) {
 		for _, file := range cursor.ListFiles(opts.CursorStorePaths) {
 			stores = append(stores, Store{
 				Source:     vendors.Cursor,
+				Path:       file.Path,
+				ModifiedAt: file.ModifiedAt,
+				SizeBytes:  file.SizeBytes,
+			})
+		}
+	}
+
+	if opts.wants(vendors.OpenCode) {
+		for _, file := range opencode.ListFiles(opts.OpenCodeStorePaths) {
+			stores = append(stores, Store{
+				Source:     vendors.OpenCode,
 				Path:       file.Path,
 				ModifiedAt: file.ModifiedAt,
 				SizeBytes:  file.SizeBytes,

@@ -26,9 +26,10 @@ func newCodexRepo(t *testing.T) *codexRepo {
 	r.git(r.main, "10:00:30", "remote", "add", "origin", linktest.UnreachableOrigin)
 	store := t.TempDir()
 	return &codexRepo{reflogRepo: r, opts: sessions.Options{
-		ClaudeProjectsDir: filepath.Join(store, "claude"),
-		CodexSessionsDir:  filepath.Join(store, "codex", "sessions"),
-		CursorStorePaths:  []string{filepath.Join(store, "absent.vscdb")},
+		ClaudeProjectsDir:  filepath.Join(store, "claude"),
+		CodexSessionsDir:   filepath.Join(store, "codex", "sessions"),
+		CursorStorePaths:   []string{filepath.Join(store, "absent.vscdb")},
+		OpenCodeStorePaths: []string{filepath.Join(store, "absent-opencode")},
 	}}
 }
 

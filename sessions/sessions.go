@@ -1,8 +1,8 @@
 // Package sessions finds the coding-agent sessions recorded for a repository
 // on this machine and maps each into the normalised session.Graph.
 //
-// Claude Code, Codex and Cursor sessions are read from their stores in the
-// home directory; Entire sessions from the checkpoint branch in the clone.
+// Claude Code, Codex, Cursor and OpenCode sessions are read from their stores
+// in the home directory; Entire sessions from the checkpoint branch in the clone.
 // Each vendor's parser lives in its own package; this one only decides which
 // stores to read and which trees are trustworthy enough to return.
 package sessions
@@ -35,7 +35,7 @@ import (
 const Entire vendors.Slug = "entire"
 
 // Sources lists every source Load reads, in the order it reads them.
-var Sources = []vendors.Slug{vendors.ClaudeCode, vendors.Codex, vendors.Cursor, Entire}
+var Sources = []vendors.Slug{vendors.ClaudeCode, vendors.Codex, vendors.Cursor, vendors.OpenCode, Entire}
 
 // ParseSource accepts a source slug as typed on the command line.
 func ParseSource(name string) (vendors.Slug, error) {
@@ -43,7 +43,7 @@ func ParseSource(name string) (vendors.Slug, error) {
 	if slices.Contains(Sources, slug) {
 		return slug, nil
 	}
-	return "", fmt.Errorf("unknown vendor %q; use one of claude_code, codex, cursor, entire", name)
+	return "", fmt.Errorf("unknown vendor %q; use one of claude_code, codex, cursor, opencode, entire", name)
 }
 
 // Options narrows what Load reads. Zero values mean everything.
@@ -68,9 +68,10 @@ type Options struct {
 	// mapped, and Entire sessions with other IDs are dropped.
 	SessionIDs []string
 	// Store overrides, mainly for tests. Empty means the vendor default.
-	ClaudeProjectsDir string
-	CodexSessionsDir  string
-	CursorStorePaths  []string
+	ClaudeProjectsDir  string
+	CodexSessionsDir   string
+	CursorStorePaths   []string
+	OpenCodeStorePaths []string
 }
 
 func (o Options) wants(source vendors.Slug) bool {
@@ -89,8 +90,8 @@ type Session struct {
 	Source vendors.Slug
 	Vendor string
 	ID     string
-	// Path is the transcript file, the Cursor store plus composer id, or the
-	// Entire checkpoint id.
+	// Path is the transcript file, the Cursor store plus composer id, the
+	// OpenCode store plus session id, or the Entire checkpoint id.
 	Path         string
 	RepoRoot     string
 	WorktreeRoot string
@@ -214,13 +215,14 @@ func Discover(ctx context.Context, dir string, opts Options) (*Discovery, error)
 		}
 	}
 	found, scan, err := collector.FindSessions(dir, collector.FindOptions{
-		ClaudeProjectsDir: opts.ClaudeProjectsDir,
-		CodexSessionsDir:  opts.CodexSessionsDir,
-		CursorStorePaths:  opts.CursorStorePaths,
-		PreviousPaths:     opts.PreviousPaths,
-		CheckoutParents:   opts.CheckoutParents,
-		Worktrees:         d.worktrees,
-		Since:             opts.Since,
+		ClaudeProjectsDir:  opts.ClaudeProjectsDir,
+		CodexSessionsDir:   opts.CodexSessionsDir,
+		CursorStorePaths:   opts.CursorStorePaths,
+		OpenCodeStorePaths: opts.OpenCodeStorePaths,
+		PreviousPaths:      opts.PreviousPaths,
+		CheckoutParents:    opts.CheckoutParents,
+		Worktrees:          d.worktrees,
+		Since:              opts.Since,
 	})
 	if err != nil {
 		return nil, err
@@ -465,7 +467,7 @@ func mapCtx(ctx context.Context, s collector.Session) (*session.Graph, []string,
 		defer decodeObserver(cost)()
 	}
 	workstats.Inc("sessions.map.decodes." + string(s.Source))
-	if s.Source == vendors.Cursor {
+	if s.Source == vendors.Cursor || s.Source == vendors.OpenCode {
 		// Transcript files count the bytes they read (tailCache).
 		workstats.Add("sessions.map.decoded_bytes", cost)
 	}

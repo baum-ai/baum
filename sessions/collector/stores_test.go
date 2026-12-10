@@ -60,9 +60,10 @@ func TestFindStores(t *testing.T) {
 	claudeDir, codexDir, cursorDir := storeLayout(t, dir)
 
 	stores, err := FindStores(StoreOptions{
-		ClaudeProjectsDir: claudeDir,
-		CodexSessionsDir:  codexDir,
-		CursorStorePaths:  []string{cursorDir},
+		ClaudeProjectsDir:  claudeDir,
+		CodexSessionsDir:   codexDir,
+		CursorStorePaths:   []string{cursorDir},
+		OpenCodeStorePaths: []string{filepath.Join(cursorDir, "no-opencode")},
 	})
 	if err != nil {
 		t.Fatalf("FindStores: %v", err)
@@ -95,9 +96,10 @@ func TestFindStoresOrdersByModificationTime(t *testing.T) {
 	touch(t, filepath.Join(claudeDir, "-home-dev-repo", "sess-2.jsonl"), base.Add(2*time.Hour))
 
 	stores, err := FindStores(StoreOptions{
-		ClaudeProjectsDir: claudeDir,
-		CodexSessionsDir:  codexDir,
-		CursorStorePaths:  []string{cursorDir},
+		ClaudeProjectsDir:  claudeDir,
+		CodexSessionsDir:   codexDir,
+		CursorStorePaths:   []string{cursorDir},
+		OpenCodeStorePaths: []string{filepath.Join(cursorDir, "no-opencode")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -119,11 +121,12 @@ func TestFindStoresFiltersByTimeAndSource(t *testing.T) {
 	touch(t, filepath.Join(claudeDir, "-home-dev-repo", "sess-2.jsonl"), recent)
 
 	stores, err := FindStores(StoreOptions{
-		ClaudeProjectsDir: claudeDir,
-		CodexSessionsDir:  codexDir,
-		CursorStorePaths:  []string{cursorDir},
-		Sources:           []vendors.Slug{vendors.ClaudeCode},
-		Since:             time.Now().Add(-7 * 24 * time.Hour),
+		ClaudeProjectsDir:  claudeDir,
+		CodexSessionsDir:   codexDir,
+		CursorStorePaths:   []string{cursorDir},
+		OpenCodeStorePaths: []string{filepath.Join(cursorDir, "no-opencode")},
+		Sources:            []vendors.Slug{vendors.ClaudeCode},
+		Since:              time.Now().Add(-7 * 24 * time.Hour),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -153,9 +156,10 @@ func TestFindStoresFiltersByTimeAndSource(t *testing.T) {
 func TestFindStoresMissingDirectories(t *testing.T) {
 	dir := t.TempDir()
 	stores, err := FindStores(StoreOptions{
-		ClaudeProjectsDir: filepath.Join(dir, "no-claude"),
-		CodexSessionsDir:  filepath.Join(dir, "no-codex"),
-		CursorStorePaths:  []string{filepath.Join(dir, "no-cursor")},
+		ClaudeProjectsDir:  filepath.Join(dir, "no-claude"),
+		CodexSessionsDir:   filepath.Join(dir, "no-codex"),
+		CursorStorePaths:   []string{filepath.Join(dir, "no-cursor")},
+		OpenCodeStorePaths: []string{filepath.Join(dir, "no-opencode")},
 	})
 	if err != nil {
 		t.Fatalf("FindStores over missing stores returned an error: %v", err)
@@ -208,5 +212,25 @@ func TestFindStoresListsCompressedCodexRollouts(t *testing.T) {
 	got := paths(stores, vendors.Codex)
 	if len(got) != 3 || !slices.Contains(got, old) {
 		t.Fatalf("codex stores = %v, want the two plain rollouts and %s", got, old)
+	}
+}
+
+func TestFindStoresOpenCodeDataDirectory(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "opencode")
+	write(t, filepath.Join(data, "opencode.db"), "SQLite format 3\x00")
+	write(t, filepath.Join(data, "opencode-beta.db"), "SQLite format 3\x00")
+	write(t, filepath.Join(data, "opencode.db-wal"), "")
+	write(t, filepath.Join(data, "auth.json"), "{}")
+
+	stores, err := FindStores(StoreOptions{
+		OpenCodeStorePaths: []string{data},
+		Sources:            []vendors.Slug{vendors.OpenCode},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stores) != 2 || stores[0].Source != vendors.OpenCode || stores[1].Source != vendors.OpenCode {
+		t.Fatalf("got %+v, want opencode.db and opencode-beta.db", stores)
 	}
 }

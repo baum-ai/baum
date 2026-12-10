@@ -48,9 +48,10 @@ type Clones interface {
 // Stores overrides where sessions are read from, for tests; the zero value
 // reads each agent's default store in the home directory.
 type Stores struct {
-	ClaudeProjectsDir string
-	CodexSessionsDir  string
-	CursorStorePaths  []string
+	ClaudeProjectsDir  string
+	CodexSessionsDir   string
+	CursorStorePaths   []string
+	OpenCodeStorePaths []string
 }
 
 // Progress is how far a build has come: Done of Total sessions read or found
@@ -284,7 +285,7 @@ func (x *Index) Refresh(ctx context.Context) error {
 			}
 		}
 		list, _, err := collector.FindSessions(clone.Path, collector.FindOptions{
-			ClaudeProjectsDir: x.Stores.ClaudeProjectsDir, CodexSessionsDir: x.Stores.CodexSessionsDir, CursorStorePaths: x.Stores.CursorStorePaths,
+			ClaudeProjectsDir: x.Stores.ClaudeProjectsDir, CodexSessionsDir: x.Stores.CodexSessionsDir, CursorStorePaths: x.Stores.CursorStorePaths, OpenCodeStorePaths: x.Stores.OpenCodeStorePaths,
 			ClaudeHeads: &x.heads, CodexCache: &x.codex, Worktrees: worktrees, Since: cutoff, ExcludeNestedClones: true,
 		})
 		if err != nil {

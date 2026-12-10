@@ -23,11 +23,11 @@ var Windows = []int{7, 30, 90}
 
 // Agents are the agent filter's values: the vendors whose sessions the index
 // reads.
-var Agents = []string{"claude_code", "codex", "cursor"}
+var Agents = []string{"claude_code", "codex", "cursor", "opencode"}
 
 // FilterAgents are the agents the report offers as filter choices: the desktop
-// app offers Claude Code and Codex only. A Cursor session already recorded
-// still counts in the figures and still filters when a query names it.
+// app offers Claude Code and Codex only. A Cursor or OpenCode session already
+// recorded still counts in the figures and still filters when a query names it.
 var FilterAgents = []string{"claude_code", "codex"}
 
 // Registry is what the report reads of the registered repositories;
@@ -101,7 +101,7 @@ func ParseQuery(values map[string][]string) (Query, string) {
 		q.Days = days
 	}
 	if q.Agent != "" && !slices.Contains(Agents, q.Agent) {
-		return Query{}, "agent must be claude_code, codex or cursor"
+		return Query{}, "agent must be claude_code, codex, cursor or opencode"
 	}
 	if q.Repository != "" && (strings.Count(q.Repository, "/") != 1 || len(q.Repository) > 200) {
 		return Query{}, "repo must be owner/name"

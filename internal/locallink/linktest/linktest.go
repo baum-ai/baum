@@ -118,9 +118,10 @@ func build(t *testing.T, trailer string, files []string) Fixture {
 	return Fixture{
 		Repo: repo, Base: baseOID, Head: second, Commits: []string{first, second}, Flags: flags,
 		Store: sessions.Options{
-			ClaudeProjectsDir: claudeDir,
-			CodexSessionsDir:  filepath.Join(base, "codex", "sessions"),
-			CursorStorePaths:  []string{filepath.Join(base, "absent.vscdb")},
+			ClaudeProjectsDir:  claudeDir,
+			CodexSessionsDir:   filepath.Join(base, "codex", "sessions"),
+			CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
+			OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
 		},
 	}
 }
@@ -190,9 +191,10 @@ func (f Fixture) NoSession(t *testing.T) Fixture {
 	t.Helper()
 	empty := t.TempDir()
 	f.Store = sessions.Options{
-		ClaudeProjectsDir: filepath.Join(empty, "claude"),
-		CodexSessionsDir:  filepath.Join(empty, "codex"),
-		CursorStorePaths:  []string{filepath.Join(empty, "absent.vscdb")},
+		ClaudeProjectsDir:  filepath.Join(empty, "claude"),
+		CodexSessionsDir:   filepath.Join(empty, "codex"),
+		CursorStorePaths:   []string{filepath.Join(empty, "absent.vscdb")},
+		OpenCodeStorePaths: []string{filepath.Join(empty, "absent-opencode")},
 	}
 	f.Flags = []string{"--claude-dir", f.Store.ClaudeProjectsDir, "--codex-dir", f.Store.CodexSessionsDir, "--cursor-store", f.Store.CursorStorePaths[0]}
 	return f

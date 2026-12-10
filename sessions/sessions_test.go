@@ -12,14 +12,16 @@ import (
 
 	"github.com/baum-ai/baum/sessions/collector/claudecode"
 	"github.com/baum-ai/baum/sessions/collector/entire"
+	"github.com/baum-ai/baum/sessions/opencodetranscript/opencodetest"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
 
 // fixture is a fake machine: a git clone whose checkpoint branch holds one
 // Entire checkpoint, a Claude Code store with one session in the clone and
-// one elsewhere, and a Codex store with one rollout in the clone.
+// one elsewhere, a Codex store with one rollout in the clone, and an OpenCode
+// store with one session in the clone.
 type fixture struct {
-	repo, claudeDir, codexDir string
+	repo, claudeDir, codexDir, openCodeDir string
 }
 
 func git(t *testing.T, dir string, args ...string) {
@@ -54,10 +56,20 @@ func newFixture(t *testing.T) fixture {
 		repo:      filepath.Join(base, "work", "demo"),
 		claudeDir: filepath.Join(base, "claude", "projects"),
 		codexDir:  filepath.Join(base, "codex", "sessions"),
+		// The data directory: opencode.db is found inside it.
+		openCodeDir: filepath.Join(base, "opencode"),
 	}
 	if err := os.MkdirAll(fx.repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(fx.openCodeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	openCode := opencodetest.New(t, fx.openCodeDir)
+	openCodeAt := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
+	openCode.Session(openCodeID, "", fx.repo, openCodeAt)
+	openCode.User(openCodeID, "hello", openCodeAt)
+	openCode.Assistant(openCodeID, openCodeAt.Add(time.Second), "Hi.")
 	git(t, fx.repo, "init", "-q", "-b", "main")
 	git(t, fx.repo, "commit", "-q", "--allow-empty", "-m", "main")
 
@@ -120,11 +132,14 @@ func newFixture(t *testing.T) fixture {
 
 func (fx fixture) options() Options {
 	return Options{
-		ClaudeProjectsDir: fx.claudeDir,
-		CodexSessionsDir:  fx.codexDir,
-		CursorStorePaths:  []string{filepath.Join(fx.claudeDir, "absent.vscdb")},
+		ClaudeProjectsDir:  fx.claudeDir,
+		CodexSessionsDir:   fx.codexDir,
+		CursorStorePaths:   []string{filepath.Join(fx.claudeDir, "absent.vscdb")},
+		OpenCodeStorePaths: []string{fx.openCodeDir},
 	}
 }
+
+const openCodeID = "ses_fixture"
 
 func TestLoadMapsEverySource(t *testing.T) {
 	fx := newFixture(t)
@@ -153,6 +168,9 @@ func TestLoadMapsEverySource(t *testing.T) {
 	}
 	if len(bySource[vendors.Codex]) != 1 {
 		t.Errorf("codex sessions = %+v", bySource[vendors.Codex])
+	}
+	if got := bySource[vendors.OpenCode]; len(got) != 1 || got[0].ID != openCodeID || got[0].Vendor != "opencode" || len(got[0].Graph.ModelInvocations) != 1 {
+		t.Errorf("opencode sessions = %+v", got)
 	}
 	if len(bySource[Entire]) != 2 {
 		t.Errorf("entire sessions = %d, want 2", len(bySource[Entire]))
@@ -233,7 +251,8 @@ func TestLoadSurvivesUnreadableClone(t *testing.T) {
 `, repo, id))
 	sessions, report, err := Load(context.Background(), repo, Options{
 		ClaudeProjectsDir: claudeDir, CodexSessionsDir: filepath.Join(base, "codex"),
-		CursorStorePaths: []string{filepath.Join(base, "absent.vscdb")},
+		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
 	})
 	if err != nil {
 		t.Fatal(err)

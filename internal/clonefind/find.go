@@ -22,6 +22,7 @@ import (
 	"github.com/baum-ai/baum/sessions/collector/codex"
 	"github.com/baum-ai/baum/sessions/collector/cursor"
 	"github.com/baum-ai/baum/sessions/collector/model"
+	"github.com/baum-ai/baum/sessions/collector/opencode"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
 
@@ -287,6 +288,12 @@ func (f *finder) agentDirs(ctx context.Context) []agentDir {
 				}
 			case vendors.Cursor:
 				if found, err := cursor.SessionWorkingDirs(store.Path); err == nil {
+					for _, session := range found {
+						note(session.WorkingDir, session.ModifiedAt)
+					}
+				}
+			case vendors.OpenCode:
+				if found, err := opencode.SessionWorkingDirs(store.Path); err == nil {
 					for _, session := range found {
 						note(session.WorkingDir, session.ModifiedAt)
 					}

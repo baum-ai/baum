@@ -210,6 +210,8 @@ await tools.exec_command({cmd:"git commit -q -m z", workdir:dir});`
 		{"exec_command workdir", "exec_command", json.RawMessage(`{"cmd":"git commit -q","workdir":"sub"}`), []string{"/base/sub"}},
 		{"exec with a cmd", "exec", json.RawMessage(`{"cmd":"git commit -q","workdir":"/d"}`), []string{"/d"}},
 		{"shell argv", "shell", json.RawMessage(`{"command":["bash","-lc","git commit -q"],"workdir":"/e"}`), []string{"/e"}},
+		{"OpenCode shell command", "shell", json.RawMessage(`{"command":"git commit -q -m x"}`), []string{"/base"}},
+		{"OpenCode shell cd", "shell", json.RawMessage(`{"command":"cd sub && git commit -q"}`), []string{"/base/sub"}},
 		{"unbound tool", "run_terminal_cmd", json.RawMessage(`{"command":"git commit -q","workdir":"/f"}`), []string{"/f"}},
 		{"no command", "write_stdin", json.RawMessage(`{"session_id":3,"chars":""}`), nil},
 		{"code-mode GIT_DIR", "exec", json.RawMessage(`"await tools.exec_command({cmd:\"GIT_DIR=/x git commit\"})"`), nil},

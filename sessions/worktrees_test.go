@@ -85,10 +85,11 @@ func newWorktreeFixture(t *testing.T) worktreeFixture {
 
 func (fx worktreeFixture) options() Options {
 	return Options{
-		Sources:           []vendors.Slug{vendors.ClaudeCode, vendors.Codex},
-		ClaudeProjectsDir: fx.claudeDir,
-		CodexSessionsDir:  fx.codexDir,
-		CursorStorePaths:  []string{filepath.Join(fx.claudeDir, "absent.vscdb")},
+		Sources:            []vendors.Slug{vendors.ClaudeCode, vendors.Codex},
+		ClaudeProjectsDir:  fx.claudeDir,
+		CodexSessionsDir:   fx.codexDir,
+		CursorStorePaths:   []string{filepath.Join(fx.claudeDir, "absent.vscdb")},
+		OpenCodeStorePaths: []string{filepath.Join(fx.claudeDir, "absent-opencode")},
 	}
 }
 
