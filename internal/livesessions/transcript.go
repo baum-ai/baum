@@ -25,6 +25,7 @@ import (
 	"github.com/baum-ai/baum/sessions/collector/codex"
 	"github.com/baum-ai/baum/sessions/collector/model"
 	"github.com/baum-ai/baum/sessions/cursortranscript"
+	"github.com/baum-ai/baum/sessions/opencodetranscript"
 	"github.com/baum-ai/baum/sessions/session"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
@@ -46,6 +47,7 @@ const (
 	AgentClaudeCode = "claude-code"
 	AgentCodex      = "codex"
 	AgentCursor     = "cursor"
+	AgentOpenCode   = "opencode"
 )
 
 // ErrNotTracked is a session the tracker does not list: not one of this
@@ -310,7 +312,7 @@ func (t *Transcripts) cachedLen() int {
 }
 
 // Location is where a session's transcript is read from: files of an agent's
-// store, or one conversation of Cursor's database (Locate).
+// store, or one conversation of Cursor's or OpenCode's database (Locate).
 type Location struct {
 	Vendor vendors.Slug
 	// ID is the session's id: Cursor's conversation.
@@ -318,7 +320,7 @@ type Location struct {
 	files model.Files
 	// main is the session's own transcript file among files.
 	main string
-	// store is Cursor's database.
+	// store is Cursor's or OpenCode's database.
 	store string
 	// recordOnly has a Cursor Version follow only the conversation's own
 	// record, which is all its name needs.
@@ -348,7 +350,13 @@ func (s Location) Size() (int64, error) {
 // the transcript is read from; for a Cursor conversation, of its record in the
 // database, falling back to the database's own size and times.
 func (s Location) Version() (string, error) {
-	if s.store != "" && s.ID != "" {
+	if s.Vendor == vendors.OpenCode && s.store != "" {
+		// OpenCode's database holds every session of the computer; the
+		// session's own rows change only with it.
+		if revision, err := openCodeRevision(s.store, s.ID); err == nil {
+			return revision, nil
+		}
+	} else if s.store != "" && s.ID != "" {
 		// Cursor writes its database all the time, for every conversation. The
 		// conversation's own records change only with it.
 		if revision, err := cursorRevision(s.store, s.ID, s.recordOnly); err == nil {
@@ -441,6 +449,12 @@ func Locate(home, cursorStore, agent, id, path string) (Location, error) {
 			return Location{}, unavailable("Cursor's conversation database was not found on this computer.")
 		}
 		return Location{Vendor: vendors.Cursor, ID: id, store: resolved}, nil
+	case AgentOpenCode:
+		store, found := opencodetranscript.FindStore(opencodetranscript.DefaultStorePaths(), id)
+		if !found {
+			return Location{}, unavailable("OpenCode's database on this computer has no record of this session.")
+		}
+		return Location{Vendor: vendors.OpenCode, ID: id, store: store}, nil
 	}
 	return Location{}, unavailable(fmt.Sprintf("baum cannot read the transcripts of %s sessions.", agent))
 }
@@ -683,8 +697,35 @@ func (s Location) Graph() (*session.Graph, error) {
 		}
 		found.Files = []model.SessionFile{{Data: body, Name: "cursor-tree.json", Kind: model.KindTranscript}}
 	}
+	if s.Vendor == vendors.OpenCode {
+		store, err := opencodetranscript.Open(s.store)
+		if err != nil {
+			return nil, err
+		}
+		tree, err := store.Tree(s.ID)
+		_ = store.Close()
+		if err != nil {
+			return nil, unavailable("OpenCode has no record of this session yet.")
+		}
+		body, err := opencodetranscript.EncodeTreePayload(tree)
+		if err != nil {
+			return nil, err
+		}
+		found.Files = []model.SessionFile{{Data: body, Name: "opencode-tree.json", Kind: model.KindTranscript}}
+	}
 	graph, _, err := sessions.Map(found)
 	return graph, err
+}
+
+// openCodeRevision fingerprints one session and its subagents in OpenCode's
+// database.
+func openCodeRevision(store, id string) (string, error) {
+	db, err := opencodetranscript.Open(store)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = db.Close() }()
+	return db.Revision(id)
 }
 
 // cursorRevision fingerprints one conversation's record in Cursor's database.

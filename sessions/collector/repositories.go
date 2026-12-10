@@ -15,6 +15,7 @@ import (
 	"github.com/baum-ai/baum/sessions/collector/claudecode"
 	"github.com/baum-ai/baum/sessions/collector/codex"
 	"github.com/baum-ai/baum/sessions/collector/cursor"
+	"github.com/baum-ai/baum/sessions/collector/opencode"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
 
@@ -70,6 +71,18 @@ func FindRepositories(ctx context.Context, opts StoreOptions) (map[string]Reposi
 			}
 		case vendors.Cursor:
 			found, probeErr := cursor.SessionWorkingDirs(store.Path)
+			if probeErr != nil {
+				report.Add(store.Path, probeErr.Error())
+			} else {
+				for _, session := range found {
+					sessions = append(sessions, struct {
+						dir string
+						at  time.Time
+					}{session.WorkingDir, session.ModifiedAt})
+				}
+			}
+		case vendors.OpenCode:
+			found, probeErr := opencode.SessionWorkingDirs(store.Path)
 			if probeErr != nil {
 				report.Add(store.Path, probeErr.Error())
 			} else {

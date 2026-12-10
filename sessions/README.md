@@ -1,7 +1,7 @@
 # Session ingestion
 
 This directory owns transcript readers, session mapping, accounting and local
-collection for Claude Code, Codex, Cursor and Entire. The appliance imports
+collection for Claude Code, Codex, Cursor, OpenCode and Entire. The appliance imports
 these packages too; its small adapters select the hosted interpretation and
 keep persistence and repository-service transport outside this module.
 
@@ -30,8 +30,8 @@ daemon that reads the same transcripts on each refresh therefore decodes each
 one only once until it changes.
 
 * **Key:** the source and, for each file, its name, kind, path, size and
-  modification time. Generated content, such as a Cursor tree, is keyed by its
-  SHA-256 instead.
+  modification time. Generated content, such as a Cursor or OpenCode tree, is
+  keyed by its SHA-256 instead.
 * **Invalidation:** a file that grows or is rewritten gets a new key. Keeping
   the new mapping drops the one of the same session's files as they were. A
   file that cannot be statted is mapped without the cache.
@@ -72,8 +72,8 @@ per transcript file, its decoded lines and the byte offset they end at
 (`claudetranscript.Reading`, `codextranscript.Reading`). When the file grows,
 only the bytes after that offset are decoded, and the mapper then runs again
 over all the lines, so the `ErrUnbalanced` accounting check is unchanged.
-Cursor sessions arrive as generated content and are always decoded whole, and
-so is a compressed Codex rollout (see below).
+Cursor and OpenCode sessions arrive as generated content and are always decoded
+whole, and so is a compressed Codex rollout (see below).
 
 * **Per file:** a Claude Code subagent transcript and a Codex child or fork
   source rollout each keep their own offset. Claude Code's duplicate uuid and
@@ -238,9 +238,52 @@ before it is skipped on the index's update time, before its tree is read.
 others are never mapped, so a caller that needs a few sessions does not decode
 every transcript of the repository. An Entire session is dropped when the
 agent's own store holds its ID, as without the option.
+OpenCode does the same with its database (below).
 `Options.StartedBefore` drops sessions the agent's own store says began after
-it. Claude Code's start comes from its first records and Codex's from its
-`session_meta`; a session with no known start is kept.
+it. Claude Code's start comes from its first records, Codex's from its
+`session_meta` and OpenCode's from its session row; a session with no known
+start is kept.
+
+## OpenCode
+
+OpenCode keeps every session of a machine in one SQLite database,
+`opencode.db` (`opencode-<channel>.db` for some release channels), in
+`$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode`, on every platform;
+`OPENCODE_DB` can name another. `opencodetranscript` reads it read-only, as
+Cursor's is read, and discovery builds one payload per top-level session
+holding it and its subagent sessions. A session is the store's path plus the
+session id, and `Options.Since` skips a session last updated before it without
+reading its messages.
+
+* **Two layouts.** OpenCode 2 writes `session_v2`, `session_message` and
+  `session_part`; OpenCode 1 wrote `session`, `message` and `part`. OpenCode 2
+  copies the old tables into the new ones in the background and keeps them, so
+  a session is read from `session_v2` when it is there and from `session`
+  otherwise. A v1 assistant message spans a whole turn, one step per model
+  call; it is split at its steps so the mapper reads the v2 shape only.
+* **Parts.** OpenCode 2 writes an assistant message's content as
+  `session_part` rows and leaves the message's own content empty; the reader
+  folds them back in order.
+* **Turns.** A typed prompt opens a turn and each assistant message is one
+  model call in it. Input tokens exclude cached ones; output tokens include
+  reasoning, which OpenCode counts apart. A session's totals match the ones
+  OpenCode keeps on its session row.
+* **Subagents.** A subagent is a session whose parent is the session that
+  started it, linked through the `subagent` (OpenCode 2) or `task` (OpenCode
+  1) call whose metadata names it. OpenCode 2 runs subagents in the
+  background: the call returns at once and the subagent's report comes back
+  later as a synthetic message, which opens an agent turn. A subagent no call
+  names is left out with a note.
+* **Forks.** A fork copies its source's messages up to a boundary, keeping
+  their sequence numbers. The copies are discarded as `fork/copied_from_source`,
+  so the source's tokens and commits are not counted twice.
+* **Not turns.** System notices, idle markers, compaction summaries, commands
+  the person ran in OpenCode's shell, and agent and model switches are
+  discarded as `context/<type>`, as is the fork notice.
+
+OpenCode's `shell` tool shares its name with Codex's but takes one command
+string, not an argv, so commit linkage reads it as a plain shell command. Its
+`execute` tool runs JavaScript against OpenCode's own tools, not a shell.
 
 ## Reusing sessions a caller already read
 

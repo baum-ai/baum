@@ -18,8 +18,9 @@ func (f Fixture) EarlierSnapshot(t *testing.T) sessions.Options {
 	write(t, filepath.Join(claudeDir, claudecode.EncodeProjectDir(f.Repo), SessionID+".jsonl"),
 		transcript(SessionID, f.Repo, "add the feature", "0000000000000000000000000000000000000000"))
 	return sessions.Options{
-		ClaudeProjectsDir: claudeDir,
-		CodexSessionsDir:  filepath.Join(base, "codex"),
-		CursorStorePaths:  []string{filepath.Join(base, "absent.vscdb")},
+		ClaudeProjectsDir:  claudeDir,
+		CodexSessionsDir:   filepath.Join(base, "codex"),
+		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
 	}
 }

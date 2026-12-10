@@ -25,7 +25,7 @@ func (s *Server) analyticsTools() []Tool {
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"days":{"type":"integer","enum":[7,30,90],"description":"The window in days. Default: the page's, else 30."},` +
 			`"repository":{"type":"string","maxLength":200,"description":"Only this repository, as owner/name. Default: the page's repo filter, else all."},` +
-			`"agent":{"type":"string","enum":["claude_code","codex","cursor"],"description":"Only this agent. Default: the page's, else all."}},"additionalProperties":false}`),
+			`"agent":{"type":"string","enum":["claude_code","codex","cursor","opencode"],"description":"Only this agent. Default: the page's, else all."}},"additionalProperties":false}`),
 		Scope: ScopeGlobal,
 		Reads: []string{"/api/analytics"},
 		Call:  callAnalytics,
@@ -110,8 +110,8 @@ func (c CallContext) analyticsQuery(args json.RawMessage) (url.Values, error) {
 		query.Set("repo", strings.ToLower(repository))
 	}
 	if agent != "" {
-		if !slices.Contains([]string{"claude_code", "codex", "cursor"}, agent) {
-			return nil, errors.New("agent must be claude_code, codex or cursor")
+		if !slices.Contains([]string{"claude_code", "codex", "cursor", "opencode"}, agent) {
+			return nil, errors.New("agent must be claude_code, codex, cursor or opencode")
 		}
 		query.Set("agent", agent)
 	}

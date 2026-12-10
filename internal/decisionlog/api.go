@@ -50,7 +50,10 @@ type API struct {
 
 // AgentOfVendor names a linked session's vendor (bundle.Session.Vendor) as
 // the hooks and capture name its agent.
-var AgentOfVendor = map[string]string{"claude_code": livesessions.AgentClaudeCode, "codex": livesessions.AgentCodex, "cursor": livesessions.AgentCursor}
+var AgentOfVendor = map[string]string{
+	"claude_code": livesessions.AgentClaudeCode, "codex": livesessions.AgentCodex,
+	"cursor": livesessions.AgentCursor, "opencode": livesessions.AgentOpenCode,
+}
 
 // PullRequestSession is a session of a pull request with its decisions.
 type PullRequestSession struct {

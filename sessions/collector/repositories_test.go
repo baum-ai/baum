@@ -27,9 +27,10 @@ func TestFindRepositoriesPrefersCheckoutWithMoreSessions(t *testing.T) {
 	writeClaudeStore(t, claude, "other", other)
 
 	found, report, err := FindRepositories(t.Context(), StoreOptions{
-		ClaudeProjectsDir: claude,
-		CodexSessionsDir:  filepath.Join(tmp, "missing-codex"),
-		CursorStorePaths:  []string{filepath.Join(tmp, "missing-cursor")},
+		ClaudeProjectsDir:  claude,
+		CodexSessionsDir:   filepath.Join(tmp, "missing-codex"),
+		CursorStorePaths:   []string{filepath.Join(tmp, "missing-cursor")},
+		OpenCodeStorePaths: []string{filepath.Join(tmp, "missing-opencode")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -76,9 +77,10 @@ func TestFindRepositoriesReportsUnreadableMetadata(t *testing.T) {
 	}
 
 	found, report, err := FindRepositories(t.Context(), StoreOptions{
-		ClaudeProjectsDir: filepath.Join(tmp, "claude"),
-		CodexSessionsDir:  filepath.Join(tmp, "missing-codex"),
-		CursorStorePaths:  []string{filepath.Join(tmp, "missing-cursor")},
+		ClaudeProjectsDir:  filepath.Join(tmp, "claude"),
+		CodexSessionsDir:   filepath.Join(tmp, "missing-codex"),
+		CursorStorePaths:   []string{filepath.Join(tmp, "missing-cursor")},
+		OpenCodeStorePaths: []string{filepath.Join(tmp, "missing-opencode")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -96,9 +98,10 @@ func TestFindRepositoriesUsesExistingAncestorOfDeletedWorkingDir(t *testing.T) {
 	writeClaudeStore(t, claude, "deleted", deleted)
 
 	found, report, err := FindRepositories(t.Context(), StoreOptions{
-		ClaudeProjectsDir: claude,
-		CodexSessionsDir:  filepath.Join(tmp, "missing-codex"),
-		CursorStorePaths:  []string{filepath.Join(tmp, "missing-cursor")},
+		ClaudeProjectsDir:  claude,
+		CodexSessionsDir:   filepath.Join(tmp, "missing-codex"),
+		CursorStorePaths:   []string{filepath.Join(tmp, "missing-cursor")},
+		OpenCodeStorePaths: []string{filepath.Join(tmp, "missing-opencode")},
 	})
 	if err != nil || len(report.Skipped) != 0 {
 		t.Fatalf("report=%+v error=%v", report, err)

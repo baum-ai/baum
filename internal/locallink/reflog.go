@@ -672,7 +672,7 @@ var hostPathFlavor = func() model.PathFlavor {
 
 // boundTools are the shell tools agentcmd reads natively: Claude Code's Bash,
 // and Codex's exec_command, shell and code-mode exec, each with its own
-// workdir.
+// workdir. OpenCode's shell tool is read as a plain command (boundToolName).
 var boundTools = map[string]bool{"Bash": true, "exec_command": true, "shell": true, traceprocessing.CodexExecName: true}
 
 // gitWriteDirs are the directories in which one tool call runs a git
@@ -806,10 +806,25 @@ func boundToolName(name string, input json.RawMessage) string {
 		}
 		return traceprocessing.CodexExecName
 	}
+	if name == "shell" && !argvCommand(input) {
+		// OpenCode's shell tool shares the name but takes one command
+		// string, which the generic reading below handles; Codex's takes an
+		// argv.
+		return ""
+	}
 	if boundTools[name] {
 		return name
 	}
 	return ""
+}
+
+// argvCommand reports whether a tool input's command is an argv array, as
+// Codex's shell tool writes it.
+func argvCommand(input json.RawMessage) bool {
+	var shape struct {
+		Command json.RawMessage `json:"command"`
+	}
+	return json.Unmarshal(input, &shape) == nil && bytes.HasPrefix(bytes.TrimSpace(shape.Command), []byte("["))
 }
 
 // gitEnvNames are the environment variables that move git to another

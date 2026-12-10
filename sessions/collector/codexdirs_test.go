@@ -93,7 +93,7 @@ func TestFindSessionsReadsEveryKnownCodexHome(t *testing.T) {
 	if _, err := agentdirs.Codex.Remember(personal); err != nil {
 		t.Fatal(err)
 	}
-	sessions, _, err := FindSessions(repo, FindOptions{ClaudeProjectsDir: filepath.Join(home, "none"), CursorStorePaths: []string{filepath.Join(home, "none")}})
+	sessions, _, err := FindSessions(repo, FindOptions{ClaudeProjectsDir: filepath.Join(home, "none"), CursorStorePaths: []string{filepath.Join(home, "none")}, OpenCodeStorePaths: []string{filepath.Join(home, "none")}})
 	if err != nil {
 		t.Fatal(err)
 	}

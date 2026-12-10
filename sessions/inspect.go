@@ -12,6 +12,8 @@ import (
 	"github.com/baum-ai/baum/sessions/collector/model"
 	"github.com/baum-ai/baum/sessions/cursorsession"
 	"github.com/baum-ai/baum/sessions/cursortranscript"
+	"github.com/baum-ai/baum/sessions/opencodesession"
+	"github.com/baum-ai/baum/sessions/opencodetranscript"
 	"github.com/baum-ai/baum/sessions/session"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
@@ -20,11 +22,12 @@ import (
 // how every transcript line or record was accounted for, and the shape of the
 // transcript. Exactly one of the reports is set, for the session's source.
 type Inspection struct {
-	Graph  *session.Graph
-	Notes  []string
-	Claude *claudesession.Report
-	Codex  *codexsession.Report
-	Cursor *cursorsession.Report
+	Graph    *session.Graph
+	Notes    []string
+	Claude   *claudesession.Report
+	Codex    *codexsession.Report
+	Cursor   *cursorsession.Report
+	OpenCode *opencodesession.Report
 }
 
 // Inspect reads and maps s as Map does, and fails as Map does, but decodes
@@ -96,6 +99,22 @@ func inspectWith(s collector.Session, t *tailCache, survey bool) (Inspection, er
 			return Inspection{}, fmt.Errorf("%w: %d of %d Cursor bubbles", ErrUnbalanced, report.Bubbles.Accounted(), report.Bubbles.Total)
 		}
 		return Inspection{Graph: graph, Notes: report.Notes, Cursor: report}, nil
+	case vendors.OpenCode:
+		if len(s.Files) == 0 || s.Files[0].Data == nil {
+			return Inspection{}, errors.New("the OpenCode session carries no session tree")
+		}
+		tree, err := opencodetranscript.DecodeTreePayload(s.Files[0].Data)
+		if err != nil {
+			return Inspection{}, fmt.Errorf("reading OpenCode tree: %w", err)
+		}
+		graph, report, err := opencodesession.Build(tree)
+		if err != nil {
+			return Inspection{}, fmt.Errorf("mapping OpenCode session: %w", err)
+		}
+		if !report.Messages.Balanced() {
+			return Inspection{}, fmt.Errorf("%w: %d of %d OpenCode messages", ErrUnbalanced, report.Messages.Accounted(), report.Messages.Total)
+		}
+		return Inspection{Graph: graph, Notes: report.Notes, OpenCode: report}, nil
 	default:
 		return Inspection{}, fmt.Errorf("no mapper for %q sessions", s.Source)
 	}

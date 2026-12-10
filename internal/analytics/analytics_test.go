@@ -98,7 +98,7 @@ func newFixture(t *testing.T) fixture {
 	index := &Index{
 		Path:   filepath.Join(base, "state", "analytics-index.json"),
 		Clones: fakeClones{{ID: "c1", Path: repo, Repository: "Acme/Demo", Available: true}},
-		Stores: Stores{ClaudeProjectsDir: claude, CodexSessionsDir: codex, CursorStorePaths: []string{filepath.Join(base, "absent.vscdb")}},
+		Stores: Stores{ClaudeProjectsDir: claude, CodexSessionsDir: codex, CursorStorePaths: []string{filepath.Join(base, "absent.vscdb")}, OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")}},
 	}
 	index.mapSession = func(s collector.Session) (*session.Graph, []string, error) {
 		mapped++
