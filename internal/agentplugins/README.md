@@ -53,8 +53,14 @@ version from the file's first line; a missing file is not installed, and an
 installed one is enabled. A `baum.js` without baum's first line is someone
 else's: status reports an error and install, update and uninstall leave it
 alone. Update requires an installed plugin and reports the version before and
-after; uninstall removes only baum's file. Nothing is run, so the timeouts
-above do not apply.
+after; uninstall removes only baum's file. Install and update first run
+`opencode --version` (bounded like a status query) and refuse an OpenCode
+older than 2.5.0, whose loader cannot run the plugin; a version that cannot be
+read installs anyway and returns `Status.Warning`, which the CLI prints. The
+written file carries the absolute path of baum (the one on PATH, else the
+running executable unless it is in a temporary AppImage mount) in its `BAUM`
+constant, so update rewrites the file when that path changed even at the same
+plugin version.
 
 ## Codex hook readiness
 

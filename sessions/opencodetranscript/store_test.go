@@ -1,12 +1,14 @@
 package opencodetranscript_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/baum-ai/baum/sessions/opencodetranscript"
 	"github.com/baum-ai/baum/sessions/opencodetranscript/opencodetest"
@@ -210,5 +212,44 @@ func TestOpenRefusesANonOpenCodeDatabase(t *testing.T) {
 	path := opencodetest.Fixture(t, t.TempDir(), "other.db")
 	if _, err := opencodetranscript.Open(path); err == nil {
 		t.Fatal("opened a database with no session table")
+	}
+}
+
+// A part written after its session's last update still moves the revision:
+// OpenCode 2 finishes a turn's text after it last updates the session.
+func TestRevisionFollowsMessagesWrittenAfterTheSession(t *testing.T) {
+	store := opencodetest.New(t, t.TempDir())
+	at := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
+	store.Session("ses_rev", "", "/work/demo", at)
+	store.User("ses_rev", "hello", at.Add(time.Second))
+	store.Assistant("ses_rev", at.Add(2*time.Second), "Partial")
+	revision := func() string {
+		t.Helper()
+		s, err := opencodetranscript.Open(store.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		r, err := s.Revision("ses_rev")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	before := revision()
+	db, err := sql.Open("sqlite", store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`UPDATE session_part SET time_updated = time_updated + 5000 WHERE session_id = 'ses_rev'`); err != nil {
+		t.Fatal(err)
+	}
+	after := revision()
+	if after == before {
+		t.Fatalf("revision %s did not move", after)
+	}
+	if again := revision(); again != after {
+		t.Fatalf("revision %s then %s", after, again)
 	}
 }

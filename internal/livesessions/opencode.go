@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baum-ai/baum/sessions/opencodetranscript"
@@ -31,6 +33,101 @@ func openCodeStores(path string) []string {
 		}
 	}
 	return paths
+}
+
+// openCodeFiles remembers, per session, the OpenCode database found to hold
+// it, and the revision last read from it with the stamp of the database's
+// files then: OpenCode's database holds every session of the computer, and
+// opening it reads its whole session table. An unchanged database is not
+// opened again, and a session's database is not looked for again while it
+// exists. The maps are emptied when they grow past openCodeFilesMax.
+var openCodeFiles = struct {
+	sync.Mutex
+	found     map[string]string
+	revisions map[string]openCodeRevisionEntry
+}{found: map[string]string{}, revisions: map[string]openCodeRevisionEntry{}}
+
+type openCodeRevisionEntry struct{ stamp, revision string }
+
+const openCodeFilesMax = 1024
+
+// findOpenCodeStore is the OpenCode database holding the session id, looked
+// for in openCodeStores(path) once and remembered.
+func findOpenCodeStore(path, id string) (string, bool) {
+	openCodeFiles.Lock()
+	store, ok := openCodeFiles.found[id]
+	openCodeFiles.Unlock()
+	if ok {
+		if _, err := os.Stat(store); err == nil {
+			return store, true
+		}
+	}
+	store, ok = opencodetranscript.FindStore(openCodeStores(path), id)
+	openCodeFiles.Lock()
+	defer openCodeFiles.Unlock()
+	if !ok {
+		delete(openCodeFiles.found, id)
+		return "", false
+	}
+	if len(openCodeFiles.found) >= openCodeFilesMax {
+		clear(openCodeFiles.found)
+	}
+	openCodeFiles.found[id] = store
+	return store, true
+}
+
+// openCodeStamp identifies the state of a database's files: the database and
+// its write-ahead log, which OpenCode writes first.
+func openCodeStamp(store string) (string, error) {
+	var b strings.Builder
+	for i, path := range []string{store, store + "-wal"} {
+		info, err := os.Stat(path)
+		if err != nil {
+			if i > 0 && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return "", err
+		}
+		fmt.Fprintf(&b, "%d:%d;", info.Size(), info.ModTime().UnixNano())
+	}
+	return b.String(), nil
+}
+
+// openCodeRevision fingerprints one session and its subagents in OpenCode's
+// database, read again only when the database's files changed. A database
+// that no longer holds the session is forgotten as its database.
+func openCodeRevision(store, id string) (string, error) {
+	key := store + "\x00" + id
+	stamp, err := openCodeStamp(store)
+	if err != nil {
+		return "", err
+	}
+	openCodeFiles.Lock()
+	entry, ok := openCodeFiles.revisions[key]
+	openCodeFiles.Unlock()
+	if ok && entry.stamp == stamp {
+		return entry.revision, nil
+	}
+	db, err := opencodetranscript.Open(store)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = db.Close() }()
+	revision, err := db.Revision(id)
+	openCodeFiles.Lock()
+	defer openCodeFiles.Unlock()
+	if err != nil {
+		delete(openCodeFiles.revisions, key)
+		if openCodeFiles.found[id] == store {
+			delete(openCodeFiles.found, id)
+		}
+		return "", err
+	}
+	if len(openCodeFiles.revisions) >= openCodeFilesMax {
+		clear(openCodeFiles.revisions)
+	}
+	openCodeFiles.revisions[key] = openCodeRevisionEntry{stamp: stamp, revision: revision}
+	return revision, nil
 }
 
 // readOpenCode reads what describes an OpenCode session from its database:
@@ -174,12 +271,16 @@ func (a *activityScan) openCodeStep(name string, raw json.RawMessage, at string)
 }
 
 // OpenCodeInbox sends the app's messages to OpenCode sessions through baum's
-// OpenCode plugin, which runs in the OpenCode server that runs the session:
-// the message is written to baum-inbox/<session id>.json beside the OpenCode
-// database the session's hooks named (else in OpenCode's data folder), and the
-// plugin takes it (renames, reads and removes it) and prompts the session
-// with it. Send waits for the plugin to take it; a message no plugin took in
-// time is withdrawn, and the session's agent taken to be gone.
+// OpenCode plugin, which runs in the OpenCode server that runs the session.
+// The message is written to baum-inbox/<session id>.json beside the OpenCode
+// database the session's hooks named (else in OpenCode's data folder), with
+// the time it expires. The plugin claims it by renaming it to
+// <session id>.json.<pid>.taken, prompts the session, and removes the claim
+// once the prompt was accepted; a prompt that failed renames it back, and an
+// expired message is removed unsent. Send waits until the message and its
+// claim are gone. A message still waiting at the deadline is withdrawn and
+// the session's agent taken to be gone; one still being prompted then went
+// through.
 type OpenCodeInbox struct {
 	// Tracker says which database a session's hooks named.
 	Tracker *Tracker
@@ -189,6 +290,10 @@ type OpenCodeInbox struct {
 }
 
 const openCodeInboxWait = 5 * time.Second
+
+// errOpenCodeWaiting is a message sent while an earlier one to the same
+// session still waits.
+var errOpenCodeWaiting = errors.New("an earlier message to this OpenCode session is still waiting")
 
 // Send is a Sender.
 func (o OpenCodeInbox) Send(ctx context.Context, id, text string) error {
@@ -211,7 +316,9 @@ func (o OpenCodeInbox) Send(ctx context.Context, id, text string) error {
 	if err := os.MkdirAll(inbox, 0o700); err != nil {
 		return fmt.Errorf("creating the OpenCode inbox: %w", err)
 	}
-	body, err := json.Marshal(map[string]string{"text": framed(text)})
+	wait := cmp.Or(o.Wait, openCodeInboxWait)
+	sweepOpenCodeInbox(inbox, time.Now().Add(-2*wait))
+	body, err := json.Marshal(map[string]any{"text": framed(text), "expires": time.Now().Add(wait).UnixMilli()})
 	if err != nil {
 		return err
 	}
@@ -228,19 +335,27 @@ func (o OpenCodeInbox) Send(ctx context.Context, id, text string) error {
 		return fmt.Errorf("writing the OpenCode message: %w", err)
 	}
 	message := filepath.Join(inbox, id+".json")
-	if _, err := os.Stat(message); err == nil {
-		return errors.New("an earlier message to this OpenCode session is still waiting")
+	if claims, _ := filepath.Glob(filepath.Join(inbox, id+".json.*.taken")); len(claims) > 0 {
+		// An earlier message is still being prompted, and would come back
+		// where this one is if that failed.
+		return errOpenCodeWaiting
 	}
-	if err := os.Rename(temp.Name(), message); err != nil {
+	// A link, unlike a rename, never replaces a message already there.
+	if err := os.Link(temp.Name(), message); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return errOpenCodeWaiting
+		}
 		return fmt.Errorf("writing the OpenCode message: %w", err)
 	}
-	wait := cmp.Or(o.Wait, openCodeInboxWait)
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if _, err := os.Stat(message); errors.Is(err, os.ErrNotExist) {
+		_, err := os.Stat(message)
+		waiting := err == nil
+		claims, _ := filepath.Glob(filepath.Join(inbox, id+".json.*.taken"))
+		if !waiting && len(claims) == 0 {
 			return nil
 		}
 		select {
@@ -249,7 +364,7 @@ func (o OpenCodeInbox) Send(ctx context.Context, id, text string) error {
 		case <-ctx.Done():
 		case <-deadline.C:
 		}
-		// Withdraw it; one taken meanwhile went through.
+		// Withdraw it; one taken meanwhile went through, or is going through.
 		if err := os.Remove(message); errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -257,5 +372,24 @@ func (o OpenCodeInbox) Send(ctx context.Context, id, text string) error {
 			return ctx.Err()
 		}
 		return ErrAgentGone
+	}
+}
+
+// sweepOpenCodeInbox removes the messages, claims and temporary files of the
+// inbox last changed before stale: left behind by a daemon or a plugin that
+// stopped, they would block new messages to their session.
+func sweepOpenCodeInbox(inbox string, stale time.Time) {
+	entries, err := os.ReadDir(inbox)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".taken") && !strings.HasSuffix(name, ".tmp") {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(stale) {
+			_ = os.Remove(filepath.Join(inbox, name))
+		}
 	}
 }

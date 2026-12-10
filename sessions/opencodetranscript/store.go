@@ -201,7 +201,22 @@ func (s *Store) Revision(rootID string) (string, error) {
 	for _, child := range s.descendants(rootID, s.childrenByParent()) {
 		latest, count = max(latest, child.UpdatedAt), count+1
 	}
-	return fmt.Sprintf("opencode:%s:%d:%d", rootID, latest, count), nil
+	// OpenCode 2 writes a message's last update after its session's: the
+	// session row alone would miss the turn's final text.
+	var rows []int64
+	if root.Layout == "v2" {
+		for _, table := range []string{"session_message", "session_part"} {
+			if !s.has(table) {
+				continue
+			}
+			updated, n, err := s.db.MaxCount(table, "session_id", rootID, "time_updated")
+			if err != nil {
+				return "", fmt.Errorf("reading %s: %w", table, err)
+			}
+			latest, rows = max(latest, updated), append(rows, n)
+		}
+	}
+	return fmt.Sprintf("opencode:%s:%d:%d:%v", rootID, latest, count, rows), nil
 }
 
 // FindStore is the first of paths whose store holds the session id.

@@ -96,63 +96,221 @@ func TestOpenCodeStoresStartBesideTheNamedOne(t *testing.T) {
 	}
 }
 
-func TestOpenCodeInboxHandsTheMessageToThePlugin(t *testing.T) {
-	f, store := openCodeFixture(t)
-	inbox := OpenCodeInbox{Tracker: f.tracker, Wait: 2 * time.Second}
-	message := filepath.Join(filepath.Dir(store.Path), "baum-inbox", openCodeID+".json")
+// plugin stands in for baum's OpenCode plugin: it claims the session's
+// message as the plugin does, holds the claim for hold (the prompt), then
+// removes it, or puts the message back when fail is set. It sends what it
+// claimed.
+func plugin(t *testing.T, inbox string, hold time.Duration, fail bool) <-chan string {
+	t.Helper()
+	message := filepath.Join(inbox, openCodeID+".json")
+	claim := message + ".4242.taken"
 	taken := make(chan string, 1)
 	go func() {
-		// The plugin looks every second; this one sooner.
-		for range 200 {
-			body, err := os.ReadFile(message)
-			if err == nil && os.Remove(message) == nil {
+		defer close(taken)
+		for range 300 {
+			if os.Rename(message, claim) == nil {
+				body, _ := os.ReadFile(claim)
+				time.Sleep(hold)
+				if fail {
+					_ = os.Rename(claim, message)
+				} else {
+					_ = os.Remove(claim)
+				}
 				taken <- string(body)
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		taken <- ""
 	}()
-	if err := inbox.Send(context.Background(), openCodeID, "Run the tests"); err != nil {
+	return taken
+}
+
+func inboxEntries(t *testing.T, inbox string) []string {
+	t.Helper()
+	entries, _ := os.ReadDir(inbox)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestOpenCodeInboxHandsTheMessageToThePlugin(t *testing.T) {
+	f, store := openCodeFixture(t)
+	sender := OpenCodeInbox{Tracker: f.tracker, Wait: 2 * time.Second}
+	inbox := filepath.Join(filepath.Dir(store.Path), "baum-inbox")
+	if err := os.MkdirAll(inbox, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	var body struct{ Text string }
+	taken := plugin(t, inbox, 300*time.Millisecond, false)
+	start := time.Now()
+	if err := sender.Send(context.Background(), openCodeID, "Run the tests"); err != nil {
+		t.Fatal(err)
+	}
+	// Send waited for the prompt, not only the claim.
+	if time.Since(start) < 300*time.Millisecond {
+		t.Fatalf("returned after %s", time.Since(start))
+	}
+	var body struct {
+		Text    string
+		Expires int64
+	}
 	if err := json.Unmarshal([]byte(<-taken), &body); err != nil {
 		t.Fatal(err)
 	}
 	if body.Text != prompttext.AppMessageLead+"\n\nRun the tests" {
 		t.Fatalf("text %q", body.Text)
 	}
-	if info, err := os.Stat(filepath.Dir(message)); err != nil || info.Mode().Perm() != 0o700 {
+	if expires := time.UnixMilli(body.Expires); expires.Before(start) || expires.After(start.Add(3*time.Second)) {
+		t.Fatalf("expires %s", expires)
+	}
+	if info, err := os.Stat(inbox); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("inbox: %v %v", info, err)
 	}
-	entries, _ := os.ReadDir(filepath.Dir(message))
-	if len(entries) != 0 {
-		t.Fatalf("left in the inbox: %v", entries)
+	if names := inboxEntries(t, inbox); len(names) != 0 {
+		t.Fatalf("left in the inbox: %v", names)
 	}
+}
+
+func TestOpenCodeInboxPromptStillRunningAtTheDeadlineWentThrough(t *testing.T) {
+	f, store := openCodeFixture(t)
+	sender := OpenCodeInbox{Tracker: f.tracker, Wait: 300 * time.Millisecond}
+	inbox := filepath.Join(filepath.Dir(store.Path), "baum-inbox")
+	if err := os.MkdirAll(inbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	taken := plugin(t, inbox, time.Second, false)
+	if err := sender.Send(context.Background(), openCodeID, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	// Until the prompt is done, another message waits its turn.
+	if err := sender.Send(context.Background(), openCodeID, "again"); !errors.Is(err, errOpenCodeWaiting) {
+		t.Fatalf("second send: %v", err)
+	}
+	<-taken
 }
 
 func TestOpenCodeInboxWithdrawsAMessageNoPluginTook(t *testing.T) {
 	f, store := openCodeFixture(t)
-	inbox := OpenCodeInbox{Tracker: f.tracker, Wait: 200 * time.Millisecond}
-	dir := filepath.Join(filepath.Dir(store.Path), "baum-inbox")
-	if err := inbox.Send(context.Background(), openCodeID, "hello"); !errors.Is(err, ErrAgentGone) {
+	sender := OpenCodeInbox{Tracker: f.tracker, Wait: 300 * time.Millisecond}
+	inbox := filepath.Join(filepath.Dir(store.Path), "baum-inbox")
+	if err := sender.Send(context.Background(), openCodeID, "hello"); !errors.Is(err, ErrAgentGone) {
 		t.Fatalf("err %v", err)
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Fatalf("left in the inbox: %v", entries)
+	if names := inboxEntries(t, inbox); len(names) != 0 {
+		t.Fatalf("left in the inbox: %v", names)
 	}
-	// One still waiting is not overwritten.
-	waiting := filepath.Join(dir, openCodeID+".json")
-	write(t, waiting, `{"text":"earlier"}`)
-	if err := inbox.Send(context.Background(), openCodeID, "hello"); err == nil || !strings.Contains(err.Error(), "still waiting") {
-		t.Fatalf("err %v", err)
+	// A prompt that failed puts the message back: it is withdrawn too.
+	taken := plugin(t, inbox, 50*time.Millisecond, true)
+	if err := sender.Send(context.Background(), openCodeID, "hello"); !errors.Is(err, ErrAgentGone) {
+		t.Fatalf("failed prompt: %v", err)
 	}
-	if body, _ := os.ReadFile(waiting); string(body) != `{"text":"earlier"}` {
-		t.Fatalf("earlier message changed: %s", body)
+	if <-taken == "" {
+		t.Fatal("the plugin did not claim it")
+	}
+	if names := inboxEntries(t, inbox); len(names) != 0 {
+		t.Fatalf("left in the inbox: %v", names)
 	}
 	// An id that is not one is never a path.
-	if err := inbox.Send(context.Background(), "../escape", "hello"); !errors.Is(err, ErrAgentGone) {
+	if err := sender.Send(context.Background(), "../escape", "hello"); !errors.Is(err, ErrAgentGone) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestOpenCodeInboxConcurrentSendsNeverLoseAMessage(t *testing.T) {
+	f, store := openCodeFixture(t)
+	sender := OpenCodeInbox{Tracker: f.tracker, Wait: 300 * time.Millisecond}
+	inbox := filepath.Join(filepath.Dir(store.Path), "baum-inbox")
+	for range 5 {
+		errs := make(chan error, 2)
+		for _, text := range []string{"one", "two"} {
+			go func() { errs <- sender.Send(context.Background(), openCodeID, text) }()
+		}
+		first, second := <-errs, <-errs
+		// No plugin: each message is either refused or withdrawn, never
+		// replaced by the other while both are reported sent.
+		for _, err := range []error{first, second} {
+			if !errors.Is(err, ErrAgentGone) && !errors.Is(err, errOpenCodeWaiting) {
+				t.Fatalf("errors %v, %v", first, second)
+			}
+		}
+		if names := inboxEntries(t, inbox); len(names) != 0 {
+			t.Fatalf("left in the inbox: %v", names)
+		}
+	}
+}
+
+func TestOpenCodeInboxStaleFilesDoNotBlockNewMessages(t *testing.T) {
+	f, store := openCodeFixture(t)
+	sender := OpenCodeInbox{Tracker: f.tracker, Wait: 300 * time.Millisecond}
+	inbox := filepath.Join(filepath.Dir(store.Path), "baum-inbox")
+	message := filepath.Join(inbox, openCodeID+".json")
+	claim := message + ".99.taken"
+	other := filepath.Join(inbox, "ses_other.json")
+	for _, path := range []string{message, claim, other} {
+		write(t, path, `{"text":"earlier"}`)
+	}
+	// Fresh ones block: they may still be taken.
+	if err := sender.Send(context.Background(), openCodeID, "hello"); !errors.Is(err, errOpenCodeWaiting) {
+		t.Fatalf("err %v", err)
+	}
+	old := time.Now().Add(-time.Minute)
+	for _, path := range []string{message, claim, other} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Stale, they are swept: the new message is sent, and withdrawn since no
+	// plugin takes it, rather than refused.
+	if err := sender.Send(context.Background(), openCodeID, "hello"); !errors.Is(err, ErrAgentGone) {
+		t.Fatalf("err %v", err)
+	}
+	if names := inboxEntries(t, inbox); len(names) != 0 {
+		t.Fatalf("left in the inbox: %v", names)
+	}
+	// A stale claim left by a plugin that stopped does not hold the next
+	// message back from the plugin that runs now.
+	write(t, claim, `{"text":"earlier"}`)
+	if err := os.Chtimes(claim, old, old); err != nil {
+		t.Fatal(err)
+	}
+	taken := plugin(t, inbox, 0, false)
+	if err := sender.Send(context.Background(), openCodeID, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if body := <-taken; !strings.Contains(body, "hello") {
+		t.Fatalf("took %q", body)
+	}
+	if names := inboxEntries(t, inbox); len(names) != 0 {
+		t.Fatalf("left in the inbox: %v", names)
+	}
+}
+
+func TestOpenCodeRevisionIsReadAgainOnlyWhenTheDatabaseChanged(t *testing.T) {
+	_, store := openCodeFixture(t)
+	first, err := openCodeRevision(store.Path, openCodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Unchanged files: the remembered revision, without opening the database.
+	key := store.Path + "\x00" + openCodeID
+	openCodeFiles.Lock()
+	entry := openCodeFiles.revisions[key]
+	entry.revision = "remembered"
+	openCodeFiles.revisions[key] = entry
+	openCodeFiles.Unlock()
+	if got, _ := openCodeRevision(store.Path, openCodeID); got != "remembered" {
+		t.Fatalf("read again: %s", got)
+	}
+	store.User(openCodeID, "more", t0.Add(time.Minute))
+	got, err := openCodeRevision(store.Path, openCodeID)
+	if err != nil || got == "remembered" || got == first {
+		t.Fatalf("after a write: %q %v (first %q)", got, err, first)
+	}
+	if found, ok := findOpenCodeStore(store.Path, openCodeID); !ok || found != store.Path {
+		t.Fatalf("found %q %v", found, ok)
+	}
+	if _, err := openCodeRevision(store.Path, "ses_missing"); err == nil {
+		t.Fatal("revision of a missing session")
 	}
 }

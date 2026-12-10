@@ -44,6 +44,9 @@ type Status struct {
 	Installed bool   `json:"installed"`
 	Enabled   bool   `json:"enabled"`
 	Version   string `json:"version,omitempty"`
+	// Warning is something an install or update did not stop for, such as
+	// an OpenCode whose version could not be read.
+	Warning string `json:"warning,omitempty"`
 }
 
 type Client struct {
@@ -168,7 +171,7 @@ func parseStatus(agent string, output []byte) (Status, error) {
 
 func (c *Client) Install(ctx context.Context, agent string) (Status, error) {
 	if agent == "opencode" {
-		return writeOpenCodePlugin()
+		return c.openCodeInstall(ctx)
 	}
 	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()
@@ -190,7 +193,7 @@ func (c *Client) Install(ctx context.Context, agent string) (Status, error) {
 // version. It returns the version before the update and the status after.
 func (c *Client) Update(ctx context.Context, agent string) (string, Status, error) {
 	if agent == "opencode" {
-		return openCodeUpdate()
+		return c.openCodeUpdate(ctx)
 	}
 	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()

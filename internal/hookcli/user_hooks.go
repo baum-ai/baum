@@ -328,6 +328,9 @@ func changeUserHooks(ctx context.Context, agents []string, action string, stdout
 			_, _ = fmt.Fprintf(stderr, "error: %s plugin: %v\n", name, err)
 			continue
 		}
+		if status.Warning != "" {
+			_, _ = fmt.Fprintf(stderr, "warning: %s plugin: %s\n", name, status.Warning)
+		}
 		if agent == "codex" && action != "uninstall" {
 			changed, err := codexconfig.EnsureTerminalTitle()
 			if err != nil {

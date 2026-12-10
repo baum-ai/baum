@@ -3,6 +3,7 @@ package agentplugins
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,10 +35,16 @@ func TestOpenCodePluginsDirFollowsOpenCodesConfigFolder(t *testing.T) {
 func TestOpenCodePluginIsOneFileBaumOwns(t *testing.T) {
 	t.Setenv("OPENCODE_CONFIG_DIR", t.TempDir())
 	ctx := context.Background()
-	// OpenCode has no plugin CLI: nothing may be run.
+	baum := filepath.Join(t.TempDir(), "bin", "baum")
+	old := baumExecutable
+	baumExecutable = func() string { return baum }
+	t.Cleanup(func() { baumExecutable = old })
+	// OpenCode has no plugin CLI: only its version is asked.
 	client := &Client{run: func(_ context.Context, binary string, args ...string) ([]byte, error) {
-		t.Fatalf("ran %s %v", binary, args)
-		return nil, nil
+		if binary != "opencode" || len(args) != 1 || args[0] != "--version" {
+			t.Fatalf("ran %s %v", binary, args)
+		}
+		return []byte("opencode v2.5.0\n"), nil
 	}}
 	dir, _ := OpenCodePluginsDir()
 	path := filepath.Join(dir, "baum.js")
@@ -51,8 +58,14 @@ func TestOpenCodePluginIsOneFileBaumOwns(t *testing.T) {
 	if got, err := client.Install(ctx, "opencode"); err != nil || got != want {
 		t.Fatalf("install: %+v %v", got, err)
 	}
-	if file, err := os.ReadFile(path); err != nil || !bytes.Equal(file, plugins.OpenCode) {
-		t.Fatalf("installed file differs: %v", err)
+	// The plugin names the baum to fall back to; the rest is as shipped.
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line := "\nconst BAUM = \"" + baum + "\"\n"; !bytes.Contains(file, []byte(line)) ||
+		!bytes.Equal(bytes.Replace(file, []byte(line), []byte("\nconst BAUM = \"\"\n"), 1), plugins.OpenCode) {
+		t.Fatalf("installed file differs:\n%s", file)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
 		t.Fatalf("mode: %v %v", info, err)
@@ -92,5 +105,49 @@ func TestOpenCodePluginIsOneFileBaumOwns(t *testing.T) {
 	}
 	if file, _ := os.ReadFile(path); string(file) != foreign {
 		t.Fatalf("foreign file changed: %q", file)
+	}
+}
+
+func TestOpenCodeOlderThanThePluginLoaderIsRefused(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG_DIR", t.TempDir())
+	ctx := context.Background()
+	path, _ := openCodePluginPath()
+	for _, tc := range []struct {
+		name, output string
+		fails        error
+		refused      bool
+		warning      bool
+	}{
+		{"older", "opencode v2.4.6\n", nil, true, false},
+		{"one", "1.14.2\n", nil, true, false},
+		{"minimum", "opencode v2.5.0\n", nil, false, false},
+		{"newer", "opencode v2.10.0\n", nil, false, false},
+		{"unreadable", "opencode dev\n", nil, false, true},
+		{"failed", "", errors.New("exit status 1"), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(path)
+			client := &Client{run: func(context.Context, string, ...string) ([]byte, error) {
+				return []byte(tc.output), tc.fails
+			}}
+			got, err := client.Install(ctx, "opencode")
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), "older than 2.5.0") {
+					t.Fatalf("install: %+v %v", got, err)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatal("wrote the plugin for an OpenCode too old to load it")
+				}
+				return
+			}
+			if err != nil || !got.Installed || (got.Warning != "") != tc.warning {
+				t.Fatalf("install: %+v %v", got, err)
+			}
+		})
+	}
+	// An installed plugin is not updated for an OpenCode too old for it.
+	client := &Client{run: func(context.Context, string, ...string) ([]byte, error) { return []byte("2.4.0"), nil }}
+	if _, _, err := client.Update(ctx, "opencode"); err == nil || !strings.Contains(err.Error(), "older than") {
+		t.Fatalf("update: %v", err)
 	}
 }

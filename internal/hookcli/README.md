@@ -73,7 +73,9 @@ one entry of `sessionEnv`.
 OpenCode has no plugin CLI: `hooks install/update/uninstall --user --agent
 opencode` write and remove baum's plugin file in OpenCode's plugins folder
 (see [OpenCode](../../plugins/README.md#opencode)), and `status` reads it. It
-is detected by an `opencode` on PATH like the other agents; after installing
+is detected by an `opencode` on PATH like the other agents, and install and
+update refuse an OpenCode older than 2.5.0 (an unreadable version installs
+with a warning on stderr); after installing
 or updating, the command says to run `opencode service restart`, since
 OpenCode loads plugins when its server starts.
 

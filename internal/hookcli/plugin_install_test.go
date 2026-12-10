@@ -138,9 +138,15 @@ func TestOpenCodeConnectionWritesBaumsPluginFile(t *testing.T) {
 		t.Fatalf("install=%v %q", err, stdout)
 	}
 	path := filepath.Join(config, "plugins", "baum.js")
-	if got := readHookTestFile(t, path); got != string(plugins.OpenCode) {
-		t.Fatal("installed plugin differs from the shipped one")
+	if got := readHookTestFile(t, path); plugins.OpenCodeVersion([]byte(got)) != plugins.Version("opencode") || !strings.Contains(got, "\nconst BAUM = \"/") {
+		t.Fatal("installed plugin is not the shipped one with baum's path")
 	}
+	// An OpenCode too old for the plugin's loader is refused.
+	writeExecutable(t, filepath.Join(bin, "opencode"), "#!/bin/sh\necho 2.4.6\n")
+	if _, stderr, err := runCLI(t, "hooks", "update", "--user", "--agent", "opencode"); err == nil || !strings.Contains(stderr, "older than 2.5.0") {
+		t.Fatalf("update of an old OpenCode=%v %q", err, stderr)
+	}
+	writeExecutable(t, filepath.Join(bin, "opencode"), "#!/bin/sh\necho 2.5.0\n")
 	stdout, _, err = runCLI(t, "hooks", "status", "--user")
 	if err != nil || !strings.Contains(stdout, "OpenCode: baum@baum installed, enabled\n") {
 		t.Fatalf("status=%v %q", err, stdout)

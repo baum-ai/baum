@@ -48,10 +48,10 @@ func TestNativeStatusShapes(t *testing.T) {
 		want               Status
 		fails              bool
 	}{
-		{"Claude user", "claude-code", claudeInstalled, Status{true, true, "1.0.0"}, false},
-		{"Codex installed", "codex", codexInstalled, Status{true, true, "1.0.0"}, false},
+		{"Claude user", "claude-code", claudeInstalled, Status{Installed: true, Enabled: true, Version: "1.0.0"}, false},
+		{"Codex installed", "codex", codexInstalled, Status{Installed: true, Enabled: true, Version: "1.0.0"}, false},
 		{"Claude project only", "claude-code", strings.Replace(claudeInstalled, `"user"`, `"project"`, 1), Status{}, false},
-		{"disabled", "codex", strings.Replace(codexInstalled, `"enabled":true`, `"enabled":false`, 1), Status{true, false, "1.0.0"}, false},
+		{"disabled", "codex", strings.Replace(codexInstalled, `"enabled":true`, `"enabled":false`, 1), Status{Installed: true, Version: "1.0.0"}, false},
 		{"other marketplace", "codex", strings.ReplaceAll(codexInstalled, "baum@baum", "baum@other"), Status{}, false},
 		{"available is not installed", "codex", `{"installed":[],"available":[{"pluginId":"baum@baum","installed":false}]}`, Status{}, false},
 		{"empty Claude", "claude-code", `[]`, Status{}, false},
@@ -196,7 +196,7 @@ func TestUpdateRefreshesMarketplaceThenPlugin(t *testing.T) {
 				return []byte(`{}`), nil
 			}}
 			before, status, err := client.Update(context.Background(), agent)
-			if err != nil || before != "1.0.0" || status != (Status{true, true, "1.2.0"}) {
+			if err != nil || before != "1.0.0" || status != (Status{Installed: true, Enabled: true, Version: "1.2.0"}) {
 				t.Fatalf("update=%q %+v %v", before, status, err)
 			}
 			want := [][]string{{"plugin", "marketplace", "upgrade", "baum"}, {"plugin", "add", Plugin, "--json"}}

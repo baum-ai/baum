@@ -24,7 +24,6 @@ import (
 	"github.com/baum-ai/baum/sessions/codextranscript"
 	"github.com/baum-ai/baum/sessions/collector/model"
 	"github.com/baum-ai/baum/sessions/cursortranscript"
-	"github.com/baum-ai/baum/sessions/opencodetranscript"
 	"github.com/baum-ai/baum/sessions/vendors"
 )
 
@@ -539,7 +538,7 @@ func (t *Transcripts) describeFiles(k key, path string) (describeSource, error) 
 		}
 		src.store = resolved
 	case AgentOpenCode:
-		store, found := opencodetranscript.FindStore(openCodeStores(path), k.id)
+		store, found := findOpenCodeStore(path, k.id)
 		if !found {
 			return src, errors.New("no OpenCode session")
 		}

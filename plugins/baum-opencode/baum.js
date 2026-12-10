@@ -21,12 +21,18 @@
 //   them to baum-inbox/<session id>.json beside OpenCode's database, and this
 //   plugin takes the ones for sessions it runs and prompts the session.
 //
-// It needs OpenCode 2's plugin API (a default export with `setup`).
+// It needs OpenCode 2's plugin API (a default export with `setup`, OpenCode
+// 2.5); `baum hooks install` refuses an older OpenCode.
 
 import { spawn } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs"
+import { existsSync, linkSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, isAbsolute, join } from "node:path"
+import { delimiter, dirname, isAbsolute, join } from "node:path"
+
+// The baum `baum hooks install` ran as, which install writes here: a
+// background OpenCode service started by launchd or systemd may have no baum
+// on its PATH, so its folder is added at the end of the calls' PATH.
+const BAUM = ""
 
 // How long one baum call may take before it is stopped.
 const HOOK_TIMEOUT_MS = 10_000
@@ -39,8 +45,20 @@ const INBOX_EVERY_MS = 1_000
 const MAX_QUEUED = 8
 // How long shutdown waits for a session's earlier calls before reporting its end.
 const END_WAIT_MS = 1_500
-// Sessions remembered at most; the oldest ended ones go first.
+// Sessions remembered at most; the least recently seen go first.
 const MAX_SESSIONS = 500
+// A session not heard of for this long is forgotten; if it comes back it is
+// reported as resumed.
+const FORGET_AFTER_MS = 24 * 60 * 60 * 1000
+// At shutdown, the ends of at most this many sessions (the latest seen) are
+// reported, this many at a time; the daemon expires the others.
+const MAX_ENDS = 32
+const ENDS_AT_ONCE = 4
+// A message for a session this server has not seen since it started is left
+// this long for the server that has, before this one looks the session up.
+const UNKNOWN_MESSAGE_MS = 1_500
+// Parents followed from a subagent session to its top-level session.
+const MAX_DEPTH = 8
 
 const noop = async () => {}
 
@@ -60,17 +78,30 @@ function storePath() {
   return join(data, "opencode", "opencode.db")
 }
 
+// Set once `sh` could not be started (Windows without a POSIX shell): the
+// calls are skipped from then on.
+let noShell = false
+
 function run(event, payload, cwd) {
   return new Promise((resolve) => {
+    if (noShell) {
+      resolve()
+      return
+    }
     let child
     try {
+      const env = BAUM ? { ...process.env, PATH: (process.env.PATH ? process.env.PATH + delimiter : "") + dirname(BAUM) } : process.env
       child = spawn("sh", ["-c", dispatcher(event)], {
-        cwd, detached: true, windowsHide: true, stdio: ["pipe", "ignore", "ignore"],
+        cwd, env, detached: true, windowsHide: true, stdio: ["pipe", "ignore", "ignore"],
       })
     } catch {
       resolve()
       return
     }
+    child.on("error", (error) => {
+      // Elsewhere sh exists, and ENOENT is a working folder gone meanwhile.
+      if (error?.code === "ENOENT" && process.platform === "win32") noShell = true
+    })
     const timer = setTimeout(() => {
       try { child.kill("SIGKILL") } catch {}
       resolve()
@@ -117,32 +148,57 @@ async function setup(ctx) {
     return undefined
   }
 
-  function lookup(id) {
+  // lookup is the session with this id: what OpenCode says of it (from the
+  // event that carried it, as session.created does, else asked once). A
+  // session OpenCode could not say anything of is not remembered, so the
+  // next event asks again; until then it is not reported.
+  function lookup(id, given) {
+    const now = Date.now()
     let s = sessions.get(id)
-    if (s) return s.ready
-    s = { id, dir: home, root: false, started: false, ended: false, waiting: false, lastTool: 0, queued: 0, chain: Promise.resolve(), created: 0 }
-    s.ready = (async () => {
+    if (s) {
+      s.seen = now
+      return s.ready
+    }
+    s = { id, dir: home, root: false, parent: "", known: false, started: false, ended: false, waiting: false, lastTool: 0, queued: 0, chain: Promise.resolve(), created: 0, seen: now }
+    const learn = (info) => {
+      if (!info || typeof info !== "object" || info.id !== id) return false
+      s.parent = typeof info.parentID === "string" ? info.parentID : ""
+      s.root = !s.parent
+      s.dir = info.location?.directory ?? info.directory ?? s.dir
+      s.created = info.time?.created ?? 0
+      s.known = true
+      return true
+    }
+    s.ready = learn(given) ? Promise.resolve(s) : (async () => {
       try {
         const got = await Promise.race([ctx.session.get({ sessionID: id }), sleep(5_000)])
-        const info = got?.data ?? got
-        if (info && typeof info === "object" && info.id === id) {
-          s.root = !info.parentID
-          s.dir = info.location?.directory ?? info.directory ?? s.dir
-          s.created = info.time?.created ?? 0
-        }
+        learn(got?.data ?? got)
       } catch {}
+      if (!s.known && sessions.get(id) === s) sessions.delete(id)
       return s
     })()
     sessions.set(id, s)
-    if (sessions.size > MAX_SESSIONS) {
-      for (const [key, old] of sessions) {
-        if (old.ended || !old.started) {
-          sessions.delete(key)
-          break
-        }
-      }
-    }
+    forget(now)
     return s.ready
+  }
+
+  // forget drops the sessions not heard of for a day, and the least recently
+  // seen beyond MAX_SESSIONS, unless a call of theirs is still queued.
+  function forget(now) {
+    for (const [key, old] of sessions) {
+      if (now - old.seen > FORGET_AFTER_MS && old.queued === 0) sessions.delete(key)
+    }
+    if (sessions.size <= MAX_SESSIONS) return
+    const idle = [...sessions.values()].filter((old) => old.queued === 0).sort((a, b) => a.seen - b.seen)
+    for (const old of idle.slice(0, sessions.size - MAX_SESSIONS)) sessions.delete(old.id)
+  }
+
+  // rootOf is the top-level session of a subagent's session (the session
+  // itself when it is one), following its parents; undefined when one of
+  // them is unknown. A subagent's waits are its top-level session's.
+  async function rootOf(s) {
+    for (let depth = 0; s && s.known && !s.root && depth < MAX_DEPTH; depth++) s = await lookup(s.parent)
+    return s?.known && s.root ? s : undefined
   }
 
   function enqueue(s, event, extra) {
@@ -182,7 +238,7 @@ async function setup(ctx) {
     if (typeof id !== "string" || !id) return
     switch (type) {
       case "session.created": {
-        report(await lookup(id), "session-start", { hook_event_name: type })
+        report(await lookup(id, data.info ?? data), "session-start", { hook_event_name: type })
         return
       }
       case "session.execution.started": {
@@ -196,17 +252,22 @@ async function setup(ctx) {
       case "session.tool.failed":
       case "permission.replied":
       case "form.replied":
-      case "form.cancelled":
-        if (sessions.has(id)) tool(await lookup(id), type)
+      case "form.cancelled": {
+        if (!sessions.has(id)) return
+        const s = await rootOf(await lookup(id))
+        if (s) tool(s, type)
         return
+      }
       case "permission.asked": {
-        const s = await lookup(id)
+        const s = await rootOf(await lookup(id))
+        if (!s) return
         s.waiting = true
         report(s, "permission-request", { hook_event_name: type })
         return
       }
       case "form.created": {
-        const s = await lookup(id)
+        const s = await rootOf(await lookup(id))
+        if (!s) return
         s.waiting = true
         // The first question, as the person reads it; the form's own title
         // is a generic "Questions".
@@ -238,33 +299,67 @@ async function setup(ctx) {
   function shutdown() {
     if (shuttingDown) return shuttingDown
     const open = [...sessions.values()].filter((s) => s.started && !s.ended)
-    shuttingDown = Promise.all(open.map(async (s) => {
-      s.ended = true
+    for (const s of open) s.ended = true
+    const ends = open.sort((a, b) => b.seen - a.seen).slice(0, MAX_ENDS)
+    const end = async (s) => {
       await Promise.race([s.chain, sleep(END_WAIT_MS)])
       const payload = JSON.stringify({ session_id: s.id, cwd: s.dir, transcript_path: store, hook_event_name: "location.shutdown", reason: "shutdown" })
-      run("session-end", payload, directory(s.dir)).catch(() => {})
+      await run("session-end", payload, directory(s.dir))
+    }
+    // A few at a time, so a server with many sessions does not start a
+    // process for each at once.
+    shuttingDown = Promise.all(Array.from({ length: ENDS_AT_ONCE }, async () => {
+      for (let s = ends.shift(); s; s = ends.shift()) await end(s).catch(() => {})
     })).catch(() => {})
     return shuttingDown
   }
 
   // takeMessages prompts this server's sessions with the messages the baum
   // app left for them. A message is claimed by renaming it, so only one
-  // server takes it, then removed before the prompt is sent.
-  function takeMessages() {
-    let names
-    try { names = readdirSync(inbox) } catch { return }
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue
-      const s = sessions.get(name.slice(0, -".json".length))
-      if (!s || !s.root || !s.started || s.ended) continue
-      const claimed = join(inbox, name + "." + process.pid + ".taken")
-      try { renameSync(join(inbox, name), claimed) } catch { continue }
-      let text = ""
-      try { text = JSON.parse(readFileSync(claimed, "utf8"))?.text } catch {}
-      try { unlinkSync(claimed) } catch {}
-      if (typeof text === "string" && text.trim()) {
-        Promise.resolve().then(() => ctx.session.prompt({ sessionID: s.id, text })).catch(() => {})
+  // server takes it; the claim is removed once OpenCode accepted the prompt,
+  // and a prompt that failed puts the message back, which baum withdraws
+  // when nothing takes it. A message past its expiry is removed unsent. A
+  // session this server has not seen since it started (it restarted) is
+  // looked up, once the server that has seen it had its chance.
+  let taking = false
+  async function takeMessages() {
+    if (taking) return
+    taking = true
+    try {
+      let names
+      try { names = readdirSync(inbox) } catch { return }
+      for (const name of names) {
+        if (!name.endsWith(".json")) continue
+        const message = join(inbox, name)
+        const id = name.slice(0, -".json".length)
+        let s = sessions.get(id)
+        if (!s) {
+          try {
+            if (Date.now() - statSync(message).mtimeMs < UNKNOWN_MESSAGE_MS) continue
+          } catch { continue }
+          s = await lookup(id)
+        }
+        if (!s.known || !s.root || s.ended) continue
+        const claimed = message + "." + process.pid + ".taken"
+        try { renameSync(message, claimed) } catch { continue }
+        let body
+        try { body = JSON.parse(readFileSync(claimed, "utf8")) } catch {}
+        const text = body?.text
+        if (typeof text !== "string" || !text.trim() || (typeof body.expires === "number" && Date.now() > body.expires)) {
+          try { unlinkSync(claimed) } catch {}
+          continue
+        }
+        // Not awaited: one session's prompt does not hold the others'.
+        Promise.resolve().then(() => ctx.session.prompt({ sessionID: s.id, text })).then(() => {
+          try { unlinkSync(claimed) } catch {}
+        }, () => {
+          // Back where baum looks, unless another message took its place.
+          try { linkSync(claimed, message) } catch {}
+          try { unlinkSync(claimed) } catch {}
+        })
       }
+    } finally {
+      taking = false
     }
   }
 
@@ -280,7 +375,7 @@ async function setup(ctx) {
   } catch {}
 
   const poll = setInterval(() => {
-    try { takeMessages() } catch {}
+    takeMessages().catch(() => {})
   }, INBOX_EVERY_MS)
   poll.unref?.()
 
@@ -295,7 +390,7 @@ async function setup(ctx) {
   return async () => {
     try {
       clearInterval(poll)
-      await shutdown()
+      await Promise.race([shutdown(), sleep(5_000)])
       controller.abort()
       for (const r of registrations) {
         try { await r?.dispose?.() } catch {}
@@ -305,4 +400,7 @@ async function setup(ctx) {
   }
 }
 
+// OpenCode 2.5 requires the default export to be an object with `id` and
+// `setup` (it refuses a function carrying them), so an older OpenCode cannot
+// be given a no-op here: `baum hooks install` refuses OpenCode before 2.5.
 export default { id: "baum", setup }
