@@ -649,3 +649,47 @@ func TestDigest(t *testing.T) {
 		t.Fatal("invalid input has a digest")
 	}
 }
+
+// OpenCode's requests are shown without a setting, as Claude Code's are: its
+// own dialog stays open beside the app's. Its questions and its one "always"
+// suggestion are accepted, and a request ends when its call goes away.
+func TestOpenCodeRequests(t *testing.T) {
+	s, _ := newStore(t)
+	permission := Ask{Agent: AgentOpenCode, SessionID: "ses_1", Kind: KindPermission, Tool: "shell", StartedAt: time.Now(),
+		Input: []Row{{Label: "Command", Value: "rm -rf build", Code: true}}, Suggestions: []string{"Always allow shell rm * in this project"}}
+	ch, id := ask(t, context.Background(), s, permission)
+	if err := s.Answer(id, Reply{Behavior: BehaviorAllow, Suggestion: "0"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := decision(t, ch); d.Behavior != BehaviorAllow || d.Suggestion == nil || *d.Suggestion != 0 {
+		t.Fatalf("decision %+v", d)
+	}
+
+	question := Ask{Agent: AgentOpenCode, SessionID: "ses_1", AgentID: "ses_child", Kind: KindQuestion, Tool: "question", StartedAt: time.Now(),
+		Questions: []Question{{Question: "Which colour?", Header: "Colour", Options: []Option{{Label: "Red"}, {Label: "Blue"}}}}}
+	ch, id = ask(t, context.Background(), s, question)
+	if err := s.Answer(id, Reply{Behavior: BehaviorAllow, Answers: map[string]string{"Which colour?": "Blue"}}); err != nil {
+		t.Fatal(err)
+	}
+	if d := decision(t, ch); d.Behavior != BehaviorAllow || len(d.Answers) != 1 || len(d.Answers[0].Options) != 1 || d.Answers[0].Options[0] != 1 {
+		t.Fatalf("decision %+v", d)
+	}
+
+	// OpenCode's dialog answered first: the plugin ends the call.
+	ctx, cancel := context.WithCancel(context.Background())
+	ch, _ = ask(t, ctx, s, permission)
+	cancel()
+	if d := decision(t, ch); d.Behavior != "" {
+		t.Fatalf("decision %+v", d)
+	}
+	if requests, _ := s.List(); len(requests) != 0 {
+		t.Fatalf("still shown: %+v", requests)
+	}
+	// The turn's end withdraws it too.
+	ch, _ = ask(t, context.Background(), s, Ask{Agent: AgentOpenCode, SessionID: "ses_1", Kind: KindPermission, Tool: "shell", StartedAt: time.Now().Add(-time.Second),
+		Input: []Row{{Label: "Command", Value: "make", Code: true}}})
+	s.Observe(hookevents.Event{Kind: hookevents.KindAgent, Agent: AgentOpenCode, Name: "stop", Time: time.Now().UTC(), Session: &hookevents.Session{ID: "ses_1"}})
+	if d := decision(t, ch); d.Behavior != "" {
+		t.Fatalf("decision %+v", d)
+	}
+}

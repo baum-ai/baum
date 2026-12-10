@@ -138,14 +138,15 @@ parents):
 | `session.created` (or the first event of a session the plugin has not seen) | `session-start` |
 | `session.execution.started` | `user-prompt-submit` |
 | `session.tool.success`, `session.tool.failed`, `permission.replied`, `form.replied`, `form.cancelled` | `post-tool-use` |
-| `permission.asked` | `permission-request` (record-only) |
-| `form.created` (a question) | `notification` (`elicitation_dialog`) |
+| `permission.asked` | `permission-request` (record-only), and `app-request` (below) |
+| `form.created` (a question) | `notification` (`elicitation_dialog`), and `app-request` for a question |
 | `session.execution.succeeded`, `failed`, `interrupted` | `stop` |
 | `session.deleted`, and every started session when the server shuts down | `session-end` |
 
 Each call is fire-and-forget: it never blocks OpenCode, a session's calls run
 in order, tool events are throttled to one per 15 seconds, a session's queue
-is capped, and each call is killed after 10 seconds. A session that
+is capped, and each call is killed after 10 seconds (`app-request`, below,
+waits longer, outside the queue). A session that
 OpenCode could not describe is asked about again on its next event; sessions
 not heard of for a day are forgotten (and reported as resumed if they come
 back). At shutdown the ends of at most 32 sessions are reported, four at a
@@ -172,6 +173,32 @@ gone), a claim still there is taken to go through. A message for a session the p
 server started (a restart) is looked up after 1.5 seconds, so the server that
 has seen it takes it first. `TestOpenCodePluginMatchesUserWideHooks` checks its
 dispatcher and events against `agenthookdefs`.
+
+The plugin also lets the baum app answer a session's permission requests
+and questions, beside OpenCode's own dialog, which stays open: whichever is
+answered first wins. For each `permission.asked`, and each `form.created`
+of OpenCode's question tool, it runs `app-request` with the request and the
+tool call it belongs to (remembered from `session.tool.input.started` and
+`session.tool.called` by session and call id, and used only when it is in
+the message the request names), once the session's earlier calls ran but
+outside their queue, since it waits as long as the request does. A
+subagent's request is shown on its top-level session. The request is the
+first line of the call's stdin, which stays open while it waits; closing it
+withdraws the request. `baum hooks agent --user opencode
+app-request` records no event: it shows the request in the app, waits, and
+prints OpenCode's reply (`{"decision":"once"|"always"|"reject","message"}`
+for a permission, `{"answer"}` or `{"cancel":true,"message"}` for a
+question). The plugin applies it with OpenCode's own API
+(`ctx.permission.reply`, `ctx.session.form.reply` or `cancel`), so nothing
+waits on baum. When `permission.replied`, `form.replied` or `form.cancelled`
+says the request was settled first, when the session that asked ends its run
+(`session.execution.*`: OpenCode drops the requests of an interrupted run
+without a reply), or when its session is deleted or the server shuts down,
+the plugin closes the call's stdin and stops it, which withdraws the request
+from the app. A server that goes away closes it too, on any OS. The call
+also ends after an hour. It is started like the other calls (the same dispatcher,
+`BAUM` folder on PATH, and nothing without `sh`), so where it cannot run
+OpenCode's dialog alone answers.
 
 ## Supported agent versions
 

@@ -656,11 +656,13 @@ function AnswerField({
   );
 }
 
-/** What a permission request asks for, in words. */
+/** What a permission request asks for, in words. OpenCode names the
+ *  permission (`shell`, `edit`, `external_directory`) rather than the tool. */
 function permissionAsk(r: AgentRequest): string {
-  if (r.tool === "Bash") return "Wants to run a command";
-  if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(r.tool))
+  if (r.tool === "Bash" || r.tool === "shell") return "Wants to run a command";
+  if (["Edit", "Write", "MultiEdit", "NotebookEdit", "edit"].includes(r.tool))
     return "Wants to edit a file";
+  if (r.tool === "external_directory") return "Wants to work outside its folder";
   return `Wants to use ${r.tool || "a tool"}`;
 }
 

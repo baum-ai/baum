@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/baum-ai/baum/internal/agenthookdefs"
+	"github.com/baum-ai/baum/internal/agentrequests"
 	"github.com/baum-ai/baum/internal/daemon"
 	"github.com/baum-ai/baum/internal/hookevents"
 )
@@ -149,6 +150,10 @@ func newAgentHooksCommand(stdout io.Writer) *cobra.Command {
 				return hooksEnabled()
 			}
 			started := time.Now()
+			if agent == agentrequests.AgentOpenCode && event == openCodeRequestEvent {
+				answerOpenCode(cmd.Context(), cmd.InOrStdin(), started, stdout)
+				return nil
+			}
 			input := newHookInput(cmd.InOrStdin())
 			if input != nil && readsFullInput(agent, event) {
 				input.limit = maxFullHookInput

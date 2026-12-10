@@ -70,7 +70,8 @@ var userWide = map[string]UserWide{
 	// server events. HookEvent is the OpenCode event; the plugin reports a
 	// session's start before its first other event, tool calls at most every
 	// few seconds, and the end of every session it reported when the server
-	// shuts down (location.shutdown). It never waits for an answer.
+	// shuts down (location.shutdown). Those calls never wait for an answer;
+	// app-request's does.
 	"opencode": {
 		Placements: []Placement{
 			{Event: "session-start", HookEvent: "session.created"},
@@ -81,6 +82,13 @@ var userWide = map[string]UserWide{
 			{Event: "notification", HookEvent: "form.created"},
 			{Event: "stop", HookEvent: "session.execution.succeeded"},
 			{Event: "session-end", HookEvent: "session.deleted"},
+			// Shows a permission request or a question in the app and prints
+			// the app's answer, which the plugin applies. It records no event
+			// (permission-request and notification do), runs beside the
+			// session's other calls and is ended by the plugin when OpenCode's
+			// own dialog is answered first.
+			{Event: "app-request", HookEvent: "permission.asked"},
+			{Event: "app-request", HookEvent: "form.created"},
 		},
 	},
 }

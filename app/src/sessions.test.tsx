@@ -206,12 +206,17 @@ it("names the request by its tool", async () => {
       requests: [
         permission({ tool: "Edit", input: [{ label: "File", value: "a.go" }] }),
         permission({ id: "r2", tool: "WebFetch", session_id: "s2" }),
+        // OpenCode names the permission, not the tool.
+        permission({ id: "r3", agent: "opencode", tool: "shell", session_id: "s3" }),
+        permission({ id: "r4", agent: "opencode", tool: "external_directory", session_id: "s4" }),
       ],
     }),
   );
   const asks = [...node.querySelectorAll(".local-feed-ask-text")].map((h) => h.textContent);
   expect(asks).toContain("Wants to edit a file");
   expect(asks).toContain("Wants to use WebFetch");
+  expect(asks).toContain("Wants to run a command");
+  expect(asks).toContain("Wants to work outside its folder");
 });
 
 it("posts a question's answers, joining multi-select labels, once every question has one", async () => {

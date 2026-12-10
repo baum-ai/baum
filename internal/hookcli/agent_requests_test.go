@@ -32,6 +32,10 @@ type fakeAppDaemon struct {
 	takes    int
 	decision agentrequests.Decision
 	message  string
+	// hold keeps a request waiting until its hook goes away, which closes
+	// gone.
+	hold bool
+	gone chan struct{}
 }
 
 func startFakeAppDaemon(t *testing.T, paths daemon.Paths) *fakeAppDaemon {
@@ -62,7 +66,8 @@ func startFakeAppDaemon(t *testing.T, paths daemon.Paths) *fakeAppDaemon {
 
 func (f *fakeAppDaemon) serve(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	reader := bufio.NewReader(conn)
+	line, err := reader.ReadBytes('\n')
 	if err != nil {
 		return
 	}
@@ -82,6 +87,13 @@ func (f *fakeAppDaemon) serve(conn net.Conn) {
 		_ = json.Unmarshal(request.Params, &ask)
 		f.asks = append(f.asks, ask)
 		result = f.decision
+		if f.hold {
+			gone := f.gone
+			f.mu.Unlock()
+			_, _ = reader.ReadByte()
+			close(gone)
+			return
+		}
 	case agentrequests.MethodTakeMessage:
 		f.takes++
 		result = agentrequests.Taken{Text: f.message}
