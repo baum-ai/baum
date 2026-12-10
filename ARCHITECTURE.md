@@ -3883,7 +3883,7 @@ inside the clone and the session store overrides, and does this:
    more than once is matched once from its fullest, then newest, reading.
 
 The result is redacted with the engine and the row summary that the local session reader
-uses (`locallink.RowOf`), and carries no transcript, prompt, file path, e-mail
+uses (`locallink.Row`), and carries no transcript, prompt, file path, e-mail
 address or session store path; a linked session's transcript is its own route
 (see "Session transcripts" below).
 

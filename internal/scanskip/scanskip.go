@@ -12,12 +12,6 @@ import (
 // operating system application folders.
 func Dir(name string) bool { return DirFor(runtime.GOOS, name) }
 
-// UserData reports well-known folders of a home directory that hold personal
-// files or cloud mounts, not projects. A scan never reads them; it applies the
-// check to the home directory's children and to the folders it is asked to
-// start from.
-func UserData(name string) bool { return UserDataFor(runtime.GOOS, name) }
-
 // foldsCase reports the systems whose file systems ignore case by default.
 func foldsCase(goos string) bool { return goos == "darwin" || goos == "windows" }
 
