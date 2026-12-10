@@ -251,8 +251,12 @@ test("Go to lists a stack as a Stack", async ({ page }) => {
   await routeStack(page);
   await page.goto(await launchURL());
   await page.waitForURL(/\/s\//);
-  await expect(page.locator("main").first()).toBeVisible();
-  await page.keyboard.press("Control+k");
+  // Once the stack is read, so Go to lists it.
+  await expect(page.locator(".upnext-row-title", { hasText: "Tiles in the review" })).toBeVisible();
+  await expect(async () => {
+    await page.keyboard.press("Control+k");
+    await expect(page.locator("[data-go-to]")).toBeVisible({ timeout: 1000 });
+  }).toPass();
   await page.keyboard.type("Tiles in the review");
   const option = page.locator("[data-go-to] [role=option]", { hasText: "Tiles in the review" });
   // The stack's own entry, beside its pull requests'.
