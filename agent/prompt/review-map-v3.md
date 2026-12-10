@@ -16,8 +16,9 @@ session. Your reply's schema is `schema-map.json` in the run directory.
   else.
 
 Read the description, the commits, the patches and the linked sessions
-(their prompts and decisions, and the turns that wrote a hunk whose purpose
-the code leaves unclear) until you know which behaviour each hunk serves
+your input lists (their prompts and decisions with `sessions` and
+`pull_request_decisions`, and the turns that wrote a hunk whose purpose the
+code leaves unclear) until you know which behaviour each hunk serves
 and why it was written; the section agents then read their part in depth.
 
 ## What you write

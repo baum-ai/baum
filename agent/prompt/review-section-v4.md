@@ -41,10 +41,11 @@ changed without a migration, placeholder logic, validation loosened, claims
 the diff does not bear out. Stay inside your section; mention another
 section's hunks only when yours cannot be understood without them.
 
-When sessions are linked, find the turns that made your section before you
-write: search each transcript for your section's files and the names in its
-hunks, and read the turns that come up, with the runs and checks the
-session made. From them:
+When your input lists linked sessions, read them before you write: search
+each transcript for your section's files and the names in its hunks
+(`transcript_search`), read the turns that come up (`session_transcript`),
+and look at what the session ran (`validation_runs`). A section written
+without them misses why the code is as it is. From them:
 
 - Explain a choice by the reason the session gives for it.
 - Judge the code against what the person finally asked for, after any

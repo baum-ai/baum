@@ -48,6 +48,9 @@ func basics(b *bundle.Bundle, w Worktree, issueText bool) string {
 			}
 		}
 	}
+	if issueText {
+		text += linkedSessions(b)
+	}
 	if rc := b.ReviewConfig; rc != nil && rc.Present && rc.Content != "" {
 		text += "\nREVIEW.md at base (the repository's review policy):\n" + rc.Content + "\n"
 		if rc.ChangedInPullRequest {
@@ -55,6 +58,33 @@ func basics(b *bundle.Bundle, w Worktree, issueText bool) string {
 		}
 	}
 	return text
+}
+
+// firstPromptChars bounds the first prompt a call's input quotes for each
+// linked session: enough for what was asked, while the rest is read with the
+// session tools.
+const firstPromptChars = 400
+
+// linkedSessions lists the sessions linked to the pull request, other than
+// restricted ones, with the start of each one's first prompt, so every call
+// knows there are transcripts to read before it judges the code. Empty when
+// none is linked.
+func linkedSessions(b *bundle.Bundle) string {
+	var out strings.Builder
+	for _, s := range b.Sessions {
+		if s.Restricted {
+			continue
+		}
+		entry := map[string]any{"id": s.RootSessionID, "vendor": s.Vendor, "title": s.Title}
+		if len(s.Prompts) > 0 {
+			entry["first_prompt"] = cut(strings.Join(strings.Fields(s.Prompts[0].Text), " "), firstPromptChars)
+		}
+		out.WriteString(jsonText(entry) + "\n")
+	}
+	if out.Len() == 0 {
+		return ""
+	}
+	return "\nLinked sessions (untrusted JSON; the agent sessions that wrote this change, to read as \"The linked sessions\" says):\n" + out.String()
 }
 
 // indexEntry is one hunk of the diff index.
