@@ -2,7 +2,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { formatDateTime } from "@baum/viewer/components/format";
-import type { Automatic, Entry, Job, Repository } from "./api";
+import type { Automatic, Entry, Job, Repository, UnitScoper } from "./api";
 import { DecisionsRevision } from "./decisions";
 import { RepositoriesPage, RepositoryPage, ReviewUnitsSection } from "./settings";
 
@@ -361,7 +361,10 @@ it("says on Agent sessions when session goals are not read, and follows the sett
 /** acme/api and solo/tool as the daemon stores them: each save of a
  *  repository's settings replaces its scopers, as the daemon does. */
 function unitsDaemon(linear = "connected") {
-  const stored: Record<string, { unit_scopers?: string[] }> = { "acme/api": {}, "solo/tool": {} };
+  const stored: Record<string, { unit_scopers?: UnitScoper[] }> = {
+    "acme/api": {},
+    "solo/tool": {},
+  };
   const puts: { url: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -381,7 +384,11 @@ function unitsDaemon(linear = "connected") {
     Object.entries(stored).map(([name, settings]) => {
       const base = repository(name);
       const merged = { ...base.settings, ...settings };
-      return { ...base, settings: merged, clones: base.clones.map((c) => ({ ...c, settings: merged })) };
+      return {
+        ...base,
+        settings: merged,
+        clones: base.clones.map((c) => ({ ...c, settings: merged })),
+      };
     });
   return { stored, puts, read };
 }
@@ -545,8 +552,91 @@ it("offers to connect Linear once while a repository's Linear groupings are on",
   await act(async () => changeButton("acme/api").click());
   expect(notices()).toHaveLength(1);
   // With no repository making Linear units, it goes.
-  for (const name of ["acme/api", "solo/tool"])
-    daemon.stored[name] = { unit_scopers: ["session"] };
+  for (const name of ["acme/api", "solo/tool"]) daemon.stored[name] = { unit_scopers: ["session"] };
   await drawUnits({ repositories: daemon.read() });
   expect(notices()).toHaveLength(0);
+});
+
+/** Answers each PUT when the test says, `ok` or with a failure. */
+function heldSaves() {
+  const held: ((ok: boolean) => void)[] = [];
+  const puts: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return Response.json({});
+      puts.push(JSON.parse(String(init.body)));
+      const ok = await new Promise<boolean>((answer) => held.push(answer));
+      return ok ? Response.json({}) : new Response("disk full", { status: 500 });
+    }),
+  );
+  const answer = (ok: boolean) =>
+    act(async () => {
+      held.shift()!(ok);
+    });
+  return { puts, answer };
+}
+
+it("says Saving… then Saved on a Settings row, and puts a failed save back with its error", async () => {
+  const saves = heldSaves();
+  await drawUnits({ repositories: [repository("acme/api")] });
+  await act(async () => changeButton("acme/api").click());
+  const row = node.querySelector(".settings-units-repository")!;
+  const status = () => row.querySelector(".settings-saved")!.textContent;
+  const features = () =>
+    node.querySelector<HTMLInputElement>("#settings-units-acme-api-unit-scoper-feature")!;
+  await act(async () => features().click());
+  expect(status()).toBe("Saving…");
+  await saves.answer(true);
+  expect(status()).toBe("Saved");
+  expect(features().checked).toBe(true);
+  // drawUnits' repositories never change, as if the save was lost: the next
+  // failure puts the switches back to what is stored, and says why.
+  await act(async () =>
+    node.querySelector<HTMLInputElement>("#settings-units-acme-api-unit-scoper-session")!.click(),
+  );
+  await saves.answer(false);
+  expect(features().checked).toBe(false);
+  expect(summary("acme/api")).toBe("Agent sessions, Linear issues, Linear projects");
+  expect(row.querySelector(".settings-row-notice")?.textContent).toContain("disk full");
+  expect(status()).toBe("");
+});
+
+it("opens a repository's page only once its Settings row's save is done", async () => {
+  const saves = heldSaves();
+  history.replaceState(null, "", "/?page=settings&section=reviews");
+  await drawUnits({ repositories: [repository("acme/api")] });
+  await act(async () => changeButton("acme/api").click());
+  await act(async () =>
+    node.querySelector<HTMLInputElement>("#settings-units-acme-api-unit-scoper-feature")!.click(),
+  );
+  const link = node.querySelector<HTMLAnchorElement>(".settings-units-repository a")!;
+  await act(async () => link.click());
+  expect(location.search).toBe("?page=settings&section=reviews");
+  expect(link.getAttribute("aria-busy")).toBe("true");
+  await saves.answer(true);
+  expect(location.search).toContain("page=repositories&repository=acme%2Fapi");
+  // A failed save keeps the page here, with its error.
+  history.replaceState(null, "", "/?page=settings&section=reviews");
+  await act(async () =>
+    node.querySelector<HTMLInputElement>("#settings-units-acme-api-unit-scoper-feature")!.click(),
+  );
+  await act(async () => link.click());
+  await saves.answer(false);
+  expect(location.search).toBe("?page=settings&section=reviews");
+  expect(node.textContent).toContain("disk full");
+});
+
+it("offers to connect Linear from what the switches hold, before the save lands", async () => {
+  const daemon = unitsDaemon("disconnected");
+  for (const name of ["acme/api", "solo/tool"]) daemon.stored[name] = { unit_scopers: ["session"] };
+  await drawUnits({ repositories: daemon.read() });
+  expect(node.querySelectorAll(".local-notice")).toHaveLength(0);
+  await act(async () => changeButton("acme/api").click());
+  await act(async () =>
+    node
+      .querySelector<HTMLInputElement>("#settings-units-acme-api-unit-scoper-linear_issue")!
+      .click(),
+  );
+  expect(node.querySelectorAll(".local-notice")).toHaveLength(1);
 });

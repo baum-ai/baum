@@ -518,7 +518,7 @@ function useAutoSave(changed: () => Promise<void>, path = "api/automatic") {
       {state === "saving" ? "Saving…" : state === "saved" ? "Saved" : ""}
     </p>
   );
-  return { save, pending, error, status, failures };
+  return { save, pending, error, status, failures, saving: state === "saving" };
 }
 
 /** How many tile types the library holds, for the section list's line:
@@ -1565,8 +1565,11 @@ export function ReviewUnitsSection({
   const [open, setOpen] = useState<string[]>([]);
   const toggle = (name: string) =>
     setOpen((names) => (names.includes(name) ? names.filter((n) => n !== name) : [...names, name]));
+  // The groupings each row's switches hold, ahead of what is stored.
+  const [drafts, setDrafts] = useState<Record<string, UnitScoper[]>>({});
+  const goalsOff = useSessionGoalsOff();
   const linear = repositories.some((repository) =>
-    storedScopers(primaryClone(repository)).some(
+    (drafts[repository.repository] ?? storedScopers(primaryClone(repository))).some(
       (scoper) => scoper === "linear_issue" || scoper === "linear_project",
     ),
   );
@@ -1590,7 +1593,11 @@ export function ReviewUnitsSection({
               open={open.includes(repository.repository)}
               toggle={() => toggle(repository.repository)}
               paused={paused}
+              goalsOff={goalsOff}
               changed={changed}
+              drafted={(scopers) =>
+                setDrafts((all) => ({ ...all, [repository.repository]: scopers }))
+              }
               Link={Link}
             />
           ))}
@@ -1624,19 +1631,36 @@ function RepositoryUnitsRow({
   open,
   toggle,
   paused,
+  goalsOff,
   changed,
+  drafted,
   Link,
 }: {
   repository: Repository;
   open: boolean;
   toggle: () => void;
   paused: boolean;
+  goalsOff: string;
   changed: () => Promise<void>;
+  /** Called with the groupings its switches hold when they change. */
+  drafted: (scopers: UnitScoper[]) => void;
   Link: ComponentType<ViewerLinkProps>;
 }) {
   const clone = primaryClone(repository);
   const editor = useRepositoryReviewDraft(clone, changed);
   const { draft, saver } = editor;
+  const scopersKey = draft.scopers.join();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the groupings change
+  useEffect(() => drafted(draft.scopers), [scopersKey]);
+  // The page link waits for a save under way, so the page opens on what it
+  // saved, and stays here when the save fails so its error shows.
+  const href = repositoryHref(repository.repository);
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (!leaving || saver.saving) return;
+    setLeaving(false);
+    if (!saver.error) navigate(href);
+  }, [leaving, saver.saving, saver.error, href]);
   const id = `settings-units-${repository.repository.replace(/[^\w-]/g, "-")}`;
   const on = UNIT_SCOPERS.filter((s) => draft.scopers.includes(s.id)).map((s) =>
     s.id === "time_window" ? `${s.name} (${draft.windowDays / 7} wk)` : s.name,
@@ -1645,7 +1669,17 @@ function RepositoryUnitsRow({
     <li className="settings-units-repository">
       <SettingRow
         label={
-          <Link href={repositoryHref(repository.repository)}>{repository.repository}</Link>
+          <Link
+            href={href}
+            aria-busy={leaving || undefined}
+            onClick={(event) => {
+              if (!saver.saving) return;
+              event.preventDefault();
+              setLeaving(true);
+            }}
+          >
+            {repository.repository}
+          </Link>
         }
         detail={<span id={`${id}-summary`}>{on.length > 0 ? on.join(", ") : ALL_UNITS_OFF}</span>}
       >
@@ -1673,6 +1707,7 @@ function RepositoryUnitsRow({
             clone={clone}
             editor={editor}
             paused={paused}
+            goalsOff={goalsOff}
             linearNotice={false}
             className="settings-list"
             aria-label={`Review units of ${repository.repository}`}
@@ -2232,6 +2267,7 @@ export function SettingsPage({
   repositories = [],
   repositoriesLoading = false,
   repositoriesError = "",
+  decisionsRevision = 0,
   Link = PlainLink,
 }: {
   automatic: Automatic | null;
@@ -2259,6 +2295,8 @@ export function SettingsPage({
   repositories?: Repository[];
   repositoriesLoading?: boolean;
   repositoriesError?: string;
+  /** The app's count of decision capture changes, for Review units' notes. */
+  decisionsRevision?: number;
   Link?: ComponentType<ViewerLinkProps>;
 }) {
   const setup = useDesktopSetup(async () => {
@@ -2493,14 +2531,16 @@ export function SettingsPage({
                 />
                 <LanguageSupportSection />
                 <UnitReviewsSection defaults={defaults} changed={agentsChanged} agents={agents} />
-                <ReviewUnitsSection
-                  repositories={repositories}
-                  loading={repositoriesLoading}
-                  error={repositoriesError}
-                  automatic={automatic}
-                  changed={changed}
-                  Link={Link}
-                />
+                <DecisionsRevision.Provider value={decisionsRevision}>
+                  <ReviewUnitsSection
+                    repositories={repositories}
+                    loading={repositoriesLoading}
+                    error={repositoriesError}
+                    automatic={automatic}
+                    changed={changed}
+                    Link={Link}
+                  />
+                </DecisionsRevision.Provider>
                 {/* A new review harness changes what capture resolves to. */}
                 <DecisionSettingsSection
                   key={defaults.backend}
@@ -3597,6 +3637,7 @@ function RepositoryReviews({
 }) {
   const editor = useRepositoryReviewDraft(clone, changed);
   const { saver, draft, change } = editor;
+  const goalsOff = useSessionGoalsOff();
   const notice = status ? automaticNotice(status) : null;
   // The global switch off pauses decision capture and session goals, which
   // the session and feature groupings read.
@@ -3680,6 +3721,7 @@ function RepositoryReviews({
         clone={clone}
         editor={editor}
         paused={paused}
+        goalsOff={goalsOff}
         aria-labelledby="repository-units-heading"
         aria-describedby="repository-units-detail"
       />
@@ -3730,6 +3772,7 @@ function UnitScoperRows({
   clone,
   editor,
   paused,
+  goalsOff,
   className = "local-panel settings-list",
   linearNotice = true,
   ...group
@@ -3739,6 +3782,8 @@ function UnitScoperRows({
   clone: Clone;
   editor: RepositoryReviewDraft;
   paused: boolean;
+  /** What keeps session goals from being read (useSessionGoalsOff). */
+  goalsOff: string;
   className?: string;
   /** The offer to connect Linear under the Linear rows, unless the page
    *  shows it once for several repositories. */
@@ -3749,7 +3794,6 @@ function UnitScoperRows({
 }) {
   const { draft, latest, change, storedKey } = editor;
   const failures = useScoperFailures(clone.repository, storedKey);
-  const goalsOff = useSessionGoalsOff();
   return (
     <div role="group" className={className} {...group}>
       {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
