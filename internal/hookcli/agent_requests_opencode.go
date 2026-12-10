@@ -209,6 +209,11 @@ func parseOpenCodeRequest(payload []byte) (*openCodePrompt, bool) {
 			if field.Key == "" || field.Hidden || !emptyJSON(field.When) || (field.Type != "string" && field.Type != "multiselect") || len(field.Options) > agentrequests.MaxOptions {
 				return nil, false
 			}
+			// The app always offers a typed answer, which a field limited
+			// to its options would refuse: such a form stays in OpenCode.
+			if len(field.Options) > 0 && !field.Custom {
+				return nil, false
+			}
 			text := field.Description
 			if text == "" {
 				text = field.Title
@@ -417,7 +422,11 @@ func (p *openCodePrompt) answer(given []agentrequests.Answer) (map[string]any, b
 			if a.Text == "" || (!field.Custom && len(field.Options) > 0) {
 				return nil, false
 			}
-			values = append(values, a.Text)
+			if field.Type == "multiselect" {
+				values = p.splitChoices(i, a.Text)
+			} else {
+				values = append(values, a.Text)
+			}
 		}
 		switch {
 		case field.Type == "multiselect":
@@ -429,4 +438,49 @@ func (p *openCodePrompt) answer(given []agentrequests.Answer) (map[string]any, b
 		}
 	}
 	return answer, true
+}
+
+// splitChoices reads a multiselect's answer the app sent as text, its
+// choices joined by ", " with at least one typed by the person: each part
+// that is an option's label (as the app showed it) is that option's value,
+// and the text between them is a typed answer of its own.
+func (p *openCodePrompt) splitChoices(question int, text string) []string {
+	field := p.form.Fields[question]
+	var labels []agentrequests.Option
+	if question < len(p.ask.Questions) {
+		labels = p.ask.Questions[question].Options
+	}
+	option := func(label string) int {
+		for i, o := range labels {
+			if o.Label == label && i < len(field.Options) {
+				return i
+			}
+		}
+		return -1
+	}
+	parts := strings.Split(text, ", ")
+	var values, typed []string
+	flush := func() {
+		if len(typed) > 0 {
+			values = append(values, strings.Join(typed, ", "))
+			typed = nil
+		}
+	}
+	for start := 0; start < len(parts); {
+		found := false
+		for end := len(parts); end > start; end-- {
+			if i := option(strings.Join(parts[start:end], ", ")); i >= 0 {
+				flush()
+				values = append(values, field.Options[i].Value)
+				start, found = end, true
+				break
+			}
+		}
+		if !found {
+			typed = append(typed, parts[start])
+			start++
+		}
+	}
+	flush()
+	return values
 }

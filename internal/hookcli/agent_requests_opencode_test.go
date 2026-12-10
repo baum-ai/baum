@@ -236,3 +236,26 @@ func TestOpenCodeRequestsTheAppCannotShow(t *testing.T) {
 		})
 	}
 }
+
+// A multiselect answered with options and typed text, which the app sends
+// joined, gives OpenCode each choice on its own; a form whose options are
+// the only answers stays in OpenCode, as the app always offers typed ones.
+func TestOpenCodeQuestionAnswers(t *testing.T) {
+	if _, ok := parseOpenCodeRequest([]byte(strings.ReplaceAll(openCodeQuestion, `"custom":true`, `"custom":false`))); ok {
+		t.Fatal("a form limited to its options was sent to the app")
+	}
+	prompt, ok := parseOpenCodeRequest([]byte(openCodeQuestion))
+	if !ok {
+		t.Fatal("question not parsed")
+	}
+	for text, want := range map[string]string{
+		"x, z":       `{"answer":{"q0":"Red","q1":["x","z"]}}`,
+		"z, w, y, x": `{"answer":{"q0":"Red","q1":["z, w","y","x"]}}`,
+		"z":          `{"answer":{"q0":"Red","q1":["z"]}}`,
+	} {
+		out, ok := prompt.output(agentrequests.Decision{Behavior: "allow", Answers: []agentrequests.Answer{{Options: []int{0}}, {Text: text}}})
+		if !ok || string(out) != want {
+			t.Fatalf("%q: output = %s, %v; want %s", text, out, ok, want)
+		}
+	}
+}
