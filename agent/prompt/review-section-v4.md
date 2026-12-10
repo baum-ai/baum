@@ -41,6 +41,21 @@ changed without a migration, placeholder logic, validation loosened, claims
 the diff does not bear out. Stay inside your section; mention another
 section's hunks only when yours cannot be understood without them.
 
+When your input lists linked sessions, read them before you write: search
+each transcript for your section's files and the names in its hunks
+(`transcript_search`), read the turns that come up (`session_transcript`),
+and look at what the session ran (`validation_runs`). A section written
+without them misses why the code is as it is. From them:
+
+- Explain a choice by the reason the session gives for it.
+- Judge the code against what the person finally asked for, after any
+  correction, and say where it does not do it.
+- Check what the agent claimed about this code (tests pass, a case is
+  handled, a bug is fixed) against the code and the session's runs. A claim
+  they do not bear out is a risk when it could cause harm.
+- Carry a problem the agent noticed and left: a risk when it could cause
+  harm, else a `caveat` or `follow_up` note.
+
 ## What you write
 
 ```

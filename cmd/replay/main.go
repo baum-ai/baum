@@ -19,6 +19,7 @@ import (
 
 	"github.com/baum-ai/baum/agent/prompt"
 	"github.com/baum-ai/baum/internal/config"
+	"github.com/baum-ai/baum/internal/daemon"
 	"github.com/baum-ai/baum/internal/replay"
 )
 
@@ -126,6 +127,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		detector               = fs.String("detector", "", "keep cases a structural detector matches: schema, api, any or none")
 		generatorName          = fs.String("generator", "v2", "what to generate: "+strings.Join(replay.GeneratorNames(), ", "))
 		detectorReport         = fs.Bool("detector-report", false, "write the case ids by kind of detector evidence into <out>/<name>/detectors (for labelling a sample)")
+		daemonMCP              = fs.Bool("daemon-mcp", false, "give the review agents baum's MCP server, reading (GET only) through the running desktop daemon, so they can read whole session transcripts; answers are live, so pick cases at their pull request's current head")
 		chain                  = fs.Bool("chain", false, "replay each pull request's revisions in order, each reading the previous one's generated document as its previous version")
 		images, threads, prev  triState
 	)
@@ -176,6 +178,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		sel.ShuffleSeed = &n
 	}
 	genConfig := replay.GeneratorConfig{Reuse: *reuse}
+	if *daemonMCP && !*dryRun {
+		paths, err := daemon.DefaultPaths()
+		if err != nil {
+			return err
+		}
+		attach, stop, err := replay.DaemonMCP(paths)
+		if err != nil {
+			return err
+		}
+		defer stop()
+		genConfig.MCP = attach
+	}
 	settings := replay.Settings{Backend: config.Backend(*backend), Model: *model, Effort: *effort, TimeLimit: *timeLimit, NoTranscript: *noTranscript,
 		ClaudeConfigDir: *claudeDir, CodexHome: *codexHome}
 	for _, kv := range agentEnv {
