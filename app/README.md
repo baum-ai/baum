@@ -3551,8 +3551,12 @@ builds the rail's model (the sections and the file list) from it.
   hold for the page), so they are the same on the next pull request; the
   sections left out are the pull request's own, kept while the page is open
   (`file-filter.ts`). The icon is lit, and its label says how many files show,
-  while any are left out; a filter that leaves none says "No files match" with
-  **Show all files**. The list is a tree that folds and unfolds
+  while any are left out. A line over the list then says how many of the
+  pull request's files the filter hides ("10 of 17 files hidden") with
+  **Show all**, so kinds carried over from another pull request are never
+  hidden silently; a filter that leaves none says "No files match" with
+  **Show all files**. Either Show all moves the focus to the search field.
+  The list is a tree that folds and unfolds
   (`file-tree.ts`): directories first by name, then the files by name, a
   directory with no file of its own and one directory joined to it
   (`oss/internal/jobs`), each level indented from the one above. Opening a
