@@ -17,7 +17,8 @@ directory.
   or that it failed.
 - The tiles: each one's id, type, owner, title and state.
 - The attachments with their type, alt text, heading and context, and the
-  linked sessions by id; read their prompts with your tools.
+  linked sessions by id; read their prompts with your tools, and the turns
+  after them where an ask was corrected or dropped.
 - On a new version: the previous version's overview (the title and change
   kind then, its summary, verdict, risk_why and intent). See "Revising the
   previous version".

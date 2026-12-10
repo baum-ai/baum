@@ -30,10 +30,10 @@ var ReviewTools = []Tool{
 	{Name: "check_log", Use: "the end of a failing check's log, for why it failed"},
 	{Name: "review_threads", Use: "the review threads (by state: open, resolved or all) with their comments"},
 	{Name: "merge_state", Use: "whether the pull request can merge and what blocks it"},
-	{Name: "sessions", Use: "the agent sessions linked to the pull request, with their prompts: what was asked"},
-	{Name: "session_transcript", Use: "a linked session's transcript, a page at a time from a turn (from_turn, limit)"},
-	{Name: "transcript_search", Use: "search the linked sessions' transcripts for a name or a phrase"},
-	{Name: "validation_runs", Use: "the tests and checks the linked sessions ran, and what they showed"},
+	{Name: "sessions", Use: "the agent sessions linked to the pull request, with their prompts: what was asked, and the ids the other session tools take"},
+	{Name: "session_transcript", Use: "a linked session's whole transcript (prompts, replies, tool calls and results), a page at a time from a turn (from_turn, limit): why the code is as it is"},
+	{Name: "transcript_search", Use: "search a linked session's transcript for a file, a name or a phrase, to find the turns that wrote your part"},
+	{Name: "validation_runs", Use: "the tests and checks the linked sessions ran and what they showed, to test the agent's claims"},
 	{Name: "pull_request_decisions", Use: "the decisions made in the linked sessions that shaped this pull request"},
 	{Name: "decisions", Use: "the repository's recorded decisions, for a rule the change must keep"},
 	{Name: "decision", Use: "one recorded decision in full"},
@@ -66,6 +66,6 @@ func toolsSection(mcp bool) string {
 		return b.String()
 	}
 	b.WriteString("The file tools, over the run directory:\n\n" +
-		"- `bundle.json`: the whole pull request as one JSON document: `pull_request` (with its `commits`), `diff` (every hunk with its `patch`), `checks`, `conversation`, `threads`, `sessions` (prompts, command events, decisions), `references`, `context` (linked issues), `attachments`, `review_config` and, on a new version, `previous`. Search it for a hunk's ID to read its patch.\n")
+		"- `bundle.json`: the whole pull request as one JSON document: `pull_request` (with its `commits`), `diff` (every hunk with its `patch`), `checks`, `conversation`, `threads`, `sessions` (each session's first and latest prompt only, its latest command events and its decisions), `references`, `context` (linked issues), `attachments`, `review_config` and, on a new version, `previous`. Search it for a hunk's ID to read its patch.\n")
 	return b.String()
 }

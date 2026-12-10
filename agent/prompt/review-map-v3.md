@@ -15,9 +15,10 @@ session. Your reply's schema is `schema-map.json` in the run directory.
 - Your tools, for the patches, the commits, the sessions and everything
   else.
 
-Read the description, the commits, the linked sessions' prompts and the
-patches until you know which behaviour each hunk serves; the section agents
-then read their part in depth.
+Read the description, the commits, the patches and the linked sessions
+(their prompts and decisions, and the turns that wrote a hunk whose purpose
+the code leaves unclear) until you know which behaviour each hunk serves
+and why it was written; the section agents then read their part in depth.
 
 ## What you write
 
