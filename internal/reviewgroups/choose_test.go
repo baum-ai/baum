@@ -420,7 +420,7 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3)); err != nil {
+		if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3, 4)); err != nil {
 			t.Fatal(err)
 		}
 		return saved
@@ -429,8 +429,8 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		got, _ := s.ChosenOfPullRequest(ctx, "acme/widgets", n)
 		return unitIDs(got)
 	}
-	sync := run("feature", "Sync", pulls(1, 2, 3))[0]
-	week := run("time_window", "Week", pulls(1))[0]
+	sync := run("feature", "Sync", pulls(1, 2, 3, 4))[0]
+	week := run("time_window", "Week", pulls(1, 2))[0]
 	if err := s.Put(ctx, sync.ID, 0, groupReview(t, "acme/widgets", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
 		t.Fatal(err)
 	}
@@ -440,17 +440,17 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		}
 		// The feature scoper makes a unit of the work the week does not
 		// hold: Sync is the person's now.
-		rest := run("feature", "Sync", pulls(1, 2, 3))
-		if len(rest) != 1 || rest[0].ID == sync.ID || !slices.Equal(refs(rest[0]), []Ref{PullRequestRef(2), PullRequestRef(3)}) {
+		rest := run("feature", "Sync", pulls(1, 2, 3, 4))
+		if len(rest) != 1 || rest[0].ID == sync.ID || !slices.Equal(refs(rest[0]), []Ref{PullRequestRef(3), PullRequestRef(4)}) {
 			t.Fatalf("round %d: the feature scoper's run %+v", round, rest)
 		}
-		run("time_window", "Week", pulls(1))
-		if !slices.Equal(shown(1), []string{week.ID}) || !slices.Equal(shown(2), []string{rest[0].ID}) {
-			t.Fatalf("round %d: units of #1 %v, of #2 %v", round, shown(1), shown(2))
+		run("time_window", "Week", pulls(1, 2))
+		if !slices.Equal(shown(1), []string{week.ID}) || !slices.Equal(shown(3), []string{rest[0].ID}) {
+			t.Fatalf("round %d: units of #1 %v, of #3 %v", round, shown(1), shown(3))
 		}
 		chosen, _ := chosenByID(ctx, s, week.ID)
 		alts, _ := s.Alternatives(ctx, chosen)
-		if !slices.Equal(unitIDs(alts), []string{sync.ID}) || len(alts[0].Members) != 3 {
+		if !slices.Equal(unitIDs(alts), []string{sync.ID}) || len(alts[0].Members) != 4 {
 			t.Fatalf("round %d: alternatives of the week %+v", round, alts)
 		}
 		if latest, err := s.Latest(ctx, sync.ID); err != nil || latest.Metadata.Version != 1 {
@@ -462,9 +462,9 @@ func TestUsingAGroupingOfPartOfTheWork(t *testing.T) {
 		if _, _, err := s.UseUnit(ctx, sync.ID, week.ID); err != nil {
 			t.Fatal(err)
 		}
-		run("feature", "Sync", pulls(1, 2, 3))
-		run("time_window", "Week", pulls(1))
-		for _, n := range []int{1, 2, 3} {
+		run("feature", "Sync", pulls(1, 2, 3, 4))
+		run("time_window", "Week", pulls(1, 2))
+		for _, n := range []int{1, 2, 3, 4} {
 			if !slices.Equal(shown(n), []string{sync.ID}) {
 				t.Fatalf("round %d: units of #%d %v after switching back", round, n, shown(n))
 			}

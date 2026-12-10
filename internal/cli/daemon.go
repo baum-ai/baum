@@ -466,6 +466,8 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			events.Close()
 			return daemon.App{}, err
 		}
+		// A merged member counts toward a unit only with a saved review.
+		groups.Reviewed = savedReviews(index.Snapshot)
 		// A stack's page sums up its members' saved reviews in a few
 		// sentences, written again when they change; it runs once a model
 		// call can be made and recorded (the decision log's ledger, below).
@@ -1660,4 +1662,22 @@ func viewerLogin(ctx context.Context, registry *repos.Registry, cached func(cont
 		return connection()
 	}
 	return ""
+}
+
+// savedReviews answers which of a repository's pull requests the review
+// index lists with a saved review (reviewgroups.Store.Reviewed).
+func savedReviews(snapshot func(context.Context) (reviewindex.Snapshot, error)) func(context.Context, string) (map[int]bool, error) {
+	return func(ctx context.Context, repository string) (map[int]bool, error) {
+		listed, err := snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := map[int]bool{}
+		for _, e := range listed.Entries {
+			if e.Latest != nil && strings.EqualFold(e.PullRequest.Repository, repository) {
+				out[e.PullRequest.Number] = true
+			}
+		}
+		return out, nil
+	}
 }

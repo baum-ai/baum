@@ -629,6 +629,30 @@ test("a unit's failed section details are retried, and read as being written mea
   await shoot(page, "unit-details-retrying");
 });
 
+test("a unit left with one pull request opens read only with its saved review", async ({
+  page,
+}) => {
+  const answers: Answers = {
+    groups: [],
+    unit: unitView([
+      { number: 7, title: "Reuse the existing PR page", state: "open" },
+      { number: 11, title: "A branch behind its base", state: "closed" },
+    ]),
+  };
+  await routeUnit(page, answers);
+  // The list leaves it out; its page reads it alone, read only.
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}`),
+    (route) => route.fulfill({ json: { ...unitGroup({ versions: 1 }), read_only: true } }),
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}`);
+  await expect(page.getByText(/it holds fewer than two\s+pull requests/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);
+  await shoot(page, "unit-read-only-one-pull-request");
+});
+
 test("a unit's long intent folds to three lines and a long title wraps", async ({ page }) => {
   const intent = "Write the feature text of several features at once. ".repeat(30);
   const group = {
@@ -1786,9 +1810,14 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await add.selectOption(String(number));
   await expect.poll(() => sent.length).toBe(3);
   expect(sent.at(-1)!.body).toEqual({ members: [7, 11, number] });
+  // Removing #11 would leave #7 alone: it asks first.
   await members.getByRole("button", { name: "Remove #11" }).click();
-  await expect.poll(() => sent.length).toBe(4);
-  expect(sent.at(-1)!.body).toEqual({ members: [7] });
+  const ungroup = page.getByRole("dialog", { name: "Remove #11?" });
+  await expect(ungroup).toContainText("#7 is left on its own, so this is no longer a unit.");
+  await shoot(page, "unit-edit-ungroup");
+  await ungroup.getByRole("button", { name: "Cancel" }).click();
+  await expect(ungroup).toBeHidden();
+  expect(sent.length).toBe(3);
   await shoot(page, "unit-edit-members");
 
   // Combine with another unit of the repository.
@@ -1808,6 +1837,9 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await expect(dialog.getByRole("checkbox", { name: /DEMO-41/ })).toHaveCount(0);
   await dialog.getByRole("checkbox", { name: "#7 Reuse the existing PR page" }).check();
   await dialog.getByRole("checkbox", { name: "DEMO-42 Improve review navigation" }).check();
+  // Neither side keeps two pull requests: it says so.
+  await expect(dialog).toContainText("#11 is left on its own, so this is no longer a unit.");
+  await expect(dialog).toContainText("The new unit holds only #7, so it is no unit.");
   await shoot(page, "unit-edit-split");
   await dialog.getByRole("button", { name: "Split" }).click();
   await expect(dialog).toBeHidden();
@@ -1821,9 +1853,8 @@ test("a person renames a unit, changes its members, combines it and splits it", 
       ],
     },
   });
-  // The person goes on to the new unit.
-  await expect(page).toHaveURL(/[?&]group=unit-e2e-split(&|$)/);
-  await expect(page.getByRole("heading", { name: "Navigation" })).toBeVisible();
+  // Neither is a unit now: the person goes on to the pull request left.
+  await expect(page).toHaveURL(/[?&]repository=acme%2Fdemo&pr=11(&|$)/);
 });
 
 test("Edit unit opens the members at their controls, and Add says which unit a pull request is in", async ({

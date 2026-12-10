@@ -137,6 +137,10 @@ type Store struct {
 	// unmerged outdates a unit's review. Nil reads none: every pull request
 	// counts as open.
 	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
+	// Reviewed reads which of a repository's pull requests have a saved
+	// review: a merged member counts toward a unit only with one, as its
+	// review reads it (Unit.isUnit). Nil counts every merged one.
+	Reviewed func(ctx context.Context, repository string) (map[int]bool, error)
 }
 
 // Open creates or opens a private store at path.

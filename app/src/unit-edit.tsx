@@ -49,6 +49,20 @@ function memberChoices(unit: Unit): { ref: MemberRef; label: string; done?: stri
   ];
 }
 
+/** Of a unit's pull requests `numbers`, those its review reads: all but
+ *  those closed unmerged. */
+const reviewed = (numbers: number[], closed: number[] = []) =>
+  numbers.filter((n) => !closed.includes(n));
+
+/** What a change says when it leaves a unit of fewer than two pull requests
+ *  to review, which is no unit; `name` names a unit other than this one. */
+export function leftAlone(left: number[], name?: string) {
+  const unit = name ? `“${name}”` : "this";
+  return left.length === 1
+    ? `#${left[0]} is left on its own${name ? ` in ${unit}` : ""}, so ${unit} is no longer a unit.`
+    : `No pull request is left${name ? ` in ${unit}` : ""}, so ${unit} is no longer a unit.`;
+}
+
 /** A unit's changes by a person: rename it, add and remove its members,
  *  combine another unit into it and split some of its members off. Each goes
  *  through the group routes and makes the unit the person's, so the scoper
@@ -77,6 +91,9 @@ export function useUnitEdit({
   const [using, setUsing] = useState<Unit | null>(null);
   // A pull request picked from another unit, which moving here asks about.
   const [moving, setMoving] = useState<{ number: number; from: ReviewGroup } | null>(null);
+  // A pull request whose removal leaves this no unit, which removing asks
+  // about.
+  const [ungrouping, setUngrouping] = useState<MemberRef | null>(null);
   const path = `api/groups/${encodeURIComponent(group.id)}`;
   const run = async (key: string, send: () => Promise<unknown>) => {
     setBusy(key);
@@ -101,18 +118,42 @@ export function useUnitEdit({
     : [];
   const removable = (ref: MemberRef) =>
     openWork.length > 1 || !openWork.includes(`${ref.type}:${ref.id}`);
-  // A unit's last open work shows Remove disabled, saying why.
+  // The pull requests this unit's review reads, but those listed.
+  const closed = unit?.pull_requests.filter((p) => p.state === "closed").map((p) => p.number);
+  const keeps = (without: number[]) =>
+    reviewed(
+      group.members.filter((n) => !without.includes(n)),
+      closed,
+    );
+  // A change that leaves this no unit goes on to the pull request left, or
+  // to Pull requests: the unit's page is gone.
+  const leave = (left: number[]) =>
+    navigate(
+      appURL(
+        left[0]
+          ? `?repository=${encodeURIComponent(group.repository)}&pr=${left[0]}`
+          : "?page=pulls",
+      ),
+    );
+  const removeNow = (ref: MemberRef) =>
+    void run(`${ref.type}:${ref.id}`, async () => {
+      await request(
+        path,
+        ref.type === "pull_request"
+          ? { members: group.members.filter((n) => String(n) !== ref.id) }
+          : { remove: [ref] },
+        "PATCH",
+      );
+      const left = keeps(ref.type === "pull_request" ? [Number(ref.id)] : []);
+      if (left.length < 2) leave(left);
+    });
+  // A unit's last open work shows Remove disabled, saying why; removing a
+  // pull request that leaves this no unit asks first.
   const remove = unit
-    ? (ref: MemberRef) =>
-        void run(`${ref.type}:${ref.id}`, () =>
-          request(
-            path,
-            ref.type === "pull_request"
-              ? { members: group.members.filter((n) => String(n) !== ref.id) }
-              : { remove: [ref] },
-            "PATCH",
-          ),
-        )
+    ? (ref: MemberRef) => {
+        if (ref.type === "pull_request" && keeps([Number(ref.id)]).length < 2) setUngrouping(ref);
+        else removeNow(ref);
+      }
     : undefined;
   // Another grouping of the unit's work becomes the person's chosen unit,
   // and this one a candidate: they go on to its page. One that breaks up
@@ -162,6 +203,12 @@ export function useUnitEdit({
       (n) => n === number || g.unit?.merged?.includes(n) || g.unit?.closed?.includes(n),
     );
   const moves = addable.some(({ pull_request: p }) => holder(p.number));
+  // What the unit a pull request moves from keeps to review.
+  const fromLeft = ({ number, from }: { number: number; from: ReviewGroup }) =>
+    reviewed(
+      from.members.filter((n) => n !== number),
+      from.unit?.closed,
+    );
   const addMember = (number: number) =>
     void run("add", () => request(path, { members: [...group.members, number] }, "PATCH"));
   const add =
@@ -257,7 +304,20 @@ export function useUnitEdit({
     await changed();
     close();
   };
-  const dialogs = moving ? (
+  const dialogs = ungrouping ? (
+    <ConfirmDialog
+      title={`Remove #${ungrouping.id}?`}
+      action="Remove"
+      pending={busy !== null}
+      close={() => setUngrouping(null)}
+      confirm={() => {
+        setUngrouping(null);
+        removeNow(ungrouping);
+      }}
+    >
+      {leftAlone(keeps([Number(ungrouping.id)]))}
+    </ConfirmDialog>
+  ) : moving ? (
     <ConfirmDialog
       title={`Move #${moving.number} to this unit?`}
       action="Move it here"
@@ -268,7 +328,7 @@ export function useUnitEdit({
         addMember(moving.number);
       }}
     >
-      {`#${moving.number} is in \u201c${moving.from.name || "Review unit"}\u201d. Adding it here takes it out of that unit, which then no longer reviews it.`}
+      {`#${moving.number} is in \u201c${moving.from.name || "Review unit"}\u201d. Adding it here takes it out of that unit, which then no longer reviews it.${fromLeft(moving).length < 2 ? ` ${leftAlone(fromLeft(moving), moving.from.name || "Review unit")}` : ""}`}
     </ConfirmDialog>
   ) : using ? (
     <ConfirmDialog
@@ -312,8 +372,13 @@ export function useUnitEdit({
       submit={async (name, picked) => {
         const made = await request<ReviewGroup>(`${path}/split`, { name, members: picked }, "POST");
         await done();
-        // The new unit is where the person goes on.
-        navigate(appURL(`?page=pulls&group=${encodeURIComponent(made.id)}`));
+        // The new unit is where the person goes on; one of fewer than two
+        // pull requests is no unit, so they stay here, or, when this is no
+        // unit either, go on to a pull request left.
+        const moved = reviewed(splitPulls(picked), closed);
+        const left = keeps(splitPulls(picked));
+        if (moved.length >= 2) navigate(appURL(`?page=pulls&group=${encodeURIComponent(made.id)}`));
+        else if (left.length < 2) leave(left.length > 0 ? left : moved);
       }}
     />
   ) : null;
@@ -427,6 +492,10 @@ function CombineDialog({
   );
 }
 
+/** The pull requests among members picked to split off. */
+const splitPulls = (refs: MemberRef[]) =>
+  refs.filter((r) => r.type === "pull_request").map((r) => Number(r.id));
+
 /** Names a new unit and picks the members that move to it. */
 function SplitDialog({
   unit,
@@ -441,6 +510,25 @@ function SplitDialog({
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const key = (ref: MemberRef) => `${ref.type}:${ref.id}`;
+  // Either side left with fewer than two pull requests to review is no unit.
+  const closed = unit.pull_requests.filter((p) => p.state === "closed").map((p) => p.number);
+  const moved = reviewed(
+    splitPulls(choices.filter((c) => picked.has(key(c.ref))).map((c) => c.ref)),
+    closed,
+  );
+  const kept = reviewed(
+    unit.pull_requests.map((p) => p.number).filter((n) => !moved.includes(n)),
+    closed,
+  );
+  const notes =
+    picked.size === 0
+      ? []
+      : [
+          kept.length < 2 ? leftAlone(kept) : "",
+          moved.length < 2
+            ? `The new unit holds ${moved.length === 1 ? `only #${moved[0]}` : "no pull request"}, so it is no unit.`
+            : "",
+        ].filter(Boolean);
   return (
     <FormDialog
       id="unit-split-title"
@@ -457,6 +545,11 @@ function SplitDialog({
       close={close}
     >
       <NameField label="New unit's name" name={name} setName={setName} />
+      {notes.map((note) => (
+        <p key={note} className="text-xs text-secondary">
+          {note}
+        </p>
+      ))}
       <ul className="upnext-merges" aria-label="Members to move">
         {choices.map(({ ref, label, done }) => (
           <li key={key(ref)}>

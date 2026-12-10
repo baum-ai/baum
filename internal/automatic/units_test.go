@@ -576,3 +576,19 @@ func TestUnitWithCommitsFollowsAutomaticCoverage(t *testing.T) {
 	h.pass()
 	h.want()
 }
+
+// A unit of one pull request is no unit and gets no review; once a second
+// joins, it is reviewed.
+func TestUnitIsReviewedOnceASecondPullRequestJoins(t *testing.T) {
+	h := newHarness(t)
+	unit, _ := withUnits(t, h)
+	open := h.authored("a1", "b1")
+	h.observe(open...)
+	h.reviewed[1], h.reviewed[2] = "a1", "b1"
+	unit([]int{1})
+	h.pass()
+	h.want()
+	unit([]int{1, 2})
+	h.pass()
+	h.want("org/repo#group@1@a1,2@b1:unit_changed")
+}

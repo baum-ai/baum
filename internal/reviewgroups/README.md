@@ -214,22 +214,25 @@ feature, a Linear issue), with pull requests as members.
   sessions and the features its members are in.
 - **A unit holds two or more pull requests.** A chosen unit of a scoper is
   shown as a unit only when its review would read at least two pull requests
-  (`MinMembers`): its open ones and its merged ones, not those closed
-  unmerged (states from `Store.Facts`; a pull request it does not know
-  counts). Commits without a pull request do not count. `Unit.isUnit` decides
-  it in one place and `Store.shown` applies it to every read that lists,
-  shows, reviews, approves or merges units (`Units` with no scoper,
-  `AllUnits`, `UnitsOfPullRequest`, `UnitsOfSession`, `Unit`,
-  `Reviewable`), so a chosen unit with fewer has no page, "Part of" line,
-  row, automatic review, approval or merge. It is still a candidate: the
+  (`MinMembers`): its open ones and, as its review reads them, its merged
+  ones with a saved review (`Store.Reviewed`, from the review index), not
+  those closed unmerged (states from `Store.Facts`; a pull request it does
+  not know counts). Commits without a pull request do not count.
+  `Unit.isUnit` decides it in one place and `Store.shown` applies it to every
+  read that lists, shows, reviews, approves or merges units (`Units` with no
+  scoper, `AllUnits`, `UnitsOfPullRequest`, `Unit`, `Reviewable`), and to
+  `Alternatives`, so a chosen unit with fewer has no page, "Part of" line,
+  row, automatic review, approval or merge, and one not chosen is offered
+  as no other grouping. A person's edit may leave a unit with fewer; it is
+  then no unit either. It is still a candidate: the
   chooser and a scoper's own reads see it, so a Linear issue's unit of one
   pull request still keeps that pull request out of its project's unit, and
   `ChosenOfPullRequest` returns it with the pull request's other chosen units
   for its own review's unit context (`assemble.UnitContext`). One with saved
   versions opens read only (`Store.Saved`).
-- `UnitsOfPullRequest` and `UnitsOfSession` look up the units a pull
-  request or a session is in; `Units` lists a repository's units of one
-  scoper, chosen or not, or the units of all; `RemovedUnits` lists a
+- `UnitsOfPullRequest` looks up the units a pull request is in; `Units`
+  lists a repository's units of one scoper, chosen or not, or the units of
+  all; `RemovedUnits` lists a
   scoper's removed units, which it can bring back.
 - **Group scopers.** Two scopers run beside the ones a repository turns on,
   and no setting removes their units: the stack scoper (`stack`, Stack groups) and
@@ -241,7 +244,7 @@ feature, a Linear issue), with pull requests as members.
   `List`, `Reviewable` without the unit) and keep a group's behaviour: a stack's overview, a person's
   group's combined review generated on request, neither generated
   automatically. The unit lookups (`Units` with no scoper, `AllUnits`,
-  `UnitsOfPullRequest`, `UnitsOfSession`) leave them out, so a pull request's
+  `UnitsOfPullRequest`) leave them out, so a pull request's
   "Part of" line and a review's unit context do not show a stack or group
   as a unit; `Unit` reads one by ID, as the merge dialog does.
 - A unit is **reviewed as a group** of its open pull requests (the
@@ -518,7 +521,7 @@ grouping more of the work wins."; `chosenOver` builds its first sentence,
 so a change to the winning unit can find these choices by it). Units that were not chosen are kept, with their IDs, and
 read only by their scoper and the chooser: every read that lists, shows,
 reviews, approves or merges units (`Units` with no scoper, `AllUnits`,
-`UnitsOfPullRequest`, `UnitsOfSession`, `Unit`, `Reviewable`) reads chosen
+`UnitsOfPullRequest`, `Unit`, `Reviewable`, `Alternatives`) reads chosen
 units of two or more pull requests alone, so the others get no list row, "Part of" line, automatic review,
 approval or merge. Saving a review reads any live unit, so a review
 that finishes after its unit lost the choice is kept. A unit no longer
@@ -856,8 +859,10 @@ person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answe
 `{"combined_into":{"id","title"}}` for a unit combined into one that is
 shown, a unit no longer shown that has saved versions (`Store.Saved`, without
 `alternatives`), `unit_removed` (404) for a unit removed otherwise that has no
-saved review version, so the app names it a unit, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
-live units not chosen that share a pull request or commit with it, oldest
+saved review version, so the app names it a unit, `not_a_unit` (404) for a
+live unit not shown without one, such as one left with fewer than two pull
+requests, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
+live units not chosen, of two or more pull requests, that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,
 with `chosen_over` when that is this one and `chosen_why` the rule that decided (none when a person's change decided).
 `POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and

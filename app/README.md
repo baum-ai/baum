@@ -1751,7 +1751,13 @@ open pull requests and narrowed by a filter on title or number; its members
 join this one, which keeps its name and review history, and it goes away)
 and **Split…**
 (name a new unit and pick the members that move to it, merged and closed
-pull requests marked, then go on to its page). Remove on each member (an
+pull requests marked, then go on to its page). A change that leaves this
+unit, a new one or the unit a pull request moves from with fewer than two
+pull requests to review (`leftAlone`: "#12 is left on its own, so this is
+no longer a unit") says so first: Remove of such a pull request asks in a
+dialog, Split notes it under the name, and the move dialog adds it. After
+it the page goes on to the pull request left (or Pull requests), or after a
+split to the new unit only when it holds two. Remove on each member (an
 issue key a pull request only names is no member) shows on hover or when its row has the focus. A name longer than
 80 characters is kept as typed and refused with how much it is over. The
 head's kind badge names the scoper that grouped the unit ("Grouped by Agent
@@ -1781,7 +1787,8 @@ hold any of its open pull requests, by number), then
 chosen unit, goes on to its page, where the unit left is one of its
 alternatives, and reads the lists again so their rows and "Part of" lines
 hold it. A unit page the list does not hold reads its group alone
-(`api/groups/<id>`): a unit no longer shown, not chosen or removed, that has
+(`api/groups/<id>`): a unit no longer shown, not chosen, removed or of fewer
+than two pull requests, that has
 saved reviews opens read only (`read_only`), saying so, with its saved
 reviews and members and no controls that change, approve, merge or review it. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,

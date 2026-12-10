@@ -201,7 +201,9 @@ func (h *UnitsAPI) units(w http.ResponseWriter, r *http.Request) {
 // unit combined into another. A unit no longer shown that has saved
 // versions (Store.Saved) is answered too, without alternatives: its page
 // shows its saved reviews, read only. Saved comes before unit_removed, so a
-// removed unit with saved reviews still opens.
+// removed unit with saved reviews still opens. A live unit not shown
+// without them, such as one left with fewer than two pull requests, is
+// not_a_unit (404).
 func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	u, err := h.Store.Unit(r.Context(), id)
@@ -228,6 +230,12 @@ func (h *UnitsAPI) unit(w http.ResponseWriter, r *http.Request) {
 			failure(w, http.StatusNotFound, "unit_removed", "The review unit was removed.")
 			return
 		case errors.Is(err, ErrUnitNotFound) || errors.Is(err, ErrNotFound):
+			// A unit left with fewer than two pull requests, or not chosen,
+			// without saved reviews is no unit now.
+			if live, _ := readUnits(r.Context(), h.Store.db, liveUnits, `id=? AND `+scoperUnits, id); len(live) > 0 {
+				failure(w, http.StatusNotFound, "not_a_unit", "The review unit is no longer a unit.")
+				return
+			}
 			failure(w, http.StatusNotFound, "not_found", "The review unit was not found.")
 			return
 		}

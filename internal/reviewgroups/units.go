@@ -103,8 +103,7 @@ type Unit struct {
 // ("Review together", or a stack group the person changed), or a unit of
 // another scoper the person changed (TakenFrom), which stays a unit. Groups
 // are read as groups (Get, List, Reviewable) and are left out of the unit
-// lookups (Units with no scoper, AllUnits, UnitsOfPullRequest,
-// UnitsOfSession).
+// lookups (Units with no scoper, AllUnits, UnitsOfPullRequest).
 const (
 	ScoperStack  = "stack"
 	ScoperManual = "manual"
@@ -574,12 +573,6 @@ func (s *Store) ChosenOfPullRequest(ctx context.Context, repository string, numb
 	return s.queryUnitsIn(ctx, shownUnits, `repository=? AND `+scoperUnits+` AND id IN (SELECT unit_id FROM unit_members WHERE type=? AND ref=?)`, strings.ToLower(strings.TrimSpace(repository)), string(ref.Type), ref.ID)
 }
 
-// UnitsOfSession returns the units (Unit.isUnit) root session id is in,
-// oldest first, but the group scopers'.
-func (s *Store) UnitsOfSession(ctx context.Context, id string) ([]Unit, error) {
-	return s.queryUnits(ctx, scoperUnits+` AND id IN (SELECT unit_id FROM unit_members WHERE type=? AND ref=?)`, string(MemberSession), id)
-}
-
 // RemovedUnits returns the units scoper made for repository that it no
 // longer returns, so it can bring one back by its ID (ReplaceUnits).
 func (s *Store) RemovedUnits(ctx context.Context, repository, scoper string) ([]Unit, error) {
@@ -597,9 +590,10 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 	return s.shown(ctx, units)
 }
 
-// shown keeps those of chosen units that are units (Unit.isUnit), reading
-// their pull requests' states once per repository (Facts). States that
-// cannot be read count every pull request, as without Facts.
+// shown keeps those of units that are units (Unit.isUnit), reading their
+// pull requests' states (Facts) and, with a merged one, which have a saved
+// review (Reviewed), once per repository. What cannot be read counts every
+// pull request, as without Facts or Reviewed.
 func (s *Store) shown(ctx context.Context, units []Unit) ([]Unit, error) {
 	pulls := map[string][]int{}
 	for _, u := range units {
@@ -607,10 +601,21 @@ func (s *Store) shown(ctx context.Context, units []Unit) ([]Unit, error) {
 			pulls[u.Repository] = append(pulls[u.Repository], numbers...)
 		}
 	}
-	states := map[string]map[int]string{}
+	counts := map[string]map[int]bool{}
 	for repository, numbers := range pulls {
 		slices.Sort(numbers)
 		facts, err := s.Facts(ctx, repository, slices.Compact(numbers), nil, nil)
+		if err == nil && s.Reviewed != nil && slices.ContainsFunc(numbers, func(n int) bool { return facts.Pulls[n].State == StateMerged }) {
+			var reviewed map[int]bool
+			if reviewed, err = s.Reviewed(ctx, repository); err == nil {
+				for n, f := range facts.Pulls {
+					if f.State == StateMerged && !reviewed[n] {
+						f.State = StateClosed
+						facts.Pulls[n] = f
+					}
+				}
+			}
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -618,28 +623,29 @@ func (s *Store) shown(ctx context.Context, units []Unit) ([]Unit, error) {
 			slog.Debug("review units: read members' states", "repository", repository, "error", err)
 			continue
 		}
-		states[repository] = map[int]string{}
+		counts[repository] = map[int]bool{}
 		for n, f := range facts.Pulls {
-			states[repository][n] = f.State
+			counts[repository][n] = f.State != StateClosed
 		}
 	}
-	return slices.DeleteFunc(units, func(u Unit) bool { return !u.isUnit(states[u.Repository]) }), nil
+	return slices.DeleteFunc(units, func(u Unit) bool { return !u.isUnit(counts[u.Repository]) }), nil
 }
 
-// isUnit reports whether u, a chosen unit, is a unit: a group, or a
-// scoper's unit whose review reads two or more pull requests, its open ones
-// and its merged ones as context. One closed unmerged does not count, by
-// states (Facts'; one not known counts). A chosen unit with fewer, commits
+// isUnit reports whether u is a unit: a group, or a scoper's unit whose
+// review reads two or more pull requests, its open ones and as context its
+// merged ones with a saved review. counts says whether each pull request
+// read counts (a closed unmerged one, or a merged one without a saved
+// review, does not); one not in it counts. A unit with fewer, commits
 // without a pull request beside them or not, is no unit: nothing lists,
 // shows, reviews, approves or merges it, while the chooser still weighs it
 // and its pull request's own review reads it (ChosenOfPullRequest).
-func (u Unit) isUnit(states map[int]string) bool {
+func (u Unit) isUnit(counts map[int]bool) bool {
 	if u.isGroup() {
 		return true
 	}
 	n := 0
 	for _, number := range u.PullRequests() {
-		if states[number] != StateClosed {
+		if counted, known := counts[number]; counted || !known {
 			n++
 		}
 	}

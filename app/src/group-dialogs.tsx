@@ -235,11 +235,12 @@ export function GroupMissing() {
   const id = url.search.get("group") ?? "";
   // Undefined while the daemon is asked where the unit went.
   const [into, setInto] = useState<{ id: string; title: string } | null>();
-  // The id was a unit's that was removed, not a group's.
-  const [removedUnit, setRemovedUnit] = useState(false);
+  // The id was a unit's that was removed, not a group's, or one that holds
+  // fewer than two pull requests now and so is no unit.
+  const [removedUnit, setRemovedUnit] = useState<"removed" | "not_a_unit" | null>(null);
   useEffect(() => {
     setInto(undefined);
-    setRemovedUnit(false);
+    setRemovedUnit(null);
     const abort = new AbortController();
     request<{ combined_into?: { id: string; title: string } }>(
       `api/units/${encodeURIComponent(id)}`,
@@ -252,7 +253,13 @@ export function GroupMissing() {
       })
       .catch((e) => {
         if (abort.signal.aborted) return;
-        setRemovedUnit(e instanceof LocalRequestError && e.code === "unit_removed");
+        setRemovedUnit(
+          e instanceof LocalRequestError && e.code === "unit_removed"
+            ? "removed"
+            : e instanceof LocalRequestError && e.code === "not_a_unit"
+              ? "not_a_unit"
+              : null,
+        );
         setInto(null);
       });
     return () => abort.abort();
@@ -308,7 +315,9 @@ export function GroupMissing() {
               </ViewerLink>
             }
           >
-            Its pull requests and saved reviews are kept.
+            {removedUnit === "not_a_unit"
+              ? "It holds fewer than two pull requests now, so it is no longer a unit. Its pull requests are kept."
+              : "Its pull requests and saved reviews are kept."}
           </Empty>
         )}
       </div>

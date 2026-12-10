@@ -115,8 +115,8 @@ func scope(t *testing.T, s *Store, scoper Scoper, repository string) []Unit {
 	return saved
 }
 
-// chosenByID, chosenOfSession and chosenIn read chosen units as Unit,
-// UnitsOfSession and Units with no scoper do, but of any number of pull
+// chosenByID, chosenOfSession and chosenIn read chosen units as Unit and
+// Units with no scoper do, or by session, but of any number of pull
 // requests: these tests follow scopers, sources, edits and the chooser,
 // whose units of one pull request the lookups leave out (Unit.isUnit).
 func chosenByID(ctx context.Context, s *Store, id string) (Unit, error) {
@@ -601,12 +601,6 @@ func TestOnlyWorkOfTwoPullRequestsIsAUnit(t *testing.T) {
 	}
 	if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", 1); len(got) != 0 {
 		t.Fatalf("units of #1 %v", unitIDs(got))
-	}
-	if got, _ := s.UnitsOfSession(ctx, "s1"); len(got) != 0 {
-		t.Fatalf("units of s1 %v", unitIDs(got))
-	}
-	if got, _ := s.UnitsOfSession(ctx, "s2"); !slices.Equal(unitIDs(got), []string{open.ID}) {
-		t.Fatalf("units of s2 %v", unitIDs(got))
 	}
 	// The pull request's own review still reads the unit it was chosen in.
 	if got, _ := s.ChosenOfPullRequest(ctx, "acme/widgets", 1); !slices.Equal(unitIDs(got), []string{one.ID}) {

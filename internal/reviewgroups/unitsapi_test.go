@@ -197,7 +197,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	}
 	// A unit the person's change took work from is one of its alternatives,
 	// chosen over by it with no rule to name.
-	docs, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Docs", Members: []Member{{Ref: PullRequestRef(7)}}}})
+	docs, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Docs", Members: []Member{{Ref: PullRequestRef(7)}, {Ref: PullRequestRef(33)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+dropped[1].ID+`"`) {
 		t.Errorf("removed unit with saved reviews: %d %s", rec.Code, rec.Body)
 	}
-	// A chosen unit of one pull request is no unit: not found, and read
+	// A chosen unit of one pull request is no unit: not a unit, and read
 	// only once it has saved reviews.
 	single, err := s.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "One", Members: []Member{{Ref: PullRequestRef(40)}}}})
 	if err != nil {
@@ -266,7 +266,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+single[0].ID, nil))
-	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_a_unit"`) {
 		t.Errorf("unit of one pull request: %d %s", rec.Code, rec.Body)
 	}
 	if err := s.Put(ctx, single[0].ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 40, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {

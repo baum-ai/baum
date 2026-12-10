@@ -7,16 +7,19 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/discovery"
 	"github.com/baum-ai/baum/internal/locallink"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewindex"
+	"github.com/baum-ai/baum/internal/uistate"
 )
 
 type fakeRegistry []repos.Repository
@@ -563,5 +566,124 @@ func TestACombinedUnitWithSavedReviewsIsNotOpenedReadOnly(t *testing.T) {
 	var v View
 	if err := json.Unmarshal(raw, &v); status != http.StatusOK || err != nil || !v.ReadOnly {
 		t.Fatalf("combined into a unit not shown: %d %s", status, raw)
+	}
+}
+
+// The lists, pages and approvals keep to units of two or more pull requests
+// a review reads: open ones, and merged ones with a saved review. A unit a
+// person's change leaves with one opens read only while it has saved
+// reviews, and is no unit otherwise; it is offered as no other grouping.
+func TestOnlyUnitsOfTwoPullRequestsAreListedOpenedAndApproved(t *testing.T) {
+	f := newAPI(t)
+	ctx := context.Background()
+	f.closed = map[int]bool{11: true}
+	reviewed := map[int]bool{}
+	f.store.Facts = func(_ context.Context, _ string, pulls []int, _, _ []string) (MemberFacts, error) {
+		out := MemberFacts{Pulls: map[int]PullFacts{}}
+		for _, n := range pulls {
+			switch {
+			case f.closed[n]:
+				out.Pulls[n] = PullFacts{State: StateClosed}
+			case n == 13:
+				out.Pulls[n] = PullFacts{State: StateMerged}
+			default:
+				out.Pulls[n] = PullFacts{State: "open"}
+			}
+		}
+		return out, nil
+	}
+	f.store.Reviewed = func(context.Context, string) (map[int]bool, error) { return reviewed, nil }
+	for n := 7; n <= 17; n++ {
+		f.heads[n] = "aaaaaaa"
+	}
+	pulls := func(numbers ...int) []Member {
+		out := []Member{}
+		for _, n := range numbers {
+			out = append(out, Member{Ref: PullRequestRef(n)})
+		}
+		return out
+	}
+	saved, err := f.store.ReplaceUnits(ctx, "acme/demo", "session", []Unit{
+		{Title: "Two open", Members: pulls(7, 8)},
+		{Title: "One", Members: pulls(9)},
+		{Title: "One closed", Members: pulls(10, 11)},
+		{Title: "One merged", Members: pulls(12, 13)},
+		{Title: "Reviewed", Members: pulls(14, 15)},
+		{Title: "Unreviewed", Members: pulls(16, 17)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]string{}
+	for _, u := range saved {
+		byTitle[u.Title] = u.ID
+	}
+	listed := func() []string {
+		t.Helper()
+		status, raw := f.do(t, http.MethodGet, "/api/groups", "")
+		var body struct {
+			Groups []View `json:"groups"`
+		}
+		if status != http.StatusOK || json.Unmarshal(raw, &body) != nil {
+			t.Fatalf("list %d %s", status, raw)
+		}
+		names := []string{}
+		for _, v := range body.Groups {
+			names = append(names, v.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	if got := listed(); !slices.Equal(got, []string{"Reviewed", "Two open", "Unreviewed"}) {
+		t.Fatalf("listed %v", got)
+	}
+	// The merged member counts once it has a saved review.
+	reviewed[13] = true
+	if got := listed(); !slices.Equal(got, []string{"One merged", "Reviewed", "Two open", "Unreviewed"}) {
+		t.Fatalf("listed with #13 reviewed %v", got)
+	}
+	f.api.Reviews = &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
+	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+byTitle["One"]+"/approve", `{"version":1}`); status != http.StatusNotFound {
+		t.Fatalf("approving a unit of one pull request: %d %s", status, raw)
+	}
+	// A person's change leaves "Reviewed" and "Unreviewed" with one pull
+	// request each: the first, with a saved review, opens read only; the
+	// other is no unit.
+	if err := f.store.Put(ctx, byTitle["Reviewed"], 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 14, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"Reviewed", "Unreviewed"} {
+		if status, raw := f.do(t, http.MethodPatch, "/api/groups/"+byTitle[title], `{"members":[`+map[string]string{"Reviewed": "14", "Unreviewed": "16"}[title]+`]}`); status != http.StatusOK {
+			t.Fatalf("leaving %s with one: %d %s", title, status, raw)
+		}
+	}
+	status, raw := f.do(t, http.MethodGet, "/api/groups/"+byTitle["Reviewed"], "")
+	var v View
+	if status != http.StatusOK || json.Unmarshal(raw, &v) != nil || !v.ReadOnly {
+		t.Fatalf("a unit left with one and saved reviews: %d %s", status, raw)
+	}
+	units := (&UnitsAPI{Store: f.store}).Handler()
+	rec := httptest.NewRecorder()
+	units.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+byTitle["Unreviewed"], nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_a_unit"`) {
+		t.Fatalf("a unit left with one: %d %s", rec.Code, rec.Body)
+	}
+	if got := listed(); !slices.Equal(got, []string{"One merged", "Two open"}) {
+		t.Fatalf("listed after the changes %v", got)
+	}
+	// Another grouping of one pull request is not offered.
+	if _, err := f.store.ReplaceUnits(ctx, "acme/demo", "time_window", []Unit{{Title: "Week", Members: pulls(7, 8)}, {Title: "Day", Members: pulls(7)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.ChooseUnits(ctx, "acme/demo", openPulls(7, 8)); err != nil {
+		t.Fatal(err)
+	}
+	two, err := f.store.Unit(ctx, byTitle["Two open"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternatives, err := f.store.Alternatives(ctx, two)
+	if err != nil || len(alternatives) != 1 || alternatives[0].Title != "Week" {
+		t.Fatalf("alternatives %+v %v", alternatives, err)
 	}
 }

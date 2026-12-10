@@ -35,6 +35,14 @@ func newUnitsCommand() *cobra.Command {
 					return err
 				}
 			}
+			// The decision log's pull request states leave out a unit whose
+			// pull requests closed unmerged, as the daemon does.
+			decisions, err := decisionlog.Open(path, decisionlog.OpenOptions{})
+			if err != nil {
+				return err
+			}
+			defer func() { _ = decisions.Close() }()
+			store.Facts = decisions.UnitFacts
 			units, err := store.Units(cmd.Context(), args[0], scoper)
 			if err != nil {
 				return err
@@ -43,7 +51,7 @@ func newUnitsCommand() *cobra.Command {
 			encoder.SetIndent("", "  ")
 			return encoder.Encode(units)
 		}}
-	cmd.Flags().String("scoper", "", "only the units this scoper made, chosen or not, such as session (default: every scoper's chosen units)")
+	cmd.Flags().String("scoper", "", "only the units this scoper made, chosen or not, such as session (default: every scoper's chosen units of two or more pull requests)")
 	cmd.Flags().String("run", "", "first run this scoper (session, linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones, and save its units, keeping the other scopers' units, then choose among them")
 	return cmd
 }
