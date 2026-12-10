@@ -164,11 +164,11 @@ expires, by a hard link that never replaces a message already waiting (a
 second message meanwhile gets 409 `message_waiting`), and first removes any
 inbox file older than twice its wait. Every second the plugin claims the
 messages of its sessions by renaming them to `<session id>.json.<pid>.taken`,
-prompts the session, and removes the claim once OpenCode accepted the prompt;
-a failed prompt puts the message back and an expired one is removed unsent.
-The daemon waits up to five seconds for the message and its claim to go: a
-message still there is withdrawn (410, the session is gone), a claim still
-there was accepted. A message for a session the plugin has not seen since its
+prompts the session, and renames the claim to `<session id>.json.<pid>.sent`
+once OpenCode accepted the prompt; a failed prompt puts the message back and an
+expired one is removed unsent. The daemon waits up to five seconds for that
+acknowledgement: a message still there is withdrawn (410, the session is
+gone), a claim still there is taken to go through. A message for a session the plugin has not seen since its
 server started (a restart) is looked up after 1.5 seconds, so the server that
 has seen it takes it first. `TestOpenCodePluginMatchesUserWideHooks` checks its
 dispatcher and events against `agenthookdefs`.

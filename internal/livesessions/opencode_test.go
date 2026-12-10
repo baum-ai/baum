@@ -98,7 +98,7 @@ func TestOpenCodeStoresStartBesideTheNamedOne(t *testing.T) {
 
 // plugin stands in for baum's OpenCode plugin: it claims the session's
 // message as the plugin does, holds the claim for hold (the prompt), then
-// removes it, or puts the message back when fail is set. It sends what it
+// acknowledges it, or puts the message back when fail is set. It sends what it
 // claimed.
 func plugin(t *testing.T, inbox string, hold time.Duration, fail bool) <-chan string {
 	t.Helper()
@@ -114,7 +114,7 @@ func plugin(t *testing.T, inbox string, hold time.Duration, fail bool) <-chan st
 				if fail {
 					_ = os.Rename(claim, message)
 				} else {
-					_ = os.Remove(claim)
+					_ = os.Rename(claim, message+".4242.sent")
 				}
 				taken <- string(body)
 				return

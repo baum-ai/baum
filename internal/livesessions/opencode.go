@@ -275,10 +275,10 @@ func (a *activityScan) openCodeStep(name string, raw json.RawMessage, at string)
 // The message is written to baum-inbox/<session id>.json beside the OpenCode
 // database the session's hooks named (else in OpenCode's data folder), with
 // the time it expires. The plugin claims it by renaming it to
-// <session id>.json.<pid>.taken, prompts the session, and removes the claim
-// once the prompt was accepted; a prompt that failed renames it back, and an
-// expired message is removed unsent. Send waits until the message and its
-// claim are gone. A message still waiting at the deadline is withdrawn and
+// <session id>.json.<pid>.taken, prompts the session, and renames the claim
+// to <session id>.json.<pid>.sent once the prompt was accepted; a prompt that
+// failed puts it back, and an expired message is removed unsent. Send waits
+// for that acknowledgement. A message still waiting at the deadline is withdrawn and
 // the session's agent taken to be gone; one still being prompted then went
 // through.
 type OpenCodeInbox struct {
@@ -340,6 +340,9 @@ func (o OpenCodeInbox) Send(ctx context.Context, id, text string) error {
 		// where this one is if that failed.
 		return errOpenCodeWaiting
 	}
+	// An acknowledgement left is an earlier message's, prompted after its
+	// Send stopped waiting.
+	acknowledged(inbox, id)
 	// A link, unlike a rename, never replaces a message already there.
 	if err := os.Link(temp.Name(), message); err != nil {
 		if errors.Is(err, fs.ErrExist) {
@@ -352,10 +355,7 @@ func (o OpenCodeInbox) Send(ctx context.Context, id, text string) error {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		_, err := os.Stat(message)
-		waiting := err == nil
-		claims, _ := filepath.Glob(filepath.Join(inbox, id+".json.*.taken"))
-		if !waiting && len(claims) == 0 {
+		if acknowledged(inbox, id) {
 			return nil
 		}
 		select {
@@ -366,13 +366,31 @@ func (o OpenCodeInbox) Send(ctx context.Context, id, text string) error {
 		}
 		// Withdraw it; one taken meanwhile went through, or is going through.
 		if err := os.Remove(message); errors.Is(err, os.ErrNotExist) {
-			return nil
+			if acknowledged(inbox, id) {
+				return nil
+			}
+			if claims, _ := filepath.Glob(filepath.Join(inbox, id+".json.*.taken")); len(claims) > 0 {
+				return nil
+			}
+			// Neither sent nor being prompted: it expired unsent, or a failed
+			// prompt has just put it back.
+			_ = os.Remove(message)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return ErrAgentGone
 	}
+}
+
+// acknowledged reports, and removes, the plugin's acknowledgement that the
+// session's message was prompted.
+func acknowledged(inbox, id string) bool {
+	acks, _ := filepath.Glob(filepath.Join(inbox, id+".json.*.sent"))
+	for _, ack := range acks {
+		_ = os.Remove(ack)
+	}
+	return len(acks) > 0
 }
 
 // sweepOpenCodeInbox removes the messages, claims and temporary files of the
@@ -385,7 +403,7 @@ func sweepOpenCodeInbox(inbox string, stale time.Time) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".taken") && !strings.HasSuffix(name, ".tmp") {
+		if !strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".taken") && !strings.HasSuffix(name, ".sent") && !strings.HasSuffix(name, ".tmp") {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(stale) {

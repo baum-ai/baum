@@ -316,8 +316,8 @@ async function setup(ctx) {
 
   // takeMessages prompts this server's sessions with the messages the baum
   // app left for them. A message is claimed by renaming it, so only one
-  // server takes it; the claim is removed once OpenCode accepted the prompt,
-  // and a prompt that failed puts the message back, which baum withdraws
+  // server takes it; the claim is renamed to a .sent acknowledgement once
+  // OpenCode accepted the prompt, and a prompt that failed puts the message back, which baum withdraws
   // when nothing takes it. A message past its expiry is removed unsent. A
   // session this server has not seen since it started (it restarted) is
   // looked up, once the server that has seen it had its chance.
@@ -351,7 +351,8 @@ async function setup(ctx) {
         }
         // Not awaited: one session's prompt does not hold the others'.
         Promise.resolve().then(() => ctx.session.prompt({ sessionID: s.id, text })).then(() => {
-          try { unlinkSync(claimed) } catch {}
+          // Acknowledged: baum reports the message sent only on this.
+          try { renameSync(claimed, message + "." + process.pid + ".sent") } catch {}
         }, () => {
           // Back where baum looks, unless another message took its place.
           try { linkSync(claimed, message) } catch {}
