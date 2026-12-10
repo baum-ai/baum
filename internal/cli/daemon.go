@@ -668,17 +668,17 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				unitScopers = &decisionlog.UnitScopers{Registry: registry, Store: decisionStore, Units: groups, Log: log,
 					Session: &decisionlog.SessionScoper{Scopes: scopes, Units: groups},
 					Others: map[string]decisionlog.UnitRunner{
-						decisionlog.LinearIssueScoperName:   &decisionlog.LinearScoper{Store: decisionStore, Units: groups, Linear: linearProvider},
-						decisionlog.LinearProjectScoperName: &decisionlog.LinearScoper{Project: true, Store: decisionStore, Units: groups, Linear: linearProvider},
-						decisionlog.WindowScoperName: &decisionlog.WindowScoper{Store: decisionStore, Units: groups, Registry: registry, Cycles: linearProvider, Issues: linearProvider,
+						decisionlog.IssueScoperName:   &decisionlog.IssueScoper{Store: decisionStore, Units: groups, Tracker: linearTracker{linearProvider}},
+						decisionlog.ProjectScoperName: &decisionlog.IssueScoper{Project: true, Store: decisionStore, Units: groups, Tracker: linearTracker{linearProvider}},
+						decisionlog.WindowScoperName: &decisionlog.WindowScoper{Store: decisionStore, Units: groups, Registry: registry, Cycles: linearProvider, Issues: linearTracker{linearProvider},
 							Mainline: decisionlog.LocalMainline(registry)},
 						decisionlog.FeatureScoperName: &decisionlog.FeatureScoper{Store: decisionStore, Units: groups},
 					}}
-				// A repository with a Linear scoper on gets its Linear units
+				// A repository with an issue scoper on gets its issue units
 				// once Linear connects.
 				scopers := unitScopers
 				linearProvider.Connected = func() {
-					refreshUnits(ctx, registry, scopers, true, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
+					refreshUnits(ctx, registry, scopers, true, decisionlog.IssueScoperName, decisionlog.ProjectScoperName, decisionlog.WindowScoperName)
 				}
 				// Disconnecting it removes them until it connects again.
 				linearProvider.Disconnected = func() {

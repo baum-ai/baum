@@ -45,7 +45,7 @@ func TestChooseScoring(t *testing.T) {
 		chosen []string
 	}{{
 		name:   "the firmer link wins at equal coverage",
-		units:  []Unit{candidate("p", "linear_project", "Project", 1, 2), candidate("i", "linear_issue", "Issue", 1, 2)},
+		units:  []Unit{candidate("p", "project", "Project", 1, 2), candidate("i", "issue", "Issue", 1, 2)},
 		open:   openPulls(1, 2),
 		chosen: []string{"i"},
 	}, {
@@ -68,15 +68,15 @@ func TestChooseScoring(t *testing.T) {
 	}, {
 		name: "an issue unit wins over its project unit, even with one pull request",
 		units: []Unit{
-			candidate("i", "linear_issue", "Issue", 1),
-			candidate("p", "linear_project", "Project", 1, 2, 3, 4, 5, 6),
+			candidate("i", "issue", "Issue", 1),
+			candidate("p", "project", "Project", 1, 2, 3, 4, 5, 6),
 		},
 		open:   openPulls(1, 2, 3, 4, 5, 6),
 		chosen: []string{"i"},
 	}, {
 		name: "a whole unit holding all of a firmer unit's work and more wins",
 		units: []Unit{
-			candidate("i", "linear_issue", "Issue", 1),
+			candidate("i", "issue", "Issue", 1),
 			candidate("f", "feature", "Feature", 1, 2),
 		},
 		open:   openPulls(1, 2),
@@ -85,7 +85,7 @@ func TestChooseScoring(t *testing.T) {
 		name: "a project holding all of a feature's work and more wins",
 		units: []Unit{
 			candidate("f", "feature", "Feature", 1, 2),
-			candidate("p", "linear_project", "Project", 1, 2, 3),
+			candidate("p", "project", "Project", 1, 2, 3),
 		},
 		open:   openPulls(1, 2, 3),
 		chosen: []string{"p"},
@@ -93,16 +93,16 @@ func TestChooseScoring(t *testing.T) {
 		name: "a project holding all of a session's work and more wins",
 		units: []Unit{
 			candidate("s", "session", "Session", 1, 2),
-			candidate("p", "linear_project", "Project", 1, 2, 3),
+			candidate("p", "project", "Project", 1, 2, 3),
 		},
 		open:   openPulls(1, 2, 3),
 		chosen: []string{"p"},
 	}, {
 		name: "a project holding an issue unit's work is not raised by holding more",
 		units: []Unit{
-			candidate("i", "linear_issue", "Issue", 1),
+			candidate("i", "issue", "Issue", 1),
 			candidate("f", "feature", "Feature", 1, 2),
-			candidate("p", "linear_project", "Project", 1, 2, 3),
+			candidate("p", "project", "Project", 1, 2, 3),
 		},
 		open:   openPulls(1, 2, 3),
 		chosen: []string{"f"},
@@ -110,14 +110,14 @@ func TestChooseScoring(t *testing.T) {
 		name: "a split loses to the whole",
 		units: []Unit{
 			candidate("f", "feature", "Sync (1 of 3)", 1, 2, 3, 4, 5, 6, 7, 8),
-			candidate("p", "linear_project", "Sync", 1, 2, 3, 4, 5, 6, 7, 8),
+			candidate("p", "project", "Sync", 1, 2, 3, 4, 5, 6, 7, 8),
 		},
 		open:   openPulls(1, 2, 3, 4, 5, 6, 7, 8),
 		chosen: []string{"p"},
 	}, {
 		name: "a catch-all project loses to the features it packs",
 		units: []Unit{
-			candidate("p", "linear_project", "Sync: Store and 2 more", 1, 2, 3, 4),
+			candidate("p", "project", "Sync: Store and 2 more", 1, 2, 3, 4),
 			candidate("a", "feature", "Store", 1, 2),
 			candidate("b", "feature", "Blobs", 3, 4),
 		},
@@ -127,7 +127,7 @@ func TestChooseScoring(t *testing.T) {
 		name: "done work stays in one unit without keeping open work out",
 		units: []Unit{
 			candidate("a", "session", "A", 1),
-			candidate("b", "linear_issue", "B", 2),
+			candidate("b", "issue", "B", 2),
 			candidate("c", "feature", "C", 2, 3),
 			candidate("e", "time_window", "E", 2),
 			{ID: "d", Scoper: "session", Title: "Sessions alone", Members: []Member{{Ref: SessionRef("s")}}},
@@ -158,8 +158,8 @@ func TestChooseScoring(t *testing.T) {
 }
 
 func TestChooseRecordsWhy(t *testing.T) {
-	got := Choose([]Unit{candidate("p", "linear_project", "Project", 1, 2), candidate("i", "linear_issue", "Issue", 1, 2)}, openPulls(1, 2))
-	if got[1].Choice != `Chosen over "Project" (Linear project).` || got[0].Choice != `"Issue" (Linear issue) was chosen over it. A Linear issue wins over its project.` {
+	got := Choose([]Unit{candidate("p", "project", "Project", 1, 2), candidate("i", "issue", "Issue", 1, 2)}, openPulls(1, 2))
+	if got[1].Choice != `Chosen over "Project" (project).` || got[0].Choice != `"Issue" (issue) was chosen over it. An issue wins over its project.` {
 		t.Fatalf("choices %q, %q", got[0].Choice, got[1].Choice)
 	}
 	if again := Choose(got, openPulls(1, 2)); !slices.Equal(chosenIDs(again), []string{"i"}) || again[1].Choice != got[1].Choice {
@@ -171,7 +171,7 @@ func TestChooseKeepsTheCurrentChoice(t *testing.T) {
 	// The project unit holds one open pull request more than the feature:
 	// enough to win a fresh choice, not to replace the feature.
 	// A new unit is stored chosen, without a choice: it gets no bonus.
-	project := candidate("p", "linear_project", "Project", 1, 2, 3, 4, 5)
+	project := candidate("p", "project", "Project", 1, 2, 3, 4, 5)
 	feature := candidate("f", "feature", "Feature", 1, 2, 3, 6)
 	feature.Choice = "No other unit holds its work."
 	if got := Choose([]Unit{project, feature}, openPulls(1, 2, 3, 4, 5, 6)); !slices.Equal(chosenIDs(got), []string{"f"}) {
@@ -183,7 +183,7 @@ func TestChooseKeepsTheCurrentChoice(t *testing.T) {
 	}
 	feature.Choice = "No other unit holds its work."
 	// A clearly better unit replaces the current one.
-	issue := candidate("i", "linear_issue", "Issue", 1, 2, 3, 4, 5)
+	issue := candidate("i", "issue", "Issue", 1, 2, 3, 4, 5)
 	if got := Choose([]Unit{project, feature, issue}, openPulls(1, 2, 3, 4, 5, 6)); !slices.Equal(chosenIDs(got), []string{"i"}) {
 		t.Fatalf("chosen %v, want the issue", chosenIDs(got))
 	}
@@ -199,11 +199,11 @@ func TestChooseAPersonsUnitWins(t *testing.T) {
 	window := candidate("w", "time_window", "Window", 5, 6)
 	merged := candidate("f", "feature", "Merged", 5)
 	person.Members = append(person.Members, Member{Ref: PullRequestRef(5)})
-	got := Choose([]Unit{candidate("i", "linear_issue", "Issue", 1, 2), person, other, candidate("s", "session", "Session", 4), window, merged}, openPulls(1, 2, 3, 4, 6))
+	got := Choose([]Unit{candidate("i", "issue", "Issue", 1, 2), person, other, candidate("s", "session", "Session", 4), window, merged}, openPulls(1, 2, 3, 4, 6))
 	if ids := chosenIDs(got); !slices.Equal(ids, []string{"m", "m2", "s", "w"}) {
 		t.Fatalf("chosen %v", ids)
 	}
-	if got[1].Choice != `A person changed it. Chosen over "Issue" (Linear issue), "Merged" (feature).` {
+	if got[1].Choice != `A person changed it. Chosen over "Issue" (issue), "Merged" (feature).` {
 		t.Fatalf("choice %q", got[1].Choice)
 	}
 }
@@ -211,11 +211,11 @@ func TestChooseAPersonsUnitWins(t *testing.T) {
 func TestChosenUnitsAreTheOnlyOnesShown(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	issue, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_issue", []Unit{{Title: "Issue", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}}})
+	issue, err := s.ReplaceUnits(ctx, "acme/widgets", "issue", []Unit{{Title: "Issue", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_project", []Unit{{Title: "Project", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}}})
+	project, err := s.ReplaceUnits(ctx, "acme/widgets", "project", []Unit{{Title: "Project", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestChosenUnitsAreTheOnlyOnesShown(t *testing.T) {
 		t.Fatalf("choice %q", listed[0].Choice)
 	}
 	// The scoper still reads its unit, not chosen, so it keeps its ID.
-	if own, _ := s.Units(ctx, "acme/widgets", "linear_project"); len(own) != 1 || own[0].Chosen {
+	if own, _ := s.Units(ctx, "acme/widgets", "project"); len(own) != 1 || own[0].Chosen {
 		t.Fatalf("the project scoper's units %+v", own)
 	}
 	if _, err := chosenByID(ctx, s, project[0].ID); !errors.Is(err, ErrUnitNotFound) {
@@ -286,8 +286,8 @@ func TestUsingAnotherGrouping(t *testing.T) {
 	}
 	rerun := func() {
 		t.Helper()
-		run("linear_issue")
-		run("linear_project")
+		run("issue")
+		run("project")
 		if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2)); err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +298,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 			t.Fatalf("units of #1 %v, want %s", unitIDs(got), want)
 		}
 	}
-	issue, project := run("linear_issue")[0], run("linear_project")[0]
+	issue, project := run("issue")[0], run("project")[0]
 	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2)); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 		t.Fatal(err)
 	}
 	chosen, _ := chosenByID(ctx, s, issue.ID)
-	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"linear_issue" (Linear issue) was chosen over it. A Linear issue wins over its project.` {
+	if alts, err := s.Alternatives(ctx, chosen); err != nil || !slices.Equal(unitIDs(alts), []string{project.ID}) || alts[0].Choice != `"issue" (issue) was chosen over it. An issue wins over its project.` {
 		t.Fatalf("alternatives %+v %v", alts, err)
 	}
 
@@ -315,7 +315,7 @@ func TestUsingAnotherGrouping(t *testing.T) {
 	}
 	shown(project.ID)
 	used, err := chosenByID(ctx, s, project.ID)
-	if err != nil || used.Scoper != ScoperManual || used.TakenFrom != "linear_project" {
+	if err != nil || used.Scoper != ScoperManual || used.TakenFrom != "project" {
 		t.Fatalf("used unit %+v %v", used, err)
 	}
 	if alts, _ := s.Alternatives(ctx, used); !slices.Equal(unitIDs(alts), []string{issue.ID}) {
@@ -354,9 +354,9 @@ func TestChooseLeavesAPersonsUnitTheyChoseAgainst(t *testing.T) {
 	before := candidate("m", ScoperManual, "Mine before", 1, 2)
 	before.TakenFrom, before.Chosen, before.Choice = "feature", false, `"Between" (sprint, yours) was chosen over it. A unit a person changed wins.`
 	between := candidate("b", ScoperManual, "Between", 1, 2)
-	between.TakenFrom, between.Chosen, between.Choice = "time_window", false, `"Mine now" (Linear issue, yours) was chosen over it. A unit a person changed wins.`
+	between.TakenFrom, between.Chosen, between.Choice = "time_window", false, `"Mine now" (issue, yours) was chosen over it. A unit a person changed wins.`
 	now := candidate("n", ScoperManual, "Mine now", 1, 2)
-	now.TakenFrom = "linear_issue"
+	now.TakenFrom = "issue"
 	// One whose open work is done names no unit.
 	done := candidate("d", ScoperManual, "Done", 3)
 	done.TakenFrom, done.Chosen, done.Choice = "session", false, before.Choice
@@ -374,7 +374,7 @@ func TestChooseLeavesAPersonsUnitTheyChoseAgainst(t *testing.T) {
 func TestChooseKeepsTheChoiceOfAUnitWithNoOpenWork(t *testing.T) {
 	session := candidate("s", "session", "Session", 1, 2, 3)
 	session.Choice = "No other unit holds its work."
-	issue := candidate("i", "linear_issue", "Issue", 3)
+	issue := candidate("i", "issue", "Issue", 3)
 	lost := candidate("l", "feature", "Lost", 1)
 	lost.Chosen, lost.Choice = false, `"Session" (agent session) was chosen over it. The firmer link wins: agent session.`
 	got := Choose([]Unit{session, issue, lost}, openPulls())
@@ -489,7 +489,7 @@ func TestAlternativesShareOpenWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issue, err := s.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "Issue C", Members: pullMembers(5, 6)}})
+	issue, err := s.ReplaceUnits(ctx, "acme/demo", "issue", []Unit{{Title: "Issue C", Members: pullMembers(5, 6)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,19 +548,19 @@ func TestChooseNamesTheDecidingRule(t *testing.T) {
 		lost  string
 		rule  string
 	}{
-		{"firmer", []Unit{candidate("f", "feature", "F", 1, 2), candidate("i", "linear_issue", "I", 1, 2)}, "f", "The firmer link wins: Linear issue."},
-		{"issue over project", []Unit{candidate("i", "linear_issue", "I", 1), candidate("p", "linear_project", "P", 1, 2, 3, 4, 5)}, "p", "A Linear issue wins over its project."},
-		{"holds all", []Unit{candidate("i", "linear_issue", "I", 1), candidate("f", "feature", "F", 1, 2)}, "i", "A unit holding all of another's open work and more wins."},
-		{"project without size", []Unit{candidate("p", "linear_project", "P", 1, 2, 3, 4, 5, 6), candidate("i", "linear_issue", "I", 6), candidate("f", "feature", "F", 2, 3)}, "p", "A Linear project wins nothing by size over work its issues' units hold."},
-		{"sprint without size", []Unit{candidate("w", "time_window", "W", 1, 2, 3, 4, 5, 6), candidate("i", "linear_issue", "I", 6), candidate("f", "feature", "F", 2, 3)}, "w", "A sprint wins nothing by size over work a firmer unit holds."},
-		{"cut", []Unit{candidate("s", "feature", "F (1 of 2)", 1, 2), candidate("p", "linear_project", "P", 1, 3)}, "s", "A unit cut by count or time loses to a whole unit."},
-		{"catch-all", []Unit{candidate("c", "linear_project", "P and 2 more", 1, 2), candidate("f", "feature", "F", 1, 3)}, "c", "A Linear project packing several issues loses to a narrower unit."},
-		{"more work", []Unit{candidate("i", "linear_issue", "I", 1, 2), candidate("f", "feature", "F", 2, 3, 4, 5)}, "i", "The unit grouping more of the work wins."},
+		{"firmer", []Unit{candidate("f", "feature", "F", 1, 2), candidate("i", "issue", "I", 1, 2)}, "f", "The firmer link wins: issue."},
+		{"issue over project", []Unit{candidate("i", "issue", "I", 1), candidate("p", "project", "P", 1, 2, 3, 4, 5)}, "p", "An issue wins over its project."},
+		{"holds all", []Unit{candidate("i", "issue", "I", 1), candidate("f", "feature", "F", 1, 2)}, "i", "A unit holding all of another's open work and more wins."},
+		{"project without size", []Unit{candidate("p", "project", "P", 1, 2, 3, 4, 5, 6), candidate("i", "issue", "I", 6), candidate("f", "feature", "F", 2, 3)}, "p", "A project wins nothing by size over work its issues' units hold."},
+		{"sprint without size", []Unit{candidate("w", "time_window", "W", 1, 2, 3, 4, 5, 6), candidate("i", "issue", "I", 6), candidate("f", "feature", "F", 2, 3)}, "w", "A sprint wins nothing by size over work a firmer unit holds."},
+		{"cut", []Unit{candidate("s", "feature", "F (1 of 2)", 1, 2), candidate("p", "project", "P", 1, 3)}, "s", "A unit cut by count or time loses to a whole unit."},
+		{"catch-all", []Unit{candidate("c", "project", "P and 2 more", 1, 2), candidate("f", "feature", "F", 1, 3)}, "c", "A project packing several issues loses to a narrower unit."},
+		{"more work", []Unit{candidate("i", "issue", "I", 1, 2), candidate("f", "feature", "F", 2, 3, 4, 5)}, "i", "The unit grouping more of the work wins."},
 		{"chosen before", []Unit{candidate("a", "feature", "After", 1, 2), sticky}, "a", "The unit chosen before stays."},
 		// The bonus outweighs more work of a firmer unit, and a firmer link
 		// with less work. (A feature holding all of the session's work would
 		// win by holding it all.)
-		{"chosen before over more work", []Unit{stickyFeature, candidate("l", "linear_issue", "L", 1, 5)}, "l", "The unit chosen before stays."},
+		{"chosen before over more work", []Unit{stickyFeature, candidate("l", "issue", "L", 1, 5)}, "l", "The unit chosen before stays."},
 		{"chosen before over a firmer link", []Unit{stickySession, candidate("l", "feature", "L", 1, 3, 6)}, "l", "The unit chosen before stays."},
 		{"made first", []Unit{later, candidate("e", "feature", "Earlier", 1, 2)}, "l", "The unit made first wins."},
 		{"same rank", []Unit{candidate("y", "feature", "Y", 1, 2), candidate("x", "feature", "X", 1, 3)}, "y", "Both rank the same; the choice keeps to one."},
@@ -585,7 +585,7 @@ func TestUsingAGroupingAgainRenamesWhatTheKeptUnitsLostTo(t *testing.T) {
 	s := openStore(t)
 	pulls := []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}}
 	var ids []string
-	for _, scoper := range []string{"linear_issue", "session", "feature"} {
+	for _, scoper := range []string{"issue", "session", "feature"} {
 		saved, err := s.ReplaceUnits(ctx, "acme/widgets", scoper, []Unit{{Title: scoper, Members: pulls}})
 		if err != nil {
 			t.Fatal(err)
@@ -627,10 +627,10 @@ func TestUsingAGroupingAgainRenamesWhatTheKeptUnitsLostTo(t *testing.T) {
 // gone; of two chosen ones sharing done work, one stays chosen; a firmer
 // one chosen before keeps its done work by that rule, not by firmness.
 func TestChooseSettledUnitsKeepDoneWorkInOneUnit(t *testing.T) {
-	issue := candidate("i", "linear_issue", "Issue", 1, 2)
+	issue := candidate("i", "issue", "Issue", 1, 2)
 	issue.Choice = "No other unit holds its work."
 	session := candidate("s", "session", "Session", 1, 2)
-	session.Chosen, session.Choice = false, chosenOver(issue)+" The firmer link wins: Linear issue."
+	session.Chosen, session.Choice = false, chosenOver(issue)+" The firmer link wins: issue."
 	if got := Choose([]Unit{issue, session}, openPulls()); !slices.Equal(chosenIDs(got), []string{"i"}) {
 		t.Fatalf("with its winner: %v", chosenIDs(got))
 	}
@@ -642,14 +642,14 @@ func TestChooseSettledUnitsKeepDoneWorkInOneUnit(t *testing.T) {
 	both := candidate("s", "session", "Session", 2, 3)
 	both.Choice = "No other unit holds its work."
 	got := Choose([]Unit{both, issue}, openPulls())
-	if !slices.Equal(chosenIDs(got), []string{"i"}) || got[0].Choice != chosenOver(issue)+" The firmer link wins: Linear issue." {
+	if !slices.Equal(chosenIDs(got), []string{"i"}) || got[0].Choice != chosenOver(issue)+" The firmer link wins: issue." {
 		t.Fatalf("two chosen: %+v", got)
 	}
 	// A project chosen before keeps its done work from a new, firmer issue
 	// unit: done work stays where it was chosen.
-	project := candidate("p", "linear_project", "Project", 4)
+	project := candidate("p", "project", "Project", 4)
 	project.Choice = "No other unit holds its work."
-	got = Choose([]Unit{project, candidate("n", "linear_issue", "New issue", 4)}, openPulls())
+	got = Choose([]Unit{project, candidate("n", "issue", "New issue", 4)}, openPulls())
 	if !slices.Equal(chosenIDs(got), []string{"p"}) || got[1].Choice != chosenOver(project)+" The unit chosen before stays." {
 		t.Fatalf("less firm: %+v", got)
 	}

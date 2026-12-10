@@ -10,13 +10,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
 
 // UnitRunner scopes one repository's review units and saves them;
-// *SessionScoper and *LinearScoper are ones.
+// *SessionScoper and *IssueScoper are ones.
 type UnitRunner interface {
 	Run(ctx context.Context, repository string) error
 }
@@ -50,8 +49,8 @@ type UnitScopers struct {
 }
 
 // Failures returns the scopers of repository whose last run failed, with
-// what failed, by name; a run that succeeds, or skips a Linear scoper while
-// Linear is not connected, clears its scoper's.
+// what failed, by name; a run that succeeds, or skips an issue scoper while
+// the issue tracker is not connected, clears its scoper's.
 func (u *UnitScopers) Failures(repository string) map[string]string {
 	u.failedMu.Lock()
 	defer u.failedMu.Unlock()
@@ -63,7 +62,7 @@ func (u *UnitScopers) ran(repository, name string, err error) {
 	u.failedMu.Lock()
 	defer u.failedMu.Unlock()
 	repository = strings.ToLower(repository)
-	if err == nil || errors.Is(err, linear.ErrNotConnected) {
+	if err == nil || errors.Is(err, ErrTrackerNotConnected) {
 		delete(u.failed[repository], name)
 		return
 	}
@@ -155,9 +154,9 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 // after a change does, so another run in between hides no newly turned-on
 // scoper from it. Every run goes through it, so a settings change between reading
 // and removing cannot remove a scoper's units it turned on again. Then it
-// chooses among the units (reviewgroups.Choose). A Linear
-// scoper while Linear is not connected is skipped; a scoper that fails
-// otherwise, such as on a failed Linear request, keeps its units as they
+// chooses among the units (reviewgroups.Choose). An issue
+// scoper while the issue tracker is not connected is skipped; a scoper that
+// fails otherwise, such as on a failed tracker request, keeps its units as they
 // are, and the others still run.
 func (u *UnitScopers) run(ctx context.Context, repository string, record bool, due func(unitState) []string) error {
 	u.mu.Lock()
@@ -190,12 +189,12 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 		if runner == nil {
 			continue
 		}
-		// Connecting Linear runs its scopers (the daemon's Refresh).
+		// Connecting the issue tracker runs its scopers (the daemon's Refresh).
 		err := runner.Run(ctx, repository)
 		if !errors.Is(ctx.Err(), context.Canceled) {
 			u.ran(repository, name, err)
 		}
-		if err != nil && !errors.Is(err, linear.ErrNotConnected) {
+		if err != nil && !errors.Is(err, ErrTrackerNotConnected) {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
@@ -212,14 +211,15 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 	return errors.Join(append(errs, u.choose(ctx, repository, units))...)
 }
 
-// LinearScopers are the scopers of Linear's levels, whose units a Linear
-// disconnect removes (Disconnected).
-var LinearScopers = []string{LinearIssueScoperName, LinearProjectScoperName}
+// TrackerScopers are the scopers of the issue tracker's levels, whose units
+// a tracker disconnect removes (Disconnected).
+var TrackerScopers = []string{IssueScoperName, ProjectScoperName}
 
-// Disconnected removes the units of the Linear scopers of a repository
-// after a person disconnected Linear, as the Linear levels make no units
+// Disconnected removes the units of the issue scopers of a repository
+// after a person disconnected the issue tracker, as they make no units
 // until it is connected again; connecting runs them, and their units come
-// back under their IDs. Linear only needing reconnecting removes nothing.
+// back under their IDs. The tracker only needing reconnecting removes
+// nothing.
 func (u *UnitScopers) Disconnected(ctx context.Context, repository string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -228,7 +228,7 @@ func (u *UnitScopers) Disconnected(ctx context.Context, repository string) error
 		return err
 	}
 	removed := false
-	for _, name := range LinearScopers {
+	for _, name := range TrackerScopers {
 		current, err := u.Units.Units(ctx, repository, name)
 		if err != nil {
 			return err
@@ -326,11 +326,11 @@ func (u *UnitScopers) EnsureUnits(ctx context.Context, repository string, sessio
 
 // RefreshScopers are the scopers the daemon runs every 15 minutes when they
 // are on: sprints move on with time, features with the feature log, and
-// Linear units with the pull requests naming their issues.
-var RefreshScopers = []string{WindowScoperName, FeatureScoperName, LinearIssueScoperName, LinearProjectScoperName}
+// issue units with the pull requests naming their issues.
+var RefreshScopers = []string{WindowScoperName, FeatureScoperName, IssueScoperName, ProjectScoperName}
 
 // Refresh runs the scopers of always that the repository turns on and, when
-// changed (its settings changed, or Linear connected), those turned on
+// changed (its settings changed, or the issue tracker connected), those turned on
 // since the last such refresh, or before one, that have no units, the
 // sprint scoper when the sprint length may have changed, and the session
 // scoper when session scope may have turned on, so its unit calls are made;

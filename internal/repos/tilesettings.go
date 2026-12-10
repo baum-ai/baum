@@ -56,6 +56,14 @@ func checkedTiles(t *TileSettings) (*TileSettings, error) {
 // them tidied, or an error wrapping ErrInvalidSettings whose message is the
 // reason.
 func (s Settings) Checked() (Settings, error) {
+	// An older app sends the scopers' earlier names.
+	s.UnitScoper = CurrentUnitScoper(s.UnitScoper)
+	if s.UnitScopers != nil {
+		s.UnitScopers = slices.Clone(s.UnitScopers)
+		for i, name := range s.UnitScopers {
+			s.UnitScopers[i] = CurrentUnitScoper(name)
+		}
+	}
 	for _, name := range append([]string{s.UnitScoper}, s.UnitScopers...) {
 		if name != "" && !slices.Contains(UnitScopers, name) {
 			return s, fmt.Errorf("%w: %q is not a review unit scoper: one of %s", ErrInvalidSettings, name, strings.Join(UnitScopers, ", "))

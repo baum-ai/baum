@@ -257,7 +257,7 @@ func TestUnitContextReadsAUnitOfOnePullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = units.Close() })
-	if _, err := units.ReplaceUnits(ctx, "o/r", "linear_issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFix, Title: "Fix login", Intent: "Login fails on Safari.",
+	if _, err := units.ReplaceUnits(ctx, "o/r", "issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFix, Title: "Fix login", Intent: "Login fails on Safari.",
 		Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(10)}, {Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-1"}}}}}); err != nil {
 		t.Fatal(err)
 	}

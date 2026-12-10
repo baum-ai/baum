@@ -13,7 +13,8 @@ The loopback listener runs only during sign-in, for up to five minutes. The
 daemon stores the selected workspace and rotating credential together under
 `baum.linear.app` in the OS credential store. Disconnect clears the local
 credential and issue cache, and then calls `Disconnected`, which the daemon
-uses to remove the Linear scopers' units; an authorization that only needs
+uses to remove the issue scopers' units (Linear is the issue tracker
+they read, through the daemon's adapter to `decisionlog.IssueTracker`); an authorization that only needs
 reconnecting, or a locked credential store, does not. To revoke the grant at Linear, remove baum in
 Linear's application settings.
 

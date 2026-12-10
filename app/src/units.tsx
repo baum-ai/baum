@@ -172,7 +172,7 @@ export const kindLabel: Record<string, string> = {
 };
 
 /** What a "Part of" line's badge says of a unit: what grouped it, then its
- *  kind ("Linear issue · Fix"), so it does not read as a feature of the
+ *  kind ("Issue · Fix"), so it does not read as a feature of the
  *  Features grouping; a feature of that grouping says it once. A unit the
  *  person changed says so ("Edited by you · Fix"), as its page does. */
 export function unitPill({ scoper, kind }: Unit) {

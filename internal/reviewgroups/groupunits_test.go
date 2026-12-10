@@ -177,3 +177,75 @@ func TestStackGroupsAreTheStackScopersUnits(t *testing.T) {
 		t.Fatalf("a session unit was deleted as a group: %v", err)
 	}
 }
+
+// Units of the issue scopers stored under their earlier names
+// (repos.RenamedUnitScopers) move to the current names when the store
+// opens, once, under their IDs: their members, choices and saved reviews
+// stay theirs.
+func TestOpenRenamesTheIssueScopersUnits(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(appdbtest.TempDir(t), "state", "groups.sqlite")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := s.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "Issue", Members: pullMembers(1, 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.ReplaceUnits(ctx, "acme/demo", "linear_project", []Unit{{Title: "Project", Members: pullMembers(1, 2, 3)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Title: "Session", Members: pullMembers(4)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := groupReview(t, "acme/demo", 1, ReviewedMember{Number: 1, HeadSHA: "aaaaaaa", ReviewVersion: 1})
+	metadata, _ := json.Marshal(v.Metadata)
+	for _, q := range []string{
+		`UPDATE units SET choice='"Issue" (Linear issue) was chosen over it. A Linear issue wins over its project.', chosen=0 WHERE scoper='linear_project'`,
+		`UPDATE units SET choice='Chosen over "Project" (Linear project).' WHERE scoper='linear_issue'`,
+		`INSERT INTO units(id,repository,scoper,taken_from,kind,title,intent,reasons,created,updated) VALUES('mine','acme/demo','manual','linear_project','','Mine','','[]',1,1)`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`INSERT INTO versions(group_id,version,metadata,summary,document) VALUES(?,1,?,'{}',?)`, issue[0].ID, metadata, []byte(v.Document)); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	for range 2 {
+		if s, err = Open(path); err != nil {
+			t.Fatal(err)
+		}
+		var earlier int
+		if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM units WHERE scoper LIKE 'linear%' OR taken_from LIKE 'linear%' OR choice LIKE '%Linear%')
+ + (SELECT count(*) FROM unit_members WHERE added_by LIKE 'linear%')`).Scan(&earlier); err != nil || earlier != 0 {
+			t.Fatal(earlier, err)
+		}
+		for scoper, want := range map[string]Unit{"issue": issue[0], "project": project[0], "session": session[0]} {
+			got, err := s.Units(ctx, "acme/demo", scoper)
+			if err != nil || len(got) != 1 || got[0].ID != want.ID || len(got[0].Members) != len(want.Members) ||
+				slices.ContainsFunc(got[0].Members, func(m Member) bool { return m.AddedBy != scoper }) {
+				t.Fatalf("%s units %+v %v", scoper, got, err)
+			}
+		}
+		for id, want := range map[string]string{project[0].ID: `"Issue" (issue) was chosen over it. An issue wins over its project.`,
+			issue[0].ID: `Chosen over "Project" (project).`} {
+			var choice string
+			if err := s.db.QueryRow(`SELECT choice FROM units WHERE id=?`, id).Scan(&choice); err != nil || choice != want {
+				t.Fatalf("%q %v", choice, err)
+			}
+		}
+		var taken string
+		if err := s.db.QueryRow(`SELECT taken_from FROM units WHERE id='mine'`).Scan(&taken); err != nil || taken != "project" {
+			t.Fatal(taken, err)
+		}
+		if versions, err := s.Versions(ctx, issue[0].ID); err != nil || len(versions) != 1 {
+			t.Fatalf("saved reviews %+v %v", versions, err)
+		}
+		_ = s.Close()
+	}
+}

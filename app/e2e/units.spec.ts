@@ -853,10 +853,10 @@ test("a unit's page lists the other groupings of its work and switches to one", 
   const project: Unit = {
     ...unitView(OPEN.slice(0, 1)),
     id: "unit-e2e-project",
-    scoper: "linear_project",
+    scoper: "project",
     title: "Review navigation: Header and 2 more",
     // It lost to another unit than this page's.
-    choice: '"Improve review navigation" (Linear issue) was chosen over it.',
+    choice: '"Improve review navigation" (issue) was chosen over it.',
   };
   const answers: Answers = {
     groups: [unitGroup({ versions: 1 })],
@@ -948,9 +948,9 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     /local-unit-shared/,
   );
   await expect(shared(others.nth(1))).toHaveText(["#7 (also in this unit)"]);
-  await expect(others.nth(1)).toContainText("Linear project");
+  await expect(others.nth(1)).toContainText("Project");
   await expect(others.nth(1)).toContainText(
-    '"Improve review navigation" (Linear issue) was chosen over it.',
+    '"Improve review navigation" (issue) was chosen over it.',
   );
   await expect(others.first().getByRole("link", { name: "#11" })).toHaveAttribute(
     "href",

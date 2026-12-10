@@ -244,11 +244,11 @@ func TestWindowScoperGroupsLinkedWorkBeforeCuttingByTime(t *testing.T) {
 	ctx := context.Background()
 	f, scoper, _ := newWindowFixture(t)
 	now := f.clock.now
-	cache := linearIssue("WID-9", "Cache sessions", "Keep sessions in a cache.", "p1", "Speed")
-	more := linearIssue("WID-10", "More cache", "", "p1", "Speed")
+	cache := trackerIssue("WID-9", "Cache sessions", "Keep sessions in a cache.", "p1", "Speed")
+	more := trackerIssue("WID-10", "More cache", "", "p1", "Speed")
 	more.Parent = "WID-9"
-	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": cache, "WID-10": more,
-		"WID-11": linearIssue("WID-11", "Index", "", "p1", "Speed"), "WID-12": linearIssue("WID-12", "Search", "", "p1", "Speed")}}
+	scoper.Issues = &fakeIssueTracker{issues: map[string]TrackerIssue{"WID-9": cache, "WID-10": more,
+		"WID-11": trackerIssue("WID-11", "Index", "", "p1", "Speed"), "WID-12": trackerIssue("WID-12", "Search", "", "p1", "Speed")}}
 	for n := 40; n <= 52; n++ {
 		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Duration(n)*time.Minute), time.Time{}, fmt.Sprintf("m%d", n))
 	}
@@ -348,7 +348,7 @@ func TestWindowScoperReadsAllOfTheSprintBefore(t *testing.T) {
 	now := f.clock.now
 	mainline.commits = append(mainline.commits, mainCommit("e1", "Early fix", now.Add(-41*24*time.Hour)))
 	units := unitsByTitle(t, scoper)
-	// #26 merged and e1 landed 40 and 41 days ago, more than LinearWindow.
+	// #26 merged and e1 landed 40 and 41 days ago, more than IssueWindow.
 	if m := unitMembers(units["Sep 7 – Oct 4, 2026"]); !slices.Equal(m, []string{"ce1", "p26"}) {
 		t.Fatalf("%v %v", m, slices.Collect(maps.Keys(units)))
 	}
@@ -366,8 +366,8 @@ func TestWindowScoperTakesIntentsFromIssuesProjectsAndTheCycle(t *testing.T) {
 	start := now.Add(-3 * 24 * time.Hour)
 	scoper.Cycles = &fakeCycles{cycles: map[string][]linear.Cycle{"WID": {{ID: "cy", Team: "WID", Number: 7, Name: "Sprint 7", Description: "Ship the cache.",
 		StartsAt: start, EndsAt: start.Add(14 * 24 * time.Hour)}}}}
-	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": linearIssue("WID-9", "Cache sessions", "Keep sessions in a cache.", "", ""),
-		"WID-11": linearIssue("WID-11", "Index", "", "p1", "Speed"), "WID-12": linearIssue("WID-12", "Search", "", "p1", "Speed")}}
+	scoper.Issues = &fakeIssueTracker{issues: map[string]TrackerIssue{"WID-9": trackerIssue("WID-9", "Cache sessions", "Keep sessions in a cache.", "", ""),
+		"WID-11": trackerIssue("WID-11", "Index", "", "p1", "Speed"), "WID-12": trackerIssue("WID-12", "Search", "", "p1", "Speed")}}
 	for n, head := range map[int]string{40: "sam/wid-9-a", 41: "sam/wid-9-b", 51: "sam/wid-11-index", 52: "sam/wid-12-search"} {
 		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Hour), time.Time{}, fmt.Sprintf("m%d", n))
 		if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref=? WHERE number=?`, head, n); err != nil {
@@ -386,7 +386,7 @@ func TestWindowScoperTakesIntentsFromIssuesProjectsAndTheCycle(t *testing.T) {
 func TestWindowScoperNamesEachPartFromItsOwnPullRequests(t *testing.T) {
 	f, scoper, _ := newWindowFixture(t)
 	now := f.clock.now
-	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": linearIssue("WID-9", "Cache sessions", "", "", "")}}
+	scoper.Issues = &fakeIssueTracker{issues: map[string]TrackerIssue{"WID-9": trackerIssue("WID-9", "Cache sessions", "", "", "")}}
 	for n := 60; n <= 68; n++ {
 		windowPullRow(t, f, n, "closed", false, false, now.Add(-time.Duration(70-n)*time.Minute), time.Time{}, fmt.Sprintf("m%d", n))
 		head := fmt.Sprintf("sam/cache-%c", 'a'+n-60)
@@ -464,7 +464,7 @@ func cycleScoper(t *testing.T, spans ...[2]int) (*fixture, *WindowScoper, *fakeM
 	return f, scoper, mainline
 }
 
-// A team whose last cycle ended more than LinearWindow ago has stopped
+// A team whose last cycle ended more than IssueWindow ago has stopped
 // using cycles: the sprints are date windows.
 func TestWindowScoperFallsBackWhenCyclesStopped(t *testing.T) {
 	_, scoper, _ := cycleScoper(t, [2]int{-60, -46}, [2]int{-46, -32})
@@ -486,7 +486,7 @@ func TestWindowScoperTakesTheLastTwoCycles(t *testing.T) {
 }
 
 // An eight-week cycle before the one under way, which started and ended
-// more than LinearWindow ago, is found and read whole.
+// more than IssueWindow ago, is found and read whole.
 func TestWindowScoperReadsALongCycleBefore(t *testing.T) {
 	f, scoper, mainline := cycleScoper(t, [2]int{-96, -40}, [2]int{-40, 16})
 	mainline.commits = append(mainline.commits, mainCommit("e1", "Early fix", f.clock.now.Add(-50*24*time.Hour)))
@@ -530,7 +530,7 @@ func TestWindowScoperPartsAreSplitsToTheChooser(t *testing.T) {
 // as the unit's issue.
 func TestWindowScoperTitlesKeepTheIssueKey(t *testing.T) {
 	f, scoper, _ := newWindowFixture(t)
-	scoper.Issues = &fakeLinear{issues: map[string]linear.Issue{"WID-9": linearIssue("WID-9", "Cache sessions", "", "", "")}}
+	scoper.Issues = &fakeIssueTracker{issues: map[string]TrackerIssue{"WID-9": trackerIssue("WID-9", "Cache sessions", "", "", "")}}
 	for _, n := range []int{40, 41} {
 		windowPullRow(t, f, n, "closed", false, false, f.clock.now.Add(-time.Hour), time.Time{}, fmt.Sprintf("m%d", n))
 		if _, err := f.store.db.Exec(`UPDATE pull_request SET head_ref=? WHERE number=?`, fmt.Sprintf("sam/wid-9-%d", n), n); err != nil {

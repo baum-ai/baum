@@ -30,12 +30,13 @@ export type Clone = {
   };
 };
 /** What a repository's review units are made at: an agent session's goal,
- *  a Linear issue, a Linear project, a sprint (a time window) or a feature. */
-export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window" | "feature";
+ *  an issue or a project of the issue tracker (Linear), a sprint (a time
+ *  window) or a feature. */
+export type UnitScoper = "session" | "issue" | "project" | "time_window" | "feature";
 
 /** The review unit scopers a repository runs until it lists its own:
- *  agent sessions and Linear issues and projects, not sprints or features. */
-export const DEFAULT_UNIT_SCOPERS: UnitScoper[] = ["session", "linear_issue", "linear_project"];
+ *  agent sessions and issues and projects, not sprints or features. */
+export const DEFAULT_UNIT_SCOPERS: UnitScoper[] = ["session", "issue", "project"];
 
 /** The review unit scopers, in the order the setting lists them: what
  *  each groups a repository's work by, named as the setting lists them and,
@@ -55,18 +56,18 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
     detail: "Features from the feature log: each one's open pull requests, merged ones as context.",
   },
   {
-    id: "linear_issue",
-    one: "Linear issue",
-    name: "Linear issues",
+    id: "issue",
+    one: "Issue",
+    name: "Issues",
     detail:
-      "Issues with open pull requests: the pull requests and sessions of the last 30 days that name them.",
+      "Issues in your issue tracker (Linear) with open pull requests: the pull requests and sessions of the last 30 days that name them.",
   },
   {
-    id: "linear_project",
-    one: "Linear project",
-    name: "Linear projects",
+    id: "project",
+    one: "Project",
+    name: "Projects",
     detail:
-      "The same work across a project's issues, with the project's description as the intent.",
+      "The same work across the issues of a project in your issue tracker (Linear), with the project's description as the intent.",
   },
   {
     id: "time_window",

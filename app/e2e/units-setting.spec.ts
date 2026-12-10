@@ -10,7 +10,7 @@ import { launchURL } from "./inbox-helpers";
 const SHOTS = process.env.UNITS_SETTING_SHOTS ?? "";
 // UNITS_SETTING_VIDEO=1 records each test, for a pull request's walkthrough.
 test.use({ video: process.env.UNITS_SETTING_VIDEO ? "on" : "off" });
-const GROUPINGS = ["Agent sessions", "Features", "Linear issues", "Linear projects", "Sprints"];
+const GROUPINGS = ["Agent sessions", "Features", "Issues", "Projects", "Sprints"];
 const OFF_BY_DEFAULT = ["Features", "Sprints"];
 
 test.afterEach(async ({ page }) => {
@@ -92,9 +92,7 @@ test("the groupings are switches under a heading that persist, and all off says 
   await shoot(page, "units-connected");
 
   await grouping(page, "Features").click();
-  await expect
-    .poll(() => stored.unit_scopers)
-    .toEqual(["session", "feature", "linear_issue", "linear_project"]);
+  await expect.poll(() => stored.unit_scopers).toEqual(["session", "feature", "issue", "project"]);
   await page.reload();
   await expect(grouping(page, "Features")).toBeChecked();
   await expect(grouping(page, "Sprints")).not.toBeChecked();
@@ -133,11 +131,11 @@ test("the Linear notice sits under the Linear rows and goes once neither is on",
     .evaluateAll((els) =>
       els.map((el) => (el.classList.contains("local-notice") ? "notice" : el.textContent)),
     );
-  expect(order.slice(3, 6)).toEqual(["Linear projects", "notice", "Sprints"]);
+  expect(order.slice(3, 6)).toEqual(["Projects", "notice", "Sprints"]);
   await shoot(page, "units-disconnected");
-  await grouping(page, "Linear issues").click();
+  await grouping(page, "Issues").click();
   await expect(notice).toBeVisible();
-  await grouping(page, "Linear projects").click();
+  await grouping(page, "Projects").click();
   await expect(notice).toHaveCount(0);
 });
 
@@ -175,16 +173,14 @@ test("Settings and the repository page change the same groupings and stay in ste
   const row = section.locator(".settings-units-repository").filter({
     has: page.getByRole("link", { name: "acme/demo", exact: true }),
   });
-  await expect(row).toContainText("Agent sessions, Linear issues, Linear projects");
+  await expect(row).toContainText("Agent sessions, Issues, Projects");
   const change = row.getByRole("button", { name: /review units of acme\/demo/ });
   await change.click();
   await expect(change).toHaveAttribute("aria-expanded", "true");
   const switches = row.getByRole("group", { name: "Review units of acme/demo" });
   await switches.getByRole("switch", { name: "Features", exact: true }).click();
-  await expect
-    .poll(() => stored.unit_scopers)
-    .toEqual(["session", "feature", "linear_issue", "linear_project"]);
-  await expect(row).toContainText("Agent sessions, Features, Linear issues, Linear projects");
+  await expect.poll(() => stored.unit_scopers).toEqual(["session", "feature", "issue", "project"]);
+  await expect(row).toContainText("Agent sessions, Features, Issues, Projects");
 
   // Its page shows the change, reached by the row's link without a reload.
   const loads: string[] = [];
@@ -194,11 +190,9 @@ test("Settings and the repository page change the same groupings and stay in ste
   await expect(grouping(page, "Features")).toBeChecked();
   // And the reverse: a change on the page shows back in Settings.
   await grouping(page, "Agent sessions").click();
-  await expect
-    .poll(() => stored.unit_scopers)
-    .toEqual(["feature", "linear_issue", "linear_project"]);
+  await expect.poll(() => stored.unit_scopers).toEqual(["feature", "issue", "project"]);
   await page.goBack();
-  await expect(row).toContainText("Features, Linear issues, Linear projects");
+  await expect(row).toContainText("Features, Issues, Projects");
   await expect(row).not.toContainText("Agent sessions");
   expect(loads).toEqual([]);
 });

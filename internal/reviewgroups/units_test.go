@@ -557,7 +557,7 @@ func TestOnlyWorkOfTwoPullRequestsIsAUnit(t *testing.T) {
 		}
 		return out
 	}
-	saved, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_issue", []Unit{
+	saved, err := s.ReplaceUnits(ctx, "acme/widgets", "issue", []Unit{
 		{Title: "One", Members: append(pulls(1), Member{Ref: SessionRef("s1")})},
 		{Title: "One beside commits", Members: append(pulls(2), Member{Ref: Ref{Type: MemberCommit, ID: "c1"}})},
 		{Title: "One left open", Members: pulls(3, 4)},
@@ -621,11 +621,11 @@ func TestOnlyWorkOfTwoPullRequestsIsAUnit(t *testing.T) {
 func TestAnIssueOfOnePullRequestStillKeepsItFromItsProject(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	issue, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_issue", []Unit{{Title: "Issue", Members: []Member{{Ref: PullRequestRef(1)}}}})
+	issue, err := s.ReplaceUnits(ctx, "acme/widgets", "issue", []Unit{{Title: "Issue", Members: []Member{{Ref: PullRequestRef(1)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_project", []Unit{{Title: "Project", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}, {Ref: PullRequestRef(3)}}}}); err != nil {
+	if _, err := s.ReplaceUnits(ctx, "acme/widgets", "project", []Unit{{Title: "Project", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}, {Ref: PullRequestRef(3)}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3)); err != nil {

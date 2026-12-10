@@ -602,11 +602,11 @@ func TestSplittingAndCombiningIntoAKeptCandidate(t *testing.T) {
 func TestSplittingAUnitNotChosenTakesItsWork(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	issue, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_issue", []Unit{{Title: "Issue", Members: pullMembers(1, 2)}})
+	issue, err := s.ReplaceUnits(ctx, "acme/widgets", "issue", []Unit{{Title: "Issue", Members: pullMembers(1, 2)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.ReplaceUnits(ctx, "acme/widgets", "linear_project", []Unit{{Title: "Project", Members: pullMembers(1, 2)}})
+	project, err := s.ReplaceUnits(ctx, "acme/widgets", "project", []Unit{{Title: "Project", Members: pullMembers(1, 2)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,10 +635,10 @@ func TestCombiningIntoAUnitNotChosenTakesItsWork(t *testing.T) {
 	}
 	// A: a scoper's unit not chosen.
 	s := openStore(t)
-	if _, err := s.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "Issue", Members: pullMembers(1, 2)}}); err != nil {
+	if _, err := s.ReplaceUnits(ctx, "acme/demo", "issue", []Unit{{Title: "Issue", Members: pullMembers(1, 2)}}); err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.ReplaceUnits(ctx, "acme/demo", "linear_project", []Unit{{Title: "Project", Members: pullMembers(1, 2)}})
+	project, err := s.ReplaceUnits(ctx, "acme/demo", "project", []Unit{{Title: "Project", Members: pullMembers(1, 2)}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -149,7 +149,7 @@ func seedApprovalUnit(groups *reviewgroups.Store, decided *decisionlog.Store, ve
 	pull := func(number int) reviewgroups.Member {
 		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(number), Method: "issue_named", Confidence: 1, Reason: "Names DEMO-77."}
 	}
-	units, err := groups.ReplaceUnits(ctx, "acme/demo", "linear_issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFeature,
+	units, err := groups.ReplaceUnits(ctx, "acme/demo", "issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFeature,
 		Title: approvalUnitTitle, Intent: "Let a fork's pull request be reviewed and approved.", Reasons: []string{"Pull requests naming DEMO-77."},
 		Members: []reviewgroups.Member{pull(9), pull(41), pull(40)}}})
 	if err != nil {

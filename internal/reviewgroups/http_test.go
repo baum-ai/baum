@@ -482,7 +482,7 @@ func TestSavedReviewsOfAUnitNoLongerShownStayReadable(t *testing.T) {
 		t.Fatalf("shown %d %s", status, raw)
 	}
 	// An issue unit holding the same open work wins the choice.
-	if _, err := f.store.ReplaceUnits(ctx, "acme/demo", "linear_issue", []Unit{{Title: "Notes", Members: pulls}}); err != nil {
+	if _, err := f.store.ReplaceUnits(ctx, "acme/demo", "issue", []Unit{{Title: "Notes", Members: pulls}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.store.ChooseUnits(ctx, "acme/demo", openPulls(7, 8)); err != nil {

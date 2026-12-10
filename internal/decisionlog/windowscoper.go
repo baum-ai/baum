@@ -66,9 +66,9 @@ type WindowScoper struct {
 	Registry Registry
 	// Cycles reads Linear cycles; nil uses date windows only.
 	Cycles CycleLookup
-	// Issues reads the Linear issues pull requests name, to link them by
+	// Issues reads the tracker issues pull requests name, to link them by
 	// issue tree and project; nil links them by key prefix alone.
-	Issues IssueLookup
+	Issues IssueTracker
 	// Mainline reads the default branch's commits; nil reads none.
 	Mainline Mainline
 
@@ -191,7 +191,7 @@ const cycleLookback = 16 * 7 * 24 * time.Hour
 
 // windows are the sprint under way and the one before it, earliest first:
 // the last two Linear cycles of the first team the repository's branches
-// name whose cycles reach into the last LinearWindow, else windows of the
+// name whose cycles reach into the last IssueWindow, else windows of the
 // repository's set length, starting on a Monday (UTC) every so many days.
 // A failed Linear request fails; Linear not connected is no cycles.
 func (x *WindowScoper) windows(ctx context.Context, repository string, now time.Time) ([]window, error) {
@@ -209,9 +209,9 @@ func (x *WindowScoper) windows(ctx context.Context, repository string, now time.
 			if err != nil {
 				return nil, err
 			}
-			// A team whose cycles stopped before the last LinearWindow has
+			// A team whose cycles stopped before the last IssueWindow has
 			// none.
-			if len(cycles) == 0 || !cycles[len(cycles)-1].EndsAt.After(now.Add(-LinearWindow)) {
+			if len(cycles) == 0 || !cycles[len(cycles)-1].EndsAt.After(now.Add(-IssueWindow)) {
 				continue
 			}
 			cycles = cycles[max(0, len(cycles)-2):]
@@ -377,14 +377,14 @@ type windowLinks struct {
 	projects map[int]string
 	// projectBriefs are the projects' descriptions, by name.
 	projectBriefs map[string]string
-	issues        map[string]linear.Issue
+	issues        map[string]TrackerIssue
 }
 
-// windowLinks reads them. Only keys Linear knows link, read through lookup
-// with their ancestors; without Linear (lookup nil or not connected), keys
-// whose team prefix the repository's branches use. A failed Linear request
+// windowLinks reads them. Only keys the issue tracker knows link, read through lookup
+// with their ancestors; without it (lookup nil or not connected), keys
+// whose team prefix the repository's branches use. A failed tracker request
 // fails.
-func (s *Store) windowLinks(ctx context.Context, repository string, since int64, lookup IssueLookup) (windowLinks, error) {
+func (s *Store) windowLinks(ctx context.Context, repository string, since int64, lookup IssueTracker) (windowLinks, error) {
 	out := windowLinks{links: map[int][]string{}, kinds: map[int][]reviewgroups.Kind{}, projects: map[int]string{}, projectBriefs: map[string]string{}}
 	mentions, err := s.pullMentions(ctx, repository, since)
 	if err != nil {
@@ -403,12 +403,12 @@ func (s *Store) windowLinks(ctx context.Context, repository string, since int64,
 	}
 	var known func(string) bool
 	if lookup != nil && len(keys) > 0 {
-		issues, err := lookupWithAncestors(ctx, lookup, keys[:min(len(keys), maxLinearKeys)])
+		issues, err := lookupWithAncestors(ctx, lookup, keys[:min(len(keys), maxIssueKeys)])
 		switch {
 		case err == nil:
 			out.issues = issues
 			known = func(k string) bool { _, ok := issues[k]; return ok }
-		case !errors.Is(err, linear.ErrNotConnected):
+		case !errors.Is(err, ErrTrackerNotConnected):
 			return out, err
 		}
 	}
@@ -682,7 +682,7 @@ func (w window) title(work string, part, parts int) string {
 // key and title (else the title of its first pull request naming it) with
 // its description, the key kept for the Linear source to read; else the
 // target branch they share; else its first pull request's title.
-func partName(part []windowPull, keysOf map[int][]string, count map[string]int, issues map[string]linear.Issue) (string, string) {
+func partName(part []windowPull, keysOf map[int][]string, count map[string]int, issues map[string]TrackerIssue) (string, string) {
 	named := map[string]int{}
 	best := ""
 	for _, p := range part {
