@@ -2333,24 +2333,11 @@ update and removal) and Zoom, and the environment for agents. Home paths are
 displayed with `~`. **Environment for agents** (`AgentEnvSection`) edits
 variables set for every agent baum runs and for the git commands that commit
 and push a fix: NAME/value rows (names `^[A-Za-z_][A-Za-z0-9_]*$`, no duplicates, at most
-32) saved with `PUT api/settings/agent-env` (`{"agent_env": {...}, "keep":
-[...], "renamed": {"NEW": "OLD"}}`; an empty object clears the app's value). `GET api/settings` returns
-`agent_env`, `agent_env_masked` and `agent_env_source` (`app`, or `file`
-while the config file's `[agent_env]` applies, which the section notes).
-Neither route ever answers with a secret's value: a variable whose name
-says secret or password, has a key, token, credential, PAT or cookie word,
-or ends in auth or pass (so `MAX_THINKING_TOKENS`, `SSH_AUTH_SOCK` and a
-path's name ending in `_PATH`, `_FILE` or `_DIR` stay shown) or whose value
-holds a secret the redactor finds (such as a GitHub token) is answered with
-an empty value, and `agent_env_masked` says
-it is set ("set", or "ends in" its last four characters when it is long). Its
-row shows that in the empty value field; typing replaces the value, removing
-the row clears it, and a row left empty is sent in `keep`, which keeps the
-value in force; renamed and left empty, it is sent in `renamed`, so the value
-moves to the new name (a name both kept and renamed to is refused). A value
-kept either way stays hidden under any name (`agent_env_hidden` in the
-preferences) until it is replaced or removed. Other values, such as paths, are shown. `~` and `$VARS` are
-expanded; the values are stored on this computer.
+32) saved with `PUT api/settings/agent-env` (`{"agent_env": {...}}`; an empty
+object clears the app's value). `GET api/settings` returns `agent_env` and
+`agent_env_source` (`app`, or `file` while the config file's `[agent_env]`
+applies, which the section notes). `~` and `$VARS` are expanded; the values
+are stored on this computer, so no secrets belong there.
 Automatic reviews are on by default. "Review pull requests automatically" is a
 choice of four: Never, On open, On change and Always (default). Never is the
 master switch (the desktop tray's pause sets it): it stops automatic generation

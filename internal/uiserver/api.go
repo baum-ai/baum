@@ -376,16 +376,12 @@ func (a LocalAPI) Handler() *LocalHandler {
 				source = "app"
 			}
 		}
-		env, masked := maskAgentEnv(r.Context(), cfg.AgentEnv, prefs.AgentEnvHidden)
 		writeJSON(w, struct {
-			Backend config.Backend `json:"backend"`
-			Model   string         `json:"model"`
-			Budgets config.Budgets `json:"budgets"`
-			Caps    map[string]int `json:"caps"`
-			// AgentEnv holds every variable's name; a secret's value is
-			// left out ("") and AgentEnvMasked says it is set.
+			Backend        config.Backend    `json:"backend"`
+			Model          string            `json:"model"`
+			Budgets        config.Budgets    `json:"budgets"`
+			Caps           map[string]int    `json:"caps"`
 			AgentEnv       map[string]string `json:"agent_env"`
-			AgentEnvMasked map[string]string `json:"agent_env_masked"`
 			AgentEnvSource string            `json:"agent_env_source"`
 			FixBackend     string            `json:"fix_backend"`
 			FixModel       string            `json:"fix_model"`
@@ -423,7 +419,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 			// the config file's alone: not what a run started now would use
 			// once they can be read again.
 			PreferencesUnavailable bool `json:"preferences_unavailable,omitempty"`
-		}{cfg.Backend, cfg.Model, cfg.Budgets, cfg.Caps, env, masked, source, fixBackend, fixModel, cfg.Effort, fixEffort, fixNetwork, unitBackend, unitModel, unitEffort, fixBots, concurrency,
+		}{cfg.Backend, cfg.Model, cfg.Budgets, cfg.Caps, cfg.AgentEnv, source, fixBackend, fixModel, cfg.Effort, fixEffort, fixNetwork, unitBackend, unitModel, unitEffort, fixBots, concurrency,
 			minutes(cfg.Budgets.ReviewTimeout), minutes(cfg.Budgets.RunTimeout), minutes(cfg.Budgets.SessionTimeout),
 			cfg.ClaudeConfigDir, fixClaudeDir, defaultAgentDir(cfg, agentdirs.Claude), agentdirs.Claude.All(""),
 			cfg.CodexHome, fixCodexHome, defaultAgentDir(cfg, agentdirs.Codex), agentdirs.Codex.All(""), userHome(), prefsErr != nil})
@@ -484,14 +480,10 @@ func (a LocalAPI) Handler() *LocalHandler {
 		a.Registry.ServePromptPut(w, r, repos.GlobalPrompts, r.PathValue("id"))
 	})
 	// The app's agent environment replaces the config file's; an empty one
-	// goes back to the file's. Keep names the variables whose values, never
-	// shown (maskAgentEnv), stay as they are in force; Renamed maps a new
-	// name to the name whose value in force it takes.
+	// goes back to the file's.
 	mux.HandleFunc("PUT /api/settings/agent-env", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			AgentEnv map[string]string `json:"agent_env"`
-			Keep     []string          `json:"keep"`
-			Renamed  map[string]string `json:"renamed"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 		d := json.NewDecoder(r.Body)
@@ -504,30 +496,14 @@ func (a LocalAPI) Handler() *LocalHandler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		var invalid error
-		prefs, err := a.Registry.UpdatePreferencesIf(r.Context(), func(p repos.Preferences) (repos.Preferences, error) {
-			env, hidden, err := keepAgentEnv(input.AgentEnv, input.Keep, input.Renamed, p.Resolve(a.Config).AgentEnv)
-			if err != nil {
-				invalid = err
-				return p, err
-			}
-			p = setAgentEnv(p, env)
-			p.AgentEnvHidden = nil
-			if len(p.AgentEnv) > 0 {
-				p.AgentEnvHidden = hidden
-			}
-			return p, nil
+		prefs, err := a.updatePreferences(r.Context(), nil, func(p repos.Preferences) repos.Preferences {
+			return setAgentEnv(p, input.AgentEnv)
 		})
-		if invalid != nil {
-			http.Error(w, invalid.Error(), http.StatusBadRequest)
-			return
-		}
 		if err != nil {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		env, masked := maskAgentEnv(r.Context(), prefs.Resolve(a.Config).AgentEnv, prefs.AgentEnvHidden)
-		writeJSON(w, map[string]map[string]string{"agent_env": env, "agent_env_masked": masked})
+		writeJSON(w, map[string]map[string]string{"agent_env": prefs.Resolve(a.Config).AgentEnv})
 	})
 	// How many jobs run at once applies to the running queue at once
 	// (saveJobConcurrency).
