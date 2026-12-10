@@ -30,7 +30,8 @@ import (
 //
 // A case has no clone and no daemon, so its calls run over the unpacked
 // trees and bundle.json, without baum's MCP server: the fallback a backend
-// without MCP gets.
+// without MCP gets. MCP (--daemon-mcp) gives them the server, reading
+// through the running daemon.
 type V2Generator struct {
 	PromptOverrides prompt.Overrides
 	// Concurrency bounds a case's calls at once; zero is the orchestration's
@@ -39,6 +40,9 @@ type V2Generator struct {
 	// Reuse keeps the orchestration's reuse of the previous version's
 	// unchanged sections; by default every section is written.
 	Reuse bool
+	// MCP gives the calls baum's MCP server (DaemonMCP); nil runs them
+	// over the case's files alone.
+	MCP generate.ReviewMCP
 
 	mu sync.Mutex
 	// previous is the document handed to a chained case (Next), by case id,
@@ -62,7 +66,7 @@ var _ interface {
 
 func init() {
 	RegisterGenerator("v2", func(c GeneratorConfig) (Generator, error) {
-		g := &V2Generator{Reuse: c.Reuse}
+		g := &V2Generator{Reuse: c.Reuse, MCP: c.MCP}
 		for key, value := range c.Options {
 			if key != "concurrency" {
 				return nil, fmt.Errorf("the v2 generator takes the option concurrency, not %q", key)
@@ -107,6 +111,9 @@ func (g *V2Generator) Describe(ctx context.Context, backend string) (map[string]
 		return nil, err
 	}
 	out := map[string]any{"prompt_version": p.Version, "prompt_digest": p.Digest, "reuse": g.Reuse, "concurrency": g.Concurrency}
+	if g.MCP != nil {
+		out["daemon_mcp"] = true
+	}
 	if len(overrideIDs) > 0 {
 		out["prompt_overrides"] = overrideIDs
 	}
@@ -206,7 +213,7 @@ func (g *V2Generator) Generate(ctx context.Context, o generate.Options, c Case) 
 func (g *V2Generator) options(o generate.Options, c Case, record func(orchestrate.Call)) generate.Options {
 	o.NoReuse = !g.Reuse
 	o.Tiles = &generate.Tiles{}
-	o.V2 = &generate.V2{Prompts: prompt.V2Prompts{Overrides: g.PromptOverrides}, Record: record, NoReuse: !g.Reuse, Concurrency: g.Concurrency}
+	o.V2 = &generate.V2{Prompts: prompt.V2Prompts{Overrides: g.PromptOverrides}, Record: record, NoReuse: !g.Reuse, Concurrency: g.Concurrency, MCP: g.MCP}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if p, ok := g.previous[c.ID]; ok {

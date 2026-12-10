@@ -90,6 +90,7 @@ unless named.
 | `--time-limit 10m` | Time limit of one case. |
 | `--claude-config-dir`, `--codex-home`, `--agent-env KEY=VALUE` | The config fields the app sets for its agents (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `agent_env`); repeatable for `--agent-env`. Without them the agent runs with the ambient login. |
 | `--no-transcript` | Do not keep the agent's transcript. |
+| `--daemon-mcp` | Give the agents baum's MCP server, reading through the running desktop daemon; see [baum.review/2 in levels](#baumreview2-in-levels). |
 
 The agent is started with the app's environment filter: a fixed allowlist of
 variables passes, and provider API keys and tokens in the environment are
@@ -147,6 +148,17 @@ A case has no clone and no daemon, so its calls run over the unpacked
 what a backend without MCP gets. Claude Code has its sandboxed shell where the
 machine can enforce the sandbox (bubblewrap and socat on Linux, macOS);
 `progress.log` says when it does not.
+
+`--daemon-mcp` gives the calls baum's MCP server as the app does, served by
+replay itself on a loopback port, with every read answered by the running
+desktop daemon (GET only, with the daemon's launch credential; nothing can
+change the daemon). The agents can then read whole session transcripts,
+search them and see the runs a session made, where `bundle.json` keeps only
+each session's first and latest prompt. The answers are live: the tools see
+the pull request, its saved review and its linked sessions as the daemon has
+them now, not as the case froze them, so pick cases whose head is the pull
+request's current head, and the PRs must be in the daemon's review index. The
+manifest records `daemon_mcp`.
 
 The case's `document.json` is the completed document. Beside it:
 

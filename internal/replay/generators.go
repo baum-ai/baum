@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"sync"
+
+	"github.com/baum-ai/baum/internal/generate"
 )
 
 // GeneratorConfig is what the command line offers a generator: Reuse and
@@ -15,6 +17,9 @@ type GeneratorConfig struct {
 	// PromptOverrides are replacement prompts by id (--prompt-override).
 	PromptOverrides map[string]string
 	Options         map[string]string
+	// MCP, when set, gives the review's agents baum's MCP server
+	// (DaemonMCP, --daemon-mcp); generators without an MCP hook ignore it.
+	MCP generate.ReviewMCP
 }
 
 var (
