@@ -17,8 +17,9 @@ directory.
   or that it failed.
 - The tiles: each one's id, type, owner, title and state.
 - The attachments with their type, alt text, heading and context, and the
-  linked sessions by id; read their prompts with your tools, and the turns
-  after them where an ask was corrected or dropped.
+  linked sessions (in the basics, with each one's first and latest prompt
+  and final reply); read the turns after an ask with your tools where it
+  was corrected or dropped.
 - On a new version: the previous version's overview (the title and change
   kind then, its summary, verdict, risk_why and intent). See "Revising the
   previous version".
@@ -93,9 +94,11 @@ directory.
   `prompt` index it comes from: `asked` in a few words of their own (at most
   160 characters), and `got`, what the pull request does about it, in one
   plain sentence ("Yes: ...", "Partly: ..."), only what the summary does
-  not already say ("Yes." alone when it does). Leave out every ask the pull
-  request does not attempt. Empty when no session is linked or none of its
-  asks is about this pull request.
+  not already say ("Yes." alone when it does). Keep an ask this pull
+  request was meant to do but does not, such as a latest prompt the
+  session never acted on, with "No: ..."; leave out asks that belong to
+  other work. Empty when no
+  session is linked or none of its asks is about this pull request.
 
 ## The larger work
 

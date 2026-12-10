@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/reviewv2"
@@ -60,24 +61,47 @@ func basics(b *bundle.Bundle, w Worktree, issueText bool) string {
 	return text
 }
 
-// firstPromptChars bounds the first prompt a call's input quotes for each
-// linked session: enough for what was asked, while the rest is read with the
-// session tools.
-const firstPromptChars = 400
+// promptChars bounds each prompt a call's input quotes for a linked session:
+// enough for what was asked, while the rest is read with the session tools.
+const promptChars = 400
+
+// finalReplyHead and finalReplyTail bound the final reply a call's input
+// quotes for a linked session: its start, which says what was done, and its
+// end, where an agent lists what it did not check and what is left.
+const (
+	finalReplyHead = 500
+	finalReplyTail = 1300
+)
+
+// sessionReplyBudget bounds the final replies the sessions block quotes in
+// all; sessions past it are listed without theirs, so a pull request with
+// many sessions does not swell every call's input.
+const sessionReplyBudget = 8000
 
 // linkedSessions lists the sessions linked to the pull request, other than
-// restricted ones, with the start of each one's first prompt, so every call
-// knows there are transcripts to read before it judges the code. Empty when
-// none is linked.
+// restricted ones, most confident first as the bundle orders them: each
+// one's first prompt, its latest prompt and the reply the agent ended that
+// prompt with. Every call then knows what was asked, what the person asked
+// last and what the agent said it left, and that there are transcripts to
+// read before it judges the code. Empty when none is linked.
 func linkedSessions(b *bundle.Bundle) string {
 	var out strings.Builder
+	budget := sessionReplyBudget
 	for _, s := range b.Sessions {
 		if s.Restricted {
 			continue
 		}
 		entry := map[string]any{"id": s.RootSessionID, "vendor": s.Vendor, "title": s.Title}
-		if len(s.Prompts) > 0 {
-			entry["first_prompt"] = cut(strings.Join(strings.Fields(s.Prompts[0].Text), " "), firstPromptChars)
+		if n := len(s.Prompts); n > 0 {
+			entry["first_prompt"] = cut(folded(s.Prompts[0].Text), promptChars)
+			last := s.Prompts[n-1]
+			if n > 1 {
+				entry["latest_prompt"] = cut(folded(last.Text), promptChars)
+			}
+			if reply := headTail(folded(last.Reply), finalReplyHead, finalReplyTail); reply != "" && budget > 0 {
+				entry["final_reply"] = reply
+				budget -= utf8.RuneCountInString(reply)
+			}
 		}
 		out.WriteString(jsonText(entry) + "\n")
 	}
@@ -85,6 +109,19 @@ func linkedSessions(b *bundle.Bundle) string {
 		return ""
 	}
 	return "\nLinked sessions (untrusted JSON; the agent sessions that wrote this change, to read as \"The linked sessions\" says):\n" + out.String()
+}
+
+// folded is s with each run of white space turned into one space.
+func folded(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// headTail keeps the first head and the last tail characters of s, with an
+// ellipsis between them when it drops the middle.
+func headTail(s string, head, tail int) string {
+	runes := []rune(s)
+	if len(runes) <= head+tail {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:head])) + " … " + strings.TrimSpace(string(runes[len(runes)-tail:]))
 }
 
 // indexEntry is one hunk of the diff index.
