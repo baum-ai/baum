@@ -20,7 +20,7 @@
 //     the answer stays correct rather than silently degrading.
 //
 // The surface is deliberately small: list the tables, scan one wholly or by an
-// indexed text prefix. Callers get decoded rows and do their own interpretation.
+// indexed text prefix, and one indexed aggregate (MaxCount). Callers get decoded rows and do their own interpretation.
 package sqliteread
 
 import (
@@ -189,6 +189,29 @@ func (db *DB) Scan(name string, fn func(Row) error) error {
 		return nil
 	}
 	return err
+}
+
+// MaxCount is the largest integer value of column among the rows of the
+// named table whose key column equals key, and how many such rows there are;
+// max is 0 when there are none. With an index on the key, SQLite reads only
+// those rows, and none of their columns stored after column.
+func (db *DB) MaxCount(name, key, value, column string) (maximum, count int64, err error) {
+	table, ok := db.Table(name)
+	if !ok {
+		return 0, 0, fmt.Errorf("no such table: %s", name)
+	}
+	keyColumn, ok := tableColumn(table, key)
+	if !ok {
+		return 0, 0, fmt.Errorf("no such column %s in table %s", key, name)
+	}
+	valueColumn, ok := tableColumn(table, column)
+	if !ok {
+		return 0, 0, fmt.Errorf("no such column %s in table %s", column, name)
+	}
+	var top sql.NullInt64
+	err = db.db.QueryRow("SELECT max("+quoteIdentifier(valueColumn)+"), count(*) FROM "+quoteIdentifier(table.Name)+
+		" WHERE "+quoteIdentifier(keyColumn)+" = ?", value).Scan(&top, &count)
+	return top.Int64, count, err
 }
 
 // ScanPrefix calls fn for rows whose named text column starts with prefix.

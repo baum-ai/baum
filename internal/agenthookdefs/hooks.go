@@ -65,10 +65,28 @@ var userWide = map[string]UserWide{
 			{Event: "permission-request", HookEvent: "PermissionRequest", Timeout: 30},
 		},
 	},
+	// OpenCode has no command hooks: baum's plugin (plugins/baum-opencode)
+	// runs in its server and calls the same dispatcher when it sees these
+	// server events. HookEvent is the OpenCode event; the plugin reports a
+	// session's start before its first other event, tool calls at most every
+	// few seconds, and the end of every session it reported when the server
+	// shuts down (location.shutdown). It never waits for an answer.
+	"opencode": {
+		Placements: []Placement{
+			{Event: "session-start", HookEvent: "session.created"},
+			{Event: "user-prompt-submit", HookEvent: "session.execution.started"},
+			{Event: "post-tool-use", HookEvent: "session.tool.success"},
+			{Event: "permission-request", HookEvent: "permission.asked"},
+			// A question (form) the agent asks its user.
+			{Event: "notification", HookEvent: "form.created"},
+			{Event: "stop", HookEvent: "session.execution.succeeded"},
+			{Event: "session-end", HookEvent: "session.deleted"},
+		},
+	},
 }
 
-// LookupUserWide returns an agent's user-wide hook settings. Only Claude Code
-// and Codex have them.
+// LookupUserWide returns an agent's user-wide hook settings: Claude Code's
+// and Codex's marketplace plugins, and OpenCode's plugin file.
 func LookupUserWide(agent string) (UserWide, bool) {
 	settings, ok := userWide[agent]
 	return settings, ok

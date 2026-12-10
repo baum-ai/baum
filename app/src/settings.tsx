@@ -1,4 +1,5 @@
 import { Avatar } from "@baum/viewer/components/avatar";
+import type { Brand } from "@baum/viewer/brands";
 import { BrandMark } from "@baum/viewer/components/brand-logo";
 import { cn } from "@baum/viewer/components/classnames";
 import { DialogDetail, DialogHeader, DialogTitle } from "@baum/viewer/components/dialog-shell";
@@ -1808,7 +1809,12 @@ function TerminalSetupRow({ text, command }: { text: string; command: string }) 
 const checkingAgents = [
   { agent: "claude-code", name: "Claude Code" },
   { agent: "codex", name: "Codex" },
+  { agent: "opencode", name: "OpenCode" },
 ];
+
+/** The logo of an agent whose hooks the panel shows. */
+const hookBrand = (agent: string): Brand =>
+  agent === "codex" ? "openai" : agent === "opencode" ? "opencode" : "claude";
 
 function AgentHooksPanel({ setup }: { setup: DesktopSetup }) {
   const { view, busy, doing, run, display } = setup;
@@ -1842,11 +1848,7 @@ function AgentHooksPanel({ setup }: { setup: DesktopSetup }) {
                 className="flex flex-wrap items-center justify-between gap-4 border-t border-subtle px-5 py-4"
               >
                 <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-3">
-                  <BrandMark
-                    brand={agent.agent === "codex" ? "openai" : "claude"}
-                    size={24}
-                    className="shrink-0"
-                  />
+                  <BrandMark brand={hookBrand(agent.agent)} size={24} className="shrink-0" />
                   <h3 className="text-base font-medium">{agent.name}</h3>
                   <div className="text-xs text-tertiary">
                     <LoadingStatus>Checking…</LoadingStatus>
@@ -1860,11 +1862,7 @@ function AgentHooksPanel({ setup }: { setup: DesktopSetup }) {
             className="flex flex-wrap items-center justify-between gap-4 border-t border-subtle px-5 py-4"
           >
             <div className="flex min-w-0 flex-[1_1_16rem] items-start gap-3">
-              <BrandMark
-                brand={agent.agent === "codex" ? "openai" : "claude"}
-                size={24}
-                className="mt-0.5 shrink-0"
-              />
+              <BrandMark brand={hookBrand(agent.agent)} size={24} className="mt-0.5 shrink-0" />
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-3">
                   <h3 className="text-base font-medium">{agent.name}</h3>
@@ -1889,7 +1887,7 @@ function AgentHooksPanel({ setup }: { setup: DesktopSetup }) {
                 ) : null}
                 {agent.installed ? (
                   <p className="text-xs text-tertiary">
-                    {withCode(agentHookNote(agent), ["/hooks"])}
+                    {withCode(agentHookNote(agent), ["/hooks", "opencode service restart"])}
                   </p>
                 ) : null}
               </div>

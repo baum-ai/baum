@@ -95,6 +95,8 @@ func (t *Transcripts) handleMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "session_not_at_prompt", "message": "Only a session waiting at its prompt can be messaged."})
 	case errors.Is(err, ErrAgentGone):
 		writeJSON(w, http.StatusGone, map[string]any{"code": "agent_gone", "message": "The session is not running any more."})
+	case errors.Is(err, errOpenCodeWaiting):
+		writeJSON(w, http.StatusConflict, map[string]any{"code": "message_waiting", "message": "An earlier message to this session is still being delivered. Try again in a moment."})
 	default:
 		t.logger().Warn("live session not messaged", "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": "message_not_sent", "message": "The message could not be sent."})

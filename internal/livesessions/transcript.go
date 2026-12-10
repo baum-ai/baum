@@ -450,7 +450,7 @@ func Locate(home, cursorStore, agent, id, path string) (Location, error) {
 		}
 		return Location{Vendor: vendors.Cursor, ID: id, store: resolved}, nil
 	case AgentOpenCode:
-		store, found := opencodetranscript.FindStore(opencodetranscript.DefaultStorePaths(), id)
+		store, found := findOpenCodeStore(path, id)
 		if !found {
 			return Location{}, unavailable("OpenCode's database on this computer has no record of this session.")
 		}
@@ -715,17 +715,6 @@ func (s Location) Graph() (*session.Graph, error) {
 	}
 	graph, _, err := sessions.Map(found)
 	return graph, err
-}
-
-// openCodeRevision fingerprints one session and its subagents in OpenCode's
-// database.
-func openCodeRevision(store, id string) (string, error) {
-	db, err := opencodetranscript.Open(store)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = db.Close() }()
-	return db.Revision(id)
 }
 
 // cursorRevision fingerprints one conversation's record in Cursor's database.

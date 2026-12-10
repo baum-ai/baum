@@ -41,6 +41,12 @@ var sessionEnv = []struct {
 		// A native install can be named by its version, the target of the link.
 		return strings.HasPrefix(name, "claude") || name == "node" || name == "bun" || versionName.MatchString(name)
 	}},
+	// OpenCode exports its session to its shell commands; baum's plugin adds
+	// the id of the server process that runs them (OpenCode's own binary).
+	{"opencode", "OPENCODE_SESSION_ID", "BAUM_OPENCODE_PID", func(name string) bool {
+		name = strings.ToLower(name)
+		return name == "opencode" || name == "opencode.exe" || name == "bun"
+	}},
 }
 
 // versionName is a process named by a version, such as 2.1.34.
@@ -182,8 +188,11 @@ func newAgentHooksCommand(stdout io.Writer) *cobra.Command {
 // variables its agent exports, or nothing. Processes the agent starts inherit
 // its variables (a tmux server, an editor, another agent), so the session counts
 // only when the agent's own process id, which it exports too, is among the
-// hook's ancestors: Git then ran under that agent's command.
+// hook's ancestors: Git then ran under that agent's command. When the
+// variables of several agents qualify (an agent started from another one's
+// command inherits its variables), the agent nearest the hook ran Git.
 func environmentSession(getenv func(string) string, processes []hookevents.Process) (string, *hookevents.Session) {
+	agent, session, nearest := "", (*hookevents.Session)(nil), len(processes)
 	for _, v := range sessionEnv {
 		id := getenv(v.name)
 		if id == "" || len(id) > maxSessionID || strings.ContainsFunc(id, func(r rune) bool {
@@ -193,12 +202,16 @@ func environmentSession(getenv func(string) string, processes []hookevents.Proce
 			continue
 		}
 		pid, err := strconv.Atoi(getenv(v.pid))
-		if err != nil || pid <= 0 || !slices.ContainsFunc(processes, func(p hookevents.Process) bool { return p.PID == pid && v.process(p.Name) }) {
+		if err != nil || pid <= 0 {
 			continue
 		}
-		return v.agent, &hookevents.Session{ID: id, AgentPID: pid}
+		at := slices.IndexFunc(processes, func(p hookevents.Process) bool { return p.PID == pid && v.process(p.Name) })
+		if at < 0 || at >= nearest {
+			continue
+		}
+		agent, session, nearest = v.agent, &hookevents.Session{ID: id, AgentPID: pid}, at
 	}
-	return "", nil
+	return agent, session
 }
 
 // gitConfigWait bounds the one git call a dispatcher check makes.

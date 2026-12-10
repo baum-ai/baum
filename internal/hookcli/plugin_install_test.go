@@ -126,6 +126,43 @@ func TestHooksUpdateBringsInstalledPluginsToTheLatestVersion(t *testing.T) {
 	}
 }
 
+func TestOpenCodeConnectionWritesBaumsPluginFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	config := t.TempDir()
+	t.Setenv("OPENCODE_CONFIG_DIR", config)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+systemBinaryPath)
+	writeExecutable(t, filepath.Join(bin, "opencode"), "#!/bin/sh\necho 2.5.0\n")
+	stdout, _, err := runCLI(t, "hooks", "install", "--user", "--agent", "opencode")
+	if err != nil || !strings.Contains(stdout, "Connected OpenCode (baum plugin "+plugins.Version("opencode")+"). New OpenCode sessions will appear in baum.") {
+		t.Fatalf("install=%v %q", err, stdout)
+	}
+	path := filepath.Join(config, "plugins", "baum.js")
+	if got := readHookTestFile(t, path); plugins.OpenCodeVersion([]byte(got)) != plugins.Version("opencode") || !strings.Contains(got, "\nconst BAUM = \"/") {
+		t.Fatal("installed plugin is not the shipped one with baum's path")
+	}
+	// An OpenCode too old for the plugin's loader is refused.
+	writeExecutable(t, filepath.Join(bin, "opencode"), "#!/bin/sh\necho 2.4.6\n")
+	if _, stderr, err := runCLI(t, "hooks", "update", "--user", "--agent", "opencode"); err == nil || !strings.Contains(stderr, "older than 2.5.0") {
+		t.Fatalf("update of an old OpenCode=%v %q", err, stderr)
+	}
+	writeExecutable(t, filepath.Join(bin, "opencode"), "#!/bin/sh\necho 2.5.0\n")
+	stdout, _, err = runCLI(t, "hooks", "status", "--user")
+	if err != nil || !strings.Contains(stdout, "OpenCode: baum@baum installed, enabled\n") {
+		t.Fatalf("status=%v %q", err, stdout)
+	}
+	stdout, _, err = runCLI(t, "hooks", "update", "--user", "--agent", "opencode")
+	if err != nil || !strings.Contains(stdout, "already the latest version") {
+		t.Fatalf("update=%v %q", err, stdout)
+	}
+	if _, _, err := runCLI(t, "hooks", "uninstall", "--user", "--agent", "opencode"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("plugin left behind: %v", err)
+	}
+}
+
 func TestConfigDirectoryWithoutCLIIsNotDetectedAsInstallable(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

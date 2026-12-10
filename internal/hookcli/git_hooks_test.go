@@ -65,6 +65,31 @@ func TestGitEventsNameTheSessionFromTheAgentEnvironment(t *testing.T) {
 	}
 }
 
+func TestEnvironmentSessionPrefersTheAgentNearestTheHook(t *testing.T) {
+	env := map[string]string{
+		"CLAUDE_CODE_SESSION_ID": "claude-session", "CLAUDE_PID": "30",
+		"OPENCODE_SESSION_ID": "ses_abc", "BAUM_OPENCODE_PID": "20",
+	}
+	getenv := func(k string) string { return env[k] }
+	// OpenCode was started from a Claude Code command, so its shell inherits
+	// Claude's variables too; Git ran under OpenCode.
+	nested := []hookevents.Process{{PID: 9, Name: "git"}, {PID: 10, Name: "opencode-pty"}, {PID: 20, Name: "opencode"}, {PID: 30, Name: "claude"}}
+	agent, session := environmentSession(getenv, nested)
+	if agent != "opencode" || session == nil || session.ID != "ses_abc" || session.AgentPID != 20 {
+		t.Fatalf("nested: %q %+v", agent, session)
+	}
+	// Git runs under Claude Code alone; OpenCode's variables are stale.
+	agent, session = environmentSession(getenv, []hookevents.Process{{PID: 9, Name: "git"}, {PID: 30, Name: "claude"}})
+	if agent != "claude-code" || session == nil || session.ID != "claude-session" {
+		t.Fatalf("claude: %q %+v", agent, session)
+	}
+	// A reused pid that is not OpenCode's binary is not taken for it.
+	agent, session = environmentSession(getenv, []hookevents.Process{{PID: 9, Name: "git"}, {PID: 20, Name: "zsh"}})
+	if agent != "" || session != nil {
+		t.Fatalf("reused pid: %q %+v", agent, session)
+	}
+}
+
 func TestPostRewriteKeepsItsRewrittenCommits(t *testing.T) {
 	paths := useTestHookDaemon(t)
 	input := "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222\n" +

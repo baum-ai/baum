@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -91,6 +93,44 @@ func TestMarketplacePluginsMatchUserWideHooks(t *testing.T) {
 		t.Fatalf("Codex plugin = %#v", p)
 	}
 }
+
+// The OpenCode plugin is JavaScript that runs the same dispatcher for the
+// OpenCode events the definitions name.
+func TestOpenCodePluginMatchesUserWideHooks(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "plugins", "baum-opencode", "baum.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expression string
+	for _, line := range strings.Split(string(source), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), `return "if command -v baum`) {
+			expression = strings.TrimPrefix(strings.TrimSpace(line), "return ")
+		}
+	}
+	if expression == "" {
+		t.Fatal("the plugin has no dispatcher")
+	}
+	settings, ok := LookupUserWide("opencode")
+	if !ok || len(settings.Placements) == 0 {
+		t.Fatal("no OpenCode definitions")
+	}
+	for _, p := range settings.Placements {
+		// The expression is "..." + event + "..." + event + "...".
+		script, err := strconv.Unquote(strings.ReplaceAll(expression, `" + event + "`, p.Event))
+		if err != nil {
+			t.Fatalf("dispatcher expression %s: %v", expression, err)
+		}
+		if got := "sh -c '" + script + "'"; got != UserDispatcher("opencode", p.Event) {
+			t.Errorf("plugin runs %s, want %s", got, UserDispatcher("opencode", p.Event))
+		}
+		for _, name := range []string{p.Event, p.HookEvent} {
+			if !strings.Contains(string(source), `"`+name+`"`) {
+				t.Errorf("the plugin never names %q", name)
+			}
+		}
+	}
+}
+
 func readPluginJSON(t *testing.T, path string, target any) {
 	t.Helper()
 	b, err := os.ReadFile(path)

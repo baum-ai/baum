@@ -188,7 +188,7 @@ func (f *Focuser) living(recorded []hookevents.Process) []hookevents.Process {
 // its record without running anything: Session, Window, or empty when it
 // could not at all. The application names its action after it.
 func (f *Focuser) Predict(agent string, t *hookevents.Terminal) string {
-	if !f.supported() || t == nil || len(t.Processes) == 0 {
+	if !f.supported() || t == nil || len(t.Processes) == 0 || detachedOpenCode(agent, t) {
 		return ""
 	}
 	env := f.environment(t.Env)
@@ -220,6 +220,9 @@ func (f *Focuser) Focus(ctx context.Context, agent, id string, t *hookevents.Ter
 	}
 	if t == nil || len(t.Processes) == 0 {
 		return Result{Message: "This session's hooks did not say where it runs. Sessions started before this version of baum cannot be brought forward."}
+	}
+	if detachedOpenCode(agent, t) {
+		return Result{Message: "This OpenCode session runs in OpenCode's background service, which has no terminal of its own, so baum cannot tell which window shows it."}
 	}
 	chain := f.living(t.Processes)
 	if len(chain) == 0 {
@@ -307,6 +310,15 @@ func sharedCodex(agent string, t *hookevents.Terminal) bool {
 		!slices.ContainsFunc(t.Processes, func(p hookevents.Process) bool {
 			return p.Name != "codex" && p.Name != "systemd" && p.Name != "launchd"
 		})
+}
+
+// OpenCode runs its sessions in a server, and baum's plugin runs there: a
+// private server (--standalone) is a child of the terminal program that
+// started it and has its terminal, but OpenCode's background service, which
+// its terminal UI uses by default, has none, and nothing in the server says
+// which terminal shows a session.
+func detachedOpenCode(agent string, t *hookevents.Terminal) bool {
+	return agent == "opencode" && t.TTY == ""
 }
 
 func tmuxTerminalRecorded(t *hookevents.Terminal) bool {

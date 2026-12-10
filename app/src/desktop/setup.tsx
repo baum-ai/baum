@@ -54,7 +54,7 @@ const steps = [
     "Connect your agents",
     "Install the baum CLI and connect baum to each coding agent you use.",
     "Connect agents",
-    "The baum CLI, Codex and Claude Code",
+    "The baum CLI, Codex, Claude Code and OpenCode",
   ],
 ] as const;
 const last = steps.length - 1;
@@ -71,6 +71,12 @@ const agents = [
     name: "Claude Code",
     brand: "claude" as const,
     about: "Reports Claude Code sessions to baum.",
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    brand: "opencode" as const,
+    about: "Reports OpenCode sessions to baum.",
   },
 ];
 
@@ -459,7 +465,10 @@ export function Setup() {
                           </p>
                           {agent?.installed && (
                             <p id={`${definition.id}-hint`} className="agent-hint">
-                              {withCode(agentHookNote(agent), ["/hooks"])}
+                              {withCode(agentHookNote(agent), [
+                                "/hooks",
+                                "opencode service restart",
+                              ])}
                             </p>
                           )}
                         </div>

@@ -1,7 +1,8 @@
 # baum agent plugins
 
 The public [baum repository](https://github.com/baum-ai/baum) is a Git
-marketplace for versioned Claude Code and Codex lifecycle-hook plugins. This
+marketplace for versioned Claude Code and Codex lifecycle-hook plugins, and
+holds baum's OpenCode plugin (see [OpenCode](#opencode)). This
 directory and both catalogs are published from the monorepo's `oss/` subtree:
 paths resolve from the public repository root. Plugins contain only hooks;
 they install no binary, skills, MCP servers, credentials or daemon.
@@ -103,6 +104,74 @@ marketplaces, plugin lifecycle hooks and hook trust review (`/hooks`). These
 are capability requirements; update the agent if these controls are missing.
 Codex supports manually installed/Git marketplace lifecycle-hook plugins;
 they are not eligible for OpenAI's universal public plugin directory.
+
+## OpenCode
+
+OpenCode has no plugin marketplace: it loads every JavaScript file in its
+plugins folder when its server starts. `baum-opencode/baum.js` is baum's
+OpenCode plugin, embedded in the CLI. `baum hooks install --user --agent
+opencode` writes it as `baum.js` into OpenCode's plugins folder
+(`$OPENCODE_CONFIG_DIR/plugins`, else `$XDG_CONFIG_HOME/opencode/plugins`,
+else `~/.config/opencode/plugins`), `update` replaces it with this build's,
+and `uninstall` removes it. baum knows the file by its first line,
+`// baum-opencode-plugin VERSION`; a `baum.js` without it is reported and
+never replaced or removed. OpenCode runs every plugin in the folder, so an
+installed plugin is enabled and there is no trust to review. OpenCode's
+background service keeps running after its terminal UI exits: run
+`opencode service restart` after installing or updating so it loads the plugin.
+
+The plugin needs OpenCode 2.5 or newer (its `{id, setup}` plugin module):
+install and update run `opencode --version` and refuse an older OpenCode, and
+install anyway, with a warning, when the version cannot be read. OpenCode
+2.5 refuses a default export that is not an object, so the file cannot also
+be a no-op for an older loader. OpenCode starts a location's plugins when a
+client first uses that location (a prompt, or the TUI connecting), not when
+the server starts. In an OpenCode server it subscribes to the server's events
+and reports each top-level session through the same user-wide dispatcher as
+the other plugins, `sh -c` with the event's JSON on stdin. A subagent
+session's own events are skipped, but its permission requests and questions,
+and the replies to them, are its top-level session's (followed through its
+parents):
+
+| OpenCode event | baum event |
+| --- | --- |
+| `session.created` (or the first event of a session the plugin has not seen) | `session-start` |
+| `session.execution.started` | `user-prompt-submit` |
+| `session.tool.success`, `session.tool.failed`, `permission.replied`, `form.replied`, `form.cancelled` | `post-tool-use` |
+| `permission.asked` | `permission-request` (record-only) |
+| `form.created` (a question) | `notification` (`elicitation_dialog`) |
+| `session.execution.succeeded`, `failed`, `interrupted` | `stop` |
+| `session.deleted`, and every started session when the server shuts down | `session-end` |
+
+Each call is fire-and-forget: it never blocks OpenCode, a session's calls run
+in order, tool events are throttled to one per 15 seconds, a session's queue
+is capped, and each call is killed after 10 seconds. A session that
+OpenCode could not describe is asked about again on its next event; sessions
+not heard of for a day are forgotten (and reported as resumed if they come
+back). At shutdown the ends of at most 32 sessions are reported, four at a
+time. A missing or too-old baum makes it do nothing; without `sh` (Windows
+without a POSIX shell) the calls stop after the first. Install writes the
+absolute path of the baum it ran as (the one on PATH, else itself unless it
+runs from a temporary AppImage mount) into the file's `BAUM` constant, and
+the plugin adds that folder at the end of the calls' PATH, so a background
+service started by launchd or systemd still finds baum. The payload names OpenCode's database
+(`opencode.db`) as the transcript, which the daemon reads for titles and
+activity. The plugin adds `BAUM_OPENCODE_PID` (the server's process) to the
+shell commands OpenCode runs, beside OpenCode's own `OPENCODE_SESSION_ID`, so a
+commit names its session. It also delivers the app's messages. The daemon
+writes `baum-inbox/<session id>.json` beside the database, with the time it
+expires, by a hard link that never replaces a message already waiting (a
+second message meanwhile gets 409 `message_waiting`), and first removes any
+inbox file older than twice its wait. Every second the plugin claims the
+messages of its sessions by renaming them to `<session id>.json.<pid>.taken`,
+prompts the session, and renames the claim to `<session id>.json.<pid>.sent`
+once OpenCode accepted the prompt; a failed prompt puts the message back and an
+expired one is removed unsent. The daemon waits up to five seconds for that
+acknowledgement: a message still there is withdrawn (410, the session is
+gone), a claim still there is taken to go through. A message for a session the plugin has not seen since its
+server started (a restart) is looked up after 1.5 seconds, so the server that
+has seen it takes it first. `TestOpenCodePluginMatchesUserWideHooks` checks its
+dispatcher and events against `agenthookdefs`.
 
 ## Supported agent versions
 

@@ -407,7 +407,7 @@ describe.skipIf(!unix)("the setup commands", () => {
     expect(setup.start()).toBe(CONNECTING_PAGE);
     expect(
       await failure(dispatch("install_hooks", { agent: "cursor" }, context) as Promise<unknown>),
-    ).toBe("Choose Codex or Claude Code.");
+    ).toBe("Choose Codex, Claude Code or OpenCode.");
     expect(await failure(dispatch("github_connection", {}, context) as Promise<unknown>)).toContain(
       "still starting",
     );

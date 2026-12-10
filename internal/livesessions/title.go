@@ -24,6 +24,7 @@ import (
 	"github.com/baum-ai/baum/sessions/codextranscript"
 	"github.com/baum-ai/baum/sessions/collector/model"
 	"github.com/baum-ai/baum/sessions/cursortranscript"
+	"github.com/baum-ai/baum/sessions/vendors"
 )
 
 // Bounds on what is read of a session to describe it. A session is looked at
@@ -224,13 +225,13 @@ func (t *Transcripts) moved(last *[]byte) bool {
 	return changed
 }
 
-// empty reports whether a Claude Code or Codex session never had a
+// empty reports whether a Claude Code, Codex or OpenCode session never had a
 // conversation: no title (which falls back to the first prompt) and no
 // activity. It is one opened and left, or used only to resume another, and
 // is not listed. A Cursor session's title comes from elsewhere and it has no
 // activity, so it is always listed.
 func empty(agent, title string, activity *Activity) bool {
-	return (agent == AgentClaudeCode || agent == AgentCodex) && title == "" && activity == nil
+	return (agent == AgentClaudeCode || agent == AgentCodex || agent == AgentOpenCode) && title == "" && activity == nil
 }
 
 // listed is the tracker's sessions with their titles and summaries.
@@ -332,7 +333,11 @@ func (t *Transcripts) describe(k key, path string, working bool, endedAt time.Ti
 	if err != nil {
 		return e.title, e.excerpt, e.summary, e.activity
 	}
-	version, err := Location{ID: k.id, files: src.files(), store: src.store, recordOnly: true}.Version()
+	loc := Location{ID: k.id, files: src.files(), store: src.store, recordOnly: true}
+	if k.agent == AgentOpenCode {
+		loc.Vendor = vendors.OpenCode
+	}
+	version, err := loc.Version()
 	if err != nil {
 		return e.title, e.excerpt, e.summary, e.activity
 	}
@@ -532,6 +537,12 @@ func (t *Transcripts) describeFiles(k key, path string) (describeSource, error) 
 			return src, err
 		}
 		src.store = resolved
+	case AgentOpenCode:
+		store, found := findOpenCodeStore(path, k.id)
+		if !found {
+			return src, errors.New("no OpenCode session")
+		}
+		src.store, src.found = store, store
 	default:
 		return src, fmt.Errorf("sessions of %s are not described", k.agent)
 	}
@@ -583,6 +594,8 @@ func (s *describeSource) read(id string, scan *scanState) error {
 		}
 		s.name = name
 		return nil
+	case AgentOpenCode:
+		return readOpenCode(s.store, id, scan)
 	}
 	return fmt.Errorf("sessions of %s are not described", s.agent)
 }

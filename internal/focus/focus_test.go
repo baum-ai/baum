@@ -619,3 +619,27 @@ func TestAppBundle(t *testing.T) {
 		}
 	}
 }
+
+// OpenCode's background service runs sessions with no terminal; a session
+// its terminal UI started in its own process has the terminal and focuses
+// like any other.
+func TestOpenCodeInTheBackgroundServiceIsNotFocused(t *testing.T) {
+	m, terminal := kittyShell()
+	m.procs[100] = proc{"opencode", "a", 101}
+	terminal.Processes = m.recorded(100)
+	f := m.focuser("linux", hyprEnv)
+	if got := f.Predict("opencode", terminal); got != "" {
+		t.Fatalf("predicted %q for the background service", got)
+	}
+	result := f.Focus(context.Background(), "opencode", "ses_1", terminal)
+	if result.Precision != "" || !strings.Contains(result.Message, "background service") || len(m.calls) != 0 {
+		t.Fatalf("result = %+v, calls %v", result, m.calls)
+	}
+	terminal.TTY = "/dev/pts/3"
+	if got := f.Predict("opencode", terminal); got == "" {
+		t.Fatal("a terminal OpenCode was not predicted")
+	}
+	if result := f.Focus(context.Background(), "opencode", "ses_1", terminal); result.Precision == "" {
+		t.Fatalf("terminal OpenCode: %+v", result)
+	}
+}

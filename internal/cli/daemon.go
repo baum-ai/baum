@@ -619,7 +619,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			// A session that starts waiting for a permission or an answer is
 			// a notice; reading the registry for it must not hold the tracker.
 			live.Waiting = func(session livesessions.Session) { go notify.SessionWaiting(ctx, session) }
-			transcripts = &livesessions.Transcripts{Tracker: live, Render: renderer.Render, Log: log, Senders: liveSenders(), Enders: liveEnders(), EndChecks: liveEndChecks(claude), Focus: &focus.Focuser{}}
+			transcripts = &livesessions.Transcripts{Tracker: live, Render: renderer.Render, Log: log, Senders: liveSenders(live), Enders: liveEnders(), EndChecks: liveEndChecks(claude), Focus: &focus.Focuser{}}
 			liveAPI = transcripts.Handler()
 			// What agents wait on the app to answer, and the messages queued
 			// for running sessions, stay in memory, masked as the sessions
@@ -1312,9 +1312,12 @@ func liveAlive(claude *livesessions.ClaudeProcesses) func(agent, id string) bool
 
 // liveSenders are how the app's messages reach a waiting session: Claude
 // Code's inbox socket (macOS and Linux; on Windows it is a named pipe), and
-// `codex queue` when codex is on PATH.
-func liveSenders() map[string]livesessions.Sender {
-	senders := map[string]livesessions.Sender{}
+// `codex queue` when codex is on PATH, and baum's OpenCode plugin, which
+// takes the message from its inbox in the OpenCode server running the session.
+func liveSenders(tracker *livesessions.Tracker) map[string]livesessions.Sender {
+	senders := map[string]livesessions.Sender{
+		livesessions.AgentOpenCode: livesessions.OpenCodeInbox{Tracker: tracker}.Send,
+	}
 	if runtime.GOOS != "windows" {
 		senders[livesessions.AgentClaudeCode] = livesessions.ClaudeInbox{}.Send
 	}
