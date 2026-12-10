@@ -360,8 +360,19 @@ func New(opts Options) (*Service, error) {
 		return nil, err
 	}
 	// Least recently updated first, so the conversation last updated on a
-	// session holds it, as it did before the restart.
-	for _, c := range slices.Backward(all) {
+	// session holds it, as it did before the restart. Updates are stored to
+	// the millisecond, so a conversation closed and one continuing its
+	// session can share one; the closed one goes first, as it ran first, so
+	// giving the session back does not take it from its successor.
+	all = slices.Clone(all)
+	slices.Reverse(all)
+	slices.SortStableFunc(all, func(a, b Conversation) int {
+		if c := a.UpdatedAt.Compare(b.UpdatedAt); c != 0 {
+			return c
+		}
+		return boolOrder(a.State != StateClosed) - boolOrder(b.State != StateClosed)
+	})
+	for _, c := range all {
 		s.indexDirectory(c)
 		s.indexSession(c)
 	}
@@ -999,4 +1010,12 @@ func bounded(text string, limit int) string {
 		limit--
 	}
 	return text[:limit] + "…"
+}
+
+// boolOrder sorts false before true.
+func boolOrder(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
