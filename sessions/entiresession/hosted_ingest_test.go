@@ -14,6 +14,7 @@ import (
 	"github.com/baum-ai/baum/sessions/cursorsession"
 	"github.com/baum-ai/baum/sessions/cursortranscript"
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
+	"github.com/baum-ai/baum/sessions/opencodesession"
 	"github.com/baum-ai/baum/sessions/session"
 	"github.com/baum-ai/baum/sessions/traceprocessing"
 )
@@ -163,6 +164,20 @@ func TestHostedCursorCompactSessionIDConvergesWithNativeRoot(t *testing.T) {
 	want := native.Root().ID
 	if got := compactSessionID(snapshot); got != want {
 		t.Fatalf("compact fallback root id %s, native Cursor root id %s", got, want)
+	}
+}
+
+func TestHostedOpenCodeCompactSessionIDConvergesWithNativeRoot(t *testing.T) {
+	for _, agent := range []string{"OpenCode", "opencode"} {
+		checkpoint := hostedSyntheticCheckpoint(t, agent, "", nil, false)
+		snapshot := checkpoint.Sessions[0]
+		want := opencodesession.SessionID(snapshot.Metadata.SessionID)
+		if got := compactSessionID(snapshot); got != want {
+			t.Fatalf("%s: compact fallback root id %s, native OpenCode root id %s", agent, got, want)
+		}
+		if got := vendorSlug(agent); got != "opencode" {
+			t.Fatalf("%s: vendor slug %q", agent, got)
+		}
 	}
 }
 

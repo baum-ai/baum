@@ -206,6 +206,8 @@ func TestHostedCompactSpawnCallsRecordMissingDetail(t *testing.T) {
 	for _, test := range []struct{ agent, tool string }{
 		{"Claude Code", "Agent"},
 		{"Codex", "spawn_agent"},
+		{"OpenCode", "subagent"},
+		{"OpenCode", "task"},
 	} {
 		compact := strings.Join([]string{
 			`{"v":1,"agent":"x","cli_version":"0.9.0","type":"user","content":[{"text":"review it"}]}`,
