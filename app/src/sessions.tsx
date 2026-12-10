@@ -77,6 +77,7 @@ const agentLogos: Partial<Record<string, Brand>> = {
   "claude-code": "claude",
   codex: "openai",
   cursor: "cursor",
+  opencode: "opencode",
 };
 
 /** How long a session ran, in whole units a person reads at a glance:
