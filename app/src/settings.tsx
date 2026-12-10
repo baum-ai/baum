@@ -1542,6 +1542,147 @@ function UnitReviewsSection({
   );
 }
 
+/** Settings › Reviews' Review units: each repository's levels in a line,
+ *  changed in place with the setting its page has, through the same save.
+ *  Both read the app's repositories, so a change in one shows in the other. */
+export function ReviewUnitsSection({
+  repositories,
+  loading,
+  error,
+  automatic,
+  changed,
+  Link,
+}: {
+  repositories: Repository[];
+  /** The first read of the repositories is under way. */
+  loading: boolean;
+  /** Why the repositories could not be read; "" when they were. */
+  error: string;
+  automatic: Automatic | null;
+  changed: () => Promise<void>;
+  Link: ComponentType<ViewerLinkProps>;
+}) {
+  const [open, setOpen] = useState<string[]>([]);
+  const toggle = (name: string) =>
+    setOpen((names) => (names.includes(name) ? names.filter((n) => n !== name) : [...names, name]));
+  const linear = repositories.some((repository) =>
+    storedScopers(primaryClone(repository)).some(
+      (scoper) => scoper === "linear_issue" || scoper === "linear_project",
+    ),
+  );
+  const paused = automatic !== null && !automatic.enabled;
+  return (
+    <section aria-labelledby="settings-review-units-heading" className="settings-section">
+      <SectionHead
+        id="settings-review-units-heading"
+        title="Review units"
+        detail={`The groupings each repository makes review units by, also on its page. ${UNITS_OVERLAP}`}
+      />
+      {repositories.length > 0 ? (
+        <ul
+          aria-labelledby="settings-review-units-heading"
+          className="local-panel settings-list settings-units-list"
+        >
+          {repositories.map((repository) => (
+            <RepositoryUnitsRow
+              key={repository.repository}
+              repository={repository}
+              open={open.includes(repository.repository)}
+              toggle={() => toggle(repository.repository)}
+              paused={paused}
+              changed={changed}
+              Link={Link}
+            />
+          ))}
+        </ul>
+      ) : loading ? (
+        <LoadingStatus block>Reading the repositories…</LoadingStatus>
+      ) : error ? (
+        <Alert>
+          Couldn't read the repositories: {error}{" "}
+          <Button variant="secondary" size="compact" onClick={() => void changed()}>
+            Try again
+          </Button>
+        </Alert>
+      ) : (
+        <div className="local-panel">
+          <Empty title="No repositories yet">
+            Pick one in <Link href={appURL("?page=repositories")}>Repositories</Link> to choose its
+            review units here.
+          </Empty>
+        </div>
+      )}
+      {linear ? <LinearConnectPrompt needed={LINEAR_UNITS_NEEDED} /> : null}
+    </section>
+  );
+}
+
+/** One repository in Settings › Reviews' Review units: the groupings it has on
+ *  and, opened, the switches its page has. */
+function RepositoryUnitsRow({
+  repository,
+  open,
+  toggle,
+  paused,
+  changed,
+  Link,
+}: {
+  repository: Repository;
+  open: boolean;
+  toggle: () => void;
+  paused: boolean;
+  changed: () => Promise<void>;
+  Link: ComponentType<ViewerLinkProps>;
+}) {
+  const clone = primaryClone(repository);
+  const editor = useRepositoryReviewDraft(clone, changed);
+  const { draft, saver } = editor;
+  const id = `settings-units-${repository.repository.replace(/[^\w-]/g, "-")}`;
+  const on = UNIT_SCOPERS.filter((s) => draft.scopers.includes(s.id)).map((s) =>
+    s.id === "time_window" ? `${s.name} (${draft.windowDays / 7} wk)` : s.name,
+  );
+  return (
+    <li className="settings-units-repository">
+      <SettingRow
+        label={
+          <Link href={repositoryHref(repository.repository)}>{repository.repository}</Link>
+        }
+        detail={<span id={`${id}-summary`}>{on.length > 0 ? on.join(", ") : ALL_UNITS_OFF}</span>}
+      >
+        {saver.status}
+        <Button
+          variant="secondary"
+          size="compact"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          aria-label={`${open ? "Done changing" : "Change"} review units of ${repository.repository}`}
+          onClick={toggle}
+        >
+          {open ? "Done" : "Change"}
+        </Button>
+      </SettingRow>
+      {saver.error ? (
+        <div className="settings-row-notice">
+          <Alert>{saver.error}</Alert>
+        </div>
+      ) : null}
+      {open ? (
+        <div id={id} className="settings-units-scopers">
+          <UnitScoperRows
+            id={id}
+            clone={clone}
+            editor={editor}
+            paused={paused}
+            linearNotice={false}
+            className="settings-list"
+            aria-label={`Review units of ${repository.repository}`}
+          />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
 /** The session panel's agents by the harness the other settings name them. */
 const panelHarness: Record<PanelAgent, string> = { "claude-code": "claude", codex: "codex" };
 const panelAgentOf = (harness: string): PanelAgent | "" =>
@@ -2069,6 +2210,8 @@ function hooksHealth(view: SetupView | null): { tone: Tone; detail: string } | n
   };
 }
 
+const PlainLink = (props: ViewerLinkProps) => <a {...props} />;
+
 export function SettingsPage({
   automatic,
   defaults,
@@ -2086,6 +2229,10 @@ export function SettingsPage({
   updates,
   tileType = null,
   openTileType = () => {},
+  repositories = [],
+  repositoriesLoading = false,
+  repositoriesError = "",
+  Link = PlainLink,
 }: {
   automatic: Automatic | null;
   defaults: ReviewDefaults | null;
@@ -2107,6 +2254,12 @@ export function SettingsPage({
   commandLine?: ReturnType<typeof useCommandLineCheck>;
   /** The desktop app's updater, from the app shell. */
   updates?: AppUpdates;
+  /** The app's repositories, for Reviews' Review units: read with them, and
+   *  whether the first read is under way or why it failed. */
+  repositories?: Repository[];
+  repositoriesLoading?: boolean;
+  repositoriesError?: string;
+  Link?: ComponentType<ViewerLinkProps>;
 }) {
   const setup = useDesktopSetup(async () => {
     await Promise.all([codexTrust?.recheck(), commandLine?.recheck()]);
@@ -2340,6 +2493,14 @@ export function SettingsPage({
                 />
                 <LanguageSupportSection />
                 <UnitReviewsSection defaults={defaults} changed={agentsChanged} agents={agents} />
+                <ReviewUnitsSection
+                  repositories={repositories}
+                  loading={repositoriesLoading}
+                  error={repositoriesError}
+                  automatic={automatic}
+                  changed={changed}
+                  Link={Link}
+                />
                 {/* A new review harness changes what capture resolves to. */}
                 <DecisionSettingsSection
                   key={defaults.backend}
@@ -3368,18 +3529,10 @@ const automaticMode = (clone: Clone): AutomaticMode =>
       ? "on"
       : "off";
 
-/** A repository's Reviews section, saved as it changes, as Settings' are. */
-function RepositoryReviews({
-  clone,
-  automatic,
-  status,
-  changed,
-}: {
-  clone: Clone;
-  automatic: Automatic | null;
-  status?: AutomaticStatus;
-  changed: () => Promise<void>;
-}) {
+/** A repository's review settings as its controls hold them, saved as they
+ *  change: its page's Reviews section and Settings › Reviews' Review units
+ *  both edit them through this. */
+function useRepositoryReviewDraft(clone: Clone, changed: () => Promise<void>) {
   const saver = useAutoSave(changed, `api/repositories/${clone.repository}/settings`);
   const stored = () => ({
     mode: automaticMode(clone),
@@ -3398,8 +3551,8 @@ function RepositoryReviews({
       setDraft(latest.current);
     }
   }, [saver.failures]);
-  // Settings changed elsewhere (the assistant's saved proposal, another
-  // window) show here, unless this page is saving.
+  // Settings changed elsewhere (the other page, the assistant's saved
+  // proposal, another window) show here, unless this page is saving.
   const storedKey = JSON.stringify(clone.settings);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when the stored settings change
   useEffect(() => {
@@ -3426,26 +3579,25 @@ function RepositoryReviews({
         : { unit_window_days: next.windowDays }),
     });
   };
+  return { saver, draft, latest, change, storedKey };
+}
+type RepositoryReviewDraft = ReturnType<typeof useRepositoryReviewDraft>;
+
+/** A repository's Reviews section, saved as it changes, as Settings' are. */
+function RepositoryReviews({
+  clone,
+  automatic,
+  status,
+  changed,
+}: {
+  clone: Clone;
+  automatic: Automatic | null;
+  status?: AutomaticStatus;
+  changed: () => Promise<void>;
+}) {
+  const editor = useRepositoryReviewDraft(clone, changed);
+  const { saver, draft, change } = editor;
   const notice = status ? automaticNotice(status) : null;
-  const failures = useScoperFailures(clone.repository, storedKey);
-  // Why session goals are not read in Settings › Reviews: data extraction
-  // or Extract session goals off; "" while they are. Read again on the
-  // decision capture settings' events.
-  const decisionEvents = useContext(DecisionsRevision);
-  const [goalsOff, setGoalsOff] = useState("");
-  useEffect(() => {
-    request<{ decisions?: DecisionSettings }>("api/settings/decisions").then(
-      (settings) =>
-        setGoalsOff(
-          settings.decisions?.enabled === false
-            ? "Data extraction"
-            : settings.decisions?.scope === false
-              ? "Extract session goals"
-              : "",
-        ),
-      () => {},
-    );
-  }, [decisionEvents]);
   // The global switch off pauses decision capture and session goals, which
   // the session and feature groupings read.
   const paused = automatic !== null && !automatic.enabled;
@@ -3520,102 +3672,164 @@ function RepositoryReviews({
           Review units
         </h3>
         <p id="repository-units-detail" className="settings-row-detail">
-          Each grouping on makes its own units. Where they overlap, baum shows one per piece of
-          work, preferring the firmest link and whole units over parts; a unit's page lists the
-          others. Stacks and groups you make are always units.
+          {UNITS_OVERLAP} Stacks and groups you make are always units.
         </p>
       </div>
-      <div
-        role="group"
+      <UnitScoperRows
+        id="repository"
+        clone={clone}
+        editor={editor}
+        paused={paused}
         aria-labelledby="repository-units-heading"
         aria-describedby="repository-units-detail"
-        className="local-panel settings-list"
-      >
-        {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
-          <Fragment key={scoper}>
-            <SettingRow
-              label={name}
-              htmlFor={`repository-unit-scoper-${scoper}`}
-              detail={
-                <>
-                  {/* Both groupings read decision capture: off says so,
-                      else the global switch's pause does. */}
-                  {!draft.decisions && (scoper === "session" || scoper === "feature")
-                    ? `${detail} Needs Capture decisions.`
-                    : detail}
-                  {paused && draft.decisions && (scoper === "session" || scoper === "feature") ? (
-                    <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span>
-                  ) : null}
-                  {scoper === "session" && draft.decisions && !paused && goalsOff ? (
-                    <span className="settings-caution">
-                      {" "}
-                      {goalsOff} is off in Settings › Reviews: only sessions whose goal was already
-                      read make units.
-                    </span>
-                  ) : null}
-                  {draft.scopers.includes(scoper) && failures[scoper] ? (
-                    <span className="settings-caution" role="status">
-                      {" "}
-                      Its last run failed: {failures[scoper]}
-                    </span>
-                  ) : null}
-                </>
-              }
-            >
-              <input
-                id={`repository-unit-scoper-${scoper}`}
-                type="checkbox"
-                role="switch"
-                className="local-switch"
-                checked={draft.scopers.includes(scoper)}
-                onChange={(event) =>
-                  change({
-                    scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
-                      id === scoper ? event.target.checked : latest.current.scopers.includes(id),
-                    ),
-                  })
-                }
-              />
-            </SettingRow>
-            {scoper === "linear_project" &&
-            (draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project")) ? (
-              <div className="settings-row-notice">
-                <LinearConnectPrompt needed="Linear issues and Linear projects make no units until Linear is connected." />
-              </div>
-            ) : null}
-          </Fragment>
-        ))}
-        {draft.scopers.includes("time_window") ? (
-          <SettingRow
-            label="Sprint length"
-            htmlFor="repository-unit-window"
-            detail="Used when Linear has no cycles for this repository."
-          >
-            <select
-              id="repository-unit-window"
-              className={cn(SELECT_FIELD, "settings-select")}
-              value={draft.windowDays}
-              onChange={(e) => change({ windowDays: Number(e.target.value) })}
-            >
-              {[7, 14, 21, 28].map((days) => (
-                <option key={days} value={days}>
-                  {days / 7} {days === 7 ? "week" : "weeks"}
-                </option>
-              ))}
-            </select>
-          </SettingRow>
-        ) : null}
-      </div>
+      />
       <p
         id="repository-units-none"
         role="status"
         className="settings-row-detail settings-caution settings-live"
       >
-        {draft.scopers.length === 0
-          ? "With every grouping off, only stacks and groups you make are units."
-          : null}
+        {draft.scopers.length === 0 ? ALL_UNITS_OFF : null}
       </p>
     </section>
+  );
+}
+
+const UNITS_OVERLAP =
+  "Each grouping on makes its own units. Where they overlap, baum shows one per piece of work, preferring the firmest link and whole units over parts; a unit's page lists the others.";
+const ALL_UNITS_OFF = "With every grouping off, only stacks and groups you make are units.";
+const LINEAR_UNITS_NEEDED =
+  "Linear issues and Linear projects make no units until Linear is connected.";
+
+/** Why session goals are not read in Settings › Reviews: data extraction or
+ *  Extract session goals off; "" while they are. Read again on the decision
+ *  capture settings' events. */
+function useSessionGoalsOff() {
+  const decisionEvents = useContext(DecisionsRevision);
+  const [goalsOff, setGoalsOff] = useState("");
+  useEffect(() => {
+    request<{ decisions?: DecisionSettings }>("api/settings/decisions").then(
+      (settings) =>
+        setGoalsOff(
+          settings.decisions?.enabled === false
+            ? "Data extraction"
+            : settings.decisions?.scope === false
+              ? "Extract session goals"
+              : "",
+        ),
+      () => {},
+    );
+  }, [decisionEvents]);
+  return goalsOff;
+}
+
+/** A repository's Review units setting: a switch per unit scoper, each saying
+ *  what it groups and what keeps it from making units, and Sprint length
+ *  while sprints are on. Its page and Settings › Reviews both draw it. */
+function UnitScoperRows({
+  id,
+  clone,
+  editor,
+  paused,
+  className = "local-panel settings-list",
+  linearNotice = true,
+  ...group
+}: {
+  /** Starts the controls' ids, unique on the page. */
+  id: string;
+  clone: Clone;
+  editor: RepositoryReviewDraft;
+  paused: boolean;
+  className?: string;
+  /** The offer to connect Linear under the Linear rows, unless the page
+   *  shows it once for several repositories. */
+  linearNotice?: boolean;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
+}) {
+  const { draft, latest, change, storedKey } = editor;
+  const failures = useScoperFailures(clone.repository, storedKey);
+  const goalsOff = useSessionGoalsOff();
+  return (
+    <div role="group" className={className} {...group}>
+      {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
+        <Fragment key={scoper}>
+          <SettingRow
+            label={name}
+            htmlFor={`${id}-unit-scoper-${scoper}`}
+            detail={
+              <>
+                {/* Both groupings read decision capture: off says so,
+                    else the global switch's pause does. */}
+                {!draft.decisions && (scoper === "session" || scoper === "feature")
+                  ? `${detail} Needs Capture decisions.`
+                  : detail}
+                {paused && draft.decisions && (scoper === "session" || scoper === "feature") ? (
+                  <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span>
+                ) : null}
+                {scoper === "session" && draft.decisions && !paused && goalsOff ? (
+                  <span className="settings-caution">
+                    {" "}
+                    {goalsOff} is off in Settings › Reviews: only sessions whose goal was already
+                    read make units.
+                  </span>
+                ) : null}
+                {draft.scopers.includes(scoper) && failures[scoper] ? (
+                  <span className="settings-caution" role="status">
+                    {" "}
+                    Its last run failed: {failures[scoper]}
+                  </span>
+                ) : null}
+              </>
+            }
+          >
+            <input
+              id={`${id}-unit-scoper-${scoper}`}
+              type="checkbox"
+              role="switch"
+              className="local-switch"
+              checked={draft.scopers.includes(scoper)}
+              onChange={(event) =>
+                change({
+                  scopers: UNIT_SCOPERS.map((s) => s.id).filter((other) =>
+                    other === scoper
+                      ? event.target.checked
+                      : latest.current.scopers.includes(other),
+                  ),
+                })
+              }
+            />
+          </SettingRow>
+          {linearNotice &&
+          scoper === "linear_project" &&
+          (draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project")) ? (
+            <div className="settings-row-notice">
+              <LinearConnectPrompt needed={LINEAR_UNITS_NEEDED} />
+            </div>
+          ) : null}
+        </Fragment>
+      ))}
+      {draft.scopers.includes("time_window") ? (
+        <SettingRow
+          label="Sprint length"
+          htmlFor={`${id}-unit-window`}
+          detail="Used when Linear has no cycles for this repository."
+        >
+          <select
+            id={`${id}-unit-window`}
+            className={cn(SELECT_FIELD, "settings-select")}
+            value={draft.windowDays}
+            onChange={(e) => change({ windowDays: Number(e.target.value) })}
+          >
+            {[7, 14, 21, 28].map((days) => (
+              <option key={days} value={days}>
+                {days / 7} {days === 7 ? "week" : "weeks"}
+              </option>
+            ))}
+          </select>
+        </SettingRow>
+      ) : null}
+    </div>
   );
 }
 

@@ -2094,6 +2094,19 @@ are none; a failed read shows the group with a Retry. The page loads
 independently of these lookups. A pull request that still needs a local clone
 shows the same issues as plain links (`LinkedIssueLinks`).
 
+Settings › Reviews has the same setting for every repository under **Review
+units** (`ReviewUnitsSection`), after Unit reviews: a row per repository of
+the app's list (`api/repositories`), its name linking to its page and a line
+naming the groupings on (Sprints with their length), and **Change** opens
+the page's switches under it (`UnitScoperRows`, saved through the same
+`useRepositoryReviewDraft`). Both read the repositories the app shell holds
+and read them again after a save, so a change in one shows in the other.
+While any repository has a Linear grouping on and Linear is not connected,
+the offer to connect it shows once under the list rather than under each
+opened repository. It says while the repositories are first read, when they
+could not be (with Try again), and when there are none (linking to
+Repositories).
+
 Settings (`?page=settings&section=…`, `SettingsPage` in `src/settings.tsx`)
 shows one section at a time, listed on the left with a line on where each
 stands and a dot when it needs attention. At narrow widths the list wraps

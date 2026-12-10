@@ -1950,6 +1950,10 @@ function Workspace({ url }: { url: UrlState }) {
               codexTrust={codexTrust}
               commandLine={commandLine}
               updates={appUpdates}
+              repositories={picked}
+              repositoriesLoading={loading}
+              repositoriesError={error}
+              Link={LocalLink}
             />
           ) : page === "sessions" && openSession ? (
             <SessionTranscriptPage
