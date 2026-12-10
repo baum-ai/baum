@@ -640,3 +640,16 @@ it("offers to connect Linear from what the switches hold, before the save lands"
   );
   expect(node.querySelectorAll(".local-notice")).toHaveLength(1);
 });
+
+it("gives repositories whose names differ only in punctuation their own controls", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({})),
+  );
+  await drawUnits({ repositories: [repository("acme/foo.bar"), repository("acme/foo-bar")] });
+  for (const name of ["acme/foo.bar", "acme/foo-bar"])
+    await act(async () => changeButton(name).click());
+  const ids = [...node.querySelectorAll('input[role="switch"]')].map((input) => input.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(node.querySelector("#settings-units-acme-foo-bar-1-unit-scoper-session")).not.toBeNull();
+});

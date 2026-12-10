@@ -1568,6 +1568,13 @@ export function ReviewUnitsSection({
   // The groupings each row's switches hold, ahead of what is stored.
   const [drafts, setDrafts] = useState<Record<string, UnitScoper[]>>({});
   const goalsOff = useSessionGoalsOff();
+  // Each row's controls' ids, from its name; a name that reads the same once
+  // its punctuation is dropped (acme/foo.bar, acme/foo-bar) takes its place.
+  const ids: string[] = [];
+  for (const [index, { repository }] of repositories.entries()) {
+    const id = `settings-units-${repository.replace(/[^\w-]/g, "-")}`;
+    ids.push(ids.includes(id) ? `${id}-${index}` : id);
+  }
   const linear = repositories.some((repository) =>
     (drafts[repository.repository] ?? storedScopers(primaryClone(repository))).some(
       (scoper) => scoper === "linear_issue" || scoper === "linear_project",
@@ -1586,9 +1593,10 @@ export function ReviewUnitsSection({
           aria-labelledby="settings-review-units-heading"
           className="local-panel settings-list settings-units-list"
         >
-          {repositories.map((repository) => (
+          {repositories.map((repository, index) => (
             <RepositoryUnitsRow
               key={repository.repository}
+              id={ids[index]!}
               repository={repository}
               open={open.includes(repository.repository)}
               toggle={() => toggle(repository.repository)}
@@ -1627,6 +1635,7 @@ export function ReviewUnitsSection({
 /** One repository in Settings › Reviews' Review units: the groupings it has on
  *  and, opened, the switches its page has. */
 function RepositoryUnitsRow({
+  id,
   repository,
   open,
   toggle,
@@ -1636,6 +1645,8 @@ function RepositoryUnitsRow({
   drafted,
   Link,
 }: {
+  /** Starts its controls' ids, unique on the page. */
+  id: string;
   repository: Repository;
   open: boolean;
   toggle: () => void;
@@ -1661,7 +1672,6 @@ function RepositoryUnitsRow({
     setLeaving(false);
     if (!saver.error) navigate(href);
   }, [leaving, saver.saving, saver.error, href]);
-  const id = `settings-units-${repository.repository.replace(/[^\w-]/g, "-")}`;
   const on = UNIT_SCOPERS.filter((s) => draft.scopers.includes(s.id)).map((s) =>
     s.id === "time_window" ? `${s.name} (${draft.windowDays / 7} wk)` : s.name,
   );
