@@ -19,7 +19,14 @@
 //   commit made by a session's command names the session;
 // - delivers the messages the baum app sends a waiting session: baum writes
 //   them to baum-inbox/<session id>.json beside OpenCode's database, and this
-//   plugin takes the ones for sessions it runs and prompts the session.
+//   plugin takes the ones for sessions it runs and prompts the session;
+// - lets the baum app answer a session's permission requests and questions,
+//   beside OpenCode's own dialog: for each one it runs `baum hooks agent
+//   --user opencode app-request` outside the session's queue, with the
+//   request and the tool call it belongs to as its payload. That call waits
+//   for the app and prints OpenCode's reply, which the plugin applies with
+//   OpenCode's API. When the dialog is answered first, the plugin stops the
+//   call, which withdraws the request from the app.
 //
 // It needs OpenCode 2's plugin API (a default export with `setup`, OpenCode
 // 2.5); `baum hooks install` refuses an older OpenCode.
@@ -59,6 +66,13 @@ const ENDS_AT_ONCE = 4
 const UNKNOWN_MESSAGE_MS = 1_500
 // Parents followed from a subagent session to its top-level session.
 const MAX_DEPTH = 8
+// How long a request may wait for the app's answer; baum's own bound is an
+// hour, this one stops a call that outlived it.
+const APP_REQUEST_MS = 61 * 60_000
+// The most a request's call may print: one reply.
+const MAX_REPLY_BYTES = 1 << 20
+// Tool calls remembered for the permission requests they raise.
+const MAX_CALLS = 256
 
 const noop = async () => {}
 
@@ -82,26 +96,33 @@ function storePath() {
 // calls are skipped from then on.
 let noShell = false
 
+// start runs the dispatcher for event, with baum's folder at the end of
+// PATH; undefined when it could not be started.
+function start(event, cwd, stdout) {
+  if (noShell) return undefined
+  let child
+  try {
+    const env = BAUM ? { ...process.env, PATH: (process.env.PATH ? process.env.PATH + delimiter : "") + dirname(BAUM) } : process.env
+    child = spawn("sh", ["-c", dispatcher(event)], {
+      cwd, env, detached: true, windowsHide: true, stdio: ["pipe", stdout, "ignore"],
+    })
+  } catch {
+    return undefined
+  }
+  child.on("error", (error) => {
+    // Elsewhere sh exists, and ENOENT is a working folder gone meanwhile.
+    if (error?.code === "ENOENT" && process.platform === "win32") noShell = true
+  })
+  return child
+}
+
 function run(event, payload, cwd) {
   return new Promise((resolve) => {
-    if (noShell) {
+    const child = start(event, cwd, "ignore")
+    if (!child) {
       resolve()
       return
     }
-    let child
-    try {
-      const env = BAUM ? { ...process.env, PATH: (process.env.PATH ? process.env.PATH + delimiter : "") + dirname(BAUM) } : process.env
-      child = spawn("sh", ["-c", dispatcher(event)], {
-        cwd, env, detached: true, windowsHide: true, stdio: ["pipe", "ignore", "ignore"],
-      })
-    } catch {
-      resolve()
-      return
-    }
-    child.on("error", (error) => {
-      // Elsewhere sh exists, and ENOENT is a working folder gone meanwhile.
-      if (error?.code === "ENOENT" && process.platform === "win32") noShell = true
-    })
     const timer = setTimeout(() => {
       try { child.kill("SIGKILL") } catch {}
       resolve()
@@ -117,6 +138,45 @@ function run(event, payload, cwd) {
     try { child.stdin?.end(payload) } catch {}
     child.unref?.()
   })
+}
+
+// hold runs a call that waits for the app (app-request) and resolves with
+// what it printed, or "" when it failed or was stopped. stop() ends it.
+function hold(payload, cwd) {
+  let child
+  let stopped = false
+  const result = new Promise((resolve) => {
+    child = start("app-request", cwd, "pipe")
+    if (!child) {
+      resolve("")
+      return
+    }
+    const chunks = []
+    let size = 0
+    const timer = setTimeout(() => stop(), APP_REQUEST_MS)
+    timer.unref?.()
+    const done = () => {
+      clearTimeout(timer)
+      resolve(stopped || size > MAX_REPLY_BYTES ? "" : Buffer.concat(chunks).toString("utf8"))
+    }
+    child.stdout?.on("data", (chunk) => {
+      size += chunk.length
+      if (size <= MAX_REPLY_BYTES) chunks.push(chunk)
+    })
+    child.stdout?.on("error", () => {})
+    child.on("error", done)
+    child.on("close", done)
+    child.stdin?.on("error", () => {})
+    try { child.stdin?.end(payload) } catch {}
+    child.unref?.()
+  })
+  function stop() {
+    if (stopped) return
+    stopped = true
+    // The shell execs baum, so the child is baum itself.
+    try { child?.kill("SIGTERM") } catch {}
+  }
+  return { result, stop }
 }
 
 function sleep(ms) {
@@ -139,6 +199,10 @@ async function setup(ctx) {
   const inbox = join(dirname(store), "baum-inbox")
   const home = ctx.location?.directory
   const sessions = new Map()
+  // calls are the tool calls seen, by call id: { name, input }.
+  const calls = new Map()
+  // asks are the requests shown in the app, by OpenCode's request id.
+  const asks = new Map()
   let shuttingDown = null
 
   function directory(dir) {
@@ -248,11 +312,22 @@ async function setup(ctx) {
         report(s, "user-prompt-submit", { hook_event_name: type })
         return
       }
+      case "session.tool.input.started":
+      case "session.tool.called":
+        remember(type, data)
+        return
       case "session.tool.success":
       case "session.tool.failed":
       case "permission.replied":
       case "form.replied":
       case "form.cancelled": {
+        if (type === "session.tool.success" || type === "session.tool.failed") {
+          calls.delete(data.id)
+        } else {
+          // Answered, in OpenCode's dialog or from the app: the app's
+          // request, if still shown, is withdrawn.
+          withdraw(type === "permission.replied" ? data.requestID : data.id)
+        }
         if (!sessions.has(id)) return
         const s = await rootOf(await lookup(id))
         if (s) tool(s, type)
@@ -263,11 +338,14 @@ async function setup(ctx) {
         if (!s) return
         s.waiting = true
         report(s, "permission-request", { hook_event_name: type })
+        const call = data.source?.type === "tool" ? calls.get(data.source.id) : undefined
+        askApp(s, id, type, data.id, { permission: data, tool: call?.input ? call : undefined })
         return
       }
       case "form.created": {
         const s = await rootOf(await lookup(id))
         if (!s) return
+        askApp(s, id, type, data.form?.id, { form: data.form })
         s.waiting = true
         // The first question, as the person reads it; the form's own title
         // is a generic "Questions".
@@ -285,6 +363,9 @@ async function setup(ctx) {
         return
       }
       case "session.deleted": {
+        for (const a of [...asks.values()]) {
+          if (a.session === id || a.root === id) withdraw(a.id)
+        }
         const s = sessions.get(id)
         if (!s) return
         report(await s.ready, "session-end", { hook_event_name: type, reason: "deleted" })
@@ -294,10 +375,85 @@ async function setup(ctx) {
     }
   }
 
+  // remember keeps a tool call's name and input: a permission request it
+  // raises names it only by its call id.
+  function remember(type, data) {
+    if (typeof data?.id !== "string") return
+    let call = calls.get(data.id)
+    if (!call) {
+      call = {}
+      calls.set(data.id, call)
+      if (calls.size > MAX_CALLS) calls.delete(calls.keys().next().value)
+    }
+    if (type === "session.tool.input.started" && typeof data.name === "string") call.name = data.name
+    if (type === "session.tool.called" && data.input && typeof data.input === "object") call.input = data.input
+  }
+
+  // askApp shows a request of session (root's own, or one of its
+  // subagents') in the app once root's earlier calls ran, so baum knows the
+  // session, and applies the app's answer. Its call runs outside root's
+  // queue: it waits as long as the request.
+  async function askApp(root, session, type, requestID, request) {
+    if (typeof requestID !== "string" || !requestID || asks.has(requestID) || shuttingDown || root.ended) return
+    const a = { id: requestID, session, root: root.id, stopped: false }
+    a.stop = () => { a.stopped = true }
+    asks.set(requestID, a)
+    try {
+      const payload = JSON.stringify({
+        session_id: root.id, agent_id: root.id === session ? undefined : session, cwd: root.dir,
+        transcript_path: store, hook_event_name: type, ...request,
+      })
+      await root.chain
+      if (a.stopped) return
+      const call = hold(payload, directory(root.dir))
+      a.stop = () => {
+        a.stopped = true
+        call.stop()
+      }
+      const out = await call.result
+      if (a.stopped || !out.trim()) return
+      await reply(session, requestID, request, JSON.parse(out))
+    } catch {} finally {
+      if (asks.get(requestID) === a) asks.delete(requestID)
+    }
+  }
+
+  // reply applies baum's reply with OpenCode's API. OpenCode refuses one for
+  // a request answered meanwhile, which is fine.
+  async function reply(sessionID, requestID, request, answer) {
+    if (!answer || typeof answer !== "object") return
+    if (request.permission) {
+      if (!["once", "always", "reject"].includes(answer.decision)) return
+      const input = { sessionID, requestID, decision: answer.decision }
+      if (typeof answer.message === "string") input.message = answer.message
+      await ctx.permission.reply(input)
+      return
+    }
+    if (answer.cancel === true) {
+      const input = { sessionID, formID: requestID }
+      if (typeof answer.message === "string") input.message = answer.message
+      await ctx.session.form.cancel(input)
+      return
+    }
+    if (answer.answer && typeof answer.answer === "object") {
+      await ctx.session.form.reply({ sessionID, formID: requestID, answer: answer.answer })
+    }
+  }
+
+  // withdraw stops the app's request for an OpenCode request that was
+  // settled, or whose session went away.
+  function withdraw(requestID) {
+    const a = asks.get(requestID)
+    if (!a) return
+    asks.delete(requestID)
+    a.stop()
+  }
+
   // shutdown reports the end of every session baum was told of, once their
   // earlier calls had a moment to finish: the server is going away.
   function shutdown() {
     if (shuttingDown) return shuttingDown
+    for (const id of [...asks.keys()]) withdraw(id)
     const open = [...sessions.values()].filter((s) => s.started && !s.ended)
     for (const s of open) s.ended = true
     const ends = open.sort((a, b) => b.seen - a.seen).slice(0, MAX_ENDS)

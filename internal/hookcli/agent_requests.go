@@ -74,9 +74,12 @@ func appAgent(agent string) bool {
 }
 
 // readsFullInput reports whether a hook reads its whole payload: a
-// permission request, whose input the answer may echo, and a finished tool
-// call, whose input it digests.
+// permission request, whose input the answer may echo, a finished tool
+// call, whose input it digests, and an OpenCode request.
 func readsFullInput(agent, event string) bool {
+	if agent == agentrequests.AgentOpenCode {
+		return event == openCodeRequestEvent
+	}
 	return appAgent(agent) && (event == permissionRequestEvent || digestsToolCall(agent, event))
 }
 

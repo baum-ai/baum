@@ -1,7 +1,8 @@
 // Package agentrequests lets the desktop app answer what a coding agent asks
 // its user, and send a running session a message. A Claude Code or Codex
-// PermissionRequest hook describes the request to the daemon over the
-// control socket (MethodRequest) and holds until the app answers, the
+// PermissionRequest hook, or the call baum's OpenCode plugin makes for a
+// permission request or question, describes the request to the daemon over
+// the control socket (MethodRequest) and holds until the app answers, the
 // request is withdrawn or the hook goes away; a Stop hook takes the message
 // queued for its session (MethodTakeMessage) at once.
 //
@@ -51,12 +52,17 @@ const (
 const (
 	AgentClaudeCode = "claude-code"
 	AgentCodex      = "codex"
+	// AgentOpenCode's requests come from baum's OpenCode plugin, which keeps
+	// OpenCode's own dialog open beside the app's: the first answer wins and
+	// the plugin withdraws the other (by ending its call).
+	AgentOpenCode = "opencode"
 )
 
 // Kinds of request.
 const (
 	KindPermission = "permission"
-	// KindQuestion is Claude Code's AskUserQuestion.
+	// KindQuestion is Claude Code's AskUserQuestion or OpenCode's question
+	// tool.
 	KindQuestion = "question"
 )
 
@@ -446,13 +452,13 @@ func (s *Store) interrupted(p *pending) {
 
 func (a Ask) check() error {
 	switch {
-	case a.Agent != AgentClaudeCode && a.Agent != AgentCodex:
+	case a.Agent != AgentClaudeCode && a.Agent != AgentCodex && a.Agent != AgentOpenCode:
 		return bad("unsupported agent")
 	case a.SessionID == "" || len(a.SessionID) > maxID:
 		return bad("invalid session id")
 	case a.Kind != KindPermission && a.Kind != KindQuestion:
 		return bad("unknown kind")
-	case a.Kind == KindQuestion && (len(a.Questions) == 0 || a.Agent != AgentClaudeCode):
+	case a.Kind == KindQuestion && (len(a.Questions) == 0 || a.Agent == AgentCodex):
 		return bad("a question needs questions")
 	case a.Agent == AgentCodex && len(a.Suggestions) > 0:
 		return bad("Codex has no permission suggestions")

@@ -2626,7 +2626,9 @@ again.
   whether the session is blocked on a decision or only waits for the next word. Each
   lists the requests the app can answer first, then the longest wait. A session with a pending `permission`
   request (from `api/agent-requests`) gets an amber card titled by its tool ("wants to
-  run a command", "wants to edit a file", "wants to use X"), the session's title and
+  run a command", "wants to edit a file", "wants to use X"; OpenCode names its
+  permission, so `shell`, `edit` and `external_directory`, "wants to work outside its
+  folder", read the same way), the session's title and
   branch, the agent's last message, what the request would do (`code` rows in a dark
   mono block) and the buttons Allow once, one Always allow per suggestion, and Deny. A
   `question` request shows its options as numbered rows, each with its description

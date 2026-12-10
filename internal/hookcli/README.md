@@ -43,7 +43,8 @@ Agent callbacks record bounded session identifiers, terminal location and
 notification metadata locally. The daemon event sender retains its bounded
 spool, protocol negotiation, CI/BAUM_NO_DAEMON suppression and explicit stop
 behavior. Permission requests and queued messages use the existing local daemon
-protocol. Hook stdout is otherwise empty, so baum does not alter agent decisions.
+protocol. Hook stdout is otherwise empty (OpenCode's `app-request` prints the
+app's reply), so baum does not alter agent decisions.
 
 `hooks git HOOK [args...]` records local Git events (`post-commit`,
 `post-rewrite`, `pre-push`) for desktop commit attribution and refresh on push.
@@ -78,6 +79,24 @@ update refuse an OpenCode older than 2.5.0 (an unreadable version installs
 with a warning on stderr); after installing
 or updating, the command says to run `opencode service restart`, since
 OpenCode loads plugins when its server starts.
+
+OpenCode has no hook that waits for an answer, so its plugin calls `hooks
+agent --user opencode app-request` for a permission request or a question of
+OpenCode's question tool, with the request on stdin. The call records no
+event; it shows the request in the app over the daemon's request protocol
+(as a Claude Code PermissionRequest hook does), waits, and prints OpenCode's
+reply for the plugin to apply: `once`, `always` (the request's own "allow
+always", offered as its one suggestion) or `reject` with a message, or the
+question form's answer (option values, a list for several, or the person's
+own text) or its cancellation with a message. The app is shown the
+permission (`shell`, `edit`, `external_directory`, ...) as the tool, with
+rows for what approving allows: a shell call's command and switches, an
+edit's files and diff, the directories outside the project, and the rest of
+the tool call's input. A request too long for the protocol's line, a form
+that is not a question, and fields the app cannot ask (numbers, conditional
+ones) stay in OpenCode. The call waits at most an hour and ends when the
+OpenCode server that started it goes away; the plugin ends it when the
+request is settled in OpenCode first, which withdraws it from the app.
 
 `hooks git --check-dispatcher HOOK` is the check of the dispatchers the daemon
 installs: like the user-wide agent check, it succeeds only in a Git worktree
