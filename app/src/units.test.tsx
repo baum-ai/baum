@@ -122,10 +122,11 @@ it("lists a pull request whose state is not known apart, by its number, and coun
     pull_requests: [
       unit.pull_requests[0]!,
       pull(40, "", ""),
+      { ...pull(42, "", ""), url: "https://github.com/acme/demo/pull/42" },
       pull(41, "Name the fork's remote", "merged"),
     ],
   };
-  expect(unitCounts(mixed, 0)).toBe("1 to review · 1 state not known · 1 merged");
+  expect(unitCounts(mixed, 0)).toBe("1 to review · 2 state unknown · 1 merged");
   await act(async () =>
     root.render(<PartOf units={[mixed]} repository="acme/demo" number={3} linkPrefix="" />),
   );
@@ -138,10 +139,17 @@ it("lists a pull request whose state is not known apart, by its number, and coun
   ]);
   expect(lists).toEqual([
     ["To review", [expect.stringContaining("Change 3")]],
-    ["State not known", [expect.stringMatching(/^No title known/)]],
+    [
+      "State unknown",
+      [expect.stringMatching(/^No title known/), expect.stringMatching(/^No title known/)],
+    ],
     ["Done", [expect.stringContaining("Name the fork's remote")]],
   ]);
   expect(node.textContent).not.toContain("#40#40");
+  // One with an address still opens it on GitHub.
+  expect(node.querySelector('a[href="https://github.com/acme/demo/pull/42"]')?.textContent).toBe(
+    "No title known",
+  );
 });
 
 it("says what moving a pull request does to the unit it leaves", () => {

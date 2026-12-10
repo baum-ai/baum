@@ -1726,10 +1726,11 @@ intent is its issue's or project's description), and, folded to a line ("3 pull 
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
 formed, then each pull request (with done work, merged, closed or "Approved by
 you", listed under Done apart from those To review, the reader's own open
-ones, not approved, under Yours (`unit.own` of `api/groups`), one whose
-state is not known (`state` "") under State not known, by its number with
+ones, not approved, under Yours (`unit.own` of `api/groups`), one baum
+knows nothing of (`state` "" and no review page) under State unknown, by its number with
 "No title known" when it has no title, and the line counting them: "1 to
-review · 1 state not known · 1 yours · 2 merged · …"), commit without a pull request, Linear issue
+review · 1 state unknown · 1 yours · 2 merged · …"; the inbox rows, whose
+`api/groups` carries no states, count it to review), commit without a pull request, Linear issue
 and session with why it is in the unit; a failed read says so with Retry. A
 commit without a pull request (a sprint unit's) shows its short SHA, subject
 linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit

@@ -247,6 +247,25 @@ test("a stack's page is its overview, each pull request opening its own review",
   expect(combined).toBe(0);
 });
 
+test("Go to lists a stack as a Stack", async ({ page }) => {
+  await routeStack(page);
+  await page.goto(await launchURL());
+  await page.waitForURL(/\/s\//);
+  await expect(page.locator("main").first()).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("Tiles in the review");
+  const option = page.locator("[data-go-to] [role=option]", { hasText: "Tiles in the review" });
+  // The stack's own entry, beside its pull requests'.
+  await expect(option.locator(".go-to-kind", { hasText: /^Stack$/ })).toHaveCount(1);
+  // UNITS_SHOTS=<dir> also writes it, light and dark.
+  const shots = process.env.UNITS_SHOTS ?? "";
+  for (const scheme of ["light", "dark"] as const) {
+    if (!shots) break;
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: `${shots}/go-to-stack-${scheme}.png` });
+  }
+});
+
 test("approving a stack approves each open pull request at its own review", async ({ page }) => {
   // Another's pull requests: a stack of the reader's own offers Approve off.
   await routeStack(page, false);

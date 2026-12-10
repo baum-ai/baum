@@ -631,8 +631,9 @@ function Workspace({ url }: { url: UrlState }) {
           for (const part of failedParts.current) want.add(part);
           failedParts.current.clear();
           let groupsFailure = "";
-          // A failed read of the picked repositories is Review units' to
-          // show: the rest of the read still stands.
+          // A failed read of the picked repositories still shows the page's
+          // error, as any failed read does, but the rest of the read stands,
+          // so Settings › Reviews draws with Review units' own error.
           let repositoriesFailure = "";
           try {
             const skip = Promise.resolve(undefined);
@@ -732,7 +733,7 @@ function Workspace({ url }: { url: UrlState }) {
               setDefaults(settings);
               setGitHub(connection ?? null);
             }
-            setError("");
+            setError(repositoriesFailure);
             if (want.has("index") || want.has("discovery")) setUpdatedAt(Date.now());
             // The pull request and group pages read their documents again only
             // when the index was read, not for a job's progress alone (a group
@@ -1473,9 +1474,11 @@ function Workspace({ url }: { url: UrlState }) {
   const retryRead = () => reload({ restart: true });
   // The pages that show what the first read brought: when it failed they say
   // so, once, rather than wait for it or call themselves empty.
+  // Repositories, which only the repositories' read fills, says so too while
+  // that read fails and none were read.
   const readFailed =
     Boolean(error) &&
-    revision === 0 &&
+    (revision === 0 || (page === "repositories" && Boolean(clonesError) && picked.length === 0)) &&
     !inboxPage &&
     !["settings", "diagnostics", "sessions", "timeline", "analytics"].includes(page);
   const hasRepositories = picked.length > 0 || clones.length > 0;

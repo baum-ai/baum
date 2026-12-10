@@ -86,3 +86,34 @@ test("a unit agent with no model of its own shows the agent's default", async ({
     await put(page, "api/automatic", { unit_backend: "" });
   }
 });
+
+test("Reviews shows when the repositories can't be read, and Review units says so with Try again", async ({
+  page,
+}) => {
+  let failing = true;
+  await page.route(
+    (url) => url.pathname.endsWith("/api/repositories"),
+    async (route) => {
+      if (failing) return route.fulfill({ status: 500, body: "the store is locked" });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.continue();
+    },
+  );
+  await open(page);
+  const units = page.locator('section[aria-labelledby="settings-review-units-heading"]');
+  await expect(units.getByText("Couldn't read the repositories")).toBeVisible();
+  await expect(page.getByText("Reading your review settings")).toHaveCount(0);
+  const shots = process.env.UNITS_SHOTS ?? "";
+  for (const scheme of ["light", "dark"] as const) {
+    if (!shots) break;
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await units.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${shots}/settings-units-repos-error-${scheme}.png` });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  failing = false;
+  await units.getByRole("button", { name: "Try again" }).click();
+  await expect(units.getByText("Reading the repositories…")).toBeVisible();
+  await expect(units.getByRole("link", { name: "acme/demo" })).toBeVisible();
+  await expect(units.getByText("Couldn't read the repositories")).toHaveCount(0);
+});

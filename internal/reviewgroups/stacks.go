@@ -34,10 +34,14 @@ func ShortTitle(title string) string {
 	if len(runes) <= MaxNameLength {
 		return title
 	}
+	// Up to the last space that leaves room for "…", a word longer than half
+	// the room cut inside it.
 	cut := runes[:MaxNameLength-1]
-	// A word longer than half the room is cut inside it.
-	if space := strings.LastIndex(string(cut), " "); space > 0 && len([]rune(string(cut)[:space])) >= MaxNameLength/2 {
-		cut = []rune(string(cut)[:space])
+	for i := MaxNameLength - 1; i >= MaxNameLength/2; i-- {
+		if runes[i] == ' ' {
+			cut = runes[:i]
+			break
+		}
 	}
 	return strings.TrimRight(string(cut), " ,;:-–—") + "…"
 }

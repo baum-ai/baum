@@ -367,7 +367,7 @@ export function unitCounts(unit: Unit, issueCount: number, done: UnitDone = {}) 
       ? count(unit.pull_requests.length, "pull request", "pull requests")
       : [
           `${split.toReview.length} to review`,
-          `${split.unknown.length} state not known`,
+          `${split.unknown.length} state unknown`,
           `${split.own.length} yours`,
           `${split.approved.length} approved`,
           `${split.merged.length} merged`,
@@ -505,16 +505,22 @@ export function UnitMembers({
   const done = unit.pull_requests.filter(
     (p) => !open.includes(p) && !split.own.includes(p) && !split.unknown.includes(p),
   );
+  // A pull request with no title is named by its number, but one in
+  // `split.unknown` already shows its number beside a muted "No title known".
+  const name = (p: UnitPullRequest) =>
+    p.title ||
+    (split.unknown.includes(p) ? (
+      <span className="text-tertiary">No title known</span>
+    ) : (
+      `#${p.number}`
+    ));
   const pullRow = (p: UnitPullRequest) => (
     <li key={p.number} className={row}>
       <span className="local-group-number">#{p.number}</span>
       <div className="local-group-member-title">
-        {/* One baum knows nothing of shows its number alone. */}
-        {!p.title && !stateLabel[p.state] ? (
-          <span className="local-unit-name text-tertiary">No title known</span>
-        ) : p.number === number ? (
+        {p.number === number ? (
           <span className="local-unit-this">
-            <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+            <span className="local-unit-name">{name(p)}</span>
             <Badge size="compact" tone="info">
               This pull request
             </Badge>
@@ -525,14 +531,14 @@ export function UnitMembers({
               `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
             )}
           >
-            {p.title || `#${p.number}`}
+            {name(p)}
           </ViewerLink>
         ) : p.url ? (
           <a href={p.url} target="_blank" rel="noreferrer" title="Open on GitHub">
-            {p.title || `#${p.number}`}
+            {name(p)}
           </a>
         ) : (
-          <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+          <span className="local-unit-name">{name(p)}</span>
         )}
         <MemberWhy why={p}>
           {p.state === "merged" ? (
@@ -586,7 +592,7 @@ export function UnitMembers({
             <UnitList label="Yours">{split.own.map(pullRow)}</UnitList>
           ) : null}
           {split.unknown.length > 0 ? (
-            <UnitList label="State not known">{split.unknown.map(pullRow)}</UnitList>
+            <UnitList label="State unknown">{split.unknown.map(pullRow)}</UnitList>
           ) : null}
           {done.length > 0 ? <UnitList label="Done">{done.map(pullRow)}</UnitList> : null}
         </>

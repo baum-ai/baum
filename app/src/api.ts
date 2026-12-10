@@ -328,17 +328,19 @@ export type UnitDone = { approved?: number[]; own?: number[] };
 
 /** Pull requests by what is left: `toReview` (open, not in `approved`, the
  *  reader's approvals, nor in `own`, the reader's own), the reader's own
- *  `own`, `unknown` (state "", not known, so neither to review nor done) and
+ *  `own`, `unknown` (state "", not known, and no review page: neither to
+ *  review nor done) and
  *  the done ones, `approved`, `merged` and `closed`; `open` is to review,
  *  own, approved and unknown. A state other than merged or closed is open. */
-export function splitDone<P extends { number: number; state: string }>(
+export function splitDone<P extends { number: number; state: string; review_page?: boolean }>(
   pulls: P[],
   approved: number[],
   own: number[] = [],
 ) {
   const open = pulls.filter((p) => p.state !== "merged" && p.state !== "closed");
   const unknown = open.filter(
-    (p) => p.state === "" && !approved.includes(p.number) && !own.includes(p.number),
+    (p) =>
+      p.state === "" && !p.review_page && !approved.includes(p.number) && !own.includes(p.number),
   );
   return {
     open,

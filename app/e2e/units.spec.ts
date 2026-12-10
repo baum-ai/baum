@@ -2064,6 +2064,14 @@ test("approving a unit through the daemon previews, approves and links the unit"
   };
   try {
     await go(page, `page=pulls&group=${unit.id}`);
+    // #40, known nowhere, is no work to review: listed apart by its number.
+    const count = page.getByRole("button", { name: "1 to review · 1 state unknown · 1 merged" });
+    await count.click();
+    const members = page.getByRole("region", { name: "Unit members" });
+    await expect(members.getByText("State unknown", { exact: true })).toBeVisible();
+    await expect(members.locator("li", { hasText: "#40" })).toContainText("No title known");
+    await shoot(page, "unit-state-not-known", members);
+    await count.click();
     await page.getByRole("button", { name: "Approve unit…" }).click();
     const dialog = page.getByRole("dialog", { name: "Approve unit" });
     const preview = dialog.getByRole("list", { name: "Approval preview" });

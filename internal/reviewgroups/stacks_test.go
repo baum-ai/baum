@@ -46,6 +46,11 @@ func TestShortTitleCutsALongTitleAtAWord(t *testing.T) {
 	if got := ShortTitle(" A short\ttitle "); got != "A short title" {
 		t.Fatalf("got %q", got)
 	}
+	// A space just past the room keeps every word before it.
+	edge := strings.Repeat("word ", 15) + "abcd" + " tail"
+	if got, want := ShortTitle(edge), strings.Repeat("word ", 15)+"abcd…"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
 	// One long word is cut inside it.
 	word := strings.Repeat("x", 100)
 	if got := ShortTitle(word); got != strings.Repeat("x", MaxNameLength-1)+"…" {

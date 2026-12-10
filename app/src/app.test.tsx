@@ -241,6 +241,18 @@ it.each([
   },
 );
 
+it("says the repositories could not be read when only their read fails, with Retry", async () => {
+  const heal = refuse("api/repositories");
+  history.replaceState(null, "", "/s/test-ns/?page=repositories");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("Couldn't load repositories");
+  expect(node.textContent).not.toContain("No repositories yet");
+  expect(retryButtons()).toHaveLength(1);
+  heal();
+  await act(async () => retryButtons()[0]!.click());
+  expect(node.textContent).not.toContain("Couldn't load repositories");
+});
+
 it("names the page in the window title", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=jobs");
   await act(async () => root.render(<App />));
