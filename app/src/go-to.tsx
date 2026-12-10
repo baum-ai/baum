@@ -6,7 +6,15 @@ import { useModal } from "./modal";
  *  panel. */
 export type GoToItem = {
   id: string;
-  kind: "Page" | "Inbox" | "Pull request" | "Review group" | "Review unit" | "Session" | "Action";
+  kind:
+    | "Page"
+    | "Inbox"
+    | "Pull request"
+    | "Review group"
+    | "Review unit"
+    | "Stack"
+    | "Session"
+    | "Action";
   label: string;
   /** What tells it apart from others like it: a repository and number. */
   detail?: string;

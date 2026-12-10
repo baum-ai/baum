@@ -748,8 +748,8 @@ they close. `Shift+G` (`useGitHubKey`, GitHub Desktop's View on GitHub key)
 opens the pull request in hand on GitHub: the one a pull request's page shows,
 Up next's selected one or the focused row on Pull requests; a group's row has
 none. The rows' **Open on GitHub** menu items show it. Go to searches the pages, the pull requests (by title, repository,
-number, author or branch; what waits in an inbox first), the review groups and
-the agent sessions, and, with a daemon that has inboxes, each saved inbox by its
+number, author or branch; what waits in an inbox first), the review groups
+(kind "Review group", "Review unit" or "Stack") and the agent sessions, and, with a daemon that has inboxes, each saved inbox by its
 name (opening its queue) with **New inbox** and **Manage inboxes**. There is no
 Inbox page to go to, as no page shows the whole queue: every word typed must match, a label that starts with the
 query ranks first, `↑` and `↓` move, `Enter` opens and `Esc` closes; it also
@@ -1726,8 +1726,10 @@ intent is its issue's or project's description), and, folded to a line ("3 pull 
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
 formed, then each pull request (with done work, merged, closed or "Approved by
 you", listed under Done apart from those To review, the reader's own open
-ones, not approved, under Yours (`unit.own` of `api/groups`), and the line
-counting them: "1 to review · 1 yours · 2 merged · …"), commit without a pull request, Linear issue
+ones, not approved, under Yours (`unit.own` of `api/groups`), one whose
+state is not known (`state` "") under State not known, by its number with
+"No title known" when it has no title, and the line counting them: "1 to
+review · 1 state not known · 1 yours · 2 merged · …"), commit without a pull request, Linear issue
 and session with why it is in the unit; a failed read says so with Retry. A
 commit without a pull request (a sprint unit's) shows its short SHA, subject
 linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
@@ -1756,7 +1758,9 @@ unit, a new one or the unit a pull request moves from with fewer than two
 pull requests to review (neither closed ones nor the view's `unread`
 merged ones count; `leftAlone`: "#12 is left on its own, so this is
 no longer a unit") says so first: Remove of such a pull request asks in a
-dialog, Split notes it under the name, and the move dialog adds it. After
+dialog, Split notes it under the name, and the move dialog adds it. Moving
+one out of a scoper's unit makes that unit no unit at all (the daemon no
+longer chooses it), which the move dialog says instead (`movingText`). After
 it the page goes on to the pull request left (or Pull requests), or after a
 split to the new unit only when it holds two. Remove on each member (an
 issue key a pull request only names is no member) shows on hover or when its row has the focus. A name longer than
@@ -2108,8 +2112,9 @@ the page's switches under it (`UnitScoperRows`, saved through the same
 and read them again after a save, so a change in one shows in the other.
 While any repository has a Linear grouping on and Linear is not connected,
 the offer to connect it shows once under the list rather than under each
-opened repository. It says while the repositories are first read, when they
-could not be (with Try again), and when there are none (linking to
+opened repository. It says while the repositories are first read or read
+again by Try again, and when they could not be (with Try again): a failed
+read of `api/repositories` leaves the rest of Reviews in place, and when there are none (linking to
 Repositories).
 
 Settings (`?page=settings&section=…`, `SettingsPage` in `src/settings.tsx`)

@@ -631,6 +631,9 @@ function Workspace({ url }: { url: UrlState }) {
           for (const part of failedParts.current) want.add(part);
           failedParts.current.clear();
           let groupsFailure = "";
+          // A failed read of the picked repositories is Review units' to
+          // show: the rest of the read still stands.
+          let repositoriesFailure = "";
           try {
             const skip = Promise.resolve(undefined);
             const [
@@ -661,7 +664,12 @@ function Workspace({ url }: { url: UrlState }) {
               want.has("settings")
                 ? get<GitHubConnection>("api/github-auth").catch(() => null)
                 : skip,
-              want.has("clones") ? get<Repository[]>("api/repositories") : skip,
+              want.has("clones")
+                ? get<Repository[]>("api/repositories").catch((e) => {
+                    repositoriesFailure = errorText(e);
+                    return null;
+                  })
+                : skip,
               want.has("clones") ? get<FoundClones>("api/clones/found").catch(() => null) : skip,
               // An older daemon (404) has no groups; another failure is kept
               // apart, so it is not taken for a group that is gone.
@@ -680,9 +688,10 @@ function Workspace({ url }: { url: UrlState }) {
             ]);
             if (signal.aborted) return;
             if (repos !== undefined) {
-              setClonesError("");
+              setClonesError(repositoriesFailure);
               setClones(repos);
-              setPicked(Array.isArray(repositories) ? repositories : []);
+              if (repositoriesFailure) failedParts.current.add("clones");
+              else setPicked(Array.isArray(repositories) ? repositories : []);
             }
             if (Array.isArray(found?.attached)) {
               const keys = found.attached.map((a) => `${a.repository}:${a.at}`);
@@ -1620,7 +1629,11 @@ function Workspace({ url }: { url: UrlState }) {
       }),
       ...groups.map((group) => ({
         id: `group:${group.id}`,
-        kind: group.unit ? ("Review unit" as const) : ("Review group" as const),
+        kind: group.unit
+          ? ("Review unit" as const)
+          : group.stack
+            ? ("Stack" as const)
+            : ("Review group" as const),
         label: group.name,
         detail: group.repository,
         href: appURL(`?group=${encodeURIComponent(group.id)}`),

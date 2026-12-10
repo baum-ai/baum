@@ -850,8 +850,12 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     choice,
     ...more,
   });
+  // Like every alternative the daemon lists, it holds two pull requests or more.
   const project: Unit = {
-    ...unitView(OPEN.slice(0, 1)),
+    ...unitView([
+      ...OPEN.slice(0, 1),
+      { number: 12, title: "Keep the review head readable", state: "open" },
+    ]),
     id: "unit-e2e-project",
     scoper: "linear_project",
     title: "Review navigation: Header and 2 more",
@@ -948,6 +952,7 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     /local-unit-shared/,
   );
   await expect(shared(others.nth(1))).toHaveText(["#7 (also in this unit)"]);
+  await expect(others.nth(1).getByRole("link", { name: "#12" })).toBeVisible();
   await expect(others.nth(1)).toContainText("Linear project");
   await expect(others.nth(1)).toContainText(
     '"Improve review navigation" (Linear issue) was chosen over it.',
@@ -1904,6 +1909,11 @@ test("Edit unit opens the members at their controls, and Add says which unit a p
   await expect(move).toContainText(
     "#9 is in \u201cApprove the fork's change\u201d. Adding it here takes it out of that unit",
   );
+  // A scoper's unit gives up being one: baum groups its other work again.
+  await expect(move).toContainText(
+    "so \u201cApprove the fork's change\u201d is no longer a unit: baum groups the rest of its work again.",
+  );
+  await shoot(page, "unit-move-confirm", move);
   await move.getByRole("button", { name: "Cancel" }).click();
   await expect(move).toBeHidden();
 

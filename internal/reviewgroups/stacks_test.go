@@ -38,6 +38,21 @@ func TestStackNameIsTheBottomTitleAsReviewTogetherSuggests(t *testing.T) {
 	}
 }
 
+func TestShortTitleCutsALongTitleAtAWord(t *testing.T) {
+	long := "Review units follow-ups: unit choice, approvals, settings, retries and end-to-end fixes"
+	if got, want := ShortTitle(long), "Review units follow-ups: unit choice, approvals, settings, retries and…"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := ShortTitle(" A short\ttitle "); got != "A short title" {
+		t.Fatalf("got %q", got)
+	}
+	// One long word is cut inside it.
+	word := strings.Repeat("x", 100)
+	if got := ShortTitle(word); got != strings.Repeat("x", MaxNameLength-1)+"…" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestSyncStacksFollowsTheStackAndLeavesThePersonsGroups(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)

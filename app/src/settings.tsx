@@ -1581,6 +1581,12 @@ export function ReviewUnitsSection({
     ),
   );
   const paused = automatic !== null && !automatic.enabled;
+  // Try again reads the repositories again, which shows as reading them.
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    setRetrying(true);
+    void changed().finally(() => setRetrying(false));
+  };
   return (
     <section aria-labelledby="settings-review-units-heading" className="settings-section">
       <SectionHead
@@ -1610,12 +1616,12 @@ export function ReviewUnitsSection({
             />
           ))}
         </ul>
-      ) : loading ? (
+      ) : loading || retrying ? (
         <LoadingStatus block>Reading the repositories…</LoadingStatus>
       ) : error ? (
         <Alert>
           Couldn't read the repositories: {error}{" "}
-          <Button variant="secondary" size="compact" onClick={() => void changed()}>
+          <Button variant="secondary" size="compact" onClick={retry}>
             Try again
           </Button>
         </Alert>

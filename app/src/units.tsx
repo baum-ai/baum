@@ -367,6 +367,7 @@ export function unitCounts(unit: Unit, issueCount: number, done: UnitDone = {}) 
       ? count(unit.pull_requests.length, "pull request", "pull requests")
       : [
           `${split.toReview.length} to review`,
+          `${split.unknown.length} state not known`,
           `${split.own.length} yours`,
           `${split.approved.length} approved`,
           `${split.merged.length} merged`,
@@ -501,12 +502,17 @@ export function UnitMembers({
   // apart from what is left to review.
   const split = splitDone(unit.pull_requests, approved, own);
   const open = split.toReview;
-  const done = unit.pull_requests.filter((p) => !open.includes(p) && !split.own.includes(p));
+  const done = unit.pull_requests.filter(
+    (p) => !open.includes(p) && !split.own.includes(p) && !split.unknown.includes(p),
+  );
   const pullRow = (p: UnitPullRequest) => (
     <li key={p.number} className={row}>
       <span className="local-group-number">#{p.number}</span>
       <div className="local-group-member-title">
-        {p.number === number ? (
+        {/* One baum knows nothing of shows its number alone. */}
+        {!p.title && !stateLabel[p.state] ? (
+          <span className="local-unit-name text-tertiary">No title known</span>
+        ) : p.number === number ? (
           <span className="local-unit-this">
             <span className="local-unit-name">{p.title || `#${p.number}`}</span>
             <Badge size="compact" tone="info">
@@ -571,13 +577,16 @@ export function UnitMembers({
       ) : null}
       {/* Under the controls that made the change. */}
       {edit?.error}
-      {done.length === 0 && split.own.length === 0 ? (
+      {done.length === 0 && split.own.length === 0 && split.unknown.length === 0 ? (
         <UnitList label="Pull requests">{open.map(pullRow)}</UnitList>
       ) : (
         <>
           {open.length > 0 ? <UnitList label="To review">{open.map(pullRow)}</UnitList> : null}
           {split.own.length > 0 ? (
             <UnitList label="Yours">{split.own.map(pullRow)}</UnitList>
+          ) : null}
+          {split.unknown.length > 0 ? (
+            <UnitList label="State not known">{split.unknown.map(pullRow)}</UnitList>
           ) : null}
           {done.length > 0 ? <UnitList label="Done">{done.map(pullRow)}</UnitList> : null}
         </>

@@ -563,6 +563,32 @@ it("shows on a stack's row what most stands in the way of its pull requests", as
   expect(row.querySelector('[aria-label^="Risk"]')?.getAttribute("aria-label")).toBe("Risk 3 of 5");
 });
 
+it("names stacks, units and the person's groups apart in Go to", async () => {
+  entries = [entry(11), entry(12), entry(13)];
+  groups = [
+    group([11, 12], { id: "st", name: "Stacked", stack: true }),
+    group([12, 13], {
+      id: "u1",
+      name: "A unit",
+      unit: { kind: "feature", intent: "", scoper: "session" },
+    }),
+    group([11, 13], { id: "mine", name: "Mine" }),
+  ];
+  await act(async () => root.render(<App />));
+  await act(async () => {
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+    );
+  });
+  const kind = (name: string) =>
+    [...node.querySelectorAll<HTMLElement>('[data-go-to] [role="option"]')]
+      .find((option) => option.textContent?.startsWith(name))
+      ?.querySelector(".go-to-kind")?.textContent;
+  expect(kind("Stacked")).toBe("Stack");
+  expect(kind("A unit")).toBe("Review unit");
+  expect(kind("Mine")).toBe("Review group");
+});
+
 it("sorts a group's row by the review time it shows", () => {
   const rows = [
     { ...entry(5), review_minutes: 6 },

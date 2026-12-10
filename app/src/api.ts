@@ -328,17 +328,24 @@ export type UnitDone = { approved?: number[]; own?: number[] };
 
 /** Pull requests by what is left: `toReview` (open, not in `approved`, the
  *  reader's approvals, nor in `own`, the reader's own), the reader's own
- *  `own` and the done ones, `approved`, `merged` and `closed`; `open` is to
- *  review, own and approved. A state other than merged or closed is open. */
+ *  `own`, `unknown` (state "", not known, so neither to review nor done) and
+ *  the done ones, `approved`, `merged` and `closed`; `open` is to review,
+ *  own, approved and unknown. A state other than merged or closed is open. */
 export function splitDone<P extends { number: number; state: string }>(
   pulls: P[],
   approved: number[],
   own: number[] = [],
 ) {
   const open = pulls.filter((p) => p.state !== "merged" && p.state !== "closed");
+  const unknown = open.filter(
+    (p) => p.state === "" && !approved.includes(p.number) && !own.includes(p.number),
+  );
   return {
     open,
-    toReview: open.filter((p) => !approved.includes(p.number) && !own.includes(p.number)),
+    unknown,
+    toReview: open.filter(
+      (p) => !approved.includes(p.number) && !own.includes(p.number) && !unknown.includes(p),
+    ),
     own: open.filter((p) => !approved.includes(p.number) && own.includes(p.number)),
     approved: open.filter((p) => approved.includes(p.number)),
     merged: pulls.filter((p) => p.state === "merged"),

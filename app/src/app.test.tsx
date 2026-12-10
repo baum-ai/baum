@@ -1151,6 +1151,35 @@ async function choose(select: HTMLSelectElement, value: string) {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+it("shows Reviews when the repositories can't be read, with Review units' own error and retry", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  stubAutomatic();
+  const served = vi.mocked(fetch).getMockImplementation()!;
+  let failing = true;
+  let answer = () => {};
+  vi.mocked(fetch).mockImplementation((...args) => {
+    if (String(args[0]) !== "/s/test-ns/api/repositories") return served(...args);
+    if (failing) return Promise.resolve(new Response("broken", { status: 500 }));
+    return new Promise<Response>((resolve) => {
+      answer = () => resolve(served(...args));
+    });
+  });
+  await act(async () => root.render(<App />));
+  const units = () => node.querySelector('[aria-labelledby="settings-review-units-heading"]')!;
+  // The rest of Reviews shows; Review units says why it has no repositories.
+  expect(node.querySelector("#review-agent")).not.toBeNull();
+  expect(units().textContent).toContain("Couldn't read the repositories");
+  expect(node.textContent).not.toContain("Reading your review settings");
+  failing = false;
+  const retry = [...units().querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+  await act(async () => retry.click());
+  expect(units().textContent).toContain("Reading the repositories…");
+  await act(async () => answer());
+  await vi.waitFor(() => expect(units().textContent).toContain("acme/demo"));
+  expect(units().textContent).not.toContain("Couldn't read the repositories");
+});
+
 it("saves each review setting as it changes", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
   stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));

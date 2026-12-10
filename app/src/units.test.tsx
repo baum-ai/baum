@@ -1,7 +1,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PartOf, type Unit } from "./units";
+import type { ReviewGroup } from "./api";
+import { movingText } from "./unit-edit";
+import { PartOf, type Unit, unitCounts } from "./units";
 
 // #3's branch names DEMO-41, which Linear has not read lately.
 const unit: Unit = {
@@ -103,4 +105,57 @@ it("keeps the issues Linear could not be read for, and reads them again on Retry
   expect(node.textContent).toContain("Extract the header");
   expect(node.textContent).not.toContain("could not be read");
   expect(toggle().textContent).toContain("1 issue");
+});
+
+it("lists a pull request whose state is not known apart, by its number, and counts it apart", async () => {
+  answer = () => Response.json({ issues: {}, unread: [] });
+  const pull = (number: number, title: string, state: string) => ({
+    ...unit.pull_requests[0]!,
+    number,
+    title,
+    state,
+    review_page: false,
+  });
+  const mixed: Unit = {
+    ...unit,
+    issues: [],
+    pull_requests: [
+      unit.pull_requests[0]!,
+      pull(40, "", ""),
+      pull(41, "Name the fork's remote", "merged"),
+    ],
+  };
+  expect(unitCounts(mixed, 0)).toBe("1 to review · 1 state not known · 1 merged");
+  await act(async () =>
+    root.render(<PartOf units={[mixed]} repository="acme/demo" number={3} linkPrefix="" />),
+  );
+  await act(async () => toggle().click());
+  const lists = [...node.querySelectorAll(".local-unit-list")].map((list) => [
+    list.firstElementChild!.textContent,
+    [...list.querySelectorAll("li")].map(
+      (li) => li.querySelector(".local-group-member-title")!.textContent,
+    ),
+  ]);
+  expect(lists).toEqual([
+    ["To review", [expect.stringContaining("Change 3")]],
+    ["State not known", [expect.stringMatching(/^No title known/)]],
+    ["Done", [expect.stringContaining("Name the fork's remote")]],
+  ]);
+  expect(node.textContent).not.toContain("#40#40");
+});
+
+it("says what moving a pull request does to the unit it leaves", () => {
+  const from = (scoper: string) =>
+    ({ id: "u", name: "Approve the fork's change", unit: { scoper } }) as unknown as ReviewGroup;
+  // A scoper's unit is no longer chosen at all.
+  expect(movingText(9, from("linear_issue"), [41, 40])).toBe(
+    "#9 is in “Approve the fork's change”. Adding it here takes it out of that unit, so “Approve the fork's change” is no longer a unit: baum groups the rest of its work again.",
+  );
+  // The person's keeps the rest, which may be too little for a unit.
+  expect(movingText(9, from("manual"), [41])).toBe(
+    "#9 is in “Approve the fork's change”. Adding it here takes it out of that unit, which then no longer reviews it. #41 is left on its own in “Approve the fork's change”, so “Approve the fork's change” is no longer a unit.",
+  );
+  expect(movingText(9, from("manual"), [41, 7])).toBe(
+    "#9 is in “Approve the fork's change”. Adding it here takes it out of that unit, which then no longer reviews it.",
+  );
 });

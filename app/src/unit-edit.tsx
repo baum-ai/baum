@@ -67,6 +67,18 @@ export function leftAlone(left: number[], name?: string) {
     : `No pull request is left${name ? ` in ${unit}` : ""}, so ${unit} is no longer a unit.`;
 }
 
+/** What moving pull request `number` here from unit `from` does to it: a
+ *  unit of the person's gives it up and keeps `left` to review, which may
+ *  leave it no unit; a scoper's unit is no longer chosen, and baum groups the
+ *  rest of its work again (the daemon's writeMembers). */
+export function movingText(number: number, from: ReviewGroup, left: number[]) {
+  const name = from.name || "Review unit";
+  const start = `#${number} is in \u201c${name}\u201d.`;
+  if (!isPersons(from.unit?.scoper))
+    return `${start} Adding it here takes it out of that unit, so \u201c${name}\u201d is no longer a unit: baum groups the rest of its work again.`;
+  return `${start} Adding it here takes it out of that unit, which then no longer reviews it.${left.length < 2 ? ` ${leftAlone(left, name)}` : ""}`;
+}
+
 /** A unit's changes by a person: rename it, add and remove its members,
  *  combine another unit into it and split some of its members off. Each goes
  *  through the group routes and makes the unit the person's, so the scoper
@@ -332,7 +344,7 @@ export function useUnitEdit({
         addMember(moving.number);
       }}
     >
-      {`#${moving.number} is in \u201c${moving.from.name || "Review unit"}\u201d. Adding it here takes it out of that unit, which then no longer reviews it.${fromLeft(moving).length < 2 ? ` ${leftAlone(fromLeft(moving), moving.from.name || "Review unit")}` : ""}`}
+      {movingText(moving.number, moving.from, fromLeft(moving))}
     </ConfirmDialog>
   ) : using ? (
     <ConfirmDialog

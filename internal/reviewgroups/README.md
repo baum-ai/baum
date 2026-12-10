@@ -734,7 +734,8 @@ prepared and run as below, with its kind, intent and evidence.
    anchors are first moved to where each hunk is in the merged diff, by the
    member's own hunk ranges (`review.FitPreviousHunkAnchors`). To every
    draft and to the document the host adds `stack` (title: the name on one
-   line, cut to 80 characters; `members`: number, head SHA and member review
+   line, cut at a word to 80 characters with "…" (`ShortTitle`, as a stack's
+   suggested name is); `members`: number, head SHA and member review
    version) and each section's `pull_requests`, the members whose hunks the
    section lists. A previous version's sections are carried without their
    `pull_requests`, which are named again from their hunks. A previous
