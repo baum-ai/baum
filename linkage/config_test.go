@@ -107,7 +107,7 @@ func TestDefaultMatchStepsAreUnique(t *testing.T) {
 }
 
 func TestDefaultAgentAliasesMapToKnownSources(t *testing.T) {
-	known := map[string]bool{"claude_code": true, "codex": true, "cursor": true, "copilot": true}
+	known := map[string]bool{"claude_code": true, "codex": true, "cursor": true, "copilot": true, "opencode": true}
 	for trailer, source := range DefaultAgentAliases() {
 		if !known[source] {
 			t.Errorf("alias %q maps to unknown source %q", trailer, source)

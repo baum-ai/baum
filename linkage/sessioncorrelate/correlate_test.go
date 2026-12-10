@@ -652,3 +652,14 @@ func TestCorrelateQuietCommitFollowedByLogOnNextLine(t *testing.T) {
 		})
 	}
 }
+
+// OpenCode names its own empty key set, so a tree of its sessions is not read
+// with the union of the other agents' spellings.
+func TestOpenCodeHasItsOwnAttributeKeys(t *testing.T) {
+	if _, named := vendorKeys["opencode"]; !named {
+		t.Fatal("opencode is missing from vendorKeys")
+	}
+	if keys := keysFor("opencode"); len(keys.workingDir) != 0 || len(keys.branch) != 0 {
+		t.Errorf("opencode keys = %+v, want none", keys)
+	}
+}

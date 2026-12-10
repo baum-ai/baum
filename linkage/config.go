@@ -59,17 +59,18 @@ var perCandidateFilterSteps = map[string]bool{
 //
 // The keys must be the vocabulary commit enrichment actually emits:
 // gitrepository identifies agents by trailer *email*, then reports a fixed
-// slug ("claude", "codex", "cursor", "copilot", ...), never a display name.
+// slug ("claude", "codex", "cursor", "copilot", "opencode", ...), never a display name.
 // Aliases for display names ("claude code", "anthropic", "openai") could
 // therefore never be hit. Enrichment slugs no agent of ours can claim (aider,
 // devin, jules, ...) are deliberately absent: no candidate can
 // claim them, so coauthor_agent rules every candidate out, which is correct.
 func DefaultAgentAliases() map[string]string {
 	return map[string]string{
-		"claude":  "claude_code",
-		"codex":   "codex",
-		"cursor":  "cursor",
-		"copilot": "copilot",
+		"claude":   "claude_code",
+		"codex":    "codex",
+		"cursor":   "cursor",
+		"copilot":  "copilot",
+		"opencode": "opencode",
 	}
 }
 
