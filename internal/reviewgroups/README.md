@@ -814,9 +814,10 @@ the app asks for no review of one whose open members are all approved. Its
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
 A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
 members) adds `unit`: `{kind, intent, scoper, commits, merged, closed,
-approved, own}`, `commits` counting its commits without a pull request, `merged`
+unread, approved, own}`, `commits` counting its commits without a pull request, `merged`
 and `closed` its pull requests that merged or closed unmerged (as `Store.Facts`
-reads them), and `approved` its other ones the reader approved from the app
+reads them), `unread` its merged ones without a saved review (`Store.Reviewed`),
+which count toward no unit, and `approved` its other ones the reader approved from the app
 at their current head (their review records' standing verdict), and `own`
 the reader's own open ones not approved (`Authored`, from the review index),
 which a unit approval leaves and which are not left to review: the app counts

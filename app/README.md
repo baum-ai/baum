@@ -1753,7 +1753,8 @@ and **Split…**
 (name a new unit and pick the members that move to it, merged and closed
 pull requests marked, then go on to its page). A change that leaves this
 unit, a new one or the unit a pull request moves from with fewer than two
-pull requests to review (`leftAlone`: "#12 is left on its own, so this is
+pull requests to review (neither closed ones nor the view's `unread`
+merged ones count; `leftAlone`: "#12 is left on its own, so this is
 no longer a unit") says so first: Remove of such a pull request asks in a
 dialog, Split notes it under the name, and the move dialog adds it. After
 it the page goes on to the pull request left (or Pull requests), or after a

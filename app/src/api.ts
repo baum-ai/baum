@@ -267,6 +267,10 @@ export type ReviewGroup = {
      *  an older daemon. */
     merged?: number[];
     closed?: number[];
+    /** Its merged pull requests without a saved review, which its review
+     *  does not read, so they count toward no unit; absent from an older
+     *  daemon. */
+    unread?: number[];
     approved?: number[];
     own?: number[];
   };

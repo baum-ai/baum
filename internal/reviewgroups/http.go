@@ -115,20 +115,24 @@ type UnitAbout struct {
 	// Commits counts its commits without a pull request.
 	Commits int `json:"commits"`
 	// Merged and Closed are its pull requests that merged or closed
-	// unmerged, Approved its open ones the reader approved at their current
+	// unmerged, Unread its merged ones without a saved review, which its
+	// review does not read and which count toward no unit (Unit.isUnit),
+	// Approved its open ones the reader approved at their current
 	// head and Own the reader's own open ones not approved (SkipOwn): what
 	// is left to review is the rest.
 	Merged   []int `json:"merged"`
 	Closed   []int `json:"closed"`
+	Unread   []int `json:"unread"`
 	Approved []int `json:"approved"`
 	Own      []int `json:"own"`
 }
 
 // unitView is a review unit's view as a group with summary: states are its
 // members' states (memberStates), records the review records
-// (reviewRecords) and own the reader's pull requests (Authored).
-func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record, own map[int]bool) View {
-	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Approved: []int{}, Own: []int{}}
+// (reviewRecords), own the reader's pull requests (Authored) and reviewed
+// those with a saved review (savedReviews; nil when not known).
+func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record, own, reviewed map[int]bool) View {
+	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Unread: []int{}, Approved: []int{}, Own: []int{}}
 	// verdicts are the open members with a known head, by what the reader
 	// did about each (UnitOutdated).
 	closed, verdicts := map[int]bool{}, map[int]string{}
@@ -136,6 +140,9 @@ func unitView(g Group, u Unit, summary Summary, current map[int]string, states m
 		switch states[n] {
 		case StateMerged:
 			about.Merged = append(about.Merged, n)
+			if reviewed != nil && !reviewed[n] {
+				about.Unread = append(about.Unread, n)
+			}
 		case StateClosed:
 			about.Closed = append(about.Closed, n)
 			closed[n] = true
@@ -297,6 +304,20 @@ func (h *API) memberStates(ctx context.Context, repository string, pulls []int) 
 	return out
 }
 
+// savedReviews are a repository's pull requests with a saved review
+// (Store.Reviewed); nil when that is not known.
+func (h *API) savedReviews(ctx context.Context, repository string) map[int]bool {
+	if h.Store.Reviewed == nil {
+		return nil
+	}
+	reviewed, err := h.Store.Reviewed(ctx, repository)
+	if err != nil {
+		slog.Debug("review groups: read saved reviews", "repository", repository, "error", err)
+		return nil
+	}
+	return reviewed
+}
+
 // reviewRecords are the pull requests' review records by key; none without
 // Reviews or when they cannot be read, since they only count a unit's
 // approved members.
@@ -340,7 +361,7 @@ func (h *API) view(ctx context.Context, g Group, unit *Unit, snapshot reviewinde
 	}
 	current := heads(snapshot)[g.Repository]
 	if unit != nil {
-		return unitView(g, *unit, summary, current, h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords(), Authored(snapshot)[g.Repository]), nil
+		return unitView(g, *unit, summary, current, h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords(), Authored(snapshot)[g.Repository], h.savedReviews(ctx, g.Repository)), nil
 	}
 	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current), Approved: approvedOf(g.Repository, g.Members, current, h.reviewRecords())}, nil
 }
@@ -414,10 +435,11 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The members' states, read once per repository.
-	states := map[string]map[int]string{}
+	states, reviewed := map[string]map[int]string{}, map[string]map[int]bool{}
 	for repository, numbers := range pulls {
 		slices.Sort(numbers)
 		states[repository] = h.memberStates(r.Context(), repository, slices.Compact(numbers))
+		reviewed[repository] = h.savedReviews(r.Context(), repository)
 	}
 	for _, u := range shown {
 		g := u.Group()
@@ -425,7 +447,7 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			summary = Summary{Reviewed: []ReviewedMember{}}
 		}
-		views = append(views, unitView(g, u, summary, current[g.Repository], states[g.Repository], records, own[g.Repository]))
+		views = append(views, unitView(g, u, summary, current[g.Repository], states[g.Repository], records, own[g.Repository], reviewed[g.Repository]))
 	}
 	respond(w, http.StatusOK, map[string]any{"available": true, "groups": views})
 }

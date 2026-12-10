@@ -49,10 +49,14 @@ function memberChoices(unit: Unit): { ref: MemberRef; label: string; done?: stri
   ];
 }
 
+/** The pull requests of a unit's group view its review does not read: those
+ *  closed unmerged, and those merged without a saved review. */
+const unreadOf = (g: ReviewGroup) => [...(g.unit?.closed ?? []), ...(g.unit?.unread ?? [])];
+
 /** Of a unit's pull requests `numbers`, those its review reads: all but
- *  those closed unmerged. */
-const reviewed = (numbers: number[], closed: number[] = []) =>
-  numbers.filter((n) => !closed.includes(n));
+ *  `unread` (unreadOf). */
+const reviewed = (numbers: number[], unread: number[]) =>
+  numbers.filter((n) => !unread.includes(n));
 
 /** What a change says when it leaves a unit of fewer than two pull requests
  *  to review, which is no unit; `name` names a unit other than this one. */
@@ -119,11 +123,11 @@ export function useUnitEdit({
   const removable = (ref: MemberRef) =>
     openWork.length > 1 || !openWork.includes(`${ref.type}:${ref.id}`);
   // The pull requests this unit's review reads, but those listed.
-  const closed = unit?.pull_requests.filter((p) => p.state === "closed").map((p) => p.number);
+  const unread = unreadOf(group);
   const keeps = (without: number[]) =>
     reviewed(
       group.members.filter((n) => !without.includes(n)),
-      closed,
+      unread,
     );
   // A change that leaves this no unit goes on to the pull request left, or
   // to Pull requests: the unit's page is gone.
@@ -207,7 +211,7 @@ export function useUnitEdit({
   const fromLeft = ({ number, from }: { number: number; from: ReviewGroup }) =>
     reviewed(
       from.members.filter((n) => n !== number),
-      from.unit?.closed,
+      unreadOf(from),
     );
   const addMember = (number: number) =>
     void run("add", () => request(path, { members: [...group.members, number] }, "PATCH"));
@@ -368,6 +372,7 @@ export function useUnitEdit({
   ) : dialog === "split" && unit ? (
     <SplitDialog
       unit={unit}
+      unread={unread}
       close={close}
       submit={async (name, picked) => {
         const made = await request<ReviewGroup>(`${path}/split`, { name, members: picked }, "POST");
@@ -375,7 +380,7 @@ export function useUnitEdit({
         // The new unit is where the person goes on; one of fewer than two
         // pull requests is no unit, so they stay here, or, when this is no
         // unit either, go on to a pull request left.
-        const moved = reviewed(splitPulls(picked), closed);
+        const moved = reviewed(splitPulls(picked), unread);
         const left = keeps(splitPulls(picked));
         if (moved.length >= 2) navigate(appURL(`?page=pulls&group=${encodeURIComponent(made.id)}`));
         else if (left.length < 2) leave(left.length > 0 ? left : moved);
@@ -499,10 +504,13 @@ const splitPulls = (refs: MemberRef[]) =>
 /** Names a new unit and picks the members that move to it. */
 function SplitDialog({
   unit,
+  unread,
   submit,
   close,
 }: {
   unit: Unit;
+  /** The unit's pull requests its review does not read (unreadOf). */
+  unread: number[];
   submit: (name: string, members: MemberRef[]) => Promise<void>;
   close: () => void;
 }) {
@@ -511,14 +519,13 @@ function SplitDialog({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const key = (ref: MemberRef) => `${ref.type}:${ref.id}`;
   // Either side left with fewer than two pull requests to review is no unit.
-  const closed = unit.pull_requests.filter((p) => p.state === "closed").map((p) => p.number);
   const moved = reviewed(
     splitPulls(choices.filter((c) => picked.has(key(c.ref))).map((c) => c.ref)),
-    closed,
+    unread,
   );
   const kept = reviewed(
     unit.pull_requests.map((p) => p.number).filter((n) => !moved.includes(n)),
-    closed,
+    unread,
   );
   const notes =
     picked.size === 0

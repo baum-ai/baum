@@ -593,7 +593,7 @@ func TestOnlyUnitsOfTwoPullRequestsAreListedOpenedAndApproved(t *testing.T) {
 		return out, nil
 	}
 	f.store.Reviewed = func(context.Context, string) (map[int]bool, error) { return reviewed, nil }
-	for n := 7; n <= 17; n++ {
+	for n := 7; n <= 19; n++ {
 		f.heads[n] = "aaaaaaa"
 	}
 	pulls := func(numbers ...int) []Member {
@@ -610,6 +610,7 @@ func TestOnlyUnitsOfTwoPullRequestsAreListedOpenedAndApproved(t *testing.T) {
 		{Title: "One merged", Members: pulls(12, 13)},
 		{Title: "Reviewed", Members: pulls(14, 15)},
 		{Title: "Unreviewed", Members: pulls(16, 17)},
+		{Title: "Three", Members: pulls(18, 19, 13)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -618,6 +619,9 @@ func TestOnlyUnitsOfTwoPullRequestsAreListedOpenedAndApproved(t *testing.T) {
 	for _, u := range saved {
 		byTitle[u.Title] = u.ID
 	}
+	// unread are the listed units' merged members without a saved review,
+	// by name: the edit dialogs count neither them nor closed ones.
+	unread := map[string][]int{}
 	listed := func() []string {
 		t.Helper()
 		status, raw := f.do(t, http.MethodGet, "/api/groups", "")
@@ -630,17 +634,18 @@ func TestOnlyUnitsOfTwoPullRequestsAreListedOpenedAndApproved(t *testing.T) {
 		names := []string{}
 		for _, v := range body.Groups {
 			names = append(names, v.Name)
+			unread[v.Name] = v.Unit.Unread
 		}
 		slices.Sort(names)
 		return names
 	}
-	if got := listed(); !slices.Equal(got, []string{"Reviewed", "Two open", "Unreviewed"}) {
-		t.Fatalf("listed %v", got)
+	if got := listed(); !slices.Equal(got, []string{"Reviewed", "Three", "Two open", "Unreviewed"}) || !slices.Equal(unread["Three"], []int{13}) {
+		t.Fatalf("listed %v, unread %v", got, unread)
 	}
 	// The merged member counts once it has a saved review.
 	reviewed[13] = true
-	if got := listed(); !slices.Equal(got, []string{"One merged", "Reviewed", "Two open", "Unreviewed"}) {
-		t.Fatalf("listed with #13 reviewed %v", got)
+	if got := listed(); !slices.Equal(got, []string{"One merged", "Reviewed", "Three", "Two open", "Unreviewed"}) || len(unread["Three"]) != 0 {
+		t.Fatalf("listed with #13 reviewed %v, unread %v", got, unread)
 	}
 	f.api.Reviews = &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
 	if status, raw := f.do(t, http.MethodPost, "/api/groups/"+byTitle["One"]+"/approve", `{"version":1}`); status != http.StatusNotFound {
@@ -668,7 +673,7 @@ func TestOnlyUnitsOfTwoPullRequestsAreListedOpenedAndApproved(t *testing.T) {
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_a_unit"`) {
 		t.Fatalf("a unit left with one: %d %s", rec.Code, rec.Body)
 	}
-	if got := listed(); !slices.Equal(got, []string{"One merged", "Two open"}) {
+	if got := listed(); !slices.Equal(got, []string{"One merged", "Three", "Two open"}) {
 		t.Fatalf("listed after the changes %v", got)
 	}
 	// Another grouping of one pull request is not offered.
