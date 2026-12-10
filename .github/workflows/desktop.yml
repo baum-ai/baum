@@ -72,6 +72,17 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
+      # A release build takes baum from goreleaser but still builds gopls for
+      # the bundled language servers. On Linux the build image has Go; on
+      # macOS and Windows the runner needs it, without a cache, like the rest
+      # of a release build.
+      - name: Set up Go for the language servers
+        if: inputs.cli-artifact != '' && runner.os != 'Linux'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
       # Without them, the bundled daemon would answer the app's window with a
       # note that it was built without its web app.
       - name: Download the built apps
