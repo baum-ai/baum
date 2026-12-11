@@ -89,8 +89,3 @@ export function visibleRows(nodes: TreeNode[], isOpen: (dir: TreeDir) => boolean
 export function treeFiles(nodes: TreeNode[]): ViewFile[] {
   return nodes.flatMap((node) => (node.kind === "file" ? [node.file] : treeFiles(node.children)));
 }
-
-/** Whether `dir` holds `path`. */
-export function dirHolds(dir: TreeDir, path: string) {
-  return path.startsWith(`${dir.path}/`);
-}

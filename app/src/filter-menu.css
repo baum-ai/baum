@@ -45,12 +45,11 @@
   color: var(--text-primary);
 }
 /* Left of the head's refresh, which then gives up its push to the end. */
-.upnext-list-heading > .filter-menu,
 .upnext-list-title > .filter-menu,
 .upnext-list-title > .sort-menu {
   margin: -6px 0 -6px auto;
 }
-:is(.upnext-list-heading, .upnext-list-title) > :is(.filter-menu, .sort-menu) + .local-refresh {
+.upnext-list-title > :is(.filter-menu, .sort-menu) + .local-refresh {
   margin-left: 0;
 }
 .filter-menu-panel,

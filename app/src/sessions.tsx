@@ -91,11 +91,6 @@ export function lasted(seconds: number): string {
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
-/** How long a session has waited: "under a minute", then as `lasted`. */
-export function waited(seconds: number): string {
-  return seconds < 60 ? "under a minute" : lasted(seconds);
-}
-
 /** The tooltip of a relative time: when it was, in the viewer's locale. */
 export const absolute = (iso: string) => {
   const at = new Date(iso);

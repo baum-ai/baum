@@ -8,7 +8,7 @@ import { useToast } from "../toast";
 import { useVisibleInterval } from "../visible-interval";
 import { invoke } from "./native";
 
-/** The desktop app's updater (`update_state` in oss/desktop/src/updater.rs). */
+/** The desktop app's updater (`update_state` in oss/desktop/electron/main/updater.ts). */
 export type AppUpdate = {
   version: string;
   enabled: boolean;

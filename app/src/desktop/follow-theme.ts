@@ -27,8 +27,8 @@ export function resolveTheme(saved: SavedTheme | null | undefined, systemDark: b
   return builtinThemes.find((theme) => theme.id === `default-${slot}`)!;
 }
 
-/** Makes a native screen follow the active theme. The windows' initialization
- *  script (`theme.rs`) has already painted the saved theme; this reads it
+/** Makes a native screen follow the active theme. The preload script
+ *  (`electron/preload/index.ts`) has already painted the saved theme; this reads it
  *  again, applies it with the app's own `applyTheme`, follows the system's
  *  appearance in system mode, and reads again when the window is shown or
  *  focused, since the theme changes in another window. Without the cached
