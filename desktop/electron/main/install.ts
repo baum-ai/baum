@@ -33,8 +33,6 @@ import * as decode from "./decode.ts";
 import type { Elevate } from "./elevation.ts";
 import * as unix from "./install-unix.ts";
 import { fileName, join, type Platform, parent } from "./path-rules.ts";
-
-export { sameFile } from "./path-rules.ts";
 import * as windowsInstall from "./install-windows.ts";
 
 /** What `baum daemon login-path --json` prints. */

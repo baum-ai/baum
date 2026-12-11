@@ -74,8 +74,6 @@ export type IntelStatus = {
   unavailable?: string;
 };
 
-export type IntelFile = { path: string; content: string | null; truncated: boolean };
-
 /** The selector of the review on the page, or null where the daemon has no
  *  review to read code for (a draft). */
 export const CodeIntelContext = createContext<string | null>(null);

@@ -8,62 +8,12 @@ import {
   chatTurnActive,
   jobReasonText,
   listChats,
-  type ChatAnchor,
   type ChatAnswer,
   type ChatCitation,
   type ChatConversation,
-  type ChatFocus,
   type ChatTurn,
 } from "./api";
 import { sessionPanel } from "./session-panel-state";
-
-/** The most anchors a focus may carry. */
-const MAX_ANCHORS = 20;
-
-/** The files and lines of the review's hunks, as an Ask's focus names them. A
- *  hunk anchor with lines narrows its hunk to them. */
-export function focusAnchors(document: ReviewDocument, anchors: Anchor[]): ChatAnchor[] {
-  const hunks = new Map(document.index.hunks.map((hunk) => [hunk.id, hunk]));
-  const seen = new Set<string>();
-  const out: ChatAnchor[] = [];
-  for (const anchor of anchors) {
-    if (anchor.type !== "hunk") continue;
-    const hunk = hunks.get(anchor.id);
-    if (!hunk) continue;
-    const [start, count] = hunk.new_range;
-    let from = 0;
-    let to = 0;
-    if (anchor.lines && anchor.lines[0] > 0 && anchor.lines[1] >= anchor.lines[0]) {
-      [from, to] = anchor.lines;
-    } else if (start > 0 && count > 0) {
-      from = start;
-      to = start + count - 1;
-    }
-    const place: ChatAnchor = from
-      ? { path: hunk.path, start_line: from, end_line: to }
-      : { path: hunk.path };
-    const key = `${place.path}:${from}:${to}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(place);
-  }
-  return out.slice(0, MAX_ANCHORS);
-}
-
-/** An Ask about one section of the review. */
-export function sectionFocus(document: ReviewDocument, id: string): ChatFocus | null {
-  const section = document.sections.find((s) => s.id === id);
-  if (!section) return null;
-  return {
-    kind: "section",
-    id: section.id,
-    title: section.title,
-    anchors: focusAnchors(
-      document,
-      section.hunks.map((hunk) => ({ type: "hunk", id: hunk })),
-    ),
-  };
-}
 
 const chatReasons: Record<string, string> = {
   needs_clone: "The repository had no local clone, which the agent needed to read the code.",

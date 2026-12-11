@@ -11,7 +11,6 @@ import {
   place,
   ReopenGuard,
   registerPanelCommands,
-  scaled,
   screenOf,
   trayAction,
 } from "./panel.ts";
@@ -39,14 +38,10 @@ describe("panel placement", () => {
   });
 
   it("finds the point's screen in points", () => {
-    // A 2x built-in screen of 1512x982 points and an external 1x screen
-    // to its right, as macOS reports them: points times each one's scale.
-    const builtIn = { x: 0, y: 0, width: 3024, height: 1964 };
+    const builtIn = { x: 0, y: 0, width: 1512, height: 982 };
     const external = { x: 1512, y: 0, width: 2560, height: 1440 };
-    // In those pixels the screens overlap; in points they do not.
-    const points = [scaled(builtIn, 0.5), external];
-    expect(screenOf([1180, 12], points)).toBe(0);
-    expect(screenOf([2000, 12], points)).toBe(1);
+    expect(screenOf([1180, 12], [builtIn, external])).toBe(0);
+    expect(screenOf([2000, 12], [builtIn, external])).toBe(1);
   });
 
   it("sends a point on no screen to the nearest, and none without screens", () => {
@@ -56,20 +51,18 @@ describe("panel placement", () => {
     expect(screenOf([10, 10], [])).toBeUndefined();
   });
 
-  it("places a panel in points under a retina menu bar icon", () => {
-    // The icon at 1180 points on a 2x screen, reported in pixels.
-    const icon = { x: 2360, y: 0, width: 48, height: 48 };
-    const work = { x: 0, y: 74, width: 3024, height: 1890 };
-    expect(place(scaled(icon, 0.5), [340, 400], scaled(work, 0.5), GAP)).toEqual([1022, 43]);
+  it("places a panel in points under a menu bar icon", () => {
+    const icon = { x: 1180, y: 0, width: 24, height: 24 };
+    const work = { x: 0, y: 37, width: 1512, height: 945 };
+    expect(place(icon, [340, 400], work, GAP)).toEqual([1022, 43]);
   });
 
   it("picks the screen under the cursor on macOS and under the icon elsewhere", () => {
     const screens = [
-      { bounds: SCREEN, work: { ...SCREEN, y: 24, height: 876 }, scale: 2 },
+      { bounds: SCREEN, work: { ...SCREEN, y: 24, height: 876 } },
       {
         bounds: { ...SCREEN, x: 1440 },
         work: { ...SCREEN, x: 1440, y: 24, height: 876 },
-        scale: 1,
       },
     ];
     const icon = { x: 1430, y: 0, width: 24, height: 24 };

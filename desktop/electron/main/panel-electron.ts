@@ -58,9 +58,6 @@ export function createPanel(options: PanelOptions = {}): PanelWindow {
     webPreferences: securePreferences(options.preload ?? join(__dirname, "preload.cjs"), null),
   });
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  // The panel shows its bundled page and nothing else.
-  window.webContents.on("will-navigate", (event) => event.preventDefault());
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
   const guard = new ReopenGuard();
   const hide = () => {
@@ -98,7 +95,6 @@ export function createPanel(options: PanelOptions = {}): PanelWindow {
         screens: screen.getAllDisplays().map((d) => ({
           bounds: d.bounds,
           work: d.workArea,
-          scale: d.scaleFactor,
         })),
         panel: [width, height],
         platform: process.platform,

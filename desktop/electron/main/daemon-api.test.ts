@@ -102,7 +102,7 @@ describe("the tray's daemon", () => {
       onOpen: () => seen.push("open"),
       onEvent: (e: DaemonEvent) => seen.push(`${e.name}:${String(e.id)}`),
     };
-    const done = daemon.stream(handlers, new AbortController().signal, { lastId: undefined });
+    const done = daemon.stream(handlers, new AbortController().signal);
     feed.change({ id: 1n, name: "progress", data: "{}" });
     feed.opened();
     feed.change({ id: 2n, name: "progress", data: "{}" });

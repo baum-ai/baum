@@ -159,9 +159,9 @@ describe("the guard", () => {
   });
 
   it("says when an allowed command has no handler yet", async () => {
-    expect(await answer(event(mainFrame), state, "step_zoom", {})).toEqual({
+    expect(await answer(event(mainFrame), state, "connection", {})).toEqual({
       ok: false,
-      error: "command step_zoom is not available",
+      error: "command connection is not available",
     });
   });
 });

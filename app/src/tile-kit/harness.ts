@@ -137,9 +137,3 @@ export function frame(author = "", before?: (window: Window & typeof globalThis)
     remove: () => iframe.remove(),
   };
 }
-
-/** A frame whose author code registers glance and detail render functions
- *  given as source text. */
-export function tileFrame(glance: string, detail = glance) {
-  return frame(`baum.tile({ glance: ${glance}, detail: ${detail} });`);
-}

@@ -337,23 +337,6 @@ func ContainsOwnedCommand(contents []byte) bool {
 	})
 }
 
-// ContainsDispatcher reports whether a settings file carries at least one
-// command that dispatches through baum, as the onboarding pull request and
-// legacy repository setup wrote it. Entire's own command does
-// not count: it does not run baum.
-func ContainsDispatcher(contents []byte) bool {
-	return anyCommand(contents, func(command string) bool {
-		for _, spec := range specs {
-			for _, event := range spec.Events {
-				if strings.HasPrefix(command, baumPrefix(spec, event)) {
-					return true
-				}
-			}
-		}
-		return false
-	})
-}
-
 // anyCommand reports whether accept accepts any "command" string in a JSON
 // settings file. A string it cannot decode ends the scan with false.
 func anyCommand(contents []byte, accept func(string) bool) bool {

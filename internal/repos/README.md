@@ -122,10 +122,8 @@ authenticated host and origin checks. JSON is decoded strictly.
 | Route | Result |
 | --- | --- |
 | `GET /api/repos` | clones |
-| `GET /api/repos/check?path=` | whether a path can be registered |
 | `POST /api/repos` `{"path","settings"?,"repository"?}` | register a clone; optional repository uses any matching remote (400 `{"message"}`) |
 | `DELETE /api/repos/{id}` | remove a clone (204, 404) |
-| `PUT /api/repos/{id}/settings` | replace the repository's settings |
 | `GET /api/repositories` | picked repositories, `[{"repository","settings","clones":[]}]` |
 | `POST /api/repositories` `{"repository","settings"}` | pick (400 on a bad name or settings) |
 | `DELETE /api/repositories/{owner}/{name}` | unpick (204, 404) |

@@ -47,7 +47,6 @@ const (
 	TypeUser      = "user"
 	TypeAssistant = "assistant"
 	TypeSynthetic = "synthetic"
-	TypeSystem    = "system"
 )
 
 // TreePayloadVersion is the version of the payload EncodeTreePayload writes.

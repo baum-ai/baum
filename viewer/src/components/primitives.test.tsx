@@ -9,7 +9,6 @@ import { describe, expect, it } from "vitest";
 
 import { cn } from "./classnames";
 import { DialogActions, DialogDetail, DialogHeader, DialogTitle } from "./dialog-shell";
-import { Field } from "./field";
 import { ListRow } from "./list-row";
 import { Menu, MenuItem, MenuSeparator } from "./menu";
 import {
@@ -44,14 +43,9 @@ async function css(classes: string) {
   return compiler.build(classes.split(/\s+/));
 }
 
-describe("Field", () => {
-  it("labels its control and keeps a caller's width", () => {
-    const html = renderToStaticMarkup(
-      <Field label="Name">
-        <input className={cn(fieldClassName(), "w-60")} />
-      </Field>,
-    );
-    expect(html).toMatch(/^<label class="[^"]*text-xs font-medium text-secondary">Name<input/);
+describe("fieldClassName", () => {
+  it("merges a caller's width with the field classes", () => {
+    const html = renderToStaticMarkup(<input className={cn(fieldClassName(), "w-60")} />);
     expect(html).toContain("border-default");
     expect(html).toContain("w-60");
   });

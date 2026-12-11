@@ -10,19 +10,17 @@ import {
   sectionsAreScored,
   sectionsInReviewOrder,
   sectionStateTone,
-  type TriageRisk,
 } from "../review-document";
-import { riskKey } from "../row-keys";
-import { Item, ItemMeta, JumpLink, Lines, None, ReviewScoreBadge, RiskTags } from "./review-parts";
+import { Item, ItemMeta, JumpLink, Lines, None, ReviewScoreBadge } from "./review-parts";
 import { Markdown } from "./markdown";
 import { Badge, CardHeader } from "./ui";
 import { cn, FOCUS_RING } from "./classnames";
 
-/** The two group panes behind the rail's Changes and Risks rows: everything
- *  the group holds in one place, so a reader can see how much is left before
- *  they start clicking into it.
+/** The group pane behind the rail's Changes row: everything the group holds in
+ *  one place, so a reader can see how much is left before they start clicking
+ *  into it.
  *
- *  Both take their checkbox from the caller rather than building one. The host
+ *  It takes its checkbox from the caller rather than building one. The host
  *  decides whether a row is an approval it saves or a read mark, and a list
  *  that renders the same rows has no business deciding that again and
  *  differently. Without one, a row has no box. */
@@ -188,87 +186,6 @@ export function ChangesOverview({
           >
             {obsoleteShown ? "Hide obsolete changes" : `View obsolete changes (${obsoleteCount})`}
           </button>
-        )}
-      </div>
-    </>
-  );
-}
-
-export function RisksOverview({
-  risks,
-  onSelectRisk,
-  onSelectSection,
-  renderCheck,
-}: {
-  risks: TriageRisk[];
-  onSelectRisk: (risk: TriageRisk) => void;
-  onSelectSection: (id: string) => void;
-  /** The row-action slot: a host's read mark beside each row. */
-  renderCheck?: (risk: TriageRisk) => ReactNode;
-}) {
-  return (
-    <>
-      <CardHeader
-        size="pane"
-        title="Critical risks"
-        detail={
-          risks.length > 0
-            ? `${pluralize("critical or high risk", risks.length, true)}, worst first. Medium and low risks read with the section they belong to.`
-            : "Medium and low risks read with the section they belong to."
-        }
-      />
-      <div className="min-h-0 flex-1 wide:overflow-y-auto">
-        {risks.length === 0 ? (
-          <None>No critical or high risk was identified in this review.</None>
-        ) : (
-          <ul className="space-y-1.5">
-            {risks.map((risk) => {
-              const check = renderCheck?.(risk);
-              return (
-                <Item
-                  key={riskKey(risk.section, risk.id)}
-                  className="relative flex items-start gap-2.5 hover:border-strong hover:bg-surface-hover"
-                >
-                  {/* Above the risk's overlay, so the box is still a box. */}
-                  {check ? <span className="relative z-10 flex-none">{check}</span> : null}
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <RiskTags
-                      tier={risk.tier}
-                      category={risk.category}
-                      sectionState={risk.sectionState}
-                      urgent
-                    />
-                    {/* All of the row opens the risk, the way the Changes rows
-                     *  open a section: one destination, so one button, stretched
-                     *  over the card it names. */}
-                    <Markdown className="pointer-events-none relative z-10 text-secondary [&_a]:pointer-events-auto">
-                      {risk.text}
-                    </Markdown>
-                    <JumpLink
-                      tone="secondary"
-                      onClick={() => onSelectRisk(risk)}
-                      className="absolute inset-0"
-                    >
-                      <span className="sr-only">Open risk: {risk.text}</span>
-                    </JumpLink>
-                    <span aria-hidden className="pointer-events-none text-secondary">
-                      Open risk →
-                    </span>
-                    <ItemMeta>
-                      {/* The one part of the row that goes somewhere else, so it
-                       *  sits above the overlay rather than under it. */}
-                      <JumpLink
-                        className="relative z-10"
-                        onClick={() => onSelectSection(risk.section)}
-                      >
-                        In {risk.sectionTitle}
-                      </JumpLink>
-                    </ItemMeta>
-                  </div>
-                </Item>
-              );
-            })}
-          </ul>
         )}
       </div>
     </>

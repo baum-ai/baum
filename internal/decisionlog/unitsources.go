@@ -22,11 +22,9 @@ import (
 // The parts of a session's and a feature's evidence, as Evidence.Missing
 // names them.
 const (
-	PartPrompts      = "prompts"
-	PartDecisions    = "decisions"
-	PartDescription  = "description"
-	PartKeyDecisions = "key_decisions"
-	PartPullRequests = "pull_requests"
+	PartPrompts     = "prompts"
+	PartDecisions   = "decisions"
+	PartDescription = "description"
 )
 
 // sessionParts are the parts of a session's evidence, in order.

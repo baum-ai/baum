@@ -1050,10 +1050,6 @@ func (r *Registry) exec(ctx context.Context, statements []string, args ...any) e
 	return tx.Commit()
 }
 
-// Inspect reports the clone a path would register as, or why it cannot be
-// registered, without registering it.
-func Inspect(ctx context.Context, path string) (Clone, error) { return inspect(ctx, path) }
-
 func inspect(ctx context.Context, path string) (Clone, error) { return inspectFor(ctx, path, "") }
 
 // inspectFor probes a working tree. With repository empty it files the clone
@@ -1492,20 +1488,6 @@ func cloneStamp(clone Clone) (string, bool) {
 		}
 	}
 	return b.String(), true
-}
-
-// UpdateIf is UpdateRepositoryIf for the repository of a registered clone,
-// named by the clone's id: it needs no available clone.
-func (r *Registry) UpdateIf(ctx context.Context, id string, edit func(Settings) (Settings, error)) (Settings, error) {
-	var repository string
-	e := r.db.QueryRowContext(ctx, `SELECT repository FROM clones WHERE id=?`, id).Scan(&repository)
-	if errors.Is(e, sql.ErrNoRows) {
-		return Settings{}, ErrNotFound
-	}
-	if e != nil {
-		return Settings{}, e
-	}
-	return r.UpdateRepositoryIf(ctx, repository, edit)
 }
 
 // RepositorySettings reads one repository's shared settings without probing

@@ -66,7 +66,7 @@ const assert = require('node:assert/strict');
   await page.route('http://setup.test/**', async route => {
     const file = new URL(route.request().url()).pathname.slice(1) || 'setup.html';
     const contentType = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.svg') ? 'image/svg+xml' : file.endsWith('.woff2') ? 'font/woff2' : 'text/html';
-    await route.fulfill({ body: await fs.readFile(`${desktop}/dist/${file}`), contentType, headers: contentType === "text/html" ? { "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost" } : {} });
+    await route.fulfill({ body: await fs.readFile(`${desktop}/dist/${file}`), contentType, headers: contentType === "text/html" ? { "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'" } : {} });
   });
   await page.context().route('https://github.com/**', route => route.fulfill({ contentType: 'text/html', body: 'GitHub' }));
   await page.goto('http://setup.test/');

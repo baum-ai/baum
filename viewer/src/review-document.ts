@@ -678,13 +678,6 @@ export function riskCategory(risk: { category?: string | null }, fallback = "Ris
   return (risk.category ? humanize(risk.category) : "") || fallback;
 }
 
-/** A risk in one line of a 264px rail. The category leads because it is what
- *  separates two risks in the same section, and the section title follows it
- *  into the truncation. */
-export function riskLabel(risk: TriageRisk): string {
-  return `${riskCategory(risk)} · ${risk.sectionTitle}`;
-}
-
 /** The state of a live pull request, in the vocabulary this schema uses.
  *
  *  The browse API and this schema do not share one: the API carries four states

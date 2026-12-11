@@ -401,11 +401,6 @@ func New(client *github.Client, directory string) *Service {
 	return &Service{client: client, directory: directory, now: time.Now, validated: map[string]bool{}}
 }
 
-// DefaultDirectory is the shared application database directory.
-func DefaultDirectory() (string, error) {
-	return appdb.Directory()
-}
-
 func (s *Service) path(identity, repository string) (string, error) {
 	sum := sha256.Sum256([]byte(identity + "\x00" + strings.ToLower(repository)))
 	return hex.EncodeToString(sum[:]), nil

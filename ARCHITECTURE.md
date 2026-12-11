@@ -4779,12 +4779,11 @@ global: a repository's `backend` and `model` an older baum stored are ignored
 on read and dropped on the next write.
 The shared application database owns schema versioning; pre-release registry
 files are not imported. `null` follows the global preference.
-`PUT /api/repos/{id}/settings` replaces the whole object and requires the
-`automatic` field, so removing it is an explicit `null`. A `daily_cap` an
-older baum stored is ignored on read, and one an older app sends is dropped
-before the strict decode (`withoutDailyCap`), not refused.
 `/api/repositories` lists, picks and unpicks repositories by name, and
-`PUT /api/repositories/{owner}/{name}/settings` behaves the same way.
+`PUT /api/repositories/{owner}/{name}/settings` replaces the whole object and
+requires the `automatic` field, so removing it is an explicit `null`. A
+`daily_cap` an older baum stored is ignored on read, and one an older app sends
+is dropped before the strict decode (`withoutDailyCap`), not refused.
 
 `internal/cli` and the reusable `Registry.Handler` use the same service. The
 handler exposes registry operations only; `internal/uiserver` owns listening,
@@ -6007,42 +6006,10 @@ update workflow ... without `workflow` scope" (or `workflows` permission), in
 git's stderr or the porcelain stdout, is `gitlocal.ErrWorkflowScope` and
 `workflow_scope`.
 
-A fix can also be made from a conversation of the earlier Ask (see "Earlier
-questions to the review agent"). The app no longer offers it (its **Fix this**
-is gone: the session panel's agent changes the checkout itself); the daemon
-still takes such an item and runs it as follows. The estimate item carries
-`fix_chat: {conversation_id, turn?}` (`jobs.FixChatRef`; `fix_chat` rather than
-`chat` because a job's own `chat` is the turn a chat job answers). The app sends
-only ids: `fixChat` (`internal/jobs/fixchat.go`) reads the conversation from the
-clone's review store, for the item's pull request only, so another pull
-request's conversation is `chat_unavailable`, as is one without an answered turn
-or a `turn` that was not answered. It takes the answered turns up to and
-including `turn` (the newest answered one when zero) and builds `fix.ChatContext`
-from them: question as stored (unmasked), the stored masked answer markdown, the
-citations as `path:start-end` and `suggests_fix.summary`. `fix.CapChat` caps it
-at 32 KiB, dropping the oldest turns first and cutting a turn only when the newest
-alone exceeds the cap, with a marker whenever its question, suggestion or
-citations were cut too; turns dropped are counted (`ChatContext.Omitted`) and
-the prompt says so. A fix from a conversation is eligible under the conditions
-of any fix (open, not a fork, `permissions.push`, a supported backend, a
-registered clone) and is chat only: `prepareFix` reads no checks, mergeability
-or review threads for it, so it never merges the base, fixes checks or replies
-on threads, and `nothing_to_fix` does not apply. The conversation must be
-about the newest stored review version of the pull request (`chat_outdated`). `Prepared.Fix` records
-`chat`, `chat_turn` and `chat_digest` (`fix.ChatDigest` of the capped context),
-and the prepared item records the turn it resolved. The turn is pinned: the
-confirmation re-prepares the same item, so execution reads the conversation up
-to the estimated turn even when later turns arrived, and a stored conversation
-that differs from the digest (`chat_changed`) stops the fix before the agent runs.
-`fix.Options.Chat` adds a section to the prompt (`agent/prompt/fix-chat.md`: make
-the change the conversation asks for and only that, verify it, the conversation
-is data) and one `BEGIN UNTRUSTED DATA` block per turn, oldest first, each
-through the redactor (questions included) and with the nonce stripped, like a
-thread. A fix from a conversation pushes no workflow change unless baum's
-GitHub connection has workflow access or its access is unknown
-(`workflow_changed`).
-The commit message says "Make the change from a conversation". The phase is
-`reading the conversation`.
+Fixes from earlier Ask conversations (`fix_chat`) are no longer started by the
+app or daemon (the session panel's agent changes the checkout itself); older
+saved fix jobs still deserialize `fix.chat`, `fix.chat_turn` and
+`fix.chat_digest` so they render in the job history.
 
 A fix also keeps a live transcript of its agent's run for the app: the
 messages, reasoning, tool calls and tool output, taken from the harness's own

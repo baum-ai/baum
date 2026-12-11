@@ -35,7 +35,6 @@ const (
 	RefPrefix = "refs/entire/checkpoints/"
 
 	maxCheckpointBytes = 256 << 20
-	maxCheckpointFiles = 512
 	branchIDLength     = 12
 )
 

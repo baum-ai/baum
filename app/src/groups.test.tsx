@@ -15,7 +15,6 @@ import {
   type ReviewGroup,
   doneSection,
   groupRows,
-  unitLabel,
   unitLabelParts,
 } from "./api";
 import { inboxGroups } from "./inbox";
@@ -318,10 +317,12 @@ it("asks for no review of a unit whose open pull requests the reader all approve
     ["other", [3]],
   ]);
   expect(loose([1, 3])).toEqual([["other", [1, 3]]]);
-  expect(unitLabel(unit([1]))).toBe("Unit of 1 · 1 approved · 1 merged");
-  expect(unitLabel(unit([1, 3]))).toBe("Unit · 2 approved · 1 merged");
+  expect(unitLabelParts(unit([1])).join(" · ")).toBe("Unit of 1 · 1 approved · 1 merged");
+  expect(unitLabelParts(unit([1, 3])).join(" · ")).toBe("Unit · 2 approved · 1 merged");
   expect(
-    unitLabel(group([1, 3], { unit: { kind: "feature", intent: "", scoper: "session" } })),
+    unitLabelParts(
+      group([1, 3], { unit: { kind: "feature", intent: "", scoper: "session" } }),
+    ).join(" · "),
   ).toBe("Unit of 2");
   // A review section is done work when every pull request it covers is.
   expect(doneSection(unit([1]), [7])).toBe("Merged");

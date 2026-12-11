@@ -20,11 +20,9 @@ import type { Platform } from "./platform.ts";
 import { type Kinds, Store } from "./settings.ts";
 import { fromMenuId, KINDS, label, menuId, type Route, routeUrl } from "./toast.ts";
 
-export { Notifier, type Host, type Outcome } from "./notifier.ts";
-export type { Platform, ShowResult } from "./platform.ts";
-export type { Kinds, Permission, Settings } from "./settings.ts";
+export type { Platform } from "./platform.ts";
 export { Store } from "./settings.ts";
-export { KINDS, type Kind, type Route, type Toast } from "./toast.ts";
+export type { Route } from "./toast.ts";
 
 const SUBMENU_ID = "notifications";
 
@@ -167,12 +165,6 @@ export class NotificationService implements Host {
     if (kind === undefined) return false;
     this.notifier.setKind(kind, !this.notifier.settings().kinds[kind]);
     return true;
-  }
-
-  /** Opens an agent session's transcript, as a click on its notification
-   *  does, for the tray's waiting sessions. */
-  openSession(key: string): Promise<void> {
-    return this.openRoute({ type: "session", key });
   }
 
   /** Opens a page of the app in the window, as a click on a notification

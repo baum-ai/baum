@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFileTree, dirHolds, treeFiles, visibleRows, type TreeNode } from "./file-tree";
+import { buildFileTree, treeFiles, visibleRows, type TreeNode } from "./file-tree";
 import type { ViewFile } from "./model";
 
 const file = (path: string) => ({ path, group: "Code", hunks: [], sections: [] }) as ViewFile;
@@ -56,13 +56,5 @@ describe("the file tree", () => {
       ["oss/README.md", 1, "oss", false],
       ["go.mod", 0, null, false],
     ]);
-  });
-
-  it("knows which directories hold a path", () => {
-    const [docs, oss] = buildFileTree(files);
-    if (docs?.kind !== "dir" || oss?.kind !== "dir") throw new Error("expected directories");
-    expect(dirHolds(oss, "oss/README.md")).toBe(true);
-    expect(dirHolds(docs, "oss/README.md")).toBe(false);
-    expect(dirHolds(oss, "ossify/x.go")).toBe(false);
   });
 });

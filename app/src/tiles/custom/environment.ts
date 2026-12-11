@@ -17,7 +17,7 @@ type DesktopDeclaration = { tileFrames?: unknown };
  *  desktop shell (its bridge, `window.baumDesktop`, is on the page) only
  *  when the shell declares `window.__BAUM_DESKTOP__ = { tileFrames: true }`.
  *  A shell that declares nothing, or anything else, is an older or
- *  unchecked one (the Windows shell, until its separate check is done), and
+ *  unchecked one, and
  *  the page mounts no frame there. */
 export function framesAllowedHere(win: DesktopWindow = window): boolean {
   if (!desktopShell(win)) return true;

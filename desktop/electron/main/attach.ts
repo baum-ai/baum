@@ -32,7 +32,7 @@ export type Connection =
 export type Attach = "first" | "replacement";
 
 /** The pause between health checks: 30 seconds while the event stream is
- *  up, 5 otherwise. The events port (3/7) calls `setStreamUp` as its stream
+ *  up, 5 otherwise. The event stream reader calls `setStreamUp` as its stream
  *  opens and closes; a stream going down, or `wake`, ends the pause at
  *  once. */
 export class HealthPause {
@@ -70,9 +70,9 @@ export class HealthPause {
   }
 }
 
-/** What other parts of the app do as the attachment changes. The tray port
- *  (3/7) shows the state; the notifications port (3/7) follows the attached
- *  daemon; the check window (4/7) closes whenever the app leaves a daemon. */
+/** What other parts of the app do as the attachment changes. The tray shows
+ *  the state; notifications follow the attached daemon; the check window
+ *  closes whenever the app leaves a daemon. */
 export interface AttachHooks {
   /** An attempt started; the window shows the connecting screen. */
   connecting?(): void;

@@ -57,10 +57,7 @@ type Origin struct {
 }
 
 // The origin kinds.
-const (
-	OriginConverted = "converted"
-	OriginGenerated = "generated"
-)
+const OriginConverted = "converted"
 
 // ConverterVersion is the version of FromReview recorded in a converted
 // document's origin.

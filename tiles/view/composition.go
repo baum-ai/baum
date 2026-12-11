@@ -109,10 +109,6 @@ const (
 	MaxTitle         = 80
 	MaxCaption       = 200
 	MaxSource        = 20
-	// MaxPlaced is the most tiles the view call places on one section; the
-	// host may place more when it places the tiles the call left out
-	// (Place).
-	MaxPlaced = 3
 )
 
 // MaxStored is the most bytes of a composition a host stores or reads.

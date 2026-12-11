@@ -39,14 +39,6 @@ var baseline = map[string]string{
 	"fix 5":               "f8ef4501dab4c5afe981572c9297d03169ac56398df805af95d38c557495e44d",
 	"fix 6":               "903a375d834bc0dc865482325e1669792fd06f272fcf458d153a6f1e3fda7b42",
 	"fix 7":               "c71b5336f3c77e386eb7493a6f77ed89a192b11a7ec3ec0f40c00c4ded63bea2",
-	"fix 8":               "00f13a33f2faad8a1bf2521016e540d00985a96ea78d754ff0f62e6b96299e4f",
-	"fix 9":               "41ef8ca3762fd9284f995a64b2f22c561f6b67d5e4d59379402c133b49457c89",
-	"fix 10":              "e506d4035ec4c28ad0a3fbe2cafb67a35518a1c855bfc213076a4b432f3deed0",
-	"fix 11":              "f4d8b609fde7355595ab9ef78944806ba43d98f1ac8f5b96e17ac9c5d21ffd52",
-	"fix 12":              "3f30d70a934410430657b4f59f43e70e02c61d7eae8b7c40f137cfdcc07469d6",
-	"fix 13":              "136db6ba236539a2555a5c2c78b1771695c4a5e6d2de967b1a4d70e8bb6d170a",
-	"fix 14":              "fa124449523970825ce4e587bfdbc50ca02353c7a4723d2ae0ecbdbdc41eca76",
-	"fix 15":              "f5f581815040fbf7ea77dc20c0b1f4e5d6d79f4c2dfb820ef3792de97a356b41",
 }
 
 func sha(s string) string {
@@ -72,13 +64,13 @@ func TestZeroValueMatchesPreviousOutput(t *testing.T) {
 			}
 		}
 	}
-	for m := 0; m < 16; m++ {
-		c, k, th, ch := m&1 != 0, m&2 != 0, m&4 != 0, m&8 != 0
+	for m := 0; m < 8; m++ {
+		c, k, th := m&1 != 0, m&2 != 0, m&4 != 0
 		want := baseline[fmt.Sprintf("fix %d", m)]
-		if got := sha(prompt.Fix(c, k, th, ch)); got != want {
+		if got := sha(prompt.Fix(c, k, th)); got != want {
 			t.Errorf("Fix %d: %s", m, got)
 		}
-		text, version := prompt.FixWith(nil, c, k, th, ch)
+		text, version := prompt.FixWith(nil, c, k, th)
 		if sha(text) != want || version != prompt.FixVersion {
 			t.Errorf("FixWith %d: %s %q", m, sha(text), version)
 		}
@@ -163,17 +155,17 @@ func TestOverridesAreUsed(t *testing.T) {
 }
 
 func TestFixWithOverrides(t *testing.T) {
-	o := prompt.Overrides{prompt.IDFix: "RULES\n\n\n", prompt.IDFixChecks: "CHECKS", prompt.IDFixChat: "CHAT"}
-	text, version := prompt.FixWith(o, true, true, false, false)
+	o := prompt.Overrides{prompt.IDFix: "RULES\n\n\n", prompt.IDFixChecks: "CHECKS", prompt.IDFixThreads: "THREADS"}
+	text, version := prompt.FixWith(o, true, true, false)
 	if want := "RULES\n\n" + strings.TrimRight(readFile(t, "fix-conflicts.md"), "\n") + "\n\nCHECKS\n"; text != want || version != "fix-public-v1+custom" {
 		t.Errorf("%q %q", version, text)
 	}
 	// only an included section counts
-	text, version = prompt.FixWith(prompt.Overrides{prompt.IDFixChat: "CHAT"}, true, false, false, false)
-	if version != prompt.FixVersion || text != prompt.Fix(true, false, false, false) {
+	text, version = prompt.FixWith(prompt.Overrides{prompt.IDFixThreads: "THREADS"}, true, false, false)
+	if version != prompt.FixVersion || text != prompt.Fix(true, false, false) {
 		t.Errorf("an excluded section's override counted: %q", version)
 	}
-	if text, version = prompt.FixWith(prompt.Overrides{prompt.IDFixChat: "CHAT"}, false, false, false, true); version != "fix-public-v1+custom" || !strings.HasSuffix(text, "\n\nCHAT\n") {
+	if text, version = prompt.FixWith(prompt.Overrides{prompt.IDFixThreads: "THREADS"}, false, false, true); version != "fix-public-v1+custom" || !strings.HasSuffix(text, "\n\nTHREADS\n") {
 		t.Errorf("%q %q", version, text)
 	}
 }
@@ -211,7 +203,7 @@ func TestCatalogue(t *testing.T) {
 			}
 		}
 	}
-	want := []prompt.ID{"review-group", "review-staged-shared", "review-staged-outline", "review-staged-details", "review-staged-context", "review-v2-shared", "review-map", "review-section", "review-context-v2", "review-tile", "review-overview", "review-triage", "fix", "fix-conflicts", "fix-checks", "fix-threads", "fix-chat", "extraction"}
+	want := []prompt.ID{"review-group", "review-staged-shared", "review-staged-outline", "review-staged-details", "review-staged-context", "review-v2-shared", "review-map", "review-section", "review-context-v2", "review-tile", "review-overview", "review-triage", "fix", "fix-conflicts", "fix-checks", "fix-threads", "extraction"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("order: %v", ids)
 	}
@@ -224,9 +216,6 @@ func TestCatalogue(t *testing.T) {
 	}
 	if e, _ := prompt.Lookup(prompt.IDReviewStagedOutline); e.Default+"## Submitting\n" != readFile(t, "review-outline-public-v1.md") {
 		t.Error("outline default")
-	}
-	if e, _ := prompt.Lookup(prompt.IDFixChat); e.Default != readFile(t, "fix-chat.md") || e.DefaultVersion != prompt.FixVersion {
-		t.Error("fix-chat default")
 	}
 	if e, _ := prompt.Lookup(prompt.IDReviewTriage); e.Default != readFile(t, "review-triage-public-v1.md") || e.DefaultVersion != prompt.TriageVersion {
 		t.Error("triage default")
@@ -266,7 +255,6 @@ func TestSafetyRulesPerEntry(t *testing.T) {
 		prompt.IDFixConflicts:        nil,
 		prompt.IDFixChecks:           nil,
 		prompt.IDFixThreads:          {"fix-threads.untrusted-comments"},
-		prompt.IDFixChat:             {"fix-chat.untrusted-conversation"},
 		prompt.IDExtraction:          {"extraction.output-format", "extraction.masked-text"},
 	}
 	entries := prompt.Catalogue()

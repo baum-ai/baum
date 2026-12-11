@@ -42,10 +42,6 @@ type Item struct {
 	// Kind is KindFix for a fix, KindChat for a question an earlier version
 	// asked a review's agent, empty for a review.
 	Kind string `json:"kind,omitempty"`
-	// FixChat, on a fix, makes the conversation of a review's agent part of
-	// what it fixes (see FixChatRef). It is `fix_chat`, not `chat`, because a
-	// job's own `chat` is the turn a chat job answered.
-	FixChat *FixChatRef `json:"fix_chat,omitempty"`
 	// Only limits a fix to one of what it fixes: FixOnlyChecks fixes the
 	// failing checks and leaves conflicts and review comments alone.
 	Only string `json:"only,omitempty"`

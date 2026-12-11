@@ -21,8 +21,6 @@ func (a LineAccounting) Accounted() int {
 
 func (a LineAccounting) Balanced() bool { return a.Total == a.Accounted() }
 
-func (a LineAccounting) DiscardReasons() []string { return SortedDiscardReasons(a.Discarded) }
-
 type ProvenanceAccounting struct {
 	Total      int            `json:"total"`
 	Mapped     int            `json:"mapped"`
@@ -35,10 +33,6 @@ func (a ProvenanceAccounting) Accounted() int {
 }
 
 func (a ProvenanceAccounting) Balanced() bool { return a.Total == a.Accounted() }
-
-func (a ProvenanceAccounting) DiscardReasons() []string {
-	return SortedDiscardReasons(a.Discarded)
-}
 
 func AddDiscard(discarded *map[string]int, reason string, count int) {
 	if count == 0 {

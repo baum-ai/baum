@@ -12,7 +12,6 @@
 // its menus and start at login; the applications menu entry; setup, which
 // decides the first page and keeps the stable copy of baum; the main window
 // and the tray panel; then attaching, and the updater.
-import { writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -65,7 +64,6 @@ import {
   decide,
   isBundled,
   isTrayPanel,
-  schemeAndHost,
 } from "./navigation.ts";
 import { ElectronPlatform } from "./notifications/electron.ts";
 import { isMenuId, NotificationService } from "./notifications/index.ts";
@@ -283,14 +281,7 @@ function start(): void {
   guardFrameRequests(session.defaultSession);
   // `open_link` and every new-window request share this one opener.
   const links = new LinkOpener({
-    openExternal: (url) => {
-      if (process.env.BAUM_DESKTOP_LOG_LINKS && !app.isPackaged) {
-        // Development checks under a virtual display have no browser.
-        log(`would open ${schemeAndHost(url)} in the browser`);
-        return;
-      }
-      return shell.openExternal(url);
-    },
+    openExternal: (url) => shell.openExternal(url),
     debug: !app.isPackaged,
   });
   setLinkOpener(links);
@@ -433,8 +424,6 @@ function start(): void {
       },
       notificationsSubmenu: () => trayNotifications(notifications.menu()),
       detachNotifications: () => notifications.detach(),
-      // Notices reach the notifications from the event stream itself.
-      handleEvent: () => {},
       autostart: {
         enabled: () => autostart.enabled(),
         set: (on) => {
@@ -491,9 +480,11 @@ function start(): void {
     events.detach();
     tray.detached();
   };
+  let updater: { stop(): void } | undefined;
   app.on("will-quit", () => {
     events.close();
     tray.stop();
+    updater?.stop();
   });
 
   // The AppImage's applications menu entry.
@@ -572,7 +563,6 @@ function start(): void {
   });
   window.webContents.on("did-navigate", focused);
   window.webContents.on("did-navigate-in-page", focused);
-  screenshots(window);
   window.loadURL(url).catch((e) => log(`cannot show the first screen: ${errorMessage(e)}`));
 
   // The panel is a convenience: the menu still works without it.
@@ -603,7 +593,7 @@ function start(): void {
   // for the daemon's running jobs; on Windows the daemon is stopped first,
   // since the installer replaces the app's copy of baum.exe, and started
   // again if the installer cannot run.
-  startUpdater({
+  updater = startUpdater({
     settingsPath: desktopJson,
     runningJobs: async () => runningJobs(await daemon.cliPath(cli)),
     stopDaemon: async () => {
@@ -612,24 +602,6 @@ function start(): void {
     restartDaemon: async () => {
       await daemon.ensure(await daemon.cliPath(cli));
     },
-  });
-}
-
-/** Development only: `BAUM_DESKTOP_SCREENSHOT=<file.png>` saves what the
- *  main window shows a few seconds after each page load, for checks that
- *  run the app under a virtual display. */
-function screenshots(window: BrowserWindow): void {
-  const file = process.env.BAUM_DESKTOP_SCREENSHOT;
-  if (!file || app.isPackaged) return;
-  let timer: NodeJS.Timeout | undefined;
-  window.webContents.on("did-stop-loading", () => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      if (window.isDestroyed()) return;
-      const image = await window.webContents.capturePage();
-      writeFileSync(file, image.toPNG());
-      log(`saved a screenshot of ${schemeAndHost(window.webContents.getURL())} to ${file}`);
-    }, 4000);
   });
 }
 

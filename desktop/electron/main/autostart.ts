@@ -22,10 +22,10 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, parse } from "node:path";
+import { HIDDEN_FLAG } from "./lifecycle.ts";
 import { windowsSystemProgram } from "./path-rules.ts";
 
-/** The argument the login entry passes: start without showing the window. */
-export const HIDDEN_FLAG = "--hidden";
+export { HIDDEN_FLAG };
 
 export const DESKTOP_FILE = "baum.desktop";
 const LAUNCH_AGENT_LABEL = "com.usebaum.desktop";
@@ -80,17 +80,6 @@ export function runReg(args: string[]): { ok: boolean; stdout: string } {
 export function checkExecutable(exe: string): string {
   if (exe.includes("/AppTranslocation/")) throw new Error(MOVE_TO_APPLICATIONS);
   return exe.endsWith(" (deleted)") ? exe.slice(0, -" (deleted)".length) : exe;
-}
-
-/** Whether an entry should name this executable on its own: not a
- *  development build or a build-directory binary. Only the user's own toggle
- *  writes an entry for those. */
-export function installed(exe: string, developmentBuild: boolean): boolean {
-  if (developmentBuild) return false;
-  const parts = exe.split(/[\\/]/);
-  return !parts.some(
-    (part, i) => part === "target" && (parts[i + 1] === "debug" || parts[i + 1] === "release"),
-  );
 }
 
 /** A development build is one that is not packaged, or a run with
@@ -473,7 +462,7 @@ export function createAutostart(deps: AutostartDeps): Autostart {
       } catch {
         return;
       }
-      if (!installed(exe, isDevelopmentBuild(deps.isPackaged, deps.env))) return;
+      if (isDevelopmentBuild(deps.isPackaged, deps.env)) return;
       try {
         if (platform.enabled()) platform.set(true, exe);
       } catch (e) {

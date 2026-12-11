@@ -98,9 +98,6 @@ export class LocalRequestError extends Error {
     this.body = body;
   }
 }
-/** The code a session's end, message, focus or answer route refuses a
- *  session panel's session with: the panel runs and stops it. */
-export const PANEL_SESSION = "panel_session";
 export type GitHubState = {
   review: "" | "approved" | "changes_requested" | "commented" | "unreviewed";
   checks: "" | "passing" | "failing" | "running" | "none";
@@ -369,11 +366,6 @@ export function unitLabelParts(
     done.length > 0 ? `${done.length} approved` : "",
     merged.length > 0 ? `${merged.length} merged` : "",
   ].filter(Boolean);
-}
-
-/** A unit's label: "Unit of 3 · 4 merged". */
-export function unitLabel(group: Pick<ReviewGroup, "members" | "unit">) {
-  return unitLabelParts(group).join(" · ");
 }
 
 /** "Stack", "Unit" or "Group": what a review group is, in a word. */

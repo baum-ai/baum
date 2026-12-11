@@ -143,14 +143,6 @@ func MarkIncomplete(root, dir string, lost bool) error {
 	return writeManifest(root, dir, m)
 }
 
-// Forget drops the record of a run directory the caller removed itself, whose
-// sessions it knows there are none of.
-func Forget(root, dir string) {
-	if underRoot(root, filepath.Clean(dir)) {
-		removeManifest(root, filepath.Clean(dir))
-	}
-}
-
 func removeManifest(root, dir string) {
 	manifestMu.Lock()
 	defer manifestMu.Unlock()

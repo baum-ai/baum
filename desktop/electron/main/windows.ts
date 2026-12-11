@@ -32,8 +32,8 @@ export function securePreferences(
 const kinds = new Map<number, { kind: WindowKind; window: BrowserWindow }>();
 
 /** Adds one of the app's windows to those whose main frame may call
- *  commands (the guard still resolves each page's role). The tray port
- *  (3/7) registers its panel as `tray-panel`. */
+ *  commands (the guard still resolves each page's role). The tray registers
+ *  its panel as `tray-panel`. */
 export function registerAppWindow(window: BrowserWindow, kind: WindowKind): void {
   const id = window.webContents.id;
   kinds.set(id, { kind, window });

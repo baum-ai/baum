@@ -20,10 +20,3 @@ export interface Platform {
    *  clicks is never reported. */
   show(toast: Toast, onClick: () => void): ShowResult;
 }
-
-/** Notification servers that render markup would show a title like
- *  `Fix <b>x</b>` as bold text, so its characters are escaped; the title the
- *  user sees is GitHub's, unchanged. */
-export function escapeMarkup(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}

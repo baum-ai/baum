@@ -66,12 +66,6 @@ export type Coverage = {
   skipped: number;
   skipped_by_reason: Record<string, number>;
 };
-export type FeaturePage = { features: FeatureSummary[]; next_cursor: string | null };
-export type DecisionPage = {
-  decisions: DecisionSummary[];
-  next_cursor: string | null;
-  coverage: Coverage;
-};
 
 const PAGE_DETAIL = "What was decided and built, from your agent sessions";
 /** Rows a list reads at a time, and the most one request reads. */

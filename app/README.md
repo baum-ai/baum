@@ -558,12 +558,12 @@ outcome with the agent's summary (`FixDetails`). `reviewJob` ignores fix jobs an
 never shows as a review being generated. The daemon polls discovery after a
 push, so the new head appears without a manual refresh.
 
-A fix used to be made from an answer of the earlier Ask (**Fix this**, the
-fix item's `fix_chat: {conversation_id, turn}`). The app no longer offers it:
-the session panel's agent changes the pull request's checkout itself.
-`startFix` sends no `fix_chat`. A job made so keeps its name, “Fix from this
-answer” (its `fix.chat` is the conversation's id), and its refusals
-(`chat_unavailable`, `chat_changed`, `chat_outdated`) still read in words.
+A fix used to be made from an answer of the earlier Ask (**Fix this**). Neither
+the app nor the daemon starts chat-based fixes anymore: the session panel's
+agent changes the pull request's checkout itself. A historical job made so keeps
+its name, “Fix from this answer” (its `fix.chat` is the conversation's id), and
+its refusals (`chat_unavailable`, `chat_changed`, `chat_outdated`) still read in
+words.
 
 The Jobs page lists a repository's first feature build (`kind:
 "feature_build"`, `pr` 0) tagged "Feature build" beside its repository, with no link; it
@@ -651,9 +651,7 @@ pull request there.
 
 **Ask** is the session panel's (see [Session panel](#session-panel)): the
 boxed **Ask** button in the PR page's header and the key `a` (ignored while
-typing in a text field) call `sessionPanel.ask` with the pull request;
-`sectionFocus` builds the focus of one section, the hunks turned into at most
-20 `{path, start_line, end_line}` anchors. The key `a` is in the shortcuts
+typing in a text field) call `sessionPanel.ask` with the pull request. The key `a` is in the shortcuts
 sheet for the pull request page.
 `t` opens a pull request's fix transcript wherever the pull request is in hand:
 the PR page, the focused row in Pull requests, the selected one in Up next and
@@ -3203,8 +3201,7 @@ pending review again once saved, so it shows in the review at once.
 
 **Ask** on a pull request's page is the panel's: the PR page's
 **Ask** button and the key `a` call `sessionPanel.ask` with the pull request,
-and an Ask about part of the review adds it as the focus (`{kind, id, title,
-anchors}`, `sectionFocus` in `src/chat.tsx`). The panel's host then opens the panel on that pull request's conversation
+and an Ask about part of the review adds it as the focus (`{kind, id, title}`). The panel's host then opens the panel on that pull request's conversation
 (`conversationFor`, once the conversations are read): the one it shows when it
 is that pull request's and not closed, else the pull request's most recent
 open one, else a new session, which the first message starts on the pull

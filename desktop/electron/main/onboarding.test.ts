@@ -376,7 +376,6 @@ describe.skipIf(!unix)("the setup commands", () => {
       "uninstall_hooks",
       "update_hooks",
       "choose_repository",
-      "add_repository",
       "review_settings",
       "save_review_settings",
       "github_connection",

@@ -3,14 +3,9 @@ import { type ReactNode, useId } from "react";
 import { cn } from "./classnames";
 import { STUMPY_ARTWORK as artwork } from "./stumpy-artwork";
 
-/** The editorial chrome shared by the public pages: type scale, rules, shell. */
-/** `w-full` keeps the shell full-bleed when it is a flex child, not just a block child. */
-export const SHELL = "mx-auto w-full max-w-[1240px] px-6 md:px-10";
+/** The editorial chrome shared by the public pages: type scale, rules, marks. */
 export const KICKER = "text-base font-semibold tracking-[0.16em] uppercase text-accent-600";
-export const STEP_KICKER = "text-xs font-semibold tracking-[0.14em] uppercase text-accent-600";
 export const CARD_LABEL = "text-xs font-semibold tracking-[0.14em] uppercase text-tertiary";
-export const NAV_LINK =
-  "text-base text-secondary no-underline hover:text-primary hover:no-underline";
 
 /** The chrome's copy is quieter than a page's: beside the navigation it is a
  *  label for the product, not a headline. */
@@ -67,16 +62,6 @@ export function LogoMark({ size = 20, className }: { size?: number; className?: 
       <circle cx="80" cy="94" r="44" fill={`url(#${id}-bark)`} />
       <circle cx="80" cy="94" r="35.2" fill={`url(#${id}-face)`} />
     </svg>
-  );
-}
-
-/** The uppercase masthead band that runs under the header of every editorial page. */
-export function Strapline({ left, right }: { left: ReactNode; right: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-t-rule-masthead border-b border-b-default py-2.5 text-xs font-medium tracking-[0.16em] uppercase text-tertiary">
-      <span>{left}</span>
-      <span>{right}</span>
-    </div>
   );
 }
 

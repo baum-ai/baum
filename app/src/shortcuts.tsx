@@ -249,7 +249,6 @@ export const REFRESH_KEY_SHORTCUT = `${MAC ? "Meta" : "Control"}+R`;
 /** The open-on-GitHub key as drawn and for `aria-keyshortcuts`: ⇧⌘G on a
  *  Mac, Ctrl+Shift+G elsewhere, as GitHub Desktop's View on GitHub. */
 export const GITHUB_KEY_LABEL = MAC ? "⇧⌘G" : "Ctrl+Shift+G";
-export const GITHUB_KEY_SHORTCUT = `${MAC ? "Meta" : "Control"}+Shift+G`;
 
 /** Whether a keydown is ⇧⌘G (Ctrl+Shift+G elsewhere), by its letter or, on a
  *  layout without Latin ones, its place. */

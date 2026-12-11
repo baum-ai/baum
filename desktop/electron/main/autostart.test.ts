@@ -10,7 +10,6 @@ import {
   desktopEntry,
   desktopExecQuote,
   entryDisabled,
-  installed,
   isDevelopmentBuild,
   launchAgent,
   linuxEntryPath,
@@ -176,11 +175,6 @@ describe("autostart entries", () => {
     expect(() =>
       checkExecutable("/private/var/folders/x/AppTranslocation/ABC/d/baum.app/Contents/MacOS/baum"),
     ).toThrow(/Applications/);
-    expect(installed("/usr/bin/baum-desktop", false)).toBe(true);
-    expect(installed("/usr/bin/baum-desktop", true)).toBe(false);
-    expect(installed("/oss/desktop/target/debug/baum-desktop", false)).toBe(false);
-    expect(installed("/oss/desktop/target/release/baum-desktop", false)).toBe(false);
-    expect(installed("/opt/target/baum-desktop", false)).toBe(true);
   });
 
   it("a development build is unpackaged or run with BAUM_DESKTOP_BAUM", () => {

@@ -29,7 +29,6 @@ import (
 
 const (
 	ReasonBuildNoProgress = "no_progress"
-	ReasonBuildIncomplete = "selected_work_incomplete"
 	adaptiveExploreSteps  = 12
 	// adaptiveCoverageAsk is how many unselected catalogued pull requests make
 	// a first finish ask whether the rest was meant to be left out.

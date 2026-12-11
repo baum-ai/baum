@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -185,20 +184,6 @@ func TestHTTP(t *testing.T) {
 		return w
 	}
 	p := clone(t, "https://github.com/owner/repo")
-	check := func(path string) string {
-		t.Helper()
-		w := request(http.MethodGet, "/api/repos/check?path="+url.QueryEscape(path), "")
-		if w.Code != 200 {
-			t.Fatal(w.Code, w.Body)
-		}
-		return strings.TrimSpace(w.Body.String())
-	}
-	if got := check(p); got != `{"valid":true,"repository":"owner/repo"}` {
-		t.Fatal(got)
-	}
-	if got := check(appdbtest.TempDir(t)); !strings.Contains(got, `"valid":false`) || !strings.Contains(got, "not a git working tree") {
-		t.Fatal(got)
-	}
 	body, _ := json.Marshal(map[string]string{"path": p})
 	w := request("POST", "/api/repos", string(body))
 	if w.Code != 200 {
@@ -208,17 +193,14 @@ func TestHTTP(t *testing.T) {
 	if e := json.Unmarshal(w.Body.Bytes(), &c); e != nil {
 		t.Fatal(e)
 	}
-	if got := check(p); got != `{"valid":true,"repository":"owner/repo","registered":true}` {
-		t.Fatal(got)
-	}
 	for _, body := range []string{`{"unknown":1}`, `{"daily_cap":-1}`, `{"backend":"no"}`, `{} {}`, `{"model":""}`} {
-		if w = request("PUT", "/api/repos/"+c.ID+"/settings", body); w.Code != 400 {
+		if w = request("PUT", "/api/repositories/owner/repo/settings", body); w.Code != 400 {
 			t.Fatal(body, w.Code)
 		}
 	}
 	// An older app still sends the daily cap baum no longer has: it is
 	// ignored, not refused.
-	if w = request("PUT", "/api/repos/"+c.ID+"/settings", `{"automatic":true,"backend":null,"model":null,"daily_cap":0}`); w.Code != 200 {
+	if w = request("PUT", "/api/repositories/owner/repo/settings", `{"automatic":true,"backend":null,"model":null,"daily_cap":0}`); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
 	if w = request(http.MethodGet, "/api/repos", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"automatic":true`) || strings.Contains(w.Body.String(), "daily_cap") {
