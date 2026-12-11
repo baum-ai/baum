@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/baum-ai/baum/redact"
 	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/baum/redact"
 )
 
 // Renderer writes a session's transcript as the local servers serve it: the

@@ -5,11 +5,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/baum-ai/agentsessions/cursortranscript"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/decisions"
 	"github.com/baum-ai/baum/internal/livesessions"
 	"github.com/baum-ai/baum/internal/transcript"
-	"github.com/baum-ai/agentsessions/cursortranscript"
 )
 
 // MaxCachedPrompts is how many sessions' prompts the Timeline keeps, the

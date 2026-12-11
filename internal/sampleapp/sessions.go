@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baum-ai/agentsessions/collector/claudecode"
 	"github.com/baum-ai/baum/decisions"
 	"github.com/baum-ai/baum/internal/appdb"
 	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/hookevents"
 	"github.com/baum-ai/baum/internal/planusage"
-	"github.com/baum-ai/agentsessions/collector/claudecode"
 )
 
 // agentSession is one of the person's Claude Code sessions on the sample

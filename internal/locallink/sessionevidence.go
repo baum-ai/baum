@@ -14,16 +14,16 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/baum-ai/agentsessions/codextranscript"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/vendors"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/codextranscript"
-	"github.com/baum-ai/agentsessions/collector"
-	"github.com/baum-ai/agentsessions/session"
-	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // EvidenceRequest says which pull request commits BuildSessionEvidence links

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/agentsessions/vendors"
+	"github.com/baum-ai/baum/internal/locallink/linktest"
 )
 
 // linkedTo is the sessions a commit links to, by method.

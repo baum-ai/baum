@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baum-ai/baum/internal/hookevents"
 	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/baum/internal/hookevents"
 )
 
 // sessionPlan is one agent session: which agent, where it worked, how many

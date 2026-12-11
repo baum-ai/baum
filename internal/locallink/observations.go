@@ -5,12 +5,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/baum-ai/agentsessions/vendors"
 	"github.com/baum-ai/baum/internal/commitattribution"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // addObservedCommits supplies creation evidence independently of transcript

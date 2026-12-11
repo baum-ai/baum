@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 // codexRepo is a clone whose Codex sessions are rollout files ingested the way

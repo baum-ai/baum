@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baum-ai/baum/redact"
 	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/baum/redact"
 )
 
 // A secret's keyword at the end of one string must not mask the ids, kinds

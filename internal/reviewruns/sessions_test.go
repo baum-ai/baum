@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/baum/agent"
 )
 
 type homes struct{ claude, codex string }

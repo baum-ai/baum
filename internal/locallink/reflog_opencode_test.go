@@ -4,9 +4,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/baum-ai/agentsessions/opencodetranscript/opencodetest"
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/opencodetranscript/opencodetest"
 )
 
 // openCodeRepo is a clone whose OpenCode sessions are in an OpenCode store,

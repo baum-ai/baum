@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/agent/prompt"
 	"github.com/baum-ai/baum/internal/appdb"
 	"github.com/baum-ai/baum/internal/config"
@@ -23,7 +24,6 @@ import (
 	"github.com/baum-ai/baum/internal/livesessions"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 // scopeSessions proposes the units of one case's root sessions: it extracts

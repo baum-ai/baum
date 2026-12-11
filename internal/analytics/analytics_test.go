@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/internal/appdb"
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/decisionlog"
@@ -27,9 +30,6 @@ import (
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/internal/prupdate"
 	"github.com/baum-ai/baum/internal/repos"
-	"github.com/baum-ai/agentsessions/collector"
-	"github.com/baum-ai/agentsessions/collector/claudecode"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 var t0 = time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)

@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 func minute(n int) *time.Time {

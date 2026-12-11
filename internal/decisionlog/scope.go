@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/decisions"
 	"github.com/baum-ai/baum/internal/config"
@@ -24,7 +25,6 @@ import (
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 // ScopePromptVersion names the published prompt that writes a session's scope.

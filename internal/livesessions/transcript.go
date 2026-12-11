@@ -15,10 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baum-ai/baum/internal/agentdirs"
-	"github.com/baum-ai/baum/internal/transcript"
-	"github.com/baum-ai/baum/internal/workstats"
-	"github.com/baum-ai/baum/sessions"
 	"github.com/baum-ai/agentsessions/antigravitytranscript"
 	"github.com/baum-ai/agentsessions/codextranscript"
 	"github.com/baum-ai/agentsessions/collector"
@@ -29,6 +25,10 @@ import (
 	"github.com/baum-ai/agentsessions/opencodetranscript"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/vendors"
+	"github.com/baum-ai/baum/internal/agentdirs"
+	"github.com/baum-ai/baum/internal/transcript"
+	"github.com/baum-ai/baum/internal/workstats"
+	"github.com/baum-ai/baum/sessions"
 )
 
 // Transcript bounds. A session's file is looked at (a stat of each of its

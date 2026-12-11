@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baum-ai/baum/sessions"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/traceprocessing"
+	"github.com/baum-ai/baum/sessions"
 )
 
 func TestReflogIgnoresFailedAndRejectedCalls(t *testing.T) {

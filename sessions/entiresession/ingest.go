@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/antigravitysession"
-	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 	"github.com/baum-ai/agentsessions/opencodesession"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/traceprocessing"
 	"github.com/baum-ai/agentsessions/vendors"
+	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 )
 
 type FidelityRank int

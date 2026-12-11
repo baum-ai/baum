@@ -27,10 +27,10 @@ import (
 	nativestd "github.com/baum-ai/agentcmd/native/standard"
 	"github.com/baum-ai/agentcmd/rules/standard"
 
-	"github.com/baum-ai/baum/internal/gitlocal"
-	"github.com/baum-ai/baum/sessions"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/traceprocessing"
+	"github.com/baum-ai/baum/internal/gitlocal"
+	"github.com/baum-ai/baum/sessions"
 )
 
 const (

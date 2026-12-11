@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baum-ai/baum/sessions"
 	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/baum/sessions"
 )
 
 const (

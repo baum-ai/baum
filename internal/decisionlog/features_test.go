@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baum-ai/agentsessions/vendors"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/livesessions"
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // A repository gets one current version, made when it is first asked for.

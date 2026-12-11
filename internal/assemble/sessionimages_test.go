@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baum-ai/agentsessions/sessionimages"
+	"github.com/baum-ai/agentsessions/vendors"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/assemble/assembletest"
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/sessionimages"
-	"github.com/baum-ai/agentsessions/vendors"
 )
 
 func TestMergeSessionImagesDeduplicatesAndPreservesOrigins(t *testing.T) {

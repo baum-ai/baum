@@ -13,10 +13,10 @@ import (
 	"github.com/baum-ai/agentsessions/claudetranscript"
 	"github.com/baum-ai/agentsessions/cursorsession"
 	"github.com/baum-ai/agentsessions/cursortranscript"
-	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 	"github.com/baum-ai/agentsessions/opencodesession"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/traceprocessing"
+	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 )
 
 func TestHostedReportCarriesCheckpointShape(t *testing.T) {

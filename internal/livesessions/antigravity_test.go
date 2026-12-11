@@ -11,10 +11,10 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/baum-ai/baum/internal/hookevents"
-	"github.com/baum-ai/baum/internal/transcript"
 	"github.com/baum-ai/agentsessions/antigravitytranscript"
 	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/baum/internal/hookevents"
+	"github.com/baum-ai/baum/internal/transcript"
 )
 
 func seedAntigravityLiveSession(t *testing.T, home, surface, id, title, repoDir string, steps []antigravitytranscript.Step) string {

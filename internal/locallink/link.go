@@ -26,13 +26,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/redact"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 // Codes say why a Result is unavailable, for a reader to branch on. The

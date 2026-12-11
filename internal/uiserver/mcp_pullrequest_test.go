@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/internal/agentcontext"
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/background"
@@ -28,7 +29,6 @@ import (
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/store"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 // pullFixture is the daemon's LocalAPI over a registered clone of

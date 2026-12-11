@@ -4,11 +4,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 // candidateOf projects a session read from this machine into the matcher's

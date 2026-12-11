@@ -14,8 +14,8 @@ import (
 	"github.com/baum-ai/agentsessions/codextranscript"
 	"github.com/baum-ai/agentsessions/cursorsession"
 	"github.com/baum-ai/agentsessions/cursortranscript"
-	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 )
 
 // delegateFunc maps one snapshot with its native mapper. tasks are the

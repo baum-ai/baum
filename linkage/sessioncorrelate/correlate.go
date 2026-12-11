@@ -22,10 +22,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baum-ai/baum/internal/textclean"
-	"github.com/baum-ai/baum/linkage/gitevidence"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/sourcepath"
+	"github.com/baum-ai/baum/internal/textclean"
+	"github.com/baum-ai/baum/linkage/gitevidence"
 )
 
 // Role is how a session relates to a commit SHA: created it, mentioned it,

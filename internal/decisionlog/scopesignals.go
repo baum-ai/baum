@@ -17,10 +17,10 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/baum-ai/baum/bundle"
-	"github.com/baum-ai/baum/decisions"
 	"github.com/baum-ai/agentsessions/prompttext"
 	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/baum/bundle"
+	"github.com/baum-ai/baum/decisions"
 )
 
 // The signals ScopeSignals.Missing names.

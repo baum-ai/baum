@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 )
 
 func TestHostedCodexCaptureCorpus(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/baum/bundle"
 )
 
 // An evidence basis is not a general session graph. It retains only inputs

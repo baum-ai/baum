@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baum-ai/baum/internal/goldentest"
 	"github.com/baum-ai/agentsessions/claudesession"
 	"github.com/baum-ai/agentsessions/claudetranscript"
 	"github.com/baum-ai/agentsessions/cursorsession"
 	"github.com/baum-ai/agentsessions/cursortranscript"
-	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/traceprocessing"
+	"github.com/baum-ai/baum/internal/goldentest"
+	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 )
 
 func TestFixtureGoldens(t *testing.T) {

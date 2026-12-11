@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/baum-ai/baum/redact"
 	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/baum/redact"
 )
 
 // RedactGraph encodes a session graph as JSON and masks every secret and

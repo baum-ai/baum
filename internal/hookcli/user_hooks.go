@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/mod/semver"
 
+	"github.com/baum-ai/agentsessions/antigravitytranscript"
 	"github.com/baum-ai/baum/agent/claude"
 	"github.com/baum-ai/baum/agent/codex"
 	"github.com/baum-ai/baum/internal/agentcli"
@@ -22,7 +23,6 @@ import (
 	"github.com/baum-ai/baum/internal/agentplugins"
 	"github.com/baum-ai/baum/internal/codexconfig"
 	"github.com/baum-ai/baum/plugins"
-	"github.com/baum-ai/agentsessions/antigravitytranscript"
 )
 
 func newInstallUserHooksCommand(stdout, stderr io.Writer) *cobra.Command {

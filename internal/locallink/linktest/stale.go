@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/baum-ai/baum/sessions"
 	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/baum/sessions"
 )
 
 // EarlierSnapshot returns stores holding an earlier reading of the fixture's

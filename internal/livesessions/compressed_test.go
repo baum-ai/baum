@@ -10,8 +10,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/baum-ai/baum/internal/hookevents"
 	"github.com/baum-ai/agentsessions/codextranscript"
+	"github.com/baum-ai/baum/internal/hookevents"
 )
 
 // writeZstd writes data to path compressed as Codex compresses an old rollout.

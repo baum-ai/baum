@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/baum-ai/agentsessions/vendors"
 	"github.com/baum-ai/baum/internal/commitattribution"
 	"github.com/baum-ai/baum/internal/hookevents"
-	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // A session's working directory is not always where its work goes: an agent

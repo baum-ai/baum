@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/baum-ai/agentsessions/vendors"
 	"github.com/baum-ai/baum/internal/analytics"
 	"github.com/baum-ai/baum/internal/automatic"
 	"github.com/baum-ai/baum/internal/chat"
@@ -48,7 +49,6 @@ import (
 	"github.com/baum-ai/baum/internal/uiserver"
 	"github.com/baum-ai/baum/internal/uistate"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // Refused marks the answer to a request the sample project refuses, in its

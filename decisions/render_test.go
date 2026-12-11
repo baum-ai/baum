@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/goldentest"
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 func newRedactor(t *testing.T) *bundle.Redactor {

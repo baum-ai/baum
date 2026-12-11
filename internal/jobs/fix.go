@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baum-ai/agentsessions/vendors"
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/commitattribution"
@@ -21,7 +22,6 @@ import (
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/githubauth"
 	"github.com/baum-ai/baum/internal/pricing"
-	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // mergeableRetry is how long prepareFix waits before reading a pull request

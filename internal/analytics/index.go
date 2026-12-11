@@ -14,15 +14,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/collector/codex"
+	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/agentsessions/collector"
-	"github.com/baum-ai/agentsessions/collector/claudecode"
-	"github.com/baum-ai/agentsessions/collector/codex"
-	"github.com/baum-ai/agentsessions/session"
 )
 
 const (
