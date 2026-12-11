@@ -164,6 +164,7 @@ func checkSession(s collector.Session, opts Options, unread map[string]int) (str
 		discarded = inspection.OpenCode.Messages.Discarded
 	case inspection.Antigravity != nil:
 		discarded = inspection.Antigravity.Steps.Discarded
+		addCounts(unread, inspection.Antigravity.UnreadKeys)
 	}
 
 	problems := warnings

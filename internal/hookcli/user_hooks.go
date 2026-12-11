@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/baum-ai/baum/internal/agentplugins"
 	"github.com/baum-ai/baum/internal/codexconfig"
 	"github.com/baum-ai/baum/plugins"
+	"github.com/baum-ai/baum/sessions/antigravitytranscript"
 )
 
 func newInstallUserHooksCommand(stdout, stderr io.Writer) *cobra.Command {
@@ -43,10 +45,12 @@ func newChangeUserPluginsCommand(action string, stdout, stderr io.Writer) *cobra
 	}
 	cmd := &cobra.Command{Use: action + " --user [--agent AGENT]...", Short: strings.ToUpper(action[:1]) + action[1:] + " baum's user-scoped agent marketplace plugins", Long: `Uses Claude Code or Codex's native plugin CLI to manage baum@baum.
 Installation registers the public baum-ai/baum Git marketplace, downloads the
-plugin and enables it. OpenCode has no marketplace: baum writes its plugin,
-baum.js, into OpenCode's plugins folder (in $OPENCODE_CONFIG_DIR, else
-$XDG_CONFIG_HOME/opencode or ~/.config/opencode), replaces it on update and
-removes it on uninstall. Update refreshes the marketplace and brings an installed
+plugin and enables it. OpenCode and Antigravity have no marketplace: for
+OpenCode, baum writes baum.js into OpenCode's plugins folder (in
+$OPENCODE_CONFIG_DIR, else $XDG_CONFIG_HOME/opencode or ~/.config/opencode);
+for Antigravity (desktop app, IDE and agy CLI), baum writes plugin.json and
+hooks.json into ~/.gemini/config/plugins/baum/, replacing them on update and
+removing them on uninstall. Update refreshes the marketplace and brings an installed
 plugin to its latest version. The agent owns plugin settings; baum edits no hook
 files. Review hook trust in the agent afterwards (Codex: /hooks). Installed and enabled
 do not mean trusted. No baum sign-in is needed and no baum server is contacted.
@@ -197,7 +201,7 @@ func rememberSessionDir(agent string) {
 func newUserHooksStatusCommand(stdout io.Writer) *cobra.Command {
 	var user, asJSON bool
 	var claudeDir, codexHome string
-	cmd := &cobra.Command{Use: "status --user [--json]", Short: "Show native agent plugin installation and enablement", Long: `Reads Claude Code and Codex's native plugin registries, and OpenCode's plugins folder. Reports baum@baum's
+	cmd := &cobra.Command{Use: "status --user [--json]", Short: "Show native agent plugin installation and enablement", Long: `Reads Claude Code and Codex's native plugin registries, OpenCode's plugins folder, and Antigravity's global plugins folder. Reports baum@baum's
 user installation, enablement and version separately. Trust belongs to the
 agent: inspect its hooks UI. This does not edit hook settings.`, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -412,7 +416,26 @@ func detectAgentBinary(agent string) (string, bool) {
 			return path, true
 		}
 	}
+	if agent == "antigravity" && antigravityStoreExists() {
+		return "", true
+	}
 	return "", false
+}
+
+// antigravityStoreExists reports whether a local ~/.gemini/antigravity* store
+// exists, so Antigravity desktop/IDE users without agy or antigravity on PATH
+// are still detected.
+func antigravityStoreExists() bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	for _, name := range antigravitytranscript.AppDirNames {
+		if antigravitytranscript.IsAppDir(filepath.Join(home, ".gemini", name)) {
+			return true
+		}
+	}
+	return false
 }
 
 func detectedUserHookAgents() []string {

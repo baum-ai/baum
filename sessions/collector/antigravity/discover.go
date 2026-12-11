@@ -3,6 +3,7 @@
 package antigravity
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,7 +123,7 @@ func FindSessionsSince(storePaths, roots []string, since time.Time) ([]model.Ses
 			continue
 		}
 
-		tree, startedAt, latestMod, err := buildTree(summary, transcriptPath, ownerDir, workingDir, appDirs, summaries, children)
+		tree, startedAt, latestMod, err := buildTree(summary, transcriptPath, ownerDir, workingDir, appDirs, children)
 		if err != nil {
 			report.Add(transcriptPath, err.Error())
 			continue
@@ -152,6 +153,70 @@ func FindSessionsSince(storePaths, roots []string, since time.Time) ([]model.Ses
 		return sessions[i].Path < sessions[j].Path
 	})
 	return sessions, report, nil
+}
+
+// AllSessions lists every top-level Antigravity conversation under storePaths
+// updated at or after since, with its full subagent tree, without filtering by
+// repository root. Unreadable transcripts are returned with Warnings set so
+// transcriptcheck reports them rather than silently skipping them.
+func AllSessions(storePaths []string, since time.Time) ([]model.Session, error) {
+	appDirs := AppDirs(storePaths)
+	if len(appDirs) == 0 {
+		return nil, nil
+	}
+	summaries, children, _ := loadMergedSummaries(appDirs)
+	var sessions []model.Session
+	for _, summary := range summaries {
+		if summary.ParentID != "" {
+			continue
+		}
+		transcriptPath, ownerDir := antigravitytranscript.FindTranscript(appDirs, summary.ID)
+		if transcriptPath == "" {
+			continue
+		}
+		modifiedAt := summary.LastModifiedAt
+		if info, err := os.Stat(transcriptPath); err == nil && info.ModTime().UTC().After(modifiedAt) {
+			modifiedAt = info.ModTime().UTC()
+		}
+		if !since.IsZero() && !modifiedAt.IsZero() && modifiedAt.Before(since) {
+			continue
+		}
+		var workingDir string
+		if len(summary.WorkspacePaths) > 0 {
+			workingDir = cleanDir(summary.WorkspacePaths[0])
+		}
+		s := model.Session{
+			Source:     vendors.Antigravity,
+			Path:       transcriptPath,
+			SessionID:  summary.ID,
+			WorkingDir: workingDir,
+			ModifiedAt: modifiedAt,
+		}
+		tree, startedAt, latestMod, err := buildTree(summary, transcriptPath, ownerDir, workingDir, appDirs, children)
+		if err == nil {
+			if latestMod.After(s.ModifiedAt) {
+				s.ModifiedAt = latestMod
+			}
+			s.StartedAt = startedAt
+			var body []byte
+			body, err = antigravitytranscript.EncodeTreePayload(tree)
+			if err == nil {
+				s.Files = []model.SessionFile{{Data: body, Name: payloadName, Kind: model.KindTranscript}}
+			}
+		}
+		if err != nil {
+			s.Files = nil
+			s.Warnings = []string{fmt.Sprintf("reading the session's transcript: %v", err)}
+		}
+		sessions = append(sessions, s)
+	}
+	sort.Slice(sessions, func(i, j int) bool {
+		if !sessions[i].ModifiedAt.Equal(sessions[j].ModifiedAt) {
+			return sessions[i].ModifiedAt.Before(sessions[j].ModifiedAt)
+		}
+		return sessions[i].Path < sessions[j].Path
+	})
+	return sessions, nil
 }
 
 // WorkingDir is one top-level session's workspace directory and last update.
@@ -242,7 +307,6 @@ func buildTree(
 	root *antigravitytranscript.Summary,
 	rootPath, ownerDir, workingDir string,
 	appDirs []string,
-	summaries map[string]*antigravitytranscript.Summary,
 	children map[string][]*antigravitytranscript.Summary,
 ) (*antigravitytranscript.Tree, time.Time, time.Time, error) {
 	rootSteps, err := antigravitytranscript.DecodeFile(rootPath)
@@ -317,8 +381,6 @@ func buildTree(
 			queue = append(queue, child.ID)
 		}
 	}
-	// Suppress unused summaries parameter if needed for future cross-lookups.
-	_ = summaries
 	return tree, startedAt, latestMod, nil
 }
 

@@ -23,10 +23,11 @@ func newOpenCodeRepo(t *testing.T) *openCodeRepo {
 	r.git(r.main, "10:00:30", "remote", "add", "origin", linktest.UnreachableOrigin)
 	dir := t.TempDir()
 	return &openCodeRepo{reflogRepo: r, store: opencodetest.New(t, dir), opts: sessions.Options{
-		ClaudeProjectsDir:  filepath.Join(dir, "claude"),
-		CodexSessionsDir:   filepath.Join(dir, "codex", "sessions"),
-		CursorStorePaths:   []string{filepath.Join(dir, "absent.vscdb")},
-		OpenCodeStorePaths: []string{dir},
+		ClaudeProjectsDir:     filepath.Join(dir, "claude"),
+		CodexSessionsDir:      filepath.Join(dir, "codex", "sessions"),
+		CursorStorePaths:      []string{filepath.Join(dir, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{dir},
+		AntigravityStorePaths: []string{filepath.Join(dir, "absent-antigravity")},
 	}}
 }
 

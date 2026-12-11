@@ -144,7 +144,7 @@ func TestBuildCommandNonZeroExitMarksError(t *testing.T) {
 						Status:  antigravitytranscript.StatusDone,
 						Content: "Created At: 2026-12-11T16:00:01Z\nCompleted At: 2026-12-11T16:00:02Z\nCommand exited with code 1.\nnothing to commit",
 					},
-					{StepIndex: 3, Type: "FUTURE_STEP_TYPE", Status: antigravitytranscript.StatusDone},
+					{StepIndex: 3, Type: "FUTURE_STEP_TYPE", Status: antigravitytranscript.StatusDone, ExtraKeys: []string{"future_field"}},
 				},
 			},
 		},
@@ -162,5 +162,8 @@ func TestBuildCommandNonZeroExitMarksError(t *testing.T) {
 	}
 	if report.Steps.Discarded["unknown/future_step_type"] != 1 {
 		t.Fatalf("discarded = %+v", report.Steps.Discarded)
+	}
+	if report.UnreadKeys["future_field"] != 1 {
+		t.Fatalf("unread keys = %+v, want future_field=1", report.UnreadKeys)
 	}
 }

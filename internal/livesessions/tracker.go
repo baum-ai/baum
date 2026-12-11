@@ -1169,6 +1169,15 @@ func (t *Tracker) applyEvent(e hookevents.Event, now time.Time) {
 	if kind == EventStart && at.Before(s.StartedAt) {
 		s.StartedAt = at
 	}
+	// Antigravity's PreInvocation fires before every model call in a tool loop,
+	// not only when the user submits a prompt. Once a turn is already running
+	// (no wait since the previous prompt), treat subsequent PreInvocation hooks
+	// as tool-loop activity so LastPromptAt stays on the user's prompt and
+	// live updates follow ActivityNotifyEvery.
+	if e.Agent == AgentAntigravity && kind == EventPrompt && e.Session.HookEvent == "PreInvocation" &&
+		s.WaitingReason == "" && !s.LastPromptAt.IsZero() && s.LastEvent != EventStart && s.LastEvent != EventStop {
+		kind = EventTool
+	}
 	if kind == EventPrompt && at.After(s.LastPromptAt) {
 		s.LastPromptAt = at
 	}

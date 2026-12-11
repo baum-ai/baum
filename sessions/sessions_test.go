@@ -132,10 +132,11 @@ func newFixture(t *testing.T) fixture {
 
 func (fx fixture) options() Options {
 	return Options{
-		ClaudeProjectsDir:  fx.claudeDir,
-		CodexSessionsDir:   fx.codexDir,
-		CursorStorePaths:   []string{filepath.Join(fx.claudeDir, "absent.vscdb")},
-		OpenCodeStorePaths: []string{fx.openCodeDir},
+		ClaudeProjectsDir:     fx.claudeDir,
+		CodexSessionsDir:      fx.codexDir,
+		CursorStorePaths:      []string{filepath.Join(fx.claudeDir, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{fx.openCodeDir},
+		AntigravityStorePaths: []string{filepath.Join(fx.claudeDir, "absent-antigravity")},
 	}
 }
 
@@ -251,8 +252,9 @@ func TestLoadSurvivesUnreadableClone(t *testing.T) {
 `, repo, id))
 	sessions, report, err := Load(context.Background(), repo, Options{
 		ClaudeProjectsDir: claudeDir, CodexSessionsDir: filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 	})
 	if err != nil {
 		t.Fatal(err)

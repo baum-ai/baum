@@ -2,6 +2,7 @@ package hookcli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -186,6 +187,9 @@ func newAgentHooksCommand(stdout io.Writer) *cobra.Command {
 					cwd = hookEvent.Session.Cwd
 				}
 				if cwd == "" {
+					cwd = firstWorkspacePath(input.payload())
+				}
+				if cwd == "" {
 					cwd = hookEvent.Dir
 				}
 				if inGitRepo(cwd) != nil {
@@ -193,6 +197,9 @@ func newAgentHooksCommand(stdout io.Writer) *cobra.Command {
 					return nil
 				}
 				hookEvent.Dir = cwd
+				if hookEvent.Session != nil && hookEvent.Session.Cwd == "" {
+					hookEvent.Session.Cwd = cwd
+				}
 			}
 			if hookEvent.Session != nil && agent == "codex" && event == permissionRequestEvent && fullInputReady {
 				hookEvent.Session.AutoReview = codexAutoReview(input)
@@ -288,6 +295,24 @@ func daemonHasRun() error {
 		return errors.New("baum hooks are off: start the baum desktop app first")
 	}
 	return nil
+}
+
+func firstWorkspacePath(payload []byte) string {
+	if len(payload) == 0 {
+		return ""
+	}
+	var body struct {
+		WorkspacePaths []string `json:"workspacePaths"`
+	}
+	if json.Unmarshal(payload, &body) != nil {
+		return ""
+	}
+	for _, p := range body.WorkspacePaths {
+		if p = strings.TrimSpace(p); p != "" {
+			return p
+		}
+	}
+	return ""
 }
 
 func inGitRepo(dir string) error {

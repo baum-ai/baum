@@ -192,10 +192,11 @@ func (f Fixture) NoSession(t *testing.T) Fixture {
 	t.Helper()
 	empty := t.TempDir()
 	f.Store = sessions.Options{
-		ClaudeProjectsDir:  filepath.Join(empty, "claude"),
-		CodexSessionsDir:   filepath.Join(empty, "codex"),
-		CursorStorePaths:   []string{filepath.Join(empty, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(empty, "absent-opencode")},
+		ClaudeProjectsDir:     filepath.Join(empty, "claude"),
+		CodexSessionsDir:      filepath.Join(empty, "codex"),
+		CursorStorePaths:      []string{filepath.Join(empty, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(empty, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(empty, "absent-antigravity")},
 	}
 	f.Flags = []string{"--claude-dir", f.Store.ClaudeProjectsDir, "--codex-dir", f.Store.CodexSessionsDir, "--cursor-store", f.Store.CursorStorePaths[0]}
 	return f

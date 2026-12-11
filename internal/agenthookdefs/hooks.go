@@ -132,6 +132,11 @@ func ValidateUserWide(agent, event string) error {
 // UserDispatcher is the command in baum's marketplace plugins. Keep it stable
 // because coding agents remember trust by the exact command string.
 func UserDispatcher(agent string, event string) string {
+	if agent == "antigravity" {
+		// Antigravity expects hook commands to write a JSON object on stdout
+		// even when baum is absent or inactive.
+		return userPrefix(agent, event) + `>/dev/null 2>&1; then exec baum hooks agent --user ` + agent + " " + event + `; else printf "{}\n"; fi'`
+	}
 	return userPrefix(agent, event) + `>/dev/null 2>&1; then exec baum hooks agent --user ` + agent + " " + event + `; fi'`
 }
 

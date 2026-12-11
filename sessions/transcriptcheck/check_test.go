@@ -2,12 +2,16 @@ package transcriptcheck
 
 import (
 	"bytes"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
+
+	"github.com/baum-ai/baum/sessions/antigravitytranscript"
 	"github.com/baum-ai/baum/sessions/collector"
 	"github.com/baum-ai/baum/sessions/opencodetranscript/opencodetest"
 	"github.com/baum-ai/baum/sessions/vendors"
@@ -241,5 +245,66 @@ func TestOpenCodeScriptedSessionMissingOutputFails(t *testing.T) {
 	r := check(t, vendors.OpenCode, store.Path, Options{Scripted: true})
 	if got := problems(r); !strings.Contains(got, "the shell tool call's output") {
 		t.Errorf("problems = %q", got)
+	}
+}
+
+func TestAntigravityReportsUnreadFieldsAndSubagentProblems(t *testing.T) {
+	appDir := filepath.Join(t.TempDir(), "antigravity-cli")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(appDir, antigravitytranscript.SummaryDBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+CREATE TABLE conversation_summaries (
+	conversation_id TEXT PRIMARY KEY,
+	title TEXT NOT NULL DEFAULT "",
+	step_count INTEGER NOT NULL DEFAULT 0,
+	last_modified_time DATETIME NOT NULL,
+	workspace_uris TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT "",
+	agent_name TEXT NOT NULL DEFAULT "",
+	parent_conversation_id TEXT NOT NULL DEFAULT "",
+	app_data_dir TEXT NOT NULL DEFAULT ""
+);
+INSERT INTO conversation_summaries VALUES ('conv-root', 'Root', 3, '2026-12-11 16:00:00+00:00', '["file:///work"]', 'CASCADE_RUN_STATUS_IDLE', '', '', 'antigravity-cli');
+INSERT INTO conversation_summaries VALUES ('conv-child', 'Child', 2, '2026-12-11 16:00:01+00:00', '["file:///work"]', 'CASCADE_RUN_STATUS_IDLE', 'research', 'conv-root', 'antigravity-cli');
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(id, content string) {
+		logs := filepath.Join(appDir, "brain", id, ".system_generated", "logs")
+		if err := os.MkdirAll(logs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(logs, "transcript_full.jsonl"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("conv-root",
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T16:00:00Z","content":"hi","brand_new_key":1}`+"\n"+
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-11T16:00:01Z","tool_calls":[{"name":"invoke_subagent","args":{"TypeName":"research"}}]}`+"\n"+
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-11T16:00:02Z","content":"{\"conversationId\":\"conv-child\"}"}`+"\n")
+	write("conv-child",
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-11T16:00:02Z","content":"sub"}`+"\n"+
+			`{"step_index":1,"source":"MODEL","type":"BRAND_NEW_STEP","status":"DONE","created_at":"2026-12-11T16:00:03Z","sub_new_key":true}`+"\n")
+
+	list, err := AntigravitySessions(appDir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("sessions = %d, want 1", len(list))
+	}
+	r := Check(vendors.Antigravity, list, Options{})
+	if r.UnreadFields["brand_new_key"] != 1 || r.UnreadFields["sub_new_key"] != 1 {
+		t.Fatalf("UnreadFields = %+v, want brand_new_key=1 and sub_new_key=1", r.UnreadFields)
+	}
+	if got := problems(r); !strings.Contains(got, "unknown/brand_new_step") {
+		t.Fatalf("problems = %q, want subagent unknown/brand_new_step", got)
 	}
 }

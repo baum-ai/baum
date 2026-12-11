@@ -40,14 +40,12 @@ var AppDirNames = []string{"antigravity", "antigravity-cli", "antigravity-ide"}
 
 // DefaultAppDirs returns the Antigravity app data directories under home
 // (empty means the current user's home), plus ANTIGRAVITY_APP_DATA_DIR when
-// set to an absolute path.
+// set to an absolute path and home is either empty or the current user's home.
 func DefaultAppDirs(home string) []string {
-	if home == "" {
-		var err error
-		home, err = os.UserHomeDir()
-		if err != nil {
-			home = ""
-		}
+	realHome, _ := os.UserHomeDir()
+	explicitHome := home != ""
+	if !explicitHome {
+		home = realHome
 	}
 	var dirs []string
 	add := func(dir string) {
@@ -64,8 +62,11 @@ func DefaultAppDirs(home string) []string {
 			add(filepath.Join(home, ".gemini", name))
 		}
 	}
-	if envDir := os.Getenv("ANTIGRAVITY_APP_DATA_DIR"); filepath.IsAbs(envDir) {
-		add(envDir)
+	includeEnv := !explicitHome || (realHome != "" && filepath.Clean(home) == filepath.Clean(realHome))
+	if includeEnv {
+		if envDir := os.Getenv("ANTIGRAVITY_APP_DATA_DIR"); filepath.IsAbs(envDir) {
+			add(envDir)
+		}
 	}
 	return dirs
 }
@@ -203,6 +204,77 @@ func (s *Store) Children(parentID string) []*Summary {
 	return out
 }
 
+// ReadSummary reads a single conversation's summary row from dbPath using an
+// indexed prefix lookup on conversation_id, avoiding a full table scan. It
+// returns (nil, nil) when the conversation is not in the database.
+func ReadSummary(dbPath, id string) (*Summary, error) {
+	if dbPath == "" || id == "" {
+		return nil, nil
+	}
+	db, err := sqliteread.Open(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	if _, ok := db.Table("conversation_summaries"); !ok {
+		return nil, errors.New("conversation_summaries table not found")
+	}
+	var found *Summary
+	err = db.ScanPrefix("conversation_summaries", "conversation_id", id, func(row sqliteread.Row) error {
+		rowID, _ := row.Text("conversation_id")
+		rowID = strings.TrimSpace(rowID)
+		if rowID != id {
+			return nil
+		}
+		found = summaryFromRow(rowID, row)
+		return sqliteread.ErrStopScan
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading conversation_summaries: %w", err)
+	}
+	if found != nil && found.ParentID == "" {
+		if _, ok := db.Table("conversation_parents"); ok {
+			_ = db.ScanPrefix("conversation_parents", "conversation_id", id, func(row sqliteread.Row) error {
+				cid, _ := row.Text("conversation_id")
+				pid, _ := row.Text("parent_id")
+				if strings.TrimSpace(cid) == id && strings.TrimSpace(pid) != "" {
+					found.ParentID = strings.TrimSpace(pid)
+					return sqliteread.ErrStopScan
+				}
+				return nil
+			})
+		}
+	}
+	return found, nil
+}
+
+func summaryFromRow(id string, row sqliteread.Row) *Summary {
+	title, _ := row.Text("title")
+	workspaceURIs, _ := row.Text("workspace_uris")
+	status, _ := row.Text("status")
+	agentName, _ := row.Text("agent_name")
+	parentID, _ := row.Text("parent_conversation_id")
+	appDataDir, _ := row.Text("app_data_dir")
+	lastMod, _ := row.Value("last_modified_time")
+	var stepCount int
+	if v, ok := row.Value("step_count"); ok {
+		if n, ok := v.(int64); ok {
+			stepCount = int(n)
+		}
+	}
+	return &Summary{
+		ID:             id,
+		ParentID:       strings.TrimSpace(parentID),
+		Title:          strings.TrimSpace(title),
+		WorkspacePaths: ParseWorkspaceURIs(workspaceURIs),
+		AgentName:      strings.TrimSpace(agentName),
+		AppDataDir:     strings.TrimSpace(appDataDir),
+		Status:         strings.TrimSpace(status),
+		StepCount:      stepCount,
+		LastModifiedAt: parseDBTime(lastMod),
+	}
+}
+
 func (s *Store) readSummaries() error {
 	if _, ok := s.db.Table("conversation_summaries"); !ok {
 		return errors.New("conversation_summaries table not found")
@@ -213,30 +285,7 @@ func (s *Store) readSummaries() error {
 		if id == "" {
 			return nil
 		}
-		title, _ := row.Text("title")
-		workspaceURIs, _ := row.Text("workspace_uris")
-		status, _ := row.Text("status")
-		agentName, _ := row.Text("agent_name")
-		parentID, _ := row.Text("parent_conversation_id")
-		appDataDir, _ := row.Text("app_data_dir")
-		lastMod, _ := row.Value("last_modified_time")
-		var stepCount int
-		if v, ok := row.Value("step_count"); ok {
-			if n, ok := v.(int64); ok {
-				stepCount = int(n)
-			}
-		}
-		s.summaries[id] = &Summary{
-			ID:             id,
-			ParentID:       strings.TrimSpace(parentID),
-			Title:          strings.TrimSpace(title),
-			WorkspacePaths: ParseWorkspaceURIs(workspaceURIs),
-			AgentName:      strings.TrimSpace(agentName),
-			AppDataDir:     strings.TrimSpace(appDataDir),
-			Status:         strings.TrimSpace(status),
-			StepCount:      stepCount,
-			LastModifiedAt: parseDBTime(lastMod),
-		}
+		s.summaries[id] = summaryFromRow(id, row)
 		return nil
 	})
 	if err != nil {

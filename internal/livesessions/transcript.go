@@ -386,6 +386,12 @@ func (s Location) Version() (string, error) {
 		}
 		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%d\n", path, info.Size(), info.ModTime().UnixNano())
 	}
+	if s.Vendor == vendors.Antigravity && s.appDir != "" && s.ID != "" {
+		// Include this conversation's own title (WAL-aware, cached) so async
+		// title updates in conversation_summaries.db-wal invalidate Version
+		// without unrelated sessions' DB writes causing rescans.
+		_, _ = fmt.Fprintf(hash, "title\x00%s\n", antigravityTitle(s.appDir, s.ID))
+	}
 	return hex.EncodeToString(hash.Sum(nil)[:12]), nil
 }
 

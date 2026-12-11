@@ -335,9 +335,12 @@ func (t *Transcripts) describe(k key, path string, working bool, endedAt time.Ti
 	if err != nil {
 		return e.title, e.excerpt, e.summary, e.activity
 	}
-	loc := Location{ID: k.id, files: src.files(), store: src.store, recordOnly: true}
-	if k.agent == AgentOpenCode {
+	loc := Location{ID: k.id, files: src.files(), store: src.store, appDir: src.appDir, recordOnly: true}
+	switch k.agent {
+	case AgentOpenCode:
 		loc.Vendor = vendors.OpenCode
+	case AgentAntigravity:
+		loc.Vendor = vendors.Antigravity
 	}
 	version, err := loc.Version()
 	if err != nil {
@@ -553,9 +556,6 @@ func (t *Transcripts) describeFiles(k key, path string) (describeSource, error) 
 			return src, err
 		}
 		src.transcript, src.appDir, src.found = main, appDir, found
-		if db := antigravitySummaryDB(appDir); db != "" {
-			src.index = db
-		}
 	default:
 		return src, fmt.Errorf("sessions of %s are not described", k.agent)
 	}

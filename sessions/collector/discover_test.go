@@ -100,7 +100,7 @@ func newFixture(t *testing.T) fixture {
 func (fx fixture) options() FindOptions {
 	return FindOptions{
 		ClaudeProjectsDir: fx.claudeDir, CodexSessionsDir: fx.codexDir,
-		CursorStorePaths: []string{fx.cursorStore}, OpenCodeStorePaths: []string{filepath.Join(fx.claudeDir, "absent-opencode")},
+		CursorStorePaths: []string{fx.cursorStore}, OpenCodeStorePaths: []string{filepath.Join(fx.claudeDir, "absent-opencode")}, AntigravityStorePaths: []string{filepath.Join(fx.claudeDir, "absent-antigravity")},
 	}
 }
 
@@ -218,8 +218,9 @@ func TestFindSessionsIncludesCursorTreesAtPreviousPath(t *testing.T) {
 		CursorStorePaths: []string{
 			filepath.Join("..", "cursortranscript", "testdata", "store.vscdb"),
 		},
-		OpenCodeStorePaths: []string{filepath.Join(t.TempDir(), "absent-opencode")},
-		PreviousPaths:      []string{"/repo"},
+		OpenCodeStorePaths:    []string{filepath.Join(t.TempDir(), "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(t.TempDir(), "absent-antigravity")},
+		PreviousPaths:         []string{"/repo"},
 	}
 	sessions, report, err := FindSessions(fx.repo, opts)
 	if err != nil {
@@ -261,10 +262,11 @@ func TestFindSessionsOrderedByModTime(t *testing.T) {
 func TestFindSessionsMissingStores(t *testing.T) {
 	fx := newFixture(t)
 	sessions, _, err := FindSessions(fx.repo, FindOptions{
-		ClaudeProjectsDir:  filepath.Join(t.TempDir(), "absent"),
-		CodexSessionsDir:   filepath.Join(t.TempDir(), "absent"),
-		CursorStorePaths:   []string{filepath.Join(t.TempDir(), "absent")},
-		OpenCodeStorePaths: []string{filepath.Join(t.TempDir(), "absent-opencode")},
+		ClaudeProjectsDir:     filepath.Join(t.TempDir(), "absent"),
+		CodexSessionsDir:      filepath.Join(t.TempDir(), "absent"),
+		CursorStorePaths:      []string{filepath.Join(t.TempDir(), "absent")},
+		OpenCodeStorePaths:    []string{filepath.Join(t.TempDir(), "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(t.TempDir(), "absent-antigravity")},
 	})
 	if err != nil {
 		t.Fatalf("FindSessions with missing stores: %v", err)
@@ -325,10 +327,11 @@ func TestFindSessionsExcludesNestedIndependentClones(t *testing.T) {
 	writeFile(t, filepath.Join(claudeDir, claudecode.EncodeProjectDir(innerSub), innerID+".jsonl"), claudeTranscript(innerID, innerSub))
 
 	sessions, _, err := FindSessions(repo, FindOptions{
-		ClaudeProjectsDir:  claudeDir,
-		CodexSessionsDir:   filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		ClaudeProjectsDir:     claudeDir,
+		CodexSessionsDir:      filepath.Join(base, "codex"),
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 
 		ExcludeNestedClones: true,
 	})
@@ -339,10 +342,11 @@ func TestFindSessionsExcludesNestedIndependentClones(t *testing.T) {
 		t.Fatalf("got %+v, want only the session in the outer repository", sessions)
 	}
 	all, _, err := FindSessions(repo, FindOptions{
-		ClaudeProjectsDir:  claudeDir,
-		CodexSessionsDir:   filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		ClaudeProjectsDir:     claudeDir,
+		CodexSessionsDir:      filepath.Join(base, "codex"),
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 	})
 	if err != nil {
 		t.Fatalf("FindSessions: %v", err)
@@ -373,10 +377,11 @@ func TestFindSessionsExcludesSubmodulesButKeepsLinkedWorktrees(t *testing.T) {
 	writeFile(t, filepath.Join(claudeDir, claudecode.EncodeProjectDir(wt), wtID+".jsonl"), claudeTranscript(wtID, wt))
 
 	sessions, _, err := FindSessions(repo, FindOptions{
-		ClaudeProjectsDir:  claudeDir,
-		CodexSessionsDir:   filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		ClaudeProjectsDir:     claudeDir,
+		CodexSessionsDir:      filepath.Join(base, "codex"),
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 
 		ExcludeNestedClones: true,
 	})
@@ -453,10 +458,11 @@ func TestFindSessionsRecordsRepoAndWorktreeRoots(t *testing.T) {
 		claudeTranscript("eeeeeeee-0000-4000-8000-00000000000e", vanished))
 
 	sessions, _, err := FindSessions(repo, FindOptions{
-		ClaudeProjectsDir:  claudeDir,
-		CodexSessionsDir:   filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		ClaudeProjectsDir:     claudeDir,
+		CodexSessionsDir:      filepath.Join(base, "codex"),
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 	})
 	if err != nil {
 		t.Fatalf("FindSessions: %v", err)

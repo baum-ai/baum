@@ -132,6 +132,37 @@ func writeAntigravityFile(path string, content []byte) error {
 	return nil
 }
 
+// antigravityHooksContent returns the hooks.json to install. When baum has a
+// stable executable location (see baumExecutable in opencode.go), its folder is
+// appended to PATH inside each command so Antigravity desktop/IDE sessions
+// launched from a GUI environment without ~/.local/bin on PATH still find baum.
+func antigravityHooksContent() []byte {
+	baum := baumExecutable()
+	if baum == "" {
+		return plugins.AntigravityHooks
+	}
+	dir := filepath.Dir(baum)
+	if dir == "" || strings.ContainsAny(dir, "\r\n\x00") {
+		return plugins.AntigravityHooks
+	}
+	// Escape for double quotes inside a single-quoted sh -c '...' command.
+	replacer := strings.NewReplacer(
+		`\`, `\\`,
+		`"`, `\"`,
+		`$`, `\$`,
+		"`", "\\`",
+		`'`, `'\''`,
+	)
+	prefix := `sh -c 'PATH="$PATH:` + replacer.Replace(dir) + `"; if command -v baum`
+	// JSON-escape the replacement string (without surrounding quotes).
+	encoded, err := json.Marshal(prefix)
+	if err != nil {
+		return plugins.AntigravityHooks
+	}
+	rawPrefix := string(encoded[1 : len(encoded)-1])
+	return bytes.ReplaceAll(plugins.AntigravityHooks, []byte(`sh -c 'if command -v baum`), []byte(rawPrefix))
+}
+
 func antigravityInstall() (Status, error) {
 	if _, err := antigravityStatus(); err != nil {
 		return Status{}, err
@@ -143,7 +174,7 @@ func antigravityInstall() (Status, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Status{}, fmt.Errorf("creating Antigravity plugin folder: %w", err)
 	}
-	if err := writeAntigravityFile(filepath.Join(dir, antigravityHooksFile), plugins.AntigravityHooks); err != nil {
+	if err := writeAntigravityFile(filepath.Join(dir, antigravityHooksFile), antigravityHooksContent()); err != nil {
 		return Status{}, err
 	}
 	if err := writeAntigravityFile(filepath.Join(dir, antigravityManifest), plugins.AntigravityManifest); err != nil {

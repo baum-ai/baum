@@ -60,4 +60,39 @@ func TestAntigravityAgentHookReadsCamelCasePayloadAndCwd(t *testing.T) {
 	if e.Session == nil || e.Session.ID != "e2889027-1c7b-4ef3-a6af-edb211eeb946" || e.Session.HookEvent != "PreInvocation" || !strings.HasSuffix(e.Session.TranscriptPath, "transcript.jsonl") {
 		t.Fatalf("session = %+v", e.Session)
 	}
+
+	// When cwd is omitted (e.g. SessionStart on desktop), workspacePaths[0] is used.
+	wsPayload := `{"conversationId":"conv-ws-1","workspacePaths":["` + filepath.ToSlash(repo) + `"],"hookEventName":"SessionStart"}`
+	stdout, _, err = runCLIWithInput(t, wsPayload, "hooks", "agent", "--user", "antigravity", "session-start")
+	if err != nil {
+		t.Fatalf("workspacePaths hook failed: %v", err)
+	}
+	if strings.TrimSpace(stdout) != "{}" {
+		t.Fatalf("stdout = %q, want {}", stdout)
+	}
+	events, _ = spooledHookEvents(t, paths)
+	if len(events) != 2 {
+		t.Fatalf("events = %+v, want 2", events)
+	}
+	wsEv := events[1]
+	if wsEv.Dir != filepath.ToSlash(repo) || wsEv.Session == nil || wsEv.Session.Cwd != filepath.ToSlash(repo) {
+		t.Fatalf("workspacePaths event = %+v", wsEv)
+	}
+}
+
+func TestAntigravityDetectedFromLocalStoreWithoutCLIOnPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+
+	if _, ok := detectAgentBinary("antigravity"); ok {
+		t.Fatal("antigravity detected before store or binary exists")
+	}
+	brain := filepath.Join(home, ".gemini", "antigravity", "brain")
+	if err := os.MkdirAll(brain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := detectAgentBinary("antigravity"); !ok {
+		t.Fatal("antigravity should be detected when ~/.gemini/antigravity/brain exists")
+	}
 }

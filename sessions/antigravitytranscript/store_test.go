@@ -171,3 +171,47 @@ func TestTreePayloadRoundTrip(t *testing.T) {
 		t.Fatalf("decoded = %#v", decoded)
 	}
 }
+
+func TestReadSummaryIndexedAndDefaultAppDirsIsolation(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := createTestDB(t, dir,
+		`INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris, status, agent_name, parent_conversation_id, app_data_dir)
+		 VALUES ('conv-root', 'Indexed Title', 4, '2026-12-11 16:31:23+00:00', '["file:///workspace/repo"]', 'CASCADE_RUN_STATUS_IDLE', '', '', 'antigravity-cli')`,
+		`INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris, status, agent_name, parent_conversation_id, app_data_dir)
+		 VALUES ('conv-child', 'Child', 2, '2026-12-11 16:32:00+00:00', '["file:///workspace/repo"]', 'CASCADE_RUN_STATUS_IDLE', 'research', '', 'antigravity-cli')`,
+		`INSERT INTO conversation_parents (conversation_id, parent_id) VALUES ('conv-child', 'conv-root')`,
+	)
+
+	got, err := ReadSummary(dbPath, "conv-root")
+	if err != nil || got == nil || got.Title != "Indexed Title" {
+		t.Fatalf("ReadSummary(conv-root) = (%+v, %v)", got, err)
+	}
+	child, err := ReadSummary(dbPath, "conv-child")
+	if err != nil || child == nil || child.ParentID != "conv-root" {
+		t.Fatalf("ReadSummary(conv-child) = (%+v, %v)", child, err)
+	}
+	missing, err := ReadSummary(dbPath, "conv-missing")
+	if err != nil || missing != nil {
+		t.Fatalf("ReadSummary(missing) = (%+v, %v)", missing, err)
+	}
+
+	envDir := filepath.Join(t.TempDir(), "custom-agy")
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", envDir)
+	// Explicit test home must not inherit ANTIGRAVITY_APP_DATA_DIR.
+	otherHome := t.TempDir()
+	for _, d := range DefaultAppDirs(otherHome) {
+		if d == envDir {
+			t.Fatalf("DefaultAppDirs(%q) leaked ANTIGRAVITY_APP_DATA_DIR %q", otherHome, envDir)
+		}
+	}
+	// Default lookup (empty home) includes ANTIGRAVITY_APP_DATA_DIR.
+	foundEnv := false
+	for _, d := range DefaultAppDirs("") {
+		if d == envDir {
+			foundEnv = true
+		}
+	}
+	if !foundEnv {
+		t.Fatalf("DefaultAppDirs(\"\") missing ANTIGRAVITY_APP_DATA_DIR %q", envDir)
+	}
+}

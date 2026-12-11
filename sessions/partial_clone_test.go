@@ -43,11 +43,12 @@ func TestLoadNeverFetchesFromAPartialClone(t *testing.T) {
 	}
 
 	_, report, err := Load(context.Background(), clone, Options{
-		Sources:            []vendors.Slug{Entire},
-		ClaudeProjectsDir:  filepath.Join(base, "claude"),
-		CodexSessionsDir:   filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		Sources:               []vendors.Slug{Entire},
+		ClaudeProjectsDir:     filepath.Join(base, "claude"),
+		CodexSessionsDir:      filepath.Join(base, "codex"),
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 	})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -61,12 +62,13 @@ func TestLoadNeverFetchesFromAPartialClone(t *testing.T) {
 
 	// A Since after the checkpoint was written skips it without reading it.
 	_, report, err = Load(context.Background(), clone, Options{
-		Sources:            []vendors.Slug{Entire},
-		Since:              time.Now().Add(time.Hour),
-		ClaudeProjectsDir:  filepath.Join(base, "claude"),
-		CodexSessionsDir:   filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		Sources:               []vendors.Slug{Entire},
+		Since:                 time.Now().Add(time.Hour),
+		ClaudeProjectsDir:     filepath.Join(base, "claude"),
+		CodexSessionsDir:      filepath.Join(base, "codex"),
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 	})
 	if err != nil || len(report.Failures) != 0 {
 		t.Errorf("with Since: failures = %+v, err = %v; the old checkpoint should not be read", report.Failures, err)
@@ -129,11 +131,12 @@ func TestLoadNeverFetchesARefCheckpointFromAPartialClone(t *testing.T) {
 	}
 
 	_, report, err := Load(context.Background(), clone, Options{
-		Sources:            []vendors.Slug{Entire},
-		ClaudeProjectsDir:  filepath.Join(base, "claude"),
-		CodexSessionsDir:   filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		Sources:               []vendors.Slug{Entire},
+		ClaudeProjectsDir:     filepath.Join(base, "claude"),
+		CodexSessionsDir:      filepath.Join(base, "codex"),
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 	})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -190,11 +193,12 @@ func TestLoadSkipsAnOldMigratedCheckpointInAPartialClone(t *testing.T) {
 		t.Fatal("the checkpoint blob is already in the partial clone")
 	}
 	opts := Options{
-		Sources:            []vendors.Slug{Entire},
-		ClaudeProjectsDir:  filepath.Join(base, "claude"),
-		CodexSessionsDir:   filepath.Join(base, "codex"),
-		CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-		OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+		Sources:               []vendors.Slug{Entire},
+		ClaudeProjectsDir:     filepath.Join(base, "claude"),
+		CodexSessionsDir:      filepath.Join(base, "codex"),
+		CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+		OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+		AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 	}
 
 	// Without a window the checkpoint is read, and reported unreadable.

@@ -3,14 +3,14 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity session-start >/dev/null 2>&1; then exec baum hooks agent --user antigravity session-start; fi'",
+        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity session-start >/dev/null 2>&1; then exec baum hooks agent --user antigravity session-start; else printf \"{}\\n\"; fi'",
         "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity user-prompt-submit >/dev/null 2>&1; then exec baum hooks agent --user antigravity user-prompt-submit; fi'",
+        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity user-prompt-submit >/dev/null 2>&1; then exec baum hooks agent --user antigravity user-prompt-submit; else printf \"{}\\n\"; fi'",
         "timeout": 10
       }
     ],
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity post-tool-use >/dev/null 2>&1; then exec baum hooks agent --user antigravity post-tool-use; fi'",
+            "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity post-tool-use >/dev/null 2>&1; then exec baum hooks agent --user antigravity post-tool-use; else printf \"{}\\n\"; fi'",
             "timeout": 10
           }
         ]
@@ -29,7 +29,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity stop >/dev/null 2>&1; then exec baum hooks agent --user antigravity stop; fi'",
+        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity stop >/dev/null 2>&1; then exec baum hooks agent --user antigravity stop; else printf \"{}\\n\"; fi'",
         "timeout": 10
       }
     ]

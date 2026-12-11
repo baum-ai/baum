@@ -67,10 +67,12 @@ plugin version.
 Antigravity (desktop app, IDE and `agy` CLI) auto-discovers global plugins from
 `~/.gemini/config/plugins/<name>/` (`plugin.json` and `hooks.json`). Install
 writes baum's embedded manifest and hooks atomically into
-`~/.gemini/config/plugins/baum/`, refusing to overwrite or remove a folder
-whose `plugin.json` is not baum's. Status reads `plugin.json` and checks
-`~/.gemini/config/config.json` (`plugins.baum.enabled`) for user disablement.
-Antigravity is detected when either `agy` or `antigravity` is on `PATH`.
+`~/.gemini/config/plugins/baum/`, appending baum's folder as a `PATH` fallback
+for GUI sessions (as OpenCode's plugin does) and refusing to overwrite or
+remove a folder whose `plugin.json` is not baum's. Status reads `plugin.json`
+and checks `~/.gemini/config/config.json` (`plugins.baum.enabled`) for user
+disablement. Antigravity is detected when `agy` or `antigravity` is on `PATH`,
+or when a local `~/.gemini/antigravity*` store exists.
 
 ## Codex hook readiness
 

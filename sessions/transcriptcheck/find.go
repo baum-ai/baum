@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/antigravitytranscript"
 	"github.com/baum-ai/baum/sessions/codextranscript"
 	"github.com/baum-ai/baum/sessions/collector"
 	"github.com/baum-ai/baum/sessions/collector/antigravity"
@@ -193,69 +192,10 @@ func OpenCodeSessions(path string, since time.Time) ([]collector.Session, error)
 
 // AntigravitySessions lists the top-level Antigravity conversations under
 // path (a conversation_summaries.db, an app data directory such as
-// ~/.gemini/antigravity-cli, or ~/.gemini) updated at or after since.
+// ~/.gemini/antigravity-cli, or ~/.gemini) updated at or after since, each
+// with its full subagent tree.
 func AntigravitySessions(path string, since time.Time) ([]collector.Session, error) {
-	appDirs := antigravity.AppDirs([]string{path})
-	if len(appDirs) == 0 {
-		return nil, nil
-	}
-	var out []collector.Session
-	seen := map[string]bool{}
-	for _, dir := range appDirs {
-		dbPath := filepath.Join(dir, antigravitytranscript.SummaryDBName)
-		store, err := antigravitytranscript.Open(dbPath)
-		if err != nil {
-			continue
-		}
-		for _, summary := range store.Summaries() {
-			if summary.ParentID != "" || seen[summary.ID] {
-				continue
-			}
-			tPath, _ := antigravitytranscript.FindTranscript(appDirs, summary.ID)
-			if tPath == "" {
-				continue
-			}
-			updated := summary.LastModifiedAt
-			if info, err := os.Stat(tPath); err == nil && info.ModTime().UTC().After(updated) {
-				updated = info.ModTime().UTC()
-			}
-			if !since.IsZero() && !updated.IsZero() && updated.Before(since) {
-				continue
-			}
-			seen[summary.ID] = true
-			s := model.Session{Source: vendors.Antigravity, Path: tPath, SessionID: summary.ID, ModifiedAt: updated}
-			steps, err := antigravitytranscript.DecodeFile(tPath)
-			if err == nil {
-				var workingDir string
-				if len(summary.WorkspacePaths) > 0 {
-					workingDir = summary.WorkspacePaths[0]
-				}
-				tree := &antigravitytranscript.Tree{
-					Sessions: []*antigravitytranscript.Session{{
-						ID:             summary.ID,
-						Title:          summary.Title,
-						AgentName:      summary.AgentName,
-						WorkingDir:     workingDir,
-						AppDataDir:     summary.AppDataDir,
-						LastModifiedAt: summary.LastModifiedAt,
-						Steps:          steps,
-					}},
-				}
-				var body []byte
-				body, err = antigravitytranscript.EncodeTreePayload(tree)
-				if err == nil {
-					s.Files = []model.SessionFile{{Data: body, Name: "antigravity-tree.json", Kind: model.KindTranscript}}
-				}
-			}
-			if err != nil {
-				s.Files = nil
-				s.Warnings = []string{fmt.Sprintf("reading the session's transcript: %v", err)}
-			}
-			out = append(out, s)
-		}
-		_ = store.Close()
-	}
-	return out, nil
+	return antigravity.AllSessions([]string{path}, since)
 }
 
 func isDir(path string) bool {

@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/baum-ai/baum/sessions/antigravitytranscript"
 	"github.com/baum-ai/baum/sessions/session"
@@ -27,10 +26,18 @@ const vendor = string(vendors.Antigravity)
 
 // Report accounts for every step read and every row emitted.
 type Report struct {
-	Sessions int                                  `json:"sessions"`
-	Rows     traceprocessing.ReportRows           `json:"rows"`
-	Steps    traceprocessing.ProvenanceAccounting `json:"steps"`
-	Notes    []string                             `json:"notes,omitempty"`
+	Sessions   int                                  `json:"sessions"`
+	Rows       traceprocessing.ReportRows           `json:"rows"`
+	Steps      traceprocessing.ProvenanceAccounting `json:"steps"`
+	UnreadKeys map[string]int                       `json:"unread_keys,omitempty"`
+	Notes      []string                             `json:"notes,omitempty"`
+}
+
+func (r *Report) unreadKey(key string) {
+	if r.UnreadKeys == nil {
+		r.UnreadKeys = map[string]int{}
+	}
+	r.UnreadKeys[key]++
 }
 
 func (r *Report) discard(reason string, count int) {
@@ -146,6 +153,9 @@ func (b *builder) session(source *antigravitytranscript.Session, top bool) error
 
 func (s *sessionState) step(ord int, step antigravitytranscript.Step) error {
 	report := s.b.report
+	for _, key := range step.ExtraKeys {
+		report.unreadKey(key)
+	}
 	switch step.Type {
 	case antigravitytranscript.TypeUserInput:
 		text := antigravitytranscript.CleanUserRequest(step.Content)
@@ -437,6 +447,3 @@ func deref64(p *int64) int64 {
 	}
 	return *p
 }
-
-// Keep unused time import satisfied if needed in future timestamp helpers.
-var _ = time.UTC

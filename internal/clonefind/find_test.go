@@ -62,6 +62,7 @@ func options(h string, events ...hookevents.Record) Options {
 	o := Options{Home: h, GOOS: "linux"}
 	o.Stores.CursorStorePaths = []string{filepath.Join(h, "no-cursor")}
 	o.Stores.OpenCodeStorePaths = []string{filepath.Join(h, "no-opencode")}
+	o.Stores.AntigravityStorePaths = []string{filepath.Join(h, "no-antigravity")}
 	// The test's home is itself in a temporary directory.
 	o.TempDirs = []string{filepath.Join(h, "tmp")}
 	if events != nil {

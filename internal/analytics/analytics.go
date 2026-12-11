@@ -101,7 +101,7 @@ func ParseQuery(values map[string][]string) (Query, string) {
 		q.Days = days
 	}
 	if q.Agent != "" && !slices.Contains(Agents, q.Agent) {
-		return Query{}, "agent must be claude_code, codex, cursor or opencode"
+		return Query{}, "agent must be claude_code, codex, cursor, opencode or antigravity"
 	}
 	if q.Repository != "" && (strings.Count(q.Repository, "/") != 1 || len(q.Repository) > 200) {
 		return Query{}, "repo must be owner/name"
