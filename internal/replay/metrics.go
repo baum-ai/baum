@@ -716,14 +716,13 @@ type Comparison struct {
 func Compare(run, baseline RunMetrics) Comparison {
 	c := Comparison{Run: run.Run, Baseline: baseline.Run, Metrics: map[string]Delta{}, Equality: equality}
 	for _, w := range []struct {
-		name      string
-		a, b      string
-		unlessSet bool
+		name string
+		a, b string
 	}{
-		{"dataset (index hash)", run.Info.DatasetIndexSHA256, baseline.Info.DatasetIndexSHA256, false},
-		{"generator", run.Info.Generator, baseline.Info.Generator, false},
-		{"model", run.Info.Model, baseline.Info.Model, false},
-		{"selection", run.Info.Selection, baseline.Info.Selection, false},
+		{"dataset (index hash)", run.Info.DatasetIndexSHA256, baseline.Info.DatasetIndexSHA256},
+		{"generator", run.Info.Generator, baseline.Info.Generator},
+		{"model", run.Info.Model, baseline.Info.Model},
+		{"selection", run.Info.Selection, baseline.Info.Selection},
 	} {
 		if w.a != w.b {
 			c.Warnings = append(c.Warnings, fmt.Sprintf("the runs differ in %s", w.name))
