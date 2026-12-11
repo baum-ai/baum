@@ -14,8 +14,8 @@ import (
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/codextranscript"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/codextranscript"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // DefaultDigestBytes bounds the memory the session digests take, roughly

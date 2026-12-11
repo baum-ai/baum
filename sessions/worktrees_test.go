@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/baum-ai/baum/sessions/collector/claudecode"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // worktreeFixture is a clone with linked worktrees and a session recorded in

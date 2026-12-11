@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
-	"github.com/baum-ai/baum/sessions/session"
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 func buildCompact(snapshot *entirecheckpoint.SessionSnapshot) (*session.Graph, error) {

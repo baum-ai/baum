@@ -32,7 +32,7 @@ import (
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/redact"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // Codes say why a Result is unavailable, for a reader to branch on. The

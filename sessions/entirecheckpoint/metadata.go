@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 // CheckpointMetadata is the checkpoint-level metadata.json record. Entire has

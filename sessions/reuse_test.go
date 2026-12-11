@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/internal/workstats"
-	"github.com/baum-ai/baum/sessions/collector"
+	"github.com/baum-ai/agentsessions/collector"
 	"github.com/baum-ai/baum/sessions/collector/entire"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 func counter(name string) int64 { return workstats.Take().Counters[name] }

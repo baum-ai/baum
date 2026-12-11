@@ -15,7 +15,7 @@ import (
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/collector"
+	"github.com/baum-ai/agentsessions/collector"
 )
 
 // EvidenceMaxAge bounds how long BuildSessionEvidence reuses an answer whose

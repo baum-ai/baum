@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/internal/hookevents"
-	"github.com/baum-ai/baum/sessions/opencodetranscript/opencodetest"
-	"github.com/baum-ai/baum/sessions/prompttext"
+	"github.com/baum-ai/agentsessions/opencodetranscript/opencodetest"
+	"github.com/baum-ai/agentsessions/prompttext"
 )
 
 const openCodeID = "ses_0001demo"

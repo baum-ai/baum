@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 func TestHostedParseCheckpointResolvesBranchRootRefs(t *testing.T) {

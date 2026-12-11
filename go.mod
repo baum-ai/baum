@@ -4,6 +4,7 @@ go 1.26.10
 
 require (
 	github.com/baum-ai/agentcmd v0.2.0
+	github.com/baum-ai/agentsessions v0.1.0
 	github.com/baum-ai/goredact v0.5.0
 	github.com/cli/go-gh/v2 v2.16.1
 	github.com/cli/shurcooL-graphql v0.0.4

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/baum-ai/agentsessions"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/sessions/collector/entire"
 )
@@ -55,7 +56,7 @@ const checkpointErrorCost = 1 << 10
 func outcomeCost(outcome readOutcome) int64 {
 	cost := int64(checkpointErrorCost)
 	for _, result := range outcome.results {
-		cost += graphBytes(result.Graph)
+		cost += agentsessions.GraphBytes(result.Graph)
 	}
 	return cost
 }

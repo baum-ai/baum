@@ -3,7 +3,7 @@ package entirecheckpoint
 import (
 	"io/fs"
 
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 func ParseHostedCheckpoint(fsys fs.FS) (*Checkpoint, error) {

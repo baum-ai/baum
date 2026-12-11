@@ -29,8 +29,8 @@ import (
 
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/session"
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 const (

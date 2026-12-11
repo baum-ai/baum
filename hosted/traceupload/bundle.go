@@ -20,9 +20,9 @@ import (
 	"github.com/klauspost/pgzip"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/baum-ai/baum/sessions/collector"
-	"github.com/baum-ai/baum/sessions/collector/model"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/collector/model"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // ManifestVersion is the archive schema the CLI emits and the server's ingest

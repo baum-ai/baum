@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/opencodetranscript/opencodetest"
+	"github.com/baum-ai/agentsessions/sessiontest"
+	"github.com/baum-ai/agentsessions/vendors"
 	"github.com/baum-ai/baum/sessions/collector/entire"
-	"github.com/baum-ai/baum/sessions/opencodetranscript/opencodetest"
-	"github.com/baum-ai/baum/sessions/vendors"
 )
 
 // fixture is a fake machine: a git clone whose checkpoint branch holds one
@@ -75,7 +76,7 @@ func newFixture(t *testing.T) fixture {
 
 	// The Claude Code fixture transcript records cwd /repo; point it at the
 	// clone so discovery accepts it.
-	src := filepath.Join("claudetranscript", "testdata")
+	src := sessiontest.Testdata("claudetranscript")
 	const claudeID = "11111111-2222-3333-4444-555555555555"
 	transcript, err := os.ReadFile(filepath.Join(src, claudeID+".jsonl"))
 	if err != nil {

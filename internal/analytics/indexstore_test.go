@@ -16,8 +16,8 @@ import (
 
 	"github.com/baum-ai/baum/internal/appdb"
 	"github.com/baum-ai/baum/internal/pricing"
-	"github.com/baum-ai/baum/sessions/collector"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // storedRows returns the index rows in the database, by path.

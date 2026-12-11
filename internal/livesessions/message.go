@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/baum-ai/baum/sessions/prompttext"
+	"github.com/baum-ai/agentsessions/prompttext"
 )
 
 // Sender puts a message the user wrote in the app into one of its agent's

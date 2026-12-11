@@ -20,10 +20,10 @@ import (
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/codextranscript"
-	"github.com/baum-ai/baum/sessions/collector"
-	"github.com/baum-ai/baum/sessions/session"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/codextranscript"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // EvidenceRequest says which pull request commits BuildSessionEvidence links

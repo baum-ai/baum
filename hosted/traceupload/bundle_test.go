@@ -16,9 +16,9 @@ import (
 
 	"github.com/baum-ai/goredact"
 
-	"github.com/baum-ai/baum/sessions/collector"
-	"github.com/baum-ai/baum/sessions/collector/model"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/collector/model"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // fakeGitHubToken has the shape of a GitHub token, so redaction detects it;

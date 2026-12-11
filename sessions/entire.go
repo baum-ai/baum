@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -12,51 +11,18 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/baum-ai/agentsessions"
+	"github.com/baum-ai/agentsessions/collector"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/workstats"
-	"github.com/baum-ai/baum/sessions/collector"
 	"github.com/baum-ai/baum/sessions/collector/entire"
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 	"github.com/baum-ai/baum/sessions/entiresession"
-	"github.com/baum-ai/baum/sessions/session"
 )
 
-// maxParallel bounds how many sessions are mapped, or checkpoints read, at
-// once. Each holds a whole transcript in memory.
-func maxParallel() int {
-	return min(runtime.GOMAXPROCS(0), 8)
-}
-
-type mapped struct {
-	graph *session.Graph
-	notes []string
-	err   error
-}
-
-// mapAll maps each found session, several at once. The outcome of each is at
-// its index; only a cancelled context is an error.
-func mapAll(ctx context.Context, found []collector.Session) ([]mapped, error) {
-	out := make([]mapped, len(found))
-	group, groupCtx := errgroup.WithContext(ctx)
-	group.SetLimit(parallelFor(ctx))
-	for i, s := range found {
-		group.Go(func() error {
-			if err := groupCtx.Err(); err != nil {
-				return err
-			}
-			graph, notes, err := mapCtx(groupCtx, s)
-			if ctxErr := groupCtx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			out[i].graph, out[i].notes, out[i].err = graph, notes, err
-			return nil
-		})
-	}
-	if err := group.Wait(); err != nil {
-		return nil, err
-	}
-	return out, ctx.Err()
-}
+// checkpointReadBytes is the budget weight of reading one Entire checkpoint,
+// whose size is not known before it is read.
+const checkpointReadBytes = 32 << 20
 
 // checkpointStore is the clone's checkpoints, in the per-checkpoint refs and
 // the checkpoint branch, read in a private repository with no remote, so a
@@ -162,7 +128,7 @@ func (s *checkpointStore) read(ctx context.Context, id string) readOutcome {
 		}
 	}
 	workstats.Inc("sessions.entire.reads")
-	release, err := decodeBudget.acquire(ctx, checkpointReadBytes)
+	release, err := agentsessions.AcquireDecodeBudget(ctx, checkpointReadBytes)
 	if err != nil {
 		return readOutcome{err: err}
 	}
@@ -192,7 +158,7 @@ func parseCheckpoint(fsys fs.FS) readOutcome {
 func (s *checkpointStore) readAll(ctx context.Context, ids []string) (map[string]readOutcome, error) {
 	outcomes := make([]readOutcome, len(ids))
 	group, groupCtx := errgroup.WithContext(ctx)
-	group.SetLimit(parallelFor(ctx))
+	group.SetLimit(agentsessions.ParallelFor(ctx))
 	for i, id := range ids {
 		group.Go(func() error {
 			if err := groupCtx.Err(); err != nil {
@@ -281,7 +247,7 @@ func loadEntire(ctx context.Context, root string, d *Discovery, opts Options, na
 			continue
 		}
 		for _, snapshot := range snapshots {
-			if native[snapshot.SessionID] || !opts.wantsID(snapshot.SessionID) || (!opts.Since.IsZero() && snapshot.CreatedAt.Before(opts.Since)) {
+			if native[snapshot.SessionID] || !wantsSessionID(opts, snapshot.SessionID) || (!opts.Since.IsZero() && snapshot.CreatedAt.Before(opts.Since)) {
 				continue
 			}
 			picks[snapshot.SessionID] = append(picks[snapshot.SessionID], pick{checkpoint: id, at: snapshot.CreatedAt})

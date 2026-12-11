@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/codextranscript"
-	"github.com/baum-ai/baum/sessions/collector/codex"
+	"github.com/baum-ai/agentsessions/codextranscript"
+	"github.com/baum-ai/agentsessions/collector/codex"
 )
 
 // datedDirs lists Codex's day folders (sessions/YYYY/MM/DD) newest first,

@@ -12,8 +12,8 @@ import (
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/locallink"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/sessionimages"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/sessionimages"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // SessionImage is a retained native image, read only after its session was

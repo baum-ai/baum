@@ -11,9 +11,9 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/baum-ai/baum/sessions/collector"
-	"github.com/baum-ai/baum/sessions/collector/model"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/collector/model"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 func buildOne(t *testing.T, path string) (*Bundle, error) {

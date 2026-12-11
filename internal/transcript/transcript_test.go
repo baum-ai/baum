@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 func ptr[T any](v T) *T { return &v }

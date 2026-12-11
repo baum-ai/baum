@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/internal/appdb"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 const bucket = "attribution/commits"

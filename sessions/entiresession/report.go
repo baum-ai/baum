@@ -3,11 +3,11 @@ package entiresession
 import (
 	"encoding/json"
 
-	"github.com/baum-ai/baum/sessions/claudesession"
-	"github.com/baum-ai/baum/sessions/codexsession"
-	"github.com/baum-ai/baum/sessions/cursorsession"
+	"github.com/baum-ai/agentsessions/claudesession"
+	"github.com/baum-ai/agentsessions/codexsession"
+	"github.com/baum-ai/agentsessions/cursorsession"
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 // Report accounts for all Entire-owned source records and carries delegated

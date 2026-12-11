@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // Current records used to fail native decoding, leaving only the compact

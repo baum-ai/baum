@@ -10,7 +10,7 @@ import (
 
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // codexRepo is a clone whose Codex sessions are rollout files ingested the way

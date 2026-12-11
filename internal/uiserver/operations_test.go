@@ -35,7 +35,7 @@ import (
 	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/transcript"
 	"github.com/baum-ai/baum/internal/uiserver"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // The operations a chat proposes and the person confirms, run against the

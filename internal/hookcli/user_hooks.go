@@ -22,7 +22,7 @@ import (
 	"github.com/baum-ai/baum/internal/agentplugins"
 	"github.com/baum-ai/baum/internal/codexconfig"
 	"github.com/baum-ai/baum/plugins"
-	"github.com/baum-ai/baum/sessions/antigravitytranscript"
+	"github.com/baum-ai/agentsessions/antigravitytranscript"
 )
 
 func newInstallUserHooksCommand(stdout, stderr io.Writer) *cobra.Command {

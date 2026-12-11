@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
 )
 
 const (

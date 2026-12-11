@@ -21,10 +21,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/baum-ai/baum/sessions/codextranscript"
-	"github.com/baum-ai/baum/sessions/collector/model"
-	"github.com/baum-ai/baum/sessions/cursortranscript"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/codextranscript"
+	"github.com/baum-ai/agentsessions/collector/model"
+	"github.com/baum-ai/agentsessions/cursortranscript"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // Bounds on what is read of a session to describe it. A session is looked at

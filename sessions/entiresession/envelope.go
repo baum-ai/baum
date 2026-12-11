@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
-	"github.com/baum-ai/baum/sessions/session"
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 // EnvelopeData is the standalone Entire-owned enrichment for a graph. The

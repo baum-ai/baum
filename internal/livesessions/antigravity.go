@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/baum-ai/baum/sessions/antigravitytranscript"
-	"github.com/baum-ai/baum/sessions/collector/model"
+	"github.com/baum-ai/agentsessions/antigravitytranscript"
+	"github.com/baum-ai/agentsessions/collector/model"
 )
 
 // antigravityTranscript locates the transcript file for Antigravity

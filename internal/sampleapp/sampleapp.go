@@ -48,7 +48,7 @@ import (
 	"github.com/baum-ai/baum/internal/uiserver"
 	"github.com/baum-ai/baum/internal/uistate"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // Refused marks the answer to a request the sample project refuses, in its

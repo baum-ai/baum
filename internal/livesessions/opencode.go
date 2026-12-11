@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/opencodetranscript"
-	"github.com/baum-ai/baum/sessions/prompttext"
+	"github.com/baum-ai/agentsessions/opencodetranscript"
+	"github.com/baum-ai/agentsessions/prompttext"
 )
 
 // openCodeStores are the OpenCode databases a session may be in, those beside

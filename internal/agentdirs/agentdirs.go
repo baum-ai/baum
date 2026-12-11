@@ -28,9 +28,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baum-ai/agentsessions/collector"
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/filelock"
 )
+
+func init() {
+	collector.SetClaudeConfigDirsProvider(func() []string { return Claude.All("") })
+	collector.SetCodexHomesProvider(func() []string { return Codex.All("") })
+}
 
 // Agent describes where one coding agent keeps its configuration directory.
 type Agent struct {

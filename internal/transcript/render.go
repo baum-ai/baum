@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/baum-ai/baum/redact"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // Renderer writes a session's transcript as the local servers serve it: the

@@ -5,7 +5,7 @@ import (
 
 	"github.com/baum-ai/baum/redact"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // Row is one session as "the local session reader" lists it, and the JSON shape of its

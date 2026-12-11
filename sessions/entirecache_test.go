@@ -7,7 +7,7 @@ import (
 
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/workstats"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // countedLoad discovers and loads the fixture's Entire sessions in repo's

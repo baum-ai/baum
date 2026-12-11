@@ -15,8 +15,8 @@ import (
 	"github.com/baum-ai/baum/internal/livesessions"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/transcript"
-	"github.com/baum-ai/baum/sessions/cursortranscript"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/cursortranscript"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // The parts of a session's and a feature's evidence, as Evidence.Missing

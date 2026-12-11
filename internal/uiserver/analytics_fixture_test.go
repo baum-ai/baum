@@ -13,7 +13,7 @@ import (
 
 	"github.com/baum-ai/baum/internal/appdb"
 	"github.com/baum-ai/baum/internal/planusage"
-	"github.com/baum-ai/baum/sessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
 )
 
 // The browser fixture's analytics: two Claude Code sessions in the acme/demo

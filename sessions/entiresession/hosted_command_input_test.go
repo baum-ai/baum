@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // Entire's compact transcript keeps Codex's code-mode `exec` call as

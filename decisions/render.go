@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
-	"github.com/baum-ai/baum/sessions/prompttext"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/prompttext"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // Redactor masks secrets and identities in free text. bundle.Redactor

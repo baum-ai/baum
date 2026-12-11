@@ -1,8 +1,8 @@
 package sessioncorrelate
 
 import (
-	"github.com/baum-ai/baum/sessions/session"
-	"github.com/baum-ai/baum/sessions/sourcepath"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/sourcepath"
 )
 
 // PathResolver makes individual file touches repo-relative by the same rules

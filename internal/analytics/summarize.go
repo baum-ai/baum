@@ -8,8 +8,8 @@ import (
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/prompttext"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/prompttext"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // IdleGap is the longest pause before an agent event (a model call, a reply,

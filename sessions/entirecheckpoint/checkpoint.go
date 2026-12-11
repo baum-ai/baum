@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 // maxSessions bounds the session entries one checkpoint may list. Each entry

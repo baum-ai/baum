@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baum-ai/baum/sessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
 	"github.com/baum-ai/baum/sessions/collector/entire"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // The fixture checkpoint 0004a7a444a0 records these two sessions.

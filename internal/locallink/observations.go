@@ -10,7 +10,7 @@ import (
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // addObservedCommits supplies creation evidence independently of transcript

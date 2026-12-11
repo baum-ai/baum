@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 
-	"github.com/baum-ai/baum/sessions/claudesession"
-	"github.com/baum-ai/baum/sessions/claudetranscript"
-	"github.com/baum-ai/baum/sessions/codexsession"
-	"github.com/baum-ai/baum/sessions/codextranscript"
-	"github.com/baum-ai/baum/sessions/cursorsession"
-	"github.com/baum-ai/baum/sessions/cursortranscript"
+	"github.com/baum-ai/agentsessions/claudesession"
+	"github.com/baum-ai/agentsessions/claudetranscript"
+	"github.com/baum-ai/agentsessions/codexsession"
+	"github.com/baum-ai/agentsessions/codextranscript"
+	"github.com/baum-ai/agentsessions/cursorsession"
+	"github.com/baum-ai/agentsessions/cursortranscript"
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // delegateFunc maps one snapshot with its native mapper. tasks are the

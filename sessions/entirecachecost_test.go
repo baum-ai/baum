@@ -3,6 +3,7 @@ package sessions
 import (
 	"testing"
 
+	"github.com/baum-ai/agentsessions"
 	"github.com/baum-ai/baum/sessions/entiresession"
 )
 
@@ -23,7 +24,7 @@ func TestCheckpointCacheChargesTheGraphsItKeeps(t *testing.T) {
 	}
 	want := int64(checkpointErrorCost)
 	for _, s := range sessions {
-		want += graphBytes(s.Graph)
+		want += agentsessions.GraphBytes(s.Graph)
 	}
 	checkpointReads.mu.Lock()
 	held, entries := checkpointReads.held, checkpointReads.order.Len()
@@ -46,7 +47,7 @@ func TestCheckpointCacheEvictsOnceHeldGraphsPassTheLimit(t *testing.T) {
 	cost := int64(checkpointErrorCost)
 	var results []entiresession.Result
 	for _, s := range sessions {
-		cost += graphBytes(s.Graph)
+		cost += agentsessions.GraphBytes(s.Graph)
 		results = append(results, entiresession.Result{Graph: s.Graph})
 	}
 	outcome := readOutcome{results: results}

@@ -9,6 +9,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/baum-ai/agentsessions/sessiontest"
 	"github.com/baum-ai/baum/internal/hookevents"
 )
 
@@ -17,7 +18,7 @@ import (
 func cursorFixture(t *testing.T) (*transcriptFixture, string) {
 	t.Helper()
 	f := newTranscriptFixture(t)
-	body, err := os.ReadFile(filepath.Join("..", "..", "sessions", "cursortranscript", "testdata", "store.vscdb"))
+	body, err := os.ReadFile(sessiontest.Testdata("cursortranscript", "store.vscdb"))
 	if err != nil {
 		t.Fatal(err)
 	}

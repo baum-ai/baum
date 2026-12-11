@@ -17,14 +17,14 @@ import (
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/hookevents"
 	"github.com/baum-ai/baum/internal/scanskip"
-	"github.com/baum-ai/baum/sessions/collector"
-	"github.com/baum-ai/baum/sessions/collector/antigravity"
-	"github.com/baum-ai/baum/sessions/collector/claudecode"
-	"github.com/baum-ai/baum/sessions/collector/codex"
-	"github.com/baum-ai/baum/sessions/collector/cursor"
-	"github.com/baum-ai/baum/sessions/collector/model"
-	"github.com/baum-ai/baum/sessions/collector/opencode"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/collector/antigravity"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/collector/codex"
+	"github.com/baum-ai/agentsessions/collector/cursor"
+	"github.com/baum-ai/agentsessions/collector/model"
+	"github.com/baum-ai/agentsessions/collector/opencode"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // Where a candidate was found.

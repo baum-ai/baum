@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 func at(offset int) *time.Time {

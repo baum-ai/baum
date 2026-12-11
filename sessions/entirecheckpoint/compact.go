@@ -9,7 +9,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 var (

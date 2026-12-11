@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/antigravitysession"
+	"github.com/baum-ai/agentsessions/antigravitysession"
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
-	"github.com/baum-ai/baum/sessions/opencodesession"
-	"github.com/baum-ai/baum/sessions/session"
-	"github.com/baum-ai/baum/sessions/traceprocessing"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/opencodesession"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 type FidelityRank int

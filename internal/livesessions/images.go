@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/baum-ai/baum/sessions/codextranscript"
-	"github.com/baum-ai/baum/sessions/session"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/codextranscript"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 // ErrNoImage is the answer for an image a session's transcript does not

@@ -4,7 +4,7 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 func hostedParseCheckpoint(fsys fs.FS) (*Checkpoint, error) {

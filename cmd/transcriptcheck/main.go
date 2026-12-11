@@ -15,9 +15,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/collector"
-	"github.com/baum-ai/baum/sessions/transcriptcheck"
-	"github.com/baum-ai/baum/sessions/vendors"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/transcriptcheck"
+	"github.com/baum-ai/agentsessions/vendors"
 )
 
 func main() {

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // A cwd inside the repository must not cut the path's leading directories

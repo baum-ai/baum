@@ -32,8 +32,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/baum-ai/baum/sessions/prompttext"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/prompttext"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // Limits bound a transcript. Text limits are in bytes, cut at a character.

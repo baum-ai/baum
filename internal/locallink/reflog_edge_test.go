@@ -14,9 +14,9 @@ import (
 
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/collector/claudecode"
-	"github.com/baum-ai/baum/sessions/session"
-	"github.com/baum-ai/baum/sessions/traceprocessing"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/session"
+	"github.com/baum-ai/agentsessions/traceprocessing"
 )
 
 func TestReflogBranchLogsDoNotLeakAcrossWorktrees(t *testing.T) {

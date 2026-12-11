@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 // The Tree's rules are the ones Render applies, for other renders of the same

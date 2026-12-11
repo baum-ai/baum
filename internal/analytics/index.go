@@ -19,10 +19,10 @@ import (
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/sessions"
-	"github.com/baum-ai/baum/sessions/collector"
-	"github.com/baum-ai/baum/sessions/collector/claudecode"
-	"github.com/baum-ai/baum/sessions/collector/codex"
-	"github.com/baum-ai/baum/sessions/session"
+	"github.com/baum-ai/agentsessions/collector"
+	"github.com/baum-ai/agentsessions/collector/claudecode"
+	"github.com/baum-ai/agentsessions/collector/codex"
+	"github.com/baum-ai/agentsessions/session"
 )
 
 const (

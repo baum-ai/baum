@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baum-ai/agentsessions/sessiontest"
 	"github.com/baum-ai/baum/hosted/agenthooks"
 	"github.com/baum-ai/baum/internal/daemon"
 )
@@ -56,11 +57,11 @@ func (m *matrix) checkReplay() {
 	switch m.agent {
 	case "claude-code":
 		id = "11111111-2222-3333-4444-555555555555"
-		fixture = filepath.Join(m.repo, "sessions", "claudetranscript", "testdata", id+".jsonl")
+		fixture = sessiontest.Testdata("claudetranscript", id+".jsonl")
 		store = filepath.Join(h.dir, ".claude", "projects", "-work-demo", id+".jsonl")
 	default:
 		id = "019e9999-1111-7000-8000-aaaabbbbcccc"
-		fixture = filepath.Join(m.repo, "sessions", "codexsession", "testdata", "lifecycle", "basic_rollout.jsonl")
+		fixture = sessiontest.Testdata("codexsession", "lifecycle", "basic_rollout.jsonl")
 		store = filepath.Join(h.dir, ".codex", "sessions", "2026", "06", "20", "rollout-2026-06-20T08-00-00-"+id+".jsonl")
 	}
 	data, err := os.ReadFile(fixture)
