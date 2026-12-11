@@ -33,10 +33,7 @@ func (e *rpcError) Error() string {
 	return fmt.Sprintf("language server error %d: %s", e.Code, e.Message)
 }
 
-const (
-	codeMethodNotFound   = -32601
-	codeRequestCancelled = -32800
-)
+const codeMethodNotFound = -32601
 
 // message is any JSON-RPC message, as read.
 type message struct {

@@ -23,8 +23,6 @@ type task struct {
 	Threads []Thread
 	// Reviews are the summaries of changes-requested reviews.
 	Reviews []Review
-	// Chat is a reviewer's conversation with the review's agent.
-	Chat *ChatContext
 	// Prompts replace the built-in fix prompts.
 	Prompts prompt.Overrides
 	// Network says the agent's commands can reach the network; Scratch is
@@ -51,7 +49,7 @@ func buildPrompt(ctx context.Context, t task, conflicts, checks bool) (string, s
 	fence := newFence()
 	tag := fence.Tag()
 	var b strings.Builder
-	text, _ := prompt.FixWith(t.Prompts, conflicts, checks, len(t.Threads) > 0 || len(t.Reviews) > 0, t.Chat != nil && len(t.Chat.Turns) > 0)
+	text, _ := prompt.FixWith(t.Prompts, conflicts, checks, len(t.Threads) > 0 || len(t.Reviews) > 0)
 	b.WriteString(text)
 	b.WriteString(environment(t))
 	b.WriteString("\n## Data\n\n" + fence.Notice("the repository, GitHub, the checks or reviewers") + "\n")
@@ -95,16 +93,6 @@ func buildPrompt(ctx context.Context, t task, conflicts, checks bool) (string, s
 			}
 		}
 	}
-	if t.Chat != nil {
-		if t.Chat.Omitted > 0 {
-			fmt.Fprintf(&b, "\n(%d earlier %s of the conversation %s left out.)\n", t.Chat.Omitted, plural(t.Chat.Omitted, "turn", "turns"), plural(t.Chat.Omitted, "was", "were"))
-		}
-		for _, turn := range t.Chat.Turns {
-			if err := block(fmt.Sprintf("Conversation turn %d", turn.Seq), chatTurnText(turn)); err != nil {
-				return "", "", err
-			}
-		}
-	}
 	for _, review := range t.Reviews {
 		if err := block("Review "+review.Ref, reviewText(review)); err != nil {
 			return "", "", err
@@ -119,13 +107,6 @@ func buildPrompt(ctx context.Context, t task, conflicts, checks bool) (string, s
 		fmt.Fprintf(&b, "\n## Answer block\n\nOpen the answer block with exactly this line:\n\n    %s\n\nand close it with a line of three backticks.\n", answerFence(tag))
 	}
 	return b.String(), tag, nil
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }
 
 // environment is baum's own description of where the agent works, after the

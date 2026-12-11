@@ -19,7 +19,6 @@ const (
 	IDFixConflicts ID = "fix-conflicts"
 	IDFixChecks    ID = "fix-checks"
 	IDFixThreads   ID = "fix-threads"
-	IDFixChat      ID = "fix-chat"
 	IDExtraction   ID = "extraction"
 )
 

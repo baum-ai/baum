@@ -61,9 +61,6 @@ type handle struct {
 // call it once at startup.
 func Enable() { enabled.Store(true) }
 
-// Enabled reports whether handles are kept.
-func Enabled() bool { return enabled.Load() }
-
 // Disable closes every kept handle not in use, and the others when they are
 // released, and stops keeping them. For tests.
 func Disable() {

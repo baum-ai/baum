@@ -65,10 +65,6 @@ func (a Accounting) Accounted() int {
 
 func (a Accounting) Balanced() bool { return a.Total == a.Accounted() }
 
-func (a Accounting) DiscardReasons() []string {
-	return traceprocessing.SortedDiscardReasons(a.Discarded)
-}
-
 type DelegateReport struct {
 	SessionID string                        `json:"session_id"`
 	Agent     string                        `json:"agent"`

@@ -95,24 +95,6 @@ func (l *Local) prepareFix(ctx context.Context, item Item) (Prepared, string, er
 			p.BlockedReason = fix.ReasonNoPushAccess
 			break
 		}
-		if item.FixChat != nil {
-			// A fix from a conversation makes that conversation's change and
-			// nothing else: conflicts, checks and review threads are
-			// separate fixes.
-			chat, turn, reason, err := fixChat(ctx, c, item.PR, *item.FixChat)
-			if err != nil {
-				return Prepared{}, "", err
-			}
-			if reason != "" {
-				p.BlockedReason = reason
-				break
-			}
-			// The estimate pins the last turn: the confirmed fix uses the
-			// conversation up to it, whatever is asked after.
-			p.FixChat = &FixChatRef{Conversation: chat.Conversation, Turn: turn}
-			p.Fix.Chat, p.Fix.ChatTurn, p.Fix.ChatDigest = chat.Conversation, turn, fix.ChatDigest(chat)
-			break
-		}
 		checks, err := fix.FailingChecks(ctx, reader, repository, pr.HeadSHA)
 		if err != nil {
 			return Prepared{}, "", err
@@ -267,19 +249,6 @@ func (l *Local) executeFix(ctx context.Context, p Prepared, progress func(Progre
 			return nil, &fix.Error{Reason: fix.ReasonThreadsChanged, Err: errors.New("the review comments changed since the fix was started; start it again")}
 		}
 	}
-	var conversation *fix.ChatContext
-	if p.Fix.ChatDigest != "" && p.FixChat != nil {
-		progress(Progress{Phase: "reading the conversation"})
-		chat, _, reason, err := fixChat(ctx, c, p.PR, *p.FixChat)
-		if err != nil {
-			return nil, err
-		}
-		// The agent gets exactly the conversation that was confirmed.
-		if reason != "" || fix.ChatDigest(chat) != p.Fix.ChatDigest {
-			return nil, &fix.Error{Reason: fix.ReasonChatChanged, Err: errors.New("the conversation changed since the fix was confirmed; confirm it again")}
-		}
-		conversation = &chat
-	}
 	var transcript func(agent.TranscriptEntry)
 	hasTranscript := false
 	if target, ok := transcriptTargetOf(ctx); ok {
@@ -309,7 +278,7 @@ func (l *Local) executeFix(ctx context.Context, p Prepared, progress func(Progre
 	fixID := id()
 	out, err := fix.Run(ctx, fix.Options{ID: fixID, Clone: c.Path, Repository: repository, Number: p.PR, Title: pr.Title,
 		HeadRef: p.Fix.HeadRef, HeadSHA: p.HeadSHA, BaseRef: p.Fix.BaseRef, Conflicts: p.Fix.Conflicts, Checks: p.Fix.Checks, Evidence: evidence,
-		Threads: threads, Reviews: reviews, Chat: conversation, Replies: l.Client, Agent: fixer, Backend: selected.Backend.Name(), Model: selected.Model, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens,
+		Threads: threads, Reviews: reviews, Replies: l.Client, Agent: fixer, Backend: selected.Backend.Name(), Model: selected.Model, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens,
 		WallClock: time.Duration(cfg.Budgets.RunTimeout), Directory: l.FixDirectory, Env: cfg.AgentEnviron(), Network: network, AllowWorkflows: workflows, Transcript: transcript, Prompts: overrides, Logger: jobLogger(ctx, l.Log, p),
 		Progress: func(phase string) { progress(Progress{Phase: phase, HasTranscript: hasTranscript}) }})
 	report := Progress{Phase: "finishing", HasTranscript: hasTranscript}

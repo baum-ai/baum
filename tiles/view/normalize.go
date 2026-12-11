@@ -32,8 +32,6 @@ const (
 	FixPlacement tiles.FixKind = "placement"
 	// FixLimit is an item past its limit dropped.
 	FixLimit tiles.FixKind = "limit"
-	// FixPlaced is a tile the host placed by the hunks it covers (Place).
-	FixPlaced tiles.FixKind = "placed"
 	// FixUnusable is the library and authored tiles dropped: the review does
 	// not convert to tiles.
 	FixUnusable tiles.FixKind = tiles.FixUnusable

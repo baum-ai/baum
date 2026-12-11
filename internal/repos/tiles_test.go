@@ -89,8 +89,7 @@ func TestSettingsPutKeepsAndChecksPins(t *testing.T) {
 	if _, e := r.Pick(ctx, "acme/web", nil); e != nil {
 		t.Fatal(e)
 	}
-	c, e := r.Add(ctx, clone(t, "https://github.com/acme/web"), nil)
-	if e != nil {
+	if _, e := r.Add(ctx, clone(t, "https://github.com/acme/web"), nil); e != nil {
 		t.Fatal(e)
 	}
 	if e := r.SetTileTypePins(ctx, "migrations", []string{"acme/web"}); e != nil {
@@ -102,22 +101,21 @@ func TestSettingsPutKeepsAndChecksPins(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPut, path, strings.NewReader(body)))
 		return w
 	}
-	for _, path := range []string{"/api/repositories/acme/web/settings", "/api/repos/" + c.ID + "/settings"} {
-		if w := put(path, `{"automatic":false,"decisions":null}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"migrations"`) {
-			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
-		}
-		s, _, _ := r.RepositorySettings(ctx, "acme/web")
-		if !slices.Equal(s.PinnedTileTypes(), []string{"migrations"}) || s.Automatic == nil || *s.Automatic {
-			t.Fatalf("%s: stored %+v", path, s)
-		}
-		for _, body := range []string{
-			`{"automatic":null,"tiles":{"types":["a","b","c","d","e","f","g","h","i"]}}`,
-			`{"automatic":null,"tiles":{"types":["Bad Name"]}}`,
-			`{"automatic":null,"tiles":{"unknown":1}}`,
-		} {
-			if w := put(path, body); w.Code != 400 {
-				t.Errorf("%s %s: %d", path, body, w.Code)
-			}
+	path := "/api/repositories/acme/web/settings"
+	if w := put(path, `{"automatic":false,"decisions":null}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"migrations"`) {
+		t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+	}
+	s, _, _ := r.RepositorySettings(ctx, "acme/web")
+	if !slices.Equal(s.PinnedTileTypes(), []string{"migrations"}) || s.Automatic == nil || *s.Automatic {
+		t.Fatalf("%s: stored %+v", path, s)
+	}
+	for _, body := range []string{
+		`{"automatic":null,"tiles":{"types":["a","b","c","d","e","f","g","h","i"]}}`,
+		`{"automatic":null,"tiles":{"types":["Bad Name"]}}`,
+		`{"automatic":null,"tiles":{"unknown":1}}`,
+	} {
+		if w := put(path, body); w.Code != 400 {
+			t.Errorf("%s %s: %d", path, body, w.Code)
 		}
 	}
 	// An explicit tiles member replaces them.
@@ -156,8 +154,7 @@ func TestSettingsPutMergesTilesPerMember(t *testing.T) {
 	if _, e := r.Pick(ctx, "acme/web", nil); e != nil {
 		t.Fatal(e)
 	}
-	c, e := r.Add(ctx, clone(t, "https://github.com/acme/web"), nil)
-	if e != nil {
+	if _, e := r.Add(ctx, clone(t, "https://github.com/acme/web"), nil); e != nil {
 		t.Fatal(e)
 	}
 	h := r.Handler()
@@ -177,23 +174,22 @@ func TestSettingsPutMergesTilesPerMember(t *testing.T) {
 		}
 		return *s.Tiles
 	}
-	for _, path := range []string{"/api/repositories/acme/web/settings", "/api/repos/" + c.ID + "/settings"} {
-		put(path, `{"automatic":null,"tiles":null}`)
-		// The tile grid's text and pins an older app sends are dropped.
-		put(path, `{"automatic":null,"tiles":{"types":["migrations"],"text":"Focus.","pins":["risks"]}}`)
-		if got := tilesOf(); !slices.Equal(got.Types, []string{"migrations"}) {
-			t.Fatalf("%s: types: %+v", path, got)
-		}
-		// No tiles member keeps them; an empty object keeps them too.
-		put(path, `{"automatic":null}`)
-		put(path, `{"automatic":null,"tiles":{}}`)
-		if got := tilesOf(); !slices.Equal(got.Types, []string{"migrations"}) {
-			t.Fatalf("%s: kept: %+v", path, got)
-		}
-		// Types sent empty clear them.
-		put(path, `{"automatic":null,"tiles":{"types":[]}}`)
-		if got := tilesOf(); len(got.Types) != 0 {
-			t.Fatalf("%s: cleared: %+v", path, got)
-		}
+	path := "/api/repositories/acme/web/settings"
+	put(path, `{"automatic":null,"tiles":null}`)
+	// The tile grid's text and pins an older app sends are dropped.
+	put(path, `{"automatic":null,"tiles":{"types":["migrations"],"text":"Focus.","pins":["risks"]}}`)
+	if got := tilesOf(); !slices.Equal(got.Types, []string{"migrations"}) {
+		t.Fatalf("%s: types: %+v", path, got)
+	}
+	// No tiles member keeps them; an empty object keeps them too.
+	put(path, `{"automatic":null}`)
+	put(path, `{"automatic":null,"tiles":{}}`)
+	if got := tilesOf(); !slices.Equal(got.Types, []string{"migrations"}) {
+		t.Fatalf("%s: kept: %+v", path, got)
+	}
+	// Types sent empty clear them.
+	put(path, `{"automatic":null,"tiles":{"types":[]}}`)
+	if got := tilesOf(); len(got.Types) != 0 {
+		t.Fatalf("%s: cleared: %+v", path, got)
 	}
 }
