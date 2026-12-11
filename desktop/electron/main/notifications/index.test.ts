@@ -65,7 +65,7 @@ describe("notifications module", () => {
     expect(shown).toEqual(["Review finished"]);
     notifications.detach();
     await notifications.handleNotice(finished);
-    await notifications.openSession("claude-code:s-1");
+    await notifications.openRoute({ type: "session", key: "claude-code:s-1" });
     expect(shown).toHaveLength(1);
     expect(opened).toEqual([]);
   });

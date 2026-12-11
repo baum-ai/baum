@@ -1,7 +1,7 @@
 // When the app's window hides and shows. The daemon outlives the app: closing the window hides it, so
 // reopening it shows the same page in the same state, and quitting ends
 // only the app. A second launch, and on macOS the Dock icon, show the window
-// again. The tray port (3/7) adds the tray's Open, Quit and "Quit and stop
+// again. The tray adds Open, Quit and "Quit and stop
 // background reviews", and where no tray is available sets `onClose` to ask
 // "Quit baum?" instead of hiding.
 import type { App, BrowserWindow } from "electron";
@@ -15,10 +15,10 @@ export function startsHidden(argv: readonly string[]): boolean {
 }
 
 export interface LifecycleHooks {
-  /** The person closed the main window. The default hides it; the tray port
+  /** The person closed the main window. The default hides it; the tray
    *  replaces it where no tray could reopen a hidden window. */
   onClose(window: BrowserWindow): void;
-  /** The window was shown or focused (the tray port clears its attention
+  /** The window was shown or focused (the tray clears its attention
    *  state). */
   windowSeen?(): void;
 }

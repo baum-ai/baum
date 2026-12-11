@@ -149,20 +149,10 @@ export interface Area {
   height: number;
 }
 
-export function scaled(area: Area, by: number): Area {
-  return {
-    x: area.x * by,
-    y: area.y * by,
-    width: area.width * by,
-    height: area.height * by,
-  };
-}
-
-/** A monitor: its whole rectangle, the part windows may use, and its scale. */
+/** A monitor: its whole rectangle and the part windows may use. */
 export interface Screen {
   bounds: Area;
   work: Area;
-  scale: number;
 }
 
 /** The screen a point is on: the one containing it, else the nearest, so the

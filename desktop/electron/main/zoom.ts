@@ -123,21 +123,11 @@ export interface ZoomDeps {
   apply: (window: unknown, level: number) => void;
 }
 
-/** `zoom_state`, `set_zoom` (Settings' choice of level) and `step_zoom` (one
- *  level in (1), out (-1) or back to 100% (0)). */
+/** `zoom_state` and `set_zoom` (Settings' choice of level). */
 export function registerZoomCommands({ store, apply }: ZoomDeps): void {
   registerCommand("zoom_state", () => ({ level: store.level(), levels: LEVELS }));
   registerCommand("set_zoom", (args, context) => {
     const level = store.set(args.level);
-    apply(context.window, level);
-    return level;
-  });
-  registerCommand("step_zoom", (args, context) => {
-    const { direction } = args;
-    if (typeof direction !== "number" || !Number.isInteger(direction)) {
-      throw new Error("a zoom step is a whole number");
-    }
-    const level = store.update((current) => step(current, direction));
     apply(context.window, level);
     return level;
   });

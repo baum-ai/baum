@@ -1,7 +1,7 @@
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { catchUp, get, jobSeen, type Launch, request, setAutomatic } from "./client.ts";
+import { catchUp, get, type Launch, request } from "./client.ts";
 
 const TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789-_ABCDE";
 
@@ -77,22 +77,22 @@ describe("daemon client", () => {
     );
   });
 
-  it("pause and resume put the switch with the origin the daemon requires", async () => {
-    for (const enabled of [false, true]) {
-      const { port, received } = await serveOnce(200, "{}");
-      await setAutomatic(testLaunch(port), enabled);
-      const r = await received;
-      expect(r.method).toBe("PUT");
-      expect(r.url).toBe("/api/automatic");
-      expect(r.headers.origin).toBe(`http://127.0.0.1:${port}`);
-      expect(r.headers["content-type"]).toBe("application/json");
-      expect(r.body).toBe(`{"enabled":${enabled}}`);
-    }
-  });
-
-  it("a refused switch change is an error", async () => {
-    const { port } = await serveOnce(403, "forbidden");
-    await expect(setAutomatic(testLaunch(port), false)).rejects.toThrow("403");
+  it("non-GET requests send the origin and JSON body the daemon requires", async () => {
+    const { port, received } = await serveOnce(200, "{}");
+    const response = await request(
+      testLaunch(port),
+      "PUT",
+      "/api/automatic",
+      JSON.stringify({ enabled: false }),
+      2000,
+    );
+    expect(response.status).toBe(200);
+    const r = await received;
+    expect(r.method).toBe("PUT");
+    expect(r.url).toBe("/api/automatic");
+    expect(r.headers.origin).toBe(`http://127.0.0.1:${port}`);
+    expect(r.headers["content-type"]).toBe("application/json");
+    expect(r.body).toBe('{"enabled":false}');
   });
 
   it("an unreachable daemon is an error", async () => {
@@ -130,14 +130,9 @@ describe("daemon client", () => {
 
   it("never puts the credential in a URL or an error", async () => {
     const { port, received } = await serveOnce(500, "");
-    const error = await jobSeen(testLaunch(port), "job-1_a").catch((e: Error) => e);
+    const error = await catchUp(testLaunch(port)).catch((e: Error) => e);
     expect(String(error)).not.toContain(TOKEN);
-    expect((await received).url).toBe("/api/jobs/job-1_a/seen");
-  });
-
-  it("refuses a job id that is not one", async () => {
-    await expect(jobSeen(testLaunch(1), "../x")).rejects.toThrow("not a job id");
-    await expect(jobSeen(testLaunch(1), "")).rejects.toThrow("not a job id");
+    expect((await received).url).toBe("/api/automatic/catch-up");
   });
 
   it("catch-up expects 202", async () => {

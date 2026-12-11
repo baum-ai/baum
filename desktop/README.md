@@ -640,8 +640,8 @@ turning start at login on asks for.
 The entry names the running executable (for an AppImage, its own path; a
 trailing " (deleted)" that Linux adds to a replaced executable is dropped). An
 enabled entry is rewritten on every start of an installed build, so moving or
-updating the app keeps it working; development builds, `BAUM_DESKTOP_BAUM` runs
-and binaries under `target/debug` or `target/release` never write one. On macOS
+updating the app keeps it working; development builds and `BAUM_DESKTOP_BAUM`
+runs never write one. On macOS
 an app run from a quarantined download (App Translocation) cannot turn it on:
 the app says to move it to Applications first. Turning it off removes the entry.
 
@@ -846,7 +846,7 @@ doing anything (`electron/main/zoom.ts`).
   `choose_repository`, the native folder picker the Repositories page's
   Browse button opens, which changes nothing and returns only the chosen
   folder. The page registers it through the daemon's own API. They may also
-  call the zoom commands (`zoom_state`, `set_zoom` and `step_zoom`), which
+  call the zoom commands (`zoom_state` and `set_zoom`), which
   accept only the offered levels, `save_theme` (shape-checked, see First
   run), and the updater's (`update_state`, `check_for_updates`,
   `install_update`, `cancel_update` and `dismiss_update_notice`): a page can
@@ -862,10 +862,9 @@ doing anything (`electron/main/zoom.ts`).
   only: `connecting-screen` may call `connection` and `reconnect`, and
   `setup-screen` the setup commands (`setup_state`, `install_command`,
   `uninstall_command`, `install_hooks`, `uninstall_hooks`, `update_hooks`,
-  `choose_repository`, `add_repository`, `review_settings`,
+  `choose_repository`, `review_settings`,
   `save_review_settings`, `github_connection`, `repositories` and
-  `finish_setup`) and `open_link`. Both may call `step_zoom` for the zoom
-  shortcuts. Every change they make runs in the main process and only when
+  `finish_setup`) and `open_link`. Every change they make runs in the main process and only when
   the user requests it in setup or Settings; replacing a different baum also
   requires the confirmed path. Daemon pages share `setup_state`, the four
   CLI and hook install/removal commands, `update_hooks` and
@@ -1209,14 +1208,10 @@ the repository root:
 ```sh
 BAUM_OP_RUN=0 ./dev-compose.sh run --rm --no-deps desktop-electron sh -c \
   'pnpm build && HOME=$(mktemp -d) BAUM_DESKTOP_BAUM=/oss/desktop/binaries/baum-x86_64-unknown-linux-gnu \
-   BAUM_DESKTOP_SCREENSHOT=/oss/desktop/build/shot.png \
    xvfb-run -a node_modules/.bin/electron . --no-sandbox --enable-logging'
 ```
 
-`BAUM_DESKTOP_SCREENSHOT` applies only to an unpackaged app. It saves what the
-window shows a few seconds after each page load. `BAUM_DESKTOP_LOG_LINKS=1`,
-also only for an unpackaged app, logs the links the app would open instead of
-opening a browser. Stop the daemon afterwards with `baum daemon stop`.
+Stop the daemon afterwards with `baum daemon stop`.
 
 ## Development
 

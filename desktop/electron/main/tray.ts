@@ -116,12 +116,6 @@ export interface DaemonEvent {
   [key: string]: unknown;
 }
 
-/** Where a stream resumes after a reconnection. The controller owns one per
- *  attachment; the stream reader reads and updates `lastId`. */
-export interface StreamCursor {
-  lastId: number | string | undefined;
-}
-
 export interface StreamHandlers {
   /** The stream is open and receiving. */
   onOpen(): void;
@@ -133,7 +127,7 @@ export interface Daemon extends DaemonApi {
   /** Reads one connection of `/api/events` until it closes, calling the
    *  handlers; rejects when it cannot connect or breaks, resolves when it
    *  closes cleanly, and returns promptly once `signal` aborts. */
-  stream(handlers: StreamHandlers, signal: AbortSignal, cursor: StreamCursor): Promise<void>;
+  stream(handlers: StreamHandlers, signal: AbortSignal): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -665,8 +659,6 @@ export interface TrayEffects {
   notificationsSubmenu(): MenuItemSpec | undefined;
   /** The attachment changed: what the notifier read from the daemon is stale. */
   detachNotifications(): void;
-  /** A daemon event, for the notification worker. */
-  handleEvent(event: DaemonEvent, daemon: Daemon): void;
   autostart: {
     enabled(): boolean;
     set(enabled: boolean): void | Promise<void>;
@@ -682,7 +674,6 @@ export interface TrayUpdate {
   menu: MenuItemSpec[];
   /** The badge count; `undefined` clears it. */
   badge: number | undefined;
-  login: boolean;
 }
 
 export interface TrayOptions {
@@ -700,7 +691,6 @@ export class TrayController {
   private readonly settler: Settler;
   private readonly streamKick = new Kick();
   private readonly periodicKick = new Kick();
-  private readonly downWaiters = new Set<() => void>();
   private daemonNow: Daemon | undefined;
   private observed: Observed = { link: "connecting" };
   private generation = 0;
@@ -738,7 +728,6 @@ export class TrayController {
     this.streamAbort?.abort();
     this.streamKick.kick();
     this.periodicKick.kick();
-    for (const waiter of this.downWaiters) waiter();
   }
 
   /** A tray icon was created; whether the desktop shows it is asked again
@@ -768,28 +757,6 @@ export class TrayController {
       }
       await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
-  }
-
-  /** Sleeps between two health checks of the daemon: `short` normally, and up
-   *  to `long` while the tray's event stream is open and receiving (its pings
-   *  show the daemon alive; a daemon that dies closes it), ending early the
-   *  moment the stream goes down so a dead daemon is still noticed at once. */
-  healthPause(short: number, long: number): Promise<void> {
-    const wait = this.streamUp ? long : short;
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        this.downWaiters.delete(done);
-        resolve();
-      };
-      const timer = setTimeout(done, wait);
-      if (this.streamUp) this.downWaiters.add(done);
-    });
-  }
-
-  /** The attached daemon, while one is attached. */
-  daemon(): Daemon | undefined {
-    return this.daemonNow;
   }
 
   /** The main process attached to a daemon. */
@@ -869,11 +836,6 @@ export class TrayController {
     } catch {
       return undefined;
     }
-  }
-
-  /** Asks the poll to read the requests `dirty` names (a daemon event). */
-  wake(dirty: number): void {
-    this.settler.wake(dirty);
   }
 
   /** What a menu id does. */
@@ -1001,7 +963,6 @@ export class TrayController {
       tooltip: tooltip(view),
       menu: withNotifications(menuSpec(view, login, at), this.effects.notificationsSubmenu()),
       badge: badge(view),
-      login,
     });
   }
 
@@ -1023,7 +984,6 @@ export class TrayController {
 
   private setStreamUp(up: boolean): void {
     this.streamUp = up;
-    if (!up) for (const waiter of [...this.downWaiters]) waiter();
     this.armFallback();
   }
 
@@ -1085,8 +1045,6 @@ export class TrayController {
    *  missed meanwhile stays missed. */
   private async streamLoop(): Promise<void> {
     let attempt = 0;
-    let cursorGeneration = 0;
-    let cursor: StreamCursor = { lastId: undefined };
     while (!this.stopped) {
       const daemon = this.daemonNow;
       const generation = this.generation;
@@ -1094,10 +1052,6 @@ export class TrayController {
         attempt = 0;
         await this.streamKick.wait();
         continue;
-      }
-      if (cursorGeneration !== generation) {
-        cursorGeneration = generation;
-        cursor = { lastId: undefined };
       }
       const abort = new AbortController();
       this.streamAbort = abort;
@@ -1113,11 +1067,9 @@ export class TrayController {
             onEvent: (event) => {
               const dirty = dirtyBy(event.name);
               if (dirty !== Dirty.NONE) this.settler.wake(dirty);
-              this.effects.handleEvent(event, daemon);
             },
           },
           abort.signal,
-          cursor,
         );
       } catch (e) {
         failure = e;

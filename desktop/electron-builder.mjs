@@ -23,7 +23,7 @@ export default {
     // Not build/, which holds the bundled main process.
     buildResources: "macos",
   },
-  files: ["build/*.cjs", "dist/**/*", "icons/icon.png", "icons/tray/*.png"],
+  files: ["build/*.cjs", "dist/**/*", "icons/tray/*.png"],
   extraResources: [
     // The bundled baum, outside the asar archive so it can run:
     // bin/baum (bin/baum.exe on Windows), daemon.bundledCliPath.

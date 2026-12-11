@@ -9,7 +9,6 @@
 //
 // Whether setup ran and what the app installed live in the `setup` section
 // of `desktop.json` in the app's configuration directory.
-import { statSync } from "node:fs";
 import { type CommandName, type Handler, registerCommand } from "./commands.ts";
 import * as decode from "./decode.ts";
 import { type Elevate, systemPrompt } from "./elevation.ts";
@@ -31,8 +30,7 @@ import { loadSection, readSection, updateSection } from "./settings.ts";
 export const SETUP_PAGE = "setup.html";
 /** The bundled connecting screen. */
 export const CONNECTING_PAGE = "index.html";
-/** The menu item's id and label in the window's menu bar. */
-export const MENU_ID = "command-line-and-hooks";
+/** The menu item's label in the window's menu bar. */
 export const MENU_LABEL = "Command Line and Hooks…";
 
 /** `baum daemon login-path` runs the login shell (10 s at most) and the
@@ -569,7 +567,6 @@ export type SetupHandlers = Record<
   | "uninstall_hooks"
   | "update_hooks"
   | "choose_repository"
-  | "add_repository"
   | "review_settings"
   | "save_review_settings"
   | "github_connection"
@@ -834,26 +831,6 @@ export class Setup<L> {
     });
   }
 
-  /** Register one existing clone without changing its agent or Git hooks. */
-  private addRepository(path: string): Promise<Outcome> {
-    return this.busy.run(async () => {
-      let directory = false;
-      try {
-        directory = statSync(path).isDirectory();
-      } catch {}
-      if (!isAbsolute(path, this.platform) || !directory) {
-        throw new Error("Choose an existing repository folder using an absolute path.");
-      }
-      const out = await runBaum(
-        this.deps.app,
-        this.cliPath(),
-        ["internal", "repos", "add", "--", path],
-        LOGIN_PATH_TIMEOUT,
-      );
-      return { ok: out.ok, lines: [...out.stdout, ...out.stderr] };
-    });
-  }
-
   private async reviewSettings(): Promise<ReviewSettings> {
     const out = await runBaum(
       this.deps.app,
@@ -1020,7 +997,6 @@ export class Setup<L> {
             ? "Choose where to clone the repository"
             : "Choose a local GitHub repository",
         ),
-      add_repository: (a) => this.addRepository(args("add_repository", a).string("path")),
       review_settings: () => this.reviewSettings(),
       save_review_settings: (a) =>
         this.saveReviewSettings(

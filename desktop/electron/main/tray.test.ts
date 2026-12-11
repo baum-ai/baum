@@ -567,6 +567,7 @@ describe("the controller", () => {
     posts: string[];
     routes: unknown[];
     daemon: Daemon;
+    emit: (name: string) => void;
   }
 
   function rig(answers: Record<string, string>): Rig {
@@ -589,10 +590,10 @@ describe("the controller", () => {
       onNotificationMenu: () => {},
       notificationsSubmenu: () => undefined,
       detachNotifications: () => {},
-      handleEvent: () => {},
       autostart: { enabled: () => false, set: () => {} },
       apply: (u) => updates.push(u),
     };
+    let onEvent: ((event: { name: string }) => void) | undefined;
     const daemon: Daemon = {
       get: async (path) => {
         requests.push(path);
@@ -608,11 +609,14 @@ describe("the controller", () => {
         posts.push(`${path} ${body}`);
         return "{}";
       },
-      stream: (_handlers, signal) =>
-        new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve())),
+      stream: (handlers, signal) => {
+        onEvent = handlers.onEvent;
+        return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+      },
     };
     const controller = new TrayController(effects, { platform: "linux", log: () => {} });
-    return { controller, updates, requests, puts, posts, routes, daemon };
+    const emit = (name: string) => onEvent?.({ name });
+    return { controller, updates, requests, puts, posts, routes, daemon, emit };
   }
 
   const ANSWERS = {
@@ -656,13 +660,13 @@ describe("the controller", () => {
   });
 
   it("reads only the request an event names, and forces plan usage on a click", async () => {
-    const { controller, requests, daemon } = rig(ANSWERS);
+    const { controller, requests, daemon, emit } = rig(ANSWERS);
     controller.start();
     controller.attached(daemon);
     await vi.advanceTimersByTimeAsync(600);
     requests.length = 0;
-    controller.wake(dirtyBy("live"));
-    controller.wake(dirtyBy("job"));
+    emit("live");
+    emit("job");
     await vi.advanceTimersByTimeAsync(600);
     expect(requests).toEqual(["/api/live-sessions"]);
     requests.length = 0;

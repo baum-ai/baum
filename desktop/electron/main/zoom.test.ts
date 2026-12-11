@@ -126,7 +126,7 @@ describe("zoom commands", () => {
     origin: "http://127.0.0.1:4100",
   } as const;
 
-  it("report, set and step the level, applying it to the calling window", async () => {
+  it("report and set the level, applying it to the calling window", async () => {
     const applied: [unknown, number][] = [];
     registerZoomCommands({
       store: new ZoomStore(),
@@ -134,17 +134,9 @@ describe("zoom commands", () => {
     });
     expect(await dispatch("zoom_state", {}, settings)).toEqual({ level: 1, levels: LEVELS });
     expect(await dispatch("set_zoom", { level: 1.25 }, settings)).toBe(1.25);
-    expect(await dispatch("step_zoom", { direction: 1 }, settings)).toBe(1.5);
-    expect(await dispatch("step_zoom", { direction: 0 }, settings)).toBe(1);
-    expect(applied).toEqual([
-      ["main", 1.25],
-      ["main", 1.5],
-      ["main", 1],
-    ]);
+    expect(applied).toEqual([["main", 1.25]]);
     await expect(dispatch("set_zoom", { level: 3 }, settings)).rejects.toThrow(/not a zoom level/);
-    await expect(dispatch("step_zoom", { direction: "up" }, settings)).rejects.toThrow();
-    await expect(dispatch("step_zoom", { direction: 0.5 }, settings)).rejects.toThrow();
-    expect(applied).toHaveLength(3);
+    expect(applied).toHaveLength(1);
   });
 });
 
