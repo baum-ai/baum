@@ -40,8 +40,15 @@ const (
 	DefaultTailCacheBytes    = agentsessions.DefaultTailCacheBytes
 	DefaultDecodeBudgetBytes = agentsessions.DefaultDecodeBudgetBytes
 	BackgroundParallel       = agentsessions.BackgroundParallel
-	GenerationRunMarker      = agentsessions.GenerationRunMarker
 )
+
+// GenerationRunMarker starts the prompt of every agent run baum itself starts
+// to generate a review. Registered with agentsessions in init().
+const GenerationRunMarker = "<!-- baum:generation-run -->"
+
+// AppMessageLead is how a message the baum desktop app sends to a Claude Code
+// or OpenCode session opens. Registered with prompttext in init().
+const AppMessageLead = "Your user sent this from the baum desktop app, in place of typing it in this terminal:"
 
 // ErrUnbalanced reports a tree whose mapper could not account for every
 // record it read.

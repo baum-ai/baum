@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/baum-ai/agentsessions/prompttext"
+	"github.com/baum-ai/baum/sessions"
 )
 
 // Sender puts a message the user wrote in the app into one of its agent's
@@ -24,7 +24,7 @@ const maxMessage = 10000
 // fromBaum is how a message the app sends to Claude Code opens (ClaudeInbox),
 // so the agent knows its user sent it. Codex takes a queued message as the
 // user's own turn, so it gets the text alone.
-const fromBaum = prompttext.AppMessageLead
+const fromBaum = sessions.AppMessageLead
 
 // framed is a message as an agent receives it.
 func framed(text string) string { return fromBaum + "\n\n" + text }

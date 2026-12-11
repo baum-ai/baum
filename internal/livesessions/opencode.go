@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/opencodetranscript"
-	"github.com/baum-ai/agentsessions/prompttext"
+	"github.com/baum-ai/baum/sessions"
 )
 
 // openCodeStores are the OpenCode databases a session may be in, those beside
@@ -156,7 +156,7 @@ func readOpenCode(store, id string, scan *scanState) error {
 			}
 			// A message the app sent opens with the lead the agent is told;
 			// the person typed what follows it.
-			text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(data.Text), prompttext.AppMessageLead))
+			text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(data.Text), sessions.AppMessageLead))
 			if scan.prompt == "" {
 				scan.prompt = text
 			}

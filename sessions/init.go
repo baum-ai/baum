@@ -1,9 +1,11 @@
 package sessions
 
 import (
+	"github.com/baum-ai/agentsessions"
 	"github.com/baum-ai/agentsessions/collector"
 	"github.com/baum-ai/agentsessions/collector/model"
 	"github.com/baum-ai/agentsessions/metrics"
+	"github.com/baum-ai/agentsessions/prompttext"
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/internal/agentdirs"
 	"github.com/baum-ai/baum/internal/workstats"
@@ -19,4 +21,6 @@ func init() {
 	collector.SetClaudeConfigDirsProvider(func() []string { return agentdirs.Claude.All("") })
 	collector.SetCodexHomesProvider(func() []string { return agentdirs.Codex.All("") })
 	model.RegisterAgentRunDirPrefix(agent.RunDirPrefix)
+	agentsessions.RegisterGenerationRunMarker(GenerationRunMarker)
+	prompttext.RegisterLeadPrefix(AppMessageLead)
 }

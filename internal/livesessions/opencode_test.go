@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/opencodetranscript/opencodetest"
-	"github.com/baum-ai/agentsessions/prompttext"
 	"github.com/baum-ai/baum/internal/hookevents"
+	"github.com/baum-ai/baum/sessions"
 )
 
 const openCodeID = "ses_0001demo"
@@ -51,7 +51,7 @@ func TestOpenCodeTitleAndActivityComeFromItsStore(t *testing.T) {
 		opencodetest.Tool{Name: "lsp_hover", Input: map[string]string{}, Start: at.Add(8 * time.Second), End: at.Add(9 * time.Second)},
 	)
 	// A message the app sent: the person wrote what follows the lead.
-	store.User(openCodeID, prompttext.AppMessageLead+"\n\nAlso drop the old one", at.Add(10*time.Second))
+	store.User(openCodeID, sessions.AppMessageLead+"\n\nAlso drop the old one", at.Add(10*time.Second))
 
 	if got := titles(t, f)["opencode/"+openCodeID]; got != "Session "+openCodeID {
 		t.Fatalf("title %q", got)
@@ -159,7 +159,7 @@ func TestOpenCodeInboxHandsTheMessageToThePlugin(t *testing.T) {
 	if err := json.Unmarshal([]byte(<-taken), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Text != prompttext.AppMessageLead+"\n\nRun the tests" {
+	if body.Text != sessions.AppMessageLead+"\n\nRun the tests" {
 		t.Fatalf("text %q", body.Text)
 	}
 	if expires := time.UnixMilli(body.Expires); expires.Before(start) || expires.After(start.Add(3*time.Second)) {

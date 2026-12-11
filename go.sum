@@ -4,8 +4,8 @@ github.com/MakeNowJust/heredoc v1.0.0 h1:cXCdzVdstXyiTqTvfqk9SDHpKNjxuom+DOlyEeQ
 github.com/MakeNowJust/heredoc v1.0.0/go.mod h1:mG5amYoWBHf8vpLOuehzbGGw0EHxpZZ6lCpQ4fNJ8LE=
 github.com/baum-ai/agentcmd v0.2.0 h1:+FLuA7FAGNaV0fLuDxNnnjs66ZTIPDEy6gfI4AKPeRo=
 github.com/baum-ai/agentcmd v0.2.0/go.mod h1:agCW0SMEsW44PUWYFL95vq9AIKtL3YgfrWQdeUOIr3E=
-github.com/baum-ai/agentsessions v0.1.0 h1:K6sgI95ekvtTh11AdTJ4Lg3J0ciWX8ozHcSXz2VjYoM=
-github.com/baum-ai/agentsessions v0.1.0/go.mod h1:z2p7E1Kkmf1/qsgMmaVk2Hnk4Vf7Yb9Pvug06QoEA9A=
+github.com/baum-ai/agentsessions v0.3.0 h1:N3/0/5NEZerLpsXenhpWevNBPwtSYWw0xJZgAec43as=
+github.com/baum-ai/agentsessions v0.3.0/go.mod h1:z2p7E1Kkmf1/qsgMmaVk2Hnk4Vf7Yb9Pvug06QoEA9A=
 github.com/baum-ai/goredact v0.5.0 h1:rDx0EPS3Uj4zKh/Su6TVOln/42btdaEn+jRX00fyfxM=
 github.com/baum-ai/goredact v0.5.0/go.mod h1:Oa1ch8d8lECmn+z3Baej/T1RvoFM1oWOlig6AiEzduA=
 github.com/cli/go-gh/v2 v2.16.1 h1:t8s29LToBmYjXeDXUnK7Wdm7NkYSyzGZK3t4Doa6GX0=
