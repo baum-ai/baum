@@ -102,3 +102,65 @@ func TestFindSessionsSince(t *testing.T) {
 		t.Fatalf("expected 0 sessions after future Since, got %d", len(none))
 	}
 }
+
+func TestFindSessionsSinceIncludesNewerDescendantSubagent(t *testing.T) {
+	base := t.TempDir()
+	appDir := filepath.Join(base, "antigravity-cli")
+	repoDir := filepath.Join(base, "my-repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seedAppDir(t, appDir, repoDir)
+
+	// Make the root summary and root transcript old, while the child subagent
+	// has newer activity past the Since cutoff.
+	oldTime := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	cutoff := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
+	newTime := time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)
+
+	db, err := sql.Open("sqlite", filepath.Join(appDir, antigravitytranscript.SummaryDBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE conversation_summaries SET last_modified_time = '2026-12-11 15:00:00+00:00' WHERE conversation_id = 'conv-root'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE conversation_summaries SET last_modified_time = '2026-12-11 17:00:00+00:00' WHERE conversation_id = 'conv-child'`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	rootPath := filepath.Join(appDir, "brain", "conv-root", ".system_generated", "logs", "transcript_full.jsonl")
+	childPath := filepath.Join(appDir, "brain", "conv-child", ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.Chtimes(rootPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(childPath, newTime, newTime); err != nil {
+		t.Fatal(err)
+	}
+
+	found, _, err := FindSessionsSince([]string{appDir}, []string{repoDir}, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].SessionID != "conv-root" {
+		t.Fatalf("FindSessionsSince dropped tree with newer child: %+v", found)
+	}
+	if found[0].ModifiedAt.Before(newTime) {
+		t.Fatalf("ModifiedAt = %v, want >= %v", found[0].ModifiedAt, newTime)
+	}
+
+	all, err := AllSessions([]string{appDir}, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundRoot := false
+	for _, s := range all {
+		if s.SessionID == "conv-root" {
+			foundRoot = true
+		}
+	}
+	if !foundRoot {
+		t.Fatalf("AllSessions dropped tree with newer child: %+v", all)
+	}
+}

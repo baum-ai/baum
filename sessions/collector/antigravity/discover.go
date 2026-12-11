@@ -115,10 +115,7 @@ func FindSessionsSince(storePaths, roots []string, since time.Time) ([]model.Ses
 		if transcriptPath == "" {
 			continue
 		}
-		modifiedAt := summary.LastModifiedAt
-		if info, err := os.Stat(transcriptPath); err == nil && info.ModTime().UTC().After(modifiedAt) {
-			modifiedAt = info.ModTime().UTC()
-		}
+		modifiedAt := treeModifiedAt(summary, transcriptPath, ownerDir, appDirs, children)
 		if !since.IsZero() && !modifiedAt.IsZero() && modifiedAt.Before(since) {
 			continue
 		}
@@ -174,10 +171,7 @@ func AllSessions(storePaths []string, since time.Time) ([]model.Session, error) 
 		if transcriptPath == "" {
 			continue
 		}
-		modifiedAt := summary.LastModifiedAt
-		if info, err := os.Stat(transcriptPath); err == nil && info.ModTime().UTC().After(modifiedAt) {
-			modifiedAt = info.ModTime().UTC()
-		}
+		modifiedAt := treeModifiedAt(summary, transcriptPath, ownerDir, appDirs, children)
 		if !since.IsZero() && !modifiedAt.IsZero() && modifiedAt.Before(since) {
 			continue
 		}
@@ -303,6 +297,44 @@ func loadMergedSummaries(appDirs []string) (map[string]*antigravitytranscript.Su
 	return merged, children, report
 }
 
+// treeModifiedAt returns the latest modification time across root, its
+// transcript file, and every descendant subagent's summary and transcript file,
+// without decoding any JSONL files.
+func treeModifiedAt(
+	root *antigravitytranscript.Summary,
+	rootPath, ownerDir string,
+	appDirs []string,
+	children map[string][]*antigravitytranscript.Summary,
+) time.Time {
+	latest := root.LastModifiedAt
+	if info, err := os.Stat(rootPath); err == nil && info.ModTime().UTC().After(latest) {
+		latest = info.ModTime().UTC()
+	}
+	seen := map[string]bool{root.ID: true}
+	queue := []string{root.ID}
+	searchDirs := append([]string{ownerDir}, appDirs...)
+	for len(queue) > 0 {
+		parentID := queue[0]
+		queue = queue[1:]
+		for _, child := range children[parentID] {
+			if seen[child.ID] {
+				continue
+			}
+			seen[child.ID] = true
+			if child.LastModifiedAt.After(latest) {
+				latest = child.LastModifiedAt
+			}
+			if childPath, _ := antigravitytranscript.FindTranscript(searchDirs, child.ID); childPath != "" {
+				if info, err := os.Stat(childPath); err == nil && info.ModTime().UTC().After(latest) {
+					latest = info.ModTime().UTC()
+				}
+			}
+			queue = append(queue, child.ID)
+		}
+	}
+	return latest
+}
+
 func buildTree(
 	root *antigravitytranscript.Summary,
 	rootPath, ownerDir, workingDir string,
@@ -358,6 +390,9 @@ func buildTree(
 			steps, err := antigravitytranscript.DecodeFile(childPath)
 			if err != nil {
 				continue
+			}
+			if child.LastModifiedAt.After(latestMod) {
+				latestMod = child.LastModifiedAt
 			}
 			if info, err := os.Stat(childPath); err == nil && info.ModTime().UTC().After(latestMod) {
 				latestMod = info.ModTime().UTC()
