@@ -2,7 +2,7 @@ import { cn, FOCUS_RING } from "./classnames";
 
 /** The shared primitives' class recipes, for an element that cannot be the
  *  component itself (a native select, a dialog opened with `showModal()`, the
- *  app's own menu). The components are in `field.tsx`, `dialog-shell.tsx`,
+ *  app's own menu). The components are in `dialog-shell.tsx`,
  *  `list-row.tsx`, `menu.tsx` and `section-label.tsx`. */
 
 // ---- Field ----
@@ -25,8 +25,6 @@ const SELECT =
 export function fieldClassName({ kind = "input" }: { kind?: FieldKind } = {}) {
   return cn(FIELD_BASE, FOCUS_RING, kind === "select" && SELECT);
 }
-
-export const FIELD_LABEL = "flex flex-col gap-[0.35rem] text-xs font-medium text-secondary";
 
 // ---- Dialog ----
 

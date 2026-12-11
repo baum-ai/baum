@@ -52,11 +52,6 @@ export function clampWidth(
   return Math.min(Math.max(Math.round(width), limits.min), ceiling);
 }
 
-/** `clampWidth` for the conversation pane. */
-export function clampPaneWidth(width: number, available = Number.POSITIVE_INFINITY): number {
-  return clampWidth(width, CONVERSATION_LIMITS, available);
-}
-
 /** The reader's split: what they chose, and what the row can currently show.
  *
  *  The two are kept apart on purpose. Fitting a remembered 700px pane into a

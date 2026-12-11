@@ -56,12 +56,6 @@ export function formatShare(value: number | null | undefined, digits = 0): strin
   return `${oneDecimal.format(percent)}%`;
 }
 
-export function formatDelta(value: number | null | undefined, digits = 0): string {
-  if (value == null || !Number.isFinite(value)) return EM_DASH;
-  const sign = value > 0 ? "+" : "";
-  return `${sign}${formatShare(value, digits)}`;
-}
-
 /** Money is never abbreviated below a dollar: "$0.4k" hides the interesting part
  *  of a cost figure, which is usually its order of magnitude near zero.
  *

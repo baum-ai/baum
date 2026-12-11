@@ -120,9 +120,7 @@ export type HistoryView = ReturnType<typeof useHistoryView>;
  *  review does not depend on which version they are looking at. */
 export type ReviewChecks = {
   renderSection: (section: { id: string; label: string }) => ReactNode;
-  renderRisk: (risk: TriageRisk) => ReactNode;
   sectionRead: (id: string) => boolean;
-  riskRead: (risk: TriageRisk) => boolean;
   /** Leaves the "3 of 6" out of the Changes row's name while the host cannot
    *  vouch for it; the bar under the row stays. */
   hideSectionProgress?: boolean;

@@ -760,9 +760,7 @@ describe("ReviewViewer with host slots", () => {
           header={{ approval: <span>Approved</span>, statistics: <p>12 files</p> }}
           checks={{
             renderSection: ({ id }) => <input type="checkbox" aria-label={`Read ${id}`} />,
-            renderRisk: () => null,
             sectionRead: (id) => id === "sec_retry",
-            riskRead: () => false,
           }}
           renderSectionAside={(id) => <p>Approvers of {id}</p>}
           files={{
@@ -1161,9 +1159,7 @@ describe("ReviewViewer with sections that lack their details", () => {
           document={withoutDetails("pending")}
           checks={{
             renderSection: ({ id }) => <input type="checkbox" aria-label={`Read ${id}`} />,
-            renderRisk: () => null,
             sectionRead: () => false,
-            riskRead: () => false,
           }}
           renderSectionAside={(id) => <p>Approvers of {id}</p>}
           conversation={(place) => <p>Discussing {place.viewedSectionId}</p>}

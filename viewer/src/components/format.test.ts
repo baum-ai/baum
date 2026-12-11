@@ -7,7 +7,6 @@ import {
   formatCompact,
   formatCount,
   formatDate,
-  formatDelta,
   formatDuration,
   formatHours,
   formatSHA,
@@ -44,11 +43,10 @@ describe("format helpers", () => {
     expect(formatCount(0)).toBe("0");
   });
 
-  it("formats compact values, shares, deltas, and durations", () => {
+  it("formats compact values, shares, and durations", () => {
     expect(formatCompact(999)).toBe("999");
     expect(formatCompact(1200)).toMatch(/1[.,]2K/i);
     expect(formatShare(0.125, 1)).toMatch(/12[.,]5%/);
-    expect(formatDelta(0.2)).toBe("+20%");
     expect(formatDuration(59)).toBe("59s");
     expect(formatDuration(60)).toBe("1m");
     expect(formatDuration(5400)).toMatch(/1[.,]5h/);

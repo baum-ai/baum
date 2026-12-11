@@ -5,8 +5,7 @@ import type { ReactNode } from "react";
  *  Hand-drawn rather than a dependency: the whole need is a dozen glyphs, GitHub's
  *  mark is the one filled exception (`GitHubIcon`), and an
  *  off-the-shelf set on a 24-unit grid at 2px reads visibly heavier than the
- *  rest of this interface. `public/icons.svg` cannot be reused — its fills are
- *  hard-coded, so it has no way to express "tertiary when inactive".
+ *  rest of this interface.
  *
  *  One grid (16), one stroke weight (1.5), and `currentColor` throughout.
  *  Colour is deliberately not a prop: an icon inherits from the row it sits in,
