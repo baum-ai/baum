@@ -22,6 +22,16 @@ var codex []byte
 //go:embed baum-opencode/baum.js
 var OpenCode []byte
 
+// AntigravityManifest and AntigravityHooks are baum's Antigravity plugin
+// files, written into ~/.gemini/config/plugins/baum by
+// `baum hooks install --user --agent antigravity`.
+//
+//go:embed baum-antigravity/plugin.json
+var AntigravityManifest []byte
+
+//go:embed baum-antigravity/hooks.json
+var AntigravityHooks []byte
+
 // openCodeVersion is the first line of an OpenCode plugin file baum wrote.
 var openCodeVersion = regexp.MustCompile(`\A// baum-opencode-plugin (\d+\.\d+\.\d+)\r?\n`)
 
@@ -35,13 +45,13 @@ func OpenCodeVersion(file []byte) string {
 }
 
 // Version is the plugin version this build shipped for agent ("claude-code",
-// "codex" or "opencode"), or "" for any other agent. The marketplace has at
+// "codex", "opencode" or "antigravity"), or "" for any other agent. The marketplace has at
 // least this version; it may have a newer one.
 func Version(agent string) string {
 	if agent == "opencode" {
 		return OpenCodeVersion(OpenCode)
 	}
-	manifest := map[string][]byte{"claude-code": claudeCode, "codex": codex}[agent]
+	manifest := map[string][]byte{"claude-code": claudeCode, "codex": codex, "antigravity": AntigravityManifest}[agent]
 	var m struct {
 		Version string `json:"version"`
 	}

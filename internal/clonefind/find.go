@@ -18,6 +18,7 @@ import (
 	"github.com/baum-ai/baum/internal/hookevents"
 	"github.com/baum-ai/baum/internal/scanskip"
 	"github.com/baum-ai/baum/sessions/collector"
+	"github.com/baum-ai/baum/sessions/collector/antigravity"
 	"github.com/baum-ai/baum/sessions/collector/claudecode"
 	"github.com/baum-ai/baum/sessions/collector/codex"
 	"github.com/baum-ai/baum/sessions/collector/cursor"
@@ -294,6 +295,12 @@ func (f *finder) agentDirs(ctx context.Context) []agentDir {
 				}
 			case vendors.OpenCode:
 				if found, err := opencode.SessionWorkingDirs(store.Path); err == nil {
+					for _, session := range found {
+						note(session.WorkingDir, session.ModifiedAt)
+					}
+				}
+			case vendors.Antigravity:
+				if found, err := antigravity.SessionWorkingDirs(store.Path); err == nil {
 					for _, session := range found {
 						note(session.WorkingDir, session.ModifiedAt)
 					}

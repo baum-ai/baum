@@ -75,7 +75,7 @@ sessions kept there.`, Args: cobra.NoArgs,
 			if len(agents) == 0 {
 				agents = detectedUserHookAgents()
 				if len(agents) == 0 {
-					return errors.New("no supported coding-agent CLI on PATH; install/update Claude Code, Codex or OpenCode, then retry")
+					return errors.New("no supported coding-agent CLI on PATH; install/update Claude Code, Codex, OpenCode or Antigravity, then retry")
 				}
 			}
 			return changeUserHooks(cmd.Context(), agents, action, stdout, stderr)
@@ -224,8 +224,8 @@ agent: inspect its hooks UI. This does not edit hook settings.`, Args: cobra.NoA
 					state = "installed, disabled"
 				case s.Installed:
 					state = "installed, enabled (review hook trust in agent)"
-					// OpenCode runs every plugin in its folder; it has no trust.
-					if s.Agent == "opencode" {
+					// OpenCode and Antigravity load discovered plugins without a separate trust step.
+					if s.Agent == "opencode" || s.Agent == "antigravity" {
 						state = "installed, enabled"
 					}
 					if s.Trust != nil {
@@ -258,8 +258,8 @@ func userHooksStatuses(ctx context.Context) []userHooksStatus {
 	for _, agent := range agentplugins.Agents() {
 		s := userHooksStatus{Agent: agent, Name: agentDisplayName(agent), Plugin: agentplugins.Plugin}
 		s.ConfigDir = otherAgentDir(agent)
-		binary, err := lookPath(agentplugins.Binary(agent))
-		s.Detected = err == nil
+		binary, detected := detectAgentBinary(agent)
+		s.Detected = detected
 		if cli, ok := agentcli.Lookup(agent); ok && s.Detected {
 			s.CLIPath, s.MinimumVersion, s.Recorded = binary, cli.Minimum, record.Holds(binary)
 			if version, err := agentVersion(ctx, binary); err == nil {
@@ -406,10 +406,19 @@ func updatableUserHookAgents(ctx context.Context) []string {
 	return agents
 }
 
+func detectAgentBinary(agent string) (string, bool) {
+	for _, bin := range agentplugins.Binaries(agent) {
+		if path, err := lookPath(bin); err == nil {
+			return path, true
+		}
+	}
+	return "", false
+}
+
 func detectedUserHookAgents() []string {
 	var agents []string
 	for _, agent := range agentplugins.Agents() {
-		if _, err := lookPath(agentplugins.Binary(agent)); err == nil {
+		if _, ok := detectAgentBinary(agent); ok {
 			agents = append(agents, agent)
 		}
 	}
@@ -437,8 +446,11 @@ func agentDisplayName(slug string) string {
 	if agent, ok := agentcli.Lookup(slug); ok {
 		return agent.Name
 	}
-	if slug == "opencode" {
+	switch slug {
+	case "opencode":
 		return "OpenCode"
+	case "antigravity":
+		return "Antigravity"
 	}
 	return slug
 }

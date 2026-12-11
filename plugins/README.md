@@ -2,7 +2,8 @@
 
 The public [baum repository](https://github.com/baum-ai/baum) is a Git
 marketplace for versioned Claude Code and Codex lifecycle-hook plugins, and
-holds baum's OpenCode plugin (see [OpenCode](#opencode)). This
+holds baum's OpenCode and Antigravity plugins (see [OpenCode](#opencode) and
+[Antigravity](#antigravity)). This
 directory and both catalogs are published from the monorepo's `oss/` subtree:
 paths resolve from the public repository root. Plugins contain only hooks;
 they install no binary, skills, MCP servers, credentials or daemon.
@@ -199,6 +200,23 @@ from the app. A server that goes away closes it too, on any OS. The call
 also ends after an hour. It is started like the other calls (the same dispatcher,
 `BAUM` folder on PATH, and nothing without `sh`), so where it cannot run
 OpenCode's dialog alone answers.
+
+## Antigravity
+
+`baum-antigravity/` holds baum's embedded Antigravity plugin (`plugin.json` and
+`hooks.json`), which `baum hooks install --user --agent antigravity` installs
+into `~/.gemini/config/plugins/baum/`. Both Antigravity desktop and `agy` CLI
+load it automatically on new sessions.
+
+| Antigravity event | baum event |
+| --- | --- |
+| `SessionStart` | `session-start` |
+| `PreInvocation` | `user-prompt-submit` |
+| `PostToolUse` (`*`) | `post-tool-use` |
+| `Stop` | `stop` |
+
+`TestAntigravityPluginMatchesUserWideHooks` checks the shipped manifest and
+hook definitions against `agenthookdefs`.
 
 ## Supported agent versions
 

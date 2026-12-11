@@ -1,0 +1,5 @@
+{
+  "name": "baum",
+  "version": "1.0.0",
+  "description": "Reports Antigravity and agy sessions to the local baum daemon."
+}

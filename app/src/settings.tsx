@@ -1810,11 +1810,18 @@ const checkingAgents = [
   { agent: "claude-code", name: "Claude Code" },
   { agent: "codex", name: "Codex" },
   { agent: "opencode", name: "OpenCode" },
+  { agent: "antigravity", name: "Antigravity" },
 ];
 
 /** The logo of an agent whose hooks the panel shows. */
 const hookBrand = (agent: string): Brand =>
-  agent === "codex" ? "openai" : agent === "opencode" ? "opencode" : "claude";
+  agent === "codex"
+    ? "openai"
+    : agent === "opencode"
+      ? "opencode"
+      : agent === "antigravity"
+        ? "antigravity"
+        : "claude";
 
 function AgentHooksPanel({ setup }: { setup: DesktopSetup }) {
   const { view, busy, doing, run, display } = setup;

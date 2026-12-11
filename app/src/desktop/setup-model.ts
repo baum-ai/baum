@@ -175,6 +175,8 @@ export function agentHookNote(agent: Agent) {
   // service outlives the terminal UI.
   if (agent.agent === "opencode")
     return "OpenCode loads the plugin when it starts. Run opencode service restart if its background service is running.";
+  if (agent.agent === "antigravity")
+    return "Antigravity and agy load the plugin when a new session starts.";
   if (agent.agent === "codex") {
     if (agent.trust?.state === "trusted") return "Codex hooks are approved.";
     if (agent.trust?.state === "missing" && agentUpdatable(agent))

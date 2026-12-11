@@ -30,14 +30,15 @@ func run(args []string) int {
 	codex := flags.String("codex", "", "a Codex rollout or Codex home (~/.codex)")
 	cursor := flags.String("cursor", "", "a Cursor store (state.vscdb)")
 	opencode := flags.String("opencode", "", "an OpenCode store (opencode.db) or OpenCode's data directory")
+	antigravity := flags.String("antigravity", "", "an Antigravity app data directory (~/.gemini/antigravity, ~/.gemini/antigravity-cli) or ~/.gemini")
 	since := flags.Duration("since", 0, "only sessions modified within this long (0: all)")
 	scripted := flags.Bool("scripted", false, "check each session as a run of the agent matrix's scripted prompt")
 	asJSON := flags.Bool("json", false, "print the results as JSON")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *claude == "" && *codex == "" && *cursor == "" && *opencode == "" {
-		fmt.Fprintln(os.Stderr, "transcriptcheck: name at least one of -claude, -codex, -cursor and -opencode")
+	if *claude == "" && *codex == "" && *cursor == "" && *opencode == "" && *antigravity == "" {
+		fmt.Fprintln(os.Stderr, "transcriptcheck: name at least one of -claude, -codex, -cursor, -opencode and -antigravity")
 		return 2
 	}
 	var after time.Time
@@ -56,6 +57,7 @@ func run(args []string) int {
 		{vendors.Codex, *codex, transcriptcheck.CodexSessions},
 		{vendors.Cursor, *cursor, transcriptcheck.CursorSessions},
 		{vendors.OpenCode, *opencode, transcriptcheck.OpenCodeSessions},
+		{vendors.Antigravity, *antigravity, transcriptcheck.AntigravitySessions},
 	} {
 		if source.path == "" {
 			continue

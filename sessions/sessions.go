@@ -35,7 +35,7 @@ import (
 const Entire vendors.Slug = "entire"
 
 // Sources lists every source Load reads, in the order it reads them.
-var Sources = []vendors.Slug{vendors.ClaudeCode, vendors.Codex, vendors.Cursor, vendors.OpenCode, Entire}
+var Sources = []vendors.Slug{vendors.ClaudeCode, vendors.Codex, vendors.Cursor, vendors.OpenCode, vendors.Antigravity, Entire}
 
 // ParseSource accepts a source slug as typed on the command line.
 func ParseSource(name string) (vendors.Slug, error) {
@@ -43,7 +43,7 @@ func ParseSource(name string) (vendors.Slug, error) {
 	if slices.Contains(Sources, slug) {
 		return slug, nil
 	}
-	return "", fmt.Errorf("unknown vendor %q; use one of claude_code, codex, cursor, opencode, entire", name)
+	return "", fmt.Errorf("unknown vendor %q; use one of claude_code, codex, cursor, opencode, antigravity, entire", name)
 }
 
 // Options narrows what Load reads. Zero values mean everything.
@@ -68,10 +68,11 @@ type Options struct {
 	// mapped, and Entire sessions with other IDs are dropped.
 	SessionIDs []string
 	// Store overrides, mainly for tests. Empty means the vendor default.
-	ClaudeProjectsDir  string
-	CodexSessionsDir   string
-	CursorStorePaths   []string
-	OpenCodeStorePaths []string
+	ClaudeProjectsDir     string
+	CodexSessionsDir      string
+	CursorStorePaths      []string
+	OpenCodeStorePaths    []string
+	AntigravityStorePaths []string
 }
 
 func (o Options) wants(source vendors.Slug) bool {
@@ -215,14 +216,15 @@ func Discover(ctx context.Context, dir string, opts Options) (*Discovery, error)
 		}
 	}
 	found, scan, err := collector.FindSessions(dir, collector.FindOptions{
-		ClaudeProjectsDir:  opts.ClaudeProjectsDir,
-		CodexSessionsDir:   opts.CodexSessionsDir,
-		CursorStorePaths:   opts.CursorStorePaths,
-		OpenCodeStorePaths: opts.OpenCodeStorePaths,
-		PreviousPaths:      opts.PreviousPaths,
-		CheckoutParents:    opts.CheckoutParents,
-		Worktrees:          d.worktrees,
-		Since:              opts.Since,
+		ClaudeProjectsDir:     opts.ClaudeProjectsDir,
+		CodexSessionsDir:      opts.CodexSessionsDir,
+		CursorStorePaths:      opts.CursorStorePaths,
+		OpenCodeStorePaths:    opts.OpenCodeStorePaths,
+		AntigravityStorePaths: opts.AntigravityStorePaths,
+		PreviousPaths:         opts.PreviousPaths,
+		CheckoutParents:       opts.CheckoutParents,
+		Worktrees:             d.worktrees,
+		Since:                 opts.Since,
 	})
 	if err != nil {
 		return nil, err
@@ -467,7 +469,7 @@ func mapCtx(ctx context.Context, s collector.Session) (*session.Graph, []string,
 		defer decodeObserver(cost)()
 	}
 	workstats.Inc("sessions.map.decodes." + string(s.Source))
-	if s.Source == vendors.Cursor || s.Source == vendors.OpenCode {
+	if s.Source == vendors.Cursor || s.Source == vendors.OpenCode || s.Source == vendors.Antigravity {
 		// Transcript files count the bytes they read (tailCache).
 		workstats.Add("sessions.map.decoded_bytes", cost)
 	}

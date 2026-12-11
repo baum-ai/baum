@@ -131,6 +131,42 @@ func TestOpenCodePluginMatchesUserWideHooks(t *testing.T) {
 	}
 }
 
+func TestAntigravityPluginMatchesUserWideHooks(t *testing.T) {
+	plugin := filepath.Join("..", "..", "plugins", "baum-antigravity")
+	var manifest struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	readPluginJSON(t, filepath.Join(plugin, "plugin.json"), &manifest)
+	if manifest.Name != "baum" || manifest.Version == "" {
+		t.Fatalf("manifest = %+v", manifest)
+	}
+	settings, ok := LookupUserWide("antigravity")
+	if !ok || len(settings.Placements) == 0 {
+		t.Fatal("no Antigravity definitions")
+	}
+	expected := map[string][]any{}
+	for _, p := range settings.Placements {
+		handler := map[string]any{"type": "command", "command": UserDispatcher("antigravity", p.Event)}
+		if p.Timeout != 0 {
+			handler["timeout"] = float64(p.Timeout)
+		}
+		if p.Matcher != nil {
+			expected[p.HookEvent] = append(expected[p.HookEvent], map[string]any{
+				"matcher": *p.Matcher,
+				"hooks":   []any{handler},
+			})
+		} else {
+			expected[p.HookEvent] = append(expected[p.HookEvent], handler)
+		}
+	}
+	var hooks map[string]map[string][]any
+	readPluginJSON(t, filepath.Join(plugin, "hooks.json"), &hooks)
+	if !reflect.DeepEqual(hooks["baum"], expected) {
+		t.Fatalf("Antigravity plugin hooks differ from contract: got %#v want %#v", hooks["baum"], expected)
+	}
+}
+
 func readPluginJSON(t *testing.T, path string, target any) {
 	t.Helper()
 	b, err := os.ReadFile(path)

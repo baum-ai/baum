@@ -91,6 +91,16 @@ var userWide = map[string]UserWide{
 			{Event: "app-request", HookEvent: "form.created"},
 		},
 	},
+	// Antigravity (desktop app, IDE and agy CLI) loads global plugins from
+	// ~/.gemini/config/plugins/<name>/{plugin.json,hooks.json}.
+	"antigravity": {
+		Placements: []Placement{
+			{Event: "session-start", HookEvent: "SessionStart", Timeout: 10},
+			{Event: "user-prompt-submit", HookEvent: "PreInvocation", Timeout: 10},
+			{Event: "post-tool-use", HookEvent: "PostToolUse", Matcher: matcher("*"), Timeout: 10},
+			{Event: "stop", HookEvent: "Stop", Timeout: 10},
+		},
+	},
 }
 
 // LookupUserWide returns an agent's user-wide hook settings: Claude Code's

@@ -118,10 +118,11 @@ func build(t *testing.T, trailer string, files []string) Fixture {
 	return Fixture{
 		Repo: repo, Base: baseOID, Head: second, Commits: []string{first, second}, Flags: flags,
 		Store: sessions.Options{
-			ClaudeProjectsDir:  claudeDir,
-			CodexSessionsDir:   filepath.Join(base, "codex", "sessions"),
-			CursorStorePaths:   []string{filepath.Join(base, "absent.vscdb")},
-			OpenCodeStorePaths: []string{filepath.Join(base, "absent-opencode")},
+			ClaudeProjectsDir:     claudeDir,
+			CodexSessionsDir:      filepath.Join(base, "codex", "sessions"),
+			CursorStorePaths:      []string{filepath.Join(base, "absent.vscdb")},
+			OpenCodeStorePaths:    []string{filepath.Join(base, "absent-opencode")},
+			AntigravityStorePaths: []string{filepath.Join(base, "absent-antigravity")},
 		},
 	}
 }

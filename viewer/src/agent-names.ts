@@ -1,6 +1,7 @@
 /** Product names for the coding-agent harnesses a session can name, by the
  *  vendor slug the document records. */
 const HARNESS_NAMES: Record<string, string> = {
+  antigravity: "Antigravity",
   claude_code: "Claude Code",
   codex: "Codex",
   cursor: "Cursor",

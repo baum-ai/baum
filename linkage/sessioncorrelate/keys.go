@@ -30,6 +30,9 @@ var vendorKeys = map[string]attributeKeys{
 	// OpenCode keeps its working directory on the session row, not as an
 	// attribute, and records no branch.
 	"opencode": {},
+	// Antigravity keeps its working directory on the session row, not as an
+	// attribute, and records no branch.
+	"antigravity": {},
 }
 
 // keysFor falls back to the union of every vendor's spellings for a slug the

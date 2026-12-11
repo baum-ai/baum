@@ -824,8 +824,13 @@ export class Setup<L> {
     return this.busy.run(async () => {
       const args = ["hooks", action, "--user"];
       if (agent !== null) {
-        if (agent !== "codex" && agent !== "claude-code" && agent !== "opencode") {
-          throw new Error("Choose Codex, Claude Code or OpenCode.");
+        if (
+          agent !== "codex" &&
+          agent !== "claude-code" &&
+          agent !== "opencode" &&
+          agent !== "antigravity"
+        ) {
+          throw new Error("Choose Codex, Claude Code, OpenCode or Antigravity.");
         }
         args.push("--agent", agent);
       }

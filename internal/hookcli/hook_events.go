@@ -59,7 +59,16 @@ const (
 
 // payloadIdentifiers are the members of an agent hook's payload its event
 // keeps; agentSession keeps the last two for a notification only.
-var payloadIdentifiers = []string{"session_id", "conversation_id", "transcript_path", "cwd", "hook_event_name", "source", "reason", "agent_id", "notification_type", "message"}
+var payloadIdentifiers = []string{
+	"session_id", "conversation_id", "conversationId",
+	"transcript_path", "transcriptPath",
+	"cwd",
+	"hook_event_name", "hookEventName",
+	"source",
+	"reason", "terminationReason",
+	"agent_id",
+	"notification_type", "message",
+}
 
 // notificationEvent is Claude Code's Notification hook, the one event whose
 // event keeps the text the agent showed its user.
@@ -188,12 +197,12 @@ func agentSession(event string, fields map[string]string) *hookevents.Session {
 		return ""
 	}
 	session := &hookevents.Session{
-		ID:             text("session_id", "conversation_id"),
-		TranscriptPath: text("transcript_path"),
+		ID:             text("session_id", "conversation_id", "conversationId"),
+		TranscriptPath: text("transcript_path", "transcriptPath"),
 		Cwd:            text("cwd"),
-		HookEvent:      text("hook_event_name"),
+		HookEvent:      text("hook_event_name", "hookEventName"),
 		Source:         text("source"),
-		Reason:         text("reason"),
+		Reason:         text("reason", "terminationReason"),
 		AgentID:        text("agent_id"),
 	}
 	if event == notificationEvent {

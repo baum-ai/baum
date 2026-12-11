@@ -80,8 +80,9 @@ so each `tools.exec_command({...})` call is a command with its own `workdir`
 and no `cd` carried between them. A command or workdir the program builds at
 run time (a template, a variable, a shorthand `{workdir}`, a spread or
 computed key) gives no evidence. Another tool marked as a command is read as
-shell from its `command` or `cmd` field: OpenCode's `shell` among them, whose
-`command` is one string where Codex's `shell` takes an argv. Only commands that run count, in a
+shell from its `command`, `cmd` or `CommandLine` field: OpenCode's `shell`
+(whose `command` is one string where Codex's `shell` takes an argv) and
+Antigravity's `run_command` (`CommandLine`) among them. Only commands that run count, in a
 command substitution or a script fed to a shell too, never quoted text or a
 heredoc that is only data, and a script that does not parse gives no
 evidence. A `cd` or `pushd` to a literal path moves the directory within its

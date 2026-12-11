@@ -6,6 +6,7 @@ import { BRAND_ARTWORK } from "./components/brand-artwork";
 describe("brand mark colours", () => {
   it("defines an artwork color for every brand", () => {
     const brands = [
+      "antigravity",
       "claude",
       "cursor",
       "deepseek",
@@ -28,6 +29,9 @@ describe("harnessBrand", () => {
     expect(harnessBrand("pi")).toBe("pi");
     expect(harnessBrand("opencode")).toBe("opencode");
     expect(harnessBrand("OpenCode")).toBe("opencode");
+    expect(harnessBrand("antigravity")).toBe("antigravity");
+    expect(harnessBrand("Antigravity")).toBe("antigravity");
+    expect(harnessBrand("agy")).toBe("antigravity");
     expect(harnessBrand("gemini_cli")).toBe("gemini");
   });
 

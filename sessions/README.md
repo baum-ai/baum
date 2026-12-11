@@ -1,7 +1,7 @@
 # Session ingestion
 
 This directory owns transcript readers, session mapping, accounting and local
-collection for Claude Code, Codex, Cursor, OpenCode and Entire. The appliance imports
+collection for Claude Code, Codex, Cursor, OpenCode, Antigravity and Entire. The appliance imports
 these packages too; its small adapters select the hosted interpretation and
 keep persistence and repository-service transport outside this module.
 
@@ -284,6 +284,29 @@ reading its messages.
 OpenCode's `shell` tool shares its name with Codex's but takes one command
 string, not an argv, so commit linkage reads it as a plain shell command. Its
 `execute` tool runs JavaScript against OpenCode's own tools, not a shell.
+
+## Antigravity
+
+Antigravity (desktop app, IDE and `agy` CLI) keeps per-surface data under
+`~/.gemini/antigravity`, `~/.gemini/antigravity-cli` and
+`~/.gemini/antigravity-ide` (plus `ANTIGRAVITY_APP_DATA_DIR` when set). Each
+surface stores conversation metadata (titles, `workspace_uris`, parent links
+and modification times) in `conversation_summaries.db` (read read-only through
+`sqliteread`) and per-conversation JSONL transcripts under
+`brain/<conversation_id>/.system_generated/logs/transcript_full.jsonl` (falling
+back to `transcript.jsonl`).
+
+* **Steps.** `USER_INPUT` opens a turn (with `<USER_REQUEST>` unwrapped),
+  `PLANNER_RESPONSE` records one model invocation (`input_tokens` excludes
+  `cache_read_tokens`), optional assistant text and `tool_calls`, and following
+  `GENERIC` steps pair positionally with those tool calls as their results
+  (parsing `Created At:`/`Completed At:` timestamps and `Command exited with
+  code N.` for `run_command`).
+* **Subagents.** Subagent conversations linked via `parent_conversation_id` are
+  attached to the parent's `invoke_subagent` call whose result names their
+  `conversationId`.
+* **Not turns.** `SYSTEM_MESSAGE` and `ERROR_MESSAGE` are discarded as
+  `context/*`, and unrecognised step types as `unknown/*`.
 
 ## Reusing sessions a caller already read
 

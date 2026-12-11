@@ -53,6 +53,7 @@ type API struct {
 var AgentOfVendor = map[string]string{
 	"claude_code": livesessions.AgentClaudeCode, "codex": livesessions.AgentCodex,
 	"cursor": livesessions.AgentCursor, "opencode": livesessions.AgentOpenCode,
+	"antigravity": livesessions.AgentAntigravity,
 }
 
 // PullRequestSession is a session of a pull request with its decisions.

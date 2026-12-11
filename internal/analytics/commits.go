@@ -17,7 +17,7 @@ const commitsTTL = 5 * time.Minute
 
 // trailerAgents maps a session's vendor to the agent its Co-Authored-By
 // trailer names.
-var trailerAgents = map[string]string{"claude_code": "claude", "codex": "codex", "cursor": "cursor", "opencode": "opencode"}
+var trailerAgents = map[string]string{"claude_code": "claude", "codex": "codex", "cursor": "cursor", "opencode": "opencode", "antigravity": "antigravity"}
 
 // branchCommit is one of the person's commits as the share needs it.
 type branchCommit struct {

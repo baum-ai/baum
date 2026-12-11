@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baum-ai/baum/sessions/collector/antigravity"
 	"github.com/baum-ai/baum/sessions/collector/claudecode"
 	"github.com/baum-ai/baum/sessions/collector/codex"
 	"github.com/baum-ai/baum/sessions/collector/cursor"
@@ -45,6 +46,11 @@ type FindOptions struct {
 	// either an OpenCode database file or a directory searched for one; empty
 	// means the stores in OpenCode's data directory.
 	OpenCodeStorePaths []string
+	// AntigravityStorePaths overrides Antigravity store discovery. Each entry
+	// is a conversation_summaries.db file, an app data directory
+	// (~/.gemini/antigravity, ~/.gemini/antigravity-cli, ~/.gemini/antigravity-ide),
+	// or a parent directory holding them; empty means the default ~/.gemini stores.
+	AntigravityStorePaths []string
 	// PreviousPaths are directories the repository previously lived at.
 	PreviousPaths []string
 	// CheckoutParents are directories holding checkouts of the repository,
@@ -158,10 +164,16 @@ func FindSessions(dir string, opts FindOptions) ([]Session, ScanReport, error) {
 		return nil, report, err
 	}
 	sessions = append(sessions, openCodeSessions...)
+	antigravitySessions, antigravityReport, err := antigravity.FindSessionsSince(opts.AntigravityStorePaths, roots, opts.Since)
+	if err != nil {
+		return nil, report, err
+	}
+	sessions = append(sessions, antigravitySessions...)
 	report.Merge(claudeReport)
 	report.Merge(codexReport)
 	report.Merge(cursorReport)
 	report.Merge(openCodeReport)
+	report.Merge(antigravityReport)
 
 	worktrees := slices.Clone(opts.Worktrees)
 	for _, root := range roots {

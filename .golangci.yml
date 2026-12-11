@@ -19,6 +19,7 @@ linters:
         - (*database/sql.Rows).Close
         - (*github.com/baum-ai/baum/sessions/cursortranscript.Store).Close
         - (*github.com/baum-ai/baum/sessions/opencodetranscript.Store).Close
+        - (*github.com/baum-ai/baum/sessions/antigravitytranscript.Store).Close
         - os.RemoveAll
 
 formatters:

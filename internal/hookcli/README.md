@@ -66,10 +66,23 @@ for agents that name no session. `post-rewrite` keeps its `amend` or `rebase`
 argument and the `old new` lines Git writes. OpenCode exports
 `OPENCODE_SESSION_ID` to its shell commands and baum's OpenCode plugin adds
 `BAUM_OPENCODE_PID`, its server's process (named `opencode` or `bun`); they
-name an `opencode` session the same way. When several agents' variables
+name an `opencode` session the same way. Antigravity and `agy` export
+`ANTIGRAVITY_CONVERSATION_ID` to every shell command they run; it names an
+`antigravity` session when an ancestor process is `agy`, `antigravity` or
+`language_server*`. When several agents' variables
 qualify (OpenCode started from a Claude Code command inherits Claude's), the
 agent whose process is nearest the hook ran Git. Adding an agent's variables is
 one entry of `sessionEnv`.
+
+Antigravity and `agy` load global plugins from `~/.gemini/config/plugins/baum`
+(`plugin.json` and `hooks.json`): `hooks install/update/uninstall --user
+--agent antigravity` manage those files and `status` reads them (respecting
+disablement in `~/.gemini/config/config.json`). Antigravity runs plugin hooks
+with the plugin folder as working directory and passes camelCase fields
+(`conversationId`, `transcriptPath`, `cwd`, `hookEventName`) on stdin, so
+`--check --user antigravity` checks only that the daemon has run and the hook
+checks that `cwd` lies in a Git repository before delivering the event, always
+printing `{}` on stdout.
 
 OpenCode has no plugin CLI: `hooks install/update/uninstall --user --agent
 opencode` write and remove baum's plugin file in OpenCode's plugins folder

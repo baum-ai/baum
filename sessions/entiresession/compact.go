@@ -238,6 +238,9 @@ var compactSpawnTools = map[string]map[string]bool{
 	"Codex":       {"spawn_agent": true},
 	"OpenCode":    {"subagent": true, "task": true},
 	"opencode":    {"subagent": true, "task": true},
+	"Antigravity": {"invoke_subagent": true},
+	"antigravity": {"invoke_subagent": true},
+	"agy":         {"invoke_subagent": true},
 }
 
 func toolStatus(tool *entirecheckpoint.CompactToolUseBlock) (session.ToolStatus, error) {

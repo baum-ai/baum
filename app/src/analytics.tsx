@@ -200,6 +200,7 @@ const agentLogos: Partial<Record<string, Brand>> = {
   codex: "openai",
   cursor: "cursor",
   opencode: "opencode",
+  antigravity: "antigravity",
 };
 const agentColor = (agent: string) => {
   const i = AGENTS.indexOf(agent as (typeof AGENTS)[number]);

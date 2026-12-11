@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baum-ai/baum/sessions/antigravitysession"
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 	"github.com/baum-ai/baum/sessions/opencodesession"
 	"github.com/baum-ai/baum/sessions/session"
@@ -57,6 +58,9 @@ var vendorSlugs = map[string]string{
 	"Cursor":      "cursor",
 	"OpenCode":    string(vendors.OpenCode),
 	"opencode":    string(vendors.OpenCode),
+	"Antigravity": string(vendors.Antigravity),
+	"antigravity": string(vendors.Antigravity),
+	"agy":         string(vendors.Antigravity),
 }
 
 // vendorSlug answers what ran. An agent Entire names but we have no mapper for
@@ -336,6 +340,8 @@ func compactSessionID(snapshot *entirecheckpoint.SessionSnapshot) string {
 		return session.MintID("session", "cursor", vendorSessionID)
 	case "OpenCode", "opencode":
 		return opencodesession.SessionID(vendorSessionID)
+	case "Antigravity", "antigravity", "agy":
+		return antigravitysession.SessionID(vendorSessionID)
 	default:
 		return session.MintID("session", "entire", vendorSessionID, "")
 	}

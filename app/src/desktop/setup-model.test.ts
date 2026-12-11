@@ -345,6 +345,24 @@ it("calls OpenCode connected once its plugin file is in", async () => {
   expect(describeAgent(foreign)).toBe("not baum's plugin");
 });
 
+it("calls Antigravity connected once its plugin is in", async () => {
+  const { agentConnected, agentHookNote, agentNeedsAction, agentUpdatable, describeAgent } =
+    await import("./setup-model");
+  const antigravity = {
+    agent: "antigravity",
+    name: "Antigravity",
+    detected: true,
+    installed: true,
+    enabled: true,
+    plugin: "baum@baum",
+  };
+  expect(agentConnected(antigravity)).toBe(true);
+  expect(describeAgent(antigravity)).toBe("Connected");
+  expect(agentNeedsAction(antigravity)).toBe(false);
+  expect(agentHookNote(antigravity)).toContain("new session");
+  expect(agentUpdatable({ ...antigravity, update_available: true })).toBe(true);
+});
+
 it("calls Claude Code connected unless its settings stop baum's hooks", async () => {
   const { agentConnected, describeAgent, agentHookNote } = await import("./setup-model");
   const claude = {

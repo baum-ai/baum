@@ -771,13 +771,13 @@ func shellCommands(analysis model.Analysis) int {
 // finished: `"exit_code":N` in a structured result (code-mode programs print
 // these, JSON-escaped once more inside their text), `Process exited with code
 // N` in the text of a native one.
-var exitCode = regexp.MustCompile(`\\?"exit_code\\?"\s*:\s*(-?\d+)|Process exited with code (-?\d+)`)
+var exitCode = regexp.MustCompile(`\\?"exit_code\\?"\s*:\s*(-?\d+)|Process exited with code (-?\d+)|Command exited with code (-?\d+)`)
 
 // reportsFailure reports whether a result says one of its commands exited
 // with a non-zero status.
 func reportsFailure(text string) bool {
 	for _, m := range exitCode.FindAllStringSubmatch(text, -1) {
-		if m[1]+m[2] != "0" {
+		if m[1]+m[2]+m[3] != "0" {
 			return true
 		}
 	}
@@ -1118,18 +1118,23 @@ func branchAt(g *session.Graph, nested, top string, at time.Time) string {
 }
 
 // commandText reads the command of a shell tool input: Claude Code's
-// {"command": "..."} and Codex's {"cmd": "..."} or {"command": [...]}; an
-// argv that runs a shell script is that script.
+// {"command": "..."}, Codex's {"cmd": "..."} or {"command": [...]}, and
+// Antigravity's {"CommandLine": "..."}; an argv that runs a shell script is
+// that script.
 func commandText(input json.RawMessage) string {
 	var shape struct {
-		Cmd     string          `json:"cmd"`
-		Command json.RawMessage `json:"command"`
+		Cmd         string          `json:"cmd"`
+		Command     json.RawMessage `json:"command"`
+		CommandLine string          `json:"CommandLine"`
 	}
 	if json.Unmarshal(input, &shape) != nil {
 		return ""
 	}
 	if shape.Cmd != "" {
 		return shape.Cmd
+	}
+	if shape.CommandLine != "" {
+		return shape.CommandLine
 	}
 	var text string
 	if json.Unmarshal(shape.Command, &text) == nil {

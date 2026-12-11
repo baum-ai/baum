@@ -62,6 +62,16 @@ running executable unless it is in a temporary AppImage mount) in its `BAUM`
 constant, so update rewrites the file when that path changed even at the same
 plugin version.
 
+## Antigravity
+
+Antigravity (desktop app, IDE and `agy` CLI) auto-discovers global plugins from
+`~/.gemini/config/plugins/<name>/` (`plugin.json` and `hooks.json`). Install
+writes baum's embedded manifest and hooks atomically into
+`~/.gemini/config/plugins/baum/`, refusing to overwrite or remove a folder
+whose `plugin.json` is not baum's. Status reads `plugin.json` and checks
+`~/.gemini/config/config.json` (`plugins.baum.enabled`) for user disablement.
+Antigravity is detected when either `agy` or `antigravity` is on `PATH`.
+
 ## Codex hook readiness
 
 `HookTrust` reads effective Codex hook inventories using a private stdio

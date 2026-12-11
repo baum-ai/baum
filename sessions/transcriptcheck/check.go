@@ -73,8 +73,9 @@ func (r Result) Failed() bool { return len(r.Problems) > 0 }
 // type its reader does not know. Such a record is left out rather than
 // failing the session, so without this check nobody would notice it.
 var unknownPrefixes = map[vendors.Slug]string{
-	vendors.ClaudeCode: "unrecognised type/",
-	vendors.Codex:      "unknown/",
+	vendors.ClaudeCode:  "unrecognised type/",
+	vendors.Codex:       "unknown/",
+	vendors.Antigravity: "unknown/",
 }
 
 // knownOpenCodeContext are the OpenCode message types that carry no model
@@ -161,6 +162,8 @@ func checkSession(s collector.Session, opts Options, unread map[string]int) (str
 	case inspection.OpenCode != nil:
 		version = openCodeVersion(s)
 		discarded = inspection.OpenCode.Messages.Discarded
+	case inspection.Antigravity != nil:
+		discarded = inspection.Antigravity.Steps.Discarded
 	}
 
 	problems := warnings

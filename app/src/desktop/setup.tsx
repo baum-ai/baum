@@ -54,7 +54,7 @@ const steps = [
     "Connect your agents",
     "Install the baum CLI and connect baum to each coding agent you use.",
     "Connect agents",
-    "The baum CLI, Codex, Claude Code and OpenCode",
+    "The baum CLI, Codex, Claude Code, OpenCode and Antigravity",
   ],
 ] as const;
 const last = steps.length - 1;
@@ -77,6 +77,12 @@ const agents = [
     name: "OpenCode",
     brand: "opencode" as const,
     about: "Reports OpenCode sessions to baum.",
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    brand: "antigravity" as const,
+    about: "Reports Antigravity and agy sessions to baum.",
   },
 ];
 

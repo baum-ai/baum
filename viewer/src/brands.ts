@@ -8,6 +8,7 @@
  *  and wears Grok's mark, as does a gateway id such as `openai/gpt-5.5`. Anything unrecognised gets no mark rather than a
  *  guess. */
 export type Brand =
+  | "antigravity"
   | "claude"
   | "cursor"
   | "deepseek"
@@ -18,6 +19,8 @@ export type Brand =
   | "pi";
 
 const HARNESS_BRANDS: Record<string, Brand> = {
+  antigravity: "antigravity",
+  agy: "antigravity",
   claudecode: "claude",
   claude: "claude",
   // Codex wears OpenAI's mark: its own, a solid cloud with a cut-out

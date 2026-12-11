@@ -16,10 +16,11 @@ package vendors
 type Slug string
 
 const (
-	ClaudeCode Slug = "claude_code"
-	Codex      Slug = "codex"
-	Cursor     Slug = "cursor"
-	OpenCode   Slug = "opencode"
+	ClaudeCode  Slug = "claude_code"
+	Codex       Slug = "codex"
+	Cursor      Slug = "cursor"
+	OpenCode    Slug = "opencode"
+	Antigravity Slug = "antigravity"
 )
 
 // Valid reports whether s is a slug the local discovery and upload path can
@@ -28,7 +29,7 @@ const (
 // enumerated here because nothing in this path can collect one.
 func (s Slug) Valid() bool {
 	switch s {
-	case ClaudeCode, Codex, Cursor, OpenCode:
+	case ClaudeCode, Codex, Cursor, OpenCode, Antigravity:
 		return true
 	}
 	return false

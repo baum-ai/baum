@@ -3,7 +3,7 @@ package plugins
 import "testing"
 
 func TestVersionReadsEachShippedManifest(t *testing.T) {
-	for _, agent := range []string{"claude-code", "codex", "opencode"} {
+	for _, agent := range []string{"claude-code", "codex", "opencode", "antigravity"} {
 		if Version(agent) == "" {
 			t.Errorf("no shipped version for %s", agent)
 		}

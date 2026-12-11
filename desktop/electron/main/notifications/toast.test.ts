@@ -125,6 +125,11 @@ describe("toast", () => {
     expect(fromEvent("notice", data)?.title).toBe(
       "OpenCode is waiting for your answer · acme/demo",
     );
+    data =
+      '{"kind":"session_input","repository":"acme/demo","pr":0,"agent":"antigravity","session":"conv-1"}';
+    expect(fromEvent("notice", data)?.title).toBe(
+      "Antigravity is waiting for your answer · acme/demo",
+    );
     // Without the session it names, there is nothing to open.
     expect(
       fromEvent("notice", '{"kind":"session_input","repository":"acme/demo","agent":"codex"}'),

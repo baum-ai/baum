@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/baum-ai/baum/sessions/antigravitysession"
+	"github.com/baum-ai/baum/sessions/antigravitytranscript"
 	"github.com/baum-ai/baum/sessions/claudesession"
 	"github.com/baum-ai/baum/sessions/claudetranscript"
 	"github.com/baum-ai/baum/sessions/codexsession"
@@ -22,12 +24,13 @@ import (
 // how every transcript line or record was accounted for, and the shape of the
 // transcript. Exactly one of the reports is set, for the session's source.
 type Inspection struct {
-	Graph    *session.Graph
-	Notes    []string
-	Claude   *claudesession.Report
-	Codex    *codexsession.Report
-	Cursor   *cursorsession.Report
-	OpenCode *opencodesession.Report
+	Graph       *session.Graph
+	Notes       []string
+	Claude      *claudesession.Report
+	Codex       *codexsession.Report
+	Cursor      *cursorsession.Report
+	OpenCode    *opencodesession.Report
+	Antigravity *antigravitysession.Report
 }
 
 // Inspect reads and maps s as Map does, and fails as Map does, but decodes
@@ -115,6 +118,22 @@ func inspectWith(s collector.Session, t *tailCache, survey bool) (Inspection, er
 			return Inspection{}, fmt.Errorf("%w: %d of %d OpenCode messages", ErrUnbalanced, report.Messages.Accounted(), report.Messages.Total)
 		}
 		return Inspection{Graph: graph, Notes: report.Notes, OpenCode: report}, nil
+	case vendors.Antigravity:
+		if len(s.Files) == 0 || s.Files[0].Data == nil {
+			return Inspection{}, errors.New("the Antigravity session carries no session tree")
+		}
+		tree, err := antigravitytranscript.DecodeTreePayload(s.Files[0].Data)
+		if err != nil {
+			return Inspection{}, fmt.Errorf("reading Antigravity tree: %w", err)
+		}
+		graph, report, err := antigravitysession.Build(tree)
+		if err != nil {
+			return Inspection{}, fmt.Errorf("mapping Antigravity session: %w", err)
+		}
+		if !report.Steps.Balanced() {
+			return Inspection{}, fmt.Errorf("%w: %d of %d Antigravity steps", ErrUnbalanced, report.Steps.Accounted(), report.Steps.Total)
+		}
+		return Inspection{Graph: graph, Notes: report.Notes, Antigravity: report}, nil
 	default:
 		return Inspection{}, fmt.Errorf("no mapper for %q sessions", s.Source)
 	}

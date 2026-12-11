@@ -19,6 +19,7 @@ import (
 	"github.com/baum-ai/baum/internal/transcript"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/sessions"
+	"github.com/baum-ai/baum/sessions/antigravitytranscript"
 	"github.com/baum-ai/baum/sessions/codextranscript"
 	"github.com/baum-ai/baum/sessions/collector"
 	"github.com/baum-ai/baum/sessions/collector/claudecode"
@@ -44,10 +45,11 @@ const (
 
 // Agents the hooks name, as the tracker keys them.
 const (
-	AgentClaudeCode = "claude-code"
-	AgentCodex      = "codex"
-	AgentCursor     = "cursor"
-	AgentOpenCode   = "opencode"
+	AgentClaudeCode  = "claude-code"
+	AgentCodex       = "codex"
+	AgentCursor      = "cursor"
+	AgentOpenCode    = "opencode"
+	AgentAntigravity = "antigravity"
 )
 
 // ErrNotTracked is a session the tracker does not list: not one of this
@@ -322,6 +324,8 @@ type Location struct {
 	main string
 	// store is Cursor's or OpenCode's database.
 	store string
+	// appDir is Antigravity's surface directory (~/.gemini/antigravity*).
+	appDir string
 	// recordOnly has a Cursor Version follow only the conversation's own
 	// record, which is all its name needs.
 	recordOnly bool
@@ -455,6 +459,12 @@ func Locate(home, cursorStore, agent, id, path string) (Location, error) {
 			return Location{}, unavailable("OpenCode's database on this computer has no record of this session.")
 		}
 		return Location{Vendor: vendors.OpenCode, ID: id, store: store}, nil
+	case AgentAntigravity:
+		main, appDir, _, err := antigravityTranscript(home, id, path)
+		if err != nil {
+			return Location{}, err
+		}
+		return Location{Vendor: vendors.Antigravity, ID: id, files: antigravityFiles(main, appDir, id), main: main, appDir: appDir}, nil
 	}
 	return Location{}, unavailable(fmt.Sprintf("baum cannot read the transcripts of %s sessions.", agent))
 }
@@ -712,6 +722,17 @@ func (s Location) Graph() (*session.Graph, error) {
 			return nil, err
 		}
 		found.Files = []model.SessionFile{{Data: body, Name: "opencode-tree.json", Kind: model.KindTranscript}}
+	}
+	if s.Vendor == vendors.Antigravity {
+		tree, err := buildAntigravityTree(s.main, s.appDir, s.ID)
+		if err != nil {
+			return nil, err
+		}
+		body, err := antigravitytranscript.EncodeTreePayload(tree)
+		if err != nil {
+			return nil, err
+		}
+		found.Files = []model.SessionFile{{Data: body, Name: "antigravity-tree.json", Kind: model.KindTranscript}}
 	}
 	graph, _, err := sessions.Map(found)
 	return graph, err

@@ -23,7 +23,7 @@ var Windows = []int{7, 30, 90}
 
 // Agents are the agent filter's values: the vendors whose sessions the index
 // reads.
-var Agents = []string{"claude_code", "codex", "cursor", "opencode"}
+var Agents = []string{"claude_code", "codex", "cursor", "opencode", "antigravity"}
 
 // FilterAgents are the agents the report offers as filter choices: the desktop
 // app offers Claude Code and Codex only. A Cursor or OpenCode session already

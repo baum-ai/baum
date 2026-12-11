@@ -1,0 +1,37 @@
+{
+  "baum": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity session-start >/dev/null 2>&1; then exec baum hooks agent --user antigravity session-start; fi'",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity user-prompt-submit >/dev/null 2>&1; then exec baum hooks agent --user antigravity user-prompt-submit; fi'",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity post-tool-use >/dev/null 2>&1; then exec baum hooks agent --user antigravity post-tool-use; fi'",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh -c 'if command -v baum >/dev/null 2>&1 && baum hooks agent --check --user antigravity stop >/dev/null 2>&1; then exec baum hooks agent --user antigravity stop; fi'",
+        "timeout": 10
+      }
+    ]
+  }
+}

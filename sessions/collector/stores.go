@@ -11,6 +11,7 @@ import (
 
 	"github.com/baum-ai/baum/internal/agentdirs"
 	"github.com/baum-ai/baum/sessions/codextranscript"
+	"github.com/baum-ai/baum/sessions/collector/antigravity"
 	"github.com/baum-ai/baum/sessions/collector/cursor"
 	"github.com/baum-ai/baum/sessions/collector/opencode"
 	"github.com/baum-ai/baum/sessions/vendors"
@@ -53,6 +54,8 @@ type StoreOptions struct {
 	// OpenCodeStorePaths overrides OpenCode store discovery. Each entry is
 	// either an OpenCode database file or a directory searched for one.
 	OpenCodeStorePaths []string
+	// AntigravityStorePaths overrides Antigravity store discovery.
+	AntigravityStorePaths []string
 	// Sources restricts the search; empty means every known source.
 	Sources []vendors.Slug
 	// Since and Until, when set, bound a store's modification time.
@@ -112,6 +115,17 @@ func FindStores(opts StoreOptions) ([]Store, error) {
 		for _, file := range opencode.ListFiles(opts.OpenCodeStorePaths) {
 			stores = append(stores, Store{
 				Source:     vendors.OpenCode,
+				Path:       file.Path,
+				ModifiedAt: file.ModifiedAt,
+				SizeBytes:  file.SizeBytes,
+			})
+		}
+	}
+
+	if opts.wants(vendors.Antigravity) {
+		for _, file := range antigravity.ListFiles(opts.AntigravityStorePaths) {
+			stores = append(stores, Store{
+				Source:     vendors.Antigravity,
 				Path:       file.Path,
 				ModifiedAt: file.ModifiedAt,
 				SizeBytes:  file.SizeBytes,

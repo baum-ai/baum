@@ -347,6 +347,8 @@ function agentName(agent: string): string {
       return "Cursor";
     case "opencode":
       return "OpenCode";
+    case "antigravity":
+      return "Antigravity";
     default:
       return clean(agent, 32);
   }

@@ -90,6 +90,39 @@ func TestEnvironmentSessionPrefersTheAgentNearestTheHook(t *testing.T) {
 	}
 }
 
+func TestEnvironmentSessionAntigravityAndAgy(t *testing.T) {
+	const id = "e2889027-1c7b-4ef3-a6af-edb211eeb946"
+	env := map[string]string{"ANTIGRAVITY_CONVERSATION_ID": id}
+	getenv := func(k string) string { return env[k] }
+
+	// Under agy CLI.
+	agent, session := environmentSession(getenv, []hookevents.Process{{PID: 9, Name: "git"}, {PID: 15, Name: "bash"}, {PID: 25, Name: "agy"}})
+	if agent != "antigravity" || session == nil || session.ID != id || session.AgentPID != 25 {
+		t.Fatalf("agy: %q %+v", agent, session)
+	}
+	// Under Antigravity desktop language server.
+	agent, session = environmentSession(getenv, []hookevents.Process{{PID: 9, Name: "git"}, {PID: 40, Name: "language_server_linux_x64"}})
+	if agent != "antigravity" || session == nil || session.ID != id || session.AgentPID != 40 {
+		t.Fatalf("language_server: %q %+v", agent, session)
+	}
+	// Inherited variable with no Antigravity process in ancestors is rejected.
+	agent, session = environmentSession(getenv, []hookevents.Process{{PID: 9, Name: "git"}, {PID: 25, Name: "fish"}})
+	if agent != "" || session != nil {
+		t.Fatalf("stale env: %q %+v", agent, session)
+	}
+	// Nearest agent wins when nested inside Claude Code.
+	nestedEnv := map[string]string{
+		"ANTIGRAVITY_CONVERSATION_ID": id,
+		"CLAUDE_CODE_SESSION_ID":      "claude-1",
+		"CLAUDE_PID":                  "50",
+	}
+	agent, session = environmentSession(func(k string) string { return nestedEnv[k] },
+		[]hookevents.Process{{PID: 9, Name: "git"}, {PID: 25, Name: "agy"}, {PID: 50, Name: "claude"}})
+	if agent != "antigravity" || session == nil || session.ID != id || session.AgentPID != 25 {
+		t.Fatalf("nested agy: %q %+v", agent, session)
+	}
+}
+
 func TestPostRewriteKeepsItsRewrittenCommits(t *testing.T) {
 	paths := useTestHookDaemon(t)
 	input := "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222\n" +

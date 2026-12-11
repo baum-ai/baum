@@ -243,10 +243,24 @@ func relativeTo(dir, target string) string {
 // as "server: tool"; Codex's shell tools as Bash and apply_patch as Edit.
 func displayTool(name string) string {
 	switch name {
-	case "shell", "exec_command", "local_shell", "shell_command":
+	case "shell", "exec_command", "local_shell", "shell_command", "run_command":
 		return "Bash"
-	case "apply_patch":
+	case "apply_patch", "edit_file", "replace_file_content", "multi_replace_file_content":
 		return "Edit"
+	case "write_file", "write_to_file":
+		return "Write"
+	case "read_file", "view_file", "view_file_outline", "view_code_item":
+		return "Read"
+	case "grep_search":
+		return "Grep"
+	case "find_by_name":
+		return "Glob"
+	case "invoke_subagent":
+		return "Agent"
+	case "search_web":
+		return "WebSearch"
+	case "read_url_content":
+		return "WebFetch"
 	}
 	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
 		if server, tool, ok := strings.Cut(rest, "__"); ok {

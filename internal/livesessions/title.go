@@ -140,6 +140,8 @@ type scanState struct {
 	custom, generated, prompt, summary string
 	// act is what the transcript's assistant lines did, kept across passes.
 	act activityScan
+	// pendingTools tracks Antigravity's positional tool calls across lines.
+	pendingTools []string
 }
 
 // claudeTranscriptByID is the transcript of Claude Code session id in the
@@ -231,7 +233,7 @@ func (t *Transcripts) moved(last *[]byte) bool {
 // is not listed. A Cursor session's title comes from elsewhere and it has no
 // activity, so it is always listed.
 func empty(agent, title string, activity *Activity) bool {
-	return (agent == AgentClaudeCode || agent == AgentCodex || agent == AgentOpenCode) && title == "" && activity == nil
+	return (agent == AgentClaudeCode || agent == AgentCodex || agent == AgentOpenCode || agent == AgentAntigravity) && title == "" && activity == nil
 }
 
 // listed is the tracker's sessions with their titles and summaries.
@@ -488,8 +490,10 @@ type describeSource struct {
 	transcript, index, store string
 	size                     int64
 	// found is a transcript found by the session's id; name is a title
-	// read outside the transcript (Codex's thread name, Cursor's name).
+	// read outside the transcript (Codex's thread name, Cursor's name, Antigravity's summary title).
 	found, name string
+	// appDir is Antigravity's surface directory holding conversation_summaries.db.
+	appDir string
 }
 
 // files are the source's files, whose sizes and times say when it changed;
@@ -543,6 +547,15 @@ func (t *Transcripts) describeFiles(k key, path string) (describeSource, error) 
 			return src, errors.New("no OpenCode session")
 		}
 		src.store, src.found = store, store
+	case AgentAntigravity:
+		main, appDir, found, err := antigravityTranscript(home, k.id, path)
+		if err != nil {
+			return src, err
+		}
+		src.transcript, src.appDir, src.found = main, appDir, found
+		if db := antigravitySummaryDB(appDir); db != "" {
+			src.index = db
+		}
 	default:
 		return src, fmt.Errorf("sessions of %s are not described", k.agent)
 	}
@@ -596,6 +609,13 @@ func (s *describeSource) read(id string, scan *scanState) error {
 		return nil
 	case AgentOpenCode:
 		return readOpenCode(s.store, id, scan)
+	case AgentAntigravity:
+		if s.appDir != "" {
+			if name := antigravityTitle(s.appDir, id); name != "" {
+				s.name = name
+			}
+		}
+		return readAntigravity(s.transcript, scan.offset, min(s.size, scan.offset+scanPass), scan)
 	}
 	return fmt.Errorf("sessions of %s are not described", s.agent)
 }

@@ -23,9 +23,9 @@ const (
 )
 
 // Agents are the coding agents baum has a plugin for. Claude Code and Codex
-// install it through their native plugin CLIs; OpenCode loads it as a file
-// (opencode.go).
-func Agents() []string { return []string{"claude-code", "codex", "opencode"} }
+// install it through their native plugin CLIs; OpenCode and Antigravity load
+// plugin files from their global plugins folders.
+func Agents() []string { return []string{"claude-code", "codex", "opencode", "antigravity"} }
 
 func Binary(agent string) string {
 	switch agent {
@@ -35,9 +35,23 @@ func Binary(agent string) string {
 		return "codex"
 	case "opencode":
 		return "opencode"
+	case "antigravity":
+		return "agy"
 	default:
 		return ""
 	}
+}
+
+// Binaries returns the CLI executables that indicate agent is installed on
+// this machine (for example, either agy or antigravity for Antigravity).
+func Binaries(agent string) []string {
+	if agent == "antigravity" {
+		return []string{"agy", "antigravity"}
+	}
+	if bin := Binary(agent); bin != "" {
+		return []string{bin}
+	}
+	return nil
 }
 
 type Status struct {
@@ -87,6 +101,9 @@ func (c *Client) command(ctx context.Context, agent string, args ...string) ([]b
 func (c *Client) Status(ctx context.Context, agent string) (Status, error) {
 	if agent == "opencode" {
 		return openCodeStatus()
+	}
+	if agent == "antigravity" {
+		return antigravityStatus()
 	}
 	ctx, cancel := context.WithTimeout(ctx, StatusTimeout)
 	defer cancel()
@@ -173,6 +190,9 @@ func (c *Client) Install(ctx context.Context, agent string) (Status, error) {
 	if agent == "opencode" {
 		return c.openCodeInstall(ctx)
 	}
+	if agent == "antigravity" {
+		return antigravityInstall()
+	}
 	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()
 	if _, err := c.command(ctx, agent, "plugin", "marketplace", "add", Marketplace); err != nil {
@@ -194,6 +214,9 @@ func (c *Client) Install(ctx context.Context, agent string) (Status, error) {
 func (c *Client) Update(ctx context.Context, agent string) (string, Status, error) {
 	if agent == "opencode" {
 		return c.openCodeUpdate(ctx)
+	}
+	if agent == "antigravity" {
+		return antigravityUpdate()
 	}
 	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()
@@ -241,6 +264,9 @@ func (c *Client) verifyInstalled(ctx context.Context, agent string) (Status, err
 func (c *Client) Uninstall(ctx context.Context, agent string) (Status, error) {
 	if agent == "opencode" {
 		return openCodeUninstall()
+	}
+	if agent == "antigravity" {
+		return antigravityUninstall()
 	}
 	ctx, cancel := context.WithTimeout(ctx, ActionTimeout)
 	defer cancel()

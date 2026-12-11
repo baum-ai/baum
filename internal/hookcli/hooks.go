@@ -48,6 +48,15 @@ var sessionEnv = []struct {
 		name = strings.ToLower(name)
 		return name == "opencode" || name == "opencode.exe" || name == "bun"
 	}},
+	// Antigravity and agy export ANTIGRAVITY_CONVERSATION_ID to every shell
+	// command they run, with no separate PID variable; the agent's own process
+	// (agy, antigravity or its language server) is among the hook's ancestors.
+	{"antigravity", "ANTIGRAVITY_CONVERSATION_ID", "", func(name string) bool {
+		name = strings.ToLower(name)
+		return name == "agy" || name == "agy.exe" ||
+			name == "antigravity" || name == "antigravity.exe" ||
+			strings.HasPrefix(name, "language_server")
+	}},
 }
 
 // versionName is a process named by a version, such as 2.1.34.
@@ -147,6 +156,12 @@ func newAgentHooksCommand(stdout io.Writer) *cobra.Command {
 				if !userWide {
 					return errors.New("repository agent hooks are no longer supported; use the desktop plugins")
 				}
+				if agent == "antigravity" {
+					// Antigravity runs plugin hooks in the plugin's folder, not the
+					// project checkout; the git-repository check runs after reading
+					// cwd from the hook payload.
+					return daemonHasRun()
+				}
 				return hooksEnabled()
 			}
 			started := time.Now()
@@ -165,6 +180,20 @@ func newAgentHooksCommand(stdout io.Writer) *cobra.Command {
 			}
 			hookEvent := newHookEvent(hookevents.KindAgent, agent, event, started)
 			hookEvent.Session = agentSession(event, input.identifiers())
+			if agent == "antigravity" {
+				cwd := ""
+				if hookEvent.Session != nil {
+					cwd = hookEvent.Session.Cwd
+				}
+				if cwd == "" {
+					cwd = hookEvent.Dir
+				}
+				if inGitRepo(cwd) != nil {
+					_, _ = io.WriteString(stdout, "{}\n")
+					return nil
+				}
+				hookEvent.Dir = cwd
+			}
 			if hookEvent.Session != nil && agent == "codex" && event == permissionRequestEvent && fullInputReady {
 				hookEvent.Session.AutoReview = codexAutoReview(input)
 			}
@@ -182,7 +211,12 @@ func newAgentHooksCommand(stdout io.Writer) *cobra.Command {
 					answerFromApp(cmd.Context(), agent, input, started, stdout)
 				}
 			case stopEvent:
-				finishStop(cmd.Context(), agent, hookEvent.Session, delivered, stdout)
+				if agent != "antigravity" {
+					finishStop(cmd.Context(), agent, hookEvent.Session, delivered, stdout)
+				}
+			}
+			if agent == "antigravity" {
+				_, _ = io.WriteString(stdout, "{}\n")
 			}
 			return nil
 		},
@@ -206,11 +240,20 @@ func environmentSession(getenv func(string) string, processes []hookevents.Proce
 		}) {
 			continue
 		}
-		pid, err := strconv.Atoi(getenv(v.pid))
-		if err != nil || pid <= 0 {
-			continue
+		var pid, at int
+		if v.pid != "" {
+			parsed, err := strconv.Atoi(getenv(v.pid))
+			if err != nil || parsed <= 0 {
+				continue
+			}
+			pid = parsed
+			at = slices.IndexFunc(processes, func(p hookevents.Process) bool { return p.PID == pid && v.process(p.Name) })
+		} else {
+			at = slices.IndexFunc(processes, func(p hookevents.Process) bool { return p.PID > 0 && v.process(p.Name) })
+			if at >= 0 {
+				pid = processes[at].PID
+			}
 		}
-		at := slices.IndexFunc(processes, func(p hookevents.Process) bool { return p.PID == pid && v.process(p.Name) })
 		if at < 0 || at >= nearest {
 			continue
 		}
@@ -236,7 +279,7 @@ func repositoryHooksOn(ctx context.Context) error {
 }
 
 // Checks are local and never inspect credentials or third-party hook settings.
-func hooksEnabled() error {
+func daemonHasRun() error {
 	paths, err := hookDaemonPaths()
 	if err != nil {
 		return err
@@ -244,10 +287,14 @@ func hooksEnabled() error {
 	if !daemon.HasRun(paths) {
 		return errors.New("baum hooks are off: start the baum desktop app first")
 	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return err
+	return nil
+}
+
+func inGitRepo(dir string) error {
+	if dir == "" {
+		return errors.New("not in a Git repository")
 	}
+	dir = filepath.Clean(dir)
 	for {
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 			return nil
@@ -258,4 +305,15 @@ func hooksEnabled() error {
 		}
 		dir = parent
 	}
+}
+
+func hooksEnabled() error {
+	if err := daemonHasRun(); err != nil {
+		return err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	return inGitRepo(dir)
 }

@@ -212,6 +212,7 @@ const LIVE_AGENTS: Record<string, string> = {
   codex: "codex",
   cursor: "cursor",
   opencode: "opencode",
+  antigravity: "antigravity",
 };
 
 /** Linked sessions whose transcript the daemon has on this computer, by
