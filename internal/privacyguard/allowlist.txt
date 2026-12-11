@@ -5,11 +5,6 @@
 # Ignores the directory where contributors keep local agent checkouts.
 .gitignore worktree
 
-# Synthetic Claude transcript lines that exercise worktree relocation records;
-# the path is the example repository's, not a developer's.
-sessions/claudesession/ingest_test.go worktree
-sessions/claudesession/hosted_ingest_test.go worktree
-
 # Synthetic agent-tool input testing worktree-relative file discovery.
 sessions/entirecheckpoint/hosted_compact_test.go worktree
 
