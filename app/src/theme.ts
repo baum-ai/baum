@@ -171,7 +171,7 @@ export function themeScope(theme: Theme): {
 
 /** The tile protocol's `theme` message (baum.tile/1) for a theme: its base and
  *  its allowlisted tokens. A tile frame replaces its tokens with these. */
-export function tileThemeMessage(theme: Theme) {
+export function tileThemeMessage(theme: Pick<Theme, "base" | "tokens">) {
   return {
     protocol: "baum.tile/1",
     kind: "theme",
@@ -181,7 +181,7 @@ export function tileThemeMessage(theme: Theme) {
 }
 
 /** The theme's allowlisted tokens that hold a string. */
-export function allowedTokens(theme: Theme): Record<string, string> {
+export function allowedTokens(theme: Pick<Theme, "tokens">): Record<string, string> {
   const tokens: Record<string, string> = {};
   for (const token of THEME_TOKENS) {
     const value = Object.hasOwn(theme.tokens, token) ? theme.tokens[token] : undefined;

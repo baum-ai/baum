@@ -128,4 +128,11 @@ test("a tone class colours its node from the theme", async ({ page }) => {
   });
   expect(colours.good).toBe(colours.goodToken);
   expect(colours.newStroke).toBe(colours.newToken);
+
+  // Also check a colour baked into the generated SVG. A palette preview
+  // within the same base must trigger a redraw of the diagram itself.
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("--surface-card", "#f2e8e3"),
+  );
+  await expect(at.locator(".mermaid-tile svg style").first()).toContainText(/#f2e8e3/i);
 });

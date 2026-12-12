@@ -208,6 +208,7 @@ export type InitMessage = {
   face: "glance" | "detail";
   size: "full" | "half" | "third";
   theme: "light" | "dark";
+  tokens?: Record<string, string>;
   lang: string;
   data: unknown;
   refs: Record<string, unknown>;
@@ -235,10 +236,6 @@ export function measureMessage() {
  *  listener, which a frame stuck in a loop never runs. */
 export function pingMessage() {
   return { protocol: PROTOCOL, kind: "ping" } as const;
-}
-
-export function themeMessage(theme: "light" | "dark") {
-  return { protocol: PROTOCOL, kind: "theme", theme } as const;
 }
 
 /** How many messages a frame may send. Past `PER_SECOND` in a second the

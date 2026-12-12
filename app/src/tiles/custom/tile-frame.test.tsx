@@ -248,8 +248,48 @@ describe("a custom tile's frame", () => {
     await act(async () => {
       document.documentElement.dataset.theme = "dark";
     });
-    expect(sent.at(-1)).toEqual({ protocol: PROTOCOL, kind: "theme", theme: "dark" });
+    expect(sent.at(-1)).toEqual({ protocol: PROTOCOL, kind: "theme", theme: "dark", tokens: {} });
     delete document.documentElement.dataset.theme;
+  });
+
+  it("sends only palette overrides at startup and replaces them on a same-base preview", async () => {
+    const root = document.documentElement;
+    const before = root.style.cssText;
+    try {
+      root.style.setProperty("--surface-card", "#f0e1c7");
+      root.style.setProperty("--unrelated", "local");
+      const { sent, start, frame } = mount("glance");
+      const widget = frame();
+      start();
+      expect(sent[0]).toMatchObject({ kind: "init", theme: "light" });
+      expect((sent[0] as { tokens: unknown }).tokens).toEqual({ "--surface-card": "#f0e1c7" });
+      await act(async () => {
+        root.style.setProperty("--unrelated", "changed");
+      });
+      expect(sent).toHaveLength(1);
+      await act(async () => {
+        root.style.removeProperty("--surface-card");
+        root.style.setProperty("--text-primary", "#0b1020");
+      });
+      expect(sent.at(-1)).toEqual({
+        protocol: PROTOCOL,
+        kind: "theme",
+        theme: "light",
+        tokens: { "--text-primary": "#0b1020" },
+      });
+      await act(async () => {
+        root.style.removeProperty("--text-primary");
+      });
+      expect(sent.at(-1)).toEqual({
+        protocol: PROTOCOL,
+        kind: "theme",
+        theme: "light",
+        tokens: {},
+      });
+      expect(frame()).toBe(widget);
+    } finally {
+      root.style.cssText = before;
+    }
   });
 
   it("hears no other window and no origin but the opaque one", () => {

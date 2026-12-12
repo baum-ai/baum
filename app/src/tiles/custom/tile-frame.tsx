@@ -23,7 +23,6 @@ import {
   MAX_ERROR,
   READY_TIMEOUT,
   readMessage,
-  themeMessage,
   updateMessage,
 } from "./protocol";
 import { citedHunks, MAX_EXCERPTS, resolveRefs, type CitationTarget } from "./refs";
@@ -176,7 +175,7 @@ export function TileFrame({ tile, ctx, face }: { tile: Tile; ctx: TileContext; f
   useEffect(() => setReady(false), [slot, attempt]);
   const host = useTileHost();
   const files = useReviewFiles();
-  const theme = useAppTheme();
+  const palette = useAppTheme();
   const size = sizeOf(tile, face);
   const patches = useCitedPatches(tile, ctx, face);
   const highlighted = useCitedTokens(tile, patches.source, face);
@@ -292,13 +291,14 @@ export function TileFrame({ tile, ctx, face }: { tile: Tile; ctx: TileContext; f
             initMessage({
               face,
               size,
-              theme,
+              theme: palette.theme,
+              tokens: palette.tokens,
               lang: document.documentElement.lang || "en",
               data: images.data,
               refs: resolved.refs,
             })
           }
-          theme={theme}
+          theme={palette}
           update={resolved.refs}
           data={images.data}
           onReady={() => setReady(true)}
@@ -370,7 +370,7 @@ export function PreviewFrame({
   const [height, setHeight] = useState(() => lastHeight(instance));
   const box = useRef<HTMLDivElement>(null);
   const allowed = useMemo(() => framesAllowedHere(), []);
-  const theme = useAppTheme();
+  const palette = useAppTheme();
   const slot = useFrameSlot(box, face === "detail");
   useEffect(() => setReady(false), [slot, attempt]);
   const retried = useRef(false);
@@ -436,13 +436,14 @@ export function PreviewFrame({
             initMessage({
               face,
               size,
-              theme,
+              theme: palette.theme,
+              tokens: palette.tokens,
               lang: document.documentElement.lang || "en",
               data,
               refs,
             })
           }
-          theme={theme}
+          theme={palette}
           update={refs}
           data={data}
           onReady={() => setReady(true)}
@@ -639,7 +640,7 @@ type FrameViewProps = {
   face: Face;
   ready: boolean;
   init: () => ReturnType<typeof initMessage>;
-  theme: "light" | "dark";
+  theme: ReturnType<typeof useAppTheme>;
   data: unknown;
   update: Record<string, unknown>;
   onReady: () => void;
@@ -1017,7 +1018,7 @@ function FrameView(props: FrameViewProps) {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) return;
-    started.current?.(themeMessage(theme));
+    started.current?.(theme);
   }, [theme]);
   useEffect(() => {
     if (first.current) return;
