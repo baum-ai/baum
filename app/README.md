@@ -3270,6 +3270,23 @@ session is running in a terminal, until that terminal exits it.
 
 ## Review page
 
+When **Loading review…** stays visible for two seconds, the page sends a
+best-effort timing report to the local daemon, and another when the saved
+review commits, fails or the reader leaves. In `daemon.log`, match **slow
+review load** entries by `load`. The clock starts when React commits the
+placeholder. Index refreshes share that clock. `attempts` counts document
+reads and `aborts` counts those canceled while pending.
+
+All times are millisecond offsets from that start. For the latest attempt,
+`document_fetch_ms` and (for version 2) `tiles_fetch_ms` mark the calls to
+fetch. The browser's resource timing supplies `send`, `first` and `end`
+(request sent, first response byte, response complete). Zero can mean the
+browser has no measurement yet. `ready_ms` marks the decoded review reaching
+React. Compare it with `elapsed_ms` on the `committed` record to see time
+spent waiting for the React commit. This does not measure the next screen
+paint. Reports contain only numbers and a fixed outcome. They omit URLs,
+pull request identifiers and content.
+
 Every single pull request's review opens on the viewer's rail
 (`src/review-view/`, drawn through the viewer's places seam by `useViewPlaces`,
 with the viewer's `flatRail` and `ownFiles`) in every state; there is no other

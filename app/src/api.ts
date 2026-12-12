@@ -1530,17 +1530,24 @@ export function documentRequest(clone: string, pr: number, version?: number, sig
  *  version is read as stored (its own document, which the viewer's Summary
  *  and section pages draw in the page's shell); a baum.review/2 one through
  *  the tile route, with the tiles the person added. */
-export function shellRequest(clone: string, pr: number, version?: number, signal?: AbortSignal) {
+export function shellRequest(
+  clone: string,
+  pr: number,
+  version?: number,
+  signal?: AbortSignal,
+  onTiles?: () => void,
+) {
   return request<ReviewDocument | ReviewV2 | Record<string, unknown>>(
     `api/document?${selector(clone, pr, version)}`,
     undefined,
     "GET",
     signal,
-  ).then((doc) =>
-    (doc as { schema?: unknown }).schema === REVIEW_V2
-      ? tilesRequest(clone, pr, version, signal)
-      : validDocument(doc as ReviewDocument),
-  );
+  ).then((doc) => {
+    if ((doc as { schema?: unknown }).schema !== REVIEW_V2)
+      return validDocument(doc as ReviewDocument);
+    onTiles?.();
+    return tilesRequest(clone, pr, version, signal);
+  });
 }
 /** A version of the review as the review page's tabs read it: the review the
  *  page's chrome reads, carrying the baum.review/2 document the tabs read. */

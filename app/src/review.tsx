@@ -92,6 +92,7 @@ import {
   usePullRequestDecisions,
   type PullRequestDecisionsRead,
 } from "./decisions";
+import { useReviewLoad } from "./review-load";
 import { LoadingStatus } from "./nine-dots";
 import { linkedIssuesSlot, useLinkedIssues } from "./linked-issues";
 import { PartOf, useUnits } from "./units";
@@ -910,11 +911,25 @@ export function LocalReview({
     </>
   );
   const sessionsVersion = viewedDocument?.review.version;
+  const beginLoad = useReviewLoad(
+    latestQuery,
+    doc
+      ? "committed"
+      : entry.needs_clone || generating || !entry.version_count
+        ? "left"
+        : failed
+          ? "failed"
+          : "loading",
+  );
   useEffect(() => {
     const abort = new AbortController();
     setFailed(false);
-    readDocument(clone, pr.number, undefined, abort.signal)
-      .then(setDoc)
+    const attempt = beginLoad(abort.signal);
+    readDocument(clone, pr.number, undefined, abort.signal, attempt?.tiles)
+      .then((document) => {
+        attempt?.ready();
+        setDoc(document);
+      })
       .catch(() => {
         if (!abort.signal.aborted) setFailed(true);
       });

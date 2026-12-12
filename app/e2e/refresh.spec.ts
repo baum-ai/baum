@@ -185,3 +185,31 @@ test("the refresh key and button read the open repository picker from GitHub aga
   await byButton;
   await expect(picker.getByRole("checkbox", { name: "Pick acme/demo", exact: true })).toBeVisible();
 });
+
+test("a slow saved review reports the blocked read and the React commit to the daemon", async ({
+  page,
+}) => {
+  await open(page);
+  const document = await hold(page, "api/document");
+  const report = (outcome: string) =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/debug/review-load") &&
+        response.request().postDataJSON().outcome === outcome,
+    );
+  const pending = report("pending");
+  await page.goto(new URL("?repository=acme%2Fdemo&pr=7", page.url()).toString());
+  await expect(page.getByText("Loading review…")).toBeVisible();
+  const first = await pending;
+  expect(first.status()).toBe(204);
+  const committed = report("committed");
+  await document.release();
+  const last = await committed;
+  expect(last.status()).toBe(204);
+  const data = last.request().postDataJSON();
+  expect(data.load).toBe(first.request().postDataJSON().load);
+  expect(data.document.end).toBeGreaterThanOrEqual(2000);
+  expect(data.ready).toBeGreaterThanOrEqual(data.document.end);
+  expect(data.elapsed).toBeGreaterThanOrEqual(data.ready);
+  await expect(page.getByText("Loading review…")).toHaveCount(0);
+});

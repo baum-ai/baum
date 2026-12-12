@@ -1007,3 +1007,95 @@ it("keeps a pull request's fix runs one fold away and opens the latest transcrip
   await press("t");
   expect(location.search).toBe("?page=jobs&job=fix-3");
 });
+
+it("times a saved review across canceled reads until React commits the document", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  try {
+    const reports: Record<string, unknown>[] = [];
+    let finish: ((response: Response) => void) | undefined;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "PerformanceObserver",
+      class {
+        static supportedEntryTypes = ["resource"];
+        observe() {}
+        disconnect = disconnect;
+        takeRecords() {
+          return [
+            {
+              name: new URL("/s/test-ns/api/document?clone=selected-clone&pr=7", location.href)
+                .href,
+              startTime: 1200,
+              requestStart: 1250,
+              responseStart: 1300,
+              responseEnd: 1400,
+            },
+          ];
+        }
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      mockStateFetch(async (path, init) => {
+        if (path.includes("api/document?"))
+          return new Promise<Response>((resolve) => {
+            finish = resolve;
+          });
+        if (path.includes("api/debug/review-load")) reports.push(JSON.parse(String(init?.body)));
+        return Response.json([]);
+      }),
+    );
+    const saved = { ...entry, version_count: 1 };
+    await render(job("completed"), 0, saved);
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    await render(job("completed"), 1, saved);
+    expect(reports).toEqual([]);
+    await act(async () => vi.advanceTimersByTimeAsync(900));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ outcome: "pending", attempts: 2, aborts: 1, elapsed: 2000 });
+    await act(async () => finish?.(Response.json(example)));
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toMatchObject({
+      load: reports[0]?.load,
+      outcome: "committed",
+      elapsed: 2100,
+      ready: 2100,
+      document: { fetch: 1200, send: 1250, first: 1300, end: 1400 },
+    });
+    expect(JSON.stringify(reports)).not.toMatch(/selected-clone|test-ns/);
+    expect(disconnect).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reports a slow tile fetch that fails, but stays silent for a fast read", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  try {
+    const reports: Record<string, unknown>[] = [];
+    let fail: (() => void) | undefined;
+    vi.stubGlobal(
+      "fetch",
+      mockStateFetch(async (path, init) => {
+        if (path.includes("api/document?")) return Response.json({ schema: "baum.review/2" });
+        if (path.includes("api/tiles?"))
+          return new Promise<Response>((resolve) => {
+            fail = () => resolve(new Response("failed", { status: 500 }));
+          });
+        if (path.includes("api/debug/review-load")) reports.push(JSON.parse(String(init?.body)));
+        return Response.json([]);
+      }),
+    );
+    const saved = { ...entry, version_count: 1 };
+    await render(job("completed"), 0, saved);
+    await act(async () => fail?.());
+    expect(reports).toEqual([]);
+    await render(job("completed"), 1, saved);
+    await act(async () => vi.advanceTimersByTimeAsync(2200));
+    await act(async () => fail?.());
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toMatchObject({ outcome: "failed", attempts: 1, tiles: { fetch: 0 } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
