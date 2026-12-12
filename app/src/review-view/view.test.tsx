@@ -3,7 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReviewViewer, type ReviewSteps } from "@baum/viewer/components/review-viewer";
 import { type SearchUpdate, UrlStateProvider } from "@baum/viewer/navigation";
-import type { ReviewDocument } from "@baum/viewer/review-document";
+import type { IndexedHunk, ReviewDocument } from "@baum/viewer/review-document";
+import { diffPlaceAt } from "../comment-at";
 import { fixtureTile } from "../tiles/fixture-test-helper";
 import { TileHostContext, type TileHost } from "../tiles/host";
 import { RepositoryFileSourceContext } from "../repository-file-source";
@@ -1913,6 +1914,143 @@ describe("the code tile", () => {
   const rows = (container: HTMLElement) => [
     ...container.querySelectorAll("tbody tr[data-old-line],tbody tr[data-new-line]"),
   ];
+
+  const stripped: IndexedHunk = {
+    ...CHROME.index.hunks[0]!,
+    id: "h_saved",
+    path: "demo.go",
+    change: "modified",
+    new_range: [10, 3],
+    additions: 1,
+    deletions: 1,
+    diff: undefined,
+  };
+  const patch = "@@ -20,3 +10,3 @@\n keep\n-old\n+new\n end\n";
+  const target = { hunk: stripped.id, lines: [10, 12], focus: [11] };
+  const missing: ViewTile = {
+    id: "code_saved",
+    owner: "sec_allowlist",
+    type: "code",
+    title: "The new value",
+    state: "unavailable",
+    data: target,
+    cites: [{ type: "hunk", id: stripped.id, lines: [10, 12] }],
+    problems: ["the hunk's text is not available"],
+  };
+  const saved: ViewTile = {
+    ...missing,
+    state: "ready",
+    data: { ...target, content: "keep\nnew\nend", language: "go", source: [] },
+  };
+  const show = (tile: ViewTile, patches: TileContext["patches"], version = 5, hunk = stripped) => {
+    const doc = {
+      ...CHROME,
+      review: { ...CHROME.review, version },
+      index: { ...CHROME.index, hunks: [hunk] },
+    };
+    return (
+      <Host>
+        <ViewTileCard tile={tile} ctx={{ ...ctx, review: doc, patches }} review={doc} />
+      </Host>
+    );
+  };
+
+  it("fetches a saved excerpt's diff only when asked and keeps the switch focused", async () => {
+    const patches = vi.fn(async () => patch);
+    const container = await render(show(saved, patches));
+    expect(rows(container)).toHaveLength(3);
+    expect(patches).not.toHaveBeenCalled();
+    const toggle = button(container, "Show diff");
+    toggle.focus();
+    await click(toggle);
+    expect(patches).toHaveBeenCalledWith("demo.go", 5, "h_saved");
+    expect(rows(container)).toHaveLength(4);
+    const removed = container.querySelector("tr[data-old-line='21']")!;
+    expect(removed.textContent).toContain("old");
+    const doc = { ...CHROME, index: { ...CHROME.index, hunks: [stripped] } };
+    expect(diffPlaceAt(doc, removed)).toEqual({ path: "demo.go", line: 21, side: "LEFT" });
+    expect(document.activeElement).toBe(button(container, "Read result"));
+    await click(toggle);
+    expect(rows(container)).toHaveLength(3);
+    await click(toggle);
+    expect(patches).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the saved text if the diff disagrees, and can retry", async () => {
+    const patches = vi
+      .fn(async () => patch)
+      .mockResolvedValueOnce(patch.replace("+new", "+different"));
+    const container = await render(show(saved, patches));
+    await click(button(container, "Show diff"));
+    expect(container.textContent).toContain("Diff unavailable");
+    expect(container.textContent).not.toContain("different");
+    expect(rows(container)).toHaveLength(3);
+    await click(button(container, "Retry"));
+    expect(rows(container)).toHaveLength(4);
+    expect(container.textContent).not.toContain("Diff unavailable");
+  });
+
+  it("uses matching embedded lines without asking for the patch, even if the tile has no text", async () => {
+    const patches = vi.fn(async () => patch);
+    const hunk = CHROME.index.hunks.find((each) => each.id === "h_routes")!;
+    const tile = { ...missing, data: { hunk: hunk.id, lines: [61, 64] }, cites: [] };
+    const container = await render(show(tile, patches, 5, hunk));
+    expect(rows(container)).toHaveLength(4);
+    expect(container.textContent).toContain("resolve-thread");
+    expect(patches).not.toHaveBeenCalled();
+  });
+
+  it("recovers missing lines from the exact review without changing the saved tile", async () => {
+    const patches = vi.fn(async () => patch);
+    const container = await render(show(missing, patches));
+    expect(patches).toHaveBeenCalledWith("demo.go", 5, "h_saved");
+    expect(rows(container)).toHaveLength(4);
+    expect(container.querySelector("tr[data-focus]")?.getAttribute("data-new-line")).toBe("11");
+    expect(missing.state).toBe("unavailable");
+    expect(stripped.diff).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "offline",
+      async () => {
+        throw Error("offline");
+      },
+    ],
+    ["a different hunk", async () => patch.replace("+10", "+11")],
+    ["an incomplete patch", async () => patch.replace(" end\n", "")],
+    ["no patch source", null],
+  ] as const)("keeps the warning and file link for %s", async (_, patches) => {
+    const container = await render(show({ ...missing, cites: [] }, patches));
+    expect(container.textContent).toContain(missing.problems![0]);
+    expect(container.textContent).toContain("demo.go:10–12");
+    expect(rows(container)).toHaveLength(0);
+  });
+
+  it("does not read an invalid range or a failed generation", async () => {
+    const patches = vi.fn(async () => patch);
+    const container = await render(
+      show({ ...missing, data: { ...target, lines: [10, 13] } }, patches),
+    );
+    expect(container.textContent).toContain(missing.problems![0]);
+    await act(async () => root!.render(show({ ...missing, state: "failed" }, patches)));
+    expect(patches).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late patch when a newer version reuses a tile and hunk id", async () => {
+    let reply!: (value: string) => void;
+    const old = new Promise<string>((resolve) => {
+      reply = resolve;
+    });
+    const patches = (_: string, version: number) =>
+      version === 5 ? old : Promise.resolve(patch.replace("+new", "+current"));
+    const container = await render(show(missing, patches));
+    expect(container.textContent).toContain("Reading cited lines");
+    await act(async () => root!.render(show(missing, patches, 6)));
+    await act(async () => reply(patch.replace("+new", "+stale")));
+    expect(container.textContent).toContain("current");
+    expect(container.textContent).not.toContain("stale");
+  });
 
   it("draws its excerpt as the hunk's diff, with the old side, numbers and the lines that matter", async () => {
     const container = await card(

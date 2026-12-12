@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ReviewDocument } from "@baum/viewer/review-document";
 import example from "../../schema/review-example.json" with { type: "json" };
-import { citesData, commentAt, rememberHunkDiff, type CommentStart } from "./comment-at";
+import { citesData, commentAt, type CommentStart } from "./comment-at";
+import { rememberHunkDiff } from "./comment-hunks";
 import { fromV1 } from "./review-view/from-v1";
 import { withReview, type ViewTile } from "./review-view/model";
 import { fixtureReview } from "./tiles/fixture-test-helper";

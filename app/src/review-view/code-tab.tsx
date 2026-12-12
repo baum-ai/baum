@@ -33,7 +33,7 @@ import {
 import { IntelStatusLine } from "./code-intel-status";
 import { IntelSurface } from "./code-intel-surface";
 import { type CodeTarget, formatCodeItem, lineInHunks } from "./code-place";
-import { rememberHunkDiff } from "../comment-at";
+import { rememberHunkDiff } from "../comment-hunks";
 import { MAC } from "../shortcuts";
 import { FindBar } from "./find-bar";
 import { filterFiles, matchPath } from "./file-search";

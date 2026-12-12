@@ -132,6 +132,49 @@ test("a diagram's source link opens the cited line and Back restores the diagram
   expect(errors).toEqual([]);
 });
 
+test("a trimmed code tile reads the reviewed patch and links to the highlighted line", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  const hunk = HUNKS.find((each) => each.id === "h_routes")!;
+  const patch = [hunk.diff!.header, ...hunk.diff!.lines.map((line) => "+" + line.text)].join("\n");
+  const versions: string[] = [];
+  await page.route(/\/api\/patch\?/, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("path") !== hunk.path) return route.fallback();
+    versions.push(params.get("version") ?? "");
+    return route.fulfill({ json: { patch } });
+  });
+  await open(page, `${PR7}&pane=section&section=sec_allowlist`, {
+    document: {
+      ...REVIEW_1303,
+      index: {
+        ...REVIEW_1303.index,
+        hunks: HUNKS.map((each) => (each === hunk ? { ...hunk, diff: undefined } : each)),
+      },
+      tiles: REVIEW_1303.tiles.map((tile) =>
+        tile.id === "code_remote_routes"
+          ? {
+              ...tile,
+              state: "unavailable",
+              data: { hunk: hunk.id, lines: [61, 64], focus: [62] },
+              problems: ["the hunk's text is not available"],
+            }
+          : tile,
+      ),
+    },
+  });
+  const tile = page.locator('[data-tile="code_remote_routes"]');
+  await expect(tile.locator('tr[data-new-line="62"][data-focus]')).toContainText("resolve-thread");
+  expect(versions).toEqual([String(REVIEW_1303.review.version)]);
+  await tile.getByRole("button", { name: "Show diff" }).click();
+  await expect(tile.locator('[data-excerpt="diff"]')).toBeVisible();
+  await tile.getByRole("button", { name: hunk.path, exact: true }).click();
+  await expect(page).toHaveURL(/tile_item=diff%3Aoss%2Finternal%2Fuiserver%2Fremote\.go%23L62/);
+  await expect(page.locator('#review-view-file tr[data-new-line="62"]')).toBeInViewport();
+  expect(errors).toEqual([]);
+});
+
 test("a code tile draws its hunk's diff, folds a long one and opens its file", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });

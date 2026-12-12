@@ -12,7 +12,8 @@ import { isBuiltinType, readerLayout } from "../tiles/custom/library";
 import { useTileHost } from "../tiles/host";
 import { Note } from "../tiles/parts";
 import { tileFace } from "../tiles/registry";
-import type { TileContext } from "../tiles/types";
+import { isRecord, type TileContext } from "../tiles/types";
+import { CodeExcerpt } from "../tiles/builtins/code-excerpt";
 import { nativeType } from "./native-tiles";
 import { Diagram, EnlargeButton } from "./visuals/diagram";
 import { addedNote, type ViewTile } from "./model";
@@ -63,6 +64,45 @@ export function drawnAs(tile: ViewTile): ViewTile {
   if (tile.definition && !nativeType(tile.type) && tile.type !== "custom")
     return { ...tile, type: "custom" };
   return tile;
+}
+
+/** A code tile written while its patch was trimmed can still point to
+ * exact lines in the review. Read them without changing the saved tile. */
+function CitedCode({ tile, ctx }: { tile: ViewTile; ctx: TileContext }) {
+  const { data, cites } = tile;
+  const fallback = (anchors: Anchor[]) => (
+    <>
+      <Note>{tile.problems?.[0] ?? "The cited code isn't available."}</Note>
+      <Cites document={ctx.review} anchors={anchors} preview />
+    </>
+  );
+  if (!isRecord(data) || data.text || data.content || typeof data.hunk !== "string")
+    return fallback(cites);
+  const hunk = ctx.review.index.hunks.find((h) => h.id === data.hunk);
+  const lines = data.lines;
+  if (!hunk || !Array.isArray(lines) || lines.length !== 2 || !lines.every(Number.isInteger))
+    return fallback(cites);
+  const [first, last] = lines;
+  const [start, count] = hunk.new_range;
+  if (first < start || last < first || last >= start + count) return fallback(cites);
+  const focus = Array.isArray(data.focus) ? data.focus.filter(Number.isInteger) : [];
+  const others = cites.filter((a) => a.type !== "hunk" || a.id !== hunk.id);
+  return (
+    <div className="space-y-2">
+      <CodeExcerpt
+        review={ctx.review}
+        patches={ctx.patches}
+        hunk={hunk}
+        lines={[first, last]}
+        focus={focus}
+        fallback={fallback([{ type: "hunk", id: hunk.id, lines: [first, last] }])}
+      />
+      {tile.caption && tile.caption !== tile.title ? (
+        <p className="text-base text-secondary">{tile.caption}</p>
+      ) : null}
+      <Cites document={ctx.review} anchors={others} preview />
+    </div>
+  );
 }
 
 /** One tile on the page, always under its title: a native diagram or table
@@ -130,6 +170,7 @@ export function ViewTileCard({
     // A frame's or exhibit's type may say why in its own words (a tile made
     // with a newer kit); a native tile says the daemon's.
     if (tile.state === "unavailable") {
+      if (tile.type === "code") return <CitedCode tile={tile} ctx={ctx} />;
       const face = native ? null : tileFace(tile);
       return (
         <Note>

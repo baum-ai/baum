@@ -3708,8 +3708,12 @@ builds the rail's model (the sections and the file list) from it.
     resulting lines or the diff, including removals in or immediately
     before the range. Switch between the two where both apply. In long
     excerpts each group of highlighted lines stays in view. Open a gap
-    to read the whole excerpt. With no patch, the saved text stands in
-    for the lines.
+    to read the whole excerpt. If the saved review left out the patch,
+    the reader can still see the saved text. Show diff reads the patch
+    for that review version on demand. If the tile has a line range but
+    no text, the reader checks the patch immediately. Only a complete,
+    matching range can fill the gap. Otherwise the notice and source
+    links remain. The saved review stays as written.
   - Other exhibits use their generic views. Library and chat-made tiles
     draw in sandboxed frames. Interface and schema changes start with a
     summary per endpoint or table. Open one record or expand all to see

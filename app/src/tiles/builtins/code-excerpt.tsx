@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import type { HunkPatchSource } from "@baum/viewer/components/hunk-evidence";
 import { CodeFileLink } from "@baum/viewer/components/code-file-link";
 import {
   CodeDiffTable,
   type CodeDiffFile,
   type CodeDiffLine,
 } from "@baum/viewer/components/code-diff";
-import "./code-excerpt.css";
-import { codeDiffHunk } from "@baum/viewer/patch";
+import { codeDiffHunk, indexedHunkFromFilePatch } from "@baum/viewer/patch";
 import { hunkUrl, type IndexedHunk, type ReviewDocument } from "@baum/viewer/review-document";
+import { rememberHunkDiff } from "../../comment-hunks";
+import "./code-excerpt.css";
 
 /** How many lines a long excerpt shows until it is opened. */
 export const EXCERPT_SHOWN = 12;
@@ -104,24 +106,82 @@ export function excerptWindows(lines: CodeDiffLine[]) {
   );
 }
 
-/** Keep the same highlighting, navigation and addressable comment rows as
- * Files changed, even when the review only retained the new-side text. */
-export function CodeExcerpt({
-  review,
-  hunk,
-  text,
-  lines,
-  focus,
-}: {
+type ExcerptProps = {
   review: ReviewDocument;
   hunk: IndexedHunk;
-  text: string;
   lines?: [number, number];
   focus: number[];
-}) {
+  patches?: HunkPatchSource | null;
+} & ({ text: string; fallback?: never } | { text?: never; fallback: ReactNode });
+
+/** Keep lookups, disclosure and the reader's choice of side with the
+ * specific comparison they belong to, even if the tile ID is reused. */
+export function CodeExcerpt(props: ExcerptProps) {
+  const { repository, pull_request, version, head } = props.review.review;
+  const key = [repository, pull_request, version, head, props.hunk.path, props.hunk.id].join("\n");
+  return <Excerpt key={key} {...props} />;
+}
+
+type Diff = NonNullable<IndexedHunk["diff"]>;
+
+/** Never substitute a partial range or a different version's text for a
+ * saved excerpt. The patch reader has already checked the hunk header
+ * and change counts. Check the actual lines we are about to show too. */
+function coversExcerpt(diff: Diff, [first, last]: [number, number], text?: string) {
+  const content: string[] = [];
+  for (const line of diff.lines) {
+    if (line.kind === "remove" || line.new_line < first || line.new_line > last) continue;
+    if (line.new_line !== first + content.length) return false;
+    content.push(line.text);
+  }
+  return (
+    content.length > 0 &&
+    content.length === last - first + 1 &&
+    (text === undefined || content.join("\n") === text)
+  );
+}
+
+function Excerpt({ review, hunk: indexed, text, lines, focus, patches, fallback }: ExcerptProps) {
   const [open, setOpen] = useState(false);
   const [result, readResult] = useState<boolean | null>(null);
-  const diff = excerptLines(hunk, text, lines, focus);
+  const [loaded, setLoaded] = useState<Diff | null>();
+  const { head, version } = review.review;
+  // Saved text is immediately readable. Fetch the patch only when
+  // requested, or when it's the only way to show the cited code.
+  const loading =
+    !!patches && !indexed.diff && loaded === undefined && (text === undefined || result === false);
+  useEffect(() => {
+    if (!loading || !patches) return;
+    let current = true;
+    void patches(indexed.path, version, indexed.id)
+      .then((patch) => (patch ? indexedHunkFromFilePatch(patch, indexed) : null))
+      .catch(() => null)
+      .then((diff) => {
+        if (current) setLoaded(diff);
+      });
+    return () => {
+      current = false;
+    };
+  }, [loading, patches, indexed, version]);
+
+  const [start, count] = indexed.new_range;
+  const range: [number, number] = lines ?? [start, start + count - 1];
+  const fetched =
+    patches && !indexed.diff && loaded && coversExcerpt(loaded, range, text) ? loaded : null;
+  useEffect(() => {
+    if (fetched) rememberHunkDiff(head, indexed, fetched);
+  }, [head, indexed, fetched]);
+  const hunk = fetched ? { ...indexed, diff: fetched } : indexed;
+  if (text === undefined) {
+    if (loading)
+      return (
+        <p role="status" className="text-base text-secondary">
+          Reading cited lines…
+        </p>
+      );
+    if (!fetched && (!indexed.diff || !coversExcerpt(indexed.diff, range))) return fallback;
+  }
+  const diff = excerptLines(hunk, text ?? "", lines, focus);
   const additions = diff.filter((l) => l.kind === "add").length;
   const deletions = diff.filter((l) => l.kind === "remove").length;
   // A solid wall of additions says no more than the count. A deletion
@@ -131,6 +191,8 @@ export function CodeExcerpt({
   const preferSource =
     additions === diff.length || (deletions > EXCERPT_SHOWN && deletions * 2 > diff.length);
   const source = !changed || (canSwitch && (result ?? preferSource));
+  const unavailable = !!patches && !hunk.diff && loaded !== undefined;
+  const action = source ? "Show diff" : "Read result";
   const all = source
     ? diff.flatMap((line): CodeDiffLine[] =>
         line.newLine === undefined ? [] : [{ ...line, kind: "context", oldLine: undefined }],
@@ -192,14 +254,23 @@ export function CodeExcerpt({
               {deletions > 0 ? <span className="text-status-critical">−{deletions}</span> : null}
             </span>
           ) : null}
-          {canSwitch ? (
+          {unavailable ? <span role="status">Diff unavailable</span> : null}
+          {canSwitch || (!hunk.diff && patches) ? (
             <button
               type="button"
-              onClick={() => readResult(!source)}
+              aria-busy={loading || undefined}
+              aria-disabled={loading || undefined}
+              onClick={() => {
+                if (loading) return;
+                if (!hunk.diff) setLoaded(undefined);
+                readResult(!source);
+              }}
               className="text-link hover:underline"
             >
-              {source ? "Show diff" : "Read result"}
+              {loading ? "Reading diff…" : unavailable ? "Retry diff" : action}
             </button>
+          ) : fetched && !changed ? (
+            <span role="status">No changes in these lines</span>
           ) : null}
           {open && windows[0] !== all ? (
             <button
