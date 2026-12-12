@@ -6936,10 +6936,17 @@ replace it.
   ignored. A late-delivered older event never moves `last_activity_at` back,
   but an older start can move `started_at` earlier. A session silent for
   `DropAfter` (2 hours) is dropped, unless `Tracker.Alive` confirms its agent
-  still runs (a Claude Code session's process, as `ClaudeProcesses` finds it;
-  no other agent registers one), which `Sweep` asks again each time, so one
+  still runs (a Claude Code session's process as `ClaudeProcesses` finds it, or
+  an Antigravity `agy` session's held `presence/<id>.lock` as
+  `AntigravityProcesses` finds it), which `Sweep` asks again each time, so one
   waiting hours for its user stays and one whose agent exited without its end
-  event goes within a minute. An ended one goes `EndedFor` (24 hours) after
+  event goes within a minute. Because Antigravity sends no `SessionEnd` hook,
+  `Tracker.Closed` (`AntigravityProcesses.Closed`) also polls open Antigravity
+  sessions every `CloseCheckEvery` (2 seconds) — probing
+  `~/.gemini/antigravity*/presence/<id>.lock` with a non-blocking shared `flock`
+  and falling back to `focus.ProcessAlive` on the captured Antigravity ancestor
+  process when no lock file exists — and transitions closed sessions to `ended`
+  promptly (skipping a brief grace window right after `SessionStart`). An ended one goes `EndedFor` (24 hours) after
   its end, so the Sessions page can list what ended recently. At most
   `MaxSessions` (200) are held: a new one evicts an ended session (the one
   that ended longest ago), else the least recently active, so a running session

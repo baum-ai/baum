@@ -99,6 +99,14 @@ const (
 	// SweepEvery is how often Run applies the timings, which events do not
 	// trigger.
 	SweepEvery = 30 * time.Second
+	// CloseCheckEvery is how often Run asks Closed about open sessions of
+	// agents that send no end event (such as Antigravity's agy CLI), so a
+	// closed session moves to ended within seconds.
+	CloseCheckEvery = 2 * time.Second
+	// closeStartGrace skips Closed briefly right after EventStart, in case a
+	// resumed session's start hook fires before its agent acquires its
+	// presence lock.
+	closeStartGrace = 3 * time.Second
 	// aliveFor is how long a sighting of a silent session's agent keeps it
 	// listed past DropAfter: Sweep looks again each time, so one whose agent
 	// exited without its end event goes within a minute.
@@ -264,6 +272,13 @@ type Tracker struct {
 	// DropAfter stays listed while it does, as one waiting for its user may be
 	// answered hours later; nil drops it then.
 	Alive func(agent, id string) bool
+	// Closed, when set, reports whether an open session has closed without
+	// sending an end event (for example, Antigravity's agy CLI). Sweep,
+	// Rebuild and Run's close-check tick mark such sessions ended. terminal
+	// is the session's last recorded Terminal, or nil.
+	Closed func(agent, id string, terminal *hookevents.Terminal) bool
+	// closeCheckEvery overrides CloseCheckEvery in tests.
+	closeCheckEvery time.Duration
 	// Buffer is the subscription's size; zero is 256. A subscriber that falls
 	// behind misses events, which Reconcile applies from the record once the
 	// subscription reports it missed some.
@@ -564,6 +579,16 @@ func (t *Tracker) Run(ctx context.Context) {
 	}
 	sweep := time.NewTicker(SweepEvery)
 	defer sweep.Stop()
+	var closeTick <-chan time.Time
+	if t.Closed != nil {
+		every := t.closeCheckEvery
+		if every <= 0 {
+			every = CloseCheckEvery
+		}
+		closeTicker := time.NewTicker(every)
+		defer closeTicker.Stop()
+		closeTick = closeTicker.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -578,6 +603,11 @@ func (t *Tracker) Run(ctx context.Context) {
 			}
 		case <-t.kick:
 			changed()
+		case <-closeTick:
+			if t.checkClosed() {
+				t.persist()
+				changed()
+			}
 		case <-sweep.C:
 			swept, reconciled := t.Sweep(), t.reconcileIfDropped(ctx)
 			t.persist()
@@ -669,7 +699,6 @@ func (t *Tracker) Rebuild(ctx context.Context) {
 	}
 	now := t.now()
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.sessions, t.pending, t.seen, t.order = map[key]*entry{}, map[key]bool{}, map[string]bool{}, nil
 	t.loadSavedLocked(now)
 	for _, e := range events {
@@ -681,6 +710,8 @@ func (t *Tracker) Rebuild(ctx context.Context) {
 		s.announced = waitKey{s.WaitingReason, s.WaitingSince}
 	}
 	t.announcements = nil
+	t.mu.Unlock()
+	t.checkClosed()
 }
 
 // reconcileIfDropped reconciles when the subscription missed events since
@@ -1232,14 +1263,15 @@ func (t *Tracker) makeRoom() {
 }
 
 // Sweep drops the sessions that expired and reports whether what the
-// application sees changed, by that or by a running session going idle.
+// application sees changed, by that, by a closed session ending, or by a
+// running session going idle.
 func (t *Tracker) Sweep() bool {
 	t.init()
+	changed := t.checkClosed()
 	t.confirmAlive()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
-	changed := false
 	for k, s := range t.sessions {
 		switch {
 		case s.expired(now):
@@ -1255,6 +1287,69 @@ func (t *Tracker) Sweep() bool {
 			((!s.ended && ((s.cwd != "" && (recorded || s.stale || s.PR == 0)) || (s.cwd == "" && recorded && s.Repository != ""))) || (s.ended && recorded && s.Repository != "")) {
 			t.queue(k)
 		}
+	}
+	return changed
+}
+
+// checkClosed asks Closed about open sessions without the lock, since it may
+// probe files or processes, and marks any closed ones ended. It reports
+// whether what the application sees changed.
+func (t *Tracker) checkClosed() bool {
+	if t.Closed == nil {
+		return false
+	}
+	type candidate struct {
+		k            key
+		terminal     *hookevents.Terminal
+		lastActivity time.Time
+	}
+	t.mu.Lock()
+	now := t.now()
+	var due []candidate
+	for k, s := range t.sessions {
+		if s.ended {
+			continue
+		}
+		if s.LastEvent == EventStart && now.Sub(s.LastActivityAt) < closeStartGrace {
+			continue
+		}
+		due = append(due, candidate{k: k, terminal: s.terminal, lastActivity: s.LastActivityAt})
+	}
+	t.mu.Unlock()
+	if len(due) == 0 {
+		return false
+	}
+	var closed []candidate
+	for _, c := range due {
+		if t.Closed(c.k.agent, c.k.id, c.terminal) {
+			closed = append(closed, c)
+		}
+	}
+	if len(closed) == 0 {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now = t.now()
+	changed := false
+	for _, c := range closed {
+		s := t.sessions[c.k]
+		// Leave a session alone if a newer hook arrived while Closed ran.
+		if s == nil || s.ended || !s.LastActivityAt.Equal(c.lastActivity) {
+			continue
+		}
+		at := now.UTC()
+		if at.Before(s.LastActivityAt) {
+			at = s.LastActivityAt
+		}
+		s.LastActivityAt, s.LastEvent = at, EventEnd
+		s.ended, s.endedAt, s.EndedAt = true, at, at
+		s.wait("", at, "")
+		s.State = s.state(now)
+		changed = changed || !s.unlinked
+	}
+	if changed {
+		t.wakeWatch()
 	}
 	return changed
 }

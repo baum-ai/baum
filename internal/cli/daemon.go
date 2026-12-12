@@ -1287,27 +1287,42 @@ func (h hookEvents) liveSessions(paths daemon.Paths, registry *repos.Registry, d
 	if h.service == nil {
 		return nil
 	}
+	antigravity := &livesessions.AntigravityProcesses{}
 	return &livesessions.Tracker{
 		Source: h.service.Store,
 		Linker: &livesessions.Resolver{Registry: registry, Discovery: discover},
 		// Ended sessions are kept for a day, longer than the record may reach,
-		// and a Claude Code session waiting for its user while its process runs.
+		// and a Claude Code or Antigravity session waiting for its user while
+		// its process runs.
 		StateDir:     hookevents.RecordDir(paths),
 		Attributions: &commitattribution.Store{},
-		Alive:        liveAlive(claude),
+		Alive:        liveAlive(claude, antigravity),
+		Closed:       liveClosed(antigravity),
 		Notify:       func() { _ = server.Publish("live", struct{}{}) },
 		Log:          log,
 	}
 }
 
 // liveAlive is how the tracker tells a silent session's agent still runs:
-// Claude Code registers its processes (macOS and Linux). Codex's run in a
-// shared app server, so there is none for them.
-func liveAlive(claude *livesessions.ClaudeProcesses) func(agent, id string) bool {
+// Claude Code registers its processes and Antigravity's agy CLI holds a
+// per-conversation presence lock (macOS and Linux). Codex's run in a shared
+// app server, so there is none for them.
+func liveAlive(claude *livesessions.ClaudeProcesses, antigravity *livesessions.AntigravityProcesses) func(agent, id string) bool {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	return claude.Alive
+	return func(agent, id string) bool {
+		return claude.Alive(agent, id) || antigravity.Alive(agent, id)
+	}
+}
+
+// liveClosed detects closed sessions for agents that send no SessionEnd hook
+// (Antigravity's agy CLI on macOS and Linux).
+func liveClosed(antigravity *livesessions.AntigravityProcesses) func(agent, id string, terminal *hookevents.Terminal) bool {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	return antigravity.Closed
 }
 
 // liveSenders are how the app's messages reach a waiting session: Claude

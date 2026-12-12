@@ -26,6 +26,14 @@ func readProcess(pid int) (hookevents.Process, int, bool) {
 	}, int(info.Eproc.Ppid), true
 }
 
+func processAlive(p hookevents.Process) (alive, known bool) {
+	if p.PID <= 1 || p.Start == "" {
+		return false, false
+	}
+	now, _, ok := readProcess(p.PID)
+	return ok && now.Start == p.Start, true
+}
+
 // executable is a process's executable file, or "": the path that
 // kern.procargs2 holds after the argument count.
 func executable(pid int) string {

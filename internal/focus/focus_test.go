@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -641,5 +642,30 @@ func TestOpenCodeInTheBackgroundServiceIsNotFocused(t *testing.T) {
 	}
 	if result := f.Focus(context.Background(), "opencode", "ses_1", terminal); result.Precision == "" {
 		t.Fatalf("terminal OpenCode: %+v", result)
+	}
+}
+
+func TestProcessAlive(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		if alive, known := ProcessAlive(hookevents.Process{PID: os.Getpid(), Start: "1"}); alive || known {
+			t.Fatalf("unsupported platform: alive=%v known=%v", alive, known)
+		}
+		return
+	}
+	self, _, ok := readProcess(os.Getpid())
+	if !ok || self.Start == "" {
+		t.Fatalf("readProcess(self) = %+v, ok=%v", self, ok)
+	}
+	if alive, known := ProcessAlive(self); !alive || !known {
+		t.Fatalf("ProcessAlive(self) = (%v, %v), want (true, true)", alive, known)
+	}
+	if alive, known := ProcessAlive(hookevents.Process{PID: self.PID, Start: self.Start + "-other"}); alive || !known {
+		t.Fatalf("ProcessAlive(mismatched start) = (%v, %v), want (false, true)", alive, known)
+	}
+	if alive, known := ProcessAlive(hookevents.Process{PID: self.PID}); alive || known {
+		t.Fatalf("ProcessAlive(missing start) = (%v, %v), want (false, false)", alive, known)
+	}
+	if alive, known := ProcessAlive(hookevents.Process{PID: 1, Start: "1"}); alive || known {
+		t.Fatalf("ProcessAlive(pid 1) = (%v, %v), want (false, false)", alive, known)
 	}
 }

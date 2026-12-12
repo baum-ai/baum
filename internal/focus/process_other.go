@@ -12,3 +12,5 @@ func readProcess(int) (hookevents.Process, int, bool) {
 func controllingTTY(int) string { return "" }
 
 func executable(int) string { return "" }
+
+func processAlive(hookevents.Process) (bool, bool) { return false, false }

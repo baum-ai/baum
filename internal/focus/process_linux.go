@@ -42,6 +42,14 @@ func parseStat(pid int, stat string) (hookevents.Process, int, bool) {
 	return hookevents.Process{PID: pid, Start: fields[19], Name: stat[open+1 : end]}, parent, true
 }
 
+func processAlive(p hookevents.Process) (alive, known bool) {
+	if p.PID <= 1 || p.Start == "" {
+		return false, false
+	}
+	now, _, ok := readProcess(p.PID)
+	return ok && now.Start == p.Start, true
+}
+
 // executable is a process's executable file, or "".
 func executable(pid int) string {
 	path, _ := os.Readlink(procRoot + "/" + strconv.Itoa(pid) + "/exe")

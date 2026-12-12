@@ -37,6 +37,12 @@ func Ancestors() []hookevents.Process {
 	return ancestors(os.Getppid())
 }
 
+// ProcessAlive reports whether p (captured by Capture on this machine) still
+// runs with the same start time, and whether this platform can tell.
+func ProcessAlive(p hookevents.Process) (alive, known bool) {
+	return processAlive(p)
+}
+
 // ancestors are pid and its ancestors up to, not including, the first
 // process (pid 1), at most maxAncestors of them.
 func ancestors(pid int) []hookevents.Process {
