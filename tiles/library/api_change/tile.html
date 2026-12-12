@@ -1,9 +1,4 @@
 <style>
-  /* A list row of two lines: its lines take the row's width, so a long
-     name or chip wraps or truncates within it. */
-  .kit-list > li.kit-stack {
-    align-items: stretch;
-  }
   .glance-rows {
     min-height: 0;
     overflow: hidden;
@@ -40,40 +35,112 @@
     direction: ltr;
     unicode-bidi: isolate;
   }
-  /* A tag whose text comes from data keeps to the width it has. */
-  .clip {
-    display: inline-block;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .kit-table .ident {
-    white-space: nowrap;
-  }
-  .pills {
+  .records { border-block: 1px solid var(--border-default); }
+  .record + .record { border-top: 1px solid var(--border-subtle); }
+  .record > summary {
     display: flex;
-    margin-bottom: var(--space-1);
+    padding: var(--space-3) var(--space-2);
+    gap: var(--space-3);
+    color: var(--text-primary);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
   }
-  .required {
-    display: block;
+  .record[open] > summary { margin-bottom: 0; }
+  .record > summary::after { flex: none; margin-inline-end: var(--space-1); }
+  .record > summary:hover, .record[open] > summary { background: var(--surface-wash); }
+  .record[open] .preview { display: none; }
+  .preview {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-4);
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+    font-weight: 400;
   }
-  .kit-table .code {
-    min-width: 9rem;
-    overflow-wrap: break-word;
+  .preview b {
+    color: var(--text-primary);
+    font-size: var(--text-xs);
+    font-weight: 400;
   }
-  /* With "Show only changes" on, the last row left shown ends the table. */
-  .kit-table tbody tr:not([hidden]):not(:has(~ tr:not([hidden]))) > td {
-    border-bottom: 0;
+  .preview:empty, .preview:not(:has(*)) { display: none; }
+  .record .kit-row > .kit-mono.kit-strong { font-size: var(--text-base); }
+  .record .kit-switch { align-self: start; }
+  .record summary .kit-stack { min-width: 0; }
+  .record .kit-mono { line-height: 1.4; }
+  .record .kit-heading {
+    font-size: var(--text-xs);
+    text-transform: none;
+    letter-spacing: normal;
   }
-  /* On a phone the columns share what there is and wrap, and the glance
-     lists its rows in one column so a name keeps its room. */
+  .record .kit-row > .kit-mono.kit-strong { text-wrap: pretty; }
+  .reference > .kit-grow { flex-basis: min(16rem, 50%); }
+  .reference > .kit-row { max-width: 100%; }
+  .footnote .status { color: var(--text-secondary); font-size: var(--text-xs); }
+  .footnote[open] .status { display: none; }
+  .footnote > summary { color: var(--text-primary); font-size: var(--text-base); }
+  .body { padding: var(--space-3) var(--space-2) var(--space-4); }
+  .body, .record > summary, .record .kit-mono, .code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .toggle {
+    color: var(--text-link);
+    cursor: pointer;
+    border: 0;
+    padding: var(--space-1);
+    background: transparent;
+    font-size: var(--text-xs);
+    font-weight: 500;
+    border-radius: var(--radius-sm);
+  }
+  .toggle:hover { text-decoration: underline; }
+  .measure { width: 100%; table-layout: fixed; }
+  .measure th:first-child { width: 36%; }
+  .measure .kit-mono { font-size: var(--text-xs); }
+  .measure td, .measure th {
+    text-align: left;
+    overflow-wrap: anywhere;
+    padding: var(--space-2);
+  }
+  .measure td { vertical-align: baseline; }
+  .measure .kit-pill { margin-right: var(--space-1); }
+  .previous { display: block; color: var(--text-secondary); }
+  .record .kit-pill[data-tone="info"] {
+    color: color-mix(in srgb, var(--status-info) 76%, var(--text-primary));
+    background: var(--status-info-bg);
+  }
+  .record .kit-pill[data-tone="caution"] {
+    color: color-mix(in srgb, var(--status-caution) 76%, var(--text-primary));
+    background: var(--status-caution-bg);
+  }
   @media (max-width: 480px) {
-    .glance-rows.across {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .kit-table .code {
-      min-width: 0;
-    }
+    .glance-rows.across { grid-template-columns: minmax(0, 1fr); }
+    .record > summary { padding-inline: var(--space-1); }
+    .measure td, .measure th { padding-inline: var(--space-1); }
+  }
+  .record .method {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: color-mix(in srgb, var(--method, var(--data-6)) 54%, var(--text-primary));
+    background: color-mix(in srgb, currentColor 8%, transparent);
+    width: 4.5rem;
+    text-align: center;
+    border-radius: var(--radius-sm);
+    padding: var(--space-1);
+    flex: none;
+  }
+  .reason { font-weight: 400; text-wrap: pretty; }
+  .method[data-method="POST"] { --method: var(--data-3); }
+  .method:is([data-method="PATCH"], [data-method="PUT"]) { --method: var(--data-1); }
+  .method[data-method="DELETE"] { --method: var(--data-4); }
+  @media (min-width: 560px) {
+    .record :is(.reason, .preview) { padding-inline-start: calc(4.5rem + var(--space-2)); }
+  }
+  .measure .required { width: 6rem; }
+  @media (max-width: 480px) {
+    .record .kit-mono.kit-grow { min-width: 7rem; }
+    .measure .required { width: 4.75rem; }
   }
 </style>
 <script>
@@ -197,7 +264,7 @@
     // As many rows as could fit; fit takes off what the box cannot hold.
     const room = size === "third" ? 4 : 6;
     const rows = endpoints.slice(0, room).map(glanceRow);
-    const node = baum.html`<div class="kit-glance">
+    const node = baum.html`<div class="kit-glance kit-contrast">
       <div class="kit-row" data-wrap="no" data-align="start">
         ${lede(endpoints)}
         ${breaking ? pill([`${breaking} breaking`, "critical"]) : null}
@@ -220,144 +287,170 @@
 
   const REQUIRED = { true: "required", false: "optional" };
 
-  /** A field's row: what changed on a pill over its name, its type before
-   *  and after with the words that differ marked. A field listed only
-   *  beside the changes, with its type as it was, is drawn quieter and
-   *  marked so "Show only changes" can hide it. */
-  function fieldRow(row, added) {
-    const required = REQUIRED[row.required] ? baum.html`<span class="kit-small kit-subtle required">${REQUIRED[row.required]}</span>` : null;
-    if (added) {
-      return baum.html`<tr>
-        <td class="ident"><span class="kit-mono">${row.field}</span>${required}</td>
-        <td class="kit-mono code">${row.after ?? row.before ?? "—"}</td>
-      </tr>`;
-    }
+  /** Show a single value for an addition or a removal. For an edit with
+   * both sides, put the result first and mark only the words that changed. */
+  function fieldRow(row, inherited, presence) {
     const words = baum.compare(row.before ?? "", row.after ?? "");
-    // Only a field listed as unchanged is drawn quieter, and only when its
-    // type is: one marked changed may have changed what the type does not
-    // show (whether it is required). One listed as unchanged whose type
-    // differs is drawn as the change it is.
     const same = row.change === "unchanged" && row.before !== null && row.after !== null && words.same;
     const change = row.change === "unchanged" ? "changed" : row.change;
-    return baum.html`<tr data-same=${same ? "" : null} class=${same ? "kit-muted" : null}>
-      <td class="ident">
-        ${same ? null : baum.html`<span class="pills">${pill(PILL[change])}</span>`}
-        <span class="kit-mono">${row.field}</span>${required}
+    const pair = row.before !== null && row.after !== null && !words.same;
+    return baum.html`<tr data-same=${same} class=${same ? "kit-muted" : null}>
+      <td>
+        ${!same && change !== inherited ? pill(PILL[change]) : null}
+        <span class="kit-mono">${row.field}</span>
       </td>
-      <td class="kit-mono code">${row.before === null ? "—" : words.was}</td>
-      <td class="kit-mono code">${row.after === null ? "—" : words.now}</td>
+      <td>
+        ${pair ? words.now : baum.md(row.after ?? row.before ?? "—", { inline: true })}
+        ${pair ? baum.html`<span class="previous kit-small">Before · ${words.was}</span>` : null}
+      </td>
+      ${presence ? baum.html`<td class="kit-small kit-muted">${REQUIRED[row.required] ?? "—"}</td>` : null}
     </tr>`;
   }
 
-  function fieldTable(title, rows, added) {
-    if (rows.length === 0) return null;
-    return baum.html`<div class="kit-scroll">
-      <table class="kit-table">
-        <thead>
-          <tr>${added ? baum.html`<th>${title}</th><th>Type</th>` : baum.html`<th>${title}</th><th>Before</th><th>After</th>`}</tr>
-        </thead>
-        <tbody>
-          ${rows.map((row) => fieldRow(row, added))}
-        </tbody>
-      </table>
+  function fieldTable(title, rows, endpoint) {
+    if (!rows.length) return null;
+    const inherited = endpoint.change === "added" || endpoint.change === "removed" ? endpoint.change : null;
+    const presence = rows.some((row) => row.required !== rows[0].required);
+    const common = presence ? null : REQUIRED[rows[0].required];
+    return baum.html`<table class="kit-table measure">
+      <thead><tr><th>${title}${common ? ` · ${rows.length > 1 ? "all " : ""}${common}` : null}</th><th>${inherited === "removed" ? "Former value" : "Type or meaning"}</th>${presence ? baum.html`<th class="required">Presence</th>` : null}</tr></thead>
+      <tbody>${rows.map((row) => fieldRow(row, inherited, presence))}</tbody>
+    </table>`;
+  }
+
+  function errors(endpoint) {
+    if (!endpoint.errors.length) return null;
+    return baum.html`<div class="kit-stack" data-gap="1">
+      <h3 class="kit-heading">Errors</h3>
+      ${endpoint.errors.map((error) => baum.html`<div class="kit-row" data-align="baseline">
+        ${error.change !== endpoint.change ? pill(PILL[error.change]) : null}
+        <span class="kit-mono kit-small">${error.code}</span>
+        <span class="kit-muted kit-grow">${baum.md(error.meaning ?? "", { inline: true })}</span>
+      </div>`)}
     </div>`;
   }
 
-  /** "Show only changes": a switch that hides the rows marked the same,
-   *  and a table of nothing else, offered when some rows are and some are
-   *  not. */
-  function onlyChanges(node) {
-    if (!node.querySelector("tr[data-same]") || !node.querySelector("tbody > tr:not([data-same])")) return;
-    const rows = [...node.querySelectorAll("tr[data-same]")];
-    for (const table of node.querySelectorAll(".kit-scroll")) {
-      if (!table.querySelector("tbody > tr:not([data-same])")) rows.push(table);
-    }
-    const control = baum.html`<label class="kit-switch"><input type="checkbox" role="switch">Show only changes</label>`;
-    const input = control.querySelector("input");
-    input.addEventListener("change", () => {
-      for (const row of rows) row.hidden = input.checked;
-    });
-    node.querySelector(".switch-slot").append(control);
+  function preview(title, rows) {
+    if (!rows.length) return null;
+    const names = rows.filter((r) => r.change !== "unchanged" || r.before !== r.after).map((row) => row.field ?? row.code);
+    if (!names.length) return null;
+    const short = names.slice(0, 3).join(", ");
+    const extra = names.length > 3 ? ` and ${names.length - 3} more` : null;
+    return baum.html`<span>${title} <b class="kit-mono">${short}</b>${extra}</span>`;
   }
 
-  function errorList(errors) {
-    if (errors.length === 0) return null;
-    return baum.html`<ul class="kit-list" data-gap="1">
-      ${errors.map(
-        (error) => baum.html`<li>
-          ${pill(PILL[error.change])}
-          <span class="kit-tag kit-mono clip" title=${error.code}>${error.code}</span>
-          <span class="kit-muted kit-grow">${error.meaning ?? ""}</span>
-        </li>`,
-      )}
-    </ul>`;
-  }
-
-  function endpointCard(e) {
-    const added = e.change === "added";
-    return baum.html`<article class="kit-card kit-stack" data-tone=${e.breaking ? "critical" : null}>
-      <div class="kit-row">
-        <span class="kit-tag kit-mono">${kind(e)}</span>
-        <span class="kit-mono kit-strong kit-break kit-grow">${e.name}</span>
-        ${pill(PILL[e.change])}
-        ${e.breaking ? pill(BREAKING) : null}
+  function endpointRow(e, open, sharedAuth, uniform) {
+    return baum.html`<details class="kit-details record" open=${open}>
+      <summary>
+        <span class="kit-stack kit-grow" data-gap="1">
+          <span class="kit-row" data-align="baseline">
+            <span class="kit-mono method" data-method=${e.method}>${kind(e)}</span>
+            <span class="kit-mono kit-grow kit-strong">${e.name}</span>
+            ${uniform ? null : pill(PILL[e.change])}${e.breaking ? pill(BREAKING) : null}
+          </span>
+          ${e.breaking_reason ? baum.html`<span class="reason">${baum.md(e.breaking_reason, { inline: true })}</span>` : null}
+          <span class="preview">
+            ${preview("Request", e.request)}${preview("Response", e.response)}${preview("Errors", e.errors)}
+          </span>
+        </span>
+      </summary>
+      <div class="kit-stack body" data-gap="3">
+        ${e.auth && !sharedAuth ? auth(e.auth) : null}
+        ${fieldTable("Request", e.request, e)}
+        ${fieldTable("Response", e.response, e)}
+        ${errors(e)}
+        ${cites(e.cites)}
+        <details class="kit-details">
+          <summary>Code</summary>
+          ${baum.diff(e.cites[0], { maxLines: 14 })}
+        </details>
       </div>
-      ${e.breaking_reason ? baum.html`<div class="kit-callout" data-tone="critical">${baum.md(e.breaking_reason, { inline: true })}</div>` : null}
-      ${e.auth ? baum.html`<dl class="kit-facts kit-small"><dt>Auth</dt><dd>${e.auth}</dd></dl>` : null}
-      ${fieldTable("Request", e.request, added)}
-      ${fieldTable("Response", e.response, added)}
-      ${errorList(e.errors)}
-      ${cites(e.cites)}
-      <details class="kit-details">
-        <summary>Code</summary>
-        ${baum.diff(e.cites[0], { maxLines: 14 })}
-      </details>
-    </article>`;
+    </details>`;
   }
 
-  function section(title, content) {
-    return baum.html`<section class="kit-section"><h2 class="kit-heading">${title}</h2>${content}</section>`;
+  function auth(text) {
+    return baum.html`<p class="kit-muted kit-small"><span class="kit-strong">Access</span> · ${baum.md(text, {inline:true})}</p>`;
   }
 
   function callerList(data) {
-    const rows = data.consumers.map((c) => ({ label: c.label, updated: c.updated, cites: c.cites, mono: true }));
-    if (data.docs) rows.push({ label: "Documentation", updated: data.docs.updated, cites: data.docs.cites, mono: false });
-    if (rows.length === 0) return null;
+    const rows = [...data.consumers];
+    if (data.docs) rows.push({ ...data.docs, label: "Documentation" });
+    if (!rows.length) return null;
     rows.sort((a, b) => Number(a.updated !== false) - Number(b.updated !== false));
-    return section(
-      "Callers and docs",
-      baum.html`<ul class="kit-list" data-divided>
-        ${rows.map(
-          (row) => baum.html`<li class="kit-stack" data-gap="1">
-            <div class="kit-row" data-wrap="no" data-align="baseline">
-              <span class="kit-dot" data-tone=${row.updated === true ? "positive" : row.updated === false ? "caution" : "neutral"}></span>
-              <span class=${["kit-break", "kit-grow", row.mono ? "kit-mono" : null]}>${row.label}</span>
-              <span class="kit-small kit-subtle kit-natural">${row.updated === true ? "updated" : row.updated === false ? "needs to change" : "unknown"}</span>
-            </div>
-            ${cites(row.cites)}
-          </li>`,
-        )}
-      </ul>`,
-    );
+    const open = rows.length < 4 || rows.some((r) => r.updated === false);
+    const title = data.docs ? "Callers and docs" : "Callers";
+    const status = (value) => value === true ? "Updated" : value === false ? "Not updated" : "Unknown";
+    if (rows.length === 1) {
+      const row = rows[0];
+      return baum.html`<div class="kit-row kit-small reference">
+        <span class="kit-dot" data-tone=${row.updated === true ? "positive" : row.updated === false ? "caution" : "neutral"}></span>
+        <span class="kit-grow kit-break">${data.docs ? "Documentation" : "Caller · "}${data.docs ? null : baum.md(row.label, { inline: true })}</span>
+        ${status(row.updated)}${cites(row.cites)}
+      </div>`;
+    }
+    return baum.html`<details class="kit-details footnote" open=${open}>
+      <summary>${title}<span class="status">${callers(data).join(" · ") || plural(rows.length, "reference")}</span></summary>
+      <ul class="kit-list" data-gap="2">
+        ${rows.map((row) => baum.html`<li class="kit-row reference">
+          <span class="kit-dot" data-tone=${row.updated === true ? "positive" : row.updated === false ? "caution" : "neutral"}></span>
+          <span class="kit-small kit-grow kit-break">${baum.md(row.label, { inline: true })}</span>
+          <span class="kit-small kit-muted">${status(row.updated)}</span>
+          ${cites(row.cites)}
+        </li>`)}
+      </ul>
+    </details>`;
+  }
+
+  // Keep summaries stable so the kit can restore the open records after a redraw.
+  function controls(node) {
+    const records = [...node.querySelectorAll(".record")];
+    if (records.length > 1) {
+      const button = baum.html`<button type="button" class="toggle">Expand all</button>`.firstElementChild;
+      const expanded = () => records.every((record) => record.open);
+      const update = () => {
+        button.textContent = expanded() ? "Collapse all" : "Expand all";
+      };
+      button.addEventListener("click", () => {
+        const open = !expanded();
+        for (const record of records) record.open = open;
+        update();
+      });
+      for (const record of records) record.addEventListener("toggle", update);
+      node.querySelector(".actions").append(button);
+    }
+    for (const record of records) {
+      const unchanged = [...record.querySelectorAll("tr[data-same]")];
+      if (!unchanged.length || !record.querySelector("tbody tr:not([data-same])")) continue;
+      const control = baum.html`<label class="kit-switch"><input type="checkbox" role="switch">Show only changes</label>`;
+      const input = control.querySelector("input");
+      for (const table of record.querySelectorAll(".measure")) {
+        if (!table.querySelector("tbody tr:not([data-same])")) unchanged.push(table);
+      }
+      input.addEventListener("change", () => {
+        for (const row of unchanged) row.hidden = input.checked;
+      });
+      record.querySelector(".body").prepend(control);
+    }
   }
 
   function detail({ data }) {
-    if (data.endpoints.length === 0) return baum.empty("No interface changes in this pull request.");
+    if (!data.endpoints.length) return baum.empty("No interface changes in this pull request.");
     const endpoints = sorted(data.endpoints);
     const breaking = endpoints.filter((e) => e.breaking);
-    const node = baum.html`<div class="kit-stack" data-gap="6">
+    const uniform = endpoints.every((e) => e.change === endpoints[0].change);
+    const shared = endpoints.length > 1 && endpoints[0].auth && endpoints.every((e) => e.auth === endpoints[0].auth);
+    const node = baum.html`<div class="kit-stack kit-contrast" data-gap="3">
       <div class="kit-row">
-        ${lede(endpoints)}
-        ${breaking.length ? pill([`${breaking.length} breaking`, "critical"]) : null}
-        <span class="switch-slot"></span>
+        ${uniform ? baum.html`<span class="kit-lede kit-grow">${noun(endpoints)} ${endpoints[0].change}</span>` : lede(endpoints)}
+        ${breaking.length && breaking.length < endpoints.length ? pill([`${breaking.length} breaking`, "critical"]) : null}
+        <span class="actions kit-row"></span>
       </div>
-      ${data.related && data.related.length
-        ? section("Related", baum.html`<div class="kit-row">${data.related.map((ref) => baum.cite(ref))}</div>`)
-        : null}
-      ${section("Entry points", baum.html`<div class="kit-stack">${endpoints.map((e) => endpointCard(e))}</div>`)}
+      ${shared ? auth(endpoints[0].auth) : null}
+      ${data.related?.length ? baum.html`<div class="kit-row kit-small">Related ${cites(data.related)}</div>` : null}
+      <div class="records">${endpoints.map((e) => endpointRow(e, endpoints.length === 1 && e.request.length + e.response.length <= 6, shared, uniform))}</div>
       ${callerList(data)}
     </div>`;
-    onlyChanges(node);
+    controls(node);
     return node;
   }
 

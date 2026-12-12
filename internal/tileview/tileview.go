@@ -363,11 +363,7 @@ func registerFrames(v *view.View, checked []tiles.Tile) (*view.View, Frames) {
 				}
 			}
 		}
-		builtin := library.IsBuiltin(tile.Definition)
-		tile.Definition = ServedDefinition(tile.Definition)
-		if builtin {
-			tile.Definition = markBuiltin(tile.Definition)
-		}
+		tile.Definition = registered.reviewDefinition(tile.Definition, tile.Data, tile.State == tiles.StateReady)
 	}
 	return v, registered
 }
@@ -396,11 +392,12 @@ func ServedDefinition(definition json.RawMessage) json.RawMessage {
 	if json.Unmarshal(definition, &members) != nil || members == nil {
 		return json.RawMessage(`{}`)
 	}
-	// Only the daemon says a type is built in (markBuiltin).
+	// Both fields are the daemon's, even when a malformed input lacks source.
 	delete(members, "builtin")
+	delete(members, "reader_digest")
 	source, ok := members["source"]
 	if !ok {
-		return definition
+		return mustMarshal(members)
 	}
 	var parts map[string]json.RawMessage
 	_ = json.Unmarshal(source, &parts)
@@ -422,7 +419,7 @@ func ServedDefinition(definition json.RawMessage) json.RawMessage {
 func ServedLibraryDefinition(definition json.RawMessage) json.RawMessage {
 	served := ServedDefinition(definition)
 	if library.IsBuiltin(definition) {
-		served = markBuiltin(served)
+		served = markBuiltin(served, "")
 	}
 	return served
 }
@@ -430,12 +427,15 @@ func ServedLibraryDefinition(definition json.RawMessage) json.RawMessage {
 // markBuiltin adds "builtin": true to a served definition: the stored one
 // is a built-in library type's, current or past, by its content's digest
 // (library.IsBuiltin). The page names such a tile as baum's own.
-func markBuiltin(served json.RawMessage) json.RawMessage {
+func markBuiltin(served json.RawMessage, readerDigest string) json.RawMessage {
 	var members map[string]json.RawMessage
 	if json.Unmarshal(served, &members) != nil || members == nil {
 		return served
 	}
 	members["builtin"] = json.RawMessage("true")
+	if readerDigest != "" {
+		members["reader_digest"] = mustMarshal(readerDigest)
+	}
 	return mustMarshal(members)
 }
 

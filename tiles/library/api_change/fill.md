@@ -30,6 +30,8 @@ A configuration file or environment variable counts (surface `other`) only when 
 - `consumers`: callers in this repository of a changed entry point, such as the app's API module or another service; never tests or mocks. `updated: true` and cite the hunks when this pull request changes them. When you see a caller that still uses the old shape, list it with `updated: false` and name its file in `label`.
 - `docs`: the interface's reference or README section; `updated` and its hunks, or null when it has none.
 
+The reader scans the name and changed field names first, then opens the contract. Use the exact identifier in `field` without its type, example or explanation. In `before` and `after` put the matching type or meaning in parallel terms. Give units, defaults or a limit when they are the point. Do not repeat the field name or add Markdown to an identifier. Use a short phrase for `auth`, reusing the same words only for the same access rule. For `breaking_reason` lead with the affected caller and the concrete failure or new requirement. Avoid restating that the interface changed. Never infer an update from a caller's absence.
+
 Give each entry point its own entry. When there are more than 30, group the added ones of one kind under a shared name, such as `settings_* (6 tools)`, and keep every breaking, removed and changed one on its own. Order `endpoints` with breaking ones first, then removed, changed, added.
 
 ## Cite

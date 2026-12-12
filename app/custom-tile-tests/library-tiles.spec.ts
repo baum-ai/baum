@@ -71,11 +71,28 @@ test("library and authored tiles on their sections", async ({ page }) => {
   const frame = page.frameLocator('[data-custom-tile="api_change"] iframe');
   const code = frame.locator(".baum-code");
   await expect(code.first()).toBeHidden();
-  await frame.locator("details.kit-details > summary", { hasText: "Code" }).first().click();
+  // The list starts with each endpoint's changes, breaking ones first.
+  const endpoints = frame.locator("details.record");
+  await expect(endpoints.first()).toContainText("/api/widgets/{id}/labels");
+  await expect(frame.locator(".record[open]")).toHaveCount(0);
+  await frame.getByRole("button", { name: "Expand all" }).click();
+  await expect(frame.getByRole("button", { name: "Collapse all" })).toBeVisible();
+  await endpoints.first().getByText("Code", { exact: true }).click();
   await expect(code.first()).toBeVisible();
   await expect(
     code.filter({ hasText: "func DeadLetters" }).first().locator("span").first(),
   ).toHaveAttribute("style", /--syntax-token-keyword/);
+
+  // Changing a palette while reading code also recolours the frame and
+  // leaves both disclosures open, even when the base is unchanged.
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("--text-primary", "#29304d"),
+  );
+  await expect(frame.locator(".record > summary .kit-strong").first()).toHaveCSS(
+    "color",
+    "rgb(41, 48, 77)",
+  );
+  await expect(code.first()).toBeVisible();
 
   // The authored table shows its rows and the code it cites.
   await open(page, at("table_retry_states"));
