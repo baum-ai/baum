@@ -234,6 +234,7 @@ with the factories. The view's fields are `data`, `face`, `size`, `theme`,
 `kit-list` (`data-divided`, `data-gap`), `kit-bullets`. Text: `kit-title`,
 `kit-lede`, `kit-count` (a headline number), `kit-heading`, `kit-kicker`,
 `kit-muted`, `kit-subtle`, `kit-small`, `kit-strong`, `kit-mono`, `kit-num`,
+`kit-contrast` (on a container to strengthen small text over tinted rows),
 `kit-break`, `kit-truncate`, `kit-clamp-1`, `kit-clamp-2`, `kit-clamp-3`,
 `kit-added`, `kit-removed`, `kit-ins`, `kit-del`, `kit-sep`. Marks:
 `kit-badge` (status pill, `data-tone`), `kit-pill` (a solid pill for what a

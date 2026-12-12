@@ -384,6 +384,12 @@
       "attributes": []
     },
     {
+      "name": "kit-contrast",
+      "kind": "class",
+      "description": "Put on the container of a dense table or diff for stronger contrast on small text, badges and code over tinted backgrounds.",
+      "attributes": []
+    },
+    {
       "name": "kit-muted",
       "kind": "class",
       "description": "Secondary text.",
