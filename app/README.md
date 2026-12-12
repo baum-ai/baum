@@ -3484,13 +3484,9 @@ builds the rail's model (the sections and the file list) from it.
   and a grey ring for plain), a note with a left
   rule (a note's `kind` puts its icon and word before the text: a caveat in
   the caution colour, a decision, unchanged or a follow-up), and tile
-  blocks drawn bare by `ViewTileCard` `variant="bare"` under an uppercase
-  label; a table cell `{text, was}` strikes the old value and marks its row
-  Changed, and a flow whose
-  steps have `more` shows a step's detail below while the mouse is over it
-  and makes them buttons that keep it open, the space below as tall as its
-  longest detail so nothing moves as the mouse passes; "Writing
-  details…" or "Details unavailable" with Retry from its `details`), **Code** (its code, config and
+  blocks under their own titles (`ViewTileCard` with `variant="bare"`,
+  described under Tiles below). "Writing details…" or "Details unavailable"
+  with Retry comes from its `details`), **Code** (its code, config and
   migration hunks, file by file, drawn as Files changed draws them, and its
   generated or vendored files folded at the end), **Tests** (its test hunks,
   under a line counting the tests by change, each file's diff headed, above
@@ -3642,8 +3638,10 @@ builds the rail's model (the sections and the file list) from it.
   note says why. The file view is the whole file at the head (`repository-file.tsx`,
   virtualised and highlighted) scrolled to and flashing the line, with the
   lines this pull request added tinted; a changed file's header has **View
-  whole file**, and the file view's, **View the diff**. Its place is in the
-  address as the Files changed `tile_item`: `path` (the diff), `path#L42` (the
+  whole file**, and the file view's, **View the diff**. A diagram source link opens
+  the first cited line. A code excerpt opens its first highlighted line or
+  the start of the excerpt. Files changed records the place in `tile_item`
+  as `path` (the diff), `diff:path#L42` (the
   diff at a line), `file:path#L42` (the whole file) and `external:/abs/path#L42`
   (outside the repository), so Back returns to the place left, at the scroll it
   was left at. A status line above the file search says, per language of the pull
@@ -3661,92 +3659,64 @@ builds the rail's model (the sections and the file list) from it.
   TypeScript and JavaScript, Go, Rust and Python; Go needs the `go` command and
   Rust `cargo` on the machine.
   Names are marked with `::highlight(code-intel-token)` and `code-intel-link`.
-- **Tiles** always show their title. Flows, columns, sequences and tables are
-  drawn by the page (`native-tiles.tsx`) in palette tones, with the tile's
-  caption and citations, and lay themselves out by the room they have: lanes
-  wrap and then stack, columns stack, and a sequence becomes a list. A
-  column's label carries its item count and its tone, which tints the items
-  while their titles stay in the primary ink; an item whose title another
-  column lists too is drawn dashed and quieter, with a legend saying so, and
-  an arrow runs from a `muted` column to a `new` or `good` one after it
-  (down while they stack). Columns with `rows` compare states of one thing
-  item by item, as the model paired them: each row lines its items up with
-  arrows between, an item that differs from the one before it has its words
-  that differ highlighted (only where the two are mostly alike) and, when
-  some rows stayed the same, a Changed pill. An item the column before lacks
-  has a New pill. An item the next column lacks has a Removed pill, unless it
-  is already marked. A row the same in every
-  column is drawn quieter, and arrows join only two items.
-  Every row shows; "Show only changes" hides the unchanged ones. While a
-  flow's lanes are rows, lines join its steps, a branch drops from the step
-  it leaves after into its first step (or, when that line would cross
-  another lane or the branch sits left of its step, its label names the
-  step), and a dashed rule sets off a later
-  lane that is a path of its own. A step in the `new` tone has the
-  sequence's New pill and bar, and a legend under the flow explains only the
-  other marks it uses. A wide
-  sequence draws each actor as a lifeline under its name and each message,
-  numbered, as an arrow between two lifelines: dashed for a reply, ending in
-  a cross when it is `bad`; a message an actor sends itself is a loop on its
-  lifeline. A message the pull request adds or changes (`change`, or the
-  `new` tone) has a New or Changed pill and a bar at its row's edge, with a
-  changed message's earlier text (`was`) struck through. A legend under the
-  sequence explains only the marks it uses, apart from the pills, which say
-  what they mean, and when some messages changed
-  and some did not, a "Show only changes" switch fades the rest. A table
-  sets its bold uppercase headers over its first column as row labels;
-  a column whose every cell is a number (`65,535 bytes`, `$2.00`) is
-  right-aligned in tabular figures (a dash or "n/a" among them is allowed),
-  and a column of two to four short values that repeat tints each value
-  with its own data colour (caramel and sage among them on dark paper).
-  The table's columns share its four tints, so a value has one colour and
-  no two values have the same one; a column with no tints left stays
-  plain, and a table whose columns share a value (outcomes compared across
-  cases) has no tints, since the colours would read as good and bad. A
-  row with a changed cell has the Changed pill and bar on its first cell,
-  with the same "Show only changes" switch, which also unfolds a long
-  table. Three more native types: a `path` is one thing's path as a line
-  with a dot for each step (a `new` step has a filled dot and a New mark), a
-  dashed drop under a step for each way it can end (`exits`, in the colour of
-  their tone), a dashed bracket under the exits for a `skip` that rejoins
-  later (its legs near the edges of the steps it leaves and rejoins, clear of
-  their exits' text; skips that share a step sit one under the other) and a thicker stretch of the line for the `band` of steps that share
-  something; a step with `more` opens its detail under the path as a flow's
-  does, and a narrow tile is a numbered list with the exits and skips under
-  their step and the band a shaded block. A `graph` is boxes and labelled
-  arrows in layers (`graph-layout.ts`: back edges found by a depth-first
-  search and laid out turned round, then dagre for the layers, the order
-  in each layer and the boxes lined up with the boxes they join; a line that
-  skips layers gets a lane of its own and a label a space of its own on its
-  line, so no line runs through a box or another label and no label sits on
-  a box), left to right when the tile has the room and top to bottom
-  otherwise; boxes are sized from their text (measured again in the page
-  where the estimate falls short) and the picture from its boxes, so
-  nothing is clipped or scaled. A `mermaid` tile is a diagram in Mermaid's
-  language, any kind, drawn by Mermaid (`mermaid-tile.tsx`, loaded the first
-  time one is drawn) with `securityLevel: strict`. The daemon has taken out
-  the diagram's own styling, so its colours are the app's: the theme's
-  tokens, resolved where the tile is (a custom theme's and a preview's
-  included), become Mermaid's theme variables, and the tone classes a node
-  may carry (`new`, `good`, `bad`, `muted`, `missing`) are styled in
-  `mermaid.css`; it draws again when the theme changes. It keeps its own
-  size, centred, shrinks to fit the tile down to 80% and scrolls beyond
-  that. Mermaid that does not draw shows Mermaid's error and the source.
-  A `decision` is a table of the
-  conditions in the order they are checked, numbered, each with its outcome
-  (`new` marked New, `bad` and `good` coloured, `muted` quiet); the first
-  that holds wins. A code
-  tile (`{hunk, lines, focus}`) draws its excerpt as Files changed draws a
-  hunk (`CodeDiff`): under its file's path, which opens the file in Files
-  changed, with old and new line numbers and the lines it removed among and
-  just before its range. The `focus` lines carry a bar and the
-  rest are dimmed. An excerpt over 14 lines shows 12 (from just above its
-  first focus line, moved down to take in its last when they fit) until
-  "Show all N lines" opens it; the `@@` header gives the ranges drawn. When the index holds
-  no diff for the hunk, the text the host filled stands as unchanged lines.
-  Exhibits draw as the generic tiles do, and library and
-  chat-made tiles (those with a `definition`) in their sandboxed frames. A tile being written, one that
-  failed and one that cannot be read say so in its place.
+- **Tiles** have a title and may carry a caption and citations. Native
+  diagrams (`native-tiles.tsx` and `visuals/`) open in a larger window
+  within the page. The diagram moves there and back, so the reader can
+  keep a selection, open details or a comparison when switching sizes.
+  Escape returns to the same place. Links under the diagram open its
+  first two source locations in Files changed. Expand the source count
+  to see full paths and the remaining references.
+  - A path follows one thing. Short paths can run across the page. A long
+    path, a flow with branches or a path with too little room runs down the
+    page, with numbered steps. Follow an exit, shortcut or branch from the
+    step it leaves. Open a step to read its `more`, or open all the details
+    together. Separate lanes show parallel routes. A band marks steps
+    that belong together.
+  - A graph shows states, retries or connections with labelled arrows.
+    `graph-layout.ts` lays out the measured boxes with dagre. The page
+    tries both directions and several line lengths, keeps small labels
+    legible and offers a fitted view of large graphs. Pick a node to
+    trace what goes in and out, or read the connections as text.
+  - A decision lists the conditions in order, grouping consecutive identical
+    answers. The first match wins. Step through the checks with Yes and No,
+    revisit an earlier answer in the list below or start over.
+  - A sequence puts the numbered messages beside the parties' lifelines.
+    A loop goes back to the sender, a dashed line is a reply and a cross
+    marks failure. Pick a party to highlight its messages. Changes show
+    which steps are new or changed and can include the old wording.
+  - A table lines values up under their headers. The first column names
+    the rows. A cell with `was` preserves the previous value. The compact
+    view can show a recurring previous value once, group identical answers
+    or put a fact shared by every row below the table. Switch to the full
+    rows to see the original order and values. Compare two named rows to
+    see their differences side by side. A long table counts the rows still
+    folded, including how many changed.
+  - Columns hold independent lists or, with `rows`, compare items the
+    writer paired. Similar texts highlight just the differing words.
+    A gap preserves the place of an item present on one side only.
+  - A `mermaid` tile is a diagram in Mermaid's
+    language, any kind, drawn by Mermaid (`mermaid-tile.tsx`, loaded the first
+    time one is drawn) with `securityLevel: strict`. The daemon has taken out
+    the diagram's own styling, so its colours are the app's: the theme's
+    tokens, resolved where the tile is (a custom theme's and a preview's
+    included), become Mermaid's theme variables, and the tone classes a node
+    may carry (`new`, `good`, `bad`, `muted`, `missing`) are styled in
+    `mermaid.css`. It draws again when the theme changes. It keeps its own
+    size, centred, shrinks to fit the tile down to 80% and scrolls beyond
+    that. Mermaid that does not draw shows Mermaid's error and the source.
+  - A code tile links to the file in Files changed. It shows the
+    resulting lines or the diff, including removals in or immediately
+    before the range. Switch between the two where both apply. In long
+    excerpts each group of highlighted lines stays in view. Open a gap
+    to read the whole excerpt. With no patch, the saved text stands in
+    for the lines.
+  - Other exhibits use their generic views. Library and chat-made tiles
+    draw in sandboxed frames. Interface and schema changes start with a
+    summary per endpoint or table. Open one record or expand all to see
+    details and citations. Where the daemon offers a compatible newer
+    layout, the reader can switch between it and the saved layout.
+  - A tile being written, one that failed and one that cannot be read say
+    so in its place.
 - **Comments and keys.** `c` comments on the section read (in any of its
   views), the file open in Code, or the pull request on the Overview; on a block the keys are on
   (`j`/`k`), on that block. A right click anywhere in the current version
@@ -3804,7 +3774,11 @@ their bullets and numbers.
   How it works, or the tile cited where it stands. Citations resolve against
   the shown version's review (its index, its sections, their risks and
   evidence) and the document's tiles (`tileSourceOf`, `src/tiles/types.ts`),
-  never by fetching. Frames follow the app's theme. Until its frame draws,
+  never by fetching. On startup a frame receives the app's current light or
+  dark base and the colour overrides it applies. Changing or previewing a
+  theme sends the replacement colours to the open frame, including when
+  both themes share a base. The frame clears dropped overrides and keeps
+  the reader's open details. Until its frame draws,
   a tile's box shows three faint lines with a passing light band (still
   under reduced motion) at the height the tile last drew at on that pull
   request in this browser, else 240px (a tile's first show still moves to
@@ -3916,7 +3890,7 @@ It serves `http://127.0.0.1:5181` from the `ui-test` service.
 for a mount that misses file events. The recipe publishes the port on
 127.0.0.1 only; `pnpm gallery` run elsewhere listens on `DIAGRAM_GALLERY_HOST`
 (127.0.0.1 by default). Each diagram shows its title, type,
-origin, placement and the page's verdict (`NATIVE[type].valid`, or the code face's check), with a
+origin, placement and the page's verdict (`nativeType(type)?.valid`, or the code face's check), with a
 one-line reason when the page cannot draw it. Controls, kept in the address:
 type, source, the section's width at a 1440 window, a 900 window and a 390
 phone (the overview's column is as wide), and light, dark or both side by side.

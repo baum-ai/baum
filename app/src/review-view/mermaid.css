@@ -1,6 +1,6 @@
 /* A mermaid tile's tones: the classes a diagram's nodes may carry
    (oss/tiles/view MermaidClasses), drawn as the native diagrams draw their
-   tones (BOX and INK in native-tiles.tsx). Mermaid's own stylesheet sits in
+   tones in visuals/. Mermaid's own stylesheet sits in
    the SVG under its ID, so these win with !important. The shapes are a
    node's own (a flowchart's, a state's, a class's or an entity's), not its
    label's. */

@@ -1,0 +1,82 @@
+.code-excerpt {
+  /* Keep small tokens legible over the diff fills, including the focus band. */
+  --syntax-token-comment: var(--text-secondary);
+  --syntax-token-string: color-mix(in srgb, var(--green-700) 88%, var(--text-primary));
+  --syntax-token-string-expression: var(--syntax-token-string);
+  --syntax-token-constant: color-mix(in srgb, var(--amber-700) 80%, var(--text-primary));
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+}
+.code-excerpt header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.8rem;
+  background: var(--surface-wash);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.excerpt-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.8rem;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.code-excerpt .text-tertiary {
+  color: var(--text-secondary);
+}
+.code-excerpt .text-status-positive {
+  color: color-mix(in srgb, var(--status-positive) 80%, var(--text-primary));
+}
+.code-excerpt table {
+  tab-size: 2;
+}
+.code-excerpt [data-diff-path] {
+  padding-block: 0.32rem;
+}
+.code-excerpt .excerpt-meta:empty {
+  display: none;
+}
+
+.code-excerpt [data-focus] td:last-child {
+  box-shadow: inset 0.16rem 0 var(--action-primary);
+  background: color-mix(in srgb, var(--action-primary) 7%, var(--surface-card));
+}
+.code-excerpt [data-focus] td:first-child > span[aria-hidden] {
+  display: none;
+}
+.excerpt-gap {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: var(--text-xs);
+  color: var(--text-link);
+  padding: 0.25rem 1rem;
+  min-width: 100%;
+  background: var(--surface-wash);
+  text-align: left;
+}
+.excerpt-gap:hover {
+  background: var(--surface-hover);
+}
+.excerpt-gap span {
+  font-weight: 600;
+}
+.code-excerpt td:has(.excerpt-gap) {
+  padding: 0;
+}
+
+.code-excerpt :is(a, button):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+.code-excerpt button {
+  cursor: pointer;
+}
+.code-excerpt [data-diff-path] td[colspan]:not(:has(button)) {
+  overflow-wrap: anywhere;
+}

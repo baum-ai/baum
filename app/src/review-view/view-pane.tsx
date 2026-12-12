@@ -89,9 +89,9 @@ export function ViewPane({
   const reviewFiles = useMemo(
     () => ({
       has: (path: string) => files.some((each) => each.path === path),
-      open: (path: string) => {
+      open: (path: string, line?: number) => {
         if (!files.some((each) => each.path === path)) return false;
-        select(selectionOf({ tab: "code", file: path }));
+        select(selectionOf({ tab: "code", file: path, line }));
         return true;
       },
     }),

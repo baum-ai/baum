@@ -17,8 +17,8 @@ import { COMPARED_PANE } from "@baum/viewer/components/review-history";
 import { useViewPlaces } from "./places";
 import { parseReadMarks, READ_AFTER_MS, READ_MARKS_KEY, readMarksKey } from "./read-marks";
 import { drawnAs, imageItems, ViewTileCard } from "./view-tile";
-import { foldedLines } from "../tiles/builtins/code-excerpt";
-import { ColumnsDiagram, comparedText, wordDiff } from "./native-tiles";
+import { foldedLines, excerptWindows } from "../tiles/builtins/code-excerpt";
+import { ColumnsDiagram, comparedText, wordDiff } from "./visuals/comparison";
 import { AttachmentUrlProvider } from "@baum/viewer/host";
 import { reviewDocumentFor } from "../../../viewer/test/review-document";
 
@@ -550,7 +550,7 @@ describe("How it works", () => {
     expect(parts).not.toContain("Code");
     // The only diff is the code tile's excerpt.
     expect(
-      [...body.querySelectorAll('[aria-label="Code changes"]')].map(
+      [...body.querySelectorAll("article[data-excerpt]")].map(
         (diff) => diff.closest<HTMLElement>("[data-tile]")?.dataset.tile,
       ),
     ).toEqual(["code_remote_routes"]);
@@ -1404,7 +1404,8 @@ describe("the native tiles", () => {
       [...lanes[0]!.querySelectorAll<HTMLElement>("[data-join]")].map((each) => each.dataset.join),
     ).toEqual(["both", "both", "arrow", "arrow"]);
     // "none" lists the step beside the one before it, with no arrow.
-    expect(lanes[1]?.querySelectorAll("[data-join]")).toHaveLength(2);
+    expect(lanes[1]?.querySelectorAll('[data-join]:not([data-join="none"])')).toHaveLength(2);
+    expect(lanes[1]?.querySelector('[data-join="none"]')).not.toBeNull();
     expect(container.textContent).toContain(
       "The daemon dials out to the relay. Nothing on the computer listens for the phone.",
     );
@@ -1412,11 +1413,11 @@ describe("the native tiles", () => {
 
   it("draws a single unlabelled lane as a plain flow", async () => {
     const container = await card(tileOf("dg_pairing"));
-    expect(container.querySelectorAll("[data-lane]")).toHaveLength(1);
-    expect(container.querySelector("[data-lane] > span")).toBeNull();
+    expect(container.querySelectorAll('[aria-label="Main path"]')).toHaveLength(1);
+    expect(container.querySelector(".route-track-name")).toBeNull();
   });
 
-  it("lines a flow's steps up in columns and draws a branch under the steps after its own", async () => {
+  it("numbers the origin of each branch and keeps a lane with an invalid origin independent", async () => {
     const steps = ["Read", "Choose", "Export", "Run", "Save"].map((title) => ({ title }));
     const container = await card({
       ...tileOf("dg_pairing"),
@@ -1430,25 +1431,18 @@ describe("the native tiles", () => {
         ],
       },
     });
-    const flow = container.querySelector<HTMLElement>(".flow")!;
-    expect(flow.style.getPropertyValue("--flow-columns")).toBe("5");
-    // Without a measured width the flow is the list going down.
-    expect([flow.dataset.across, flow.dataset.labels]).toEqual([undefined, undefined]);
-    const columns = (lane: Element) =>
-      [...lane.querySelectorAll<HTMLElement>("li")].map((li) =>
-        li.style.getPropertyValue("--flow-column"),
-      );
-    const lanes = [...container.querySelectorAll("[data-lane]")];
-    // The first lane from 1, a branch after step 2 from 3, a branch after the
-    // last step moved back to fit, a branch from a step that is not there as
-    // a lane of its own.
-    expect(lanes.map(columns)).toEqual([["1", "2", "3", "4", "5"], ["3", "4"], ["4", "5"], ["1"]]);
-    expect(lanes[1]?.textContent).toContain("After Choose");
-    expect(lanes[1]?.querySelector('[data-join="branch"]')).not.toBeNull();
-    expect(lanes[3]?.querySelector('[data-join="branch"]')).toBeNull();
+    const lanes = container.querySelectorAll("[data-lane]");
+    expect(lanes).toHaveLength(2);
+    expect(lanes[0]?.querySelectorAll("[data-station]")).toHaveLength(5);
+    expect(lanes[1]?.textContent).toContain("Nowhere");
+    const branches = container.querySelectorAll("[data-diversion]");
+    expect([...branches].map((node) => node.getAttribute("data-diversion"))).toEqual(["2", "5"]);
+    expect(branches[0]?.textContent).toContain("No source");
+    expect(branches[1]?.textContent).toContain("Late");
+    expect(branches[1]?.parentElement?.textContent).toContain("Dropped");
   });
 
-  it("gives a branch longer than the first lane a column for every step", async () => {
+  it("retains a branch longer than its main path", async () => {
     const container = await card({
       ...tileOf("dg_pairing"),
       data: {
@@ -1468,17 +1462,12 @@ describe("the native tiles", () => {
         ],
       },
     });
-    const flow = container.querySelector<HTMLElement>(".flow")!;
-    expect(flow.style.getPropertyValue("--flow-columns")).toBe("4");
-    const lanes = [...container.querySelectorAll("[data-lane]")].map((lane) =>
-      [...lane.querySelectorAll<HTMLElement>("li")].map((li) =>
-        li.style.getPropertyValue("--flow-column"),
-      ),
+    expect(container.querySelectorAll(".route-main li")).toHaveLength(3);
+    expect(container.querySelectorAll(".route-tail li")).toHaveLength(4);
+    expect(container.querySelector("[data-diversion]")?.textContent).toContain(
+      "After step 01Older",
     );
-    expect(lanes).toEqual([
-      ["1", "2", "3"],
-      ["1", "2", "3", "4"],
-    ]);
+    expect(container.querySelector(".route-tail")?.textContent).toContain("Ask again");
   });
 
   it("draws columns under their labels", async () => {
@@ -1489,7 +1478,7 @@ describe("the native tiles", () => {
       "A phone can't",
     ]);
     expect(columns[1]?.querySelectorAll("li")).toHaveLength(3);
-    expect(columns[1]?.querySelector("h4")?.textContent).toBe("A phone can't3 items");
+    expect(columns[1]?.querySelector("h4")?.textContent).toContain("A phone can't3 items");
   });
 
   it("marks the items columns share and points from how it was to how it is", async () => {
@@ -1551,8 +1540,8 @@ describe("the native tiles", () => {
       ["added", "Video"],
     ]);
     expect(
-      [...container.querySelectorAll("[data-change]")].map((cell) => cell.textContent?.slice(0, 7)),
-    ).toEqual(["Changed", "NewPlay", "Removed"]);
+      [...container.querySelectorAll("[data-change]")].map((cell) => cell.textContent),
+    ).toEqual(["Only herePlays in place", "Only hereOpens full size"]);
     const toggle = container.querySelector<HTMLElement>('[role="switch"], input[type="checkbox"]')!;
     await act(async () => toggle.click());
     expect(rows()).toHaveLength(3);
@@ -1583,13 +1572,12 @@ describe("the native tiles", () => {
       />,
     );
     const cells = (row: number) =>
-      [
-        ...container
-          .querySelectorAll("ol > li")
-          [row]!.querySelectorAll("[data-change], [class*='rounded-md']"),
-      ].map((cell) => cell.querySelector(".font-medium")?.textContent);
+      [...container.querySelectorAll("ol > li")[row]!.querySelectorAll(".compare-title")].map(
+        (cell) => cell.textContent,
+      );
     expect(cells(0)).toEqual(["Reads cached rows fast", "Reads cached data fast"]);
-    expect(container.querySelector("ins code")?.textContent).toBe("fast");
+    expect(container.querySelector("mark code")?.textContent).toBe("fast");
+    expect(container.querySelector("ins, del")).toBeNull();
     expect(cells(1)).toEqual(["limit 5 > max", "limit 10 > max"]);
     expect(container.querySelector("em")).toBeNull();
   });
@@ -1610,7 +1598,7 @@ describe("the native tiles", () => {
       expect(comparedText(kept)).toBe(kept);
   });
 
-  it("leaves the Changed pill out when every compared row differs", async () => {
+  it("leaves unrelated options neutral even when one lacks an item", async () => {
     const container = await render(
       <ColumnsDiagram
         data={{
@@ -1623,9 +1611,9 @@ describe("the native tiles", () => {
         }}
       />,
     );
-    expect(
-      [...container.querySelectorAll("[data-change]")].map((cell) => cell.textContent),
-    ).toEqual(["NewRows fade"]);
+    expect(container.querySelector("[data-change]")).toBeNull();
+    expect(container.textContent).toContain("Rows fade");
+    expect(container.querySelector(".compare-empty")).not.toBeNull();
     expect(container.querySelector('[role="switch"]')).toBeNull();
   });
 
@@ -1645,28 +1633,23 @@ describe("the native tiles", () => {
     expect(container.textContent).not.toContain("→");
   });
 
-  it("draws a sequence as arrows between actors and as a list for a narrow pane", async () => {
+  it("draws one copy of each message with endpoints, including a loop on its lifeline", async () => {
     const container = await card(tileOf("dg_encryption"));
-    expect(container.textContent).toContain("Phone");
-    expect(container.textContent).toContain("Daemon");
-    const lists = container.querySelectorAll("ol");
-    // Wide (arrows) and narrow (list), one shown by the room the tile has.
-    expect(lists).toHaveLength(2);
-    expect(lists[1]?.querySelectorAll("li")).toHaveLength(5);
-    expect(lists[1]?.textContent).toContain("Phone → Daemon");
-    expect(container.querySelector('[data-tone="good"]')?.textContent).toContain(
-      "Encrypted answers",
-    );
-    // Numbered, wide and narrow, and a message to itself is a loop on its lifeline.
-    expect(lists[0]?.querySelector("li")?.textContent).toContain("Phone to Daemon: 1");
-    expect(lists[1]?.querySelector("li")?.textContent?.startsWith("1")).toBe(true);
-    expect(container.querySelector("[data-self]")?.textContent).toContain("No keys");
-    // A legend of the marks it uses: green, red, a check within one actor.
-    const legend = container.querySelector('[aria-label="Legend"]')?.textContent ?? "";
-    expect(legend).toContain("works or is allowed");
-    expect(legend).toContain("fails or is refused");
-    expect(legend).toContain("a check within one actor");
-    expect(legend).not.toContain("a reply");
+    const list = container.querySelector(".signals ol")!;
+    const rows = list.querySelectorAll("li");
+    expect(rows).toHaveLength(5);
+    expect(rows[0]?.textContent).toContain("Phone → Daemon");
+    expect(rows[0]?.textContent).toContain("01");
+    expect(list.querySelector(".signal-loop")?.closest("li")?.textContent).toContain("No keys");
+    expect(list.querySelector('[data-tone="good"]')?.textContent).toContain("Encrypted answers");
+    expect(list.querySelector('[data-tone="bad"]')?.textContent).toContain("Refused or failed");
+    expect(container.textContent).toContain("Within one actor");
+    const actor = button(container, "Phone");
+    await click(actor);
+    expect(actor.getAttribute("aria-pressed")).toBe("true");
+    expect(rows[0]?.hasAttribute("data-picked")).toBe(true);
+    await click(button(container, "Clear highlight"));
+    expect(list.querySelector("[data-picked]")).toBeNull();
   });
 
   it("marks what a sequence's pull request added or changed, and can show only that", async () => {
@@ -1680,20 +1663,17 @@ describe("the native tiles", () => {
           : { ...step, tone: undefined },
     );
     const container = await card({ ...tile, data: { ...data, steps } });
-    // Each message is drawn twice: wide and narrow.
-    const rows = (change: string) => container.querySelectorAll(`li[data-change="${change}"]`);
-    expect(rows("added")).toHaveLength(2);
-    expect(rows("changed")).toHaveLength(2);
-    expect(rows("changed")[0]?.querySelector("del")?.textContent).toBe("Plaintext and a token");
-    // The pills explain themselves: the legend leaves them out.
-    expect(container.textContent).not.toContain("by this pull request");
+    const changed = container.querySelector('[data-change="changed"]');
+    expect(container.querySelectorAll('[data-change="added"]')).toHaveLength(1);
+    expect(changed?.closest("li")?.textContent).toContain("Before · Plaintext and a token");
+    expect(changed?.textContent).toContain("02");
     const only = container.querySelector<HTMLInputElement>('input[role="switch"]');
     expect(only?.checked).toBe(false);
     await click(only as HTMLElement);
     expect(only?.checked).toBe(true);
-    const quiet = container.querySelectorAll("li[data-faded]");
-    // Three untouched messages, wide and narrow.
-    expect(quiet).toHaveLength(6);
+    expect(container.querySelectorAll(".signals li")).toHaveLength(2);
+    await click(only!);
+    expect(container.querySelectorAll(".signals li")).toHaveLength(5);
   });
 
   it("draws a sequence's reply dashed", async () => {
@@ -1703,8 +1683,8 @@ describe("the native tiles", () => {
     const container = await card({ ...tile, data: { ...data, steps } });
     const replies = container.querySelectorAll("[data-reply]");
     expect(replies).toHaveLength(1);
-    expect(replies[0]?.textContent).toContain("Encrypted answers");
-    expect(replies[0]?.querySelector(".border-dashed")).not.toBeNull();
+    expect(replies[0]?.closest("li")?.textContent).toContain("Encrypted answers");
+    expect(replies[0]?.closest("li")?.textContent).toContain("replies to");
   });
 
   it("draws a table", async () => {
@@ -1720,11 +1700,83 @@ describe("the native tiles", () => {
   it("folds a long table to its first rows until it is opened", async () => {
     const table = tileOf("dg_relay_runs");
     const data = table.data as { columns: string[]; rows: string[][] };
-    const rows = Array.from({ length: 12 }, (_, at) => [`run ${at}`, "relay", "ok"]);
+    const rows = Array.from({ length: 12 }, (_, at) => [`run ${at}`, `relay ${at}`, "ok"]);
     const container = await card({ ...table, data: { ...data, rows } });
     expect(container.querySelectorAll("tbody tr")).toHaveLength(8);
-    await click(button(container, "Show all 12 rows"));
+    await click(button(container, "Show 4 more rows"));
     expect(container.querySelectorAll("tbody tr")).toHaveLength(12);
+  });
+
+  it("compares any two distinct rows, showing shared facts once and preserving different histories", async () => {
+    const table = tileOf("dg_relay_runs");
+    const data = {
+      source: [],
+      columns: ["Run", "Relay", "Timeout"],
+      rows: [
+        ["One", "On", { text: "5 min", was: "3 min" }],
+        ["Two", "On", { text: "5 min", was: "2 min" }],
+        ["Three", "Off", { text: "5 min", was: "2 min" }],
+      ],
+    };
+    const container = await card({ ...table, data });
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(3);
+    await click(button(container, "Compare rows"));
+    expect(container.querySelectorAll(".pair-same")).toHaveLength(1);
+    expect(container.querySelector(".pair-same")?.textContent).toContain("On");
+    const right = container.querySelector<HTMLSelectElement>('select[aria-label="Second row"]')!;
+    expect(right.options[0]?.disabled).toBe(true);
+    await act(async () => {
+      right.value = "2";
+      right.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.querySelector(".pair-same")).toBeNull();
+    expect(container.textContent).toContain("Off");
+    await click(button(container, "Back to table"));
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(3);
+  });
+
+  it("shows the earlier value once per column and restores it on every affected cell", async () => {
+    const table = tileOf("dg_relay_runs");
+    const data = {
+      source: [],
+      columns: ["Size", "Start", "Limit"],
+      rows: [
+        ["Small", "Immediate", { text: "4 min", was: "3 min" }],
+        ["Medium", { text: "2 s", was: "1 s" }, { text: "5 min", was: "3 min" }],
+        ["Large", { text: "3 s", was: "1 s" }, { text: "6 min", was: "3 min" }],
+        ["Custom", { text: "5 s", was: "1 s" }, "10 min"],
+      ],
+    };
+    const container = await card({ ...table, data });
+    const headings = () =>
+      [...container.querySelectorAll(".matrix-baseline")].map((h) => h.textContent);
+    expect(headings()).toEqual(["Changes from 1 s", "Changes from 3 min"]);
+    expect(container.querySelectorAll("tbody [data-changed]")).toHaveLength(6);
+    expect(container.querySelectorAll(".matrix-was")).toHaveLength(0);
+    await click(button(container, "Full table"));
+    expect(headings()).toEqual([]);
+    expect(container.querySelectorAll(".matrix-was")).toHaveLength(6);
+    await click(button(container, "Group repeats"));
+    await click(button(container, "Compare rows"));
+    expect(container.querySelector(".pair")?.textContent).toContain("Before 3 min");
+  });
+
+  it("links to the first two cited locations and keeps every source available", async () => {
+    const tile = tileOf("dg_shape");
+    const source = [
+      { type: "hunk", id: "h_routes", lines: [18, 24] },
+      { type: "hunk", id: "h_routes", lines: [37, 37] },
+      { type: "file", path: "other/worker.go" },
+    ];
+    const container = await card({ ...tile, data: { ...(tile.data as object), source } });
+    expect(container.textContent).toContain("remote.go:18–24");
+    expect(container.textContent).toContain("remote.go:37");
+    expect(container.textContent).not.toContain("worker.go");
+    await click(button(container, "2 files"));
+    expect(container.textContent).toContain("other/worker.go");
+    expect(container.textContent).toContain("lines 18–24");
+    await click(button(container, "2 files"));
+    expect(container.textContent).toContain("remote.go:37");
   });
 
   it("folds a tile's citations into one line that opens them", async () => {
@@ -1746,6 +1798,13 @@ describe("the native tiles", () => {
     const exhibit = { ...tileOf("dg_relay_runs"), type: "v1_table" as ViewTile["type"] };
     expect(drawnAs(exhibit).type).toBe("table");
     expect(drawnAs(tileOf("dg_shape")).type).toBe("flow");
+  });
+
+  it("handles saved or unknown type names that overlap with Object properties", async () => {
+    const tile = { ...tileOf("dg_shape"), type: "constructor" as ViewTile["type"] };
+    expect(drawnAs({ ...tile, definition: { name: "constructor" } }).type).toBe("custom");
+    const container = await card(tile);
+    expect(container.textContent).toContain("This version can't show this kind of tile.");
   });
 
   it("says when a tile is being written, failed or can't be read, under its title", async () => {
@@ -1851,7 +1910,9 @@ describe("the code tile", () => {
           : [],
       )
       .join("\n");
-  const rows = (container: HTMLElement) => [...container.querySelectorAll("tbody tr")].slice(1);
+  const rows = (container: HTMLElement) => [
+    ...container.querySelectorAll("tbody tr[data-old-line],tbody tr[data-new-line]"),
+  ];
 
   it("draws its excerpt as the hunk's diff, with the old side, numbers and the lines that matter", async () => {
     const container = await card(
@@ -1877,7 +1938,13 @@ describe("the code tile", () => {
     expect(drawn[0]?.textContent).toContain("Shutdown:     queue.Shutdown,");
     expect(drawn[3]?.querySelectorAll("td")[1]?.textContent).toBe("997");
     expect(drawn.filter((row) => row.hasAttribute("data-focus"))).toEqual([drawn[3]]);
-    expect(drawn.filter((row) => row.classList.contains("opacity-35"))).toHaveLength(4);
+    expect(drawn.filter((row) => row.classList.contains("opacity-35"))).toHaveLength(0);
+    await click(button(container, "Read result"));
+    expect(rows(container)).toHaveLength(4);
+    expect(container.textContent).not.toContain("Shutdown:     queue.Shutdown,");
+    expect(container.querySelector("tr[data-focus]")?.getAttribute("data-new-line")).toBe("997");
+    await click(button(container, "Show diff"));
+    expect(rows(container)).toHaveLength(5);
   });
 
   it("folds to show every focus line that fits", () => {
@@ -1897,11 +1964,34 @@ describe("the code tile", () => {
     expect(foldedLines(lines.slice(0, 14))).toBeNull();
   });
 
-  it("dims nothing when no line is named", async () => {
+  it("keeps both lines in view when their distance exceeds the fold", () => {
+    const lines = Array.from({ length: 80 }, (_, i) => ({
+      kind: "add" as const,
+      newLine: i + 1,
+      text: "i",
+      focus: i === 2 || i === 71,
+    }));
+    const portions = excerptWindows(lines);
+    expect(portions).toHaveLength(2);
+    expect(
+      portions
+        .flat()
+        .filter((l) => l.focus)
+        .map((l) => l.newLine),
+    ).toEqual([3, 72]);
+    expect(portions[1]?.[0]?.newLine).toBe(70);
+  });
+
+  it("opens additions as numbered source and offers the original diff", async () => {
     const container = await card(
       code({ hunk: "h_routes", lines: [61, 64], text: newSide(61, 64) }),
     );
-    // Only additions: the header has no old range.
+    expect(container.querySelector("[data-excerpt]")?.getAttribute("data-excerpt")).toBe("source");
+    expect(rows(container)).toHaveLength(4);
+    expect(rows(container)[0]?.querySelector("td")?.textContent).toBe("61");
+    expect(container.textContent).not.toContain("@@");
+    await click(button(container, "Show diff"));
+    // Only additions have no old range.
     expect(container.querySelector("tbody tr")?.textContent).toBe("@@ +61,4 @@");
     expect(rows(container)).toHaveLength(4);
     expect(container.querySelector("tbody tr.opacity-35")).toBeNull();
@@ -1912,8 +2002,8 @@ describe("the code tile", () => {
       code({ hunk: "h_routes", lines: [17, 49], focus: [45], text: newSide(17, 49) }),
     );
     expect(rows(container)).toHaveLength(12);
-    expect(rows(container)[0]?.querySelectorAll("td")[1]?.textContent).toBe("38");
-    const more = button(container, "Show all 33 lines");
+    expect(rows(container)[0]?.getAttribute("data-new-line")).toBe("38");
+    const more = button(container, "21 lines hidden");
     await click(more);
     expect(rows(container)).toHaveLength(33);
     await click(button(container, "Show fewer lines"));
@@ -1925,7 +2015,7 @@ describe("the code tile", () => {
     const tile = container.querySelector<HTMLElement>('[data-tile="code_remote_routes"]')!;
     await click(button(tile, "oss/internal/uiserver/remote.go"));
     expect(search.get("tile")).toBe("code");
-    expect(search.get("tile_item")).toBe("oss/internal/uiserver/remote.go");
+    expect(search.get("tile_item")).toBe("diff:oss/internal/uiserver/remote.go#L61");
   });
 });
 
@@ -2197,7 +2287,7 @@ describe("a section's body", () => {
     );
   });
 
-  it("shows a table cell's old value struck through before the new one", async () => {
+  it("leads with the current value and keeps the old one beside it", async () => {
     const table = tileOf("dg_relay_runs");
     const data = table.data as { columns: string[]; rows: unknown[][] };
     const container = await card({
@@ -2208,12 +2298,12 @@ describe("a section's body", () => {
       },
     });
     const cell = container.querySelector("tbody td [data-changed]")!;
-    expect(cell.querySelector("del")?.textContent).toContain("10 minutes");
+    expect(cell.querySelector(".matrix-was")?.textContent).toContain("Before 10 minutes");
     expect(cell.querySelector("strong")?.textContent).toContain("5 minutes");
-    expect(container.querySelectorAll("tbody td")[2]?.querySelector("del")).toBeNull();
+    expect(container.querySelectorAll("tbody td")[2]?.querySelector("[data-changed]")).toBeNull();
   });
 
-  it("marks a table's changed rows with a pill and can show only them", async () => {
+  it("marks changed values and filters down to their rows", async () => {
     const table = tileOf("dg_relay_runs");
     const container = await card({
       ...table,
@@ -2227,24 +2317,31 @@ describe("a section's body", () => {
       },
     });
     const rows = [...container.querySelectorAll<HTMLElement>("tbody tr")];
-    expect(rows[0]?.textContent).toContain("Changed");
-    expect(rows[1]?.textContent).not.toContain("Changed");
+    expect(rows[0]?.querySelector("[data-changed]")).not.toBeNull();
+    expect(rows[1]?.querySelector("[data-changed]")).toBeNull();
+    expect(container.textContent).toContain("1 changed row");
     const only = container.querySelector<HTMLInputElement>('input[role="switch"]');
     expect(only?.checked).toBe(false);
     await click(only as HTMLElement);
     expect(only?.checked).toBe(true);
-    expect(container.querySelectorAll("tbody tr.opacity-35")).toHaveLength(2);
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(container.querySelector("tbody")?.textContent).toContain("run 1");
   });
 
   it("unfolds a long table when it shows only changes, so a changed row below the fold shows", async () => {
     const table = tileOf("dg_relay_runs");
-    const rows: unknown[][] = Array.from({ length: 12 }, (_, at) => [`run ${at}`, "relay", "ok"]);
+    const rows: unknown[][] = Array.from({ length: 12 }, (_, at) => [
+      `run ${at}`,
+      `relay ${at}`,
+      "ok",
+    ]);
     rows[10] = ["run 10", { text: "moved", was: "relay" }, "ok"];
     const container = await card({ ...table, data: { ...(table.data as object), rows } });
     expect(container.querySelectorAll("tbody tr")).toHaveLength(8);
+    expect(container.textContent).toContain("4 more rows · 1 changed");
     await click(container.querySelector<HTMLElement>('input[role="switch"]')!);
-    expect(container.querySelectorAll("tbody tr")).toHaveLength(12);
-    expect(container.querySelectorAll("tbody tr:not(.opacity-35)")).toHaveLength(1);
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(container.querySelector("tbody")?.textContent).toContain("run 10");
   });
 
   it("marks a changed row in a one-column table", async () => {
@@ -2253,12 +2350,12 @@ describe("a section's body", () => {
       ...table,
       data: { columns: ["Step"], rows: [[{ text: "Pair", was: "Scan" }], ["Offer"]], source: [] },
     });
-    expect(container.querySelectorAll("tbody tr")[0]?.textContent).toContain("Changed");
+    expect(container.querySelector("[data-changed]")?.textContent).toContain("Now PairBefore Scan");
     const numbers = await card({
       ...table,
       data: { columns: ["Limit"], rows: [[{ text: "10", was: "5" }], ["20"]], source: [] },
     });
-    expect(numbers.querySelectorAll("tbody tr")[0]?.textContent).toContain("Changed");
+    expect(numbers.querySelector("[data-changed]")?.textContent).toContain("Now 10Before 5");
   });
 
   it("keeps a number column right-aligned when a cell holds a dash", async () => {
@@ -2313,6 +2410,9 @@ describe("a section's body", () => {
         ],
       },
     });
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(3);
+    expect(container.querySelectorAll(".matrix-labels li")).toHaveLength(2);
+    await click(button(container, "Full table"));
     const tints = [...container.querySelectorAll<HTMLElement>(".table-tint")];
     expect(tints.map((each) => `${each.textContent} ${each.dataset.tint}`)).toEqual([
       "Open 0",
@@ -2378,34 +2478,25 @@ describe("a section's body", () => {
         source: [],
       },
     });
-    const boxes = [...container.querySelectorAll<HTMLButtonElement>(".flow button")];
-    expect(boxes.map((each) => each.textContent)).toEqual(["Offer", "Pair"]);
-    expect(container.querySelectorAll(".flow li")[1]?.querySelector("button")).toBeNull();
-    expect(boxes.map((each) => each.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
-    // Every detail stays laid out, so the area keeps one height; only the
-    // shown one is visible.
-    const area = container.querySelector<HTMLElement>("[data-flow-more]")!;
-    const more = () =>
-      [...area.children]
-        .filter((each) => !each.hasAttribute("aria-hidden"))
-        .map((each) => each.textContent)
-        .join("");
-    expect(area.children).toHaveLength(3);
-    expect(more()).toContain("Click a step");
+    const boxes = [...container.querySelectorAll<HTMLButtonElement>("button.route-step")];
+    expect(boxes.map((each) => each.textContent)).toEqual(["01Offer", "03Pair"]);
+    expect(container.querySelectorAll(".route-main li")[1]?.querySelector("button")).toBeNull();
+    expect(boxes.map((each) => each.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    expect(container.querySelector(".route-more")).toBeNull();
     await click(boxes[1]!);
-    expect(boxes[1]!.getAttribute("aria-pressed")).toBe("true");
-    expect(more()).toContain("Pair");
-    expect(more()).toContain("The phone is stored by its key.");
-    expect(more()).not.toContain("Click a step");
+    expect(boxes[1]?.getAttribute("aria-expanded")).toBe("true");
+    expect(boxes[1]?.closest("li")?.textContent).toContain("The phone is stored by its key.");
     await click(boxes[0]!);
-    expect(boxes.map((each) => each.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
-    expect(more()).toContain("A secret is made.");
-    expect(more()).not.toContain("The phone is stored by its key.");
+    expect(boxes[0]?.closest("li")?.textContent).toContain("A secret is made.");
+    expect(container.querySelectorAll(".route-more")).toHaveLength(2);
     await click(boxes[0]!);
-    expect(more()).not.toContain("A secret is made.");
-    expect(more()).toContain("Click a step");
+    expect(container.textContent).not.toContain("A secret is made.");
+    await click(button(container, "All details"));
+    expect(container.querySelectorAll(".route-more")).toHaveLength(2);
+    await click(button(container, "Collapse details"));
+    expect(container.querySelector(".route-more")).toBeNull();
   });
-  it("marks a flow's new steps with a pill and can show only them", async () => {
+  it("highlights a flow's new steps without losing the rest of the path", async () => {
     const flow = tileOf("dg_pairing");
     const container = await card({
       ...flow,
@@ -2422,17 +2513,16 @@ describe("a section's body", () => {
         source: [],
       },
     });
-    const steps = [...container.querySelectorAll<HTMLElement>(".flow li")];
+    const steps = [...container.querySelectorAll<HTMLElement>(".route-main li")];
     expect(steps[0]?.textContent).toContain("New");
     expect(steps[1]?.textContent).not.toContain("New");
-    const legend = container.querySelector('[aria-label="Legend"]')?.textContent ?? "";
-    expect(legend).toContain("works or is allowed");
-    expect(legend).not.toContain("by this pull request");
-    const only = container.querySelector<HTMLInputElement>('input[role="switch"]');
-    expect(only?.checked).toBe(false);
-    await click(only as HTMLElement);
-    expect(only?.checked).toBe(true);
-    expect(container.querySelectorAll(".flow li[data-faded]")).toHaveLength(2);
+    expect(steps[1]?.textContent).toContain("Allowed or successful");
+    const toggle = button(container, "Highlight new");
+    await click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelectorAll(".routes[data-changes] [data-station]")).toHaveLength(3);
+    await click(toggle);
+    expect(container.querySelector(".routes[data-changes]")).toBeNull();
   });
 });
 

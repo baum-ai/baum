@@ -1339,10 +1339,15 @@ version, an older one or a draft; a tile's data never enters the document.
   stored definition is a built-in type's, current or past
   (`library.IsBuiltin`: its name is a built-in type's and the digest computed
   from its content is that type's current one or one of
-  `library.PastDigests`), and drop a `builtin` member a stored definition
-  carries. The page names a marked tile as baum's own: it has no "Custom
-  tile" caption, while it still draws in its sandboxed frame. When a type's definition changes, its old digest is
-  appended to `library.PastDigests`, so saved tiles of it stay baum's own.
+  `library.PastDigests`). They remove any `builtin` and `reader_digest` fields
+  supplied by the stored definition. When a type changes, add its old digest
+  to `library.PastDigests` so saved tiles stay marked as baum's own.
+  For an earlier built-in with the same kit and data that passes the
+  current definition's checks, the daemon can also serve `reader_digest`,
+  the current frame's digest. The page starts with that layout and lets
+  the reader switch back to the saved frame. Each layout stays in its
+  sandbox. The original digest, definition, data and citations still
+  belong to the saved tile.
 
 Tests serve custom tiles through `tileview.SetFixture`, which runs a function
 on every converted tile document before the view is built (each custom tile
@@ -1515,6 +1520,10 @@ detail answers with a `resize` of its height, changed or not. The runner
 may also send `ping` to a frame that has not said `hello`; the bootstrap
 answers `pong` from its message listener, which a frame whose script never
 yields cannot run.
+The app sends the active base and its palette overrides with `init` and
+again in `theme` when either changes, including in a preview. Only inline
+values for the allowed colour names cross into the frame. The kit applies
+these changes to the existing document, keeping interaction state.
 The optional `tokens` (`{"--token": "colour"}`) are a custom colour theme's
 overrides: the bootstrap sets each on the frame's root element and a later
 `theme` message replaces them (tokens it omits are removed, so omitting
@@ -2172,8 +2181,9 @@ checked, each a `when` and a `then` with optional notes and a tone for the
 outcome. An exit, skip, band or edge that names a step or node the tile does
 not have is dropped and counted (`view.FixNativeItem`). The map chooses
 between the types from each one's use line (`view.NativeUseWhen`) and the
-"Choosing a tile's type" part of its prompt; `flow` is offered last, for
-what no other type fits.
+"Choosing a tile's type" part of its prompt. A retry needs a graph and
+an ordered choice needs a terminal outcome at each match. The last type
+offered, `flow`, suits several independent routes.
 
 A flow or path step has an optional `more` (at most 300 characters: the detail shown
 when the step is opened) and a table cell is either a string or
@@ -2656,13 +2666,32 @@ per-member checkout and `members.json` differ, what the review leads with,
 that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
-`prompt.V2Prompts` (`review-v2-public-v7`) embeds the shared text and one
+`prompt.V2Prompts` (`review-v2-public-v18`) embeds the shared text and one
 text per level (`review-map-v3.md`, `review-section-v4.md`,
 `review-context-v3.md`, `review-tile-v2.md` with a part per native type, and
 `review-overview-v4.md`). The shared text asks for a review whose length
-follows the size and risk of the change: a brief's (one section of at most
-60 changed lines at level 1 or 2) is about 150 words, with "Where this fits"
-as its area alone, and every limit is a ceiling. The overview's text says how
+follows the size and risk of the change. A brief (one section of at most
+60 changed lines at level 1 or 2) usually needs fewer than 100 words, with
+"Where this fits" as its area alone. A short summary leads with
+the changed behaviour and its reason. The verdict gives the deciding check,
+and a finding opens with the consequence and its trigger so it stands on its
+own in the list. The context and overview calls receive each section's
+caveat notes in a separate `caveats` field alongside its other blocks and
+findings. The saved document keeps the notes in their original positions.
+When several cases change, the overview gives their shared outcome and a
+representative case. Section points and findings lead with the hunk that
+best shows the behaviour. A verified inclusive range in the new file
+lets the reader start at the condition and its effect. Whole changes,
+deletions and sources without verified lines can keep a hunk alone.
+If fitting a summary, verdict, merge step, score explanation, section
+gist, body, finding, context paragraph, diagram caption or session request
+and response to its limit would leave a sentence unfinished, the host asks
+for a rewrite within the existing repair budget. The last pass keeps the
+shortened text.
+The copy rules discourage reporting the size of the patch. A threshold
+or rate expressed in lines or files belongs in the review when it
+determines behaviour.
+The overview's text says how
 to use the review units the pull request is in (`assemble.UnitContext`): say
 which part of the larger work this is, name a sibling only for what it
 changes for the reader, and use nothing the units do not say. A library tile's fill opens with
@@ -2994,8 +3023,18 @@ the levels of `agent/orchestrate` instead of the staged review:
    the previous text, and the level counts kept and revised sections
    (replay's `v2_sections_kept`, `v2_sections_revised`). `Run.NoReuse` turns
    off reuse and revision alike.
-3. **Tiles.** Each planned tile is drawn by a call of its own as soon as its
-   owner is written. In a revised or kept section, a tile the map plans
+3. **Tiles.** As soon as an owner is written, its tiles can start. The
+   section can drop a planned tile or propose one comparison or diagram
+   the map missed, within the run's budget. Each native tile call gets
+   the intended owner. A section or context diagram also gets the main
+   diagram's brief (`overview_shows`) and its neighbours' questions
+   (`alongside`) when present. These briefs are available before the
+   diagrams run in parallel. In a review a diagram's ordered `source`
+   accepts a hunk ID or a hunk cite with inclusive lines in the new file.
+   The host checks ranges against the patch. A unique range from the
+   drawing takes priority, then a unique range from the section's brief.
+   Without either, the link opens the whole hunk.
+   In a revised or kept section, a tile the map plans
    again is kept from the previous version without a call (`reused`) when
    the previous section drew it ready under the same ID and type, every hunk
    it cited is still in the pull request, its brief and the hunks the brief

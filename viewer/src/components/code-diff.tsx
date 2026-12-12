@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useMemo, useState } from "react";
+import { type CSSProperties, type ReactNode, useId, useMemo, useState } from "react";
 
 import { useHighlightedHunks } from "../highlight";
 import { cn, FOCUS_RING } from "./classnames";
@@ -37,6 +37,14 @@ const lineStyle: Record<CodeDiffLine["kind"], string> = {
   remove: "bg-status-critical-bg",
 };
 
+// Continue wrapped lines just beyond their indentation. Two-character
+// tab stops stay aligned when the hanging indent spans a whole stop.
+function continuation(text: string): CSSProperties {
+  const prefix = text.match(/^[ \t]*/)?.[0] ?? "";
+  const width = Math.min(12, Math.ceil(prefix.replaceAll("\t", "  ").length / 2) * 2 + 2);
+  return { paddingInlineStart: `calc(${width}ch + .68rem)`, textIndent: `-${width}ch` };
+}
+
 const mark: Record<CodeDiffLine["kind"], string> = {
   context: " ",
   add: "+",
@@ -45,13 +53,17 @@ const mark: Record<CodeDiffLine["kind"], string> = {
 
 /** One file's hunks. Highlighting is client-only: the first render is the
  *  plain text, and the tokens replace it once they are ready. */
-function CodeDiffTable({
+export function CodeDiffTable({
   file,
   highlight,
+  excerpt,
   afterHunk,
 }: {
   file: CodeDiffFile;
   highlight: boolean;
+  /** Reading an excerpt keeps the surrounding lines at full contrast.
+   * Source alone has just the new line numbers, with no diff notation. */
+  excerpt?: "source" | "diff";
   afterHunk?: (file: CodeDiffFile, hunk: number) => ReactNode;
 }) {
   // An empty path has no language, which reads as "do not highlight".
@@ -66,26 +78,52 @@ function CodeDiffTable({
     ];
   }, [file.hunks]);
   const variables = useColourVariables(texts);
+  const source = excerpt === "source";
+  // A short excerpt often needs only two or three digits. Reserve
+  // enough room for every number without crowding the code beside it.
+  let largest = 999;
+  if (excerpt) {
+    for (const hunk of file.hunks) {
+      for (const line of hunk.lines)
+        largest = Math.max(largest, line.newLine ?? 0, line.oldLine ?? 0);
+    }
+  }
+  const numberClass = cn(
+    "border-r border-subtle text-right text-tertiary select-none",
+    excerpt ? "px-1" : "w-14 px-1.5 sm:px-2",
+  );
+  const numberColumn = excerpt ? (
+    <col style={{ width: `calc(${String(largest).length}ch + 0.7rem)` }} />
+  ) : (
+    <col className="w-14" />
+  );
   return (
     <CodeColourVariables value={variables}>
       {/* The path lets a host place a comment on the row under the pointer. */}
       <div className="relative min-w-0 overflow-x-auto" data-diff-path={file.path}>
-        <table className="w-full table-fixed border-collapse font-mono text-xs leading-[1.55] sm:text-base">
+        <table
+          className={cn(
+            "w-full table-fixed border-collapse font-mono text-xs leading-[1.55]",
+            !excerpt && "sm:text-base",
+          )}
+        >
           <colgroup>
-            <col className="w-14" />
-            <col className="w-14" />
-            <col className="w-5 sm:w-6" />
+            {!source ? numberColumn : null}
+            {numberColumn}
+            {!source ? <col className="w-5 sm:w-6" /> : null}
             <col />
           </colgroup>
           <tbody>
             {file.hunks.flatMap((hunk, hunkIndex) => {
               const focused = hunk.lines.some((line) => line.focus);
               return [
-                <tr key={`${file.path}:${hunk.header}:${hunkIndex}`} className="bg-accent-50">
-                  <td colSpan={4} className="px-3 py-1 text-accent-700">
-                    {hunk.header}
-                  </td>
-                </tr>,
+                !source ? (
+                  <tr key={`${file.path}:${hunk.header}:${hunkIndex}`} className="bg-accent-50">
+                    <td colSpan={4} className="px-3 py-1 text-accent-700">
+                      {hunk.header}
+                    </td>
+                  </tr>
+                ) : null,
                 ...hunk.lines.map((line, index) => (
                   <tr
                     key={`${file.path}:${hunk.header}:${hunkIndex}:${index}`}
@@ -95,42 +133,48 @@ function CodeDiffTable({
                     className={cn(
                       "align-top",
                       lineStyle[line.kind],
-                      focused && !line.focus && "opacity-35",
+                      !excerpt && focused && !line.focus && "opacity-35",
                     )}
                   >
-                    <td
-                      className={cn(
-                        "relative w-14 border-r border-subtle px-1.5 text-right sm:px-2 text-tertiary select-none",
-                        line.focus && "font-semibold text-primary",
-                      )}
-                    >
-                      {line.focus ? (
-                        <span
-                          aria-hidden
-                          className="absolute inset-y-0.5 left-0 w-1 rounded-full bg-status-info"
-                        />
-                      ) : null}
-                      {line.oldLine ?? ""}
-                    </td>
-                    <td
-                      className={cn(
-                        "w-14 border-r border-subtle px-1.5 text-right sm:px-2 text-tertiary select-none",
-                        line.focus && "font-semibold text-primary",
-                      )}
-                    >
+                    {!source ? (
+                      <td
+                        className={cn(
+                          "relative",
+                          numberClass,
+                          line.focus && "font-semibold text-primary",
+                        )}
+                      >
+                        {line.focus ? (
+                          <span
+                            aria-hidden
+                            className="absolute inset-y-0.5 left-0 w-1 rounded-full bg-status-info"
+                          />
+                        ) : null}
+                        {line.oldLine ?? ""}
+                      </td>
+                    ) : null}
+                    <td className={cn(numberClass, line.focus && "font-semibold text-primary")}>
                       {line.newLine ?? ""}
+                      {source && line.focus ? (
+                        <span className="sr-only">Highlighted line</span>
+                      ) : null}
                     </td>
+                    {!source ? (
+                      <td
+                        className={cn(
+                          "w-5 px-1 text-center select-none sm:w-6",
+                          line.kind === "add" && "text-status-positive",
+                          line.kind === "remove" && "text-status-critical",
+                        )}
+                      >
+                        {mark[line.kind]}
+                        {line.focus ? <span className="sr-only">Highlighted line</span> : null}
+                      </td>
+                    ) : null}
                     <td
-                      className={cn(
-                        "w-5 px-1 text-center select-none sm:w-6",
-                        line.kind === "add" && "text-status-positive",
-                        line.kind === "remove" && "text-status-critical",
-                      )}
+                      className="pr-3 whitespace-pre-wrap text-primary [overflow-wrap:anywhere]"
+                      style={excerpt ? continuation(line.text) : undefined}
                     >
-                      {mark[line.kind]}
-                      {line.focus ? <span className="sr-only">Highlighted line</span> : null}
-                    </td>
-                    <td className="pr-3 whitespace-pre-wrap text-primary [overflow-wrap:anywhere]">
                       <HighlightedText
                         text={line.text}
                         tokens={highlighted?.[hunkIndex]?.[index]}
@@ -138,7 +182,7 @@ function CodeDiffTable({
                     </td>
                   </tr>
                 )),
-                ...hunkNotes(file, hunkIndex, afterHunk),
+                ...hunkNotes(file, hunkIndex, afterHunk, source ? 2 : 4),
               ];
             })}
           </tbody>
@@ -153,13 +197,14 @@ function CodeDiffTable({
 function hunkNotes(
   file: CodeDiffFile,
   hunkIndex: number,
-  afterHunk?: (file: CodeDiffFile, hunk: number) => ReactNode,
+  afterHunk: ((file: CodeDiffFile, hunk: number) => ReactNode) | undefined,
+  columns: number,
 ) {
   const notes = afterHunk?.(file, hunkIndex);
   if (notes === null || notes === undefined || notes === false) return [];
   return [
     <tr key={`${file.path}:notes:${hunkIndex}`} className="border-y border-subtle bg-surface-wash">
-      <td colSpan={4} className="px-3 py-2 font-sans">
+      <td colSpan={columns} className="px-3 py-2 font-sans">
         {notes}
       </td>
     </tr>,

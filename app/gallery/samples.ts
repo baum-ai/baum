@@ -10,7 +10,7 @@ export { exactly };
  *  largest one the composition schema (`oss/schema/composition-2.json`) and
  *  the host's check (`oss/tiles/view/native.go`) allow, with every count and
  *  text at its limit, a few realistic ones, and one the page cannot read.
- *  `expect` is what the page's own check (`NATIVE[type].valid`) says. */
+ *  `expect` is what the page's own check (`nativeType(type)?.valid`) says. */
 
 export type Sample = {
   id: string;

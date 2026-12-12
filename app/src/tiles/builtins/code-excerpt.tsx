@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { CodeDiff, type CodeDiffFile, type CodeDiffLine } from "@baum/viewer/components/code-diff";
+import { CodeFileLink } from "@baum/viewer/components/code-file-link";
+import {
+  CodeDiffTable,
+  type CodeDiffFile,
+  type CodeDiffLine,
+} from "@baum/viewer/components/code-diff";
+import "./code-excerpt.css";
 import { codeDiffHunk } from "@baum/viewer/patch";
 import { hunkUrl, type IndexedHunk, type ReviewDocument } from "@baum/viewer/review-document";
 
@@ -16,8 +22,12 @@ export function excerptLines(
   lines: [number, number] | undefined,
   focus: number[],
 ): CodeDiffLine[] {
+  // An old review can name a blank line or a closing delimiter as its
+  // highlight. Keep the code verbatim, without spotlighting punctuation.
   const marked = (line: CodeDiffLine): CodeDiffLine =>
-    line.newLine !== undefined && focus.includes(line.newLine) ? { ...line, focus: true } : line;
+    line.newLine !== undefined && focus.includes(line.newLine) && !/^[\s}\]),;]*$/.test(line.text)
+      ? { ...line, focus: true }
+      : line;
   const plain = () => {
     const first = lines?.[0] ?? hunk.new_range[0];
     return text
@@ -70,9 +80,32 @@ export function excerptHeader(hunkHeader: string | undefined, lines: CodeDiffLin
   return ["@@", ...range("-", olds), ...range("+", news), `@@${context}`].join(" ");
 }
 
-/** A code tile's excerpt drawn as a diff: the file's path (opening it in
- *  Changed files), line numbers, added and removed lines marked, the lines
- *  that matter highlighted and the rest dimmed, folded when long. */
+/** A single fold must not hide a second focus further down. Keep a little
+ * context around each focus, joining adjacent windows and marking each gap. */
+export function excerptWindows(lines: CodeDiffLine[]) {
+  const folded = foldedLines(lines);
+  if (!folded) return [lines];
+  const marked = lines.flatMap((line, i) => (line.focus ? [i] : []));
+  if (marked.length === 0 || folded.filter((line) => line.focus).length === marked.length) {
+    const start = lines.indexOf(folded[0]!);
+    const end = start + folded.length;
+    return [lines.slice(start === 1 ? 0 : start, end === lines.length - 1 ? lines.length : end)];
+  }
+  const spans: { start: number; end: number }[] = [];
+  for (const at of marked) {
+    const start = Math.max(0, at - 2),
+      end = Math.min(lines.length, at + 3);
+    const last = spans.at(-1);
+    if (last && start <= last.end + 1) last.end = end;
+    else spans.push({ start, end });
+  }
+  return spans.map((s) =>
+    lines.slice(s.start === 1 ? 0 : s.start, s.end === lines.length - 1 ? lines.length : s.end),
+  );
+}
+
+/** Keep the same highlighting, navigation and addressable comment rows as
+ * Files changed, even when the review only retained the new-side text. */
 export function CodeExcerpt({
   review,
   hunk,
@@ -87,30 +120,106 @@ export function CodeExcerpt({
   focus: number[];
 }) {
   const [open, setOpen] = useState(false);
-  const all = excerptLines(hunk, text, lines, focus);
-  const folded = foldedLines(all);
-  const shown = folded && !open ? folded : all;
+  const [result, readResult] = useState<boolean | null>(null);
+  const diff = excerptLines(hunk, text, lines, focus);
+  const additions = diff.filter((l) => l.kind === "add").length;
+  const deletions = diff.filter((l) => l.kind === "remove").length;
+  // A solid wall of additions says no more than the count. A deletion
+  // longer than the excerpt can crowd out every line of the result.
+  const changed = additions + deletions > 0;
+  const canSwitch = changed && diff.some((l) => l.newLine !== undefined);
+  const preferSource =
+    additions === diff.length || (deletions > EXCERPT_SHOWN && deletions * 2 > diff.length);
+  const source = !changed || (canSwitch && (result ?? preferSource));
+  const all = source
+    ? diff.flatMap((line): CodeDiffLine[] =>
+        line.newLine === undefined ? [] : [{ ...line, kind: "context", oldLine: undefined }],
+      )
+    : diff;
+  const windows = excerptWindows(all);
+  const portions = open ? [all] : windows;
   const file: CodeDiffFile = {
     sourceIndex: 0,
     path: hunk.path,
     href: hunkUrl(review, hunk),
-    additions: all.filter((line) => line.kind === "add").length,
-    deletions: all.filter((line) => line.kind === "remove").length,
-    hunks: [{ header: excerptHeader(hunk.diff?.header, shown), lines: shown }],
+    additions,
+    deletions,
+    hunks: portions.map((lines) => ({ header: excerptHeader(hunk.diff?.header, lines), lines })),
   };
+  const number =
+    all.find((l) => l.focus)?.newLine ?? all.find((l) => l.newLine !== undefined)?.newLine;
+  const gap = (start: number, end: number) => {
+    if (end <= start) return null;
+    const n = end - start;
+    return (
+      <button
+        type="button"
+        className="excerpt-gap"
+        onClick={() => setOpen(true)}
+        aria-label={`Show all ${all.length} lines including hidden rows ${start + 1}–${end}`}
+        title={"Show all " + all.length + " lines"}
+        aria-expanded={false}
+      >
+        <span aria-hidden="true">⋯</span> {n} {n === 1 ? "line" : "lines"} hidden
+      </button>
+    );
+  };
+  const groupGap = (i: number) =>
+    gap(
+      all.indexOf(portions[i]!.at(-1)!) + 1,
+      i === portions.length - 1 ? all.length : all.indexOf(portions[i + 1]![0]!),
+    );
   return (
-    <div className="space-y-2">
-      <CodeDiff bare foldable={false} files={[file]} className="mt-0" />
-      {folded ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((shown) => !shown)}
-          className="text-base text-link hover:underline"
+    <article
+      className="code-excerpt"
+      aria-label={file.path + (source ? " excerpt" : " diff")}
+      data-excerpt={source ? "source" : "diff"}
+    >
+      <header>
+        <CodeFileLink
+          path={file.path}
+          href={file.href}
+          line={number}
+          title={file.path}
+          className="inline-flex min-w-0 items-center gap-1 font-mono text-xs text-link hover:underline"
         >
-          {open ? "Show fewer lines" : `Show all ${all.length} lines`}
-        </button>
-      ) : null}
-    </div>
+          <span className="wrap-anywhere">{file.path}</span>
+        </CodeFileLink>
+        <div className="excerpt-meta">
+          {changed ? (
+            <span className="font-mono" title="Across the full excerpt">
+              {additions > 0 ? <span className="text-status-positive">+{additions}</span> : null}{" "}
+              {deletions > 0 ? <span className="text-status-critical">−{deletions}</span> : null}
+            </span>
+          ) : null}
+          {canSwitch ? (
+            <button
+              type="button"
+              onClick={() => readResult(!source)}
+              className="text-link hover:underline"
+            >
+              {source ? "Show diff" : "Read result"}
+            </button>
+          ) : null}
+          {open && windows[0] !== all ? (
+            <button
+              type="button"
+              aria-expanded={true}
+              onClick={() => setOpen(false)}
+              className="text-link hover:underline"
+            >
+              Show fewer lines
+            </button>
+          ) : null}
+        </div>
+      </header>
+      {portions[0]?.[0] ? gap(0, all.indexOf(portions[0][0])) : null}
+      <CodeDiffTable
+        file={file}
+        highlight
+        excerpt={source ? "source" : "diff"}
+        afterHunk={(_, i) => groupGap(i)}
+      />
+    </article>
   );
 }

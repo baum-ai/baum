@@ -898,7 +898,9 @@ function useRevealLine(rootId: string, line: number | undefined, shown: boolean)
         timer = window.setTimeout(() => flashed.removeAttribute("data-flash"), 1700);
       } else if (performance.now() - started < 4000) frame = requestAnimationFrame(attempt);
     };
-    attempt();
+    // On entry the containing pane scrolls to the top in its effect.
+    // Reveal even an already loaded row after that move has finished.
+    frame = requestAnimationFrame(attempt);
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);

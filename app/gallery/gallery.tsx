@@ -12,7 +12,7 @@ import {
   type ViewTile,
   withReview,
 } from "../src/review-view/model";
-import { NATIVE } from "../src/review-view/native-tiles";
+import { nativeType } from "../src/review-view/native-tiles";
 import { ViewTileCard } from "../src/review-view/view-tile";
 import { codeTile } from "../src/tiles/builtins/generic";
 import type { TileContext } from "../src/tiles/types";
@@ -70,7 +70,7 @@ const TYPES = [
 ];
 
 /** The tiles the gallery draws: the native diagrams and code excerpts. */
-const drawn = (type: string) => Boolean(NATIVE[type]) || type === "code";
+const drawn = (type: string) => Boolean(nativeType(type)) || type === "code";
 
 /** The width of a section's column on the review page (its pane's content
  *  box, the `@container` a tile lays itself out in) at the window widths the
@@ -193,7 +193,7 @@ export function verdict(type: string, data: unknown): { valid: boolean; reason?:
     return codeTile.valid(data)
       ? { valid: true }
       : { valid: false, reason: "Fails the page's check of a code tile: the host filled no text" };
-  const native = NATIVE[type];
+  const native = nativeType(type);
   if (!native)
     return { valid: false, reason: `"${type}" isn't a native type (${TYPES.join(", ")})` };
   if (native.valid(data)) return { valid: true };

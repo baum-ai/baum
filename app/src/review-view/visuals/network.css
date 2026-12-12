@@ -1,0 +1,272 @@
+.network {
+  border-block: 1px solid var(--viz-rule);
+  position: relative;
+  padding: 0.68rem 0;
+  --net-sheet: var(--surface-card);
+}
+.net-plane {
+  overflow: auto;
+}
+.net-frame {
+  margin-inline: auto;
+  overflow: clip;
+}
+.net-drawing {
+  position: relative;
+  margin: 0 auto;
+}
+.net-measure {
+  position: absolute;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
+  pointer-events: none;
+}
+.net-measure .net-node::after {
+  content: "";
+  width: 4.1rem;
+  height: 0;
+}
+.net-measure span:is(.net-label, .net-node) {
+  /* Measure enough room for the longest word, even at the tight setting. */
+  min-width: min-content;
+  overflow-wrap: break-word;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+}
+.network [data-tone="new"] {
+  --edge: var(--viz-accent);
+}
+.network [data-tone="bad"],
+.network [data-tone="missing"] {
+  --edge: var(--status-critical);
+}
+.network [data-tone="good"] {
+  --edge: var(--status-positive);
+}
+.net-node {
+  scroll-margin: 0.85rem;
+  border-radius: var(--radius-md);
+  position: absolute;
+  display: grid;
+  place-items: center;
+  min-width: 5.2rem;
+
+  padding: 0.36rem 0.54rem;
+  color: var(--text-primary);
+  text-align: center;
+  background: var(--net-sheet);
+  border: 1px solid var(--border-strong);
+  font-size: var(--text-base);
+  line-height: 1.22;
+  font-weight: 550;
+  text-wrap: balance;
+}
+.net-node[data-tone="new"] {
+  background: color-mix(in srgb, var(--viz-accent) 8%, var(--net-sheet));
+  border-color: var(--viz-line);
+}
+.net-node[data-tone="new"]::before,
+.net-new {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--viz-accent);
+}
+.net-node[data-tone="new"]::before {
+  position: absolute;
+  top: -0.2rem;
+  right: -0.15rem;
+}
+.net-node[data-tone="muted"] {
+  color: var(--viz-quiet);
+  border-color: var(--viz-rule);
+}
+.net-node:is([data-tone="good"], [data-tone="bad"]) {
+  border-color: var(--edge);
+}
+.net-node:is([aria-pressed="true"], :hover) {
+  box-shadow: 0 0 0 1px var(--viz-accent);
+  background: var(--net-sheet);
+  border-color: var(--viz-accent);
+}
+.net-drawing svg {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 1.45;
+  overflow: visible;
+  pointer-events: none;
+}
+.net-drawing svg g {
+  stroke: var(--edge, var(--text-tertiary));
+}
+.net-drawing svg [data-quiet] {
+  opacity: 0.4;
+}
+.net-drawing svg [data-active] {
+  stroke-width: 2.2;
+}
+.net-label {
+  position: absolute;
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  text-align: center;
+  color: var(--edge, var(--viz-quiet));
+  background: var(--net-sheet);
+  font-weight: 500;
+  text-wrap: balance;
+  padding: 0.12rem 0.28rem;
+}
+.net-label[data-active] {
+  color: var(--text-primary);
+}
+.net-tip {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.net-keys,
+.net-keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.net-keys {
+  gap: 1.1rem;
+}
+.net-dashed {
+  width: 1.3rem;
+  border-top: 1.5px dashed var(--text-secondary);
+}
+.net-inspector {
+  padding: 0.82rem;
+  margin-top: 0.65rem;
+  background: var(--surface-wash);
+  border-radius: var(--radius-md);
+  align-self: start;
+}
+.net-name {
+  font-weight: 600;
+}
+.net-description,
+.net-note {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  margin-top: 0.1rem;
+  font-weight: 400;
+}
+.net-note {
+  font-size: var(--text-base);
+}
+.net-links {
+  margin-top: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.55rem 1rem;
+}
+.net-link {
+  display: flex;
+  text-align: left;
+  gap: 0.7rem;
+  align-items: baseline;
+  color: var(--text-primary);
+  font-weight: 520;
+}
+.net-link-symbol {
+  color: var(--edge, var(--viz-subtle));
+}
+.net-link:hover .net-link-label {
+  color: var(--viz-accent);
+}
+.net-list-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr);
+  gap: 1.4rem;
+  padding: 0.6rem 0.25rem;
+  border-top: 1px solid var(--viz-rule);
+}
+.net-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr);
+  gap: 0.8rem;
+  align-items: baseline;
+}
+.net-row + .net-row {
+  margin-top: 0.52rem;
+}
+.net-row > span:first-child {
+  text-align: right;
+  color: var(--viz-quiet);
+}
+
+.net-measure .net-node {
+  max-width: 8.2rem;
+}
+.net-measure .net-label {
+  max-width: 6.65rem;
+}
+.net-measure .roomy .net-node {
+  max-width: 15rem;
+}
+.net-measure .tight .net-node {
+  max-width: 6.6rem;
+}
+.net-measure .tight .net-label {
+  max-width: 5.5rem;
+}
+.net-measure .roomy .net-label {
+  max-width: 12.5rem;
+}
+
+.net-pair {
+  display: grid;
+  column-gap: 1rem;
+  row-gap: 0.4rem;
+  align-items: center;
+}
+.net-pair .net-inspector {
+  margin: 0;
+  align-self: center;
+}
+.net-pair[data-side] .net-inspector {
+  position: sticky;
+  top: 1rem;
+}
+.net-pair[data-side] .net-links {
+  grid-template-columns: minmax(0, 1fr);
+}
+.net-inspector {
+  background: var(--viz-faint);
+  border-left: 2px solid var(--viz-line);
+}
+.net-inspector .net-link-symbol {
+  color: var(--viz-accent);
+}
+.net-inspector .net-name {
+  color: var(--viz-accent);
+}
+
+.net-tip strong {
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-right: 0.6rem;
+}
+.net-drawing [data-back] {
+  stroke: var(--edge, var(--viz-quiet));
+}
+.net-list .viz-mark {
+  vertical-align: baseline;
+}
+.net-inspector .net-link-label {
+  text-wrap: pretty;
+}
+.net-description {
+  text-wrap: pretty;
+}

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { CodeDiff, type CodeDiffFile } from "./code-diff";
+import { CodeDiff, CodeDiffTable, type CodeDiffFile } from "./code-diff";
 
 let root: Root | null = null;
 
@@ -29,6 +29,34 @@ function file(sourceIndex: number, path: string, text: string): CodeDiffFile {
 }
 
 describe("code diff", () => {
+  it("keeps source excerpts legible and allows room for the highest line number", async () => {
+    const sample = file(0, "example.ts", "return ready");
+    sample.hunks[0]!.lines = [
+      { kind: "context", newLine: 9999, text: "  const ready = check()" },
+      { kind: "context", newLine: 10000, text: "  return ready", focus: true },
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () =>
+      root!.render(
+        <CodeDiffTable
+          file={sample}
+          highlight={false}
+          excerpt="source"
+          afterHunk={() => <span>More</span>}
+        />,
+      ),
+    );
+    expect(container.querySelectorAll("col")).toHaveLength(2);
+    expect(container.querySelector("col")?.style.width).toContain("5ch");
+    expect(container.querySelector("[data-focus]")?.textContent).toContain("Highlighted line");
+    expect(container.querySelector("tr")?.className).not.toContain("opacity");
+    expect(container.querySelector("td[colspan]")?.getAttribute("colspan")).toBe("2");
+    expect(container.textContent).not.toContain("@@");
+    expect(container.textContent).toContain("  return ready");
+  });
+
   it("folds and unfolds each file on its own", async () => {
     const container = document.createElement("div");
     document.body.append(container);
