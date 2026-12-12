@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/collector"
+
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/sessions"

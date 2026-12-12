@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/linkage"
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"

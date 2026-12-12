@@ -10,6 +10,7 @@ import (
 
 	"github.com/baum-ai/agentsessions/collector/claudecode"
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/sessions/collector/entire"
 )
 

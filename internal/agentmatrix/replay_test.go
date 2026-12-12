@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/sessiontest"
+
 	"github.com/baum-ai/baum/hosted/agenthooks"
 	"github.com/baum-ai/baum/internal/daemon"
 )

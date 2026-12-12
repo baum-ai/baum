@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/baum-ai/agentsessions/collector/claudecode"
+
 	"github.com/baum-ai/baum/sessions"
 )
 

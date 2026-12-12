@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/baum-ai/agentsessions/opencodetranscript/opencodetest"
+
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/sessions"
 )

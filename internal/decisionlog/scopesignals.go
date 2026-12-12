@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"mvdan.cc/sh/v3/syntax"
-
 	"github.com/baum-ai/agentsessions/prompttext"
 	"github.com/baum-ai/agentsessions/session"
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/decisions"
 )

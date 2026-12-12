@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"
 )
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/workstats"
 )

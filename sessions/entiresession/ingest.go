@@ -14,6 +14,7 @@ import (
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/traceprocessing"
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 )
 

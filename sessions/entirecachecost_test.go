@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/baum-ai/agentsessions"
+
 	"github.com/baum-ai/baum/sessions/entiresession"
 )
 

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"github.com/baum-ai/agentsessions/antigravitytranscript"
 	"github.com/baum-ai/agentsessions/session"
+	_ "modernc.org/sqlite"
+
 	"github.com/baum-ai/baum/internal/hookevents"
 	"github.com/baum-ai/baum/internal/transcript"
 )

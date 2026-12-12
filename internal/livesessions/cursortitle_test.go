@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baum-ai/agentsessions/sessiontest"
 	_ "modernc.org/sqlite"
 
-	"github.com/baum-ai/agentsessions/sessiontest"
 	"github.com/baum-ai/baum/internal/hookevents"
 )
 

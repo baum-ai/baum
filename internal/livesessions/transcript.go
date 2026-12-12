@@ -25,6 +25,7 @@ import (
 	"github.com/baum-ai/agentsessions/opencodetranscript"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/internal/agentdirs"
 	"github.com/baum-ai/baum/internal/transcript"
 	"github.com/baum-ai/baum/internal/workstats"

@@ -21,6 +21,7 @@ import (
 	"github.com/baum-ai/agentsessions/collector/model"
 	"github.com/baum-ai/agentsessions/collector/opencode"
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/internal/agentdirs"
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/hookevents"

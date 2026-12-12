@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/internal/commitattribution"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/gitlocal"

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/redact"
 )
 

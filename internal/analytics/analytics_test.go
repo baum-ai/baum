@@ -20,6 +20,7 @@ import (
 	"github.com/baum-ai/agentsessions/collector"
 	"github.com/baum-ai/agentsessions/collector/claudecode"
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/internal/appdb"
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/decisionlog"

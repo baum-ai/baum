@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/bundle"
 )
 

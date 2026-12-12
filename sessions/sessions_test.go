@@ -14,6 +14,7 @@ import (
 	"github.com/baum-ai/agentsessions/opencodetranscript/opencodetest"
 	"github.com/baum-ai/agentsessions/sessiontest"
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/sessions/collector/entire"
 )
 

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/collector"
+
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/filelock"
 )

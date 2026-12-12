@@ -13,6 +13,7 @@ import (
 
 	"github.com/baum-ai/agentsessions/cursortranscript"
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/agent/prompt"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/decisions"

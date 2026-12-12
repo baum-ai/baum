@@ -12,6 +12,7 @@ import (
 
 	"github.com/baum-ai/agentsessions/codextranscript"
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/linkage/sessioncorrelate"

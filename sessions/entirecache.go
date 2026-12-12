@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/baum-ai/agentsessions"
+
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/sessions/collector/entire"
 )

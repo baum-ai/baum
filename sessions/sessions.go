@@ -20,6 +20,7 @@ import (
 	"github.com/baum-ai/agentsessions/collector/model"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/sessions/collector/entire"
 )

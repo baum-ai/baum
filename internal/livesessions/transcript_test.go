@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/internal/hookevents"
 	"github.com/baum-ai/baum/internal/transcript"
 )

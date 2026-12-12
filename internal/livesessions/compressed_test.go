@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/baum-ai/agentsessions/codextranscript"
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/baum-ai/agentsessions/codextranscript"
 	"github.com/baum-ai/baum/internal/hookevents"
 )
 

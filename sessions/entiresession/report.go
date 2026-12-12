@@ -7,6 +7,7 @@ import (
 	"github.com/baum-ai/agentsessions/codexsession"
 	"github.com/baum-ai/agentsessions/cursorsession"
 	"github.com/baum-ai/agentsessions/traceprocessing"
+
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 )
 

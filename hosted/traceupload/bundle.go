@@ -16,13 +16,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baum-ai/goredact"
-	"github.com/klauspost/pgzip"
-	"golang.org/x/sync/errgroup"
-
 	"github.com/baum-ai/agentsessions/collector"
 	"github.com/baum-ai/agentsessions/collector/model"
 	"github.com/baum-ai/agentsessions/vendors"
+	"github.com/baum-ai/goredact"
+	"github.com/klauspost/pgzip"
+	"golang.org/x/sync/errgroup"
 )
 
 // ManifestVersion is the archive schema the CLI emits and the server's ingest

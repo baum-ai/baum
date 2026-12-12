@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/baum-ai/agentsessions"
 	"github.com/baum-ai/agentsessions/collector"
+	"golang.org/x/sync/errgroup"
+
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/workstats"
 	"github.com/baum-ai/baum/sessions/collector/entire"

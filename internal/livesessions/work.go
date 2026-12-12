@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/agentsessions/vendors"
+
 	"github.com/baum-ai/baum/internal/commitattribution"
 	"github.com/baum-ai/baum/internal/hookevents"
 )

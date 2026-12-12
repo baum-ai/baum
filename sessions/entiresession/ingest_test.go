@@ -15,6 +15,7 @@ import (
 	"github.com/baum-ai/agentsessions/cursortranscript"
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/traceprocessing"
+
 	"github.com/baum-ai/baum/internal/goldentest"
 	"github.com/baum-ai/baum/sessions/entirecheckpoint"
 )

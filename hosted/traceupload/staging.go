@@ -11,11 +11,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/baum-ai/goredact"
-
 	"github.com/baum-ai/agentsessions/codextranscript"
 	"github.com/baum-ai/agentsessions/collector"
 	"github.com/baum-ai/agentsessions/collector/model"
+	"github.com/baum-ai/goredact"
 )
 
 // stageSession redacts every file of one session tree into the staging

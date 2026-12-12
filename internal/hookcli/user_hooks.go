@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/baum-ai/agentsessions/antigravitytranscript"
 	"github.com/spf13/cobra"
 	"golang.org/x/mod/semver"
 
-	"github.com/baum-ai/agentsessions/antigravitytranscript"
 	"github.com/baum-ai/baum/agent/claude"
 	"github.com/baum-ai/baum/agent/codex"
 	"github.com/baum-ai/baum/internal/agentcli"

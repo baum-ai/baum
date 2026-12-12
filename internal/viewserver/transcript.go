@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/baum-ai/agentsessions/session"
+
 	"github.com/baum-ai/baum/internal/locallink"
 	"github.com/baum-ai/baum/internal/transcript"
 )

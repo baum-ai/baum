@@ -6,6 +6,7 @@ import (
 	"github.com/baum-ai/agentsessions/collector/model"
 	"github.com/baum-ai/agentsessions/metrics"
 	"github.com/baum-ai/agentsessions/prompttext"
+
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/internal/agentdirs"
 	"github.com/baum-ai/baum/internal/workstats"

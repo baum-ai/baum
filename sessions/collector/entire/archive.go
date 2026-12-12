@@ -5,6 +5,7 @@ import (
 	"io/fs"
 
 	"github.com/baum-ai/agentsessions/traceprocessing"
+
 	"github.com/baum-ai/baum/sessions/collector/entirearchive"
 )
 

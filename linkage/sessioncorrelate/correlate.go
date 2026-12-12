@@ -24,6 +24,7 @@ import (
 
 	"github.com/baum-ai/agentsessions/session"
 	"github.com/baum-ai/agentsessions/sourcepath"
+
 	"github.com/baum-ai/baum/internal/textclean"
 	"github.com/baum-ai/baum/linkage/gitevidence"
 )

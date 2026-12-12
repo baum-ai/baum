@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/baum-ai/agentsessions/antigravitytranscript"
 	_ "modernc.org/sqlite"
 
-	"github.com/baum-ai/agentsessions/antigravitytranscript"
 	"github.com/baum-ai/baum/internal/locallink/linktest"
 	"github.com/baum-ai/baum/sessions"
 )

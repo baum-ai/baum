@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
-
 	"github.com/baum-ai/agentsessions/collector"
 	"github.com/baum-ai/agentsessions/collector/model"
 	"github.com/baum-ai/agentsessions/vendors"
+	"github.com/klauspost/compress/zstd"
 )
 
 func buildOne(t *testing.T, path string) (*Bundle, error) {
