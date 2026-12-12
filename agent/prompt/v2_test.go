@@ -35,8 +35,9 @@ func TestV2Prompts(t *testing.T) {
 			t.Errorf("no part for %s", kind)
 		}
 	}
-	// The copy rules are in the shared text, verbatim.
-	if !strings.Contains(p.Shared, `never the word "evidence"`) || !strings.Contains(p.Shared, "no bare\n  PR numbers") {
+	// Check the copy rules themselves, independent of Markdown line wrapping.
+	shared := strings.Join(strings.Fields(p.Shared), " ")
+	if !strings.Contains(shared, `Never use the word "evidence"`) || !strings.Contains(shared, "no bare pull request numbers") {
 		t.Error("the shared text lacks the copy rules")
 	}
 	codex, err := prompt.V2Prompts{}.ReviewV2Instructions(ctx, agent.BackendCodex)

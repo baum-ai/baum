@@ -41,13 +41,13 @@ var NativeTypes = []string{TypePath, TypeGraph, TypeMermaid, TypeDecision, TypeS
 // it shows, in words to match against what a tile is to show. The map's
 // prompt says how to choose between them.
 var NativeUseWhen = map[string]string{
-	TypePath:     "what happens to one thing from start to end (a request, a job, a file, a person's action), with the ways it stops early or skips ahead; the usual choice for \"how X works\"",
-	TypeGraph:    "boxes and labelled arrows for what is not one line: states and what moves between them, a retry or loop, several sources into one result, one job that starts several, which parts feed which",
+	TypePath:     "one thing moving forwards from start to end, with possible early stops and shortcuts. A step that repeats needs a graph",
+	TypeGraph:    "a retry or loop with an arrow back, transitions between states, several sources feeding one result, or one job starting several",
 	TypeMermaid:  "a diagram whose shape you choose, written in Mermaid: boxes and arrows placed on a grid row by row, parts in labelled groups, a state machine, entities and their relations, classes, or any other kind Mermaid draws that no type here does",
-	TypeDecision: "which outcome each condition picks, in the order the code checks them: where something lands, what a click does, which fallback applies",
+	TypeDecision: "one ordered choice. The first matching condition gives the final answer and stops the search",
 	TypeSequence: "messages between two to four parties in order: a protocol, a handshake, a request that crosses processes or goes through something in between",
 	TypeTable:    "values a reader compares, or the same thing under several settings or modes with one row each: limits, codes, states, who may do what",
-	TypeColumns:  "two or three lists side by side the reader compares: allowed and refused, kept and removed; or, with rows, before and after compared item by item",
+	TypeColumns:  "paired rows for before and after, or two or three independent lists such as allowed and refused",
 	TypeFlow:     "only when no other type fits: two or three separate paths side by side in lanes, each with its own steps and notes",
 }
 

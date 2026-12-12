@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/baum-ai/baum/reviewv2"
+	"github.com/baum-ai/baum/tiles/view"
 )
 
 // The reply schemas of the levels. Every property is required and an absent
@@ -48,13 +49,30 @@ func object(props obj) obj {
 
 const hunkPattern = "^h_[0-9a-f]{12}(-[0-9]+)?$"
 
+func hunkSchema() obj {
+	return object(obj{"type": enum("hunk"), "id": obj{"type": "string", "pattern": hunkPattern},
+		"lines": nullable(array(obj{"type": "integer", "minimum": 1}, 2, 2))})
+}
+
+// nativeSchema lets a review diagram cite the same head lines as prose.
+// A plain hunk ID still works for whole hunks and older tile prompts.
+// The fill schema for a diagram added from chat stays unchanged.
+func nativeSchema(kind string) []byte {
+	var out obj
+	if err := json.Unmarshal(view.DiagramSchema(kind), &out); err != nil {
+		panic(fmt.Sprintf("orchestrate: bad %s diagram schema: %v", kind, err))
+	}
+	id := obj{"type": "string", "pattern": hunkPattern}
+	out["properties"].(obj)["source"] = array(obj{"anyOf": []any{id, hunkSchema()}}, 0, view.MaxSource)
+	return encode(out)
+}
+
 // citeSchema is one cite: an anchor to a hunk (with its lines or null), a
 // file, a session prompt or command event, a check, a review thread, a
 // comment, an attachment or the description.
 func citeSchema() obj {
 	return obj{"anyOf": []any{
-		object(obj{"type": enum("hunk"), "id": obj{"type": "string", "pattern": hunkPattern},
-			"lines": nullable(array(obj{"type": "integer", "minimum": 1}, 2, 2))}),
+		hunkSchema(),
 		object(obj{"type": enum("file"), "path": text(400)}),
 		object(obj{"type": enum("prompt"), "session": text(200), "index": obj{"type": "integer", "minimum": 0}}),
 		object(obj{"type": enum("session_event"), "session": text(200), "event": text(200)}),

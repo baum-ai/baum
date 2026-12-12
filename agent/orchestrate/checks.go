@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/baum-ai/baum/bundle"
@@ -18,19 +17,27 @@ import (
 
 // The limits of the texts the levels write are the document layer's
 // (reviewv2.Max*), which its checks hold every level to. A text over its
-// character limit by at most a quarter is cut, at a sentence's end where
-// one is near; one further over, or over its words or sentences, is sent
-// back for a repair. These are the levels' own.
+// character limit by at most a quarter is cut at a nearby sentence end.
+// An unfinished thought, a larger overrun or too many words or sentences
+// gets a repair attempt. These are the levels' own limits.
 const (
 	MaxSectionTiles  = 2
 	MaxReasonText    = 200
 	maxFindingsShown = 24
 )
 
+// A number of lines or files can be the behaviour being reviewed, for
+// example the threshold for an automatic review. Flag descriptions of
+// the patch's size, leaving limits, rates and table values alone.
+const changeCount = `\b\d+(?:,\d{3})*\s+(?:(?:new|changed|deleted)\s+)?(?:lines?|files?)\b`
+
 var (
-	barePR       = regexp.MustCompile(`(?i)(?:^|[^\w&])#\d+\b|\b(?:PR|pull request)\s+#?\d+\b`)
-	lineCount    = regexp.MustCompile(`(?i)\b\d+\s+(?:new\s+|changed\s+)?(?:lines?|files?)\b`)
-	mdLink       = regexp.MustCompile(`\[([^\]\n]+)\]\([^)\s]+\)`)
+	barePR   = regexp.MustCompile(`(?i)(?:^|[^\w&])#\d+\b|\b(?:PR|pull request)\s+#?\d+\b`)
+	diffStat = regexp.MustCompile(`(?i)\b(?:adds?|changes?|deletes?|removes?|touches|modifies)\s+` + changeCount + `|` + changeCount + `\s+(?:added|changed|deleted|removed|modified)\b`)
+	mdLink   = regexp.MustCompile(`\[([^\]\n]+)\]\([^)\s]+\)`)
+	// Keep code spans intact. A pair of markers must hug the words it
+	// emphasizes, so literal operators like "a ** b" survive.
+	mdStrong     = regexp.MustCompile("(`[^`]*`)|" + `\*\*([^* ](?:[^*]*[^* ])?)\*\*|__([^_ ](?:[^_]*[^_ ])?)__`)
 	sentenceStop = regexp.MustCompile(`[.!?]["')\]]*\s`)
 )
 
@@ -92,19 +99,8 @@ func (c *checker) String() string {
 // clean makes text one plain line: whitespace folded, control characters
 // dropped, markdown links to their text and emphasis markers removed.
 func clean(s string) string {
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t' || r == '\r':
-			return ' '
-		case unicode.IsControl(r), r == 0x200b, r == 0x200c, r == 0x200d, r == 0x2060, r == 0xfeff:
-			return -1
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	s = mdLink.ReplaceAllString(s, "$1")
-	s = strings.NewReplacer("**", "", "__", "").Replace(s)
-	return strings.TrimSpace(s)
+	s = mdLink.ReplaceAllString(reviewv2.CleanInline(s), "$1")
+	return mdStrong.ReplaceAllString(s, "$1$2$3")
 }
 
 // cut shortens text to at most limit characters at a word boundary, with
@@ -144,15 +140,17 @@ func (c *checker) copyRules(path, s string) {
 	switch {
 	case barePR.MatchString(s):
 		c.style(path, "names a pull request or issue by number; say what the other pull request did")
-	case lineCount.MatchString(s):
-		c.style(path, "counts lines or files; say what changed instead")
+	case diffStat.MatchString(s):
+		c.style(path, "reports the size of the patch. Describe the behaviour instead, keeping any limit the code applies")
 	}
 }
 
-// text checks one text: cleaned, the copy rules, required, its sentences
-// (none when max is 0) and its length.
+// Labels and other short fields can be cut at a word boundary.
 func (c *checker) text(path, s string, limit int, required bool) string {
-	s = clean(s)
+	return c.checkedText(path, clean(s), limit, required)
+}
+
+func (c *checker) checkedText(path, s string, limit int, required bool) string {
 	if s == "" {
 		if required {
 			c.add(path, "is empty; write it")
@@ -170,21 +168,24 @@ func (c *checker) text(path, s string, limit int, required bool) string {
 	return fit(s, limit)
 }
 
-// inline checks one text of a section's body: whitespace folded, bold and
-// code kept, the copy rules, its length as text checks it. Empty is "".
+func (c *checker) completeText(path, s string, limit int, required bool) string {
+	return c.prose(path, clean(s), limit, required)
+}
+
+// Check the copy before closing any inline markup added around a cut.
 func (c *checker) inline(path, s string, limit int, required bool) string {
-	s = reviewv2.CleanInline(s)
-	if s == "" {
-		if required {
-			c.add(path, "is empty; write it")
-		}
-		return ""
+	return balanced(c.prose(path, reviewv2.CleanInline(s), limit, required))
+}
+
+// A partial sentence can lose the condition that makes a claim true.
+// Ask for a complete thought within the existing repair budget. Only
+// flag an ellipsis the host added, never one already in the cleaned text.
+func (c *checker) prose(path, s string, limit int, required bool) string {
+	fitted := c.checkedText(path, s, limit, required)
+	if fitted != s && strings.HasSuffix(fitted, "…") {
+		c.style(path, "would end mid-sentence. Keep the deciding facts and conditions in complete sentences of at most %d characters in total", limit)
 	}
-	c.copyRules(path, s)
-	if n := utf8.RuneCountInString(s); n > limit+limit/4 && !c.lenient {
-		return s
-	}
-	return balanced(fit(s, limit))
+	return fitted
 }
 
 // balanced closes a bold or code span a cut left open.

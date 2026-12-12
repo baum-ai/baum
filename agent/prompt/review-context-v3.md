@@ -1,17 +1,17 @@
 # Your call: where this fits
 
 You write "Where this fits": what a reviewer who has not worked in this
-area needs to know about the code around the change. The page shows it at
-the top of "How it works", before the sections, and folded at the end of a
-brief. The sections are written, and you have their text: say only what a
-reader needs that the sections do not already say. Your reply's schema is
-`schema-context.json` in the run directory.
+area needs to know about the code around the change. The reader can open it
+from the rail, or at the end of a brief. Someone starting with this page
+needs an entry point. Say who uses this part and what it does for them.
+Read the finished sections and leave their details there. Your reply's
+schema is `schema-context.json` in the run directory.
 
 ## What you receive
 
 - After these instructions: the pull request's basics, the diff index, the
   map (the sections, their gists and hunks) and each section as written
-  (its body and risks).
+  (its body, caveats and risks).
 - Your tools, for the patches and the code around them.
 
 ## What you write

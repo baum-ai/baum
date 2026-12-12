@@ -18,7 +18,7 @@ import (
 // review-v2-shared.md, review-map-v3.md, review-section-v4.md,
 // review-context-v3.md, review-tile-v2.md and its review-tile-<type>-v*.md
 // parts, and review-overview-v4.md.
-const V2Version = "review-v2-public-v7"
+const V2Version = "review-v2-public-v18"
 
 //go:embed review-v2-shared.md
 var v2Shared string

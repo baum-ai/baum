@@ -29,7 +29,7 @@ type TileType struct {
 	// Host marks a type the host fills without a call (code).
 	Host bool
 	// Schema is the data the type's tile agent replies with: a native type's
-	// diagram schema (view.DiagramSchema), a library type's fill schema, the
+	// diagram schema (nativeSchema), a library type's fill schema, the
 	// code tile's {hunk, lines}.
 	Schema json.RawMessage
 	// Entry is a dedicated type's library entry.
@@ -67,7 +67,7 @@ const codeSchema = `{"type":"object","additionalProperties":false,"required":["h
 func NewRegistry(dedicated []library.Entry) *Registry {
 	r := &Registry{}
 	for _, kind := range view.NativeTypes {
-		r.types = append(r.types, TileType{Name: kind, Title: view.NativeTitles[kind], UseWhen: view.NativeUseWhen[kind], Schema: view.DiagramSchema(kind)})
+		r.types = append(r.types, TileType{Name: kind, Title: view.NativeTitles[kind], UseWhen: view.NativeUseWhen[kind], Schema: nativeSchema(kind)})
 	}
 	r.types = append(r.types, TileType{Name: TypeCode, Title: "Code", Host: true, Schema: json.RawMessage(codeSchema),
 		UseWhen: "the few lines of one hunk the reader must see to judge the section; the host shows them"})

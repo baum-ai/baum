@@ -675,16 +675,44 @@ func (o *orchestration) ownerOf(owner string) string {
 	return ""
 }
 
+// nativeBrief shares only questions with other diagrams. All tiles of a
+// section get their revised briefs before any of them starts drawing.
+// A sibling's answer may still be pending or belong to a previous run.
+func (o *orchestration) nativeBrief(t reviewv2.Tile, owner string) map[string]any {
+	brief := map[string]any{"id": t.ID, "type": t.Type, "owner": owner, "shows": t.Shows, "hunks": hunkCites(t.Cites)}
+	if owner == reviewv2.OwnerOverview {
+		return brief // The main diagram receives the whole map.
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var peers []string
+	for _, other := range o.tiles {
+		if other.ID == t.ID || other.Shows == "" {
+			continue
+		}
+		switch other.Owner {
+		case reviewv2.OwnerOverview:
+			brief["overview_shows"] = other.Shows
+		case owner:
+			peers = append(peers, other.Shows)
+		}
+	}
+	if len(peers) > 0 {
+		brief["alongside"] = peers
+	}
+	return brief
+}
+
 // nativeTile draws a native tile through the shared tile prompt with its
 // type's part and schema.
 func (o *orchestration) nativeTile(ctx context.Context, t reviewv2.Tile, kind TileType, owner string) {
-	brief := map[string]any{"id": t.ID, "type": t.Type, "shows": t.Shows, "hunks": hunkCites(t.Cites)}
+	brief := o.nativeBrief(t, owner)
 	input := basics(o.run.Bundle, o.run.Worktree, false) + "\n" + diffIndex(o.run.Bundle) + "\nThe tile (model-written brief): " + jsonText(brief) + "\n\nWhat it stands beside:\n" + o.ownerOf(owner) + "\n"
 	instructions := o.prompt.Tile + "\n" + kind.Fill(o.prompt) + "\nYour reply's schema file: `" + agent.TaskSchemaFile(label("tile", t.ID)) + "`.\n"
 	var drawn reviewv2.Tile
 	c := call{level: LevelTiles, id: t.ID, label: label("tile", t.ID), instructions: instructions, input: input, schema: kind.Schema}
 	c.check = func(reply []byte, lenient bool) string {
-		x, findings := checkNative(reply, kind.Name, o.facts, lenient)
+		x, findings := checkNative(reply, kind.Name, t.Cites, o.facts, lenient)
 		if findings == "" {
 			drawn = x
 		}
