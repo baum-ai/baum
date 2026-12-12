@@ -1,9 +1,11 @@
 package focus
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/baum-ai/baum/internal/hookevents"
 )
@@ -46,8 +48,18 @@ func processAlive(p hookevents.Process) (alive, known bool) {
 	if p.PID <= 1 || p.Start == "" {
 		return false, false
 	}
-	now, _, ok := readProcess(p.PID)
-	return ok && now.Start == p.Start, true
+	data, err := os.ReadFile(procRoot + "/" + strconv.Itoa(p.PID) + "/stat")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			return false, true
+		}
+		return false, false
+	}
+	now, _, ok := parseStat(p.PID, string(data))
+	if !ok {
+		return false, false
+	}
+	return now.Start == p.Start, true
 }
 
 // executable is a process's executable file, or "".

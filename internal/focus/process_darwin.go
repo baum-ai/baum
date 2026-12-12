@@ -2,6 +2,7 @@ package focus
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -30,8 +31,24 @@ func processAlive(p hookevents.Process) (alive, known bool) {
 	if p.PID <= 1 || p.Start == "" {
 		return false, false
 	}
-	now, _, ok := readProcess(p.PID)
-	return ok && now.Start == p.Start, true
+	// Use SysctlKinfoProcSlice rather than SysctlKinfoProc so a missing process
+	// (empty result, err == nil) stays distinct from sysctl lookup errors.
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pid", p.PID)
+	if err != nil {
+		if errors.Is(err, unix.ESRCH) {
+			return false, true
+		}
+		return false, false
+	}
+	if len(procs) == 0 || int(procs[0].Proc.P_pid) == 0 {
+		return false, true
+	}
+	if int(procs[0].Proc.P_pid) != p.PID {
+		return false, false
+	}
+	start := procs[0].Proc.P_starttime
+	got := strconv.FormatInt(int64(start.Sec), 10) + "." + strconv.FormatInt(int64(start.Usec), 10)
+	return got == p.Start, true
 }
 
 // executable is a process's executable file, or "": the path that
