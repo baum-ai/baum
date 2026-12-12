@@ -8673,6 +8673,13 @@ and two files:
 3. `<state>/daemon.log` is the daemon's log (it rotates at 1 MiB, keeping
    `daemon.log.1` and `.2`); `<state>/daemon.out` holds what a detached daemon
    wrote before its log opened, or a crash.
+   A local app API request still running after two seconds logs a warning,
+   then another when it finishes. Match them by request number within a
+   daemon run. The route is the registered pattern. Neither the full URL nor
+   the request data is logged. `duration` includes time waiting for read
+   slots. `waiting_for_slot` flags an ongoing wait and `slot_wait` sums
+   completed waits, including canceled ones. The event stream runs outside
+   this handler.
 4. The setup screen reads two reports, neither of which changes anything:
    `baum daemon login-path --json` (hidden) resolves the login shell's
    environment as a starting daemon does (`shellenv.Resolve`, then

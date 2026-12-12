@@ -676,7 +676,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 		http.ServeContent(w, r, "", time.Time{}, content)
 	})
 
-	return &LocalHandler{Handler: mux, documents: cache}
+	return &LocalHandler{Handler: logSlowRequests(mux, a.logger()), documents: cache}
 }
 func (a LocalAPI) selector(w http.ResponseWriter, r *http.Request) (repos.Clone, store.Key, int, bool) {
 	q := r.URL.Query()

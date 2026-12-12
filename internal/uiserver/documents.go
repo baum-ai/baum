@@ -92,6 +92,14 @@ func newDocumentCache() *documentCache {
 	}
 }
 func acquire(ctx context.Context, slots chan struct{}) bool {
+	if timing, ok := ctx.Value(requestTimingKey{}).(*requestTiming); ok {
+		start := time.Now()
+		timing.waiting.Add(1)
+		defer func() {
+			timing.wait.Add(int64(time.Since(start)))
+			timing.waiting.Add(-1)
+		}()
+	}
 	select {
 	case slots <- struct{}{}:
 		return true
