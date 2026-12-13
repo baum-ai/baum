@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "@baum/viewer/components/classnames";
 import { useReviewFiles } from "@baum/viewer/components/review-contexts";
 import { Skeleton } from "@baum/viewer/components/states";
@@ -772,8 +773,15 @@ function FrameView(props: FrameViewProps) {
       const wasFocused = document.activeElement === iframe;
       iframe.inert = true;
       iframe.src = "about:blank";
-      if (wasFocused) release(iframe);
-      latest.current.onFail(failure);
+      if (wasFocused) {
+        // A queued focus event can still reach an inert iframe. Remove
+        // the failed tile before giving the keys back, or that last event
+        // leaves the next keystroke on the page instead of in the editor.
+        flushSync(() => latest.current.onFail(failure));
+        release(iframe);
+      } else {
+        latest.current.onFail(failure);
+      }
     };
     const send = (message: { kind: string }) => {
       try {

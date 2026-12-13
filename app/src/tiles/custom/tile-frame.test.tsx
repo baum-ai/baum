@@ -249,7 +249,10 @@ describe("a custom tile's frame", () => {
       document.documentElement.dataset.theme = "dark";
     });
     expect(sent.at(-1)).toEqual({ protocol: PROTOCOL, kind: "theme", theme: "dark", tokens: {} });
-    delete document.documentElement.dataset.theme;
+    await act(async () => {
+      delete document.documentElement.dataset.theme;
+    });
+    expect(sent.at(-1)).toEqual({ protocol: PROTOCOL, kind: "theme", theme: "light", tokens: {} });
   });
 
   it("sends only palette overrides at startup and replaces them on a same-base preview", async () => {
@@ -594,6 +597,26 @@ describe("a custom tile's frame", () => {
       post({ protocol: PROTOCOL, kind: "ask" });
     }
     expect(container.textContent).toContain("It kept taking the keyboard from the page.");
+  });
+
+  it("keeps the composer focused when the tile has one more focus event queued", () => {
+    const { frame, post, start } = mount("detail");
+    start();
+    const composer = document.createElement("textarea");
+    document.body.append(composer);
+    composer.focus();
+    const iframe = frame()!;
+    // Chromium can deliver a final focus request after the frame was
+    // disabled, while its document is still on the page.
+    composer.addEventListener("focus", () => {
+      if (iframe.inert && iframe.isConnected) iframe.focus();
+    });
+    for (let i = 0; i < 4; i++) {
+      act(() => iframe.focus());
+      post({ protocol: PROTOCOL, kind: "ask" });
+    }
+    expect(frame()).toBeNull();
+    expect(document.activeElement).toBe(composer);
   });
 
   it("unmounts a frame that floods the page", () => {
