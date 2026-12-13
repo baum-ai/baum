@@ -141,6 +141,8 @@ function themeVariables(at: HTMLElement, dark: boolean) {
     fontFamily: getComputedStyle(at).fontFamily,
     fontSize: "13px",
     packet: {
+      byteFontSize: "12px",
+      labelFontSize: "13px",
       startByteColor: out.textColor,
       endByteColor: out.textColor,
       labelColor: out.primaryTextColor,
@@ -151,7 +153,7 @@ function themeVariables(at: HTMLElement, dark: boolean) {
     xyChart: {
       plotColorPalette: Array.from({ length: SERIES }, (_, i) => out[`cScalePeer${i}`]).join(","),
     },
-    radar: { graticuleColor: out.primaryBorderColor },
+    radar: { graticuleColor: out.primaryBorderColor, graticuleOpacity: 0.06, curveOpacity: 0.28 },
   };
 }
 
@@ -193,6 +195,26 @@ let drawn = 0;
 /** Mermaid's settings are global: draws run one at a time, each with its own. */
 let queue: Promise<unknown> = Promise.resolve();
 
+/** Mermaid measures its scratch drawing under the page body. Flexible
+ * charts should start at the width of their reading column. Keep room
+ * for labels before applying the tile's usual shrink-to-fit rule. */
+function chartSizes(room: number) {
+  const width = Math.max(600, Math.min(960, room || 700));
+  // Radar adds a 50 px margin on each side.
+  const radarSize = Math.min(600, width - 100);
+  return {
+    gantt: { useWidth: width, fontSize: 13, sectionFontSize: 13, barHeight: 26, barGap: 6 },
+    // Packets use 32 bits per row, with a 1 px stroke on either side.
+    packet: { bitWidth: Math.round((width - 2) / 32), paddingX: 4, paddingY: 8 },
+    journey: { leftMargin: 110, taskMargin: 20, diagramMarginX: 20 },
+    timeline: { padding: 12 },
+    xyChart: { width, height: Math.round(width * 0.62) },
+    radar: { width: radarSize, height: radarSize },
+    // Mermaid expresses tree map dimensions in tens of pixels.
+    treemap: { nodeWidth: Math.floor(width / 10), nodeHeight: 40 },
+  };
+}
+
 /** Draws a diagram to SVG markup, in the theme where `at` is. */
 export function drawMermaid(source: string, at: HTMLElement): Promise<string> {
   const dark = at.closest("[data-theme]")?.getAttribute("data-theme") === "dark";
@@ -209,6 +231,7 @@ export function drawMermaid(source: string, at: HTMLElement): Promise<string> {
       darkMode: dark,
       fontFamily: variables.fontFamily,
       themeVariables: variables,
+      ...chartSizes(at.clientWidth),
     });
     try {
       const { svg } = await mermaid.render(id, source);
@@ -222,10 +245,23 @@ export function drawMermaid(source: string, at: HTMLElement): Promise<string> {
   return run;
 }
 
-/** Two renderers ignore themeVariables and write their own colours
- * into the SVG. Keep the shapes and the links, and theme their paint. */
+/** A few charts write their own colours into the SVG. Keep the shapes
+ * and links, and theme their paint. */
 function themeDrawing(svg: SVGSVGElement) {
   const kind = svg.getAttribute("aria-roledescription");
+  if (kind === "radar") {
+    // Radar reuses the pale node backgrounds as its series colours.
+    // Match each line to its legend using the full chart palette.
+    for (const mark of svg.querySelectorAll<SVGElement>(
+      '[class^="radarCurve-"], [class^="radarLegendBox-"]',
+    )) {
+      const series = Number(mark.getAttribute("class")!.split("-")[1]);
+      const paint = `var(--data-${(series % SERIES) + 1})`;
+      mark.style.fill = paint;
+      mark.style.stroke = paint;
+      if (mark.localName === "rect") mark.style.fillOpacity = "1";
+    }
+  }
   if (kind === "c4") {
     // C4 writes !important inline, even on the text. Let mermaid.css
     // style these elements without losing their other inline properties.
@@ -255,11 +291,73 @@ function themeDrawing(svg: SVGSVGElement) {
  *  10px. A diagram wider still scrolls in the tile. */
 export const LEAST_SCALE = 0.8;
 
+/** Packet fields are proportional to the number of bits. Widen them
+ * together when a field name or its bit positions would no longer fit.
+ * Keep the font size and row height unchanged. */
+function fitPacket(svg: SVGSVGElement) {
+  let scale = 1;
+  const fields = svg.querySelectorAll<SVGRectElement>(".packetBlock");
+  for (const field of fields) {
+    const label = field.nextElementSibling;
+    if (!(label instanceof SVGTextElement) || field.width.baseVal.value <= 0) continue;
+    const start = label.nextElementSibling;
+    const end = start?.nextElementSibling;
+    let positions = start instanceof SVGTextElement ? start.getComputedTextLength() : 0;
+    if (end instanceof SVGTextElement && end.classList.contains("end"))
+      positions += end.getComputedTextLength() + 4;
+    const needed = Math.max(label.getComputedTextLength() + 3, positions);
+    scale = Math.max(scale, needed / field.width.baseVal.value);
+  }
+  if (scale === 1) return;
+  svg.viewBox.baseVal.width *= scale;
+  for (const field of fields) {
+    field.x.baseVal.value *= scale;
+    field.width.baseVal.value *= scale;
+  }
+  for (const label of svg.querySelectorAll<SVGTextElement>("text[x]"))
+    label.x.baseVal.getItem(0).value *= scale;
+}
+
 /** A drawn SVG at its own size, centred, shrinking to fit the tile down to
  *  LEAST_SCALE. Mermaid would scale it to any width, its text with it. */
 function fitted(svg: SVGSVGElement) {
   const box = svg.viewBox.baseVal;
   if (!box || box.width === 0) return;
+  const kind = svg.getAttribute("aria-roledescription");
+  if (kind === "c4" || kind === "radar" || kind === "journey") {
+    // C4 and journeys leave wide margins. Radar puts the title at
+    // the edge of the viewBox, clipping its first pixels.
+    const bounds = svg.getBBox();
+    if (bounds.width && bounds.height)
+      svg.setAttribute(
+        "viewBox",
+        [bounds.x - 10, bounds.y - 10, bounds.width + 20, bounds.height + 20].join(" "),
+      );
+  }
+  if (kind === "packet") fitPacket(svg);
+  if (kind === "gantt") {
+    // Dates can be wider than their interval. Keep each date next
+    // to its grid line and stagger the labels that would touch.
+    const ticks = Array.from(svg.querySelectorAll<SVGTextElement>(".grid .tick text"));
+    const edges = ticks.map((tick) => tick.getBoundingClientRect());
+    const rowHeight = 17;
+    const ends: number[] = [];
+    for (const [i, rect] of edges.entries()) {
+      if (!rect.width) continue;
+      // Sub-day ticks can repeat the same date. Keep all grid lines.
+      const tick = ticks[i]!;
+      const date = tick.textContent ?? "";
+      if (date === ticks[i - 1]?.textContent && /^\d{4}-\d\d-\d\d$/.test(date)) {
+        tick.remove();
+        continue;
+      }
+      let row = 0;
+      while (row < ends.length && ends[row]! + 6 > rect.left) row++;
+      ends[row] = rect.right;
+      if (row) tick.setAttribute("transform", `translate(0 ${rowHeight * row})`);
+    }
+    if (ends.length > 1) box.height += rowHeight * (ends.length - 1);
+  }
   svg.removeAttribute("width");
   svg.removeAttribute("height");
   Object.assign(svg.style, {

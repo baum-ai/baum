@@ -38,6 +38,29 @@
   fill: var(--text-secondary) !important;
 }
 
+.mermaid-tile svg[aria-roledescription="gantt"] .grid .tick text {
+  font-size: 12px;
+}
+/* Tree map leaves inherit their background as their outline. Keep
+   adjacent rectangles distinct and separate a label from its value. */
+.mermaid-tile svg .treemapLeaf {
+  stroke: var(--border-strong);
+  stroke-width: 1.5px;
+}
+.mermaid-tile svg .treemapLabel:has(+ .treemapValue) {
+  transform: translateY(-0.15em);
+}
+.mermaid-tile svg .treemapSectionValue {
+  font-size: 12px !important;
+}
+
+/* A commit name sometimes crosses its branch. */
+.mermaid-tile svg .commit-label {
+  stroke-linejoin: round;
+  stroke: var(--surface-card);
+  stroke-width: 3px;
+  paint-order: stroke;
+}
 /* Git branch labels and mind map roots otherwise put text on the same,
    fully saturated colour as a branch line. */
 .mermaid-tile svg .branchLabelBkg {

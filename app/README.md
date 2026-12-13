@@ -3702,11 +3702,13 @@ builds the rail's model (the sections and the file list) from it.
     included), become Mermaid's theme variables, and the tone classes a node
     may carry (`new`, `good`, `bad`, `muted`, `missing`) are styled in
     `mermaid.css`. The reader also applies the chart palette to the fixed
-    colours that C4 and Sankey write into their drawings. Labels on
-    branches, slices and tasks use the theme's text and tinted backgrounds.
-    The diagram draws again when the theme changes. It keeps its own
-    size, centred, shrinks to fit the tile down to 80% and scrolls beyond
-    that. Mermaid that does not draw shows Mermaid's error and the source.
+    colours that C4, Sankey and radar charts write into their drawings.
+    Labels on branches, slices and tasks use the theme's text and tinted
+    backgrounds. The diagram draws again when the theme changes. Charts
+    use the available column width, Gantt dates stagger when needed and
+    C4 diagrams keep a small inset around the drawing. A diagram sits
+    centred at its own size, shrinks to fit down to 80% and scrolls
+    beyond that. Mermaid that does not draw shows its error and source.
   - A code tile links to the file in Files changed. It shows the
     resulting lines or the diff, including removals in or immediately
     before the range. Switch between the two where both apply. In long
@@ -3880,8 +3882,9 @@ A dev page (`gallery/`, served by `vite.gallery.config.ts`, never part of the
 app's build) draws the review page's native diagrams (flow, columns, sequence,
 table, path, graph, mermaid, decision) and code tiles with its own `ViewTileCard`, without opening the app: in a card on the
 overview and in "Where this fits", bare in a section, and a failed, pending or
-unreadable tile as the page shows it. Editing `native-tiles.tsx`, `flow.css`,
-the palette or a sample redraws it in place. The mermaid samples
+unreadable tile as the page shows it. Editing the components or styles in
+`src/review-view/visuals/`, the palette or a sample redraws it in place.
+The Mermaid samples
 (`gallery/mermaid-samples.ts`) include every example of the Mermaid reference
 the model is given (`oss/tiles/view/mermaid-reference.md`), and
 `e2e/mermaid-tiles.spec.ts` draws them all in the app under its content
@@ -3898,10 +3901,14 @@ for a mount that misses file events. The recipe publishes the port on
 127.0.0.1 only; `pnpm gallery` run elsewhere listens on `DIAGRAM_GALLERY_HOST`
 (127.0.0.1 by default). Each diagram shows its title, type,
 origin, placement and the page's verdict (`nativeType(type)?.valid`, or the code face's check), with a
-one-line reason when the page cannot draw it. Controls, kept in the address:
-type, source, the section's width at a 1440 window, a 900 window and a 390
-phone (the overview's column is as wide), and light, dark or both side by side.
-The diagrams come from:
+one-line reason when the page cannot draw it. The address keeps the type,
+source, width and theme. For example, open
+`http://127.0.0.1:5181/?source=sample&type=decision&width=narrow` to try
+decisions in light and dark side by side. The narrow (540 px) and wide
+(1024 px) presets complement the section widths for 1440, 900 and 390 px
+windows. Each width measures the space inside the panel padding.
+
+The gallery reads the following sources.
 
 - the fixture `src/review-view/fixture-1303.ts` (acme/demo#7) and
   `gallery/samples.ts`: per type the smallest and the largest the schemas

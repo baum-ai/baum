@@ -333,16 +333,18 @@ describe("the gallery", () => {
       "fetch",
       vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
     );
-    const page_ = await page("?type=sequence");
+    const page_ = await page("?type=sequence&width=narrow");
     const entries = [...page_.querySelectorAll<HTMLElement>('[data-testid="gallery-entry"]')];
     expect(entries.length).toBeGreaterThan(0);
     expect(entries.every((entry) => entry.dataset.type === "sequence")).toBe(true);
-    for (const entry of entries)
-      expect(
-        [...entry.querySelectorAll<HTMLElement>("[data-gallery-theme]")].map(
-          (each) => each.dataset.galleryTheme,
-        ),
-      ).toEqual(["light", "dark"]);
+    for (const entry of entries) {
+      const panels = [...entry.querySelectorAll<HTMLElement>("[data-gallery-theme]")];
+      expect(panels.map((each) => each.dataset.galleryTheme)).toEqual(["light", "dark"]);
+      for (const panel of panels) {
+        expect(panel.style.boxSizing).toBe("content-box");
+        expect(panel.style.width).toBe("540px");
+      }
+    }
   });
 
   it("adds the server's diagrams", async () => {

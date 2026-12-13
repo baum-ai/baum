@@ -32,12 +32,41 @@ const charts = [
   Publish :c, after b, 3d`,
   ],
   [
+    "gantt_short",
+    "A three-day release",
+    `gantt
+  dateFormat YYYY-MM-DD
+  section Release
+  Prepare :done, a, 2026-06-01, 1d
+  Verify :active, b, after a, 1d
+  Publish :c, after b, 1d`,
+  ],
+  [
     "packet",
     "Header fields",
     `packet
   0-15: "ID"
   16-31: "Type"
   32-63: "Length"`,
+  ],
+  [
+    "packet_flags",
+    "Flags and offsets",
+    `packet
+  0-31: "Message ID"
+  32-63: "Packet number"
+  64-95: "Acknowledgement"
+  96-99: "Offset"
+  100-103: "Reserved"
+  104: "C"
+  105: "E"
+  106: "U"
+  107: "A"
+  108: "P"
+  109: "R"
+  110: "S"
+  111: "F"
+  112-127: "Window"`,
   ],
   [
     "pie",

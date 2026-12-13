@@ -19,9 +19,8 @@ import type { TileContext } from "../src/tiles/types";
 import type { DocumentEntry, Entry, Response } from "./contract";
 import { CODE_SAMPLES, SAMPLES } from "./samples";
 
-/** The native diagram gallery: every flow, columns, sequence, table and code tile it
- *  knows, drawn by the review page's own `ViewTileCard` at the page's widths,
- *  in light and dark side by side. Dev-only (`vite.gallery.config.ts`). */
+/** Draw native diagrams and code tiles with the review page's own
+ *  `ViewTileCard` in light and dark. Dev-only (`vite.gallery.config.ts`). */
 
 type Source = "fixture" | "sample" | Entry["source"];
 
@@ -79,11 +78,13 @@ const drawn = (type: string) => Boolean(nativeType(type)) || type === "code";
  *  grid's rail (264), its folded side pane (3rem) and borders, less the
  *  pane's padding (2 × 20). 900: the sidebar folded (56), the review stacked
  *  in one column. 390: edge to edge, less the pane's padding (2 × 16). The
- *  overview tab caps its column at 64rem (`max-w-5xl`), wider than each of
- *  these, so the overview's diagram has the same width. */
+ *  wide preset uses the overview's 64rem limit (`max-w-5xl`). The
+ *  narrow preset fits two columns side by side on a laptop. */
 const WIDTHS = {
   desktop: { label: "1440 window", px: 786, pad: 20 },
   medium: { label: "900 window", px: 746, pad: 20 },
+  narrow: { label: "Narrow column", px: 540, pad: 20 },
+  wide: { label: "Wide overview", px: 1024, pad: 20 },
   phone: { label: "390 phone", px: 358, pad: 16 },
 } as const;
 type Width = keyof typeof WIDTHS;
@@ -388,12 +389,14 @@ function DiagramEntry({ shown, view }: { shown: Shown; view: View }) {
       <div className="flex flex-wrap items-start gap-3">
         {THEMES[view.theme].map((theme) => (
           <div
-            key={theme}
+            // Mermaid measures the column when it draws. Other tiles
+            // can resize in place and keep the reader's selection.
+            key={tile.type === "mermaid" ? `${theme}-${width.px}` : theme}
             data-gallery-theme={theme}
             data-theme-scope=""
             data-theme={theme}
             className="flex-none rounded-md border border-default bg-surface-card text-primary"
-            style={{ width: width.px + 2 * width.pad, padding: width.pad }}
+            style={{ boxSizing: "content-box", width: width.px, padding: width.pad }}
           >
             <ViewTileCard
               tile={tile}
@@ -455,8 +458,8 @@ export function Gallery() {
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <h1 className="text-lg font-semibold">Native diagram gallery</h1>
           <p className="text-xs text-tertiary" data-testid="gallery-count">
-            {shown.length} of {all.length} diagrams · edit native-tiles.tsx, flow.css or samples.ts
-            and this page updates
+            {shown.length} of {all.length} diagrams · edits to visuals/ or gallery/samples.ts appear
+            here
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">

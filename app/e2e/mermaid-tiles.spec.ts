@@ -179,16 +179,60 @@ test("specialised charts follow the active palette and a same-base preview", asy
       check("sankey", ".links stop", "data-1", "stop-color");
       check("xy", ".bar-plot-0 rect", "data-1");
       check("radar", ".radarGraticule", "border-strong");
+      check("radar", ".radarCurve-0", "data-1", "stroke");
+      check("radar", ".radarLegendBox-0", "data-1");
       probe.remove();
       return wrong;
     });
   await expect.poll(unmatched).toEqual([]);
   await page.evaluate(() => {
+    // Redraw in the space left inside a 540px card.
+    for (const frame of document.querySelectorAll<HTMLElement>(".mermaid-tile"))
+      frame.style.maxWidth = "506px";
     const style = document.documentElement.style;
     style.setProperty("--text-primary", "#f2e8e3");
     style.setProperty("--text-secondary", "#cbccda");
     style.setProperty("--series-1", "#439687");
   });
   await expect.poll(unmatched).toEqual([]);
+  for (const chart of ["gantt", "packet", "c4", "xy", "radar"]) {
+    const frame = tile(page, `dg_mermaid_${chart}`).locator(".mermaid-tile");
+    expect(
+      await frame.evaluate((el) => el.scrollWidth - el.clientWidth),
+      chart,
+    ).toBeLessThanOrEqual(1);
+  }
+  for (const [chart, selector] of [
+    ["gantt", ".grid .tick text"],
+    ["gantt_short", ".grid .tick text"],
+    ["packet_flags", ".packetByte"],
+  ] as const) {
+    const marks = await tile(page, `dg_mermaid_${chart}`)
+      .locator(selector)
+      .evaluateAll((labels) =>
+        labels.map((label) => {
+          const { left, right, top, bottom } = label.getBoundingClientRect();
+          return { text: label.textContent, left, right, top, bottom };
+        }),
+      );
+    expect(marks.length, chart).toBeGreaterThan(1);
+    if (chart === "packet_flags") {
+      expect(marks.map((mark) => mark.text)).toContain("110");
+    } else {
+      expect(new Set(marks.map((mark) => mark.text)).size, chart).toBe(marks.length);
+    }
+    for (const [i, mark] of marks.entries()) {
+      const overlaps = marks
+        .slice(0, i)
+        .filter(
+          (prev) =>
+            prev.right > mark.left &&
+            mark.right > prev.left &&
+            prev.bottom > mark.top &&
+            mark.bottom > prev.top,
+        );
+      expect(overlaps, chart + " " + mark.text).toEqual([]);
+    }
+  }
   expect(errors).toEqual([]);
 });
