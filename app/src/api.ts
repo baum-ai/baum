@@ -1348,6 +1348,11 @@ async function failure(response: Response): Promise<LocalRequestError> {
   );
 }
 
+let inFlight = 0;
+export function pendingRequests() {
+  return inFlight;
+}
+
 /** Requests `path`, relative to the namespace, as `api/repos`. `cache` applies
  *  to every request but a GET of `api/index`, `api/prs` or `api/document`: those are always
  *  `no-store`, and the app sends `If-None-Match` with the ETag of the answer it
@@ -1360,35 +1365,40 @@ export async function request<T>(
   signal?: AbortSignal,
   cache: RequestCache = "no-store",
 ): Promise<T> {
-  const conditional = method === "GET" && revalidated(path);
-  const send = (etag?: string) => {
-    const headers: Record<string, string> = {};
-    if (etag) headers["If-None-Match"] = etag;
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    return fetch(appURL(path), {
-      method,
-      signal,
-      cache: conditional ? "no-store" : cache,
-      ...(Object.keys(headers).length > 0 ? { headers } : {}),
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-  };
-  const entry = conditional ? keptGet(path) : undefined;
-  let response = await send(entry?.etag);
-  if (response.status === 304) {
-    if (entry) return entry.value as T;
-    // Nothing kept to answer with: ask again without the condition.
-    response = await send();
+  inFlight++;
+  try {
+    const conditional = method === "GET" && revalidated(path);
+    const send = (etag?: string) => {
+      const headers: Record<string, string> = {};
+      if (etag) headers["If-None-Match"] = etag;
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      return fetch(appURL(path), {
+        method,
+        signal,
+        cache: conditional ? "no-store" : cache,
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    };
+    const entry = conditional ? keptGet(path) : undefined;
+    let response = await send(entry?.etag);
+    if (response.status === 304) {
+      if (entry) return entry.value as T;
+      // Nothing kept to answer with: ask again without the condition.
+      response = await send();
+    }
+    if (!response.ok) throw await failure(response);
+    if (response.status === 204) return undefined as T;
+    const value = await response.json();
+    if (conditional) {
+      const etag = response.headers.get("ETag");
+      if (etag) keptSet(path, { etag, value });
+      else kept.delete(path);
+    }
+    return value;
+  } finally {
+    inFlight--;
   }
-  if (!response.ok) throw await failure(response);
-  if (response.status === 204) return undefined as T;
-  const value = await response.json();
-  if (conditional) {
-    const etag = response.headers.get("ETag");
-    if (etag) keptSet(path, { etag, value });
-    else kept.delete(path);
-  }
-  return value;
 }
 /** The jobs a page of `api/jobs?limit=` holds, newest first, and the id to
  *  pass as `before` for the next older page; absent when there is none. */

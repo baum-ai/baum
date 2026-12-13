@@ -208,6 +208,10 @@ test("a slow saved review reports the blocked read and the React commit to the d
   expect(last.status()).toBe(204);
   const data = last.request().postDataJSON();
   expect(data.load).toBe(first.request().postDataJSON().load);
+  expect(first.request().postDataJSON().pending).toBeGreaterThanOrEqual(1);
+  expect(data.peakPending).toBeGreaterThanOrEqual(1);
+  expect(data.maxDelay).toBeGreaterThanOrEqual(0);
+  expect(data.peakPending).toBeGreaterThanOrEqual(data.document.pending);
   expect(data.document.end).toBeGreaterThanOrEqual(2000);
   expect(data.ready).toBeGreaterThanOrEqual(data.document.end);
   expect(data.elapsed).toBeGreaterThanOrEqual(data.ready);

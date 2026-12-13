@@ -1009,7 +1009,9 @@ it("keeps a pull request's fix runs one fold away and opens the latest transcrip
 });
 
 it("times a saved review across canceled reads until React commits the document", async () => {
-  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({
+    toFake: ["performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  });
   try {
     const reports: Record<string, unknown>[] = [];
     let finish: ((response: Response) => void) | undefined;
@@ -1022,6 +1024,13 @@ it("times a saved review across canceled reads until React commits the document"
         disconnect = disconnect;
         takeRecords() {
           return [
+            {
+              name: new URL("/s/test-ns/api/document?clone=selected-clone&pr=7", location.href)
+                .href,
+              startTime: 1,
+              requestStart: 80,
+              responseEnd: 1200,
+            },
             {
               name: new URL("/s/test-ns/api/document?clone=selected-clone&pr=7", location.href)
                 .href,
@@ -1060,8 +1069,14 @@ it("times a saved review across canceled reads until React commits the document"
       outcome: "committed",
       elapsed: 2100,
       ready: 2100,
+      maxDelay: 0,
+      previous: [
+        { number: 1, canceled: 1200, reason: "index", document: { fetch: 0, send: 80, end: 1200 } },
+      ],
       document: { fetch: 1200, send: 1250, first: 1300, end: 1400 },
     });
+    expect(reports[0]?.pending).toBeGreaterThanOrEqual(1);
+    expect(reports[0]?.peakPending).toBeGreaterThanOrEqual(1);
     expect(JSON.stringify(reports)).not.toMatch(/selected-clone|test-ns/);
     expect(disconnect).toHaveBeenCalledOnce();
   } finally {
@@ -1097,5 +1112,49 @@ it("reports a slow tile fetch that fails, but stays silent for a fast read", asy
     expect(reports[1]).toMatchObject({ outcome: "failed", attempts: 1, tiles: { fetch: 0 } });
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("bounds refresh history and records a blocked event loop when leaving a review", async () => {
+  const reports: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "fetch",
+    mockStateFetch(async (path, init) => {
+      if (path.includes("api/document?"))
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        });
+      if (path.includes("api/debug/review-load")) reports.push(JSON.parse(String(init?.body)));
+      return Response.json([]);
+    }),
+  );
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    for (let revision = 0; revision < 18; revision++) {
+      await render(job("completed"), revision, { ...entry, version_count: 1 });
+    }
+    // Advance the clock without letting the sample timer run.
+    clock.mockReturnValue(3000);
+    await act(async () => root.render(null));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({
+      outcome: "left",
+      attempts: 18,
+      aborts: 18,
+      number: 18,
+      reason: "left",
+      canceled: 3000,
+      maxDelay: 2750,
+      delayedAt: 3000,
+    });
+    const previous = reports[0]?.previous as { number: number }[];
+    expect(previous).toHaveLength(15);
+    expect(previous.map((read) => read.number)).toEqual([
+      1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ]);
+  } finally {
+    clock.mockRestore();
   }
 });

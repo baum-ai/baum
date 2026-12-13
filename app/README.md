@@ -3277,15 +3277,29 @@ review load** entries by `load`. The clock starts when React commits the
 placeholder. Index refreshes share that clock. `attempts` counts document
 reads and `aborts` counts those canceled while pending.
 
-All times are millisecond offsets from that start. For the latest attempt,
+The latest attempt has unprefixed fields. Earlier attempts use `attempt_N.`
+with their original number. The report keeps the first attempt and the 15 most recent ones.
+`canceled_ms` records when the read stopped. The replacement's changed inputs
+distinguish an index refresh (`index`) from a retry (`retry`). Other replacements
+use `replaced`, and leaving the loading view uses `left`.
+
+Times below are millisecond offsets from the start of loading.
 `document_fetch_ms` and (for version 2) `tiles_fetch_ms` mark the calls to
 fetch. The browser's resource timing supplies `send`, `first` and `end`
 (request sent, first response byte, response complete). Zero can mean the
 browser has no measurement yet. `ready_ms` marks the decoded review reaching
 React. Compare it with `elapsed_ms` on the `committed` record to see time
 spent waiting for the React commit. This does not measure the next screen
-paint. Reports contain only numbers and a fixed outcome. They omit URLs,
-pull request identifiers and content.
+paint. Canceled reads may have no browser resource entry.
+
+`document_pending` and `tiles_pending` count other unsettled calls through
+this window's shared `request` helper just before each fetch. `pending` is
+the count at report time and `peak_pending` the highest sampled count.
+These include decoding and exclude event streams and other windows.
+A timer samples every 250 ms while visible. `max_delay_ms` is the largest
+delay beyond that interval, and `delayed_at_ms` marks when it ended.
+Reports contain only numbers and fixed labels. They omit URLs, pull request
+identifiers and content.
 
 Every single pull request's review opens on the viewer's rail
 (`src/review-view/`, drawn through the viewer's places seam by `useViewPlaces`,

@@ -924,7 +924,7 @@ export function LocalReview({
   useEffect(() => {
     const abort = new AbortController();
     setFailed(false);
-    const attempt = beginLoad(abort.signal);
+    const attempt = beginLoad(abort.signal, revision, retry);
     readDocument(clone, pr.number, undefined, abort.signal, attempt?.tiles)
       .then((document) => {
         attempt?.ready();
