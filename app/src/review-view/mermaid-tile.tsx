@@ -67,15 +67,37 @@ const COLOURS: Record<string, string> = {
   errorBkgColor: "var(--status-critical-bg)",
   errorTextColor: "var(--status-critical)",
   pieTitleTextColor: "var(--text-primary)",
-  pieSectionTextColor: "var(--text-inverse)",
+  pieSectionTextColor: "var(--text-primary)",
   pieLegendTextColor: "var(--text-secondary)",
   pieStrokeColor: "var(--surface-card)",
   pieOuterStrokeColor: "var(--border-default)",
+  taskTextColor: "var(--text-primary)",
+  taskTextDarkColor: "var(--text-primary)",
+  taskTextOutsideColor: "var(--text-primary)",
+  taskBkgColor: "var(--surface-sunken)",
+  taskBorderColor: "var(--border-strong)",
+  doneTaskBkgColor: "var(--status-positive-bg)",
+  doneTaskBorderColor: "var(--status-positive)",
+  activeTaskBkgColor: "var(--status-info-bg)",
+  activeTaskBorderColor: "var(--status-info)",
+  critBkgColor: "var(--status-critical-bg)",
+  critBorderColor: "var(--status-critical)",
+  todayLineColor: "var(--status-critical)",
+  gridColor: "var(--border-default)",
+  commitLabelColor: "var(--text-primary)",
+  commitLabelBackground: "var(--surface-card)",
+  tagLabelColor: "var(--text-primary)",
+  tagLabelBackground: "var(--surface-sunken)",
 };
 const SERIES = 8;
 for (let at = 0; at < 12; at += 1) {
-  const series = `var(--series-${(at % SERIES) + 1})`;
-  COLOURS[`pie${at + 1}`] = series;
+  const series = `var(--data-${(at % SERIES) + 1})`;
+  if (at < SERIES) {
+    COLOURS[`git${at}`] = series;
+    COLOURS[`gitBranchLabel${at}`] = "var(--text-primary)";
+    COLOURS[`actor${at}`] = series;
+  }
+  COLOURS[`pie${at + 1}`] = `color-mix(in srgb, ${series} 54%, var(--surface-card))`;
   COLOURS[`cScale${at}`] = `color-mix(in srgb, ${series} 16%, var(--surface-card))`;
   COLOURS[`cScaleLabel${at}`] = "var(--text-primary)";
   COLOURS[`cScalePeer${at}`] = series;
@@ -84,7 +106,7 @@ for (let at = 0; at < 12; at += 1) {
 /** Mermaid's theme variables for the theme where `at` is drawn, each colour
  *  as Mermaid can read it (hex): resolved where the diagram is
  *  drawn, so a custom theme's tokens and a preview's scope apply. */
-function themeVariables(at: HTMLElement, dark: boolean): Record<string, string | boolean> {
+function themeVariables(at: HTMLElement, dark: boolean) {
   const probe = document.createElement("span");
   probe.hidden = true;
   at.append(probe);
@@ -92,7 +114,7 @@ function themeVariables(at: HTMLElement, dark: boolean): Record<string, string |
   canvas.width = 1;
   canvas.height = 1;
   const paint = canvas.getContext("2d", { willReadFrequently: true });
-  const out: Record<string, string | boolean> = { darkMode: dark };
+  const out: Record<string, string> = {};
   for (const [name, colour] of Object.entries(COLOURS)) {
     probe.style.color = colour;
     const computed = getComputedStyle(probe).color;
@@ -111,9 +133,26 @@ function themeVariables(at: HTMLElement, dark: boolean): Record<string, string |
     out[name] = `#${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
   }
   probe.remove();
-  out.fontFamily = getComputedStyle(at).fontFamily;
-  out.fontSize = "13px";
-  return out;
+  // These renderers read their own nested variables and otherwise
+  // fall back to fixed colours, even with a dark base.
+  return {
+    ...out,
+    darkMode: dark,
+    fontFamily: getComputedStyle(at).fontFamily,
+    fontSize: "13px",
+    packet: {
+      startByteColor: out.textColor,
+      endByteColor: out.textColor,
+      labelColor: out.primaryTextColor,
+      titleColor: out.primaryTextColor,
+      blockStrokeColor: out.primaryBorderColor,
+      blockFillColor: out.secondaryColor,
+    },
+    xyChart: {
+      plotColorPalette: Array.from({ length: SERIES }, (_, i) => out[`cScalePeer${i}`]).join(","),
+    },
+    radar: { graticuleColor: out.primaryBorderColor },
+  };
 }
 
 /** What the theme depends on: the root's base and its inline tokens (a
@@ -129,11 +168,11 @@ function watchRoot(changed: () => void) {
   return () => observer.disconnect();
 }
 
-const resolved = new Map<string, Record<string, string | boolean>>();
+const resolved = new Map<string, ReturnType<typeof themeVariables>>();
 /** The theme variables where `at` is, resolved once per theme (each resolve
  *  reads every colour back): the page's, or a theme preview's scope, whose
  *  colours are its base and the tokens set on it (theme.ts themeScope). */
-function pageVariables(at: HTMLElement, dark: boolean): Record<string, string | boolean> {
+function pageVariables(at: HTMLElement, dark: boolean) {
   const scope = at.closest("[data-theme-scope]");
   const key = [
     themeKey(),
@@ -168,7 +207,7 @@ export function drawMermaid(source: string, at: HTMLElement): Promise<string> {
       theme: "base",
       look: "classic",
       darkMode: dark,
-      fontFamily: String(variables.fontFamily),
+      fontFamily: variables.fontFamily,
       themeVariables: variables,
     });
     try {
@@ -181,6 +220,35 @@ export function drawMermaid(source: string, at: HTMLElement): Promise<string> {
   });
   queue = run.catch(() => undefined);
   return run;
+}
+
+/** Two renderers ignore themeVariables and write their own colours
+ * into the SVG. Keep the shapes and the links, and theme their paint. */
+function themeDrawing(svg: SVGSVGElement) {
+  const kind = svg.getAttribute("aria-roledescription");
+  if (kind === "c4") {
+    // C4 writes !important inline, even on the text. Let mermaid.css
+    // style these elements without losing their other inline properties.
+    for (const el of svg.querySelectorAll<SVGElement>(".c4-shape [style]")) {
+      for (const prop of ["fill", "stroke", "color"]) {
+        if (el.style.getPropertyPriority(prop) && el.style.getPropertyValue(prop) !== "none")
+          el.style.removeProperty(prop);
+      }
+    }
+  }
+  if (kind === "sankey") {
+    // A link uses its two nodes' colours as gradient stops. Preserve the
+    // correspondence and paint the labels last, above crossing links.
+    const series = new Map<string, string>();
+    for (const el of svg.querySelectorAll(".node rect[fill], .links stop[stop-color]")) {
+      const key = el.localName === "stop" ? "stop-color" : "fill";
+      const old = el.getAttribute(key)!;
+      if (!series.has(old)) series.set(old, `var(--data-${(series.size % SERIES) + 1})`);
+      el.setAttribute(key, series.get(old)!);
+    }
+    const labels = svg.querySelector(".node-labels");
+    if (labels) svg.append(labels);
+  }
 }
 
 /** The least a diagram is scaled to fit its tile: 13px text stays above
@@ -236,7 +304,10 @@ export function MermaidDiagram({ data }: { data: MermaidData }) {
     if (!element || svg === null) return;
     element.innerHTML = svg;
     const drawing = element.querySelector("svg");
-    if (drawing) fitted(drawing);
+    if (drawing) {
+      themeDrawing(drawing);
+      fitted(drawing);
+    }
   }, [svg]);
   if (current && "error" in current)
     return (

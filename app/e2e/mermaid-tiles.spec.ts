@@ -136,3 +136,59 @@ test("a tone class colours its node from the theme", async ({ page }) => {
   );
   await expect(at.locator(".mermaid-tile svg style").first()).toContainText(/#f2e8e3/i);
 });
+
+test("specialised charts follow the active palette and a same-base preview", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors = watchErrors(page);
+  await open(page);
+  const unmatched = () =>
+    page.evaluate(() => {
+      // The app uses CSS colour mixes. Mermaid resolves some to hex
+      // before drawing. Compare the colours Chromium actually paints.
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      const pixel = (color: string) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return ctx.getImageData(0, 0, 1, 1).data.join();
+      };
+      const wrong: string[] = [];
+      const check = (chart: string, selector: string, token: string, property = "fill") => {
+        const element = document.querySelector(`[data-tile="dg_mermaid_${chart}"] svg ${selector}`);
+        probe.style.color = `var(--${token})`;
+        if (
+          !element ||
+          pixel(getComputedStyle(element).getPropertyValue(property)) !==
+            pixel(getComputedStyle(probe).color)
+        )
+          wrong.push(chart + " " + selector);
+      };
+      check("packet", ".packetByte.start", "text-secondary");
+      check("packet", ".packetLabel", "text-primary");
+      check("gantt", "rect.done0", "status-positive-bg");
+      check("pie", "text.slice", "text-primary");
+      check("git", ".branchLabel tspan", "text-primary");
+      check("mindmap", ".section-root circle", "status-info-bg");
+      check("c4", ".c4-person circle", "status-positive-bg");
+      check("c4", "line + text", "text-primary");
+      check("sankey", ".node rect", "data-1");
+      check("sankey", ".links stop", "data-1", "stop-color");
+      check("xy", ".bar-plot-0 rect", "data-1");
+      check("radar", ".radarGraticule", "border-strong");
+      probe.remove();
+      return wrong;
+    });
+  await expect.poll(unmatched).toEqual([]);
+  await page.evaluate(() => {
+    const style = document.documentElement.style;
+    style.setProperty("--text-primary", "#f2e8e3");
+    style.setProperty("--text-secondary", "#cbccda");
+    style.setProperty("--series-1", "#439687");
+  });
+  await expect.poll(unmatched).toEqual([]);
+  expect(errors).toEqual([]);
+});

@@ -3701,7 +3701,10 @@ builds the rail's model (the sections and the file list) from it.
     tokens, resolved where the tile is (a custom theme's and a preview's
     included), become Mermaid's theme variables, and the tone classes a node
     may carry (`new`, `good`, `bad`, `muted`, `missing`) are styled in
-    `mermaid.css`. It draws again when the theme changes. It keeps its own
+    `mermaid.css`. The reader also applies the chart palette to the fixed
+    colours that C4 and Sankey write into their drawings. Labels on
+    branches, slices and tasks use the theme's text and tinted backgrounds.
+    The diagram draws again when the theme changes. It keeps its own
     size, centred, shrinks to fit the tile down to 80% and scrolls beyond
     that. Mermaid that does not draw shows Mermaid's error and the source.
   - A code tile links to the file in Files changed. It shows the
