@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   arrangeGraph,
   backEdges,
-  boxHeight,
+  graphLayouts,
   edgePath,
   type Geometry,
   type GraphIn,
@@ -222,7 +222,7 @@ describe("layoutGraph", () => {
 });
 
 describe("edgePath", () => {
-  it("is straight for two points and rounded at the points between", () => {
+  it("keeps straight leads and enters both bands with parallel tangents", () => {
     expect(
       edgePath([
         { x: 0, y: 0 },
@@ -233,9 +233,17 @@ describe("edgePath", () => {
       edgePath([
         { x: 0, y: 0 },
         { x: 10, y: 0 },
-        { x: 10, y: 10 },
+        { x: 20, y: 10 },
+        { x: 32, y: 10 },
       ]),
-    ).toBe("M0 0 L5 0 Q10 0 10 5 L10 10");
+    ).toBe("M0 0 L10 0 C15 0 15 10 20 10 L32 10");
+    expect(
+      edgePath([
+        { x: 0, y: 0 },
+        { x: 0, y: 6 },
+        { x: 24, y: 18 },
+      ]),
+    ).toBe("M0 0 L0 6 C0 12 24 12 24 18");
   });
 });
 
@@ -244,15 +252,6 @@ describe("text sizes", () => {
     expect(wrapText("one two three", 7)).toEqual(["one two", "three"]);
     expect(wrapText("abcdefghij", 4)).toEqual(["abcd", "efgh", "ij"]);
     expect(wrapText("", 5)).toEqual([""]);
-  });
-
-  it("gives a box room for its title, its note and a mark", () => {
-    const plain = boxHeight({ title: "Short" }, 164);
-    expect(boxHeight({ title: "Short", note: "A note" }, 164)).toBeGreaterThan(plain);
-    expect(boxHeight({ title: "Short", mark: true }, 164)).toBeGreaterThan(plain);
-    expect(
-      boxHeight({ title: "A very long title that has to wrap onto lines" }, 164),
-    ).toBeGreaterThan(plain);
   });
 });
 
@@ -265,22 +264,46 @@ describe("arrangeGraph", () => {
     edges: [edge(0, 1), edge(1, 2), edge(2, 3), edge(2, 4), edge(2, 5)],
   };
 
-  it("lays layers across when they fit, else down, fitting the room it is given", () => {
-    const wide = arrangeGraph(jobs, 1200);
+  it("prefers a short layout within the pane, then minimum overflow", () => {
+    const layouts = graphLayouts(jobs);
+    const wide = arrangeGraph(layouts, 1200);
     expect(wide.horizontal).toBe(true);
-    const narrow = arrangeGraph(jobs, 358);
+    const narrow = arrangeGraph(layouts, 320);
     expect(narrow.horizontal).toBe(false);
-    // Three boxes in a row can't share 358 pixels at a readable width: the
-    // picture is as wide as they need, and scrolls.
-    expect(narrow.nodes[0]!.w).toBe(120);
+    expect(narrow.width).toBe(Math.min(...layouts.map((l) => l.width)));
     const small = arrangeGraph(
-      { nodes: jobs.nodes.slice(0, 3), edges: [edge(0, 1), edge(0, 2)] },
-      358,
+      graphLayouts({
+        nodes: jobs.nodes.slice(0, 3),
+        edges: [edge(0, 1), edge(0, 2)],
+      }),
+      320,
     );
+    expect(small.width).toBeLessThanOrEqual(320);
     expect(small.horizontal).toBe(false);
-    expect(small.width).toBeLessThanOrEqual(358);
-    // Not measured yet: the layout that needs no room.
-    expect(arrangeGraph(jobs, 0).horizontal).toBe(false);
+  });
+
+  it("honours measured dimensions for nodes and the complete label at either width", () => {
+    const layouts = graphLayouts(
+      {
+        nodes: [{ title: "A" }, { title: "B" }],
+        edges: [{ from: 0, to: 1, label: "A very long caption over several lines" }],
+      },
+      [
+        { w: 110, h: 81 },
+        { w: 102, h: 63 },
+        { w: 90, h: 86 },
+        { w: 164, h: 60 },
+        { w: 150, h: 50 },
+        { w: 146, h: 63 },
+      ],
+    );
+    expect(layouts).toHaveLength(4);
+    for (const [i, layout] of layouts.entries()) {
+      expect(layout.nodes[0]).toMatchObject(i < 2 ? { w: 110, h: 81 } : { w: 164, h: 60 });
+      expect(layout.edges[0]?.label?.box).toMatchObject(
+        i < 2 ? { w: 90, h: 86 } : { w: 146, h: 63 },
+      );
+    }
   });
 
   // Graphs from real reviews, which the earlier layout drew with labels
@@ -290,8 +313,9 @@ describe("arrangeGraph", () => {
   it.each(reviews.map((review) => [review.title, review.data] as const))(
     "draws %s with nothing over anything else",
     (_, data) => {
+      const options = graphLayouts(data);
       for (const room of [0, 360, 720, 1000, 1400]) {
-        const geometry = arrangeGraph(data, room);
+        const geometry = arrangeGraph(options, room);
         expect(defects(data, geometry), `at ${room} pixels`).toEqual([]);
         expect(geometry.edges).toHaveLength(data.edges.length);
       }

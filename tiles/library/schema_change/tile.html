@@ -37,36 +37,97 @@
     flex: none;
     width: 5.75rem;
   }
-  .kit-table .ident {
-    white-space: nowrap;
-  }
-  .pills {
+  .records { border-block: 1px solid var(--border-default); }
+  .record + .record { border-top: 1px solid var(--border-subtle); }
+  .record > summary {
     display: flex;
-    gap: var(--space-1);
-    margin-bottom: var(--space-1);
+    padding: var(--space-3) var(--space-2);
+    gap: var(--space-3);
+    color: var(--text-primary);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
   }
-  .kit-table .note {
-    display: block;
-    margin-top: 2px;
+  .record[open] > summary { margin-bottom: 0; }
+  .record > summary::after { flex: none; margin-inline-end: var(--space-1); }
+  .record > summary:hover, .record[open] > summary { background: var(--surface-wash); }
+  .record[open] .preview { display: none; }
+  .preview {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-4);
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+    font-weight: 400;
   }
-  .kit-table .code {
-    min-width: 9rem;
-    overflow-wrap: break-word;
+  .preview b {
+    color: var(--text-primary);
+    font-size: var(--text-xs);
+    font-weight: 400;
   }
-  /* With "Show only changes" on, the last row left shown ends the table. */
-  .kit-table tbody tr:not([hidden]):not(:has(~ tr:not([hidden]))) > td {
-    border-bottom: 0;
+  .preview:empty, .preview:not(:has(*)) { display: none; }
+  .record .kit-row > .kit-mono.kit-strong { font-size: var(--text-base); }
+  .record .kit-switch { align-self: start; }
+  .record summary .kit-stack { min-width: 0; }
+  .record .kit-mono { line-height: 1.4; }
+  .record .kit-heading {
+    font-size: var(--text-xs);
+    text-transform: none;
+    letter-spacing: normal;
   }
-  /* On a phone the columns share what there is and wrap, and the glance
-     lists its rows in one column so a name keeps its room. */
+  .record .kit-row > .kit-mono.kit-strong { text-wrap: pretty; }
+  .reference > .kit-grow { flex-basis: min(16rem, 50%); }
+  .reference > .kit-row { max-width: 100%; }
+  .footnote .status { color: var(--text-secondary); font-size: var(--text-xs); }
+  .footnote[open] .status { display: none; }
+  .footnote > summary { color: var(--text-primary); font-size: var(--text-base); }
+  .body { padding: var(--space-3) var(--space-2) var(--space-4); }
+  .body, .record > summary, .record .kit-mono, .code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .toggle {
+    color: var(--text-link);
+    cursor: pointer;
+    border: 0;
+    padding: var(--space-1);
+    background: transparent;
+    font-size: var(--text-xs);
+    font-weight: 500;
+    border-radius: var(--radius-sm);
+  }
+  .toggle:hover { text-decoration: underline; }
+  .measure { width: 100%; table-layout: fixed; }
+  .measure th:first-child { width: 36%; }
+  .measure .kit-mono { font-size: var(--text-xs); }
+  .measure td, .measure th {
+    text-align: left;
+    overflow-wrap: anywhere;
+    padding: var(--space-2);
+  }
+  .measure td { vertical-align: baseline; }
+  .measure .kit-pill { margin-right: var(--space-1); }
+  .previous { display: block; color: var(--text-secondary); }
+  .record .kit-pill[data-tone="info"] {
+    color: color-mix(in srgb, var(--status-info) 76%, var(--text-primary));
+    background: var(--status-info-bg);
+  }
+  .record .kit-pill[data-tone="caution"] {
+    color: color-mix(in srgb, var(--status-caution) 76%, var(--text-primary));
+    background: var(--status-caution-bg);
+  }
   @media (max-width: 480px) {
-    .glance-rows.across {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .kit-table .code {
-      min-width: 0;
-    }
+    .glance-rows.across { grid-template-columns: minmax(0, 1fr); }
+    .record > summary { padding-inline: var(--space-1); }
+    .measure td, .measure th { padding-inline: var(--space-1); }
   }
+  .definition { font-size: var(--text-xs); }
+  .note { margin-top: var(--space-1); text-wrap: pretty; }
+  .migration { display: grid; gap: var(--space-1); }
+  .migration + .migration { margin-top: var(--space-3); }
+  .delta { margin-inline-end: var(--space-1); }
+  .impact { border-left: 2px solid var(--status-critical); padding-left: var(--space-3); }
+  .impact .kit-strong { color: var(--status-critical); }
 </style>
 <script>
   // The order tables are read in: what loses data first, then what other
@@ -104,7 +165,7 @@
         column.change === "unchanged" &&
         (column.before === null || column.after === null || !baum.compare(column.before, column.after).same),
     );
-  const destructiveColumns = (table) => changedColumns(table).filter((column) => column.destructive);
+  const destructiveColumns = (table) => table.columns.filter((column) => column.destructive);
 
   const destructive = (table) => table.change === "dropped" || destructiveColumns(table).length > 0;
   const blocking = (table) => table.indexes.filter((index) => index.online === false && index.change !== "removed");
@@ -130,7 +191,7 @@
   /** The lead: the count in bold, the kinds of change after it. */
   function lede(data) {
     if (data.tables.length === 0) {
-      return baum.html`<span class="kit-lede kit-clamp-2 kit-grow">Queries change; the schema does not</span>`;
+      return baum.html`<span class="kit-lede kit-clamp-2 kit-grow">${data.data_changes.length ? plural(data.data_changes.length, "data change") : "No table definitions changed"}</span>`;
     }
     return baum.html`<span class="kit-clamp-2 kit-grow">
       <span class="kit-lede">${plural(data.tables.length, "table")}</span>
@@ -222,7 +283,7 @@
     const badges = warnings(data, true);
     const facts = runFacts(data);
     if (data.data_changes.length) facts.push(plural(data.data_changes.length, "data change"));
-    const node = baum.html`<div class="kit-glance">
+    const node = baum.html`<div class="kit-glance kit-contrast">
       <div class="kit-row" data-wrap="no" data-align="start">
         ${lede(data)}
         ${size === "third" ? badges.slice(0, 1) : badges.slice(0, 2)}
@@ -243,102 +304,82 @@
     return baum.html`<span class="kit-row" data-gap="1">${list.map((citation) => baum.cite(citation))}</span>`;
   }
 
-  /** A column's row: what changed on a pill over its name, its definition
-   *  before and after with the words that differ marked, and its note. A
-   *  column listed only beside the changes, with its definition as it was,
-   *  is drawn quieter and marked so "Show only changes" can hide it. */
-  function columnRow(column, created) {
-    const note = column.note ? baum.html`<span class="kit-small kit-muted note">${column.note}</span>` : null;
-    if (created) {
-      return baum.html`<tr>
-        <td class="kit-mono ident">${column.name}</td>
-        <td class="code"><span class="kit-mono">${column.after ?? "—"}</span>${note}</td>
-      </tr>`;
-    }
+  function columnRow(column, table) {
     const words = baum.compare(column.before ?? "", column.after ?? "");
-    // A column listed as unchanged whose definition differs is drawn as the
-    // change it is.
-    const listed = column.change === "unchanged";
-    const same = listed && column.before !== null && column.after !== null && words.same;
-    const change = listed ? "altered" : column.change;
-    const lost = column.destructive && !listed;
-    return baum.html`<tr data-same=${same ? "" : null} class=${same ? "kit-muted" : null}>
-      <td class="ident">
-        ${same ? null : baum.html`<span class="pills">${pill(PILL[change])}${lost ? pill(DESTRUCTIVE) : null}</span>`}
+    const pair = column.before !== null && column.after !== null;
+    const same = column.change === "unchanged" && pair && words.same && !column.destructive;
+    const change = column.change === "unchanged" ? "altered" : column.change;
+    const implied = table.change === "created" && change === "added" || table.change === "dropped" && change === "removed";
+    return baum.html`<tr data-same=${same} class=${same ? "kit-muted" : null}>
+      <td>
+        ${same || implied ? null : pill(PILL[change])}
         <span class="kit-mono">${column.name}</span>
+        ${column.destructive ? pill(DESTRUCTIVE) : null}
       </td>
-      <td class="kit-mono code">${column.before === null ? "—" : words.was}</td>
-      <td class="code"><span class="kit-mono">${column.after === null ? "—" : words.now}</span>${note}</td>
+      <td>
+        <div class="definition kit-mono">${pair ? words.now : column.after ?? column.before ?? "—"}</div>
+        ${pair && !words.same ? baum.html`<div class="previous kit-small">Before · <span class="kit-mono">${words.was}</span></div>` : null}
+        ${column.note ? baum.html`<div class="note kit-muted">${baum.md(column.note, { inline: true })}</div>` : null}
+      </td>
     </tr>`;
   }
 
   function columnTable(table) {
-    if (table.columns.length === 0) return null;
-    const created = table.change === "created";
-    return baum.html`<div class="kit-scroll">
-      <table class="kit-table">
-        <thead>
-          <tr>${created ? baum.html`<th>Column</th><th>Definition</th>` : baum.html`<th>Column</th><th>Before</th><th>After</th>`}</tr>
-        </thead>
-        <tbody>
-          ${table.columns.map((column) => columnRow(column, created))}
-        </tbody>
-      </table>
-    </div>`;
-  }
-
-  /** "Show only changes": a switch that hides the rows marked the same,
-   *  and a table of nothing else, offered when some rows are and some are
-   *  not. */
-  function onlyChanges(node) {
-    if (!node.querySelector("tr[data-same]") || !node.querySelector("tbody > tr:not([data-same])")) return;
-    const rows = [...node.querySelectorAll("tr[data-same]")];
-    for (const table of node.querySelectorAll(".kit-scroll")) {
-      if (!table.querySelector("tbody > tr:not([data-same])")) rows.push(table);
-    }
-    const control = baum.html`<label class="kit-switch"><input type="checkbox" role="switch">Show only changes</label>`;
-    const input = control.querySelector("input");
-    input.addEventListener("change", () => {
-      for (const row of rows) row.hidden = input.checked;
-    });
-    node.querySelector(".switch-slot").append(control);
+    if (!table.columns.length) return null;
+    return baum.html`<table class="kit-table measure">
+      <thead><tr><th>Column</th><th>${table.change === "dropped" ? "Former definition" : "Definition"}</th></tr></thead>
+      <tbody>${table.columns.map((column) => columnRow(column, table))}</tbody>
+    </table>`;
   }
 
   function indexList(table) {
-    if (table.indexes.length === 0) return null;
-    return baum.html`<ul class="kit-list" data-gap="1">
-      ${table.indexes.map(
-        (index) => baum.html`<li>
-          <span class="lead">${pill(PILL[index.change] ?? PILL.altered)}</span>
-          <span class="kit-grow kit-break">
-            ${index.unique ? baum.html`<span class="kit-subtle kit-small">UNIQUE </span>` : null}<span class="kit-mono">${index.name ?? ""}</span>
-            <span class="kit-mono kit-muted">${index.definition}</span>
-          </span>
-          ${index.online === false && index.change !== "removed" ? baum.html`<span class="kit-badge" data-tone="caution">Blocks writes</span>` : null}
-        </li>`,
-      )}
-    </ul>`;
+    if (!table.indexes.length) return null;
+    return baum.html`<div class="kit-stack" data-gap="2">
+      <h3 class="kit-heading">Indexes and constraints</h3>
+      ${table.indexes.map((index) => baum.html`<div class="kit-row" data-align="baseline">
+        ${table.change === "created" && index.change === "added" ? null : pill(PILL[index.change])}
+        <span class="kit-grow kit-mono kit-small">
+          ${index.name ? baum.html`<span class="kit-strong">${index.name}</span> · ` : null}
+          <span class="kit-muted">${index.definition}</span>
+        </span>
+        ${index.unique ? baum.html`<span class="kit-small">Unique</span>` : null}
+        ${index.online === false && index.change !== "removed" ? baum.html`<span class="kit-badge" data-tone="caution">Blocks writes</span>` : null}
+        ${index.online === true ? baum.html`<span class="kit-muted kit-small">Online</span>` : null}
+      </div>`)}
+    </div>`;
   }
 
-  function tableCard(table) {
-    const lost = destructive(table);
-    return baum.html`<article class="kit-card kit-stack" data-tone=${lost ? "critical" : null}>
-      <div class="kit-row">
-        <span class="kit-mono kit-strong kit-break">${table.name}</span>
-        ${pill(PILL[table.change])}
-        ${table.renamed_from ? baum.html`<span class="kit-small kit-subtle">from <span class="kit-mono">${table.renamed_from}</span></span>` : null}
-        ${lost ? pill(DESTRUCTIVE) : null}
-        <span class="kit-grow"></span>
-        ${delta(table)}
+  function tableRow(table, open, uniform) {
+    const changed = [...changedColumns(table), ...misListed(table)];
+    const columns = changed.slice(0, 5).map((c) => c.name);
+    const indexes = table.indexes;
+    return baum.html`<details class="kit-details record" open=${open}>
+      <summary>
+        <span class="kit-stack kit-grow" data-gap="1">
+          <span class="kit-row">
+            <span class="kit-mono kit-strong kit-grow">${table.name}</span>
+            ${table.renamed_from ? baum.html`<span class="kit-muted kit-small">from <span class="kit-mono">${table.renamed_from}</span></span>` : null}
+            ${delta(table)}
+            ${uniform ? null : pill(PILL[table.change])}
+            ${destructive(table) && table.change !== "dropped" ? pill(DESTRUCTIVE) : null}
+            ${blocking(table).length ? baum.html`<span class="kit-badge" data-tone="caution">Blocks writes</span>` : null}
+          </span>
+          <span class="preview">
+            ${columns.length ? baum.html`<span><b class="kit-mono">${columns.join(", ")}</b>${changed.length > columns.length ? ` and ${changed.length - columns.length} more` : null}</span>` : null}
+            ${indexes.length ? baum.html`<span>${plural(indexes.length, "index or constraint", "indexes or constraints")}</span>` : null}
+          </span>
+        </span>
+      </summary>
+      <div class="kit-stack body" data-gap="3">
+        ${columnTable(table)}
+        ${indexList(table)}
+        ${cites(table.cites)}
+        <details class="kit-details">
+          <summary>Statement</summary>
+          ${baum.diff(table.cites[0], { maxLines: 14 })}
+        </details>
       </div>
-      ${columnTable(table)}
-      ${indexList(table)}
-      ${cites(table.cites)}
-      <details class="kit-details">
-        <summary>Statement</summary>
-        ${baum.diff(table.cites[0], { maxLines: 14 })}
-      </details>
-    </article>`;
+    </details>`;
   }
 
   function attention(data) {
@@ -349,13 +390,13 @@
       }
       for (const column of destructiveColumns(table)) {
         items.push({
-          text: baum.html`<span class="kit-mono">${table.name}.${column.name}</span> ${column.change}${column.note ? baum.html`<span class="kit-muted">: ${column.note}</span>` : null}`,
+          text: baum.html`<span class="kit-mono">${table.name}.${column.name}</span> ${column.change}${column.note ? baum.html`<span class="kit-muted"> · ${baum.md(column.note, { inline: true })}</span>` : null}`,
           cite: table.cites[0],
         });
       }
     }
     if (items.length === 0) return null;
-    return baum.html`<div class="kit-callout kit-stack" data-tone="critical" data-gap="2">
+    return baum.html`<div class="impact kit-stack" data-gap="2">
       <span class="kit-strong">Loses or rejects existing data</span>
       <ul class="kit-list" data-gap="1">
         ${items.slice(0, 12).map((item) => baum.html`<li class="kit-stack" data-gap="1"><span class="kit-break">${item.text}</span><span>${baum.cite(item.cite)}</span></li>`)}
@@ -364,87 +405,104 @@
     </div>`;
   }
 
-  function section(title, content) {
-    return baum.html`<section class="kit-section"><h2 class="kit-heading">${title}</h2>${content}</section>`;
+  function migrations(data) {
+    if (!data.migrations.length) return null;
+    const samePhase = data.migrations.every((m) => m.applies === data.migrations[0].applies);
+    return baum.html`<div class="kit-stack" data-gap="2">
+      ${data.migrations.map((m) => baum.html`<div class="migration">
+        <div class="kit-row">
+          <span class="kit-small kit-muted">${KIND[m.kind]}</span>
+          <span class="kit-mono kit-small kit-break kit-grow">${m.label}</span>
+          ${!samePhase && APPLIES[m.applies] ? baum.html`<span class="kit-small kit-muted">${APPLIES[m.applies]}</span>` : null}
+          ${m.reversible === true ? baum.html`<span class="kit-small">Reversible</span>` : null}
+          ${m.reversible === false ? baum.html`<span class="kit-badge" data-tone="caution">No rollback</span>` : null}
+          ${m.idempotent === true ? baum.html`<span class="kit-small">Safe to rerun</span>` : null}
+          ${m.idempotent === false ? baum.html`<span class="kit-badge" data-tone="caution">Not safe to rerun</span>` : null}
+        </div>
+        ${cites(m.cites)}
+      </div>`)}
+    </div>`;
   }
 
-  function migrationList(data) {
-    if (data.migrations.length === 0) return null;
-    return section(
-      "Migrations",
-      baum.html`<ul class="kit-list" data-divided>
-        ${data.migrations.map(
-          (m) => baum.html`<li class="kit-stack" data-gap="2">
-            <div class="kit-row">
-              <span class="kit-tag">${KIND[m.kind]}</span>
-              <span class="kit-mono kit-break kit-grow">${m.label}</span>
-              ${APPLIES[m.applies] ? baum.html`<span class="kit-small kit-muted">${APPLIES[m.applies]}</span>` : null}
-            </div>
-            <div class="kit-row">
-              ${m.reversible === true ? baum.html`<span class="kit-badge" data-tone="positive">Reversible</span>` : null}
-              ${m.reversible === false ? baum.html`<span class="kit-badge" data-tone="caution">No rollback</span>` : null}
-              ${m.idempotent === true ? baum.html`<span class="kit-badge">Safe to rerun</span>` : null}
-              ${m.idempotent === false ? baum.html`<span class="kit-badge" data-tone="caution">Not safe to rerun</span>` : null}
-              ${cites(m.cites)}
-            </div>
-          </li>`,
-        )}
-      </ul>`,
-    );
+  function readers(items) {
+    if (!items.length) return null;
+    const rows = [...items].sort((a, b) => Number(a.updated !== false) - Number(b.updated !== false));
+    const stale = rows.filter((r) => r.updated === false).length;
+    const updated = rows.filter((r) => r.updated === true).length;
+    const counts = [];
+    if (stale) counts.push(`${stale} not updated`);
+    if (updated) counts.push(updated === rows.length ? "All updated" : `${updated} updated`);
+    if (stale + updated < rows.length) counts.push(`${rows.length - stale - updated} unknown`);
+    return baum.html`<details class="kit-details footnote" open=${stale > 0}>
+      <summary>${plural(rows.length, "reader")}<span class="status">· ${counts.join(" · ")}</span></summary>
+      <ul class="kit-list" data-gap="2">
+        ${rows.map((row) => baum.html`<li class="kit-row reference">
+          <span class="kit-dot" data-tone=${row.updated === true ? "positive" : row.updated === false ? "caution" : "neutral"}></span>
+          <span class="kit-small kit-grow kit-break">${baum.md(row.label, { inline: true })}</span>
+          <span class="kit-small kit-muted">${row.updated === true ? "Updated" : row.updated === false ? "Not updated" : "Unknown"}</span>
+          ${cites(row.cites)}
+        </li>`)}
+      </ul>
+    </details>`;
+  }
+
+  // Keep summaries stable so the kit can restore the open records after a redraw.
+  function controls(node) {
+    const records = [...node.querySelectorAll(".record")];
+    if (records.length > 1) {
+      const button = baum.html`<button type="button" class="toggle">Expand all</button>`.firstElementChild;
+      const expanded = () => records.every((record) => record.open);
+      const update = () => {
+        button.textContent = expanded() ? "Collapse all" : "Expand all";
+      };
+      button.addEventListener("click", () => {
+        const open = !expanded();
+        for (const record of records) record.open = open;
+        update();
+      });
+      for (const record of records) record.addEventListener("toggle", update);
+      node.querySelector(".actions").append(button);
+    }
+    for (const record of records) {
+      const unchanged = [...record.querySelectorAll("tr[data-same]")];
+      if (!unchanged.length || !record.querySelector("tbody tr:not([data-same])")) continue;
+      const control = baum.html`<label class="kit-switch"><input type="checkbox" role="switch">Show only changes</label>`;
+      const input = control.querySelector("input");
+      for (const table of record.querySelectorAll(".measure")) {
+        if (!table.querySelector("tbody tr:not([data-same])")) unchanged.push(table);
+      }
+      input.addEventListener("change", () => {
+        for (const row of unchanged) row.hidden = input.checked;
+      });
+      record.querySelector(".body").prepend(control);
+    }
   }
 
   function detail({ data }) {
-    if (data.tables.length === 0 && data.migrations.length === 0 && data.data_changes.length === 0) {
+    if (!data.tables.length && !data.migrations.length && !data.data_changes.length) {
       return baum.empty("No schema changes in this pull request.");
     }
     const tables = sorted(data.tables);
-    const facts = runFacts(data);
-    const badges = warnings(data, false);
-    const node = baum.html`<div class="kit-stack" data-gap="6">
-      <div class="kit-stack" data-gap="3">
-        <div class="kit-row" data-justify="between">${lede(data)}<span class="switch-slot"></span></div>
-        ${facts.length || badges.length
-          ? baum.html`<div class="kit-row">
-              ${facts.map((fact) => baum.html`<span class="kit-tag">${fact}</span>`)}
-              ${badges}
-            </div>`
-          : null}
+    const uniform = tables.length && tables.every((t) => t.change === tables[0].change);
+    const node = baum.html`<div class="kit-stack kit-contrast" data-gap="3">
+      <div class="kit-row">
+        ${uniform ? baum.html`<span class="kit-lede">${plural(tables.length, "table")} ${tables[0].change}</span>` : lede(data)}
+        <span class="kit-muted kit-grow">${runFacts(data).join(" · ")}</span>
+        <span class="actions kit-row"></span>
       </div>
       ${attention(data)}
-      ${data.related && data.related.length
-        ? section("Related", baum.html`<div class="kit-row">${data.related.map((ref) => baum.cite(ref))}</div>`)
-        : null}
-      ${tables.length
-        ? section("Tables", baum.html`<div class="kit-stack">${tables.map((table) => tableCard(table))}</div>`)
-        : null}
-      ${migrationList(data)}
-      ${data.data_changes.length
-        ? section(
-            "Data changes",
-            baum.html`<ul class="kit-list" data-divided>
-              ${data.data_changes.map((change) => baum.html`<li class="kit-row"><span class="row-text">${baum.md(change.text, { inline: true })}</span>${cites(change.cites)}</li>`)}
-            </ul>`,
-          )
-        : null}
-      ${data.readers.length
-        ? section(
-            "Code that reads these tables",
-            baum.html`<ul class="kit-list" data-divided>
-              ${data.readers.map(
-                (reader) => baum.html`<li class="kit-stack" data-gap="1">
-                  <div class="kit-row" data-wrap="no" data-align="baseline">
-                    <span class="kit-dot" data-tone=${reader.updated === true ? "positive" : reader.updated === false ? "caution" : "neutral"}></span>
-                    <span class="kit-mono kit-break kit-grow">${reader.label}</span>
-                    <span class="kit-small kit-subtle kit-natural">${reader.updated === true ? "updated" : reader.updated === false ? "not updated" : "unknown"}</span>
-                  </div>
-                  ${cites(reader.cites)}
-                </li>`,
-              )}
-            </ul>`,
-          )
-        : null}
+      ${data.related?.length ? baum.html`<div class="kit-row kit-small">Related ${cites(data.related)}</div>` : null}
+      ${data.data_changes.map((change) => baum.html`<div class="kit-stack" data-gap="1">
+        <p><strong>Data change</strong> · ${baum.md(change.text, { inline: true })}</p>
+        ${cites(change.cites)}
+      </div>`)}
+      ${tables.length ? baum.html`<div class="records">
+        ${tables.map((table) => tableRow(table, tables.length === 1 && table.columns.length <= 6, uniform))}
+      </div>` : null}
+      ${migrations(data)}
+      ${readers(data.readers)}
     </div>`;
-    onlyChanges(node);
+    controls(node);
     return node;
   }
 

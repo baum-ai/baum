@@ -186,7 +186,7 @@ func checkMap(reply []byte, f *facts, r *Registry, lenient bool) (plan, string) 
 		ids[s.ID] = true
 		section := reviewv2.Section{ID: s.ID, Kind: s.Kind, Hunks: []string{}, LevelReasons: []reviewv2.LevelReason{}, Body: []reviewv2.Block{}, Risks: []reviewv2.Risk{}}
 		section.Title = c.title(at+"/title", s.Title, reviewv2.MaxTitle)
-		section.Gist = c.text(at+"/gist", s.Gist, reviewv2.MaxGist, true)
+		section.Gist = c.completeText(at+"/gist", s.Gist, reviewv2.MaxGist, true)
 		if s.Scope != nil {
 			section.Scope = c.text(at+"/scope", *s.Scope, reviewv2.MaxScope, false)
 		}
@@ -215,7 +215,7 @@ func checkMap(reply []byte, f *facts, r *Registry, lenient bool) (plan, string) 
 					c.add(at+"/level_reasons", "a logical section with hunks needs one to three reasons for its level")
 				}
 				for j, reason := range s.LevelReasons {
-					text := c.text(fmt.Sprintf("%s/level_reasons/%d/text", at, j), reason.Text, reviewv2.MaxLevelReason, true)
+					text := c.completeText(fmt.Sprintf("%s/level_reasons/%d/text", at, j), reason.Text, reviewv2.MaxLevelReason, true)
 					kept, _ := f.cites(reason.Cites)
 					section.LevelReasons = append(section.LevelReasons, reviewv2.LevelReason{Text: text, Cites: kept})
 				}
@@ -376,7 +376,7 @@ func checkSection(reply []byte, section reviewv2.Section, rev *reviewv2.Revised,
 		if !slices.Contains(reviewv2.RiskTiers, risk.Tier) {
 			c.add(at+"/tier", "must be one of %s", strings.Join(reviewv2.RiskTiers, ", "))
 		}
-		body := c.text(at+"/text", risk.Text, reviewv2.MaxRiskText, true)
+		body := c.completeText(at+"/text", risk.Text, reviewv2.MaxRiskText, true)
 		kept, _ := f.cites(risk.Cites)
 		if len(hunkCites(kept)) == 0 {
 			c.add(at+"/cites", "a risk cites at least one hunk of the pull request at the lines responsible")
@@ -636,7 +636,7 @@ func checkContext(reply []byte, f *facts, lenient bool) (*reviewv2.Context, stri
 	}
 	c := &checker{lenient: lenient}
 	part := func(name string, p contextPart, required bool) reviewv2.ContextPart {
-		out := reviewv2.ContextPart{Text: c.text("/"+name+"/text", p.Text, reviewv2.MaxContextPart, required), Files: []string{}}
+		out := reviewv2.ContextPart{Text: c.completeText("/"+name+"/text", p.Text, reviewv2.MaxContextPart, required), Files: []string{}}
 		for _, path := range p.Files {
 			path = strings.TrimPrefix(strings.TrimPrefix(path, "head/"), "merge-base/")
 			if f.hasPath(path) && !slices.Contains(out.Files, path) && len(out.Files) < reviewv2.MaxContextFiles {
@@ -659,13 +659,44 @@ func checkContext(reply []byte, f *facts, lenient bool) (*reviewv2.Context, stri
 	return out, ""
 }
 
+// diagramRanges keeps a section's checked line range if the tile agent
+// cites that hunk. The tile agent can add, drop or reorder hunks. If the
+// brief points to multiple places in one hunk, keep that whole hunk.
+func diagramRanges(brief []reviewv2.Anchor) map[string][]int {
+	ranges := make(map[string][]int)
+	for _, raw := range brief {
+		var a anchor
+		if json.Unmarshal(raw, &a) != nil || a.Type != "hunk" {
+			continue
+		}
+		if _, seen := ranges[a.ID]; seen {
+			ranges[a.ID] = nil
+		} else {
+			ranges[a.ID] = a.Lines
+		}
+	}
+	return ranges
+}
+
 // checkNative checks a native tile agent's reply (view.CheckDiagram): its
 // title and caption, its data, and every text in it for the copy rules.
-func checkNative(reply []byte, kind string, f *facts, lenient bool) (reviewv2.Tile, string) {
-	var d view.ReplyDiagram
-	if problem := decode(reply, &d); problem != "" {
+func checkNative(reply []byte, kind string, brief []reviewv2.Anchor, f *facts, lenient bool) (reviewv2.Tile, string) {
+	var drawing struct {
+		view.ReplyDiagram
+		Sources []json.RawMessage `json:"source"`
+	}
+	if problem := decode(reply, &drawing); problem != "" {
 		return reviewv2.Tile{}, problem
 	}
+	for i, raw := range drawing.Sources {
+		var id string
+		if len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &id) == nil {
+			drawing.Sources[i] = reviewv2.HunkAnchor(id, nil)
+		}
+	}
+	checked, _ := f.cites(drawing.Sources)
+	d := drawing.ReplyDiagram
+	d.Source = hunkCites(checked)
 	d.Type = kind
 	c := &checker{lenient: lenient}
 	title, data, _, problem := view.CheckDiagram(d, func(id string) bool { _, ok := f.hunks[id]; return ok })
@@ -676,7 +707,7 @@ func checkNative(reply []byte, kind string, f *facts, lenient bool) (reviewv2.Ti
 	out := reviewv2.Tile{Type: kind, Data: data}
 	out.Title = c.title("/title", title, reviewv2.MaxTileTitle)
 	if d.Caption != nil {
-		out.Caption = c.text("/caption", *d.Caption, reviewv2.MaxCaption, false)
+		out.Caption = c.completeText("/caption", *d.Caption, reviewv2.MaxCaption, false)
 	}
 	c.dataStrings("/", data)
 	// The data's source anchors are hunk IDs, which reviewv2.CheckTile reads
@@ -687,10 +718,17 @@ func checkNative(reply []byte, kind string, f *facts, lenient bool) (reviewv2.Ti
 		Source []view.Anchor `json:"source"`
 	}
 	_ = json.Unmarshal(data, &source)
-	out.Cites = []json.RawMessage{}
+	ranges := diagramRanges(brief)
+	// A verified, unambiguous source supplied by the drawing can
+	// pinpoint a smaller part of the change, even for an overview.
+	for id, lines := range diagramRanges(checked) {
+		if len(lines) == 2 {
+			ranges[id] = lines
+		}
+	}
+	out.Cites = make([]reviewv2.Anchor, 0, len(source.Source))
 	for _, a := range source.Source {
-		encoded, _ := json.Marshal(a)
-		out.Cites = append(out.Cites, encoded)
+		out.Cites = append(out.Cites, reviewv2.HunkAnchor(a.ID, ranges[a.ID]))
 	}
 	if len(c.findings) > 0 {
 		return out, c.String()
@@ -738,14 +776,14 @@ func checkOverview(reply []byte, f *facts, docSections []reviewv2.Section, tiles
 	}
 	c := &checker{lenient: lenient}
 	out := overviewResult{Overview: reviewv2.Overview{Screenshots: []string{}, Intent: []reviewv2.Intent{}}}
-	out.Text = c.text("/summary", o.Summary, reviewv2.MaxSummary, true)
+	out.Text = c.completeText("/summary", o.Summary, reviewv2.MaxSummary, true)
 	if !slices.Contains(reviewv2.Decisions, o.Verdict.Decision) {
 		c.add("/verdict/decision", "must be one of %s", strings.Join(reviewv2.Decisions, ", "))
 	}
 	verdict := &reviewv2.Verdict{Decision: o.Verdict.Decision, Points: []reviewv2.VerdictPoint{}}
-	verdict.Text = c.text("/verdict/text", o.Verdict.Text, reviewv2.MaxVerdictText, true)
+	verdict.Text = c.completeText("/verdict/text", o.Verdict.Text, reviewv2.MaxVerdictText, true)
 	for i, p := range o.Verdict.Points {
-		point := reviewv2.VerdictPoint{Text: c.text(fmt.Sprintf("/verdict/points/%d/text", i), p.Text, reviewv2.MaxPointText, true)}
+		point := reviewv2.VerdictPoint{Text: c.completeText(fmt.Sprintf("/verdict/points/%d/text", i), p.Text, reviewv2.MaxPointText, true)}
 		switch {
 		case p.Section == nil:
 		case sections[*p.Section]:
@@ -764,7 +802,7 @@ func checkOverview(reply []byte, f *facts, docSections []reviewv2.Section, tiles
 			c.add(at+"/when", "must be one of %s", strings.Join(reviewv2.PointWhens, ", "))
 		}
 		if p.Detail != nil {
-			point.Detail = c.text(at+"/detail", *p.Detail, reviewv2.MaxVerdictDetail, false)
+			point.Detail = c.completeText(at+"/detail", *p.Detail, reviewv2.MaxVerdictDetail, false)
 		}
 		// A link leaves the review for the browser, so only one into the
 		// pull request's own repository is kept; any other is dropped, not
@@ -775,7 +813,7 @@ func checkOverview(reply []byte, f *facts, docSections []reviewv2.Section, tiles
 		verdict.Points = append(verdict.Points, point)
 	}
 	out.Verdict = verdict
-	out.RiskWhy = c.text("/risk_why", o.RiskWhy, reviewv2.MaxRiskWhy, true)
+	out.RiskWhy = c.completeText("/risk_why", o.RiskWhy, reviewv2.MaxRiskWhy, true)
 	for _, id := range o.Screenshots {
 		if f.images[id] && !f.refs.Videos[id] && !slices.Contains(out.Overview.Screenshots, id) {
 			out.Overview.Screenshots = append(out.Overview.Screenshots, id)
@@ -796,7 +834,7 @@ func checkOverview(reply []byte, f *facts, docSections []reviewv2.Section, tiles
 		}
 		at := fmt.Sprintf("/intent/%d", i)
 		out.Overview.Intent = append(out.Overview.Intent, reviewv2.Intent{Session: in.Session, Prompt: in.Prompt,
-			Asked: c.text(at+"/asked", in.Asked, reviewv2.MaxIntentText, true), Got: c.text(at+"/got", in.Got, reviewv2.MaxIntentText, true)})
+			Asked: c.completeText(at+"/asked", in.Asked, reviewv2.MaxIntentText, true), Got: c.completeText(at+"/got", in.Got, reviewv2.MaxIntentText, true)})
 	}
 	c.merge(reviewv2.CheckOverview(reviewv2.Summary{Text: out.Text, Verdict: out.Verdict, RiskWhy: out.RiskWhy}, out.Overview, docSections, tiles, f.refs))
 	if len(c.findings) > 0 {

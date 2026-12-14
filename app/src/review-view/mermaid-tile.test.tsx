@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MERMAID_REFERENCE_EXAMPLES, SAMPLES } from "../../gallery/samples";
 import { MermaidDiagram, validMermaid } from "./mermaid-tile";
-import { NATIVE } from "./native-tiles";
+import { nativeType } from "./native-tiles";
 
 // Mermaid itself draws only in a browser (the gallery's browser test draws
 // every sample); here it is a stand-in that records what it is asked.
@@ -52,7 +52,9 @@ describe("the mermaid tile", () => {
     expect(validMermaid({ source: [], mermaid: 'pie\n  "a" : 1' })).toBe(true);
     expect(validMermaid({ source: [], mermaid: " \n" })).toBe(false);
     expect(validMermaid({ source: [] })).toBe(false);
-    expect(NATIVE.mermaid?.valid({ source: [], mermaid: "flowchart LR\n  a --> b" })).toBe(true);
+    expect(nativeType("mermaid")?.valid({ source: [], mermaid: "flowchart LR\n  a --> b" })).toBe(
+      true,
+    );
   });
 
   it("draws in the app's theme, strict, at the diagram's own size", async () => {

@@ -12,6 +12,8 @@ Read the diff by its content, not by file roles or names. A schema change is any
 
 Leave out DDL in tests, fixtures and test helpers, and statements that only appear in comments or documentation. A table the code merely renames in a variable is not renamed, and DDL that moves to another place unchanged (a refactor) changes no table. A JSON Schema is not a database schema.
 
+Describe what applying the forward migration will do. Check both directions. A table or field dropped only by the reverse migration or a rollback handler is not a drop during deployment. Use the reverse step to assess reversibility and cite it with the forward one. Do not list its operations as forward changes, destructive columns or data changes.
+
 ## Fill each part
 
 - `engine`: from the driver, the dialect (`AUTOINCREMENT`, `jsonb`, `SERIAL`) or the migration tool. `unknown` when nothing says.
@@ -21,6 +23,8 @@ Leave out DDL in tests, fixtures and test helpers, and statements that only appe
 - `indexes`: indexes, constraints and triggers, under the table they belong to; a primary key inline in `CREATE TABLE` only when it spans several columns. `online`: true for `CONCURRENTLY` or on a table created in this pull request; false for a plain index build or a validated constraint on an existing Postgres or MySQL table; always null for SQLite, and when unknown.
 - `data_changes`: statements that change existing rows as part of the schema change: backfills, `UPDATE`/`DELETE`/`INSERT … SELECT` in a migration, a one-time copy when the store opens. Not what the application writes as it runs (saving, syncing, pruning): that is the code's behaviour, not the migration's.
 - `readers`: at most eight, the code that queries a changed table directly: query files, generated code (`*.sql.go`), store methods, models. Not their callers, handlers or tests. `updated: true` and cite it when this pull request changes it for the new schema. Name a reader with `updated: false` only when you can see it still uses the old shape, and say where in `label`.
+
+The reader sees table and column names before opening their definitions. Give one exact name per field. Keep SQL in `before` and `after` literal and parallel, with the type and constraints after the name. Avoid repeating the column name except to show a rename. Keep index names separate from their definitions. Use a short `note` only for a consequence the definition leaves out, such as how existing rows are filled. In `data_changes` state which rows are affected and when, with any guard that changes the outcome. Do not repeat a migration's label in each entry.
 
 ## Cite
 

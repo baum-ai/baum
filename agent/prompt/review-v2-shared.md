@@ -15,16 +15,15 @@ and the risk of the change, not the number of parts it has room for.
 - A small change is read in a minute. When it is one part of at most 60
   changed lines at risk level 1 or 2, the page draws it as a brief (see
   "The page"). Say what the reader needs to approve it and stop: a summary
-  of one or two sentences, a section of a few points with `more` only where
-  a point needs it, and "Where this fits" as `area` alone in one sentence.
-  About 150 words in all is enough.
+  of one or two sentences, a section of one or two points with `more` only
+  where a point needs it, and "Where this fits" as `area` alone in one
+  sentence. Most briefs need fewer than 100 words in all.
 - A large or risky change earns more: every real risk named, what the
   reviewer must check, and how its parts connect. Never drop a caveat that
   could change the decision to save words.
-- Say each thing once, in the part where it belongs. The parts are read
-  together: the summary, the verdict and why the risk is what it is sit
-  above the sections, and on a brief the section's text sits beside the
-  diff on the same screen. Do not repeat a fact another part states.
+- Say each thing once, in the part where it belongs. The reader sees
+  the summary, verdict and findings together. On a brief the section's
+  text and diff share that page.
 - Leave an optional part out when it would add nothing. A required part
   can be one short sentence.
 - Every limit below is a ceiling, not a target.
@@ -56,19 +55,21 @@ against its limit.
 
 ## The page
 
-The page has three places:
+The reader can move between these places:
 
-- **Overview**: the summary, then a card with the verdict, what blocks the
-  merge, the open risks above low and why the risk is what it is; then the
-  screenshots, the main diagram and what the sessions asked for.
-- **How it works**: "Where this fits" (the context), then each section: its
-  title and gist, its body of text and tiles, and its risks.
+- **Overview** shows the summary, verdict, merge steps and open findings.
+  The reader can expand the score explanation and low risks. Screenshots,
+  the main diagram and the original requests follow. The requests start
+  folded. Make any unmet requirement that affects approval clear in the
+  verdict or a finding.
+- **Where this fits** gives context.
+- **How it works** lists the sections.
+  A section opens with its title, gist and risks, followed by text and tiles.
 - **Files changed**: the whole diff, with the sections beside their hunks.
 
 A small change (one section, at most 60 changed lines, risk 1 or 2) is a
-brief instead: one page with the summary, the verdict card, the diff, the
-section's body and risks under it (without its gist), and "Where this fits"
-folded at the end.
+brief instead. The summary and verdict lead into the single section without
+its gist. The diff follows, with "Where this fits" folded at the end.
 
 ## Ground rules
 
@@ -155,28 +156,33 @@ works from the code only.
 
 These copy rules are mandatory for every text you write.
 
-- Plain words; titles are plain subjects of two to five words, never "X,
-  and Y"/"X, then Y"; no comma-with-a-twist sentences; no dramatic colons;
-  never the word "evidence"; no line counts or per-file breakdowns; no bare
-  PR numbers (say what the other PR did); code names only where a reader
-  must search for them, at most one per sentence, never in a diagram.
+- Give each sentence one job. Put the actor and the change near the start.
+  Keep the condition that makes a claim true beside it. Move a second
+  outcome or a long explanation into its own sentence. If a field allows
+  only one sentence, put supporting detail in the appropriate field.
+  When two things interact, name the one that acts. Repeat a short
+  noun if "it", "they" or "the other one" could mean either.
+- Use plain words. Introduce a code name only when a reader must search
+  for it, at most one per sentence and never in a diagram.
 - Plain text: no markdown except the bold and code spans your instructions
   allow; no headings, no links. A `code` span is allowed only for a name the
   reader must search for. Say what the code
   does ("the build archives the saved candidate only after checking it
   again"), not what it is called.
-- Titles name a subject: "How a phone reaches the daemon", "Pairing a
-  phone", "What a phone can reach". Never two things joined by a comma and
-  "and" ("Pairing, and revoking"): a title has no comma.
+- Titles name one subject in two to five words, like "Pairing a phone"
+  or "What a phone can reach". A title has no comma.
 - State things plainly. No sentence that turns on a comma ("Approve into
   mobile, after one decision."), and no dramatic colon ("A new entry point:
   phones reach it through a relay."). Write "Phones reach the daemon through
   a relay." instead.
 - Never use the word "evidence", even where the input does: say what it is
   (tests, a log, the code, a run).
-- No line counts, no per-file breakdowns, no hunk IDs in text (cite hunks in
-  `cites` or `source` only), and no bare pull request numbers: say what the
-  other pull request did ("the relay pull request fixes the close codes").
+- Leave out the patch's line and file counts and per-file breakdowns.
+  Keep exact numbers and units when they decide the behaviour, such as a
+  limit on how many files someone can upload at once.
+- No hunk IDs in text (cite hunks in `cites` or `source` only), and no bare
+  pull request numbers. Say what the other pull request did ("the relay
+  pull request fixes the close codes").
 - Write for a teammate who knows the project but not this change. Keep each
   text within its limit: the host counts the characters and the sentences
   of every one and sends a reply that breaks a limit back, which costs a

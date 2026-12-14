@@ -1023,3 +1023,26 @@ baum-md del {
     transition: none;
   }
 }
+
+/* Opt in on the container of a dense table or diff. Keep the palette's
+   hues but give small text more contrast over status and hover fills. */
+.kit-contrast {
+  --text-tertiary: var(--text-secondary);
+}
+.kit-contrast .kit-badge {
+  color: color-mix(in srgb, var(--kit-tone, var(--status-neutral)) 76%, var(--text-primary));
+}
+.kit-contrast .kit-pill {
+  background: color-mix(in srgb, var(--kit-tone, var(--status-neutral)) 76%, var(--text-primary));
+}
+.kit-contrast .kit-added,
+.kit-contrast .baum-diff-stat > :first-child,
+.kit-contrast baum-diff tr[data-kind="add"] > td.baum-m {
+  color: color-mix(in srgb, var(--status-positive) 80%, var(--text-primary));
+}
+.kit-contrast baum-diff {
+  --syntax-token-comment: var(--text-secondary);
+  --syntax-token-constant: color-mix(in srgb, var(--amber-700) 80%, var(--text-primary));
+  --syntax-token-string: color-mix(in srgb, var(--green-700) 88%, var(--text-primary));
+  --syntax-token-string-expression: var(--syntax-token-string);
+}

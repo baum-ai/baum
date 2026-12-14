@@ -102,6 +102,24 @@ test("the frame follows its height and the app's theme live", async ({ page }) =
   // The theme follows the app's, without a reload.
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(widget(page).locator("html")).toHaveAttribute("data-theme", "dark");
+  // An app palette can change while the OS and the base stay dark.
+  // Check the same frame, including clearing the old overrides.
+  const html = widget(page).locator("html");
+  const card = () => html.evaluate((el) => el.style.getPropertyValue("--surface-card"));
+  const change = async (value: string) => {
+    await page.evaluate((color) => {
+      const style = document.documentElement.style;
+      if (color) style.setProperty("--surface-card", color);
+      else style.removeProperty("--surface-card");
+    }, value);
+    await expect.poll(card).toBe(value);
+    await expect(html).toHaveAttribute("data-theme", "dark");
+  };
+  await html.evaluate((el) => el.setAttribute("data-same-frame", "true"));
+  await change("#101b15");
+  await change("#232120");
+  await change("");
+  await expect(html).toHaveAttribute("data-same-frame", "true");
   await expect(frameBox(page, "widget_health")).toHaveAttribute("data-frame-state", "ready");
 });
 

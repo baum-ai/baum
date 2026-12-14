@@ -80,6 +80,45 @@ describe("resolveRefs", () => {
     });
   });
 
+  it.each([
+    [159, 6, [159, 164], "file.go:159–164"],
+    [32, 1, [32, 32], "file.go:32"],
+    [32, 0, null, "file.go"],
+    [0, 0, null, "file.go"],
+  ] as const)(
+    "gives whole hunk chips inclusive ranges for +%i,%i",
+    (start, count, range, label) => {
+      const source = structuredClone(doc);
+      const hunk = source.index.hunks[0]!;
+      hunk.path = "dir/file.go";
+      hunk.new_range = [start, count];
+      const cite = { type: "hunk", id: hunk.id };
+      for (const face of ["glance", "detail"] as const) {
+        const { refs, targets } = resolveRefs(cite, source, face, labels);
+        const key = keyOf(cite)!;
+        expect(refs[key]).toMatchObject({ range, label });
+        const target = targets.get(key);
+        expect(target).toEqual({
+          kind: "hunk",
+          id: hunk.id,
+          path: hunk.path,
+          ...(count ? { line: start } : {}),
+        });
+      }
+    },
+  );
+
+  it("preserves explicit citation endpoints within the whole hunk", () => {
+    const source = structuredClone(doc);
+    const hunk = source.index.hunks[0]!;
+    hunk.path = "dir/file.go";
+    hunk.new_range = [159, 6];
+    const cite = { type: "hunk", id: hunk.id, lines: [161, 162] };
+    const { refs, targets } = resolveRefs(cite, source, "detail", labels);
+    expect(refs[keyOf(cite)!]).toMatchObject({ label: "file.go:161–162", range: [159, 164] });
+    expect(targets.get(keyOf(cite)!)).toMatchObject({ line: 161 });
+  });
+
   it("gives a glance no code and a detail the cited lines", () => {
     const withDiff = structuredClone(doc);
     const hunk = withDiff.index.hunks.find((each) => each.id === "h_000000000003")!;

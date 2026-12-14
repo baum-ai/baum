@@ -527,7 +527,11 @@ func fillCode(t *Tile, hunks map[string]bundle.Hunk) {
 	if len(code.Lines) != 2 {
 		code.Lines = []int{first, last}
 	}
-	code.Focus = FocusWithin(code.Focus, first, last)
+	// Text is contiguous on the new side. A misplaced highlight on
+	// spacing or closing punctuation should not dim the actual change.
+	code.Focus = slices.DeleteFunc(FocusWithin(code.Focus, first, last), func(line int) bool {
+		return strings.Trim(text[line-first], " \t\r}]),;") == ""
+	})
 	code.Text = strings.Join(text, "\n")
 	encoded, err := json.Marshal(code)
 	if err != nil {

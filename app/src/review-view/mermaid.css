@@ -1,6 +1,6 @@
 /* A mermaid tile's tones: the classes a diagram's nodes may carry
    (oss/tiles/view MermaidClasses), drawn as the native diagrams draw their
-   tones (BOX and INK in native-tiles.tsx). Mermaid's own stylesheet sits in
+   tones in visuals/. Mermaid's own stylesheet sits in
    the SVG under its ID, so these win with !important. The shapes are a
    node's own (a flowchart's, a state's, a class's or an entity's), not its
    label's. */
@@ -36,4 +36,83 @@
 .mermaid-tile svg g.muted :is(.nodeLabel, .label, span, p, text, tspan) {
   color: var(--text-secondary) !important;
   fill: var(--text-secondary) !important;
+}
+
+.mermaid-tile svg[aria-roledescription="gantt"] .grid .tick text {
+  font-size: 12px;
+}
+/* Tree map leaves inherit their background as their outline. Keep
+   adjacent rectangles distinct and separate a label from its value. */
+.mermaid-tile svg .treemapLeaf {
+  stroke: var(--border-strong);
+  stroke-width: 1.5px;
+}
+.mermaid-tile svg .treemapLabel:has(+ .treemapValue) {
+  transform: translateY(-0.15em);
+}
+.mermaid-tile svg .treemapSectionValue {
+  font-size: 12px !important;
+}
+
+/* A commit name sometimes crosses its branch. */
+.mermaid-tile svg .commit-label {
+  stroke-linejoin: round;
+  stroke: var(--surface-card);
+  stroke-width: 3px;
+  paint-order: stroke;
+}
+/* Git branch labels and mind map roots otherwise put text on the same,
+   fully saturated colour as a branch line. */
+.mermaid-tile svg .branchLabelBkg {
+  fill-opacity: 0.22;
+}
+.mermaid-tile svg .mindmap-node.section-root :is(rect, circle, path, polygon) {
+  fill: var(--status-info-bg) !important;
+  stroke: var(--status-info) !important;
+}
+
+.mermaid-tile .c4-shape {
+  --node-color: var(--status-info);
+  --node-fill: var(--status-info-bg);
+}
+.mermaid-tile .c4-person {
+  --node-color: var(--status-positive);
+  --node-fill: var(--status-positive-bg);
+}
+.mermaid-tile .c4-external {
+  --node-color: var(--text-tertiary);
+  --node-fill: var(--surface-sunken);
+}
+.mermaid-tile .c4-shape :is(.label-container, .label-container > *) {
+  fill: var(--node-fill) !important;
+  stroke: var(--node-color) !important;
+}
+.mermaid-tile .c4-shape text {
+  fill: var(--text-primary) !important;
+}
+
+/* Mermaid gives C4 relationship text a fixed grey and draws it over
+   the connector. Keep a little clear space around the letters. */
+.mermaid-tile svg[aria-roledescription="c4"] line {
+  stroke: var(--text-tertiary);
+}
+.mermaid-tile svg[aria-roledescription="c4"] text[dominant-baseline] {
+  fill: var(--text-primary);
+  stroke: var(--surface-card);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+/* Apply opacity once to the group so that crossing links do not
+   accumulate colour. Multiplication hides flows on dark paper. */
+.mermaid-tile svg[aria-roledescription="sankey"] .links {
+  stroke-opacity: 1;
+  opacity: 0.42;
+}
+.mermaid-tile svg[aria-roledescription="sankey"] .link {
+  mix-blend-mode: normal !important;
+}
+.mermaid-tile svg[aria-roledescription="sankey"] .node-labels text {
+  fill: var(--text-primary);
 }

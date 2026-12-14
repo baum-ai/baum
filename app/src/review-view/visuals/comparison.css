@@ -1,0 +1,202 @@
+.compare {
+  --compare-gap: clamp(1.6rem, 4cqi, 2.7rem);
+}
+.compare :is(ol, ul) {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.compare-lists,
+.compare-heads,
+.compare-rows li {
+  display: grid;
+  grid-template-columns: repeat(var(--compare-count), minmax(0, 1fr));
+  column-gap: var(--compare-gap);
+}
+.compare [data-tone] {
+  --ink: var(--text-tertiary);
+}
+.compare [data-tone="new"] {
+  --ink: var(--viz-accent);
+}
+.compare [data-tone="good"] {
+  --ink: var(--status-positive);
+}
+.compare :is([data-tone="bad"], [data-tone="missing"]) {
+  --ink: var(--status-critical);
+}
+.compare-heading {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  font-size: var(--text-base);
+  line-height: 1.3;
+  font-weight: 620;
+  color: var(--text-primary);
+  border-bottom: 0.14rem solid color-mix(in srgb, var(--ink) 68%, transparent);
+  padding: 0.65rem 0.2rem;
+  text-wrap: pretty;
+}
+
+.compare-heading-arrow {
+  position: absolute;
+  left: 100%;
+  width: var(--compare-gap);
+  text-align: center;
+  color: var(--viz-subtle);
+}
+.compare-list {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+}
+.compare-lists[data-align] .compare-list {
+  grid-row: span calc(var(--compare-rows) + 1);
+}
+.compare-lists[data-align] ul {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span var(--compare-rows);
+}
+.compare-list li,
+.compare-cell {
+  padding: 0.56rem 0.2rem;
+  line-height: 1.32;
+  position: relative;
+  text-wrap: pretty;
+}
+.compare-list li + li,
+.compare-rows li + li {
+  border-top: 1px solid var(--viz-rule);
+}
+.compare-list li {
+  padding-left: 1.1rem;
+}
+.compare-list li:not(.compare-shared)::before {
+  content: "";
+  width: 0.36rem;
+  height: 0.36rem;
+  position: absolute;
+  top: 1.06rem;
+  left: 0.2rem;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.compare-list [data-same]::before {
+  content: "=";
+  background: none;
+  top: 0.54rem;
+  left: 0;
+  color: var(--text-secondary);
+}
+.compare-key {
+  padding: 0.45rem 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.compare-title {
+  font-weight: 520;
+}
+.compare-note {
+  margin-top: 0.16rem;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.compare [data-same],
+.compare-list[data-tone="muted"] {
+  color: var(--viz-quiet);
+}
+.compare-rows li:hover {
+  background: var(--viz-faint);
+}
+.compare-field {
+  position: absolute;
+  clip-path: inset(50%);
+  height: 1px;
+  width: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.compare-arrow {
+  position: absolute;
+  right: 100%;
+  top: 0.55rem;
+  text-align: center;
+  width: var(--compare-gap);
+  color: var(--viz-subtle);
+}
+.compare-change {
+  display: inline;
+  float: left;
+  font-size: var(--text-xs);
+  margin-right: 0.45rem;
+  line-height: 1.625;
+  font-weight: 600;
+  color: var(--viz-accent);
+}
+.compare-change.removed {
+  color: var(--viz-critical);
+}
+.compare-empty {
+  color: var(--viz-subtle);
+}
+@container viz (width < 38rem) {
+  .compare-lists[data-many] {
+    display: block;
+  }
+  .compare-lists[data-many] .compare-list,
+  .compare-lists[data-many] .compare-list ul {
+    display: block;
+  }
+  .compare-lists[data-many] .compare-heading-arrow {
+    display: none;
+  }
+  .compare-rows[data-many] .compare-heads {
+    display: none;
+  }
+  .compare-rows[data-many] li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compare-rows[data-many] .compare-field {
+    clip-path: none;
+    clip: auto;
+    margin: 0;
+    position: static;
+    white-space: normal;
+    display: block;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    margin-bottom: 0.24rem;
+  }
+  .compare-rows[data-many] .compare-arrow {
+    display: none;
+  }
+}
+
+.compare-list .compare-shared {
+  padding: 0.42rem 0.2rem;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.compare-cell [data-mark] {
+  --hint: var(--ink);
+  color: inherit;
+  background: color-mix(in srgb, var(--hint) 14%, transparent);
+  box-shadow: inset 0 -0.09rem color-mix(in srgb, var(--hint) 74%, transparent);
+  padding-inline: 0.09rem;
+  text-decoration: none;
+  box-decoration-break: clone;
+}
+.compare-cell mark[data-mark] {
+  --hint: var(--viz-accent);
+}
+.compare-cell del[data-mark] {
+  --hint: var(--status-critical);
+}
+.compare-cell ins[data-mark] {
+  --hint: var(--viz-accent);
+}

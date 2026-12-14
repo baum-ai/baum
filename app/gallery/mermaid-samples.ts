@@ -18,6 +18,121 @@ export function mermaidExamples(reference: string): string[] {
     .map((block) => block.replace(/^\n/, "").replace(/\n+$/, ""));
 }
 
+/** These chart types use their own colours for labels, series or
+ * shapes, so a flowchart alone doesn't exercise their palette. */
+const charts = [
+  [
+    "gantt",
+    "Release stages",
+    `gantt
+  dateFormat YYYY-MM-DD
+  section Release
+  Prepare :done, a, 2026-06-01, 3d
+  Verify :active, b, after a, 3d
+  Publish :c, after b, 3d`,
+  ],
+  [
+    "gantt_short",
+    "A three-day release",
+    `gantt
+  dateFormat YYYY-MM-DD
+  section Release
+  Prepare :done, a, 2026-06-01, 1d
+  Verify :active, b, after a, 1d
+  Publish :c, after b, 1d`,
+  ],
+  [
+    "packet",
+    "Header fields",
+    `packet
+  0-15: "ID"
+  16-31: "Type"
+  32-63: "Length"`,
+  ],
+  [
+    "packet_flags",
+    "Flags and offsets",
+    `packet
+  0-31: "Message ID"
+  32-63: "Packet number"
+  64-95: "Acknowledgement"
+  96-99: "Offset"
+  100-103: "Reserved"
+  104: "C"
+  105: "E"
+  106: "U"
+  107: "A"
+  108: "P"
+  109: "R"
+  110: "S"
+  111: "F"
+  112-127: "Window"`,
+  ],
+  [
+    "pie",
+    "Where time goes",
+    `pie
+  "Read" : 35
+  "Check" : 40
+  "Comment" : 25`,
+  ],
+  [
+    "git",
+    "Merge the draft",
+    `gitGraph
+  commit id: "First"
+  branch draft
+  commit id: "Change"
+  checkout main
+  merge draft`,
+  ],
+  [
+    "mindmap",
+    "Review actions",
+    `mindmap
+  root((Review))
+    Draft
+      Save
+    Ready
+      Share`,
+  ],
+  [
+    "c4",
+    "Who uses the reader",
+    `C4Context
+  Person(user, "User", "Opens a review")
+  System(reader, "Reader", "Shows drafts")
+  Rel(user, reader, "Reads")`,
+  ],
+  [
+    "sankey",
+    "Where the work goes",
+    `sankey-beta
+
+Draft,Check,4
+Draft,Read,5
+Check,Merge,2
+Read,Merge,1`,
+  ],
+  [
+    "xy",
+    "Reviews per day",
+    `xychart-beta
+  x-axis [Mon, Tue, Wed, Thu]
+  y-axis "Submissions" 0 --> 10
+  bar [1,5,8,4]
+  line [1,4,6,3]`,
+  ],
+  [
+    "radar",
+    "Work per phase",
+    `radar-beta
+  axis a["Setup"], b["Testing"], c["Writing"]
+  curve p["Alpha"]{1, 4, 2}
+  curve q["Beta"]{2, 2, 1}`,
+  ],
+] as const;
+
 /** The mermaid samples: the hand-written ones and each example of the
  *  reference, which the gallery and the browser test (e2e/mermaid-tiles)
  *  draw, so the reference shows only what draws. */
@@ -39,6 +154,16 @@ export function mermaidSamples(reference: string): Sample[] {
     mermaidMaximal,
     mermaidBroken,
     mermaidInvalid,
+    ...charts.map(
+      ([name, title, mermaid]): Sample => ({
+        id: `dg_mermaid_${name}`,
+        type: "mermaid",
+        title,
+        placement: SECTION,
+        data: { source: [], mermaid },
+        expect: "valid",
+      }),
+    ),
     ...examples,
   ];
 }

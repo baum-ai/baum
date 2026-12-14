@@ -616,6 +616,22 @@ func TestFromV1CarriesNoLibraryTiles(t *testing.T) {
 	}
 }
 
+func TestFillCodeKeepsTheTextButDoesNotHighlightDelimiters(t *testing.T) {
+	const id = "h_000000000001"
+	h := bundle.Hunk{ID: id, Patch: "@@ -20,1 +20,5 @@\n-old\n+start\n+  if ok {\n+    run()\n+  }\n+\n"}
+	data, err := json.Marshal(CodeData{Hunk: id, Lines: []int{21, 24}, Focus: []int{20, 22, 23, 24, 25, 22}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tile := Tile{Type: TypeCode, Data: data}
+	fillCode(&tile, map[string]bundle.Hunk{id: h})
+	var got CodeData
+	if err := json.Unmarshal(tile.Data, &got); err != nil || tile.State != TileReady ||
+		!slices.Equal(got.Focus, []int{22}) || got.Text != "  if ok {\n    run()\n  }\n" {
+		t.Fatalf("got %s, %v, %v", tile.Data, tile.State, err)
+	}
+}
+
 func TestFocusWithin(t *testing.T) {
 	if got := FocusWithin([]int{9, 4, 4, 30, 5, 6, 7}, 4, 10); !slices.Equal(got, []int{4, 5, 6, 7, 9}) {
 		t.Errorf("focus %v", got)

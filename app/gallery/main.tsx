@@ -13,9 +13,8 @@ const render = (Page: typeof Gallery) =>
   );
 render(Gallery);
 
-// Editing a diagram component, flow.css or the samples replaces the modules
-// in place and draws the page again with them, without a reload: the
-// controls live in the address, so the page comes back as it was.
+// Edits to a diagram, its styles or the samples redraw the gallery.
+// The address preserves the controls across reloads.
 if (import.meta.hot) {
   import.meta.hot.accept("./gallery", (next) => {
     if (next) render(next.Gallery as typeof Gallery);

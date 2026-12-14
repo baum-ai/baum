@@ -344,7 +344,12 @@ export function resolveRefs(
         const lines = Array.isArray(citation.lines)
           ? ([citation.lines[0], citation.lines[1]] as [number, number])
           : null;
-        const range = lines ?? hunk.new_range;
+        // A diff stores [start, count]. The kit and explicit citations
+        // both use [first, last]. A deletion may have no new lines.
+        const [start, count] = hunk.new_range ?? [];
+        const whole: [number, number] | null =
+          start > 0 && count > 0 ? [start, start + count - 1] : null;
+        const range = lines ?? whole;
         const label =
           range && range[0] > 0
             ? `${baseName(hunk.path)}:${range[0] === range[1] ? range[0] : `${range[0]}–${range[1]}`}`
@@ -354,7 +359,7 @@ export function resolveRefs(
           ...(hunk.old_path ? { old_path: hunk.old_path } : {}),
           change: hunk.change,
           role: hunk.role,
-          range: hunk.new_range,
+          range: whole,
           additions: hunk.additions,
           deletions: hunk.deletions,
         };

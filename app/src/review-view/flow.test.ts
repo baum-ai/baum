@@ -1,40 +1,73 @@
 import { describe, expect, it } from "vitest";
-import { flowFit } from "./native-tiles";
+import { stationWidths } from "./visuals/path";
+import { branchOffsets, flowMap, pathMap } from "./visuals/routes";
 
-// The rem each column count first lays out across and with its labels. Before
-// FlowDiagram measured its width, flow.css had a rule for each of 28, 32, 36,
-// 40, 44, 48, 52, 56, 64 and 72rem and a flow asked for the first one that was
-// at least 8.5 a column (across) or 9 a column and 6 for the labels. The rule
-// sizes are not kept: a flow now switches at exactly what it asks for.
-const ASKS: [columns: number, across: number, labels: number | null][] = [
-  [1, 28, 28],
-  [2, 28, 28],
-  [3, 28, 33],
-  [4, 34, 42],
-  [5, 42.5, 51],
-  [6, 51, 60],
-  [7, 59.5, 69],
-  [8, 68, null],
-  [9, 72, null],
-  [14, 72, null],
-];
+const steps = ["A", "B", "C", "D", "E", "F"].map((title) => ({ title }));
 
-describe("flowFit", () => {
-  it.each(ASKS)("%i columns switch at the width they ask for", (columns, across, labels) => {
-    const at = (rem: number) => flowFit(columns, true, rem);
-    expect(at(across - 0.01).across).toBe(false);
-    expect(at(across).across).toBe(true);
-    if (labels === null) {
-      expect(at(200).labels).toBe(false);
-      return;
-    }
-    expect(at(labels - 0.01).labels).toBe(false);
-    expect(at(labels).labels).toBe(true);
-    expect(at(labels).across).toBe(true);
+describe("mapping recorded flow lanes", () => {
+  it("keeps the main order, sorts branches by their origin and does not invent parents", () => {
+    const branch = (label: string, from?: number) => ({ label, from, steps: [{ title: label }] });
+    const result = flowMap({
+      source: [],
+      lanes: [
+        { steps },
+        branch("last", 6),
+        branch("side"),
+        branch("first", 1),
+        branch("also first", 1),
+      ],
+    });
+    expect(result.tracks.map((each) => each.label)).toEqual([undefined, "side"]);
+    expect(result.tracks[0]?.steps).toEqual(steps);
+    expect(result.branches.map((each) => each.label)).toEqual(["first", "also first", "last"]);
+  });
+  it.each([-1, 0, 1.5, 7])("keeps a lane with a missing origin (%i) separate", (from) => {
+    const result = flowMap({ source: [], lanes: [{ steps }, { steps, from }] });
+    expect(result.tracks).toHaveLength(2);
+    expect(result.branches).toHaveLength(0);
+  });
+});
+
+describe("aligning branches beside their origins", () => {
+  it("fits the available space and keeps independent labels at their steps", () => {
+    expect(branchOffsets([-20, 24, 63, 192], 120)).toEqual([0, 24, 63, 120]);
+    expect(branchOffsets([55, 75], 0)).toEqual([0, 0]);
   });
 
-  it("stays a list under 28rem and without lane labels has no label column", () => {
-    expect(flowFit(1, true, 27.9)).toEqual({ across: false, labels: false });
-    expect(flowFit(2, false, 100)).toEqual({ across: true, labels: false });
+  it("keeps crowded exits together and leaves the next one alone", () => {
+    expect(branchOffsets([105, 75, 30, 94], 100)).toEqual([70, 70, 70, 94]);
+    expect(branchOffsets([50, 90, 0, 10], 100)).toEqual([37.5, 37.5, 37.5, 37.5]);
+  });
+});
+
+describe("path layout", () => {
+  it("allows more room for a long name without widening all the other stops", () => {
+    const [one, two, three] = stationWidths([
+      { title: "Read" },
+      { title: "MaxVolumeClaimSize" },
+      { title: "Write" },
+    ]);
+    expect(two).toBeGreaterThan(one!);
+    expect(three).toBe(one);
+  });
+  it("keeps overlapping skips separate with both exact endpoints", () => {
+    const skips = [
+      { from: 1, to: 5, label: "outer" },
+      { from: 2, to: 4, label: "inner" },
+      { from: 4, to: 6, label: "next" },
+    ];
+    const data = pathMap({
+      source: [],
+      steps,
+      skips,
+      exits: [{ after: 2, label: "error", outcome: "stop" }],
+    });
+    expect(data.branches.map((branch) => branch.label)).toEqual([
+      "outer",
+      "error",
+      "inner",
+      "next",
+    ]);
+    expect(data.branches.flatMap((branch) => (branch.skip ? [branch.skip] : []))).toEqual(skips);
   });
 });

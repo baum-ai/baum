@@ -141,6 +141,25 @@ func (prompts) ReviewV2Instructions(context.Context, string) (agent.ReviewV2Prom
 		Natives: map[string]string{"flow": "FLOW", "table": "TABLE", "columns": "COLUMNS", "sequence": "SEQUENCE"}, Overview: "OVERVIEW"}, nil
 }
 
+func TestTileSharesOnlyNeighbouringQuestions(t *testing.T) {
+	o := &orchestration{tiles: []reviewv2.Tile{
+		{ID: "tl_trip", Owner: reviewv2.OwnerOverview, Shows: "What gets delivered?"},
+		{ID: "tl_wait", Owner: "sec_retries", Shows: "How long is the wait?"},
+		{ID: "tl_retry", Owner: "sec_retries", Shows: "Which errors stop retries?", Title: "An earlier title"},
+		{ID: "tl_store", Owner: "sec_storage", Shows: "Where does it go?"},
+	}}
+	b := o.nativeBrief(o.tiles[1], "sec_retries")
+	if b["overview_shows"] != o.tiles[0].Shows || b["shows"] != o.tiles[1].Shows {
+		t.Fatalf("wrong brief: %v", b)
+	}
+	if peers, ok := b["alongside"].([]string); !ok || !slices.Equal(peers, []string{o.tiles[2].Shows}) {
+		t.Fatalf("expected only the second question in the section: %v", b)
+	}
+	if _, ok := o.nativeBrief(o.tiles[3], "sec_storage")["alongside"]; ok {
+		t.Fatal("unrelated section received a neighbouring question")
+	}
+}
+
 const mapReplyJSON = `{"change_kind":"feature","sections":[
  {"id":"sec_retry","title":"Retry failed jobs","kind":"logical","hunks":["` + hunkA + `","` + hunkB + `"],"gist":"Failed jobs retry with a growing wait.","scope":null,"level":3,
   "level_reasons":[{"text":"Every job goes through the retry path.","cites":[{"type":"hunk","id":"` + hunkA + `","lines":null}]}]},
@@ -188,7 +207,7 @@ const overviewReplyJSON = `{"summary":"Failed jobs now retry and land in a dead-
 func fullFake() *fake {
 	f := newFake()
 	f.reply("map", mapReplyJSON)
-	f.reply("section-sec-retry", sectionReplyJSON(`[{"id":"tl_backoff","shows":"How long each attempt waits.","cites":[{"type":"hunk","id":"`+hunkA+`","lines":null}],"drop":false,"reason":null}]`))
+	f.reply("section-sec-retry", sectionReplyJSON(`[{"id":"tl_backoff","shows":"How long each attempt waits.","cites":[{"type":"hunk","id":"`+hunkA+`","lines":[12,14]}],"drop":false,"reason":null}]`))
 	f.reply("section-sec-api", sectionReplyJSON(`[{"id":"tl_check","shows":"The role check","cites":[{"type":"hunk","id":"`+hunkC+`","lines":[6,9]}],"focus":[12,7],"drop":false,"reason":null}]`))
 	f.reply("context", contextReplyJSON)
 	f.reply("tile-tl-path", flowReply)
@@ -208,6 +227,42 @@ func testRun(t *testing.T, f *fake) Run {
 		Budgets:       agent.Budgets{MaxProviderAttempts: 1, MaxRepairAttempts: 1},
 		Registry:      NewRegistry(nil),
 		CompleteInput: reviewv2.CompleteInput{Bundle: encoded, Version: 1},
+	}
+}
+
+func TestDiagramSources(t *testing.T) {
+	registry := NewRegistry(nil)
+	kind, _ := registry.Get("table")
+	facts := newFacts(testBundle(), nil)
+	const cites = `[{"type":"hunk","id":"` + hunkB + `","lines":[31,35]},"` + hunkA + `",{"type":"hunk","id":"` + hunkC + `","lines":[10,15]}]`
+	drawing := strings.Replace(tableReply, `["`+hunkA+`"]`, cites, 1)
+	validates(t, "table with specific sources", kind.Schema, drawing)
+	brief := []reviewv2.Anchor{reviewv2.HunkAnchor(hunkA, []int{12, 14}), reviewv2.HunkAnchor(hunkB, []int{4, 10})}
+	tile, why := checkNative([]byte(drawing), "table", brief, facts, false)
+	if why != "" {
+		t.Fatal(why)
+	}
+	// B has a more specific address from the diagram. A keeps the
+	// section's address. C ends after the hunk, so open the whole hunk.
+	want := []reviewv2.Anchor{
+		reviewv2.HunkAnchor(hunkB, []int{31, 35}),
+		reviewv2.HunkAnchor(hunkA, []int{12, 14}),
+		reviewv2.HunkAnchor(hunkC, nil),
+	}
+	if !slices.EqualFunc(tile.Cites, want, func(a, b reviewv2.Anchor) bool { return string(a) == string(b) }) {
+		t.Errorf("diagram cites %s, want %s", tile.Cites, want)
+	}
+}
+
+func TestDiagramRanges(t *testing.T) {
+	got := diagramRanges([]reviewv2.Anchor{
+		reviewv2.HunkAnchor(hunkA, []int{11, 12}),
+		reviewv2.HunkAnchor(hunkB, []int{7, 8}),
+		reviewv2.HunkAnchor(hunkA, []int{15, 19}),
+		reviewv2.HunkAnchor(hunkC, nil),
+	})
+	if !slices.Equal(got[hunkB], []int{7, 8}) || got[hunkA] != nil || got[hunkC] != nil || got[hunkD] != nil {
+		t.Errorf("diagram ranges = %v", got)
 	}
 }
 
@@ -265,6 +320,15 @@ func TestGenerateWritesEveryLevel(t *testing.T) {
 	var code reviewv2.CodeData
 	if err := json.Unmarshal(byID["tl_check"].Data, &code); err != nil || code.Hunk != hunkC || !slices.Equal(code.Lines, []int{6, 9}) || !slices.Equal(code.Focus, []int{7}) || byID["tl_check"].Title != "The role check" {
 		t.Errorf("code tile: %s %q", byID["tl_check"].Data, byID["tl_check"].Title)
+	}
+	if req := f.requests["tile-tl-backoff"].Prompt; !strings.Contains(req, `"overview_shows":"The path of a failed job."`) || !strings.Contains(req, `"owner":"sec_retry"`) {
+		t.Error("the section diagram did not receive the main diagram's brief and its own placement")
+	}
+	if req := f.requests["tile-tl-path"].Prompt; strings.Contains(req, "overview_shows") || !strings.Contains(req, `"owner":"overview"`) {
+		t.Error("the main diagram should get the map and its own placement")
+	}
+	if got := byID["tl_backoff"].Cites; len(got) != 1 || string(got[0]) != string(reviewv2.HunkAnchor(hunkA, []int{12, 14})) {
+		t.Errorf("the diagram lost its section's line range: %s", got)
 	}
 	if byID["tl_backoff"].Shows != "How long each attempt waits." {
 		t.Errorf("the section did not sharpen the brief: %q", byID["tl_backoff"].Shows)
@@ -658,6 +722,157 @@ func TestLabels(t *testing.T) {
 	for in, want := range map[string]string{"sec_retry": "section-sec-retry", "sec__x_": "section-sec-x", "": "section"} {
 		if got := label("section", in); got != want {
 			t.Errorf("label(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSectionInputSeparatesCaveats(t *testing.T) {
+	caveat := reviewv2.Block{Type: reviewv2.BlockNote, Kind: "caveat", Title: "Receipt", Text: "The carrier can ignore the request."}
+	sections := []reviewv2.Section{{ID: "sec_deliveries", Body: []reviewv2.Block{
+		{Type: reviewv2.BlockProse, Text: "The app requests a receipt."},
+		caveat,
+		{Type: reviewv2.BlockNote, Kind: "unchanged", Text: "The app still saves the tracking number."},
+	}}}
+	_, line, _ := strings.Cut(sectionsText(sections), "\n")
+	var got struct {
+		Body    []string
+		Caveats []reviewv2.Block
+	}
+	if err := json.Unmarshal([]byte(line), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Caveats) != 1 || got.Caveats[0].Text != caveat.Text || got.Caveats[0].Title != caveat.Title {
+		t.Fatalf("caveats = %+v", got.Caveats)
+	}
+	if !slices.Equal(got.Body, []string{"prose: The app requests a receipt.", "note (unchanged): The app still saves the tracking number."}) {
+		t.Errorf("body = %v", got.Body)
+	}
+}
+
+func TestRepairAnUnfinishedRisk(t *testing.T) {
+	facts := newFacts(testBundle(), nil)
+	section := reviewv2.Section{ID: "sec_retry", Kind: reviewv2.KindLogical, Hunks: []string{hunkA, hunkB}}
+	var reply sectionReply
+	if err := json.Unmarshal([]byte(sectionReplyJSON("[]")), &reply); err != nil {
+		t.Fatal(err)
+	}
+	check := func(text string, last bool) (sectionResult, string) {
+		t.Helper()
+		reply.Risks[0].Text = text
+		raw, err := json.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return checkSection(raw, section, nil, nil, nil, map[string]bool{}, facts, NewRegistry(nil), last, false)
+	}
+	// A small overrun would otherwise be cut at a word and accepted.
+	long := "Jobs retry at once. " + strings.Repeat("When the cap is zero ", 13) + "the wait never grows."
+	if _, found := check(long, false); !strings.Contains(found, "/risks/0/text: would end mid-sentence") {
+		t.Errorf("first pass got %q", found)
+	}
+	if got, found := check(long, true); found != "" || len(got.Risks) != 1 || !strings.HasSuffix(got.Risks[0].Text, "…") || len(got.Risks[0].Cites) != 1 {
+		t.Errorf("last pass got %q and risks %+v", found, got.Risks)
+	}
+	for _, text := range []string{"A cap of zero causes immediate retries.", "A job name can already end in …"} {
+		if got, found := check(text, false); found != "" || len(got.Risks) != 1 || got.Risks[0].Text != text {
+			t.Errorf("want unchanged %q, got %q and risks %+v", text, found, got.Risks)
+		}
+	}
+}
+
+func TestRepairAnUnfinishedPoint(t *testing.T) {
+	facts := newFacts(testBundle(), nil)
+	section := reviewv2.Section{ID: "sec_retry", Kind: reviewv2.KindLogical, Hunks: []string{hunkA, hunkB}}
+	check := func(text string, last bool) (sectionResult, string) {
+		raw := strings.Replace(sectionReplyJSON("[]"), "A failed handler schedules a **retry**.", text, 1)
+		return checkSection([]byte(raw), section, nil, nil, nil, map[string]bool{}, facts, NewRegistry(nil), last, false)
+	}
+	// A short first sentence followed by a condition too long to fit.
+	long := "Retries stop. " + strings.Repeat("At the **configured** limit ", 6) + "the worker gives up."
+	if _, found := check(long, false); !strings.Contains(found, "/body/1/items/0/text: would end mid-sentence") {
+		t.Errorf("first pass got %q", found)
+	}
+	got, found := check(long, true)
+	if found != "" || len(got.Body) < 2 || len(got.Body[1].Items) == 0 {
+		t.Fatalf("last pass got %q and body %+v", found, got.Body)
+	}
+	point := got.Body[1].Items[0]
+	if !strings.Contains(point.Text, "…") || len(point.Cites) != 1 || strings.Count(point.Text, "**")%2 != 0 {
+		t.Errorf("lost truncation mark, cite or inline formatting: %+v", point)
+	}
+	if _, found := check("The log already ends in an ellipsis…", false); found != "" {
+		t.Errorf("a literal ellipsis asked for repair: %q", found)
+	}
+}
+
+func TestRepairAnUnfinishedContext(t *testing.T) {
+	facts := newFacts(testBundle(), nil)
+	long := "The queue retries " + strings.Repeat("failed deliveries ", 17) + "when there is room."
+	reply := []byte(strings.Replace(contextReplyJSON, "The job queue runs background work.", long, 1))
+	if _, found := checkContext(reply, facts, false); !strings.Contains(found, "/area/text: would end mid-sentence") {
+		t.Errorf("first pass got %q", found)
+	}
+	for _, tc := range []struct {
+		reply []byte
+		cut   bool
+	}{{[]byte(contextReplyJSON), false}, {reply, true}} {
+		got, found := checkContext(tc.reply, facts, true)
+		if found != "" || got == nil || strings.HasSuffix(got.Area.Text, "…") != tc.cut || !slices.Equal(got.Area.Files, []string{"queue/retry.go"}) {
+			t.Errorf("last pass got %q and context %+v", found, got)
+		}
+	}
+}
+
+func TestRepairAnUnfinishedVerdict(t *testing.T) {
+	sections := []reviewv2.Section{{ID: "sec_api"}}
+	long := "A retry after a timeout can process the same request twice because the new claim always creates a different identifier per attempt."
+	reply := []byte(strings.Replace(overviewReplyJSON, "Check who may requeue before merging.", long, 1))
+	facts := newFacts(testBundle(), nil)
+	if _, found := checkOverview(reply, facts, sections, nil, false); !strings.Contains(found, "/verdict/text: would end mid-sentence") {
+		t.Errorf("first pass got %q", found)
+	}
+	if got, found := checkOverview(reply, facts, sections, nil, true); found != "" || got.Verdict == nil || !strings.HasSuffix(got.Verdict.Text, "…") || len(got.Verdict.Points) != 2 {
+		t.Errorf("last pass got %q and verdict %+v", found, got.Verdict)
+	}
+}
+
+func TestDiffStatsAndBehaviouralLimits(t *testing.T) {
+	for _, text := range []string{
+		"Adds 4 new files.",
+		"The patch changes 2,400 lines.",
+		"13 files modified",
+	} {
+		c := &checker{}
+		c.copyRules("/summary", text)
+		if !strings.Contains(c.String(), "size of the patch") {
+			t.Errorf("missed diff statistics in %q", text)
+		}
+	}
+	for _, text := range []string{
+		"Reviews stop above 10,000 changed lines.",
+		"The map gets another minute per 4,000 lines.",
+		"The picker accepts at most 50 files.",
+		"10,000 lines",
+	} {
+		c := &checker{}
+		c.copyRules("/summary", text)
+		if len(c.findings) != 0 {
+			t.Errorf("rejected a limit in %q: %s", text, c.String())
+		}
+	}
+}
+
+func TestCleanPreservesLiteralMarkers(t *testing.T) {
+	for input, want := range map[string]string{
+		"Raw ** and backticks are gone.":                "Raw ** and backticks are gone.",
+		"No stray **.":                                  "No stray **.",
+		"a ** b and c ** d":                             "a ** b and c ** d",
+		"Use **x** and __two words__.":                  "Use x and two words.",
+		"Keep `__init__` and `**/*.go` in **code**.":    "Keep `__init__` and `**/*.go` in code.",
+		"\t[**Open**](https://example.org)\nnow.\u200b": "Open now.",
+	} {
+		if got := clean(input); got != want {
+			t.Errorf("clean(%q) = %q, want %q", input, got, want)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/baum-ai/baum/reviewv2"
 	"github.com/baum-ai/baum/schema"
 	"github.com/baum-ai/baum/tiles"
+	"github.com/baum-ai/baum/tiles/library"
 )
 
 func servedDocument(t *testing.T, s Served) reviewv2.Document {
@@ -152,4 +153,60 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestServeOffersBothLayoutsForVerifiedEarlierLibraryTiles(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "reviewv2", "testdata", "v1.v2.golden.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved reviewv2.Document
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	s := Serve(raw, nil, nil, tiles.Options{})
+	doc := servedDocument(t, s)
+	for _, name := range []string{"schema_change", "api_change"} {
+		before := servedTile(saved, name)
+		after := servedTile(doc, name)
+		if before == nil || after == nil || !jsonEqual(before.Data, after.Data) {
+			t.Fatalf("%s data changed", name)
+		}
+		var original, served struct {
+			Digest  string
+			Reader  string `json:"reader_digest"`
+			Builtin bool
+		}
+		if json.Unmarshal(before.Definition, &original) != nil || json.Unmarshal(after.Definition, &served) != nil {
+			t.Fatal(name)
+		}
+		current, _ := library.Get(name)
+		if !served.Builtin || original.Digest != served.Digest || served.Reader != current.Definition.Digest || served.Digest == served.Reader {
+			t.Errorf("%s layouts %+v", name, served)
+		}
+		for _, digest := range []string{served.Digest, served.Reader} {
+			if _, ok := FrameRegistry().Get(digest); !ok {
+				t.Error("missing frame", digest)
+			}
+		}
+		var registered Frames
+		for _, result := range []json.RawMessage{
+			registered.reviewDefinition(before.Definition, json.RawMessage(`{}`), true),
+			registered.reviewDefinition(before.Definition, before.Data, false),
+			registered.reviewDefinition(current.Encoded, before.Data, true),
+			registered.reviewDefinition(json.RawMessage(`{"builtin":true,"reader_digest":"forged"}`), before.Data, true),
+		} {
+			if bytes.Contains(result, []byte(`"reader_digest"`)) {
+				t.Fatal("an incompatible, pending, current or untrusted tile got a second layout")
+			}
+		}
+		if len(registered) != 0 {
+			t.Error("unexpected extra frames")
+		}
+	}
+}
+
+func jsonEqual(a, b json.RawMessage) bool {
+	var first, second bytes.Buffer
+	return json.Compact(&first, a) == nil && json.Compact(&second, b) == nil && bytes.Equal(first.Bytes(), second.Bytes())
 }

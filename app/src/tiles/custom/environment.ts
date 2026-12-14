@@ -1,3 +1,4 @@
+import { THEME_TOKENS, tileThemeMessage } from "../../theme";
 import { desktopShell, type DesktopWindow } from "../../desktop/native";
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 
@@ -32,21 +33,38 @@ export function framesAllowedHere(win: DesktopWindow = window): boolean {
 export const NOT_IN_THIS_SHELL =
   "Custom tiles aren't available in this version of the desktop app yet.";
 
-export type Theme = "light" | "dark";
+const fallback = tileThemeMessage({ base: "light", tokens: {} });
+let lastTheme = fallback;
 
-const themeNow = (): Theme =>
-  document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+/** Only inline palette overrides cross the frame boundary. The kit has
+ * the same palette recipes, so removing an override restores its default.
+ * Reuse the snapshot across frames and unrelated root style changes. */
+function themeNow() {
+  const root = document.documentElement;
+  const base = root.dataset.theme === "dark" ? "dark" : "light";
+  const tokens: Record<string, string> = {};
+  let changed = lastTheme.theme !== base;
+  for (const key of THEME_TOKENS) {
+    const value = root.style.getPropertyValue(key).trim();
+    if (value) tokens[key] = value;
+    if (tokens[key] !== lastTheme.tokens[key]) changed = true;
+  }
+  if (changed) lastTheme = tileThemeMessage({ base, tokens });
+  return lastTheme;
+}
 
 function watchTheme(changed: () => void) {
   const observer = new MutationObserver(changed);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme", "style"],
+  });
   return () => observer.disconnect();
 }
 
-/** The app's own theme (its `data-theme`, set from the reader's setting),
- *  followed live. Not `prefers-color-scheme`, which is the system's. */
-export function useAppTheme(): Theme {
-  return useSyncExternalStore(watchTheme, themeNow, () => "light");
+/** The applied theme includes previews and can change within one base. */
+export function useAppTheme() {
+  return useSyncExternalStore(watchTheme, themeNow, () => fallback);
 }
 
 /** At most this many frames are mounted at once; more wait their turn. */

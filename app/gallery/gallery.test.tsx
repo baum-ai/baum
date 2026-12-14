@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import composition from "../../schema/composition-2.json" with { type: "json" };
 import review2 from "../../schema/review-2.json" with { type: "json" };
 import { REVIEW_1303 } from "../src/review-view/fixture-1303";
-import { NATIVE } from "../src/review-view/native-tiles";
+import { nativeType } from "../src/review-view/native-tiles";
 import { Gallery, verdict } from "./gallery";
 import { CODE_SAMPLES, SAMPLES } from "./samples";
 
@@ -243,7 +243,7 @@ describe("the samples", () => {
   it.each(valid.map((sample) => [sample.id, sample] as const))(
     "%s passes the page's check and the schemas' bounds",
     (_, sample) => {
-      expect(NATIVE[sample.type]?.valid(sample.data)).toBe(true);
+      expect(nativeType(sample.type)?.valid(sample.data)).toBe(true);
       expect(verdict(sample.type, sample.data)).toEqual({ valid: true });
       expect(boundsProblems(sample)).toEqual([]);
     },
@@ -252,7 +252,7 @@ describe("the samples", () => {
   it.each(invalid.map((sample) => [sample.id, sample] as const))(
     "%s fails, with a reason",
     (_, sample) => {
-      expect(NATIVE[sample.type]?.valid(sample.data) ?? false).toBe(false);
+      expect(nativeType(sample.type)?.valid(sample.data) ?? false).toBe(false);
       expect(verdict(sample.type, sample.data).reason).toBeTruthy();
     },
   );
@@ -303,9 +303,11 @@ describe("the gallery", () => {
     expect(fixture?.querySelectorAll('[data-testid="gallery-entry"]').length).toBeGreaterThan(0);
     expect(entries.length).toBeGreaterThanOrEqual(SAMPLES.length);
     // The page's own drawing: a flow's lanes, a sequence's actors, a table.
-    expect(page_.querySelector('[data-tile="dg_flow_checkout"] [data-lane]')).not.toBeNull();
+    expect(
+      page_.querySelector('[data-tile="dg_flow_checkout"] [data-diversion="4"]'),
+    ).not.toBeNull();
     expect(page_.querySelector('[data-tile="dg_table_limits"] table')).not.toBeNull();
-    expect(page_.textContent).toContain("Show all 12 rows");
+    expect(page_.textContent).toMatch(/Show \d+ more rows/);
     // An invalid one as the page draws it, with the reason beside it.
     const broken = page_.querySelector<HTMLElement>('[data-tile="dg_flow_invalid"]');
     expect(broken?.textContent).toContain("This tile's content couldn't be read.");
@@ -331,16 +333,18 @@ describe("the gallery", () => {
       "fetch",
       vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
     );
-    const page_ = await page("?type=sequence");
+    const page_ = await page("?type=sequence&width=narrow");
     const entries = [...page_.querySelectorAll<HTMLElement>('[data-testid="gallery-entry"]')];
     expect(entries.length).toBeGreaterThan(0);
     expect(entries.every((entry) => entry.dataset.type === "sequence")).toBe(true);
-    for (const entry of entries)
-      expect(
-        [...entry.querySelectorAll<HTMLElement>("[data-gallery-theme]")].map(
-          (each) => each.dataset.galleryTheme,
-        ),
-      ).toEqual(["light", "dark"]);
+    for (const entry of entries) {
+      const panels = [...entry.querySelectorAll<HTMLElement>("[data-gallery-theme]")];
+      expect(panels.map((each) => each.dataset.galleryTheme)).toEqual(["light", "dark"]);
+      for (const panel of panels) {
+        expect(panel.style.boxSizing).toBe("content-box");
+        expect(panel.style.width).toBe("540px");
+      }
+    }
   });
 
   it("adds the server's diagrams", async () => {
@@ -397,14 +401,16 @@ describe("the gallery", () => {
     const page_ = await page("?source=store&theme=light");
     const entries = [...page_.querySelectorAll<HTMLElement>('[data-testid="gallery-entry"]')];
     expect(entries.map((entry) => entry.dataset.type)).toEqual(["flow", "flow", "code", "flow"]);
-    // The overview's in a card, a section's bare under its label.
+    // All headings have the same emphasis, only the overview has a card.
     const overview = page_.querySelector<HTMLElement>('[data-tile="dg_shape"]')!;
     expect(overview.querySelector("h3")?.className).toContain("font-semibold");
     expect(overview.textContent).toContain("Nothing on the computer listens for the phone.");
     // Cited against the document itself.
     expect(overview.textContent).toContain("1 file");
     const section = page_.querySelector<HTMLElement>('[data-tile="dg_requests"]')!;
-    expect(section.querySelector("h3")?.className).toContain("uppercase");
+    expect(section.querySelector("h3")?.className).toBe(overview.querySelector("h3")?.className);
+    expect(overview.classList.contains("border")).toBe(true);
+    expect(section.classList.contains("border")).toBe(false);
     expect(page_.querySelector('[data-tile="dg_stop"]')?.textContent).toContain(
       "This tile couldn't be written.",
     );
@@ -439,15 +445,15 @@ describe("the gallery", () => {
       page_
         .querySelector(`[data-tile="${tile}"]`)!
         .closest<HTMLElement>('[data-testid="gallery-entry"]')!;
-    const heading = (tile: string) =>
-      page_.querySelector(`[data-tile="${tile}"] h3`)?.className ?? "";
+    const card = (tile: string) =>
+      page_.querySelector(`[data-tile="${tile}"]`)?.classList.contains("border");
     expect(entry("dg_requests").textContent).toContain("on overview");
-    expect(heading("dg_requests")).toContain("font-semibold");
+    expect(card("dg_requests")).toBe(true);
     expect(entry("dg_encryption").textContent).toContain("on sec_encryption");
-    expect(heading("dg_encryption")).toContain("uppercase");
+    expect(card("dg_encryption")).toBe(false);
     for (const tile of ["dg_shape", "dg_gone"]) {
       expect(entry(tile).querySelector('[data-testid="gallery-off-page"]')).not.toBeNull();
-      expect(heading(tile)).toContain("uppercase");
+      expect(card(tile)).toBe(false);
     }
   });
 
@@ -470,7 +476,7 @@ describe("the gallery", () => {
     });
     const page_ = await page("?source=file");
     expect(page_.querySelector('[data-testid="gallery-off-page"]')).not.toBeNull();
-    expect(page_.querySelector('[data-tile="dg_nowhere"] h3')?.className).toContain("uppercase");
+    expect(page_.querySelector('[data-tile="dg_nowhere"] h3')?.textContent).toBe("Placed nowhere");
   });
 
   it("shows every type for one nothing has", async () => {

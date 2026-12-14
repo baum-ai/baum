@@ -891,15 +891,19 @@ text and code blocks stay as written, and without the provider nothing
 changes. The pass runs after sanitising, so a
 comment's own markup cannot create these links.
 
-A host can put its own row under a hunk of a `CodeDiff` file with `afterHunk`
-(the app's overview tabs pin the notes that cite each hunk there): a row
-across the table, in the page's own font, drawn only for a hunk it returns
-something for. A line marked `focus` carries a bar at its edge and bold line
-numbers (and says "Highlighted line" to a screen reader), and the hunk's
-other lines are dimmed (the app's code tile marks the lines its model
-highlights). `foldable={false}` drops a file's fold chevron, for a host that
-folds the lines itself. `codeDiffHunk` (`patch.ts`) turns an indexed
-hunk's diff into a `CodeDiff` hunk.
+A host can put a row under a hunk of a `CodeDiff` file with `afterHunk`.
+The row spans the table in the page's own font, only for a hunk the host
+returns something for. The app's overview tabs pin notes there. A line
+marked `focus` carries a bar, bold line numbers and the screen reader label
+"Highlighted line". In a full diff the hunk's other lines are dimmed.
+`foldable={false}` drops a file's fold chevron for a host that folds the
+lines itself. `codeDiffHunk` (`patch.ts`) turns an indexed hunk's diff
+into a `CodeDiff` hunk.
+
+For an excerpt, pass `excerpt="diff"` or `excerpt="source"` to
+`CodeDiffTable`. Both keep surrounding lines legible and indent wrapped
+lines. For source, pass just the resulting lines. The table then shows
+only their new line numbers.
 
 ## Schema
 

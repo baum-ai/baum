@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@baum/viewer/components/classnames";
 import { InlineMarkdown } from "@baum/viewer/components/markdown";
@@ -8,12 +8,14 @@ import { LiveDot } from "@baum/viewer/components/ui";
 import type { Anchor, ReviewDocument } from "@baum/viewer/review-document";
 import { MenuButton, useContextMenu, type MenuItem } from "../context-menu";
 import { TileBoundary } from "../tiles/boundary";
-import { isBuiltinType } from "../tiles/custom/library";
+import { isBuiltinType, readerLayout } from "../tiles/custom/library";
 import { useTileHost } from "../tiles/host";
 import { Note } from "../tiles/parts";
 import { tileFace } from "../tiles/registry";
-import type { TileContext } from "../tiles/types";
-import { BLOCK_LABEL, NATIVE } from "./native-tiles";
+import { isRecord, type TileContext } from "../tiles/types";
+import { CodeExcerpt } from "../tiles/builtins/code-excerpt";
+import { nativeType } from "./native-tiles";
+import { Diagram, EnlargeButton } from "./visuals/diagram";
 import { addedNote, type ViewTile } from "./model";
 
 /** The tile's place on the page, which links and the keys reach. */
@@ -59,9 +61,48 @@ export function drawnAs(tile: ViewTile): ViewTile {
     const type = tile.type.slice(3);
     if (type === "table" || type === "code" || type === "prose") return { ...tile, type };
   }
-  if (tile.definition && !NATIVE[tile.type] && tile.type !== "custom")
+  if (tile.definition && !nativeType(tile.type) && tile.type !== "custom")
     return { ...tile, type: "custom" };
   return tile;
+}
+
+/** A code tile written while its patch was trimmed can still point to
+ * exact lines in the review. Read them without changing the saved tile. */
+function CitedCode({ tile, ctx }: { tile: ViewTile; ctx: TileContext }) {
+  const { data, cites } = tile;
+  const fallback = (anchors: Anchor[]) => (
+    <>
+      <Note>{tile.problems?.[0] ?? "The cited code isn't available."}</Note>
+      <Cites document={ctx.review} anchors={anchors} preview />
+    </>
+  );
+  if (!isRecord(data) || data.text || data.content || typeof data.hunk !== "string")
+    return fallback(cites);
+  const hunk = ctx.review.index.hunks.find((h) => h.id === data.hunk);
+  const lines = data.lines;
+  if (!hunk || !Array.isArray(lines) || lines.length !== 2 || !lines.every(Number.isInteger))
+    return fallback(cites);
+  const [first, last] = lines;
+  const [start, count] = hunk.new_range;
+  if (first < start || last < first || last >= start + count) return fallback(cites);
+  const focus = Array.isArray(data.focus) ? data.focus.filter(Number.isInteger) : [];
+  const others = cites.filter((a) => a.type !== "hunk" || a.id !== hunk.id);
+  return (
+    <div className="space-y-2">
+      <CodeExcerpt
+        review={ctx.review}
+        patches={ctx.patches}
+        hunk={hunk}
+        lines={[first, last]}
+        focus={focus}
+        fallback={fallback([{ type: "hunk", id: hunk.id, lines: [first, last] }])}
+      />
+      {tile.caption && tile.caption !== tile.title ? (
+        <p className="text-base text-secondary">{tile.caption}</p>
+      ) : null}
+      <Cites document={ctx.review} anchors={others} preview />
+    </div>
+  );
 }
 
 /** One tile on the page, always under its title: a native diagram or table
@@ -83,14 +124,18 @@ export function ViewTileCard({
   idPrefix?: string;
   heading?: "h2" | "h3";
   /** `card`: in its own bordered card. `bare`: in the body of a section, no
-   *  border, background or padding, under its title as a small uppercase
-   *  label. */
+   *  border, background or padding. Both keep a readable title. */
   variant?: "card" | "bare";
 }) {
   const bare = variant === "bare";
   const Heading = heading;
   const tile = drawnAs(given);
-  const native = NATIVE[tile.type];
+  const native = nativeType(tile.type);
+  const [expanded, enlarge] = useState(false);
+  const canEnlarge = native && tile.state === "ready" && native.valid(tile.data);
+  const layout = readerLayout(tile);
+  const [saved, setSaved] = useState(false);
+  const displayed = layout && !saved ? { ...tile, definition: layout } : tile;
   const title = tile.title.trim() || "Untitled diagram";
   const host = useTileHost();
   const menu = useContextMenu();
@@ -125,6 +170,7 @@ export function ViewTileCard({
     // A frame's or exhibit's type may say why in its own words (a tile made
     // with a newer kit); a native tile says the daemon's.
     if (tile.state === "unavailable") {
+      if (tile.type === "code") return <CitedCode tile={tile} ctx={ctx} />;
       const face = native ? null : tileFace(tile);
       return (
         <Note>
@@ -146,24 +192,26 @@ export function ViewTileCard({
       );
     }
     if (native) {
-      if (!native.valid(tile.data)) return <Note>This tile's content couldn't be read.</Note>;
+      if (!canEnlarge) return <Note>This tile's content couldn't be read.</Note>;
       const caption = captionOf(tile.data);
       const anchors = anchorsOf(tile.data);
       return (
         <>
-          <div className="@container min-w-0">{native.draw(tile.data)}</div>
-          {caption ? (
-            <InlineMarkdown className="block text-xs leading-snug text-tertiary">
+          {caption && caption !== title ? (
+            <InlineMarkdown className="block max-w-[85ch] text-base leading-normal text-secondary">
               {caption}
             </InlineMarkdown>
           ) : null}
-          <Cites document={review} anchors={anchors} />
+          <Diagram title={title} caption={caption} expanded={expanded} close={() => enlarge(false)}>
+            {native.draw(tile.data)}
+          </Diagram>
+          <Cites document={review} anchors={anchors} preview />
         </>
       );
     }
     // Exhibits (code, prose) and library or chat-made tiles: as the tiles
     // page drew their details.
-    const face = tileFace(tile);
+    const face = tileFace(displayed);
     if (face.kind === "pending")
       return (
         <p role="status" className="flex items-center gap-2 text-base text-secondary">
@@ -172,7 +220,7 @@ export function ViewTileCard({
         </p>
       );
     if (face.kind === "unavailable") return <Note>{face.why}</Note>;
-    return <face.type.Detail tile={tile} ctx={ctx} />;
+    return <face.type.Detail key={saved ? "saved" : "reader"} tile={displayed} ctx={ctx} />;
   };
   // Whether the tile has a menu, without reading where a comment would go.
   const hasMenu = (current && Boolean(host.commentAt)) || menuItems(null).length > 0;
@@ -200,7 +248,7 @@ export function ViewTileCard({
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
-          <Heading className={bare ? BLOCK_LABEL : "text-base font-semibold text-primary"}>
+          <Heading className="text-lg font-semibold leading-tight text-primary">
             <InlineMarkdown>{title}</InlineMarkdown>
           </Heading>
           {note ? (
@@ -209,6 +257,17 @@ export function ViewTileCard({
             </p>
           ) : null}
         </div>
+        {canEnlarge ? <EnlargeButton title={title} open={() => enlarge(true)} /> : null}
+        {layout ? (
+          <button
+            type="button"
+            className="flex-none text-xs font-medium text-secondary hover:text-primary hover:underline"
+            onClick={() => setSaved(!saved)}
+            title="Switch between the saved and current layout for the same data"
+          >
+            {saved ? "Current layout" : "Saved layout"}
+          </button>
+        ) : null}
         {hasMenu ? (
           <span className="flex-none">
             <MenuButton label={title} items={() => menuItems()} menu={menu} />

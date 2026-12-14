@@ -9,7 +9,6 @@ import (
 	"github.com/baum-ai/baum/review"
 	"github.com/baum-ai/baum/reviewv2"
 	"github.com/baum-ai/baum/tiles"
-	"github.com/baum-ai/baum/tiles/library"
 )
 
 // Served is the body of the tile routes (GET /api/tiles and a running
@@ -281,11 +280,7 @@ func registerTileFrames(ts []reviewv2.Tile) Frames {
 				}
 			}
 		}
-		builtin := library.IsBuiltin(tile.Definition)
-		tile.Definition = ServedDefinition(tile.Definition)
-		if builtin {
-			tile.Definition = markBuiltin(tile.Definition)
-		}
+		tile.Definition = registered.reviewDefinition(tile.Definition, tile.Data, tile.State == reviewv2.TileReady)
 	}
 	return registered
 }

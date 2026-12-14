@@ -11,11 +11,11 @@
  *  3. A label is a box in the middle of its edge that dagre makes room for,
  *     so no box, other label or other lane runs over it; its own line passes
  *     behind it.
- *  4. Layers run left to right, or top to bottom when that is too wide. */
+ *  4. Choose the most compact layout that keeps labels at reading size. */
 
 import dagre from "@dagrejs/dagre";
 
-export type EdgeIn = { from: number; to: number; label?: string };
+export type EdgeIn = { from: number; to: number; label?: string; size?: { w: number; h: number } };
 
 /** Whether an edge joins two different nodes that are there. */
 function drawable(count: number, edge: EdgeIn): boolean {
@@ -87,17 +87,10 @@ export function wrapText(text: string, max: number): string[] {
   return lines.length > 0 ? lines : [""];
 }
 
-/** The height of a node's box at a width: its title and note wrapped on the
- *  generous side (a wide letter costs more than an average one), so the text
- *  never outgrows it. */
-export function boxHeight(
-  node: { title: string; note?: string; mark?: boolean },
-  width: number,
-): number {
+/** An estimate just for the first layout, before the browser measures text. */
+function boxHeight(title: string, width: number) {
   const room = Math.max(40, width - 26);
-  const title = wrapText(node.title, Math.max(6, Math.floor(room / 9.2))).length;
-  const note = node.note ? wrapText(node.note, Math.max(8, Math.floor(room / 7.2))).length : 0;
-  return 20 + title * 22 + note * 17 + (node.mark ? 26 : 0);
+  return 20 + 22 * wrapText(title, Math.max(6, Math.floor(room / 9.2))).length;
 }
 
 // ---------- geometry ----------
@@ -152,17 +145,27 @@ function dedupe(points: Point[]): Point[] {
   );
 }
 
-/** The SVG path through an edge's points: straight out of the first point,
- *  rounded at each point between, straight into the last, so the arrowhead
- *  lines up with the end of the line. */
+/** Between two bands, join the endpoints with a tangent parallel to
+ * the layers' axis. Straight segments stay straight through the full width
+ * of a label, even when the next segment has a long way to turn. */
 export function edgePath(points: Point[]): string {
   const at = (p: Point) => `${round(p.x)} ${round(p.y)}`;
-  if (points.length < 3) return points.map((p, i) => `${i === 0 ? "M" : "L"}${at(p)}`).join(" ");
-  const mid = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-  let d = `M${at(points[0]!)} L${at(mid(points[0]!, points[1]!))}`;
-  for (let i = 1; i < points.length - 1; i++)
-    d += ` Q${at(points[i]!)} ${at(mid(points[i]!, points[i + 1]!))}`;
-  return `${d} L${at(points[points.length - 1]!)}`;
+  if (!points.length) return "";
+  const horizontal = points[0]?.y === points[1]?.y;
+  let path = "M" + at(points[0]!);
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!,
+      b = points[i]!;
+    if (points.length === 2 || a.x === b.x || a.y === b.y) path += " L" + at(b);
+    else {
+      const x = (a.x + b.x) / 2,
+        y = (a.y + b.y) / 2;
+      const c = horizontal ? { x, y: a.y } : { x: a.x, y };
+      const d = horizontal ? { x, y: b.y } : { x: b.x, y };
+      path += " C" + at(c) + " " + at(d) + " " + at(b);
+    }
+  }
+  return path;
 }
 
 /** The graph's boxes and lines. `sizes`: each node's box. `horizontal`:
@@ -172,6 +175,8 @@ export function layoutGraph(
   edges: EdgeIn[],
   sizes: { w: number; h: number }[],
   horizontal: boolean,
+  rankGap = 60,
+  nodeGap = 28,
 ): Geometry {
   const back = backEdges(count, edges);
   const g = new dagre.graphlib.Graph({ multigraph: true });
@@ -180,8 +185,8 @@ export function layoutGraph(
     // dagre halves the layer gap and gives every edge a point in a layer of
     // its own between, where its label goes: an unlabelled arrow is as long
     // as ranksep, a labelled one that plus its label.
-    ranksep: 60,
-    nodesep: 28,
+    ranksep: rankGap,
+    nodesep: nodeGap,
     edgesep: 20,
     marginx: 0,
     marginy: 0,
@@ -206,9 +211,10 @@ export function layoutGraph(
       w!,
       {
         width: lines
-          ? Math.max(...lines.map((line) => line.length)) * LABEL_CHAR_WIDTH + 2 * LABEL_PAD_X
+          ? (edges[at]!.size?.w ??
+            Math.max(...lines.map((line) => line.length)) * LABEL_CHAR_WIDTH + 2 * LABEL_PAD_X)
           : 0,
-        height: lines ? lines.length * LABEL_LINE + 2 * LABEL_PAD_Y : 0,
+        height: lines ? (edges[at]!.size?.h ?? lines.length * LABEL_LINE + 2 * LABEL_PAD_Y) : 0,
         labelpos: "c",
         minlen: 1,
         // Keeping the forward lines straight matters more than a back one.
@@ -375,42 +381,51 @@ export type GraphIn = {
   edges: EdgeIn[];
 };
 
-const BOX_WIDTH = 164;
-const MIN_BOX = 120;
-const MAX_BOX = 200;
+export type BoxSize = { w: number; h: number };
 
-/** The key of a box's measured height: its node at a box width. */
-export const measuredKey = (width: number, node: number) => `${Math.round(width)}:${node}`;
-
-/** The picture of a graph in `room` pixels: layers left to right when that
- *  fits, else top to bottom with boxes as wide as the room allows (never
- *  under 120, where it scrolls). Room 0 is a width not measured yet.
- *  `measured`: heights the page found a box's text needs at a width
- *  (`measuredKey`), where the estimate fell short. */
-export function arrangeGraph(
-  data: GraphIn,
-  room: number,
-  measured: ReadonlyMap<string, number> = new Map(),
-): Geometry {
-  const lay = (width: number, horizontal: boolean) =>
+/** Lay out a set of measured labels along both axes. Extra separation
+ * at a junction keeps the arrow tips distinct. For the first paint the
+ * page has no measurements yet, so reserve space for the title. */
+function candidates({ nodes, edges }: GraphIn, sizes: BoxSize[], tight = false) {
+  const degree = nodes.map((_, n) =>
+    Math.max(edges.filter((e) => e.from === n).length, edges.filter((e) => e.to === n).length),
+  );
+  const busy = degree.some((n) => n >= 4);
+  const boxes = nodes.map((node, i) => sizes[i] ?? { w: 132, h: boxHeight(node.title, 132) });
+  const links = edges.map((e, i) => ({ ...e, size: sizes[nodes.length + i] }));
+  return [false, true].map((horizontal) =>
     layoutGraph(
-      data.nodes.length,
-      data.edges,
-      data.nodes.map((node, at) => ({
-        w: width,
-        h: Math.max(
-          boxHeight({ ...node, mark: node.tone === "new" }, width),
-          measured.get(measuredKey(width, at)) ?? 0,
-        ),
+      nodes.length,
+      links,
+      boxes.map(({ w, h }, i) => ({
+        w,
+        h: horizontal ? Math.max(h, 12 * (1 + degree[i]!)) : h,
       })),
       horizontal,
-    );
-  if (room <= 0) return lay(172, false);
-  const across = lay(BOX_WIDTH, true);
-  if (across.width <= room) return across;
-  for (let width = MAX_BOX; width > MIN_BOX; width -= 8) {
-    const down = lay(width, false);
-    if (down.width <= room) return down;
-  }
-  return lay(MIN_BOX, false);
+      horizontal ? (tight ? 38 : 50) : 36 + (busy ? 22 : 0),
+      tight ? 18 : 28,
+    ),
+  );
+}
+
+/** Measurements come from several sample widths in the same order as
+ * the drawing, nodes first and then arrow captions. Resizing the pane
+ * can reuse the layouts without calling dagre on every frame. */
+export function graphLayouts(data: GraphIn, sizes: BoxSize[] = []) {
+  const n = data.nodes.length + data.edges.length;
+  const options = candidates(data, sizes);
+  if (sizes.length >= 2 * n) options.push(...candidates(data, sizes.slice(n)));
+  if (sizes.length >= 3 * n) options.push(...candidates(data, sizes.slice(2 * n), true));
+  return options;
+}
+
+/** Choose the shortest drawing that fits. When none fits, return the
+ * narrowest drawing so the page can offer it at a readable size. */
+export function arrangeGraph(options: Geometry[], width: number) {
+  return options.reduce((a, b) => {
+    const extraA = Math.max(0, a.width - width);
+    const extraB = Math.max(0, b.width - width);
+    if (extraA !== extraB) return extraA < extraB ? a : b;
+    return a.height <= b.height ? a : b;
+  });
 }

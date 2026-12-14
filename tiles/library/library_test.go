@@ -22,8 +22,8 @@ import (
 // same digest, so an edit must be deliberate: update the digest in the same
 // commit and say in its message what changed.
 var digests = map[string]string{
-	"schema_change": "sha256:928b6aa050f8235c8429fea47384d827a22414434a36a8cdc771df4fa9abd944",
-	"api_change":    "sha256:2a35fff3cf4da5228f10cae10b40dccc3fe67143b6216766ccac5d57a70bf87e",
+	"schema_change": "sha256:176c567313607cc6f68fe524ba61b682abbe1d03a50024386276d0438e145faa",
+	"api_change":    "sha256:9cfe04913129069468bed555112ac9a2e2a3e95a5e15034b584561b11fe63507",
 }
 
 // A built-in definition is recognised by its content's digest, current or

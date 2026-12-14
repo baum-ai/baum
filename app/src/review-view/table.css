@@ -26,3 +26,204 @@
 :root[data-theme="dark"] .table-tint[data-tint="3"] {
   --tint: var(--data-sage);
 }
+
+.matrix table {
+  overflow-wrap: break-word;
+  line-height: 1.35;
+  color: var(--viz-quiet);
+  text-wrap: pretty;
+}
+.matrix thead tr {
+  font-weight: 550;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.matrix table :is(td, th) {
+  padding: 0.56rem 0.6rem;
+}
+.matrix table th {
+  font-weight: 600;
+  vertical-align: bottom;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.matrix tbody tr {
+  border-color: var(--viz-rule);
+}
+.matrix .matrix-label,
+.matrix .matrix-quantity {
+  color: var(--text-primary);
+  font-weight: 550;
+}
+.matrix .matrix-quantity {
+  font-variant-numeric: tabular-nums;
+}
+.matrix-labels {
+  list-style: disc;
+  padding-inline-start: 1em;
+}
+.matrix-labels li::marker {
+  color: var(--text-tertiary);
+}
+.matrix-labels li + li {
+  margin-block-start: 0.32rem;
+}
+.matrix-change {
+  position: relative;
+  display: block;
+  padding-left: 0.72rem;
+}
+.matrix-change::before,
+.matrix-key > span:first-child {
+  width: 0.18rem;
+  background: var(--viz-accent);
+  border-radius: var(--radius-sm);
+}
+.matrix-change::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.1rem;
+  left: 0;
+}
+.matrix-quantity .matrix-change {
+  width: fit-content;
+  margin-inline-start: auto;
+}
+.matrix-change strong {
+  color: var(--text-primary);
+  font-weight: 550;
+}
+.matrix-was {
+  display: block;
+  font-size: var(--text-xs);
+  margin-top: 0.15rem;
+  color: var(--text-secondary);
+}
+.matrix-key {
+  color: var(--viz-quiet);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.36rem;
+}
+.matrix-key > span:first-child {
+  align-self: stretch;
+  flex-shrink: 0;
+}
+.matrix :is(.viz-actions, .matrix-more) {
+  margin-bottom: 0.6rem;
+}
+.matrix-more {
+  margin-top: 0.6rem;
+}
+
+.matrix .matrix-actions {
+  justify-content: flex-start;
+  gap: 0.55rem 1.15rem;
+}
+.matrix-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem 1.15rem;
+  flex-wrap: wrap;
+}
+.matrix-actions .matrix-key {
+  margin-inline-end: auto;
+}
+.matrix-baseline {
+  display: block;
+  color: var(--viz-quiet);
+  font-size: var(--text-xs);
+  font-weight: 450;
+  margin-top: 0.38rem;
+}
+.matrix-before {
+  font-weight: 600;
+  margin-inline-end: 0.3rem;
+  color: var(--text-secondary);
+}
+.matrix-shared {
+  display: flex;
+  gap: 0.7rem 1.5rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  border-top: 1px solid var(--viz-rule);
+  padding: 0.65rem 0.6rem 0.2rem;
+}
+.matrix-shared dl {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.8rem 2rem;
+}
+.matrix-shared dt {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  margin-bottom: 0.25rem;
+}
+.pair-line {
+  display: grid;
+  grid-template-columns: minmax(0, 0.68fr) repeat(2, minmax(0, 1fr));
+  align-items: baseline;
+  gap: 1.45rem;
+  padding: 0.7rem 0.45rem;
+  border-top: 1px solid var(--viz-rule);
+}
+.pair-heading {
+  align-items: center;
+}
+.pair-line > span:first-child {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 550;
+}
+.pair-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  justify-content: space-between;
+  color: var(--viz-accent);
+  font-weight: 600;
+  position: relative;
+  padding: 0.42rem 0.65rem;
+  background: var(--viz-faint);
+  border-radius: var(--radius-sm);
+}
+.pair-pick select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  cursor: pointer;
+  opacity: 0;
+}
+.pair-pick:hover {
+  box-shadow: 0 0 0 1px var(--viz-line);
+}
+.pair-pick:focus-within {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.pair-same {
+  grid-column: span 2;
+  display: flex;
+  align-items: baseline;
+  gap: 0.85rem;
+}
+.pair-same > span:first-child {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+@container viz (width < 38rem) {
+  .pair-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem 1.2rem;
+  }
+  .pair-line > span:first-child {
+    grid-column: 1 / -1;
+  }
+}

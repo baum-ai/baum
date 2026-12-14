@@ -107,6 +107,74 @@ function withCode(hunk: string, lines: [number, number], focus: number[]) {
   };
 }
 
+test("a diagram's source link opens the cited line and Back restores the diagram", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, PR7, {
+    document: {
+      ...REVIEW_1303,
+      tiles: REVIEW_1303.tiles.map((tile) =>
+        tile.id === "dg_shape"
+          ? { ...tile, cites: [{ type: "hunk", id: "h_routes", lines: [41, 45] }] }
+          : tile,
+      ),
+    },
+  });
+  const tile = page.locator('[data-tile="dg_shape"]');
+  const link = tile.getByRole("button", { name: /remote\.go\s*:41–45/ });
+  await link.click();
+  await expect(page).toHaveURL(/tile_item=diff%3Aoss%2Finternal%2Fuiserver%2Fremote\.go%23L41/);
+  await expect(page.locator('#review-view-file tr[data-new-line="41"]')).toBeInViewport();
+  await page.goBack();
+  await expect(link).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a trimmed code tile reads the reviewed patch and links to the highlighted line", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  const hunk = HUNKS.find((each) => each.id === "h_routes")!;
+  const patch = [hunk.diff!.header, ...hunk.diff!.lines.map((line) => "+" + line.text)].join("\n");
+  const versions: string[] = [];
+  await page.route(/\/api\/patch\?/, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("path") !== hunk.path) return route.fallback();
+    versions.push(params.get("version") ?? "");
+    return route.fulfill({ json: { patch } });
+  });
+  await open(page, `${PR7}&pane=section&section=sec_allowlist`, {
+    document: {
+      ...REVIEW_1303,
+      index: {
+        ...REVIEW_1303.index,
+        hunks: HUNKS.map((each) => (each === hunk ? { ...hunk, diff: undefined } : each)),
+      },
+      tiles: REVIEW_1303.tiles.map((tile) =>
+        tile.id === "code_remote_routes"
+          ? {
+              ...tile,
+              state: "unavailable",
+              data: { hunk: hunk.id, lines: [61, 64], focus: [62] },
+              problems: ["the hunk's text is not available"],
+            }
+          : tile,
+      ),
+    },
+  });
+  const tile = page.locator('[data-tile="code_remote_routes"]');
+  await expect(tile.locator('tr[data-new-line="62"][data-focus]')).toContainText("resolve-thread");
+  expect(versions).toEqual([String(REVIEW_1303.review.version)]);
+  await tile.getByRole("button", { name: "Show diff" }).click();
+  await expect(tile.locator('[data-excerpt="diff"]')).toBeVisible();
+  await tile.getByRole("button", { name: hunk.path, exact: true }).click();
+  await expect(page).toHaveURL(/tile_item=diff%3Aoss%2Finternal%2Fuiserver%2Fremote\.go%23L62/);
+  await expect(page.locator('#review-view-file tr[data-new-line="62"]')).toBeInViewport();
+  expect(errors).toEqual([]);
+});
+
 test("a code tile draws its hunk's diff, folds a long one and opens its file", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -132,17 +200,30 @@ test("a code tile draws its hunk's diff, folds a long one and opens its file", a
   await expect(rows.nth(4)).toContainText("Shutdown:     queue.Shutdown,");
   await expect(tile.locator("tbody tr[data-focus]")).toHaveCount(2);
   await shot("code-tile-diff");
+  await tile.getByRole("button", { name: "Read result" }).click();
+  await expect(rows).toHaveCount(12);
+  await expect(tile.locator("tbody tr[data-focus]")).toHaveCount(2);
+  await tile.getByRole("button", { name: "Show diff" }).click();
+  await expect(rows.nth(4)).toContainText("Shutdown:     queue.Shutdown,");
   await open(
     page,
     `${PR7}&pane=section&section=sec_allowlist`,
     withCode("h_routes", [17, 49], [45, 46]),
   );
-  await expect(rows).toHaveCount(13);
+  // A wholly added excerpt starts as source, without a diff header.
+  await expect(tile.locator('[data-excerpt="source"]')).toBeVisible();
+  await expect(rows).toHaveCount(12);
+  await expect(tile.locator("tbody tr[data-focus]")).toHaveCount(2);
   await shot("code-tile-folded");
   await tile.getByRole("button", { name: "Show all 33 lines" }).click();
+  await expect(rows).toHaveCount(33);
+  await tile.getByRole("button", { name: "Show diff" }).click();
   await expect(rows).toHaveCount(34);
+  await tile.getByRole("button", { name: "Show fewer lines" }).click();
+  await expect(rows).toHaveCount(13);
   await tile.getByRole("button", { name: "oss/internal/uiserver/remote.go", exact: true }).click();
-  await expect(page).toHaveURL(/tile_item=oss%2Finternal%2Fuiserver%2Fremote\.go/);
+  await expect(page).toHaveURL(/tile_item=diff%3Aoss%2Finternal%2Fuiserver%2Fremote\.go%23L45/);
+  await expect(page.locator('#review-view-file tr[data-new-line="45"]')).toBeInViewport();
   expect(errors).toEqual([]);
 });
 
@@ -715,37 +796,165 @@ test("a wide section's excerpts open in its side column, which collapses and res
   expect(errors).toEqual([]);
 });
 
-test("a flow tile lays out across, then with its labels, as the page widens", async ({ page }) => {
+test("enlarging a path keeps the selected step, focus and reading position", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1360, height: 860 });
+  // At this width seven long station names fit only in the dialog.
+  const steps = [
+    "Configuration",
+    "Authentication",
+    "Authorization",
+    "Initialization",
+    "Reconciliation",
+    "Serialization",
+    "Acknowledgment",
+  ].map((title, i) => ({
+    title,
+    more: "Detail for step " + (i + 1),
+  }));
+  await open(page, PR7, {
+    document: {
+      ...REVIEW_1303,
+      tiles: REVIEW_1303.tiles.map((t) =>
+        t.id === "dg_shape" ? { ...t, type: "path", data: { steps, source: [] } } : t,
+      ),
+    },
+  });
+  const card = page.locator('[data-tile="dg_shape"]');
+  const opener = card.getByRole("button", { name: /^Enlarge / });
+  const dialog = page.getByRole("dialog");
+  const station = (parent: Locator, name: string) =>
+    parent.getByRole("button", { name: new RegExp(name) });
+  await expect(card.locator('[data-path="down"]')).toBeVisible();
+  await station(card, "Authentication").click();
+  await expect(card.getByText("Detail for step 2")).toBeVisible();
+  await opener.focus();
+  const top = () => opener.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const start = await top();
+  await page.keyboard.press("Enter");
+  await expect(dialog.locator('[data-path="across"]')).toBeVisible();
+  await expect(dialog.getByText("Detail for step 2")).toBeVisible();
+  await station(dialog, "Reconciliation").click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await expect(card.getByText("Detail for step 5")).toBeVisible();
+  await expect(station(card, "Authentication")).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(top).toBe(start);
+  await opener.click();
+  await dialog.getByRole("button", { name: "Close enlarged diagram" }).click();
+  await expect(opener).toBeFocused();
+  await expect(card.getByText("Detail for step 5")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a flow keeps a detour next to its origin in the tab order at either size", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1340, height: 940 });
+  const step = (title: string) => ({ title, more: "About " + title });
+  const lanes = [
+    {
+      label: "Prepare",
+      steps: [step("Reserve"), step("Publish"), step("Confirm"), step("Send"), step("Finish")],
+    },
+    { label: "Lease lost", from: 2, steps: [step("Withdraw")] },
+    { label: "Read", steps: [step("Validate")] },
+    { label: "Store", steps: [step("Keep")] },
+  ];
+  await open(page, PR7, {
+    document: {
+      ...REVIEW_1303,
+      tiles: REVIEW_1303.tiles.map((t) =>
+        t.id === "dg_shape" ? { ...t, data: { lanes, source: [] } } : t,
+      ),
+    },
+  });
+  const card = page.locator('[data-tile="dg_shape"]');
+  const opener = card.getByRole("button", { name: /^Enlarge / });
+  const move = async (root: Locator) => {
+    await root.getByRole("button", { name: /Publish/ }).focus();
+    await page.keyboard.press("Tab");
+    const branch = root.getByRole("button", { name: /Withdraw/ });
+    await expect(branch).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(root.getByRole("button", { name: /Confirm/ })).toBeFocused();
+    return branch;
+  };
+  await expect(card.locator(".route-wires")).toBeHidden();
+  const branch = await move(card);
+  await branch.click();
+  await opener.click();
+  const large = page.locator("dialog.diagram-room");
+  await expect(large.locator(".route-wires path")).toBeVisible();
+  // All details replaces the step buttons with labels. Both ends of the
+  // connector stay on the current rows as the rest of the path reflows.
+  const wireError = () =>
+    large.locator(".route-lane[data-split]").evaluate((lane) => {
+      const wire = lane.querySelector<SVGPathElement>(".route-wires path")!;
+      const centre = (selector: string) => {
+        const box = lane.querySelector(selector)!.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      const point = (distance: number) =>
+        wire.getPointAtLength(distance).matrixTransform(wire.getScreenCTM()!);
+      // The two 4 by 4 diagonals after the curve form the arrowhead.
+      const tip = point(wire.getTotalLength() - Math.hypot(4, 4));
+      const from = centre('[data-station="2"]');
+      const to = centre('[data-diversion="2"]');
+      return Math.max(Math.abs(from - to), Math.abs(point(0).y - from), Math.abs(tip.y - to));
+    });
+  await expect.poll(wireError).toBeLessThan(2);
+  await large.getByRole("button", { name: /Reserve/ }).click();
+  await expect(large.getByText("About Reserve")).toBeVisible();
+  await expect.poll(wireError).toBeLessThan(2);
+  await expect(large.getByText("About Withdraw")).toBeVisible();
+  const track = large.locator(".route-track-name").first();
+  const accent = await track.evaluate((el) => getComputedStyle(el).color);
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("--action-primary", "#673d91"),
+  );
+  await expect(track).not.toHaveCSS("color", accent);
+  await expect(large.getByText("About Withdraw")).toBeVisible();
+  await move(large);
+  await page.keyboard.press("Escape");
+  await expect(branch).toHaveAttribute("aria-expanded", "true");
+  await expect(card.locator(".route-alternatives > li")).toHaveCSS("translate", "none");
+  await opener.click();
+  await large.getByRole("button", { name: "All details" }).click();
+  await expect(large.getByText("About Confirm")).toBeVisible();
+  await expect.poll(wireError).toBeLessThan(2);
+  await large.getByRole("button", { name: "Collapse details" }).click();
+  await expect.poll(wireError).toBeLessThan(2);
+});
+
+test("a flow keeps the labels and steps together as its tracks move side by side", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1800, height: 900 });
   await open(page, PR7);
-  const flow = page.locator(".flow").first();
+  const flow = page.locator('[data-tile="dg_shape"] .route-tracks');
   await expect(flow).toBeVisible();
-  // The Overview's flow has 5 columns and lane labels: lanes as rows from
-  // 8.5rem a column (42.5rem), the labels in a column of their own from
-  // 9rem a column and 6rem (51rem), at the default 16px root font size.
-  const seen = new Set<string>();
+  const states = new Set<boolean>();
   for (const width of [390, 900, 1100, 1300, 1500, 1800]) {
     await page.setViewportSize({ width, height: 900 });
-    // The attributes follow the width the flow is given, as it settles.
-    const state = () =>
-      flow.evaluate((el) => ({
-        px: el.clientWidth,
-        across: el.hasAttribute("data-across"),
-        labels: el.hasAttribute("data-labels"),
-      }));
-    await expect
-      .poll(async () => {
-        const now = await state();
-        return now.across === now.px >= 680 && now.labels === now.px >= 816;
-      })
-      .toBe(true);
-    const now = await state();
-    seen.add(`${now.across}/${now.labels}`);
+    const now = await flow.evaluate((el) => {
+      const [first, second] = [...el.querySelectorAll("[data-lane]")].map((lane) =>
+        lane.getBoundingClientRect(),
+      );
+      return {
+        width: el.clientWidth,
+        overflow: el.scrollWidth - el.clientWidth,
+        side: first!.right <= second!.left,
+      };
+    });
+    expect(now.overflow).toBeLessThanOrEqual(1);
+    expect(now.side).toBe(now.width >= 480);
+    states.add(now.side);
+    await expect(flow.locator("[data-lane]").first().locator("[data-station]")).toHaveCount(5);
+    await expect(flow.locator("h4").first()).toHaveText("Phone");
   }
-  // It was a list, then across, then with labels.
-  expect(seen).toContain("false/false");
-  expect(seen).toContain("true/false");
-  expect(seen).toContain("true/true");
+  expect(states.size).toBe(2);
 });
 
 test("every review place fits the page at phone, tablet and desktop widths", async ({ page }) => {

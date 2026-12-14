@@ -151,6 +151,7 @@ function CodeDetail({ tile, ctx }: TileFaceProps) {
       {hunk ? (
         <CodeExcerpt
           review={ctx.review}
+          patches={ctx.patches}
           hunk={hunk}
           text={data.content}
           lines={data.lines}
