@@ -539,7 +539,7 @@ const modeDetail: Record<PanelMode, string> = {
 /** What a conversation's model is called in the header: its name without
  *  its maker's, which the agent's mark beside it already says. */
 export function shortModelName(model: string) {
-  return model ? modelName(model).replace(/^Claude /, "") : "default model";
+  return model ? modelName(model).replace(/^Claude /, "") : "Default model";
 }
 
 /** The overlay, over the page like a drop-down terminal: the bar naming what

@@ -49,7 +49,18 @@ Generation itself runs through the job queue (`internal/jobs`) and
   review time limit plus half of it for each member after the first, at
   most three times it (15 minutes for two members with the default 10). It
   is written in stages like a pull request's; its job serves drafts
-  (`GET /api/jobs/{id}/draft`), which the group page does not show yet.
+  (`GET /api/jobs/{id}/draft`), which the group page shows while a first
+  review runs, as a pull request's page does.
+- A version published with sections whose details failed is completed as a
+  pull request's is: a details job (`kind: "details"` with `group` and the
+  version) writes them again against the same members and heads, and
+  `CompleteCurrent` replaces the latest version's document in place, only
+  while it is unchanged and keeps its identity and stack; the list's risk
+  score follows the completed document. A member that moved, pull requests
+  that joined or left, or a unit's commits without a pull request or approved
+  members other than the version read block the retry (`head_changed`). A
+  review of the group's new members or heads supersedes a retry, as a new
+  head's review does a pull request's.
 - A group review is **outdated** when its latest version covered a different
   set of members, or a member's head (from discovery) differs from the head
   the version reviewed. An unknown current head is not outdated.
@@ -88,7 +99,9 @@ groups in step (`Store.SyncStacks`):
   which leaves every list like a deleted one and keeps its versions and
   summary.
 - The person's choices win. A pull request in a group the person made, or in
-  a stack group the person deleted, takes no part in stacks. Renaming a
+  a stack group the person deleted, takes no part in stacks. A pull request
+  the person added to a unit they changed leaves its stack's unit; renaming,
+  removing or splitting a unit takes nothing from a stack. Renaming a
   stack group or changing its members makes it the person's (`stack` false,
   its unit the `manual` scoper's), so sync no longer changes or dissolves it,
   and it becomes a group with a combined review, generated on request.
@@ -199,9 +212,29 @@ feature, a Linear issue), with pull requests as members.
 - The [session and feature
   sources](../decisionlog/README.md#review-unit-sources) read a unit's
   sessions and the features its members are in.
-- `UnitsOfPullRequest` and `UnitsOfSession` look up the chosen units a pull
-  request or a session is in; `Units` lists a repository's units of one
-  scoper, chosen or not, or the chosen units of all; `RemovedUnits` lists a
+- **A unit holds two or more pull requests.** A chosen unit of a scoper is
+  shown as a unit only when its review would read at least two pull requests
+  (`MinMembers`): its open ones and, as its review reads them, its merged
+  ones with a saved review (`Store.Reviewed`, from the review index), not
+  those closed unmerged (states from `Store.Facts`; a pull request it does
+  not know counts, as does every one when the states cannot be read; when
+  the saved reviews cannot be read, no merged one counts). Commits without
+  a pull request do not count.
+  `Unit.isUnit` decides it in one place and `Store.shown` applies it to every
+  read that lists, shows, reviews, approves or merges units (`Units` with no
+  scoper, `AllUnits`, `UnitsOfPullRequest`, `Unit`, `Reviewable`), and to
+  `Alternatives`, so a chosen unit with fewer has no page, "Part of" line,
+  row, automatic review, approval or merge, and one not chosen is offered
+  as no other grouping. A person's edit may leave a unit with fewer; it is
+  then no unit either. It is still a candidate: the
+  chooser and a scoper's own reads see it, so an issue's unit of one
+  pull request still keeps that pull request out of its project's unit, and
+  `ChosenOfPullRequest` returns it with the pull request's other chosen units
+  for its own review's unit context (`assemble.UnitContext`). One with saved
+  versions opens read only (`Store.Saved`).
+- `UnitsOfPullRequest` looks up the units a pull request is in; `Units`
+  lists a repository's units of one scoper, chosen or not, or the units of
+  all; `RemovedUnits` lists a
   scoper's removed units, which it can bring back.
 - **Group scopers.** Two scopers run beside the ones a repository turns on,
   and no setting removes their units: the stack scoper (`stack`, Stack groups) and
@@ -213,7 +246,7 @@ feature, a Linear issue), with pull requests as members.
   `List`, `Reviewable` without the unit) and keep a group's behaviour: a stack's overview, a person's
   group's combined review generated on request, neither generated
   automatically. The unit lookups (`Units` with no scoper, `AllUnits`,
-  `UnitsOfPullRequest`, `UnitsOfSession`) leave them out, so a pull request's
+  `UnitsOfPullRequest`) leave them out, so a pull request's
   "Part of" line and a review's unit context do not show a stack or group
   as a unit; `Unit` reads one by ID, as the merge dialog does.
 - A unit is **reviewed as a group** of its open pull requests (the
@@ -227,16 +260,14 @@ feature, a Linear issue), with pull requests as members.
   context:** a merged member, and an open one the reader approved from the
   app at the head prepared (`ApprovedAt`, `jobs.Local.Reviews`), is read in
   full but marked done (`Prepared.Done`), and the review presents it as
-  done rather than as work to review. One with fewer
-  than two such pull requests has none (`ErrOnePullRequest`, a 409
-  `one_pull_request` from `POST /api/jobs`): its pull request's review stands
-  in for it. A unit with commit members, commits without a pull request,
-  needs one (`Unit.MinPullRequests`): only its review covers those commits.
-  One with more than 8 is refused too
+  done rather than as work to review. One GitHub shows with fewer
+  than two such pull requests is refused (`ErrOnePullRequest`, a 409
+  `one_pull_request` from `POST /api/jobs`), commits without a pull request
+  beside them or not: it is no unit. Only the unit's review covers its
+  commits. One with more than 8 is refused too
   (`ErrTooManyPullRequests`, `too_many_pull_requests`); every scoper cuts its
   units to that many (`MaxUnitPullRequests`, which `generate.MaxGroupMembers`
-  is). A unit of commits alone has no review: a review document is of at
-  least one pull request. Every kind of unit,
+  is). Every kind of unit,
   of any scoper, is reviewed the same way, with no setting to turn on.
 - A unit's review is **generated automatically** (`internal/automatic`) once
   its open members' own automatic reviews are done, and again whenever a
@@ -266,20 +297,27 @@ feature, a Linear issue), with pull requests as members.
   older units, and those made before automatic generation was enabled for
   the repository, wait for their next change.
 - Each version records the members it covers, with the head and the saved
-  review version it read, and the commit members it read
-  (`Summary.ReviewedCommits`). `UnitOutdated` is a unit review's outdated
-  state: a member left, a reviewed member closed unmerged (by the members'
-  states `Store.Facts` reads, as the unit page shows them), an open member
-  joined, or an open member's head moved; a member that merged changes
-  nothing until the unit is reviewed again. A commit member that joined or left outdates it too.
+  review version it read, the commit members it read
+  (`Summary.ReviewedCommits`) and the open members it read as approved
+  (`Summary.ReviewedApproved`, from `Prepared.Done`). `UnitOutdated` is a
+  unit review's outdated state: a member left, a reviewed member closed
+  unmerged (by the members' states `Store.Facts` reads, as the unit page
+  shows them), an open member joined, an open member's head moved, or the
+  reader approved or withdrew the approval of a reviewed open member while
+  one is still left to review. Left to review is an open member with a known
+  head that the reader neither approved, asked changes on nor authored: those
+  a unit approval skips. So approving the unit leaves none and does not
+  outdate its review; a member whose head is unknown is left out, and a
+  version made before approvals were recorded ignores them; a member that merged changes nothing until the unit is
+  reviewed again. A commit member that joined or left outdates it too.
 
 A person **changes a unit** of any scoper but the group scopers' through the
 group routes (`edit.go`). Each change takes the unit over: it moves to the
 `manual` scoper with `taken_from` naming the scoper it came from, every member
 becomes the person's (keeping its method and reason) and its reasons gain one
-saying a person changed it; a change of members replaces the scoper's
-reasons with that one, as they were about the members it had. Its kind and
-intent stay. A unit's `choice` that names it as chosen over that unit
+saying a person changed it, which replaces the scoper's reasons, as they
+were about the unit it made (its members, title and intent). Each member
+keeps why it is in the unit. Its kind and intent stay. A unit's `choice` that names it as chosen over that unit
 follows it, renamed or the person's. It is still a unit,
 looked up, reviewed, generated automatically and approved as before, unlike a
 group of the person's.
@@ -407,8 +445,8 @@ stack. Every grouping takes this route, a person's group and a stack too:
 The default scoper is the session scoper (`decisionlog.SessionScoper`, named
 `session`): root sessions and the pull requests they opened or made commits
 in form a unit (see `internal/decisionlog`, "Session scoper"). Beside it, the
-Linear scopers (`linear_issue`, `linear_project`; `internal/decisionlog`,
-"Linear scopers") are on by default, and a repository's settings turn on the
+issue scopers (`issue`, `project`: issues and projects of the issue
+tracker, Linear; `internal/decisionlog`, "Issue scopers") are on by default, and a repository's settings turn on the
 time-window scoper (`time_window`, "Time-window scoper" there), whose units
 hold commits without a pull request, or the feature scoper (`feature`,
 "Feature scoper" there);
@@ -456,8 +494,10 @@ units, and only the lookup of its units:
   it at its head in the app), how its branches meet this pull request's
   and what that means for merging (this one stacked on an open one that
   merges first, on a merged one to retarget from, or on a closed one; one
-  stacked on this one; when something stacks, the others into the same
-  base branch), and its latest saved review's summary, or marked not
+  stacked on this one; one further down or up the stack through other
+  open pull requests, which it names, followed for at most 10 pull
+  requests and stopping at a cycle of branches; when something stacks, the
+  others into the same base branch), and its latest saved review's summary, or marked not
   reviewed. Never their code.
 - **Bounds.** It is masked like the bundle and kept within 32 KiB
   (`MaxEvidenceText`), shared between the units; an intent is cut at 1 KiB,
@@ -476,16 +516,22 @@ When several scopers give the same work a unit, one of them is **chosen**
 sees and reviews each piece of open work once. Each unit records whether it
 was chosen and why (`chosen`, `choice`: "Chosen over …", or which unit was
 chosen over it and the rule that decided, such as "The firmer link wins:
-Linear issue.", "A unit holding all of another's open work and more wins.",
-"A unit cut by count or time loses to a whole unit." or "The unit
+issue.", "An issue wins over its project.", "A unit holding
+all of another's open work and more wins.", "A unit cut by count or time
+loses to a whole unit." or "The unit
 grouping more of the work wins."; `chosenOver` builds its first sentence,
 so a change to the winning unit can find these choices by it). Units that were not chosen are kept, with their IDs, and
 read only by their scoper and the chooser: every read that lists, shows,
 reviews, approves or merges units (`Units` with no scoper, `AllUnits`,
-`UnitsOfPullRequest`, `UnitsOfSession`, `Unit`, `Reviewable`) reads chosen
-units alone, so they get no list row, "Part of" line, automatic review,
+`UnitsOfPullRequest`, `Unit`, `Reviewable`, `Alternatives`) reads chosen
+units of two or more pull requests alone, so the others get no list row, "Part of" line, automatic review,
 approval or merge. Saving a review reads any live unit, so a review
-that finishes after its unit lost the choice is kept. Groups (stacks and the person's groups) are not choices:
+that finishes after its unit lost the choice is kept. A unit no longer
+shown, not chosen, removed or left with fewer than two pull requests, that has saved versions stays readable
+(`Store.Saved`): `GET /api/groups/{id}` answers it with `read_only` true,
+and its `versions`, `document`, `patch` and `file` routes and
+`GET /api/units/{id}` answer as for a shown unit, so its page shows its
+saved reviews and changes nothing. Groups (stacks and the person's groups) are not choices:
 they are always shown, as before.
 
 - Two units compete when they share open work (an open pull request, or a
@@ -502,17 +548,19 @@ they are always shown, as before.
   to the firmer scoper, then the older unit, then the lower ID, so a run
   with no change chooses the same units.
 - The **score** adds:
-  - how firm the scoper's links are: Linear issue 5, agent session 4,
-    feature 3, Linear project 2, sprint (time window) 1;
+  - how firm the scoper's links are: issue 5, agent session 4,
+    feature 3, project 2, sprint (time window) 1;
   - coverage: 12 × the unit's open pull requests and commits as a share of
     the most a unit holds (8, `MaxUnitPullRequests`), so a unit that groups
     more of the work outweighs a firmer one holding a single pull request.
     A sprint, a slice of time rather than of the work, gets no coverage
-    while a firmer unit holds any of its open work;
+    while a firmer unit holds any of its open work, and a project
+    none while an issue unit holds any of it, so an issue unit always
+    wins over its project unit, even with one pull request;
   - −12 for a split, a unit a scoper cut by count or by time (a title
     ending "(3 of 21)"): as much as all of coverage, so a whole unit holding
     the same work beats a part cut from one;
-  - −4 for a catch-all, a Linear project unit packing several issue trees
+  - −4 for a catch-all, a project unit packing several issue trees
     (a title ending "and 2 more");
   - +1 for the unit an earlier choice chose, so another unit must be
     clearly better to replace it and units and their reviews do not flip
@@ -524,7 +572,27 @@ they are always shown, as before.
   scores at least 0.5 more than that unit, so coherent work is not shattered
   into the single pull requests a firmer scoper holds. Units are raised
   fewest open pull requests first, so a raise carries to the units that
-  hold them.
+  hold them. A project holding an issue unit's open work is never
+  raised, so it never wins over that issue unit; its choice then reads "A
+  project wins nothing by size over work its issues' units hold."
+  where it lost to a unit holding less (a sprint's "A sprint wins nothing
+  by size over work a firmer unit holds.").
+- A unit holding only merged or closed pull requests that an earlier
+  choice decided keeps that choice while it can. One chosen is taken right
+  after the person's units (ranked among such units, so of two sharing done
+  work one stays chosen), and a new unit sharing that work never takes it
+  ("The unit chosen before stays."); only a unit a person changed does. One
+  not chosen is taken last, so it is chosen again once no chosen unit holds
+  any of its work, as when the unit chosen over it was removed. So done
+  work stays where it was chosen, even a settled project's from a
+  new issue unit: the one exception to an issue unit winning over its
+  project. Each piece of done work is in one chosen unit among the units
+  without open work; a unit with open work competes on that work only and
+  may share a merged pull request with a settled unit.
+- A unit of the person's that another was chosen over with `use` records
+  the unit now holding its open work ("You chose another grouping over
+  it." when none does), so its choice never names a unit chosen no more;
+  `use` updates those sharing the work it took at once.
 - A unit without a pull request or commit competes with none and is
   chosen.
 
@@ -547,7 +615,12 @@ Opening the store gives each `groups` row without a unit one under its ID,
 with its members (`migrateGroups`): a stack group's, dissolved ones
 included, is the stack scoper's, any other the person's, and a deleted
 group's is deleted. Its versions and stack summary, keyed by that ID,
-resolve through it. A group that has a unit is left alone.
+resolve through it. A group that has a unit is left alone. It also migrates
+the old scoper IDs `linear_issue` and `linear_project`
+(`repos.RenamedUnitScopers`) to `issue` and `project` (`renameScopers`):
+`scoper`, `taken_from`, the members' `added_by`, and in `choice` the scoper
+after a quoted unit title and the rule it ends with. Unit IDs stay, so units
+keep their saved reviews.
 
 A stack summary is not a review version: it has no document and no
 history, and keeping the member review versions it read in the row lets
@@ -623,7 +696,7 @@ prepared and run as below, with its kind, intent and evidence.
    `repos.Preferences.ResolveUnit`, read when the job is prepared and run)
    and otherwise the reviews' backend and model, under one run's budget, with the
    unit prompts (`agent/prompt` `UnitPrompts`, version
-   `unit-review-public-v4`): the staged review's prompts with
+   `unit-review-public-v5`): the staged review's prompts with
    `review-unit-public-v2.md` after the shared text. It leads the overview
    with what the unit achieves against its intent, then how its pull
    requests fit together; the sections, which may cover hunks of several
@@ -668,10 +741,14 @@ prepared and run as below, with its kind, intent and evidence.
    anchors are first moved to where each hunk is in the merged diff, by the
    member's own hunk ranges (`review.FitPreviousHunkAnchors`). To every
    draft and to the document the host adds `stack` (title: the name on one
-   line, cut to 80 characters; `members`: number, head SHA and member review
+   line, cut at a word to 80 characters with "…" (`ShortTitle`, as a stack's
+   suggested name is); `members`: number, head SHA and member review
    version) and each section's `pull_requests`, the members whose hunks the
    section lists. A previous version's sections are carried without their
-   `pull_requests`, which are named again from their hunks.
+   `pull_requests`, which are named again from their hunks. A previous
+   section none of whose hunks is in the diff any more (a member left, or it
+   was already obsolete) is not carried at all, so it does not stay in every
+   later version as an obsolete section with its old risks.
 5. `Store.Put` stores the version of the group or unit. A review never
    renames a group.
 
@@ -725,12 +802,12 @@ Behind the daemon's authenticated host. JSON is decoded strictly; errors are
 | `POST /api/groups/{id}/combine` `{"unit"}` | combine another unit into a unit |
 | `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}` | split members off into a new unit (201) |
 | `POST /api/groups/{id}/use` | make a unit the chosen one of its work, the person's |
-| `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape) and, for a unit, `commits` (the commits without a pull request it read), newest first |
+| `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape), for a unit `commits` (the commits without a pull request it read), and `approved` (the members it read as approved; null for a version made before versions recorded them), newest first |
 | `GET /api/groups/{id}/document?version=` | the latest or the named version |
 | `GET /api/groups/{id}/patch?version=&path=&hunk=` | `{"patch": string or null}` |
 
 `Group` is `{id, repository, name, members, stack, landed, created_at, updated_at,
-version_count, latest, risk_score, reviewed, outdated, overview?}`: `latest` is the
+version_count, latest, risk_score, reviewed, outdated, approved?, overview?}`: `latest` is the
 latest version's metadata (or null), `reviewed` the members it covered with
 their heads, and `outdated` as above. A stack group reports no versions
 (`version_count` 0, `latest` null, `reviewed` empty, never `outdated`), its
@@ -738,16 +815,25 @@ their heads, and `outdated` as above. A stack group reports no versions
 `{riskiest, reviewed, summary, current}`, the riskiest member's number (absent
 when no review has a score), how many open members have a saved review, the
 stack summary (or null) and whether that summary read every open member's
-latest saved review. Its `versions` route answers `[]` and its `document`,
+latest saved review. A group or a stack adds `approved`, its members the
+reader approved from the app at their current head (absent when none), so
+the app asks for no review of one whose open members are all approved. Its
+`versions` route answers `[]` and its `document`,
 `patch` and `file` routes 404. Every mutation publishes an `index` event.
 A review unit's `Group` (`Reviewable`: its title as `name`, its pull request
 members) adds `unit`: `{kind, intent, scoper, commits, merged, closed,
-approved}`, `commits` counting its commits without a pull request, `merged`
+unread, approved, own}`, `commits` counting its commits without a pull request, `merged`
 and `closed` its pull requests that merged or closed unmerged (as `Store.Facts`
-reads them), and `approved` its other ones the reader approved from the app
-at their current head (their review records' standing verdict): the app
-counts what is left to review from these. It adds `reviewed_commits`, those
-its latest version read; the list holds, after the groups, every live unit with a pull
+reads them), `unread` its merged ones without a saved review (`Store.Reviewed`),
+which count toward no unit, and `approved` its other ones the reader approved from the app
+at their current head (their review records' standing verdict), and `own`
+the reader's own open ones not approved (`Authored`, from the review index),
+which a unit approval leaves and which are not left to review: the app counts
+what is left to review from these. The page and a retry of the unit's
+details decide this per member in one place (`MemberVerdict`), so both call
+the review current or outdated alike. It adds `reviewed_commits`, those
+its latest version read, and `reviewed_approved`, the open members its latest
+version read as approved (absent when none); the list holds, after the groups, every live unit with a pull
 request the review index lists.
 
 `GET /api/units?repository=&pr=` (`UnitsAPI`) answers `{"units":[UnitView]}`,
@@ -765,7 +851,8 @@ each with why it is in the unit (`method`, `confidence`, `reason`):
   asking Linear, so the units never wait on it. A member Linear did not find
   keeps its key with the rest empty. An issue key a member pull request's
   branch or title names is added when Linear found it, with method
-  `named_by` and a reason naming the pull requests, so text like `UTF-8`
+  `named_by`, confidence 0.9 (as the issue scopers weigh a branch or
+  title), and a reason naming the pull requests, so text like `UTF-8`
   adds nothing. A key not read lately is `pending`, with its key only.
 - `sessions`, by root session ID, with the `agent` and scope `title` the
   decision log holds, empty when it holds none.
@@ -777,14 +864,21 @@ A missing or invalid `repository` or `pr` is `invalid_request` (400).
 Each unit has its `choice` too, naming units by title and scoper ("…
 (agent session) was chosen over it.", "(sprint, yours)" for one of the
 person's), and `taken_from` for one of the person's. `GET /api/units/{id}` answers
-`{"unit":UnitView}`, one chosen unit as its page shows it,
+`{"unit":UnitView}`, one unit (chosen, of two or more pull requests) as its page shows it,
 `{"combined_into":{"id","title"}}` for a unit combined into one that is
-shown, or `not_found` (404). It adds `alternatives` (`Store.Alternatives`), absent when none: the
-live units not chosen that share a pull request or commit with it, oldest
+shown, a unit no longer shown that has saved versions (`Store.Saved`, without
+`alternatives`), `unit_removed` (404) for a unit removed otherwise that has no
+saved review version, so the app names it a unit, `not_a_unit` (404) for a
+chosen unit not shown without one, that is one left with fewer than two pull
+requests, or `not_found` (404), which a unit not chosen without one answers. It adds `alternatives` (`Store.Alternatives`), absent when none: the
+live units not chosen, of two or more pull requests, that share a pull request or commit with it, oldest
 first, each a `UnitView` whose `choice` says which unit was chosen over it,
 with `chosen_over` when that is this one and `chosen_why` the rule that decided (none when a person's change decided).
 `POST /api/units/issues` `{"keys":[...]}` reads up to 24 keys from Linear and
-answers `{"issues":{KEY: {key, title, state, url}}}` with those it read. The
+answers `{"issues":{KEY: {key, title, state, url}}, "unread":[KEY]}` with
+those it read and, as `unread`, those whose request to Linear failed,
+which the page offers to read again; a key Linear does not know, and any
+key while Linear is not connected, is in neither. The
 daemon mounts both beside `/api/groups`.
 
 `PATCH` goes through `API.Update`, which a chat's proposal to rename a group

@@ -41,7 +41,8 @@ CREATE INDEX IF NOT EXISTS session_commit_session ON session_commit(agent, sessi
 CREATE TABLE IF NOT EXISTS pull_sync(
   repository TEXT PRIMARY KEY, etag TEXT NOT NULL DEFAULT '', cursor_updated_at INTEGER,
   activated_at INTEGER NOT NULL, relinked_at INTEGER, history_listed_at INTEGER,
-  link_version INTEGER NOT NULL DEFAULT 0);
+  link_version INTEGER NOT NULL DEFAULT 0, link_failures INTEGER NOT NULL DEFAULT 0,
+  link_failed_version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS feature_version(
   id INTEGER PRIMARY KEY AUTOINCREMENT, repository TEXT NOT NULL, state TEXT NOT NULL,
   created_at INTEGER NOT NULL, switched_at INTEGER, stopped TEXT NOT NULL DEFAULT '',
@@ -208,6 +209,9 @@ type PullSync struct {
 	HistoryListedAt time.Time
 	// LinkVersion is the LinkVersion of the last re-link since activation.
 	LinkVersion int
+	// LinkFailures counts the re-links since activation under the current
+	// LinkVersion that could not read every commit range.
+	LinkFailures int
 }
 
 // Activate reads the repository's sync state, activating the repository the
@@ -217,8 +221,9 @@ func (s *Store) Activate(ctx context.Context, repository string) (PullSync, erro
 	var cursor, relinked, history sql.NullInt64
 	var activated int64
 	read := func() error {
-		return s.db.QueryRowContext(ctx, `SELECT etag, cursor_updated_at, activated_at, relinked_at, history_listed_at, link_version FROM pull_sync WHERE repository=?`,
-			repository).Scan(&st.ETag, &cursor, &activated, &relinked, &history, &st.LinkVersion)
+		return s.db.QueryRowContext(ctx, `SELECT etag, cursor_updated_at, activated_at, relinked_at, history_listed_at, link_version,
+CASE WHEN link_failed_version=? THEN link_failures ELSE 0 END FROM pull_sync WHERE repository=?`,
+			LinkVersion, repository).Scan(&st.ETag, &cursor, &activated, &relinked, &history, &st.LinkVersion, &st.LinkFailures)
 	}
 	err := read()
 	if errors.Is(err, sql.ErrNoRows) {
@@ -245,19 +250,36 @@ func (s *Store) Activate(ctx context.Context, repository string) (PullSync, erro
 // SetLinkVersion records that the commits since activation were linked by
 // the rules of version.
 func (s *Store) SetLinkVersion(ctx context.Context, repository string, version int) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE pull_sync SET link_version=? WHERE repository=?`, version, repository)
+	_, err := s.db.ExecContext(ctx, `UPDATE pull_sync SET link_version=?, link_failures=0 WHERE repository=?`, version, repository)
 	return err
 }
 
-// addLinkVersionColumn adds pull_sync.link_version to a store created before
-// it existed.
-func addLinkVersionColumn(ctx context.Context, db *sql.DB) error {
-	var found int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('pull_sync') WHERE name='link_version'`).Scan(&found); err != nil || found > 0 {
-		return err
+// LinkVersionFailed counts a re-link since activation under the current
+// LinkVersion that could not read every commit range; failures under an
+// earlier version count no more. After FeaturePathTries of them it returns
+// true: the version is recorded anyway.
+func (s *Store) LinkVersionFailed(ctx context.Context, repository string) (bool, error) {
+	var failures int
+	err := s.db.QueryRowContext(ctx, `UPDATE pull_sync SET link_failures=CASE WHEN link_failed_version=?1 THEN link_failures+1 ELSE 1 END,
+link_failed_version=?1 WHERE repository=?2 RETURNING link_failures`, LinkVersion, repository).Scan(&failures)
+	return failures >= FeaturePathTries, err
+}
+
+// addLinkVersionColumns adds pull_sync.link_version, link_failures and
+// link_failed_version to a store created before they existed.
+func addLinkVersionColumns(ctx context.Context, db *sql.DB) error {
+	for _, column := range []string{"link_version", "link_failures", "link_failed_version"} {
+		var found int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('pull_sync') WHERE name=?`, column).Scan(&found); err != nil {
+			return err
+		}
+		if found == 0 {
+			if _, err := db.ExecContext(ctx, `ALTER TABLE pull_sync ADD COLUMN `+column+` INTEGER NOT NULL DEFAULT 0`); err != nil {
+				return err
+			}
+		}
 	}
-	_, err := db.ExecContext(ctx, `ALTER TABLE pull_sync ADD COLUMN link_version INTEGER NOT NULL DEFAULT 0`)
-	return err
+	return nil
 }
 
 // SavePulls upserts the listed pull requests, marking the feature of one

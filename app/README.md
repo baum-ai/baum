@@ -201,14 +201,20 @@ capture and **Review units**, setting rows saved as they change with "Saved" by
 the heading, as Settings' sections are; **Review units**, under its own
 subheading that says how baum picks one unit per piece of work where groupings
 overlap, is a switch per unit scoper the repository runs side by side,
-`unit_scopers` (when absent, agent sessions and Linear issues and projects
+`unit_scopers` (when absent, agent sessions and issues and projects
 on, sprints and features off), each saying what it groups: agent
-sessions, features, Linear issues, Linear projects and sprints (agent sessions
+sessions, features, **Issues** and **Projects** (of the connected issue
+tracker, which their rows name: Linear, the one supported) and sprints (agent sessions
 and features say "Needs Capture decisions." while decision capture is off for
-the repository, as both are made from it), with **Sprint
-length** (`unit_window_days`, one to four weeks) while sprints are on. While a
-Linear one is on and Linear is not connected, a notice under the Linear rows
-says they make no units until it is, with **Connect Linear** (which starts the
+the repository, as both are made from it, or, while it is on, that they
+are paused while automatic reviews are set to Never in Settings; agent
+sessions also say when Extract session goals is off in Settings, as only
+sessions whose goal was already read then make units; a scoper
+that is on and whose last run failed says so under its row with what failed,
+`GET api/units/scopers`, read with the settings and every 10 seconds), with **Sprint
+length** (`unit_window_days`, one to four weeks) while sprints are on. While
+issues or projects are on and Linear is not connected, a notice under their
+rows says they make no units until it is, with **Connect Linear** (which starts the
 same sign-in as Settings › Integrations) or **Reconnect Linear**; where
 connecting cannot help it shows the daemon's message instead, with **Try
 again** while the credential store is locked. With every switch off, a line
@@ -243,10 +249,12 @@ guides and Check again, and waits for an agent before advancing to the final
 step. Rechecking selects a newly installed agent without reloading setup. A
 failed detection offers a retry rather than claiming nothing is installed.
 Onboarding sets two models: one for reviews and data extraction, and one for
-fixes, which defaults to Same as reviews. Each compact model row includes an
+fixes, which defaults to Same as reviews. A model starts at Agent default, no
+saved model, which the agent runs as its own default. Each compact model row includes an
 effort selector, using the model-specific CLI levels documented in
-[desktop setup](../desktop/README.md#model-effort-choices). Default leaves the
-choice to the agent; other and custom models offer Low to Max. Changing a model
+[desktop setup](../desktop/README.md#model-effort-choices). Default effort
+leaves the level to the agent; other and custom models, and Agent default,
+offer Low to Max. Changing a model
 clears an effort it does not support. A fix agent that is no longer installed
 falls back to Same as reviews. The native setup bridge saves the review and fix
 choices, and saves extraction as the review choice only when onboarding
@@ -739,8 +747,8 @@ they close. `Shift+G` (`useGitHubKey`, GitHub Desktop's View on GitHub key)
 opens the pull request in hand on GitHub: the one a pull request's page shows,
 Up next's selected one or the focused row on Pull requests; a group's row has
 none. The rows' **Open on GitHub** menu items show it. Go to searches the pages, the pull requests (by title, repository,
-number, author or branch; what waits in an inbox first), the review groups and
-the agent sessions, and, with a daemon that has inboxes, each saved inbox by its
+number, author or branch; what waits in an inbox first), the review groups
+(kind "Review group", "Review unit" or "Stack") and the agent sessions, and, with a daemon that has inboxes, each saved inbox by its
 name (opening its queue) with **New inbox** and **Manage inboxes**. There is no
 Inbox page to go to, as no page shows the whole queue: every word typed must match, a label that starts with the
 query ranks first, `↑` and `↓` move, `Enter` opens and `Esc` closes; it also
@@ -1487,6 +1495,10 @@ the title below 72rem. The list is drawn as the Up next design's live table,
 with the shared palette on the app's type scale. The page bar says
 when the list last read the daemon ("Updated just now", then how long ago,
 with the exact time as a tooltip), with a turning mark while a refresh runs.
+While GitHub could not refresh a repository it says instead when GitHub was
+last read for the oldest of them ("GitHub read 20 min ago", or "Not read
+from GitHub yet"), its mark a caution, and names each with its time as a
+tooltip.
 A row's menu (its ⋯, a right click or ⌘.) holds Peek, Merge… on a ready row
 or the fix it offers, the fix's transcript, Generate or Regenerate review,
 Select and Open on GitHub, each with its key. Peek (or `Space` on the focused row) opens
@@ -1528,7 +1540,8 @@ reviews. Unknown team membership
 remains explicit. Refresh events share the active read and queue one follow-up,
 so a completed inbox snapshot is shown even while more updates arrive.
 Cached discovery keeps the inbox readable when refresh fails;
-one notice covers every repository GitHub could not refresh, says whether
+one notice covers every repository GitHub could not refresh (named, up to
+three, else counted), says whether
 GitHub is disconnected or needs attention, and links to Settings' Connections; another
 covers an exhausted GitHub allowance. Neither appears merely because the cache
 is old, and one pull request's details failing to read
@@ -1577,7 +1590,9 @@ reads its jobs) for `fixJobs`; Inbox and Up next find `t`'s fix transcript among
 current jobs, so there it is the latest fix's. The Jobs page lists the running jobs from the current
 jobs and finished ones a page of 50 at a time (`GET api/jobs?limit=&before=`, **Load older jobs**),
 starting again from the newest page when the jobs change more than a page since; a transcript page
-for a job the current jobs lack reads it with `GET api/jobs/{id}`. Existing reviews stay readable
+for a job the current jobs lack reads it with `GET api/jobs/{id}`. Each row shows the job's
+tokens, its cost when known, and the model it ran: the one chosen, else, for the agent's default,
+the one its calls reported (`jobModel` in `src/api.ts`). Existing reviews stay readable
 while regeneration runs. A PR page uses the queue’s active job for that
 repository and PR across registered clones, showing queued/running progress
 and cancellation even before its first document exists. Duplicate generation
@@ -1591,6 +1606,9 @@ saved version shows the draft in the viewer as soon as there is one, with
 sections still being written reading "Writing details…" and a notice that it
 is a draft; before that it keeps the facts view. A page with a saved version
 keeps showing it until the new one is saved; it offers no view of the draft.
+The job's line above it names its step in words: gathering the evidence,
+mapping the changes, writing the sections or the context, and checking
+what the agent wrote (`reviewPhase` in `src/fix.tsx`).
 A draft is never a version: no version menu or
 retry, and nothing is read or written under its number. A version published
 without some sections' details or without its context says so in a notice
@@ -1600,9 +1618,14 @@ failure, since older reviews have none). The latest saved version's failed
 sections have **Retry**, which queues a details job (`POST api/jobs` with
 `kind: "details"` and the version) that writes all its failed sections again
 and updates the same version in place; meanwhile they read "Writing details…".
-If the pull request has new commits (`head_changed`) the page says the details
-can't be retried and offers **Regenerate**; a details job that ends cancelled
-or failed shows why until dismissed. Repository settings, including automatic reviews, decision capture, backend and model overrides, are shared across registered clones.
+The notice has **Retry details** too, which does the same from wherever the
+review is open. If the pull request has new commits (`head_changed`) the page
+says the details can't be retried and offers **Regenerate**; a details job that
+ends cancelled or failed shows why until dismissed, and one that failed because
+the review prompts changed since the version (`prompts_changed`, only a
+group's or unit's retry checks this) says so with **Regenerate**. A review group's or unit's page does the
+same through the same code (`group` in place of `pr` in the job item), its
+retry blocked when a member has new commits or pull requests joined or left. Repository settings, including automatic reviews, decision capture, backend and model overrides, are shared across registered clones.
 GitHub discovery and the latest saved review's free evidence refresh periodically
 while the local server runs, including PR heads/states, checks, conversation,
 bot reports and local session links. Cached data loads immediately; offline,
@@ -1646,10 +1669,12 @@ requests the reader has not approved (`unitProgress`, from `unit.merged`,
 list holds follow by number, and its approved ones count only those the row
 holds ("#7 in another row"), then its done work ("Unit of 3 · #7 in another
 row · 4 merged", on the Pull requests list at the start of the line under the
-name, before the pull requests the row holds). A unit whose open pull requests
-the reader all approved does not ask for their review: the Inbox leaves them
+name, before the pull requests the row holds). A unit, group or stack whose
+open pull requests the reader all approved (a group's and a stack's from the
+daemon's `approved`, counting the members the list holds open) does not ask
+for their review: the Inbox leaves them
 out of Review and the Pull requests list out of Review requested
-(`unitSettled`), its own rows too while the list shows no unit rows. A pull
+(`groupSettled`, `settledGroups`), its own rows too while the list shows no unit rows. A pull
 request is held by one row only (`groupRows`, `src/api.ts`): a group the
 person made first, then a unit, the oldest first, then a stack. A unit takes a
 row only for two or more shown pull requests no other row holds, so a pull
@@ -1679,7 +1704,8 @@ waits while a member is being fixed, and when a member's head moves while it
 waits, it reviews that member again and then the group, at the new heads. Meanwhile the page says "Reviewing the pull requests first",
 the members' rows show a loader, and Cancel stops the group's job. If a
 member's review fails, the group's job fails with that reason and Try again
-starts over. A fork or an author without
+starts over. Retry details on a version whose members lack a saved review
+names them and asks to generate them first. A fork or an author without
 write access asks for the same confirmation as a pull request. An outdated
 group offers Regenerate. A pull request's page links the stacks and groups it
 belongs to on the line under its title, after the repository and the time to
@@ -1698,8 +1724,12 @@ to three lines with **More** and **Less** when it runs longer (a Linear unit's
 intent is its issue's or project's description), and, folded to a line ("3 pull requests · 2 issues · 1 session"), its
 members as the "Part of" line shows them (`api/units/<id>`): why the unit was
 formed, then each pull request (with done work, merged, closed or "Approved by
-you", listed under Done apart from those To review, and the line counting
-them: "1 to review · 2 merged · …"), commit without a pull request, Linear issue
+you", listed under Done apart from those To review, the reader's own open
+ones, not approved, under Yours (`unit.own` of `api/groups`), one baum
+knows nothing of (`state` "" and no review page) under State unknown, by its number with
+"No title known" when it has no title, and the line counting them: "1 to
+review · 1 state unknown · 1 yours · 2 merged · …"; the inbox rows, whose
+`api/groups` carries no states, count it to review), commit without a pull request, Linear issue
 and session with why it is in the unit; a failed read says so with Retry. A
 commit without a pull request (a sprint unit's) shows its short SHA, subject
 linking to GitHub, a "No pull request" badge, "Approved in baum" once a unit
@@ -1714,15 +1744,26 @@ of" line counts approvals as the unit's page does.
 The person changes a unit in that panel (`src/unit-edit.tsx`); **Edit unit**
 beside the folded line opens it with the focus on its controls, which head
 the members: **Add pull request** (an open pull request of the repository, up
-to 8; one in another unit is marked "(in <unit>)" and moves here, and one
+to 8; one in another unit is marked "(in <unit>)" and moves here once the
+person confirms in a dialog naming that unit, and one
 that is the last open work of a unit of the person's is marked and cannot
 be picked: they combine that unit instead), **Rename**, **Combine…** (pick
-another unit of the repository from the lists; its members join this one,
-which keeps its name and review history, and it goes away) and **Split…**
+another unit of the repository with open work, listed by title with its
+open pull requests and narrowed by a filter on title or number; its members
+join this one, which keeps its name and review history, and it goes away)
+and **Split…**
 (name a new unit and pick the members that move to it, merged and closed
-pull requests marked, then go on to its page). Remove on each member (while
-the unit holds more than one; an issue key a pull request only names is no
-member) shows on hover or when its row has the focus. A name longer than
+pull requests marked, then go on to its page). A change that leaves this
+unit, a new one or the unit a pull request moves from with fewer than two
+pull requests to review (neither closed ones nor the view's `unread`
+merged ones count; `leftAlone`: "#12 is left on its own, so this is
+no longer a unit") says so first: Remove of such a pull request asks in a
+dialog, Split notes it under the name, and the move dialog adds it. Moving
+one out of a scoper's unit has baum group the rest of its work again
+without it, which the move dialog says too (`movingText`). After
+it the page goes on to the pull request left (or Pull requests), or after a
+split to the new unit only when it holds two. Remove on each member (an
+issue key a pull request only names is no member) shows on hover or when its row has the focus. A name longer than
 80 characters is kept as typed and refused with how much it is over. The
 head's kind badge names the scoper that grouped the unit ("Grouped by Agent
 session"). The address of a unit combined into another says "This unit was
@@ -1748,27 +1789,36 @@ another unit; with none, the list is not drawn. **Use this grouping** on one
 asks first when it breaks up other units, naming them (the units listed that
 hold any of its open pull requests, by number), then
 (`POST api/groups/{id}/use` with this unit as `from`) makes it the person's
-chosen unit, reads the lists again so their rows and "Part of" lines hold
-it, and goes on to its page, where the unit left is one of its
-alternatives. It has no Delete, and the chat's `propose_group` and
+chosen unit, goes on to its page, where the unit left is one of its
+alternatives, and reads the lists again so their rows and "Part of" lines
+hold it. A unit page the list does not hold reads its group alone
+(`api/groups/<id>`): a unit no longer shown, not chosen, removed or of fewer
+than two pull requests, that has
+saved reviews opens read only (`read_only`), saying so, with its saved
+reviews and members and no controls that change, approve, merge or review it.
+It is read so even while the list cannot be read, and keeps its page then
+with the notice a listed group's page shows; only a 404 calls the group
+gone, and another failed read says so with Retry. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
-"Generating the unit review"). A first review shows its draft as each stage
+which says it is generated once its pull requests' reviews are done only
+while automatic reviews are on, globally and for the repository, says they are off only
+once the setting has loaded, and "Generating the unit
+review"). A first review shows its draft as each stage
 is written (`useJobDraft`, `api/jobs/{id}/draft`), as a pull request's page
 does; a saved version stays on screen while a new one is written. An
 outdated unit says pull requests joined or
-left it or got new commits. Its version menu says under each version which
-pull requests it covered, at which head, and the commits without a pull
-request it read (`versionNote`, from `api/groups/{id}/versions`), on a line
-of its own under the version's row. A unit with fewer than two open or merged pull
-requests (one, beside commits without a pull request) has no review of its own
-and offers no Generate: with one left, open or merged, the page says so and
-links to that pull request's review; with every pull request closed unmerged
-it says nothing is left to review; with only commits it says a review needs
-at least one pull request. Over a unit review saved before, a notice says the
-same. Until the unit
-is read the page offers neither Generate nor Regenerate, so it never offers
-them for such a unit; a failed read says so with Retry in their place. The
+left it or got new commits, until a new version is being generated. Its version menu says under each version what
+changed since the version before: pull requests that joined, left or were
+pushed to, commits without a pull request that joined or left, and approvals
+given or withdrawn ("#11 joined · #7 pushed"); the first says what it covered
+("First review of 3 pull requests") (`versionNote`, from
+`api/groups/{id}/versions`), on a line of its own under the version's row.
+The daemon shows only units of two or more open or merged pull requests: one
+left with fewer is no unit, and its page opens read only while it has saved
+reviews, saying it is no longer shown. Until the unit
+is read the page offers neither Generate nor Regenerate; a failed read says
+so with Retry in their place. The
 units, in the lists and on their page, are read again on the decisions event,
 which the daemon sends once it chose among new or changed units. A pull request's page
 leaves its units out of the stacks and groups it links on its subtitle line;
@@ -1794,7 +1844,8 @@ request's page names an approval given this way "via unit", "via group" or
 
 A unit with an open pull request offers **Merge…** beside Regenerate and
 Approve unit, and on its own while the unit has no review yet: merging does
-not depend on the unit review (`src/unit-merge.tsx`). A person's group and a
+not depend on the unit review
+(`src/unit-merge.tsx`). A person's group and a
 stack are units too (read by their ID from `api/units/<id>`) and take the same
 dialogs, named for them: a group's page offers **Approve group…** at its
 latest combined review and **Merge…**; a stack's page bar offers **Approve
@@ -1834,7 +1885,9 @@ they end. A dialog the reader closed gets no toast.
 
 A pull request's page shows the [review units](../internal/reviewgroups/README.md#review-units)
 it is part of (`GET api/units`, `src/units.tsx`) under its head, one line
-each: "Part of", the unit's kind as a pill, its title and how many pull
+each: "Part of", a pill naming what grouped the unit and its kind
+("Issue · Fix", a feature of the Features grouping "Feature", a unit
+the person changed "Edited by you · Fix"), its title and how many pull
 requests and Linear issues it holds. A pull request in no unit has no such
 line. "Open unit", at the line's end, opens the unit's page (above). The
 line itself opens (and closes) the unit, a long title cut and whole on
@@ -1844,10 +1897,13 @@ Linear issues and sessions, each with its state and why it is in the unit
 confidence). This pull request is marked and not linked; a sibling the app lists
 opens its review page, keeping the way back, and another opens GitHub. A
 Linear issue opens in Linear; one Linear could not read shows its key and
-"Not read from Linear". Issues Linear has not answered lately are read only
-when their unit is opened (`POST api/units/issues`, "Reading from Linear…"
-meanwhile), so the line never waits on Linear; an issue a pull request's
-branch or title only names is counted and listed once Linear finds it. A
+"Not read from Linear". Issues Linear has not answered lately are read in
+the background once the line is drawn (`POST api/units/issues`, "Reading
+from Linear…" meanwhile), so the line never waits on Linear and its count is
+what opening it lists: an issue a pull request's branch or title only names
+counts while it is read, and drops out when Linear finds no such issue. When
+a request to Linear failed for some (`unread`), they stay listed under "Some issues could not be read from
+Linear." with Retry, which reads them again. A
 session opens its transcript. Each line starts
 closed. The units are read again when the pull request changes and on the
 decisions event, which the daemon sends once it chose among new or changed units.
@@ -2050,6 +2106,20 @@ are none; a failed read shows the group with a Retry. The page loads
 independently of these lookups. A pull request that still needs a local clone
 shows the same issues as plain links (`LinkedIssueLinks`).
 
+Settings › Reviews has the same setting for every repository under **Review
+units** (`ReviewUnitsSection`), after Unit reviews: a row per repository of
+the app's list (`api/repositories`), its name linking to its page and a line
+naming the groupings on (Sprints with their length), and **Change** opens
+the page's switches under it (`UnitScoperRows`, saved through the same
+`useRepositoryReviewDraft`). Both read the repositories the app shell holds
+and read them again after a save, so a change in one shows in the other.
+While any repository has a Linear grouping on and Linear is not connected,
+the offer to connect it shows once under the list rather than under each
+opened repository. It says while the repositories are first read or read
+again by Try again, and when they could not be (with Try again): a failed
+read of `api/repositories` leaves the rest of Reviews in place, and when there are none (linking to
+Repositories).
+
 Settings (`?page=settings&section=…`, `SettingsPage` in `src/settings.tsx`)
 shows one section at a time, listed on the left with a line on where each
 stands and a dot when it needs attention. At narrow widths the list wraps
@@ -2174,10 +2244,14 @@ review page below). Its rows: whether reviews run automatically,
 for which pull requests (a select of authored, requested, both, all open
 pull requests in the repository, or "In my inboxes": those held by an inbox
 whose own **Review automatically** switch is on), the **Agent** (Claude Code or Codex) and the
-**Model**, a select of the agent's models with a custom name (saved when its
+**Model**, a select of "Agent default" (no model: the agent runs its own
+default, which is what an empty saved model and `auto` show, and where a newly
+chosen agent starts), the agent's models and a custom name (saved when its
 field is left or Enter is pressed) beside the reasoning effort ("Default
-effort", which leaves it to the agent, then Low, Medium or High; a higher level
-selected in onboarding stays visible). The rows of choices (`SettingRow`'s
+effort", which leaves it to the agent, then the levels onboarding offers for
+the model, `modelEfforts`: Low to Max, and Ultra for Codex's delegating models;
+a saved level the list lacks stays visible). The daemon's CLI reads the same
+levels from `internal/config/efforts.json`, which the app's test checks. The rows of choices (`SettingRow`'s
 `pick`) put the name and control on one line, every control at the same width
 on the right, with the row's sentence under both; when the panel is narrower
 than 40rem (a container query) the control drops below and fills it. The
@@ -2195,25 +2269,38 @@ and puts the control back. **Fixes** chooses the agent that fixes: "Same as
 reviews (agent · model)" (the default) or Claude Code or Codex, then a model
 and a reasoning effort, sent as `fix_backend`, `fix_model` and `fix_effort`
 (`""` returns to the reviews', effort included) and reported by `GET
-api/settings`. A chosen fix agent applies in every repository. A
+api/settings`. Its Model list starts with "Agent default", an empty
+`fix_model`, as the reviews' Model has. A chosen fix agent applies in every repository. A
 **Network access** switch (on by default) is sent alone as `fix_network` and
 reported as a plain boolean; it applies with or without a chosen fix agent and
 is kept when the agent returns to the reviews'. On, the fix agent's commands
 can install dependencies and fetch what builds and tests need; off, its
 sandbox allows no connection, so it can't install dependencies. **Unit
 reviews**, under Reviews, chooses the agent of the reviews of several pull
-requests (a review unit's or a group's) the same way: "Same as reviews (agent ·
-model)" by default, or Claude Code or Codex with a model and a reasoning
+requests (a review unit's or a group's) the same way: "Same as reviews (model)"
+by default (the model's display name, or the agent with a model it doesn't
+know), or Claude Code or Codex with a model and a reasoning
 effort, sent as `unit_backend`, `unit_model` and `unit_effort` (`""` returns
 to the reviews') and reported by `GET api/settings`; it keeps the reviews'
-account. Its footnote says data extraction finds the units. **Review
+account. Another agent, from `PUT api/automatic`, a proposal or `baum internal
+reviews set`, drops the model and effort chosen for the last one unless the
+change names them, as a fix agent's does. Its footnote says data extraction finds the units. **Review
 bots** chooses whose bot comments fixes act on: a mode ("Act on every bot
 except…" or "Only act on these bots…") and a list of logins, saved together as
 `fix_bots` (`{"mode": "except" | "only", "logins": [...]}`, kept on blur or
 Enter) and reported by `GET api/settings`; no logins means every bot, as before.
 It is global; people's comments are not affected. **Data
 extraction** has the same Agent and Model rows, its agent "Same as reviews
-(agent)" by default.
+(agent)" by default. Under its switch, **Extract session goals** (on by
+default, disabled but kept as it is while extraction is off) is sent as `scope` with the rest of the
+section to `PUT api/settings/decisions`: it turns off reading what each agent
+session set out to do in every repository: session units then come only
+from the goals already read, and a new session makes none. A repository's
+**Agent sessions** grouping is separate: off hides that repository's session
+units, and on again brings them back, also while goals are off; while
+Extract session goals is off, its row says so. While the
+automatic reviews are set to Never, which pauses extraction too, both
+switches say so.
 
 While the agent of Reviews, Fixes or (its own) Data extraction is Claude Code
 or Codex, a closed **Advanced** disclosure at the end of the section
@@ -2238,9 +2325,17 @@ plan; the tray names it after the agent with the folder (`config_dir`,
 `planName`). The capture note under Data extraction (`DecisionsDisclosure`)
 says in two sentences what is sent, what never is, and that it needs the
 hooks. In the desktop app, the agent selects of Reviews, Fixes
-and Data extraction label a CLI that reports no sign-in "(not signed in)",
-and while the agent a section uses is one, its row says that section's jobs
-will fail and how to sign in. **Connections** holds the GitHub connection and, in the
+and Data extraction (and of Unit reviews and the session panel) label a CLI
+that reports no sign-in "(not signed in)" and, when the app could look, one
+it didn't find "(not installed)" (`agentStates`); while the agent a section
+uses is one, its row says that section's jobs will fail and how to sign in or
+that it needs installing. A job the daemon refuses because its agent can't
+run answers `409` with `code: "agent_unavailable"`, the agent, and a message
+naming it ("Codex isn't installed on this computer…"), which the app shows
+where the job was asked for. An agent whose key the environment for agents
+sets to a value that is not empty once expanded (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
+for Claude Code, `OPENAI_API_KEY` or `CODEX_API_KEY` for Codex) counts as
+signed in (`baum hooks status`). **Connections** holds the GitHub connection and, in the
 desktop app, the Agent hooks card with installation, enablement, update
 (to the latest plugin, without removing it first; shown with the installed
 plugin version) and removal for each agent. **This computer** holds the diagnostics, the background
@@ -2401,7 +2496,9 @@ the event stream opens or resets or the automatic switch changes. Settings' **Da
 Reviews, holds the switch for decision capture and the feature log, the agent
 ("Same as reviews", the default, or Claude Code, Codex or the Anthropic API)
 and the model (the harness's cheap default, or another of its models; a new
-agent starts over at its default) and the reasoning effort, one per row like
+agent starts over at its default; unlike the other Model rows it has no
+"Agent default", as extraction runs the cheap model rather than the agent's
+own) and the reasoning effort, one per row like
 the review settings and saved as they change, read with `GET
 api/settings/decisions` and saved with `PUT api/settings/decisions`
 (`enabled`, `backend`, `model`, `effort`; the whole object, `""` for the reviews' agent and the default model, which is saved as
@@ -3240,7 +3337,9 @@ explains that baum could not open its sessions, and no page is reported.
 
 Settings › Session panel (`section=panel`) holds the panel's setting
 (`api/settings/panel`): its agent (**Same as fixes** follows the fix agent and
-its model), the model of an agent chosen there, the access of a new session
+its model), the model of an agent chosen there (its list starts with **Agent
+default**, and choosing an agent saves an empty model, which the agent runs as
+its own default), the access of a new session
 and the edge it opens from (**Opens from**). On the Sessions page a panel's session carries a
 **Panel** tag, a session in its own empty folder is named "Session panel" and
 placed in "Own folder", and its menu offers **Open in panel** instead of

@@ -2,6 +2,7 @@ package reviewgroups
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -34,6 +35,26 @@ func TestStackNameIsTheBottomTitleAsReviewTogetherSuggests(t *testing.T) {
 	untitled.Title = " \n"
 	if name := stackName(untitled); name != "#4" {
 		t.Fatalf("name %q", name)
+	}
+}
+
+func TestShortTitleCutsALongTitleAtAWord(t *testing.T) {
+	long := "Review units follow-ups: unit choice, approvals, settings, retries and end-to-end fixes"
+	if got, want := ShortTitle(long), "Review units follow-ups: unit choice, approvals, settings, retries and…"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := ShortTitle(" A short\ttitle "); got != "A short title" {
+		t.Fatalf("got %q", got)
+	}
+	// A space just past the room keeps every word before it.
+	edge := strings.Repeat("word ", 15) + "abcd" + " tail"
+	if got, want := ShortTitle(edge), strings.Repeat("word ", 15)+"abcd…"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// One long word is cut inside it.
+	word := strings.Repeat("x", 100)
+	if got := ShortTitle(word); got != strings.Repeat("x", MaxNameLength-1)+"…" {
+		t.Fatalf("got %q", got)
 	}
 }
 
@@ -300,5 +321,58 @@ func TestSyncStacksKeepsAKnownClosedStateAndResolvesUnknownOnes(t *testing.T) {
 	sync(nil, open(2, "b", "main"), open(3, "c", "b"), open(4, "d", "b"))
 	if got := landed(); !slices.Equal(got, []LandedMember{{1, StateMerged}}) {
 		t.Fatalf("landed %+v", got)
+	}
+}
+
+// Renaming or splitting a scoper's unit takes nothing from a stack: the
+// stack keeps its group and its members. A pull request the person adds to
+// the unit does leave the stack's unit.
+func TestChangingAUnitKeepsItsStacksWhole(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	// s1 opened #1 and #2, stacked (main <- a <- b); s2 opened #3, which
+	// is the bottom of another stack with #4.
+	_, first, _ := scopedUnits(t, s)
+	prs := []discovery.PullRequest{open(1, "a", "main"), open(2, "b", "a"), open(3, "c", "main"), open(4, "d", "c")}
+	stacksOf := func() map[string][]int {
+		t.Helper()
+		if _, err := s.SyncStacks(ctx, "acme/demo", prs, nil); err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][]int{}
+		for _, g := range list {
+			if g.Stack {
+				out[g.Name] = g.Members
+			}
+		}
+		return out
+	}
+	want := map[string][]int{"PR a": {1, 2}, "PR c": {3, 4}}
+	if got := stacksOf(); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("stacks %v", got)
+	}
+	name := "Renamed"
+	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return &name, nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := stacksOf(); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("a rename took from a stack: %v", got)
+	}
+	if _, err := s.Split(ctx, first.ID, "Part", []Ref{PullRequestRef(2)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := stacksOf(); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("a split took from a stack: %v", got)
+	}
+	// Adding #4 to the renamed unit takes it out of its stack's unit.
+	if _, err := s.UpdateWith(ctx, first.ID, func(Group) (*string, []int, error) { return nil, []int{1, 4}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := stacksOf(); !slices.Equal(got["PR a"], []int{1, 2}) || !slices.Equal(got["PR c"], []int{3}) {
+		t.Fatalf("an added pull request stayed in its stack: %v", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/baum-ai/baum/internal/automatic"
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/decisionlog"
 	"github.com/baum-ai/baum/internal/generate"
@@ -36,6 +37,12 @@ type reviewSettings struct {
 	FixEffort  string `json:"fix_effort"`
 	// FixNetwork is whether the fix agent's commands get network access.
 	FixNetwork bool `json:"fix_network"`
+	// UnitBackend, UnitModel and UnitEffort are the agent of unit reviews,
+	// a review unit's or a group's: empty when they follow the reviews. An
+	// empty UnitModel with a UnitBackend is that agent's default.
+	UnitBackend string `json:"unit_backend"`
+	UnitModel   string `json:"unit_model"`
+	UnitEffort  string `json:"unit_effort"`
 	// DecisionsChosenBackend and DecisionsModel are the data extraction
 	// backend and model the app chose, decision capture's and the feature
 	// log's: empty for the reviews' backend and its default model.
@@ -95,6 +102,15 @@ func newReviewsCommand() *cobra.Command {
 		if prefs.FixEffort != nil {
 			settings.FixEffort = *prefs.FixEffort
 		}
+		if prefs.UnitBackend != nil {
+			settings.UnitBackend = string(*prefs.UnitBackend)
+		}
+		if prefs.UnitModel != nil {
+			settings.UnitModel = *prefs.UnitModel
+		}
+		if prefs.UnitEffort != nil {
+			settings.UnitEffort = *prefs.UnitEffort
+		}
 		if prefs.Decisions.Effort != nil {
 			settings.DecisionsEffort = *prefs.Decisions.Effort
 		}
@@ -107,7 +123,7 @@ func newReviewsCommand() *cobra.Command {
 		settings.DecisionsBackend, settings.DecisionsEffectiveModel, settings.DecisionsModelIgnored = effective.Backend, effective.Model, effective.Ignored
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(settings)
 	}}
-	set := &cobra.Command{Use: "set", Short: "Change the backend, model and reasoning effort of reviews, fixes and data extraction, automatic generation or which pull requests it covers", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	set := &cobra.Command{Use: "set", Short: "Change the backend, model and reasoning effort of reviews, fixes, unit reviews and data extraction, automatic generation or which pull requests it covers", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		flags := cmd.Flags()
 		var backend *config.Backend
 		if flags.Changed("backend") {
@@ -117,20 +133,6 @@ func newReviewsCommand() *cobra.Command {
 				return e
 			}
 			backend = &b
-		}
-		var fixBackend *config.Backend
-		clearFix := false
-		if flags.Changed("fix-backend") {
-			v, _ := flags.GetString("fix-backend")
-			if strings.TrimSpace(v) == "" {
-				clearFix = true
-			} else {
-				b, e := config.ParseBackend(v)
-				if e != nil {
-					return e
-				}
-				fixBackend = &b
-			}
 		}
 		var decisionsBackend *config.Backend
 		if flags.Changed("decisions-backend") {
@@ -142,6 +144,20 @@ func newReviewsCommand() *cobra.Command {
 				decisionsBackend = &b
 			}
 		}
+		// The agents of fixes and unit reviews change as PUT /api/automatic
+		// changes them: another backend drops the model and effort chosen
+		// for the last one, unless they are given too.
+		var agents automatic.PreferencesInput
+		for _, f := range []struct {
+			flag   string
+			target **string
+		}{{"fix-backend", &agents.FixBackend}, {"fix-model", &agents.FixModel}, {"fix-effort", &agents.FixEffort},
+			{"unit-backend", &agents.UnitBackend}, {"unit-model", &agents.UnitModel}, {"unit-effort", &agents.UnitEffort}} {
+			if flags.Changed(f.flag) {
+				v, _ := flags.GetString(f.flag)
+				*f.target = &v
+			}
+		}
 		var pullRequests *string
 		if flags.Changed("pull-requests") {
 			v, _ := flags.GetString("pull-requests")
@@ -150,6 +166,10 @@ func newReviewsCommand() *cobra.Command {
 				v = ""
 			}
 			pullRequests = &v
+		}
+		cfg, e := config.Load(config.Overrides{})
+		if e != nil {
+			return e
 		}
 		r, e := open()
 		if e != nil {
@@ -167,17 +187,6 @@ func newReviewsCommand() *cobra.Command {
 				v = strings.TrimSpace(v)
 				next.Model = &v
 			}
-			if clearFix {
-				next.FixBackend, next.FixModel, next.FixEffort = nil, nil, nil
-			}
-			if fixBackend != nil {
-				next.FixBackend = fixBackend
-			}
-			if flags.Changed("fix-model") {
-				v, _ := flags.GetString("fix-model")
-				v = strings.TrimSpace(v)
-				next.FixModel = &v
-			}
 			if flags.Changed("fix-network") {
 				v, _ := flags.GetBool("fix-network")
 				next.FixNetwork = &v
@@ -185,7 +194,7 @@ func newReviewsCommand() *cobra.Command {
 			for _, f := range []struct {
 				flag   string
 				target **string
-			}{{"effort", &next.Effort}, {"fix-effort", &next.FixEffort}, {"decisions-effort", &next.Decisions.Effort}} {
+			}{{"effort", &next.Effort}, {"decisions-effort", &next.Decisions.Effort}} {
 				if flags.Changed(f.flag) {
 					v, _ := flags.GetString(f.flag)
 					if *f.target, invalid = config.ParseEffort(v); invalid != nil {
@@ -230,6 +239,14 @@ func newReviewsCommand() *cobra.Command {
 			if invalid = next.ValidateChange(p); invalid != nil {
 				return p
 			}
+			if agents != (automatic.PreferencesInput{}) {
+				if next, invalid = automatic.EditPreferences(next, agents); invalid != nil {
+					return p
+				}
+			}
+			if invalid = checkEfforts(flags.Changed, next, cfg); invalid != nil {
+				return p
+			}
 			return next
 		})
 		if e != nil {
@@ -245,10 +262,13 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().String("model", "", "model for reviews the app generates (empty uses the backend's default)")
 	set.Flags().String("fix-backend", "", "agent that fixes pull requests: claude or codex (empty follows reviews again)")
 	set.Flags().String("fix-model", "", "model for fixes (empty uses the fix agent's default)")
-	efforts := strings.Join(config.Efforts, ", ")
+	efforts := strings.Join(config.Efforts, ", ") + " (ultra with Codex's delegating models only)"
 	set.Flags().String("effort", "", "reasoning effort for reviews: "+efforts+" (empty uses the agent's own)")
 	set.Flags().Bool("fix-network", true, "whether the fix agent's commands get network access")
 	set.Flags().String("fix-effort", "", "reasoning effort for fixes: "+efforts+" (empty uses the fix agent's own)")
+	set.Flags().String("unit-backend", "", "agent of unit reviews, a review unit's or a group's: claude or codex (empty follows reviews again)")
+	set.Flags().String("unit-model", "", "model for unit reviews (empty uses the unit agent's default)")
+	set.Flags().String("unit-effort", "", "reasoning effort for unit reviews: "+efforts+" (empty uses the unit agent's own)")
 	set.Flags().String("decisions-effort", "", "reasoning effort for data extraction: "+efforts+" (empty uses the agent's own)")
 	set.Flags().Bool("automatic", true, "generate reviews automatically (--automatic=false turns it off)")
 	set.Flags().String("pull-requests", "", "which pull requests get automatic reviews: authored, requested, both, all, or inboxes (those in a saved inbox with automatic reviews on)")
@@ -259,6 +279,32 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().Bool("session-scope", true, "extract what each agent session set out to do, for review units (--session-scope=false turns it off)")
 	root.AddCommand(show, set)
 	return root
+}
+
+// checkEfforts refuses an effort a flag gives that its agent's model is not
+// offered (config.ModelEfforts), as the app's selectors offer them.
+func checkEfforts(changed func(flag string) bool, p repos.Preferences, cfg config.Config) error {
+	review := p.Resolve(cfg)
+	extraction := p.ResolveExtraction(review)
+	if p.Decisions.Backend != nil {
+		extraction.Backend = *p.Decisions.Backend
+	}
+	extraction.Model = ""
+	if p.Decisions.Model != nil {
+		extraction.Model = *p.Decisions.Model
+	}
+	for _, c := range []struct {
+		flag string
+		cfg  config.Config
+	}{{"effort", review}, {"fix-effort", p.ResolveFix(review)}, {"unit-effort", p.ResolveUnit(review)}, {"decisions-effort", extraction}} {
+		if !changed(c.flag) {
+			continue
+		}
+		if err := config.CheckModelEffort(c.cfg.Backend, c.cfg.Model, c.cfg.Effort); err != nil {
+			return fmt.Errorf("--%s: %w", c.flag, err)
+		}
+	}
+	return nil
 }
 
 func backendNames() []string {

@@ -304,7 +304,7 @@ it("opens with its key or button, names the page, and hides with its key", async
   );
   expect(panel()!.textContent).toContain("New session");
   expect(panel()!.textContent).toContain("A checkout of acme/demo #7, made when it starts");
-  expect(panel()!.textContent).toContain("default model");
+  expect(panel()!.textContent).toContain("Default model");
   expect(document.activeElement).toBe(composer());
   // Typed in the composer, the backtick is a character, not the panel's.
   await key(composer(), "`");
@@ -663,7 +663,7 @@ it("shows each message of a turn of several until the transcript holds it", asyn
   expect(tail()).toContain("The delay is capped");
   // The first message is the transcript's, not shown twice.
   expect(tail()).not.toContain("Looking at the guide first.");
-  // The model the transcript names replaces "default model".
+  // The model the transcript names replaces "Default model".
   expect(panel()!.textContent).toContain("Opus 5.5");
   // Once the transcript holds the second message, it shows only there.
   transcriptTurns = [
@@ -1045,12 +1045,16 @@ it("saves the session panel's setting as it changes", async () => {
   });
   const puts = () => calls.filter((c) => c.path === "api/settings/panel" && c.method === "PUT");
   await until(() => expect(puts()).toHaveLength(1));
+  // A chosen agent starts at its own default model, saved as none.
   expect(puts().at(-1)!.body).toEqual({
     agent: "codex",
-    model: "gpt-6-luna",
+    model: "",
     mode: "auto",
     position: "bottom",
   });
+  expect(
+    node.querySelector<HTMLSelectElement>("#panel-model")!.selectedOptions[0]!.textContent,
+  ).toBe("Agent default");
   await act(async () => button("Workspace")!.click());
   await until(() => expect(puts().at(-1)!.body).toMatchObject({ mode: "workspace" }));
   // The edge it opens from is in the same section.

@@ -12,7 +12,7 @@ import (
 
 type oneUnit reviewgroups.Unit
 
-func (u oneUnit) UnitsOfPullRequest(context.Context, string, int) ([]reviewgroups.Unit, error) {
+func (u oneUnit) ChosenOfPullRequest(context.Context, string, int) ([]reviewgroups.Unit, error) {
 	return []reviewgroups.Unit{reviewgroups.Unit(u)}, nil
 }
 

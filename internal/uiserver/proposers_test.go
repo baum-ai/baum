@@ -396,6 +396,13 @@ func proposalCases() []proposalCase {
 		route:  fixed("PUT", "/api/settings/decisions", `{"enabled":false,"backend":"","model":"haiku","effort":""}`),
 		change: fixed("PUT", "/api/settings/decisions", `{"enabled":true,"backend":"codex","model":"","effort":""}`),
 	}, {
+		name: "session scope", page: settingsAt("reviews"), tool: "propose_decision_capture", args: map[string]any{"scope": false},
+		route:  fixed("PUT", "/api/settings/decisions", `{"enabled":true,"scope":false,"backend":"","model":"","effort":""}`),
+		change: fixed("PUT", "/api/settings/decisions", `{"enabled":true,"scope":true,"backend":"codex","model":"","effort":""}`),
+	}, {
+		name: "unit reviews", page: settingsAt("reviews"), tool: "propose_unit_reviews", args: map[string]any{"backend": "codex", "model": "", "effort": "high"},
+		route:  fixed("PUT", "/api/automatic", `{"unit_backend":"codex","unit_model":"","unit_effort":"high"}`),
+		change: fixed("PUT", "/api/automatic", `{"unit_backend":"claude"}`)}, {
 		name: "fixes", page: settingsAt("fixes"), tool: "propose_fixes", args: map[string]any{"backend": "codex", "model": "gpt-5", "effort": "low"},
 		route:  fixed("PUT", "/api/automatic", `{"fix_backend":"codex","fix_model":"gpt-5","fix_effort":"low"}`),
 		change: fixed("PUT", "/api/automatic", `{"fix_backend":"claude"}`),
@@ -827,6 +834,20 @@ func TestProposalsBelongToTheOpenPage(t *testing.T) {
 	}
 	if got := f.must("GET", "/api/repositories/owner/repo/prompts", ""); !strings.Contains(got, "Read the failing check's log first.") {
 		t.Errorf("the repository's prompt was not saved: %s", got)
+	}
+}
+
+// An agent of its own that follows the reviews' says so in its Before,
+// rather than an empty backend, model and effort.
+func TestOwnAgentProposalsSayTheyFollowTheReviews(t *testing.T) {
+	f := newProposalFixture(t)
+	f.page(settingsAt("reviews")(f))
+	p, err := f.propose("propose_unit_reviews", map[string]any{"backend": "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(p.Before) != `{"backend":"Same as reviews"}` {
+		t.Fatalf("before %s", p.Before)
 	}
 }
 

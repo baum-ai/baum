@@ -209,7 +209,7 @@ func stagedDigest(staged agent.StagedPrompt) string {
 // UnitVersion is the prompt version of a staged review of several pull
 // requests: a review unit's or a review group's. Change it with the text of
 // review-unit-public-v2.md or of any file of the staged review.
-const UnitVersion = "unit-review-public-v4"
+const UnitVersion = "unit-review-public-v5"
 
 //go:embed review-unit-public-v2.md
 var unitPublic string

@@ -200,16 +200,22 @@ tile grid's layout instruction and pins), and settings stored with them keep
 only their `types`.
 
 `unit_scopers` lists the review unit scopers the repository runs side by
-side, of `UnitScopers` (`session`, `linear_issue`, `linear_project`,
-`time_window`, `feature`), stored in that order; absent (or `null`) is the
-default set, `DefaultUnitScopers` (`session`, `linear_issue`,
-`linear_project`; `Scopers`), and `[]` is none. Stacks and a person's groups
+side, of `UnitScopers` (`session`, `issue`, `project`,
+`time_window`, `feature`; `issue` and `project` read the connected issue
+tracker, Linear), stored in that order; absent (or `null`) is the
+default set, `DefaultUnitScopers` (`session`, `issue`,
+`project`; `Scopers`), and `[]` is none. Stacks and a person's groups
 are units of their own scopers, which no setting turns off. A settings PUT
 without it keeps the stored set, and the default set is stored as absent, so
 a repository nobody set follows the default. An older app's `unit_scoper`
 (one name) only turns that scoper on: it never turns another off, and it is
 not stored; settings stored with it read as the default set and that
 scoper.
+The old IDs `linear_issue` and `linear_project`
+(`RenamedUnitScopers`) are accepted as `issue` and `project`, in a PUT
+(`unit_scopers` and `unit_scoper`) and in stored settings, and opening the
+registry migrates them in the stored settings, leaving the rest as stored
+and a settings row saved meanwhile alone.
 An unknown name is refused with a 400. `unit_window_days` is the
 time-window scoper's window in days without Linear cycles (`WindowDays`: 14
 when absent, else 7 to 28); a PUT without it keeps the stored one.

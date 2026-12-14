@@ -8,7 +8,9 @@ import { launchURL } from "./inbox-helpers";
 // connected and every grouping off, light and dark, wide and narrow.
 
 const SHOTS = process.env.UNITS_SETTING_SHOTS ?? "";
-const GROUPINGS = ["Agent sessions", "Features", "Linear issues", "Linear projects", "Sprints"];
+// UNITS_SETTING_VIDEO=1 records each test, for a pull request's walkthrough.
+test.use({ video: process.env.UNITS_SETTING_VIDEO ? "on" : "off" });
+const GROUPINGS = ["Agent sessions", "Features", "Issues", "Projects", "Sprints"];
 const OFF_BY_DEFAULT = ["Features", "Sprints"];
 
 test.afterEach(async ({ page }) => {
@@ -90,9 +92,7 @@ test("the groupings are switches under a heading that persist, and all off says 
   await shoot(page, "units-connected");
 
   await grouping(page, "Features").click();
-  await expect
-    .poll(() => stored.unit_scopers)
-    .toEqual(["session", "feature", "linear_issue", "linear_project"]);
+  await expect.poll(() => stored.unit_scopers).toEqual(["session", "feature", "issue", "project"]);
   await page.reload();
   await expect(grouping(page, "Features")).toBeChecked();
   await expect(grouping(page, "Sprints")).not.toBeChecked();
@@ -131,11 +131,11 @@ test("the Linear notice sits under the Linear rows and goes once neither is on",
     .evaluateAll((els) =>
       els.map((el) => (el.classList.contains("local-notice") ? "notice" : el.textContent)),
     );
-  expect(order.slice(3, 6)).toEqual(["Linear projects", "notice", "Sprints"]);
+  expect(order.slice(3, 6)).toEqual(["Projects", "notice", "Sprints"]);
   await shoot(page, "units-disconnected");
-  await grouping(page, "Linear issues").click();
+  await grouping(page, "Issues").click();
   await expect(notice).toBeVisible();
-  await grouping(page, "Linear projects").click();
+  await grouping(page, "Projects").click();
   await expect(notice).toHaveCount(0);
 });
 
@@ -155,4 +155,44 @@ test("Try again reads Linear's connection again once the credential store is unl
   delete linear.message;
   await notice.getByRole("button", { name: "Try again" }).click();
   await expect(notice).toHaveCount(0);
+});
+
+// Settings › Reviews lists every repository's groupings and changes them
+// with the repository page's switches: a change in either shows in the other
+// without a reload.
+test("Settings and the repository page change the same groupings and stay in step", async ({
+  page,
+}) => {
+  const stored: { unit_scopers?: string[] } = {};
+  await serve(page, stored, { state: "connected", account: "ada@example.com" });
+  await page.goto(await launchURL());
+  await expect(page.locator("main").first()).toBeVisible();
+  await page.goto(`${new URL(page.url()).pathname}?page=settings&section=reviews`);
+  const section = page.locator("section[aria-labelledby=settings-review-units-heading]");
+  await expect(section.getByRole("heading", { name: "Review units" })).toBeVisible();
+  const row = section.locator(".settings-units-repository").filter({
+    has: page.getByRole("link", { name: "acme/demo", exact: true }),
+  });
+  await expect(row).toContainText("Agent sessions, Issues, Projects");
+  const change = row.getByRole("button", { name: /review units of acme\/demo/ });
+  await change.click();
+  await expect(change).toHaveAttribute("aria-expanded", "true");
+  const switches = row.getByRole("group", { name: "Review units of acme/demo" });
+  await switches.getByRole("switch", { name: "Features", exact: true }).click();
+  await expect.poll(() => stored.unit_scopers).toEqual(["session", "feature", "issue", "project"]);
+  await expect(row).toContainText("Agent sessions, Features, Issues, Projects");
+
+  // Its page shows the change, reached by the row's link without a reload.
+  const loads: string[] = [];
+  page.on("load", () => loads.push(page.url()));
+  await row.getByRole("link", { name: "acme/demo", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review units" })).toBeVisible();
+  await expect(grouping(page, "Features")).toBeChecked();
+  // And the reverse: a change on the page shows back in Settings.
+  await grouping(page, "Agent sessions").click();
+  await expect.poll(() => stored.unit_scopers).toEqual(["feature", "issue", "project"]);
+  await page.goBack();
+  await expect(row).toContainText("Features, Issues, Projects");
+  await expect(row).not.toContainText("Agent sessions");
+  expect(loads).toEqual([]);
 });

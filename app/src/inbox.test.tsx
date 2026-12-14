@@ -2,7 +2,7 @@ import { mockStateFetch } from "./ui-state-test-helper";
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Inbox } from "./inbox";
+import { Inbox, UpdatedAgo } from "./inbox";
 import type { Entry, Job } from "./api";
 import { forgetLastRows } from "./shortcuts";
 
@@ -265,4 +265,26 @@ it("flashes a row whose state changed in the latest read", async () => {
   expect(row().dataset.changed).toBeUndefined();
   await act(async () => root.render(<List rows={[entry(1, "ready")]} />));
   expect(row().dataset.changed).toBe("true");
+});
+
+it("says when GitHub was last read while it cannot refresh a repository", async () => {
+  const now = Date.now();
+  await act(async () =>
+    root.render(
+      <UpdatedAgo
+        at={now}
+        busy={false}
+        failing={[
+          { repository: "acme/demo", at: now - 20 * 60_000 },
+          { repository: "acme/other", at: now - 5 * 60_000 },
+        ]}
+      />,
+    ),
+  );
+  const bar = node.querySelector(".inbox-updated")!;
+  expect(bar.textContent).not.toContain("Updated");
+  expect(bar.textContent).toMatch(/^GitHub read 20 min/);
+  expect(bar.getAttribute("title")).toContain("acme/other: read from GitHub 5 min");
+  await act(async () => root.render(<UpdatedAgo at={now} busy={false} />));
+  expect(node.querySelector(".inbox-updated")!.textContent).toBe("Updated just now");
 });

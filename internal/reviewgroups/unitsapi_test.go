@@ -34,7 +34,8 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Facts = func(_ context.Context, repository string, pulls []int, sessions, _ []string) (MemberFacts, error) {
-		if repository != "acme/demo" || !reflect.DeepEqual(pulls, []int{3, 7}) || !reflect.DeepEqual(sessions, []string{"s1"}) {
+		// The lookup reads the states alone first (Unit.isUnit).
+		if repository != "acme/demo" || !reflect.DeepEqual(pulls, []int{3, 7}) || sessions != nil && !reflect.DeepEqual(sessions, []string{"s1"}) {
 			t.Errorf("facts asked for %s %v %v", repository, pulls, sessions)
 		}
 		return MemberFacts{Pulls: map[int]PullFacts{3: {Title: "Extract the header", State: "merged", IssueKeys: []string{"DEMO-41", "UTF-8"}}},
@@ -56,11 +57,12 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 				"DEMO-42": {Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42"},
 			}, []string{"DEMO-99", "DEMO-41"}
 		},
-		Issues: func(_ context.Context, keys []string) map[string]integrations.Issue {
+		// The request for DEMO-99 failed.
+		Issues: func(_ context.Context, keys []string) (map[string]integrations.Issue, []string) {
 			if !reflect.DeepEqual(keys, []string{"DEMO-99", "DEMO-41"}) {
 				t.Errorf("issues read for %v", keys)
 			}
-			return map[string]integrations.Issue{"DEMO-41": {Key: "DEMO-41", Title: "Header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"}}
+			return map[string]integrations.Issue{"DEMO-41": {Key: "DEMO-41", Title: "Header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"}}, []string{"DEMO-99"}
 		}}
 	get := func(query string) (int, map[string][]UnitView) {
 		rec := httptest.NewRecorder()
@@ -88,7 +90,7 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	wantIssues := []UnitIssue{
 		{Key: "DEMO-42", Title: "Navigation", State: "In progress", URL: "https://linear.app/acme/issue/DEMO-42", Why: Why{"prompt", 0.9, "Named."}},
 		{Key: "DEMO-99", Pending: true, Why: Why{"prompt", 0.9, "Named."}},
-		{Key: "DEMO-41", Pending: true, Why: Why{"named_by", 1, "Named by the branch or title of #3."}},
+		{Key: "DEMO-41", Pending: true, Why: Why{"named_by", 0.9, "Named by the branch or title of #3."}},
 	}
 	if !reflect.DeepEqual(u.Issues, wantIssues) {
 		t.Errorf("issues = %+v", u.Issues)
@@ -100,16 +102,33 @@ func TestUnitsAPIDescribesThePullRequestsUnits(t *testing.T) {
 	if code, body := get("repository=acme/demo&pr=10"); code != http.StatusOK || body["units"] == nil || len(body["units"]) != 0 {
 		t.Errorf("units of #10: %d %+v", code, body)
 	}
+	// #9's unit holds one pull request: no unit.
+	if code, body := get("repository=acme/demo&pr=9"); code != http.StatusOK || len(body["units"]) != 0 {
+		t.Errorf("units of #9: %d %+v", code, body)
+	}
 	if code, _ := get("repository=acme/demo"); code != http.StatusBadRequest {
 		t.Errorf("no pr: %d", code)
 	}
 
-	// The page reads the pending issues from Linear when the unit is opened.
+	// The page reads the pending issues from Linear. The request for DEMO-99
+	// failed: it is unread, for the page to retry.
 	rec := httptest.NewRecorder()
 	api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/units/issues", strings.NewReader(`{"keys":["DEMO-99","DEMO-41"]}`)))
-	var read map[string]map[string]integrations.Issue
-	if err := json.Unmarshal(rec.Body.Bytes(), &read); err != nil || rec.Code != http.StatusOK || len(read["issues"]) != 1 || read["issues"]["DEMO-41"].Title != "Header" {
+	var read struct {
+		Issues map[string]integrations.Issue `json:"issues"`
+		Unread []string                      `json:"unread"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &read); err != nil || rec.Code != http.StatusOK || len(read.Issues) != 1 || read.Issues["DEMO-41"].Title != "Header" || !reflect.DeepEqual(read.Unread, []string{"DEMO-99"}) {
 		t.Errorf("issues read: %d %s", rec.Code, rec.Body)
+	}
+
+	// Without Linear connected nothing is read and nothing failed: a title
+	// naming UTF-8 lists no issue and no error.
+	api.Issues = func(context.Context, []string) (map[string]integrations.Issue, []string) { return nil, nil }
+	rec = httptest.NewRecorder()
+	api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/units/issues", strings.NewReader(`{"keys":["UTF-8"]}`)))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"issues":{},"unread":[]}` {
+		t.Errorf("not connected: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -120,6 +139,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	ctx := context.Background()
 	saved, err := s.ReplaceUnits(ctx, "acme/demo", "session", []Unit{{Kind: KindFix, Title: "Retry", Intent: "Retry failed uploads.", Members: []Member{
 		{Ref: PullRequestRef(4), Method: "pr_created", Confidence: 1, Reason: "Opened by the session."},
+		{Ref: PullRequestRef(8), Method: "pr_created", Confidence: 1, Reason: "Opened by the session."},
 		{Ref: SessionRef("s2"), Method: "root_session", Confidence: 1, Reason: "The root session."},
 	}}})
 	if err != nil {
@@ -134,7 +154,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("unit %d %s", rec.Code, rec.Body)
 	}
-	if u := body.Unit; u.ID != saved[0].ID || u.Title != "Retry" || u.Kind != KindFix || len(u.PullRequests) != 1 || u.PullRequests[0].Number != 4 ||
+	if u := body.Unit; u.ID != saved[0].ID || u.Title != "Retry" || u.Kind != KindFix || len(u.PullRequests) != 2 || u.PullRequests[0].Number != 4 ||
 		u.PullRequests[0].URL != "https://github.com/acme/demo/pull/4" || len(u.Sessions) != 1 || u.Sessions[0].Reason != "The root session." {
 		t.Errorf("unit = %+v", u)
 	}
@@ -146,7 +166,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ChooseUnits(ctx, "acme/demo", map[int]bool{4: true, 5: true}); err != nil {
+	if _, err := s.ChooseUnits(ctx, "acme/demo", map[int]bool{4: true, 5: true, 8: true}); err != nil {
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()
@@ -155,8 +175,8 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 		t.Fatalf("unit %d %s", rec.Code, rec.Body)
 	}
 	if alts := body.Unit.Alternatives; len(alts) != 1 || alts[0].ID != other[0].ID || alts[0].Scoper != "time_window" || alts[0].Title != "Week 12" ||
-		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (agent session) was chosen over it. The firmer link wins: agent session.` || !alts[0].ChosenOver ||
-		alts[0].ChosenWhy != "The firmer link wins: agent session." || len(alts[0].Alternatives) != 0 {
+		len(alts[0].PullRequests) != 2 || alts[0].Choice != `"Retry" (agent session) was chosen over it. A sprint wins nothing by size over work a firmer unit holds.` || !alts[0].ChosenOver ||
+		alts[0].ChosenWhy != "A sprint wins nothing by size over work a firmer unit holds." || len(alts[0].Alternatives) != 0 {
 		t.Errorf("alternatives = %+v", alts)
 	}
 	// Renamed, the unit is named as it is now in the choice of the unit it
@@ -177,7 +197,7 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	}
 	// A unit the person's change took work from is one of its alternatives,
 	// chosen over by it with no rule to name.
-	docs, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Docs", Members: []Member{{Ref: PullRequestRef(7)}}}})
+	docs, err := s.ReplaceUnits(ctx, "acme/demo", "feature", []Unit{{Title: "Docs", Members: []Member{{Ref: PullRequestRef(7)}, {Ref: PullRequestRef(33)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +230,79 @@ func TestUnitsAPIDescribesOneUnit(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/missing", nil))
-	if rec.Code != http.StatusNotFound {
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
 		t.Errorf("missing unit: %d %s", rec.Code, rec.Body)
+	}
+	// A unit its scoper dropped says it was a unit; one with saved reviews
+	// still opens, read only.
+	dropped, err := s.ReplaceUnits(ctx, "acme/demo", "linear", []Unit{{Title: "Gone", Members: []Member{{Ref: PullRequestRef(31)}}}, {Title: "Reviewed", Members: []Member{{Ref: PullRequestRef(32)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(ctx, dropped[1].ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 32, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceUnits(ctx, "acme/demo", "linear", nil); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+dropped[0].ID, nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"unit_removed"`) {
+		t.Errorf("removed unit: %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+dropped[1].ID, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+dropped[1].ID+`"`) {
+		t.Errorf("removed unit with saved reviews: %d %s", rec.Code, rec.Body)
+	}
+	// A chosen unit of one pull request is no unit: not a unit, and read
+	// only once it has saved reviews.
+	single, err := s.ReplaceUnits(ctx, "acme/demo", "issue", []Unit{{Title: "One", Members: []Member{{Ref: PullRequestRef(40)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/demo", map[int]bool{40: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+single[0].ID, nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_a_unit"`) {
+		t.Errorf("unit of one pull request: %d %s", rec.Code, rec.Body)
+	}
+	if err := s.Put(ctx, single[0].ID, 0, groupReview(t, "acme/demo", 1, ReviewedMember{Number: 40, HeadSHA: "aaaaaaa", ReviewVersion: 1})); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+single[0].ID, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"`+single[0].ID+`"`) {
+		t.Errorf("unit of one pull request with saved reviews: %d %s", rec.Code, rec.Body)
+	}
+	// A unit of two that another unit was chosen over, without saved
+	// reviews, is not found: it is no unit left with one pull request.
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/"+other[0].ID, nil))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
+		t.Errorf("unit not chosen: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestUnitsAPIAnswersWhatFailedInTheScopersLastRuns(t *testing.T) {
+	api := &UnitsAPI{Store: openStore(t)}
+	read := func() string {
+		rec := httptest.NewRecorder()
+		api.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/units/scopers?repository=acme/demo", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+	if got := read(); got != `{"failures":{}}` {
+		t.Fatal(got)
+	}
+	api.Failures = func(repository string) map[string]string {
+		return map[string]string{"time_window": repository + ": no default branch"}
+	}
+	if got := read(); got != `{"failures":{"time_window":"acme/demo: no default branch"}}` {
+		t.Fatal(got)
 	}
 }

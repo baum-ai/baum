@@ -49,16 +49,29 @@ export function TierDot({ tier, className }: { tier: RiskTier | "unrated"; class
  *  An unrated section is one with no open risk, which says nothing of how much
  *  it matters: beside a review score of 4, "Unrated" read as a contradiction.
  *  `risks` is the section's count including mitigated ones, which keep it
- *  unrated without meaning none were found. */
+ *  unrated without meaning none were found. `unwritten` marks a section whose
+ *  details, where its risks are, are not written (pending or failed): its
+ *  risks are not known, so it never says none were found. */
 export function TierBadge({
   tier,
   tone,
   risks = 0,
+  unwritten = false,
 }: {
   tier: SectionTier;
   tone?: Tone;
   risks?: number;
+  unwritten?: boolean;
 }) {
+  if (unwritten && tier === "unrated" && risks === 0)
+    return (
+      <Badge
+        tone={tone ?? tierTone(tier)}
+        title="The risks are found when the details are written."
+      >
+        Risks not known yet
+      </Badge>
+    );
   const label =
     tier === "mechanical"
       ? "Mechanical"

@@ -68,6 +68,16 @@ it("keeps a supported effort", async () => {
   expect(puts.at(-1)).toMatchObject({ effort: "high" });
 });
 
+it("offers the model's effort levels, as onboarding does", async () => {
+  await draw({ backend: "codex", model: "gpt-6.1-sol", effort: "" });
+  const levels = () =>
+    [...node.querySelector<HTMLSelectElement>("#review-effort")!.options].map((o) => o.value);
+  expect(levels()).toEqual(["", "low", "medium", "high", "xhigh", "max", "ultra"]);
+  expect(node.querySelector("#review-effort")!.textContent).toContain("Extra high effort");
+  await draw({ backend: "claude", model: "claude-sonnet-5-5", effort: "" });
+  expect(levels()).toEqual(["", "low", "medium", "high", "xhigh", "max"]);
+});
+
 it("sets the largest pull request reviewed automatically, and no limit", async () => {
   const puts = await draw({ backend: "claude", model: "claude-sonnet-5-5" }, { max_lines: 10000 });
   const select = () => node.querySelector<HTMLSelectElement>("#review-max-lines")!;

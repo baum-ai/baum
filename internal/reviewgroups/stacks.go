@@ -20,14 +20,30 @@ import (
 // stackName is the name "Review together" suggests for a group: the first
 // (here the bottom) pull request's title, cut to a group name's length.
 func stackName(pr discovery.PullRequest) string {
-	title := strings.Join(strings.FieldsFunc(pr.Title, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
-	if title == "" {
-		return fmt.Sprintf("#%d", pr.Number)
+	if title := ShortTitle(pr.Title); title != "" {
+		return title
 	}
-	if runes := []rune(title); len(runes) > MaxNameLength {
-		title = strings.TrimSpace(string(runes[:MaxNameLength]))
+	return fmt.Sprintf("#%d", pr.Number)
+}
+
+// ShortTitle is a title on one line and, when longer than a group name or a
+// stack title may be (MaxNameLength), cut at a word with "…".
+func ShortTitle(title string) string {
+	title = strings.Join(strings.FieldsFunc(title, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	runes := []rune(title)
+	if len(runes) <= MaxNameLength {
+		return title
 	}
-	return title
+	// Up to the last space that leaves room for "…", a word longer than half
+	// the room cut inside it.
+	cut := runes[:MaxNameLength-1]
+	for i := MaxNameLength - 1; i >= MaxNameLength/2; i-- {
+		if runes[i] == ' ' {
+			cut = runes[:i]
+			break
+		}
+	}
+	return strings.TrimRight(string(cut), " ,;:-–—") + "…"
 }
 
 const groupColumns = `id,repository,name,members,stack,created,updated,chain`
@@ -299,8 +315,8 @@ SELECT id, repository, ?, '', name, '', '[]', created FROM groups g WHERE reposi
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	// Stacks still leave out every pull request of the person's units, merged
-	// ones too (no done set).
+	// Stacks leave out every pull request the person added to their units,
+	// merged ones too (no done set).
 	if _, err = replaceUnits(ctx, tx, repository, ScoperStack, units, nil); err != nil {
 		return err
 	}

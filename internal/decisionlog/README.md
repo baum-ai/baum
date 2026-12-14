@@ -398,7 +398,13 @@ marking the features they placed sessions in:
 - once after the linking rules change (`LinkVersion` rises, recorded as
   `pull_sync.link_version`), every commit since the repository's activation,
   so commits past the 7 days get the links the new rules find. Older
-  commits keep the links they had.
+  commits keep the links they had. When a pull request's commit range
+  cannot be read from the clone, the version stays unrecorded and the next
+  daily re-links read every commit since activation again, until one reads
+  every range or three have not (`pull_sync.link_failures` under
+  `link_failed_version`, as `FeaturePathTries`); the version is then
+  recorded and the unread ranges are left out. A newer version starts the
+  count again.
 
 A 15-minute re-link without fresh commits reads no session when its commits,
 the session stores it reads (`sessions.Discovery`'s fingerprint) and the
@@ -781,8 +787,9 @@ with no estimate, as every requested run does.
   paths of every pull request due, as a sync does, and, before it places
   any, links to this machine's sessions those of the commits it read that
   were made in the last 7 days (`FeatureLookback`), as a sync links its
-  fresh commits; older commits are linked only by the one-time pass over
-  every commit since activation that follows a rules change (`LinkVersion`).
+  fresh commits; older commits are linked only by the pass over every
+  commit since activation that follows a rules change (`LinkVersion`),
+  repeated by up to two daily re-links while a commit range cannot be read.
 - **No cap.** As for a requested review, there is no spending cap and
   nothing about the price stops a build: a model with no price runs as any
   other, and the build runs to the end. Costs are recorded at API prices
@@ -890,8 +897,9 @@ paths as a build does.
 
 - `pull_request`, `pull_commit`, `pull_sync`: the listed pull requests with
   their paths at a head and failed reads, their commits, and the listing's
-  ETag, cursor, activation, last full re-link, history listing and the
-  linking rules' version of the last re-link since activation.
+  ETag, cursor, activation, last full re-link, history listing, the
+  linking rules' version of the last re-link since activation and the
+  re-links under newer rules that could not read every commit range.
 - `session_commit`: each session linked to a commit, with the method and
   confidence.
 - `feature_judgment`, `feature_decision`, `feature_reconcile`,
@@ -1019,7 +1027,11 @@ leaves the signals the store holds (pull requests, commits, decisions).
   times per fingerprint; the earlier scope stays meanwhile. One extraction
   runs at a time.
 - **Gate.** It runs where decision capture runs (Gate, above) unless
-  `preferences.decisions.scope` is false. It is on by default.
+  `preferences.decisions.scope` is false (Settings' "Extract session goals"
+  switch). It is on by default. While it is off the session scoper makes
+  the repository's session units from the scopes already extracted and the
+  unit replies already stored, without a call: a component no stored reply
+  covers takes its leading session's scope.
 - **The call.** Backend, model, reservation and ledger are capture's (steps
   6 to 8), as a plain completion without tools, bounded to 2 minutes. The
   ledger records it with stage `session_scope`, item
@@ -1056,7 +1068,7 @@ requests they opened or made commits in form a unit.
   several units are on is a long-lived one and joins nothing. Such a
   session's member reason says which branch and pull request it joined on
   (confidence 0.8). Units are built around open work, as
-  the Linear scopers' are: joins stop at 8 sessions or 8 open pull requests
+  the issue scopers' are: joins stop at 8 sessions or 8 open pull requests
   (`reviewgroups.MaxUnitPullRequests`, the most one review reads), and
   merged or closed ones count toward neither; a pull request shared by
   units kept apart is in each. A unit of one session's work with more than
@@ -1116,46 +1128,60 @@ requests they opened or made commits in form a unit.
   repository after it extracted that session's scope or found it unchanged,
   so new sessions and new links join on the next idle session. The
   scheduler runs one thing at a time, and `Run` holds a lock, so one run
-  per repository (and one overall) goes at a time. A repository whose
-  session scope is off (Session scope, "Gate") is left as it is. A tile
+  per repository (and one overall) goes at a time. A repository not picked
+  is left as it is; one whose session scope is off (Session scope, "Gate")
+  gets its units from what is stored, without a call. A tile
   review calls `EnsureUnits` with its pull request's linked sessions: each
   one never scoped gets its scope through `Ensure`, and when any has a
   scope, `Run` scopes the repository again, so the pull request is in its
   unit for that review, even one linked to the session after its scope was
   extracted (re-linked commits). Unchanged units cost no model call. It logs what fails and never fails the review.
 - `baum internal units <owner/name> [--scoper session]` prints a
-  repository's units as JSON.
+  repository's units as JSON. Without `--scoper` it prints the chosen units
+  of two or more open or merged pull requests; unlike the app it counts a
+  merged one without a saved review, since which have one needs the review
+  index, which reads GitHub.
 
-## Linear scopers
+## Issue scopers
 
-`LinearScoper` makes a unit per Linear issue (`linear_issue`) or, with
-`Project`, per Linear project (`linear_project`), as a
-`reviewgroups.Scoper`. It makes no model call.
+`IssueScoper` makes a unit per issue of the connected issue tracker
+(`issue`) or, with `Project`, per project (`project`), as a
+`reviewgroups.Scoper`. It makes no model call. It reads the tracker through
+`IssueTracker`, whose issues (`TrackerIssue`) carry a key, title,
+description, link, project, parent and labels; a tracker not connected is
+`ErrTrackerNotConnected`. Linear is the one tracker: the daemon and
+`baum internal units` adapt `linear.Provider` to it (`cli`,
+`linearTracker`), mapping `linear.ErrNotConnected` to
+`ErrTrackerNotConnected`. The keys and links it reads in pull requests
+are Linear's. The old IDs `linear_issue` and `linear_project` are accepted
+and migrated to `issue` and `project` (`repos.RenamedUnitScopers`).
 
 - **Work read.** The repository's open pull requests and those merged and
-  updated in the last 30 days (`LinearWindow`), from the feature log's
+  updated in the last 30 days (`IssueWindow`), from the feature log's
   listing, and the root sessions whose scope was extracted in that time; a
   pull request closed unmerged is left out. A pull request names
   the issue keys in its branch (as Linear writes them, `paul/eng-12-cache`),
   its title, its description's keys after Linear's closing words
   (close, fix, resolve, complete in any form) or "Part of", each a list
-  separated by commas, "and" or "&", and its description's Linear
+  of keys, Linear issue links or markdown links (`[KEY](link)`, or any
+  text linking a Linear issue) separated by commas, "and" or "&", and its description's Linear
   references: a line that is only issues, as Linear issue links
   (`[KEY](link)` too) or, after a label "Linear:", "Linear issue:",
   "Issue:", "Ticket:" or "Tracking:" (which a list bullet may lead), keys
   too (8 keys at most each, the first in the description). A link in prose
   ("Blocked by …") or in a list ("## Related") is none, and a key named
-  only by links, after closing words or as a reference, to another
-  workspace than the issue Linear answers is left out. Its description's other keys (a
+  only by links, after closing words or as a reference, none of them to
+  the workspace of the issue Linear answers, is left out. Its description's other keys (a
   stack's dependencies, related work) count only when it names none of
   those. A session names its scope's issue keys (Session scope signals,
   "Issue keys"), its prompts' only when its branches and pull requests name
   none.
-- **Linear.** The keys, the most recently named first and 500 at most, are
-  read with `linear.Provider.LookupIssues`: from its five-minute cache, the
-  rest 25 to a request. A key Linear does not answer (`UTF-8`) makes and
-  joins nothing. When Linear cannot be read (not connected, reconnect
-  needed, a failed request) the run fails and every unit stays as it is.
+- **Tracker.** The keys, the most recently named first and 500 at most, are
+  read with `IssueTracker.LookupIssues` (Linear's `linear.Provider.LookupIssues`:
+  from its five-minute cache, the rest 25 to a request). A key the tracker
+  does not answer (`UTF-8`) makes and joins nothing. When the tracker cannot
+  be read (not connected, reconnect needed, a failed request) the run fails
+  and every unit stays as it is.
 - **Units.** An issue's unit holds the issue (`linear_issue`, 1) and the pull
   requests (`pr_named`) and sessions (`session_named`) that name it; a
   project's holds the issues its pull requests name (`in_project`, 1) and the
@@ -1173,7 +1199,7 @@ requests they opened or made commits in form a unit.
 - **Sub-issues.** The issues' parents are read too, a level a round (4 at
   most), so trees can be walked to their roots past a parent no work names.
   Work that names an issue and one of its sub-issues (at any depth, by
-  `linear.Issue.Parent`) names only the sub-issue, so a parent issue gets a
+  `TrackerIssue.Parent`) names only the sub-issue, so a parent issue gets a
   unit only from work naming it alone.
 - **Packing.** A project's pull requests go to the sub-issue tree of their
   first issue. Whole trees with open work are packed into units of up to 8
@@ -1201,11 +1227,11 @@ requests they opened or made commits in form a unit.
   The reasons name the window and the issues, the first 3 and how many
   more.
 - **Identity.** A unit keeps the ID of the current unit, else of the removed
-  one, sharing most of its Linear issues, then of its pull requests: an
+  one, sharing most of its issues, then of its pull requests: an
   issue's unit is its issue's, a project's unit keeps its ID as issues join
   or leave, and parts keep theirs.
-- `baum internal units <owner/name> --run linear_issue` (or `linear_project`)
-  runs the scoper once through this computer's Linear connection and saves
+- `baum internal units <owner/name> --run issue` (or `project`; the earlier
+  names `linear_issue` and `linear_project` work too) runs the scoper once through this computer's Linear connection and saves
   its units before printing them.
 
 ## Time-window scoper
@@ -1218,7 +1244,7 @@ earlier, however far back that is. It makes no model call.
 - **Sprints.** With Linear connected (`linear.Provider.Cycles`), the last
   two cycles of the first team, of the first three issue key prefixes the
   repository's recent branches name, whose cycles of the last 16 weeks (two
-  of Linear's longest) reach into the last 30 days (`LinearWindow`).
+  of Linear's longest) reach into the last 30 days (`IssueWindow`).
   Otherwise, and when Linear is not connected, windows of the repository's
   `unit_window_days` (`repos.Settings.WindowDays`, two weeks by default, 7 to
   28 days), starting on a Monday (UTC) every so many days, so a window keeps
@@ -1293,7 +1319,7 @@ no model call.
   the feature's other pull requests, with their summaries, as the unit
   review's context (Review unit sources). A feature merged into another
   makes none. A feature of more than 8 open pull requests is cut, as the
-  Linear scopers cut one, into the fewest even parts of consecutive numbers,
+  issue scopers cut one, into the fewest even parts of consecutive numbers,
   titled "(1 of 2)" and so on.
 - **Text.** The kind is `feature`; the title is the feature's (else
   "Unnamed feature" while its text is not written) and the intent its
@@ -1310,11 +1336,15 @@ no model call.
 ## Turning scopers on
 
 A repository's settings turn on the scopers it runs, side by side
-(`repos.Settings.Scopers`: by default `session`, `linear_issue` and
-`linear_project`; `time_window` and `feature` only when turned on). Each keeps
+(`repos.Settings.Scopers`: by default `session`, `issue` and
+`project`; `time_window` and `feature` only when turned on). Each keeps
 its own units, so the same work can be in a unit of each; after every run
 the chooser picks one unit per piece of open work, and only the chosen ones
-are shown and reviewed (`reviewgroups`, "Choosing among scopers"). Stacks
+of two or more pull requests are shown and reviewed (`reviewgroups`,
+"Choosing among scopers" and "Review units"). The chooser still weighs a
+scoper's unit of one pull request, so an issue's unit of one keeps its
+pull request out of the project's unit, and that pull request's own review
+reads the unit it was chosen in. Stacks
 and a person's groups are units of their own scopers, which no setting
 turns off (`reviewgroups`, "Group scopers"). So is a unit a person changed
 on its page: it is the person's, and no scoper makes a unit holding any of
@@ -1328,27 +1358,36 @@ scheduler's units worker and readies a review's units:
   unit or a choice changed, so the app is not sent to read the units while
   two of them may hold the same work before the choice. `RunScoper` chooses
   among the units also when its scoper failed after saving some. Turning one on again brings
-  its units back under their IDs. A Linear scoper while Linear is not
-  connected or needs reconnecting (`linear.ErrNotConnected`) is skipped and
+  its units back under their IDs. An issue scoper while the issue tracker is not
+  connected or needs reconnecting (`ErrTrackerNotConnected`) is skipped and
   keeps its units; a scoper whose run fails otherwise, such as on a failed
-  Linear request or a locked credential store, keeps its units, and the
-  others still run. A person disconnecting Linear removes the Linear
-  scopers' units (`Disconnected`, which the daemon calls from
+  tracker request or a locked credential store, keeps its units, and the
+  others still run. A person disconnecting Linear removes the issue
+  scopers' units (`TrackerScopers`; `Disconnected`, which the daemon calls from
   `linear.Provider.Disconnected`); connecting runs them again, and their
-  units come back under their IDs.
+  units come back under their IDs. What failed in each scoper's last run
+  is kept by repository (`Failures`, cleared by a run that works or skips
+  the tracker while it is not connected), and the repository's settings show it
+  under the scoper's row (`GET /api/units/scopers`).
 - **When.** The scheduler runs the session scoper, when it is on, after a
   session's scope. A tile review's `EnsureUnits` extracts the missing
   scopes of its pull request's sessions and runs the session scoper when
   any has one, and the other scopers that are on, whose Linear reads the
   cache mostly answers. A settings change runs the scopers turned on since
-  a repository's last run that have no units, and the time-window scoper
-  when the sprint length changed (or the change is the first since the
-  daemon started); Linear connecting runs the
-  Linear and time-window scopers too. Every 15 minutes the daemon runs the
-  time-window, feature and Linear scopers that are on (`RefreshScopers`):
+  a repository's last run that have no units, the time-window scoper
+  when the sprint length changed, and the session scoper when session
+  scope turned on, so its unit calls are made (each also when the change is
+  the first since the daemon started; a save of the decision capture
+  settings that turns session goals on or off is such a change too, and
+  one that changes anything else, such as the backend, model, effort or
+  configuration directories, runs none); Linear connecting runs the
+  issue and time-window scopers too. When the daemon starts, a refresh
+  that runs no scoper removes the units of the scopers each repository has
+  off, such as sprints and features after the default turned them off. Every 15 minutes the daemon runs the
+  time-window, feature and issue scopers that are on (`RefreshScopers`):
   sprints move on with time and commits land without a session, features
   change as the feature log places pull requests, and new pull requests
-  name Linear issues. Each removes the units of the scopers that are off
+  name issues. Each removes the units of the scopers that are off
   and chooses among the units.
   Every run reads the settings and units under one lock (`run`), so a
   setting turned off and on again while a run waits removes nothing.

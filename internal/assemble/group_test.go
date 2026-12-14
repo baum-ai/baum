@@ -109,3 +109,101 @@ func TestMergeGroupMarksDoneMembers(t *testing.T) {
 		t.Errorf("#9 marked done:\n%s", body)
 	}
 }
+
+// A previous section none of whose hunks is in the diff any more, such as
+// one of a member that left the unit or one already obsolete, is not carried
+// into the next version; one that keeps a hunk is.
+func TestMergeGroupLeavesOutPreviousSectionsWhoseHunksAreGone(t *testing.T) {
+	b := bundle.Bundle{Repository: "acme/widgets", PullRequest: bundle.PullRequest{Number: 7, Title: "PR 7"}, Diff: []bundle.Hunk{
+		{ID: "h_000000000001", Path: "a.go", Change: "modified", Role: bundle.RoleCode, StartLine: 1, LineCount: 1, Additions: 1},
+	}, Sources: bundle.Sources{}}
+	previous := &bundle.PreviousVersion{Version: 3, Sections: []bundle.PreviousSection{
+		{ID: "sec_kept", HunkContentHashes: []string{"h_000000000001", "h_00000000dead"}, Content: []byte(`{"id":"sec_kept","pull_requests":[7]}`)},
+		{ID: "sec_left", HunkContentHashes: []string{"h_00000000dead"}, Content: []byte(`{"id":"sec_left"}`)},
+		{ID: "sec_obsolete", Content: []byte(`{"id":"sec_obsolete","hunks":[]}`)},
+	}}
+	merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Unit"},
+		[]assemble.GroupMember{{Number: 7, Result: assemble.Result{Bundle: b, Head: "head", Base: "base", MergeBase: "base"}}}, previous, bundle.Caps{MaxBytes: 1 << 20}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := merged.Bundle.Previous
+	if got == nil || len(got.Sections) != 1 || got.Sections[0].ID != "sec_kept" || string(got.Sections[0].Content) != `{"id":"sec_kept"}` {
+		t.Fatalf("previous sections %+v", got)
+	}
+	if len(previous.Sections) != 3 {
+		t.Fatalf("the given version changed: %+v", previous.Sections)
+	}
+}
+
+// A previous section that placed a collapsed file is kept: its hunk is the
+// collapsed entry's ID, or one of the hunks Fit collapsed into it.
+func TestMergeGroupKeepsPreviousSectionsOfACollapsedFile(t *testing.T) {
+	var diff []bundle.Hunk
+	for i := range 40 {
+		diff = append(diff, bundle.Hunk{
+			ID: fmt.Sprintf("h_%012x", i), Path: "yarn.lock", Change: "modified", Role: bundle.RoleGenerated,
+			StartLine: 10 * (i + 1), LineCount: 2, Additions: 1, Deletions: 1, DiffURL: bundle.HunkDiffURL("yarn.lock", 10*(i+1)),
+		})
+	}
+	merge := func(previous *bundle.PreviousVersion) assemble.GroupResult {
+		b := bundle.Bundle{Repository: "acme/widgets", PullRequest: bundle.PullRequest{Number: 7, Title: "7"}, Diff: slices.Clone(diff), Sources: bundle.Sources{}}
+		merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Unit"},
+			[]assemble.GroupMember{{Number: 7, Result: assemble.Result{Bundle: b, Head: "head", Base: "base", MergeBase: "base"}}},
+			previous, bundle.Caps{MaxBytes: 1 << 20, MaxDiffIndexBytes: 2048}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return merged
+	}
+	fitted := merge(nil).Bundle.Diff
+	if len(fitted) != 1 || fitted[0].TextlessReason != bundle.CollapsedReason {
+		t.Fatalf("yarn.lock not collapsed: %+v", fitted)
+	}
+	got := merge(&bundle.PreviousVersion{Version: 2, Sections: []bundle.PreviousSection{
+		{ID: "sec_collapsed", HunkContentHashes: []string{fitted[0].ID}},
+		{ID: "sec_hunk", HunkContentHashes: []string{"h_000000000003"}},
+		{ID: "sec_gone", HunkContentHashes: []string{"h_00000000dead"}},
+	}}).Bundle.Previous
+	var ids []string
+	for _, section := range got.Sections {
+		ids = append(ids, section.ID)
+	}
+	if !slices.Equal(ids, []string{"sec_collapsed", "sec_hunk"}) {
+		t.Fatalf("previous sections %v, want [sec_collapsed sec_hunk]", ids)
+	}
+}
+
+// A large previous section of gone hunks takes no room from the version's
+// evidence: it is left out before Fit measures the bundle.
+func TestMergeGroupStalePreviousSectionsDoNotTrimEvidence(t *testing.T) {
+	patch := "@@ -1,1 +1,200 @@\n" + strings.Repeat("+line of new code\n", 200)
+	b := bundle.Bundle{Repository: "acme/widgets", PullRequest: bundle.PullRequest{Number: 7, Title: "PR 7"}, Diff: []bundle.Hunk{
+		{ID: "h_000000000001", Path: "a.go", Change: "modified", Role: bundle.RoleCode, StartLine: 1, LineCount: 200, Additions: 200, Patch: patch},
+	}, Sources: bundle.Sources{}}
+	merge := func(previous *bundle.PreviousVersion, maxBytes int) (assemble.GroupResult, error) {
+		member := b
+		member.Diff = slices.Clone(b.Diff)
+		return assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Unit"},
+			[]assemble.GroupMember{{Number: 7, Result: assemble.Result{Bundle: member, Head: "head", Base: "base", MergeBase: "base"}}},
+			previous, bundle.Caps{MaxBytes: maxBytes, MaxHunkPatchLines: 400}, nil)
+	}
+	alone, err := merge(nil, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := len(alone.JSON) + 1024
+	stale := &bundle.PreviousVersion{Version: 2, Sections: []bundle.PreviousSection{
+		{ID: "sec_gone", HunkContentHashes: []string{"h_00000000dead"}, Content: []byte(`{"id":"sec_gone","details":"` + strings.Repeat("x", 4*limit) + `"}`)},
+	}}
+	merged, err := merge(stale, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(merged.Bundle.Truncated) != 0 || merged.Bundle.Diff[0].Patch != patch {
+		t.Fatalf("evidence trimmed for a stale section: %v", merged.Bundle.Truncated)
+	}
+	if merged.Bundle.Previous == nil || len(merged.Bundle.Previous.Sections) != 0 {
+		t.Fatalf("previous %+v", merged.Bundle.Previous)
+	}
+}

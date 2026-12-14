@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,31 +126,43 @@ const issueFields = `identifier title description url state{name type} project{i
 // could not read (not connected, authorization expired, not found or a failed
 // request) is absent. Only the keys are sent to Linear.
 func (p *Provider) ReadIssues(ctx context.Context, keys []string) map[string]Issue {
+	out, _ := p.ReadIssuesFailed(ctx, keys)
+	return out
+}
+
+// ReadIssuesFailed is ReadIssues that also returns the keys whose request to
+// Linear failed, which a later read may answer. A key Linear does not know,
+// and every key while Linear is not connected or needs reconnecting, is
+// neither read nor failed.
+func (p *Provider) ReadIssuesFailed(ctx context.Context, keys []string) (map[string]Issue, []string) {
 	out := map[string]Issue{}
+	var failed []string
 	if len(keys) == 0 {
-		return out
+		return out, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.clientID == "" || p.reconnect || p.load(ctx) != nil {
-		return out
+		return out, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	for _, key := range keys {
 		key = strings.ToUpper(key)
-		if _, ok := out[key]; ok {
+		if _, ok := out[key]; ok || slices.Contains(failed, key) {
 			continue
 		}
 		issue, err := p.read(ctx, key)
-		if err == errReconnect {
-			return out
-		}
-		if err == nil {
+		switch {
+		case err == errReconnect:
+			return out, nil
+		case err == nil:
 			out[key] = issue
+		case err != errNotFound:
+			failed = append(failed, key)
 		}
 	}
-	return out
+	return out, failed
 }
 
 // CachedIssues answers keys from what reads of the last five minutes found,

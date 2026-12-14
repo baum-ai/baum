@@ -10,10 +10,11 @@ import { Markdown } from "@baum/viewer/components/markdown";
 import { SectionLabel } from "@baum/viewer/components/section-label";
 import { Badge, Button } from "@baum/viewer/components/ui";
 import { ViewerLink } from "@baum/viewer/navigation";
-import { appURL, request, splitDone, UNIT_SCOPERS, type PR } from "./api";
+import { appURL, request, splitDone, UNIT_SCOPERS, type PR, type UnitDone } from "./api";
 import { DecisionsRevision } from "./decisions";
 import { LinearIcon } from "./linked-issues";
 import { LoadingStatus } from "./nine-dots";
+import { RetryButton } from "./page-state";
 
 /** Why a member is in its unit, as the scoper or source that added it says. */
 type Why = { method: string; confidence: number; reason: string };
@@ -170,6 +171,16 @@ export const kindLabel: Record<string, string> = {
   investigation: "Investigation",
 };
 
+/** What a "Part of" line's badge says of a unit: what grouped it, then its
+ *  kind ("Issue · Fix"), so it does not read as a feature of the
+ *  Features grouping; a feature of that grouping says it once. A unit the
+ *  person changed says so ("Edited by you · Fix"), as its page does. */
+export function unitPill({ scoper, kind }: Unit) {
+  const grouping =
+    scoper === "manual" ? "Edited by you" : UNIT_SCOPERS.find((s) => s.id === scoper)?.one;
+  return [...new Set([grouping, kindLabel[kind]])].filter(Boolean).join(" · ");
+}
+
 /** The scoper that grouped a unit, in words: a unit of the person's says
  *  where it came from, kept by them. */
 function scoperLabel({ scoper, taken_from }: Unit) {
@@ -201,9 +212,14 @@ const methodLabel: Record<string, string> = {
 /** The unit's Linear issues as the page shows them: a pending one waits for
  *  read (null while reading), then takes what Linear answered. A pending
  *  member Linear did not answer keeps its key; a pending issue a pull request
- *  only named is dropped, as it was no issue. `reading` marks one still
- *  waiting. */
-function shownIssues(issues: UnitIssue[], read: Record<string, LinearIssue> | null) {
+ *  only named is dropped when Linear found no such issue, as it was none,
+ *  and kept when Linear could not be read (`unread`). `reading` marks one
+ *  still waiting. */
+function shownIssues(
+  issues: UnitIssue[],
+  read: Record<string, LinearIssue> | null,
+  unread: string[] = [],
+) {
   // `asked` is the key the unit holds, which Linear may answer under another.
   return issues.flatMap((issue): (UnitIssue & { asked: string; reading?: boolean })[] => {
     const asked = issue.key;
@@ -211,7 +227,7 @@ function shownIssues(issues: UnitIssue[], read: Record<string, LinearIssue> | nu
     if (!read) return [{ ...issue, asked, reading: true }];
     const found = read[issue.key];
     if (found) return [{ ...issue, ...found, asked }];
-    return issue.method === "named_by" ? [] : [{ ...issue, asked }];
+    return issue.method === "named_by" && !unread.includes(issue.key) ? [] : [{ ...issue, asked }];
   });
 }
 
@@ -243,9 +259,9 @@ export function PartOf({
   /** The unit the reader's approval on the current head came through, and
    *  what it was approved as. */
   approvedVia?: { id: string; kind?: string };
-  /** Each unit's open pull requests the reader approved, by unit ID, as
-   *  `api/groups` lists them. */
-  approvals?: Record<string, number[]>;
+  /** Each unit's open pull requests the reader approved and those that are
+   *  the reader's own, by unit ID, as `api/groups` lists them. */
+  approvals?: Record<string, UnitDone>;
 }) {
   return (
     <div className="grid gap-2">
@@ -257,7 +273,7 @@ export function PartOf({
           number={number}
           linkPrefix={linkPrefix}
           approved={unit.id === approvedVia?.id ? (approvedVia.kind ?? "unit") : undefined}
-          approvedPulls={approvals[unit.id]}
+          done={approvals[unit.id]}
         />
       ))}
     </div>
@@ -265,10 +281,11 @@ export function PartOf({
 }
 
 /** A unit's Linear issues as its page shows them. Issues not read from
- *  Linear lately are read once `active` (the unit opened), so the page never
- *  waits on Linear; a failed read is tried again when it is active next.
- *  `count` leaves out a key a pull request only named until Linear read it. */
-export function useUnitIssues(unit: Unit | null, active: boolean) {
+ *  Linear lately are read in the background once the unit is drawn, so the
+ *  page never waits on Linear and its folded count is what opening it lists.
+ *  A read that failed for some keys (`failed`) keeps them, and `retry` reads
+ *  them again. */
+export function useUnitIssues(unit: Unit | null) {
   const all = unit?.issues ?? [];
   const pending = all.filter((issue) => issue.pending).map((issue) => issue.key);
   // What Linear answered for these pending keys; a refetch that brings other
@@ -277,33 +294,40 @@ export function useUnitIssues(unit: Unit | null, active: boolean) {
   const [answered, setAnswered] = useState<{
     keys: string;
     issues: Record<string, LinearIssue>;
-    failed?: boolean;
+    unread: string[];
   } | null>(null);
-  const read = answered?.keys === pendingKeys ? answered.issues : null;
-  const wantsRead = active && pending.length > 0 && read === null;
-  useEffect(() => {
-    if (!active) setAnswered((a) => (a?.failed ? null : a));
-  }, [active]);
+  const current = answered?.keys === pendingKeys ? answered : null;
+  const wantsRead = pending.length > 0 && current === null;
   useEffect(() => {
     if (!wantsRead) return;
     const abort = new AbortController();
-    request<{ issues?: Record<string, LinearIssue> }>(
+    const keys = pendingKeys.split(",").slice(0, MAX_ISSUE_READS);
+    request<{ issues?: Record<string, LinearIssue>; unread?: string[] }>(
       "api/units/issues",
-      { keys: pendingKeys.split(",").slice(0, MAX_ISSUE_READS) },
+      { keys },
       "POST",
       abort.signal,
     )
       .then((answer) => {
-        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: answer.issues ?? {} });
+        if (!abort.signal.aborted)
+          setAnswered({
+            keys: pendingKeys,
+            issues: answer.issues ?? {},
+            unread: answer.unread ?? [],
+          });
       })
       .catch(() => {
-        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: {}, failed: true });
+        if (!abort.signal.aborted) setAnswered({ keys: pendingKeys, issues: {}, unread: keys });
       });
     return () => abort.abort();
   }, [wantsRead, pendingKeys]);
-  const issues = shownIssues(all, read);
-  const count = issues.filter((issue) => !(issue.reading && issue.method === "named_by")).length;
-  return { issues, count };
+  const issues = shownIssues(all, current?.issues ?? null, current?.unread);
+  return {
+    issues,
+    count: issues.length,
+    failed: (current?.unread.length ?? 0) > 0,
+    retry: () => setAnswered(null),
+  };
 }
 
 /** One review unit, as `api/units/<id>` describes it: `unit` is null until
@@ -332,16 +356,19 @@ export function useUnit(id: string, revision: unknown) {
 }
 
 /** "3 pull requests · 2 commits · 2 issues": what a unit holds, or with done
- *  work "1 to review · 2 merged · 2 issues". */
-export function unitCounts(unit: Unit, issueCount: number, approved: number[] = []) {
+ *  work or the reader's own pull requests "1 to review · 1 yours · 2 merged ·
+ *  2 issues", where only what is left to review is to review. */
+export function unitCounts(unit: Unit, issueCount: number, done: UnitDone = {}) {
   const commits = unit.commits?.length ?? 0;
-  const split = splitDone(unit.pull_requests, approved);
+  const split = splitDone(unit.pull_requests, done.approved ?? [], done.own ?? []);
   // With done work, the count is what is left to review, then the done work.
   const pulls =
     split.toReview.length === unit.pull_requests.length
       ? count(unit.pull_requests.length, "pull request", "pull requests")
       : [
           `${split.toReview.length} to review`,
+          `${split.unknown.length} state unknown`,
+          `${split.own.length} yours`,
           `${split.approved.length} approved`,
           `${split.merged.length} merged`,
           `${split.closed.length} closed`,
@@ -364,7 +391,7 @@ function UnitFold({
   number,
   linkPrefix,
   approved,
-  approvedPulls,
+  done,
 }: {
   unit: Unit;
   repository: string;
@@ -373,13 +400,14 @@ function UnitFold({
   /** What the reader's approval came through it as ("unit", "group" or
    *  "stack"), when it did. */
   approved?: string;
-  /** Its open pull requests the reader approved. */
-  approvedPulls?: number[];
+  /** Its open pull requests the reader approved, and the reader's own. */
+  done?: UnitDone;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const kind = kindLabel[unit.kind];
-  const { issues, count: issueCount } = useUnitIssues(unit, open);
+  const pill = unitPill(unit);
+  const issues = useUnitIssues(unit);
+  const issueCount = issues.count;
   return (
     <div className="local-group-fold local-unit">
       <div className="local-unit-line">
@@ -392,17 +420,15 @@ function UnitFold({
         >
           <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
           <span className="flex-none text-tertiary">Part of</span>
-          {kind ? (
+          {pill ? (
             <Badge size="compact" className="flex-none">
-              {kind}
+              {pill}
             </Badge>
           ) : null}
           <span className="local-unit-title" title={unit.title}>
             {unit.title}
           </span>
-          <span className="flex-none text-tertiary">
-            {unitCounts(unit, issueCount, approvedPulls)}
-          </span>
+          <span className="flex-none text-tertiary">{unitCounts(unit, issueCount, done)}</span>
         </button>
         {approved ? (
           <span className="local-unit-approved" title={`Approved via ${approved}`}>
@@ -430,7 +456,8 @@ function UnitFold({
             repository={repository}
             number={number}
             linkPrefix={linkPrefix}
-            approved={approvedPulls}
+            approved={done?.approved}
+            own={done?.own}
           >
             {/* The line above may cut a long title short. */}
             <p className="text-base font-medium text-primary">{unit.title}</p>
@@ -454,31 +481,46 @@ export function UnitMembers({
   linkPrefix,
   edit,
   approved = [],
+  own = [],
   children,
 }: {
   unit: Unit;
-  issues: ReturnType<typeof useUnitIssues>["issues"];
+  issues: ReturnType<typeof useUnitIssues>;
   repository: string;
   number?: number;
   linkPrefix: string;
   edit?: MemberEdit;
   /** Its open pull requests the reader approved: done work, listed apart. */
   approved?: number[];
+  /** The reader's own open pull requests not approved, listed apart. */
+  own?: number[];
   children?: ReactNode;
 }) {
   // A member row has room for its Remove button when the unit can change.
   const row = edit?.remove ? "local-group-member" : "local-group-member local-unit-member";
-  // Done work (merged, closed or approved) is listed apart from what is
-  // left to review.
-  const open = splitDone(unit.pull_requests, approved).toReview;
-  const done = unit.pull_requests.filter((p) => !open.includes(p));
+  // Done work (merged, closed or approved) and the reader's own are listed
+  // apart from what is left to review.
+  const split = splitDone(unit.pull_requests, approved, own);
+  const open = split.toReview;
+  const done = unit.pull_requests.filter(
+    (p) => !open.includes(p) && !split.own.includes(p) && !split.unknown.includes(p),
+  );
+  // A pull request with no title is named by its number, but one in
+  // `split.unknown` already shows its number beside a muted "No title known".
+  const name = (p: UnitPullRequest) =>
+    p.title ||
+    (split.unknown.includes(p) ? (
+      <span className="text-tertiary">No title known</span>
+    ) : (
+      `#${p.number}`
+    ));
   const pullRow = (p: UnitPullRequest) => (
     <li key={p.number} className={row}>
       <span className="local-group-number">#{p.number}</span>
       <div className="local-group-member-title">
         {p.number === number ? (
           <span className="local-unit-this">
-            <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+            <span className="local-unit-name">{name(p)}</span>
             <Badge size="compact" tone="info">
               This pull request
             </Badge>
@@ -489,14 +531,14 @@ export function UnitMembers({
               `?${linkPrefix}repository=${encodeURIComponent(repository)}&pr=${p.number}`,
             )}
           >
-            {p.title || `#${p.number}`}
+            {name(p)}
           </ViewerLink>
         ) : p.url ? (
           <a href={p.url} target="_blank" rel="noreferrer" title="Open on GitHub">
-            {p.title || `#${p.number}`}
+            {name(p)}
           </a>
         ) : (
-          <span className="local-unit-name">{p.title || `#${p.number}`}</span>
+          <span className="local-unit-name">{name(p)}</span>
         )}
         <MemberWhy why={p}>
           {p.state === "merged" ? (
@@ -541,12 +583,18 @@ export function UnitMembers({
       ) : null}
       {/* Under the controls that made the change. */}
       {edit?.error}
-      {done.length === 0 ? (
+      {done.length === 0 && split.own.length === 0 && split.unknown.length === 0 ? (
         <UnitList label="Pull requests">{open.map(pullRow)}</UnitList>
       ) : (
         <>
           {open.length > 0 ? <UnitList label="To review">{open.map(pullRow)}</UnitList> : null}
-          <UnitList label="Done">{done.map(pullRow)}</UnitList>
+          {split.own.length > 0 ? (
+            <UnitList label="Yours">{split.own.map(pullRow)}</UnitList>
+          ) : null}
+          {split.unknown.length > 0 ? (
+            <UnitList label="State unknown">{split.unknown.map(pullRow)}</UnitList>
+          ) : null}
+          {done.length > 0 ? <UnitList label="Done">{done.map(pullRow)}</UnitList> : null}
         </>
       )}
       {unit.commits?.length ? (
@@ -582,9 +630,15 @@ export function UnitMembers({
           ))}
         </UnitList>
       ) : null}
-      {issues.length > 0 ? (
+      {issues.issues.length > 0 ? (
         <UnitList label="Linear issues">
-          {issues.map((issue) => (
+          {issues.failed ? (
+            <li className="local-unit-read-failed">
+              <span className="text-secondary">Some issues could not be read from Linear.</span>
+              <RetryButton onClick={issues.retry} />
+            </li>
+          ) : null}
+          {issues.issues.map((issue) => (
             <li key={issue.asked} className={row}>
               <span className="local-group-number inline-flex items-center gap-1.5">
                 <LinearIcon size={12} />
@@ -739,6 +793,7 @@ export function UnitAbout({
   linkPrefix,
   edit,
   approved,
+  own,
 }: {
   read: ReturnType<typeof useUnit>;
   intent: string;
@@ -748,13 +803,16 @@ export function UnitAbout({
   edit?: MemberEdit;
   /** Its open pull requests the reader approved. */
   approved?: number[];
+  /** The reader's own open pull requests not approved: not to review. */
+  own?: number[];
 }) {
   const [open, setOpen] = useState(false);
   // "Edit unit" opens the members and moves to their controls once drawn.
   const [editing, setEditing] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const id = useId();
-  const { issues, count: issueCount } = useUnitIssues(unit, open);
+  const issues = useUnitIssues(unit);
+  const issueCount = issues.count;
   useEffect(() => {
     if (!editing || !unit) return;
     const controls = panel.current?.querySelector<HTMLElement>(".local-unit-edit");
@@ -776,7 +834,7 @@ export function UnitAbout({
           <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
           <span>
             {unit
-              ? `${unitCounts(unit, issueCount, approved)}${
+              ? `${unitCounts(unit, issueCount, { approved, own })}${
                   unit.sessions.length > 0
                     ? ` · ${count(unit.sessions.length, "session", "sessions")}`
                     : ""
@@ -813,6 +871,7 @@ export function UnitAbout({
               linkPrefix={linkPrefix}
               edit={edit}
               approved={approved}
+              own={own}
             />
           ) : failed ? (
             <p className="local-unit-head text-base text-secondary">

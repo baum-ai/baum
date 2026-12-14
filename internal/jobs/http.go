@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/baum-ai/baum/internal/generate"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/tileview"
 	"github.com/baum-ai/baum/tiles"
@@ -174,6 +175,14 @@ func (q *Queue) Handler() http.Handler {
 			return
 		}
 		if groupRefusal(w, e) {
+			return
+		}
+		var unavailable *generate.UnavailableError
+		if errors.As(e, &unavailable) {
+			// Which agent cannot run, said where the person clicked.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "agent_unavailable", "agent": string(unavailable.Backend), "message": unavailable.Message()})
 			return
 		}
 		if e != nil {

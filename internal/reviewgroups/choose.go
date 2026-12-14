@@ -13,11 +13,11 @@ import (
 // part of a candidate's score (README.md, "Choosing among scopers"). A
 // scoper not named here scores 0.
 var firmness = map[string]float64{
-	"linear_issue":   5,
-	"session":        4,
-	"feature":        3,
-	"linear_project": 2,
-	"time_window":    1,
+	"issue":       5,
+	"session":     4,
+	"feature":     3,
+	"project":     2,
+	"time_window": 1,
 }
 
 // The other parts of the score: coverage (0 to 1) is weighed by
@@ -27,7 +27,8 @@ var firmness = map[string]float64{
 // stickyBonus, so another candidate must be clearly better to replace it.
 // A new unit, stored chosen until the next choice, gets no bonus: it has no
 // Choice yet. A whole unit holding all of another's open work and more
-// scores at least containBonus more than it (Choose).
+// scores at least containBonus more than it (Choose), unless it is a
+// project holding an issue unit's work.
 const (
 	coverageWeight  = 12
 	splitPenalty    = 12
@@ -39,7 +40,7 @@ const (
 // splitTitle is a unit a scoper cut by count or by time: "… (3 of 21)".
 var splitTitle = regexp.MustCompile(`\(\d+ of \d+\)$`)
 
-// catchAllTitle is a Linear project unit that packs several issue trees.
+// catchAllTitle is a project unit that packs several issue trees.
 var catchAllTitle = regexp.MustCompile(` and \d+ more$`)
 
 // Choose decides which of a repository's live units are chosen, so each
@@ -55,7 +56,13 @@ var catchAllTitle = regexp.MustCompile(` and \d+ more$`)
 //
 //   - A unit a person took over is always chosen, before the others, so a
 //     unit competing with it never is; unless the person chose another
-//     unit over it (Store.UseUnit), which leaves it as it is.
+//     unit over it (Store.UseUnit), which stays not chosen and records the
+//     unit now chosen over it.
+//   - A unit holding no open work that an earlier choice decided keeps
+//     that choice while it can: one chosen goes right after the person's
+//     units (ranked among such units), so done work stays where it was and
+//     a new unit never takes it; one not chosen goes last, and is chosen
+//     again once no chosen unit holds any of its work (its winner removed).
 //   - The others are taken best score first, and a unit is chosen unless it
 //     competes with one chosen before it. Ties go to the firmer scoper, then
 //     the older unit, then the lower ID, so the choice is the same every
@@ -78,54 +85,71 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 			}
 		}
 	}
-	// firmest is the firmest scoper's firmness holding each piece of work.
-	firmest := map[Ref]float64{}
+	// firmest is the firmest scoper's firmness holding each piece of work,
+	// and issues the open work an issue unit holds.
+	firmest, issues := map[Ref]float64{}, map[Ref]bool{}
 	for i, u := range out {
 		for _, ref := range all[i] {
 			firmest[ref] = max(firmest[ref], firmness[u.Scoper])
 		}
+		for _, ref := range live[i] {
+			issues[ref] = issues[ref] || u.Scoper == "issue"
+		}
 	}
 	scores := make([]float64, len(out))
 	covers := make([]float64, len(out))
-	var people, rest []int
+	// settled are the units holding no open work that an earlier choice
+	// decided, chosen (kept) and not (lost).
+	var people, kept, rest, kept0, lost []int
 	for i, u := range out {
-		// A unit of the person's that another of theirs was chosen over
-		// ("Use this grouping") stays as it is.
-		if u.TakenFrom != "" && !u.Chosen {
-			continue
-		}
-		if u.TakenFrom != "" {
+		if u.TakenFrom != "" && u.Chosen {
 			people = append(people, i)
 			continue
 		}
-		covers[i] = coverage(u, live[i], firmest)
+		covers[i] = coverage(u, live[i], firmest, issues)
 		scores[i] = score(u, covers[i])
-		rest = append(rest, i)
+		switch {
+		// A unit of the person's that another of theirs was chosen over
+		// ("Use this grouping") stays not chosen.
+		case u.TakenFrom != "":
+			kept = append(kept, i)
+		case settled(u, live[i], all[i]) && u.Chosen:
+			kept0 = append(kept0, i)
+		case settled(u, live[i], all[i]):
+			lost = append(lost, i)
+		default:
+			rest = append(rest, i)
+		}
 	}
 	// A whole unit (not a sprint, a split or a catch-all) with two or more
 	// open pull requests that holds all of another unit's open work and
 	// more outranks it, so coherent work is not shattered into the single
-	// pull requests firmer scopers hold. Fewest open pull requests first,
-	// so a containing unit's raised score carries to the units holding it.
+	// pull requests firmer scopers hold. A project holding an issue
+	// unit's work (no coverage) is never raised, so an issue unit always
+	// wins over its project unit. Fewest open pull requests first, so a
+	// containing unit's raised score carries to the units holding it.
 	byOpen := slices.Clone(rest)
 	slices.SortStableFunc(byOpen, func(a, b int) int { return len(live[a]) - len(live[b]) })
 	for _, i := range byOpen {
-		if len(live[i]) < 2 || !whole(out[i]) {
+		if out[i].Scoper == "project" && covers[i] == 0 {
 			continue
 		}
 		for _, j := range rest {
-			if len(live[j]) > 0 && len(live[j]) < len(live[i]) && holdsAll(live[i], live[j]) {
+			if contains(out[i], live[i], live[j]) {
 				scores[i] = max(scores[i], scores[j]+containBonus)
 			}
 		}
 	}
-	slices.SortStableFunc(rest, func(a, b int) int {
+	rank := func(a, b int) int {
 		return cmp.Or(
 			cmp.Compare(scores[b], scores[a]),
 			cmp.Compare(firmness[out[b].Scoper], firmness[out[a].Scoper]),
 			out[a].CreatedAt.Compare(out[b].CreatedAt),
 			strings.Compare(out[a].ID, out[b].ID))
-	})
+	}
+	slices.SortStableFunc(rest, rank)
+	slices.SortStableFunc(kept0, rank)
+	slices.SortStableFunc(lost, rank)
 	// takenLive and takenAll name the chosen unit holding each piece of
 	// work, of its open work and of all of it.
 	takenLive, takenAll := map[Ref]int{}, map[Ref]int{}
@@ -133,7 +157,10 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 	for i := range winner {
 		winner[i] = -1
 	}
-	for _, i := range append(people, rest...) {
+	// A settled unit chosen goes before the others, so a new unit holding
+	// some of its done work never takes it; one not chosen goes last, so it
+	// is chosen again only when no chosen unit holds any of its work.
+	for _, i := range slices.Concat(people, kept0, rest, lost) {
 		if out[i].TakenFrom == "" {
 			against, refs := takenLive, live[i]
 			if len(live[i]) == 0 {
@@ -160,6 +187,20 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 			if _, ok := takenLive[ref]; !ok {
 				takenLive[ref] = i
 			}
+		}
+	}
+	// A unit the person kept names the chosen unit now holding its open
+	// work, so its choice never names one chosen no more.
+	for _, i := range kept {
+		for _, ref := range live[i] {
+			if j, ok := takenLive[ref]; ok {
+				winner[i] = j
+				break
+			}
+		}
+		out[i].Choice = keptChoice
+		if winner[i] >= 0 {
+			out[i].Choice = chosenOver(out[winner[i]]) + " " + why(units, winner[i], i, live, covers)
 		}
 	}
 	for i := range out {
@@ -192,8 +233,18 @@ func Choose(units []Unit, open map[int]bool) []Unit {
 // can find the choices naming it by this prefix.
 func chosenOver(u Unit) string { return describe(u) + " was chosen over it." }
 
+// settled reports whether u, with its open work live and all its work all,
+// holds only done work and was decided by an earlier choice.
+func settled(u Unit, live, all []Ref) bool {
+	return len(live) == 0 && len(all) > 0 && u.Choice != ""
+}
+
 // personWins is the rule by which a unit a person changed is chosen.
 const personWins = "A unit a person changed wins."
+
+// keptChoice is the choice of a unit the person kept whose open work no
+// chosen unit holds.
+const keptChoice = "You chose another grouping over it."
 
 // why names the rule by which units[w] was chosen over units[l], from the
 // part of their scores that decided it, as Choose ranks them; covers are
@@ -205,19 +256,29 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 	switch {
 	case won.TakenFrom != "":
 		return personWins
-	case whole(won) && len(live[w]) >= 2 && len(live[l]) > 0 && len(live[l]) < len(live[w]) && holdsAll(live[w], live[l]):
+	case len(live[w]) == 0 && won.Chosen && won.Choice != "" && (!lost.Chosen || lost.Choice == ""):
+		// Done work stays in the unit chosen for it before.
+		return "The unit chosen before stays."
+	case won.Scoper == "issue" && lost.Scoper == "project":
+		return "An issue wins over its project."
+	case contains(won, live[w], live[l]):
 		return "A unit holding all of another's open work and more wins."
 	case isSplit(lost) && whole(won):
 		return "A unit cut by count or time loses to a whole unit."
 	case isCatchAll(lost) && !isCatchAll(won):
-		return "A Linear project packing several issues loses to a narrower unit."
+		return "A project packing several issues loses to a narrower unit."
 	// Coverage or firmness decided only when it outweighs the other: else
-	// the bonus of the unit chosen before did.
+	// the bonus of the unit chosen before did. A sprint or a project
+	// that got no coverage (coverage) may hold more work than the winner.
+	case more > 0 && more+firmer > 0 && more >= firmer && covers[l] == 0 && len(live[l]) > 0 && lost.Scoper == "time_window":
+		return "A sprint wins nothing by size over work a firmer unit holds."
+	case more > 0 && more+firmer > 0 && more >= firmer && covers[l] == 0 && len(live[l]) > 0 && lost.Scoper == "project":
+		return "A project wins nothing by size over work its issues' units hold."
 	case more > 0 && more+firmer > 0 && more >= firmer:
 		return "The unit grouping more of the work wins."
 	case firmer > 0 && firmer+more > 0:
 		return "The firmer link wins: " + cmp.Or(scoperNames[won.Scoper], won.Scoper) + "."
-	case won.Chosen && won.Choice != "":
+	case won.Chosen && won.Choice != "" && (!lost.Chosen || lost.Choice == ""):
 		return "The unit chosen before stays."
 	case won.CreatedAt.Before(lost.CreatedAt):
 		return "The unit made first wins."
@@ -229,9 +290,13 @@ func why(units []Unit, w, l int, live [][]Ref, covers []float64) string {
 // unit holds (MaxUnitPullRequests). A sprint, a slice of time rather than of
 // the work, gets none while a firmer unit holds any of its open work, so a
 // big sprint never outweighs the goals, issues or features its work belongs
-// to.
-func coverage(u Unit, live []Ref, firmest map[Ref]float64) float64 {
+// to; a project none while one of its issues' units (issues) does,
+// so an issue unit always wins over its project unit.
+func coverage(u Unit, live []Ref, firmest map[Ref]float64, issues map[Ref]bool) float64 {
 	if u.Scoper == "time_window" && slices.ContainsFunc(live, func(ref Ref) bool { return firmest[ref] > firmness[u.Scoper] }) {
+		return 0
+	}
+	if u.Scoper == "project" && slices.ContainsFunc(live, func(ref Ref) bool { return issues[ref] }) {
 		return 0
 	}
 	return min(1, float64(len(live))/MaxUnitPullRequests)
@@ -255,12 +320,19 @@ func score(u Unit, coverage float64) float64 {
 
 func isSplit(u Unit) bool { return splitTitle.MatchString(u.Title) }
 func isCatchAll(u Unit) bool {
-	return u.Scoper == "linear_project" && catchAllTitle.MatchString(u.Title)
+	return u.Scoper == "project" && catchAllTitle.MatchString(u.Title)
 }
 
 // whole reports whether u is a unit of whole work: not a sprint, a split
 // or a catch-all.
 func whole(u Unit) bool { return u.Scoper != "time_window" && !isSplit(u) && !isCatchAll(u) }
+
+// contains reports whether outer, a whole unit with two or more open pull
+// requests, holds all of inner's open work and more, which raises it over
+// inner (Choose).
+func contains(outer Unit, outerLive, innerLive []Ref) bool {
+	return len(outerLive) >= 2 && whole(outer) && len(innerLive) > 0 && len(innerLive) < len(outerLive) && holdsAll(outerLive, innerLive)
+}
 
 // holdsAll reports whether outer holds every ref of inner.
 func holdsAll(outer, inner []Ref) bool {
@@ -276,11 +348,11 @@ func pullNumber(ref Ref) int {
 // scoperNames name the scopers in a choice; a scoper not named here is
 // named as it is.
 var scoperNames = map[string]string{
-	"session":        "agent session",
-	"feature":        "feature",
-	"linear_issue":   "Linear issue",
-	"linear_project": "Linear project",
-	"time_window":    "sprint",
+	"session":     "agent session",
+	"feature":     "feature",
+	"issue":       "issue",
+	"project":     "project",
+	"time_window": "sprint",
 }
 
 // describe names a unit in a choice: its title and scoper, or that the
@@ -310,8 +382,13 @@ func (s *Store) Alternatives(ctx context.Context, u Unit) ([]Unit, error) {
 		return []Unit{}, nil
 	}
 	held, args := holding(open)
-	return s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+` AND `+held,
+	alternatives, err := s.queryUnitsIn(ctx, liveUnits, `repository=? AND chosen=0 AND id<>? AND `+scoperUnits+` AND `+held,
 		append([]any{u.Repository, u.ID}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	// One of fewer than two pull requests would be no unit to switch to.
+	return s.shown(ctx, alternatives)
 }
 
 // Candidates returns the repository's live units but the groups', chosen or

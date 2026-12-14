@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -388,5 +389,25 @@ func TestSelectDesktopRunsClaudeAndCodexOnly(t *testing.T) {
 	}
 	if _, err := generate.SelectDesktop(ctx, "nope", "", backends, nil); err == nil || errors.Is(err, generate.ErrBackendNotOffered) {
 		t.Errorf("an unknown backend: %v", err)
+	}
+}
+
+// An agent asked for that cannot run is named, and one not installed is said
+// so in words, for the app to show where the person clicked.
+func TestSelectDesktopNamesTheUnavailableAgent(t *testing.T) {
+	codex := &generatetest.Backend{BackendName: "codex", CheckErr: fmt.Errorf("finding Codex: %w; install it", &exec.Error{Name: "codex", Err: exec.ErrNotFound})}
+	backends := fakes(&generatetest.Backend{BackendName: "claude"}, codex)
+	_, err := generate.SelectDesktop(context.Background(), config.BackendCodex, "", backends, nil)
+	var unavailable *generate.UnavailableError
+	if !errors.As(err, &unavailable) || unavailable.Backend != config.BackendCodex || generate.CategoryOf(err) != generate.CategoryBackend {
+		t.Fatalf("err = %v", err)
+	}
+	if got := unavailable.Message(); got != "Codex isn't installed on this computer. Install it, or choose another agent in Settings." {
+		t.Errorf("message %q", got)
+	}
+	codex.CheckErr = errors.New("codex 0.1 is older than 0.2, which baum needs; upgrade Codex")
+	_, err = generate.SelectDesktop(context.Background(), config.BackendCodex, "", backends, nil)
+	if !errors.As(err, &unavailable) || unavailable.Message() != "Codex can't run: codex 0.1 is older than 0.2, which baum needs; upgrade Codex." {
+		t.Errorf("err = %v", err)
 	}
 }

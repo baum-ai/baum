@@ -46,7 +46,6 @@ import {
   groupRows,
   groupKind,
   unitLabelParts,
-  unitSettled,
   sameRepository,
   watchableFix,
   type Entry,
@@ -76,6 +75,7 @@ import {
   MergeReadyDialog,
   stackBases,
   upNextKey,
+  settledGroups,
   useSavedReview,
   type SavedReviews,
 } from "./up-next";
@@ -174,8 +174,8 @@ export function inboxGroups(
   const stackedOn = stackBases(all, reviewGroups);
   const own = (row: Entry) =>
     needsFix(row) ? 1 : readyToMerge(row) && !stackedOn.has(upNextKey(row.pull_request)) ? 2 : 3;
-  // `asked`: the reader's review is asked for; a unit whose open pull
-  // requests they all approved asks for none.
+  // `asked`: the reader's review is asked for; a unit, group or stack whose
+  // open pull requests they all approved asks for none.
   const bucket = (row: Entry, asked = true) =>
     row.historical
       ? 5
@@ -184,23 +184,23 @@ export function inboxGroups(
         : row.pull_request.authored_by_me
           ? own(row)
           : 4;
+  const settled = settledGroups(reviewGroups, all);
   const grouped = new Set<Entry>();
   for (const line of groupRows(reviewGroups, rows, (row) => row.pull_request, { units })) {
     const { group, members } = line;
     for (const member of members) grouped.add(member);
     // Saved history is the lowest bucket, so the highest-priority member
     // puts the group there only when every shown member is historical.
-    const asked = !unitSettled(group);
+    const asked = !settled.includes(group);
     groups[Math.min(...members.map((row) => bucket(row, asked)))]!.groups.push(line);
   }
-  // A pull request of a settled unit asks for no review on its own row
-  // either, as when the list shows its units one by one.
-  const settled = reviewGroups.filter(unitSettled);
+  // A pull request of a settled unit, group or stack asks for no review on
+  // its own row either, as when the list shows its units one by one.
   const asked = (row: Entry) =>
     !settled.some(
-      (unit) =>
-        sameRepository(unit.repository, row.pull_request.repository) &&
-        unit.members.includes(row.pull_request.number),
+      (group) =>
+        sameRepository(group.repository, row.pull_request.repository) &&
+        group.members.includes(row.pull_request.number),
     );
   for (const row of rows) if (!grouped.has(row)) groups[bucket(row, asked(row))]!.rows.push(row);
   // Saved history reads most recently reviewed first; a review without a
@@ -698,20 +698,53 @@ function useChangedRows(rows: Entry[]) {
 }
 
 /** When the list last read the daemon, kept current while the page is open;
- *  its mark turns while a read is under way. */
-export function UpdatedAgo({ at, busy }: { at: number | null; busy: boolean }) {
+ *  its mark turns while a read is under way. While GitHub could not refresh
+ *  some repositories (`failing`, each with when GitHub was last read for
+ *  it, null when never), it says when GitHub was last read for the oldest
+ *  of them instead, marked as a caution, and names each on hover. */
+export function UpdatedAgo({
+  at,
+  busy,
+  failing = [],
+}: {
+  at: number | null;
+  busy: boolean;
+  failing?: { repository: string; at: number | null }[];
+}) {
   const now = useNow(5_000);
   if (at == null && !busy) return null;
+  const ago = (time: number) =>
+    now - time < 10_000 ? "just now" : formatRelative(new Date(time).toISOString(), now);
+  const times = failing.map((f) => f.at);
+  const oldest = times.includes(null) ? null : Math.min(...(times as number[]));
+  const title =
+    failing.length > 0
+      ? failing
+          .map(
+            (f) =>
+              `${f.repository}: ${f.at == null ? "not read from GitHub yet" : `read from GitHub ${ago(f.at)}`}, retrying`,
+          )
+          .join("\n")
+      : at == null
+        ? undefined
+        : new Date(at).toLocaleString();
   return (
-    <span className="inbox-updated" title={at == null ? undefined : new Date(at).toLocaleString()}>
+    <span className="inbox-updated" title={title}>
       {busy ? (
         <NineDots size={12} tone="text" />
       ) : (
-        <span aria-hidden="true" className="inbox-updated-mark" />
+        <span
+          aria-hidden="true"
+          className={failing.length > 0 ? "inbox-updated-mark is-failing" : "inbox-updated-mark"}
+        />
       )}
       {busy || at == null
         ? "Updating…"
-        : `Updated ${now - at < 10_000 ? "just now" : formatRelative(new Date(at).toISOString(), now)}`}
+        : failing.length > 0
+          ? oldest == null
+            ? "Not read from GitHub yet"
+            : `GitHub read ${ago(oldest)}`
+          : `Updated ${ago(at)}`}
     </span>
   );
 }

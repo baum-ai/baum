@@ -1434,6 +1434,9 @@ select.local-field {
   border-radius: 50%;
   background: var(--status-positive);
 }
+.inbox-updated-mark.is-failing {
+  background: var(--status-caution);
+}
 .merge-methods {
   display: grid;
   gap: 0.5rem;
@@ -2063,12 +2066,25 @@ dialog.local-dialog-wide {
   color: var(--text-tertiary);
 }
 .local-job-figure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.125rem;
+  min-width: 0;
   text-align: right;
   white-space: nowrap;
   padding-top: 0.125rem;
   font-size: var(--text-xs);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+.local-job-figure > :not(:first-child) {
+  color: var(--text-tertiary);
+}
+.local-job-model {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .local-job-timing {
   display: flex;
@@ -2173,6 +2189,9 @@ dialog.local-dialog-wide {
   }
   .local-job-figure {
     grid-column: 2 / -1;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.5rem;
     text-align: left;
   }
   .local-job-usage {
@@ -2575,6 +2594,21 @@ dialog.local-dialog-wide {
 .settings-row-notice + .settings-row {
   border-top: 1px solid var(--border-subtle);
 }
+/* Settings › Reviews' Review units: a repository per item, its switches
+   opened under it on a card of their own. */
+.settings-units-repository + .settings-units-repository {
+  border-top: 1px solid var(--border-subtle);
+}
+.settings-units-repository .settings-row-control {
+  align-items: center;
+  gap: 0.75rem;
+}
+.settings-units-scopers {
+  margin: 0 1.25rem 0.875rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
 .settings-saved {
   margin: 0;
   font-size: var(--text-xs);
@@ -2888,9 +2922,10 @@ dialog.local-dialog-wide {
 .settings-row-pick .settings-select {
   width: 100%;
 }
+/* Room for the longest level, "Extra high effort". */
 .settings-row-pick .settings-pick > .settings-effort {
   flex: none;
-  width: 9.5rem;
+  width: 11rem;
 }
 @container (max-width: 40rem) {
   .settings-row-pick {
@@ -5227,6 +5262,15 @@ dialog.local-message-reader[open] {
 }
 .local-unit-member {
   grid-template-columns: minmax(2rem, auto) minmax(0, 1fr);
+}
+/* Linear could not be read for some of a unit's issues: Retry beside it. */
+.local-unit-read-failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.75rem 0.65rem 1rem;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .local-unit-this {
   display: flex;

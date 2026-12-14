@@ -238,6 +238,16 @@ describe("SessionCard", () => {
     expect(text).not.toContain("$");
   });
 
+  it("says nothing of a missing reply while the agent is still on the turn", () => {
+    render(
+      createElement(SessionCard, {
+        session: session({ outcome: "in progress" }),
+        defaultOpen: true,
+      }),
+    );
+    expect(container.textContent).not.toContain("No text reply was recorded.");
+  });
+
   it("shows the session's and each prompt's cost in the host's format", () => {
     render(
       createElement(SessionCard, {

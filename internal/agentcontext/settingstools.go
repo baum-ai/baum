@@ -91,6 +91,9 @@ type appSettings struct {
 	FixBackend      string `json:"fix_backend"`
 	FixModel        string `json:"fix_model"`
 	FixEffort       string `json:"fix_effort"`
+	UnitBackend     string `json:"unit_backend"`
+	UnitModel       string `json:"unit_model"`
+	UnitEffort      string `json:"unit_effort"`
 	JobConcurrency  int    `json:"job_concurrency"`
 	ReviewTimeLimit int    `json:"review_time_limit_minutes"`
 	RunTimeLimit    int    `json:"run_time_limit_minutes"`
@@ -137,7 +140,7 @@ func (s *Server) settingsTools() []Tool {
 		Call:        callSettingsAppearance,
 	}, {
 		Name: "settings_reviews",
-		Description: "What the Settings page's Reviews section shows: whether automatic reviews are on and for which pull requests (pull_requests: both, authored, requested, all, or inboxes for those in a saved inbox with auto_review on), the largest pull request they review (max_lines, changed lines; 0 for no limit; a larger one is reviewed when the person starts it), the harness reviews use (backend), its model and effort, and decision capture: on or off, its backend, model and effort as chosen (empty follows the reviews'), and what capture resolves them to (effective_backend, effective_model, whether the backend could not be determined in time, whether the model is ignored). " +
+		Description: "What the Settings page's Reviews section shows: whether automatic reviews are on and for which pull requests (pull_requests: both, authored, requested, all, or inboxes for those in a saved inbox with auto_review on), the largest pull request they review (max_lines, changed lines; 0 for no limit; a larger one is reviewed when the person starts it), the harness reviews use (backend), its model and effort, the agent of unit reviews (unit_reviews: a review unit's or a group's review of several pull requests; its backend, model and effort, an empty backend the same as reviews' (same_as_reviews) and an empty model the agent's default), and decision capture: on or off, whether it extracts each agent session's goal for review units (scope), its backend, model and effort as chosen (empty follows the reviews'), and what capture resolves them to (effective_backend, effective_model, whether the backend could not be determined in time, whether the model is ignored). " +
 			"Resolving an auto backend runs the harnesses' version checks on this computer, as opening the section in the app does; the answer is reused for a short while (45 seconds in the daemon) while the settings are unchanged.",
 		Scope:     ScopeGlobal,
 		Reads:     []string{"/api/automatic"},
@@ -375,7 +378,9 @@ func (s *Server) callSettingsReviews(ctx context.Context, c CallContext, _ json.
 		MaxLines     *int   `json:"max_lines,omitempty"`
 	}
 	type capture struct {
-		Enabled             bool   `json:"enabled"`
+		Enabled bool `json:"enabled"`
+		// Scope is absent from an older daemon's answer, which is on.
+		Scope               *bool  `json:"scope"`
 		Backend             string `json:"backend"`
 		Model               string `json:"model"`
 		Effort              string `json:"effort"`
@@ -389,9 +394,11 @@ func (s *Server) callSettingsReviews(ctx context.Context, c CallContext, _ json.
 		Backend         string     `json:"backend"`
 		Model           string     `json:"model"`
 		Effort          string     `json:"effort"`
+		UnitReviews     ownAgent   `json:"unit_reviews"`
 		DecisionCapture *capture   `json:"decision_capture"`
 		Unavailable     []string   `json:"unavailable,omitempty"`
-	}{Backend: settings.Backend, Model: settings.Model, Effort: settings.Effort}
+	}{Backend: settings.Backend, Model: settings.Model, Effort: settings.Effort,
+		UnitReviews: ownAgent{settings.UnitBackend, settings.UnitModel, settings.UnitEffort, settings.UnitBackend == ""}}
 	if body, _, err := c.get(ctx, "/api/automatic", nil); err == nil && !disabled(body) {
 		var a automatic
 		if json.Unmarshal(body, &a) == nil {
@@ -416,6 +423,9 @@ func (s *Server) callSettingsReviews(ctx context.Context, c CallContext, _ json.
 		}
 		if json.Unmarshal(body, &d) == nil {
 			out.DecisionCapture = d.Decisions
+			if d.Decisions != nil && d.Decisions.Scope == nil {
+				d.Decisions.Scope = new(true)
+			}
 		}
 	}
 	if out.DecisionCapture == nil {
@@ -445,17 +455,21 @@ func callSettingsPanel(ctx context.Context, c CallContext, _ json.RawMessage) (s
 	return compactJSON(panel)
 }
 
+// ownAgent is an agent of its own beside the reviews' (fixes, unit reviews):
+// an empty backend is the same as reviews'.
+type ownAgent struct {
+	Backend       string `json:"backend"`
+	Model         string `json:"model"`
+	Effort        string `json:"effort"`
+	SameAsReviews bool   `json:"same_as_reviews"`
+}
+
 func callSettingsFixes(ctx context.Context, c CallContext, _ json.RawMessage) (string, error) {
 	settings, err := readSettings(ctx, c)
 	if err != nil {
 		return "", err
 	}
-	return compactJSON(struct {
-		Backend       string `json:"backend"`
-		Model         string `json:"model"`
-		Effort        string `json:"effort"`
-		SameAsReviews bool   `json:"same_as_reviews"`
-	}{settings.FixBackend, settings.FixModel, settings.FixEffort, settings.FixBackend == ""})
+	return compactJSON(ownAgent{settings.FixBackend, settings.FixModel, settings.FixEffort, settings.FixBackend == ""})
 }
 
 // tokenSourceKind is the kind of place a GitHub token comes from, never the

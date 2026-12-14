@@ -10,6 +10,7 @@ import { PlanUsageSettings } from "./plan-usage-settings";
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -76,6 +77,7 @@ import {
 } from "./repositories";
 import { MenuButton, useContextMenu, type MenuItem } from "./context-menu";
 import { ListSection } from "./list";
+import { DecisionsRevision } from "./decisions";
 import { IntegrationConnections, LinearConnectPrompt } from "./integrations";
 import { GitHubConnectionSection } from "./github-connection";
 import { OrganizationAccessNotice } from "./organization-access";
@@ -97,7 +99,7 @@ import {
   ChevronLeftIcon,
 } from "@baum/viewer/components/icons";
 import { DecisionsDisclosure, harnesses, harnessName, signIn } from "./desktop/reviews";
-import { effortLabels, supportedEffort } from "./model-effort";
+import { effortLabels, modelEfforts, supportedEffort } from "./model-effort";
 import {
   describeCommand,
   commandMissing,
@@ -117,10 +119,10 @@ import {
   type Outcome,
   decisionModelDefaults,
   detectedHarnesses,
-  signedOutHarnesses,
+  agentStates,
+  type AgentStates,
   modelName,
   modelPresets,
-  withModel,
   type PullRequests,
   modeSettings,
   reviewMode,
@@ -133,6 +135,7 @@ import { CommandText, useCopy } from "./desktop/terminal-setup";
 import { useModal } from "./modal";
 import { ReportProblemDialog } from "./report-problem";
 import { LoadingStatus } from "./nine-dots";
+import { useVisibleInterval } from "./visible-interval";
 import { isCustom, PromptList, promptsNeedAttention } from "./prompt-editor";
 import { AppearanceSection } from "./settings-appearance";
 import { LanguageSupportSection } from "./settings-language-support";
@@ -385,7 +388,12 @@ function githubHealth(github: GitHubConnection | null): { tone: Tone; detail: st
 function fixSummary(defaults: ReviewDefaults): { label: string; fixable: boolean } {
   if (defaults.fix_backend)
     return {
-      label: [harnessName(defaults.fix_backend), defaults.fix_model].filter(Boolean).join(" · "),
+      label: [
+        harnessName(defaults.fix_backend),
+        defaults.fix_model && modelName(defaults.fix_model),
+      ]
+        .filter(Boolean)
+        .join(" · "),
       fixable: true,
     };
   const review = shownBackend(defaults.backend);
@@ -511,7 +519,7 @@ function useAutoSave(changed: () => Promise<void>, path = "api/automatic") {
       {state === "saving" ? "Saving…" : state === "saved" ? "Saved" : ""}
     </p>
   );
-  return { save, pending, error, status, failures };
+  return { save, pending, error, status, failures, saving: state === "saving" };
 }
 
 /** How many tile types the library holds, for the section list's line:
@@ -643,11 +651,26 @@ export function RepositoryPrompts({
   );
 }
 
-/** Why `work` will fail while `backend` is signed out, and how to sign in. */
-function SignedOutCaution({ backend, work }: { backend: string; work: string }) {
+/** Why `work` will fail while `backend` is not installed or signed out, and
+ *  what to do. */
+function AgentCaution({
+  backend,
+  work,
+  agents,
+}: {
+  backend: string;
+  work: string;
+  agents: AgentStates;
+}) {
   return (
     <span className="settings-caution">
-      {harnessName(backend)} isn't signed in, so {work} will fail. {signIn[backend]}.
+      {agents[backend] === "not installed" ? (
+        `${harnessName(backend)} isn't installed on this computer, so ${work} will fail. Install it, or choose another agent.`
+      ) : (
+        <>
+          {harnessName(backend)} isn't signed in, so {work} will fail. {signIn[backend]}.
+        </>
+      )}
     </span>
   );
 }
@@ -667,13 +690,6 @@ const scopes: { value: PullRequests; label: string }[] = [
   { value: "authored", label: "Only mine" },
   { value: "requested", label: "Only requested" },
   { value: "inboxes", label: "In my inboxes" },
-];
-
-const efforts: { value: string; label: string }[] = [
-  { value: "", label: "Default" },
-  { value: "low", label: "Low" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
 ];
 
 /** What tells one account of an agent from another: its configuration
@@ -816,7 +832,7 @@ function AgentSelect({
   options,
   same,
   disabled,
-  signedOut = [],
+  agents = {},
   onChange,
 }: {
   id: string;
@@ -824,8 +840,8 @@ function AgentSelect({
   options: string[];
   same?: string;
   disabled?: boolean;
-  /** Harnesses the desktop app found signed out, labelled so. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out, labelled so. */
+  agents?: AgentStates;
   onChange: (next: string) => void;
 }) {
   // A saved harness the app no longer offers, such as a retired backend from
@@ -848,30 +864,34 @@ function AgentSelect({
       {options.map((option) => (
         <option key={option} value={option}>
           {harnessName(option)}
-          {signedOut.includes(option) ? " (not signed in)" : ""}
+          {agents[option] ? ` (${agents[option]})` : ""}
         </option>
       ))}
     </select>
   );
 }
 
-/** The harness's models, its default first, and a name typed in by hand,
- *  which is saved when the field is left or Enter is pressed. */
+/** The harness's models, after "Agent default" when offered, and a name
+ *  typed in by hand, which is saved when the field is left or Enter is
+ *  pressed. */
 function ModelField({
   id,
   backend,
   value,
   disabled,
+  agentDefault,
   onChange,
 }: {
   id: string;
   backend: string;
   value: string;
   disabled?: boolean;
+  /** Offers "Agent default" first, an empty model: the agent picks its own. */
+  agentDefault?: boolean;
   onChange: (next: string) => void;
 }) {
   const presets = modelPresets[backend] ?? [];
-  const [custom, setCustom] = useState(!presets.includes(value));
+  const [custom, setCustom] = useState(!presets.includes(value) && !(agentDefault && !value));
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const commit = () => {
@@ -893,6 +913,7 @@ function ModelField({
           else onChange(next);
         }}
       >
+        {agentDefault ? <option value="">Agent default</option> : null}
         {presets.map((model) => (
           <option key={model} value={model}>
             {modelName(model)}
@@ -920,23 +941,30 @@ function ModelField({
 }
 
 /** A use case's reasoning effort, beside its model: "" leaves it to the
- *  agent. A saved level the list doesn't have still shows as chosen. */
+ *  agent, then the levels onboarding offers for the model (modelEfforts).
+ *  A saved level the list doesn't have still shows as chosen. */
 function EffortSelect({
   id,
   label,
+  backend,
+  model,
   value,
   disabled,
   onChange,
 }: {
   id: string;
   label: string;
+  backend: string;
+  model: string;
   value: string;
   disabled?: boolean;
   onChange: (next: string) => void;
 }) {
-  const items = efforts.some((item) => item.value === value)
-    ? efforts
-    : [...efforts, { value, label: effortLabels[value] ?? value }];
+  const levels = ["", ...modelEfforts(backend, model)];
+  const items = (levels.includes(value) ? levels : [...levels, value]).map((level) => ({
+    value: level,
+    label: effortLabels[level] ?? level,
+  }));
   return (
     <select
       id={id}
@@ -963,15 +991,15 @@ export function ReviewsSection({
   defaults,
   changed,
   available,
-  signedOut = [],
+  agents = {},
 }: {
   automatic: Automatic;
   defaults: ReviewDefaults;
   changed: () => Promise<void>;
   /** The agents found on this computer; undefined when the app cannot tell. */
   available?: readonly string[];
-  /** Harnesses the desktop app found signed out. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out. */
+  agents?: AgentStates;
 }) {
   const saved: ReviewSettings & {
     effort: string;
@@ -980,14 +1008,13 @@ export function ReviewsSection({
     codex_home: string;
     max_lines: number;
   } = {
-    // "auto" shows with the model it would start with, but stays auto.
-    ...withModel({
-      backend: shownBackend(defaults.backend),
-      model: defaults.backend === "auto" ? "" : defaults.model,
-      automatic: automatic.enabled,
-      updates: automatic.updates ?? "always",
-      pull_requests: (automatic.pull_requests ?? "both") as PullRequests,
-    }),
+    // "auto" shows as the harness it would start with, but stays auto. No
+    // model is the agent's default, which is what runs.
+    backend: shownBackend(defaults.backend),
+    model: defaults.backend === "auto" ? "" : defaults.model,
+    automatic: automatic.enabled,
+    updates: automatic.updates ?? "always",
+    pull_requests: (automatic.pull_requests ?? "both") as PullRequests,
     max_lines: automatic.max_lines ?? DEFAULT_MAX_LINES,
     effort: defaults.effort ?? "",
     auto: defaults.backend === "auto" || !defaults.backend,
@@ -1135,8 +1162,8 @@ export function ReviewsSection({
           label="Agent"
           htmlFor="review-agent"
           detail={
-            signedOut.includes(shown) ? (
-              <SignedOutCaution backend={shown} work="reviews" />
+            agents[shown] ? (
+              <AgentCaution agents={agents} backend={shown} work="reviews" />
             ) : harness ? (
               `Uses ${harness.detail.replace(/^Your/, "your")}.`
             ) : null
@@ -1146,8 +1173,8 @@ export function ReviewsSection({
             id="review-agent"
             value={shown}
             options={harnesses.map((h) => h.id)}
-            signedOut={signedOut}
-            onChange={(backend) => change({ backend, model: modelPresets[backend]?.[0] ?? "" })}
+            agents={agents}
+            onChange={(backend) => change({ backend, model: "" })}
           />
         </SettingRow>
         <SettingRow pick label="Model" htmlFor="review-model">
@@ -1158,11 +1185,14 @@ export function ReviewsSection({
               id="review-model"
               backend={shown}
               value={draft.model}
+              agentDefault
               onChange={(model) => change({ model })}
             />
             <EffortSelect
               id="review-effort"
               label="Review reasoning effort"
+              backend={shown}
+              model={draft.model}
               value={draft.effort}
               onChange={(effort) => change({ effort })}
             />
@@ -1213,17 +1243,18 @@ function HowItWorksRow() {
 }
 
 /** A choice of an agent of its own beside the reviews' (fixes, unit
- *  reviews): the Agent row, "Same as reviews (agent · model)" or Claude Code
- *  or Codex, and with one of its own the Model row with its effort. A new
- *  agent starts on its first model and keeps the effort; following the
- *  reviews again drops both. */
+ *  reviews): the Agent row, "Same as reviews (model, or agent)" or Claude Code
+ *  or Codex, and with one of its own the Model row with its effort. An empty
+ *  model shows as "Agent default", the agent's own, which is what runs. A new
+ *  agent starts on its default and keeps the effort; following the reviews
+ *  again drops both. */
 function OwnAgentRows({
   id,
   defaults,
   draft,
   effortLabel,
   agentDetail,
-  signedOut,
+  agents,
   change,
 }: {
   /** Prefixes the controls' ids: `<id>-agent`, `<id>-model`, `<id>-effort`. */
@@ -1232,13 +1263,15 @@ function OwnAgentRows({
   draft: { backend: string; model: string; effort: string };
   effortLabel: string;
   agentDetail: ReactNode;
-  signedOut: readonly string[];
+  agents: AgentStates;
   change: (next: { backend: string; model: string; effort: string }) => void;
 }) {
+  // A known model's name says the agent too, and keeps the choice short.
   const reviewModel = defaults.backend === "auto" ? "" : defaults.model;
-  const reviewAgent = [harnessName(shownBackend(defaults.backend)), reviewModel]
-    .filter(Boolean)
-    .join(" · ");
+  const reviewAgent =
+    reviewModel && modelName(reviewModel) !== reviewModel
+      ? modelName(reviewModel)
+      : [harnessName(shownBackend(defaults.backend)), reviewModel].filter(Boolean).join(" · ");
   return (
     <>
       <SettingRow pick label="Agent" htmlFor={`${id}-agent`} detail={agentDetail}>
@@ -1247,13 +1280,9 @@ function OwnAgentRows({
           value={draft.backend}
           options={fixHarnesses}
           same={`Same as reviews (${reviewAgent})`}
-          signedOut={signedOut}
+          agents={agents}
           onChange={(backend) =>
-            change({
-              backend,
-              model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
-              effort: backend ? draft.effort : "",
-            })
+            change({ backend, model: "", effort: backend ? draft.effort : "" })
           }
         />
       </SettingRow>
@@ -1265,11 +1294,14 @@ function OwnAgentRows({
               id={`${id}-model`}
               backend={draft.backend}
               value={draft.model}
+              agentDefault
               onChange={(model) => change({ ...draft, model })}
             />
             <EffortSelect
               id={`${id}-effort`}
               label={effortLabel}
+              backend={draft.backend}
+              model={draft.model}
               value={draft.effort}
               onChange={(effort) => change({ ...draft, effort })}
             />
@@ -1285,18 +1317,18 @@ function OwnAgentRows({
 function FixesSection({
   defaults,
   changed,
-  signedOut = [],
+  agents = {},
 }: {
   defaults: ReviewDefaults;
   changed: () => Promise<void>;
-  /** Harnesses the desktop app found signed out. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out. */
+  agents?: AgentStates;
 }) {
   const review = shownBackend(defaults.backend);
   const savedBackend = defaults.fix_backend ?? "";
   const saved = {
     backend: savedBackend,
-    model: savedBackend ? defaults.fix_model || (modelPresets[savedBackend]?.[0] ?? "") : "",
+    model: savedBackend ? (defaults.fix_model ?? "") : "",
     effort: savedBackend ? (defaults.fix_effort ?? "") : "",
     claude_config_dir: savedBackend ? (defaults.fix_claude_config_dir ?? "") : "",
     codex_home: savedBackend ? (defaults.fix_codex_home ?? "") : "",
@@ -1362,15 +1394,15 @@ function FixesSection({
           defaults={defaults}
           draft={draft}
           effortLabel="Fix reasoning effort"
-          signedOut={signedOut}
+          agents={agents}
           agentDetail={
             !draft.backend && !fixHarnesses.includes(review) ? (
               <span className="settings-caution">
                 Reviews use {harnessName(review)}, which can't fix pull requests. Choose Claude Code
                 or Codex to fix them.
               </span>
-            ) : signedOut.includes(draft.backend || review) ? (
-              <SignedOutCaution backend={draft.backend || review} work="fixes" />
+            ) : agents[draft.backend || review] ? (
+              <AgentCaution agents={agents} backend={draft.backend || review} work="fixes" />
             ) : (
               "Fixes run in a temporary copy of the pull request's branch."
             )
@@ -1456,17 +1488,17 @@ function FixesSection({
 function UnitReviewsSection({
   defaults,
   changed,
-  signedOut = [],
+  agents = {},
 }: {
   defaults: ReviewDefaults;
   changed: () => Promise<void>;
-  /** Harnesses the desktop app found signed out. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out. */
+  agents?: AgentStates;
 }) {
   const savedBackend = defaults.unit_backend ?? "";
   const saved = {
     backend: savedBackend,
-    model: savedBackend ? defaults.unit_model || (modelPresets[savedBackend]?.[0] ?? "") : "",
+    model: savedBackend ? (defaults.unit_model ?? "") : "",
     effort: savedBackend ? (defaults.unit_effort ?? "") : "",
   };
   const key = JSON.stringify(saved);
@@ -1493,10 +1525,10 @@ function UnitReviewsSection({
           defaults={defaults}
           draft={draft}
           effortLabel="Unit review reasoning effort"
-          signedOut={signedOut}
+          agents={agents}
           agentDetail={
-            signedOut.includes(draft.backend) ? (
-              <SignedOutCaution backend={draft.backend} work="unit reviews" />
+            agents[draft.backend] ? (
+              <AgentCaution agents={agents} backend={draft.backend} work="unit reviews" />
             ) : null
           }
           change={change}
@@ -1508,6 +1540,198 @@ function UnitReviewsSection({
           : "Unit reviews follow the review agent. Data extraction finds the units."}
       </p>
     </section>
+  );
+}
+
+/** Settings › Reviews' Review units: each repository's levels in a line,
+ *  changed in place with the setting its page has, through the same save.
+ *  Both read the app's repositories, so a change in one shows in the other. */
+export function ReviewUnitsSection({
+  repositories,
+  loading,
+  error,
+  automatic,
+  changed,
+  Link,
+}: {
+  repositories: Repository[];
+  /** The first read of the repositories is under way. */
+  loading: boolean;
+  /** Why the repositories could not be read; "" when they were. */
+  error: string;
+  automatic: Automatic | null;
+  changed: () => Promise<void>;
+  Link: ComponentType<ViewerLinkProps>;
+}) {
+  const [open, setOpen] = useState<string[]>([]);
+  const toggle = (name: string) =>
+    setOpen((names) => (names.includes(name) ? names.filter((n) => n !== name) : [...names, name]));
+  // The groupings each row's switches hold, ahead of what is stored.
+  const [drafts, setDrafts] = useState<Record<string, UnitScoper[]>>({});
+  const goalsOff = useSessionGoalsOff();
+  // Each row's controls' ids, from its name; a name that reads the same once
+  // its punctuation is dropped (acme/foo.bar, acme/foo-bar) takes its place.
+  const ids: string[] = [];
+  for (const [index, { repository }] of repositories.entries()) {
+    const id = `settings-units-${repository.replace(/[^\w-]/g, "-")}`;
+    ids.push(ids.includes(id) ? `${id}-${index}` : id);
+  }
+  const linear = repositories.some((repository) =>
+    (drafts[repository.repository] ?? storedScopers(primaryClone(repository))).some(
+      (scoper) => scoper === "issue" || scoper === "project",
+    ),
+  );
+  const paused = automatic !== null && !automatic.enabled;
+  // Try again reads the repositories again, which shows as reading them.
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    setRetrying(true);
+    void changed().finally(() => setRetrying(false));
+  };
+  return (
+    <section aria-labelledby="settings-review-units-heading" className="settings-section">
+      <SectionHead
+        id="settings-review-units-heading"
+        title="Review units"
+        detail={`The groupings each repository makes review units by, also on its page. ${UNITS_OVERLAP}`}
+      />
+      {repositories.length > 0 ? (
+        <ul
+          aria-labelledby="settings-review-units-heading"
+          className="local-panel settings-list settings-units-list"
+        >
+          {repositories.map((repository, index) => (
+            <RepositoryUnitsRow
+              key={repository.repository}
+              id={ids[index]!}
+              repository={repository}
+              open={open.includes(repository.repository)}
+              toggle={() => toggle(repository.repository)}
+              paused={paused}
+              goalsOff={goalsOff}
+              changed={changed}
+              drafted={(scopers) =>
+                setDrafts((all) => ({ ...all, [repository.repository]: scopers }))
+              }
+              Link={Link}
+            />
+          ))}
+        </ul>
+      ) : loading || retrying ? (
+        <LoadingStatus block>Reading the repositories…</LoadingStatus>
+      ) : error ? (
+        <Alert>
+          Couldn't read the repositories: {error}{" "}
+          <Button variant="secondary" size="compact" onClick={retry}>
+            Try again
+          </Button>
+        </Alert>
+      ) : (
+        <div className="local-panel">
+          <Empty title="No repositories yet">
+            Pick one in <Link href={appURL("?page=repositories")}>Repositories</Link> to choose its
+            review units here.
+          </Empty>
+        </div>
+      )}
+      {linear ? <LinearConnectPrompt needed={LINEAR_UNITS_NEEDED} /> : null}
+    </section>
+  );
+}
+
+/** One repository in Settings › Reviews' Review units: the groupings it has on
+ *  and, opened, the switches its page has. */
+function RepositoryUnitsRow({
+  id,
+  repository,
+  open,
+  toggle,
+  paused,
+  goalsOff,
+  changed,
+  drafted,
+  Link,
+}: {
+  /** Starts its controls' ids, unique on the page. */
+  id: string;
+  repository: Repository;
+  open: boolean;
+  toggle: () => void;
+  paused: boolean;
+  goalsOff: string;
+  changed: () => Promise<void>;
+  /** Called with the groupings its switches hold when they change. */
+  drafted: (scopers: UnitScoper[]) => void;
+  Link: ComponentType<ViewerLinkProps>;
+}) {
+  const clone = primaryClone(repository);
+  const editor = useRepositoryReviewDraft(clone, changed);
+  const { draft, saver } = editor;
+  const scopersKey = draft.scopers.join();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the groupings change
+  useEffect(() => drafted(draft.scopers), [scopersKey]);
+  // The page link waits for a save under way, so the page opens on what it
+  // saved, and stays here when the save fails so its error shows.
+  const href = repositoryHref(repository.repository);
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (!leaving || saver.saving) return;
+    setLeaving(false);
+    if (!saver.error) navigate(href);
+  }, [leaving, saver.saving, saver.error, href]);
+  const on = UNIT_SCOPERS.filter((s) => draft.scopers.includes(s.id)).map((s) =>
+    s.id === "time_window" ? `${s.name} (${draft.windowDays / 7} wk)` : s.name,
+  );
+  return (
+    <li className="settings-units-repository">
+      <SettingRow
+        label={
+          <Link
+            href={href}
+            aria-busy={leaving || undefined}
+            onClick={(event) => {
+              if (!saver.saving) return;
+              event.preventDefault();
+              setLeaving(true);
+            }}
+          >
+            {repository.repository}
+          </Link>
+        }
+        detail={<span id={`${id}-summary`}>{on.length > 0 ? on.join(", ") : ALL_UNITS_OFF}</span>}
+      >
+        {saver.status}
+        <Button
+          variant="secondary"
+          size="compact"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          aria-label={`${open ? "Done changing" : "Change"} review units of ${repository.repository}`}
+          onClick={toggle}
+        >
+          {open ? "Done" : "Change"}
+        </Button>
+      </SettingRow>
+      {saver.error ? (
+        <div className="settings-row-notice">
+          <Alert>{saver.error}</Alert>
+        </div>
+      ) : null}
+      {open ? (
+        <div id={id} className="settings-units-scopers">
+          <UnitScoperRows
+            id={id}
+            clone={clone}
+            editor={editor}
+            paused={paused}
+            goalsOff={goalsOff}
+            linearNotice={false}
+            className="settings-list"
+            aria-label={`Review units of ${repository.repository}`}
+          />
+        </div>
+      ) : null}
+    </li>
   );
 }
 
@@ -1531,7 +1755,7 @@ const panelPositions: { value: PanelSettings["position"]; label: string }[] = [
 /** Settings › Session panel: the agent and model a new session opens with
  *  (the fix agent's unless chosen), the access it gets and the edge of the
  *  window the panel opens from. */
-export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly string[] }) {
+export function SessionPanelSection({ agents = {} }: { agents?: AgentStates }) {
   const [saved, setSaved] = useState<PanelSettings | null>(null);
   const [loadError, setLoadError] = useState("");
   const load = () => readPanelSettings().then(setSaved);
@@ -1586,8 +1810,9 @@ export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly s
           label="Agent"
           htmlFor="panel-agent"
           detail={
-            signedOut.includes(draft.agent || panelHarness[saved.agent]) ? (
-              <SignedOutCaution
+            agents[draft.agent || panelHarness[saved.agent]] ? (
+              <AgentCaution
+                agents={agents}
                 backend={draft.agent || panelHarness[saved.agent]}
                 work="the session panel"
               />
@@ -1601,8 +1826,8 @@ export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly s
             value={draft.agent}
             options={fixHarnesses}
             same="Same as fixes"
-            signedOut={signedOut}
-            onChange={(agent) => change({ agent, model: modelPresets[agent]?.[0] ?? "" })}
+            agents={agents}
+            onChange={(agent) => change({ agent, model: "" })}
           />
         </SettingRow>
         {draft.agent ? (
@@ -1611,7 +1836,8 @@ export function SessionPanelSection({ signedOut = [] }: { signedOut?: readonly s
               key={draft.agent}
               id="panel-model"
               backend={draft.agent}
-              value={draft.model || (modelPresets[draft.agent]?.[0] ?? "")}
+              value={draft.model}
+              agentDefault
               onChange={(model) => change({ model })}
             />
           </SettingRow>
@@ -2040,6 +2266,8 @@ function hooksHealth(view: SetupView | null): { tone: Tone; detail: string } | n
   };
 }
 
+const PlainLink = (props: ViewerLinkProps) => <a {...props} />;
+
 export function SettingsPage({
   automatic,
   defaults,
@@ -2057,6 +2285,11 @@ export function SettingsPage({
   updates,
   tileType = null,
   openTileType = () => {},
+  repositories = [],
+  repositoriesLoading = false,
+  repositoriesError = "",
+  decisionsRevision = 0,
+  Link = PlainLink,
 }: {
   automatic: Automatic | null;
   defaults: ReviewDefaults | null;
@@ -2078,6 +2311,14 @@ export function SettingsPage({
   commandLine?: ReturnType<typeof useCommandLineCheck>;
   /** The desktop app's updater, from the app shell. */
   updates?: AppUpdates;
+  /** The app's repositories, for Reviews' Review units: read with them, and
+   *  whether the first read is under way or why it failed. */
+  repositories?: Repository[];
+  repositoriesLoading?: boolean;
+  repositoriesError?: string;
+  /** The app's count of decision capture changes, for Review units' notes. */
+  decisionsRevision?: number;
+  Link?: ComponentType<ViewerLinkProps>;
 }) {
   const setup = useDesktopSetup(async () => {
     await Promise.all([codexTrust?.recheck(), commandLine?.recheck()]);
@@ -2087,8 +2328,12 @@ export function SettingsPage({
   const update = pendingUpdate(updates?.view ?? null);
   const prompts = usePrompts();
   const tileTypes = useTileTypeCount(section === "tiles" ? tileType : undefined);
-  // Only the desktop app can ask the agent CLIs whether they are signed in.
-  const signedOut = setup.desktop && setup.view ? signedOutHarnesses(setup.view.hooks.agents) : [];
+  // Only the desktop app can ask the agent CLIs whether they are installed
+  // and signed in.
+  const agents =
+    setup.desktop && setup.view
+      ? agentStates(setup.view.hooks.agents, !setup.view.hooks.error)
+      : {};
   const gh = githubHealth(github);
   const hooks = setup.desktop ? hooksHealth(setup.view) : null;
   const fix = defaults ? fixSummary(defaults) : null;
@@ -2303,19 +2548,26 @@ export function SettingsPage({
                       ? detectedHarnesses(setup.view.hooks.agents)
                       : undefined
                   }
-                  signedOut={signedOut}
+                  agents={agents}
                 />
                 <LanguageSupportSection />
-                <UnitReviewsSection
-                  defaults={defaults}
-                  changed={agentsChanged}
-                  signedOut={signedOut}
-                />
+                <UnitReviewsSection defaults={defaults} changed={agentsChanged} agents={agents} />
+                <DecisionsRevision.Provider value={decisionsRevision}>
+                  <ReviewUnitsSection
+                    repositories={repositories}
+                    loading={repositoriesLoading}
+                    error={repositoriesError}
+                    automatic={automatic}
+                    changed={changed}
+                    Link={Link}
+                  />
+                </DecisionsRevision.Provider>
                 {/* A new review harness changes what capture resolves to. */}
                 <DecisionSettingsSection
                   key={defaults.backend}
                   defaults={defaults}
-                  signedOut={signedOut}
+                  agents={agents}
+                  automaticOn={automatic.enabled}
                 />
               </>
             ) : (
@@ -2323,12 +2575,12 @@ export function SettingsPage({
             )
           ) : section === "fixes" ? (
             defaults ? (
-              <FixesSection defaults={defaults} changed={agentsChanged} signedOut={signedOut} />
+              <FixesSection defaults={defaults} changed={agentsChanged} agents={agents} />
             ) : (
               loading
             )
           ) : section === "panel" ? (
-            <SessionPanelSection signedOut={signedOut} />
+            <SessionPanelSection agents={agents} />
           ) : section === "prompts" ? (
             <PromptsSection prompts={prompts} />
           ) : section === "tiles" ? (
@@ -2661,15 +2913,25 @@ function ZoomSection() {
   );
 }
 
+/** What extraction and the groupings that read it say while automatic
+ *  reviews are off globally (Never), which pauses them (the tray's pause
+ *  turns it off too). */
+const PAUSED_EXTRACTION =
+  "Paused while Review pull requests automatically is Never: pick another choice above to extract again.";
+
 /** Data extraction, decision capture and the feature log: the switch, the
  *  agent and the model, saved as they change like the review settings. */
 function DecisionSettingsSection({
   defaults,
-  signedOut = [],
+  agents = {},
+  automaticOn = true,
 }: {
   defaults: ReviewDefaults;
-  /** Harnesses the desktop app found signed out. */
-  signedOut?: readonly string[];
+  /** Agents the desktop app found not installed or signed out. */
+  agents?: AgentStates;
+  /** Whether automatic reviews are on: off, the global switch pauses
+   *  extraction too. */
+  automaticOn?: boolean;
 }) {
   const [saved, setSaved] = useState<DecisionSettings | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -2686,6 +2948,7 @@ function DecisionSettingsSection({
   // the agent's default.
   const choice = saved && {
     enabled: saved.enabled,
+    scope: saved.scope ?? true,
     backend: saved.backend,
     model: saved.model,
     effort: saved.effort ?? "",
@@ -2710,6 +2973,7 @@ function DecisionSettingsSection({
     const model = next.model === decisionModelDefaults[resolve(next.backend)] ? "" : next.model;
     save({
       enabled: next.enabled,
+      scope: next.scope,
       backend: next.backend,
       model,
       effort: next.effort,
@@ -2739,7 +3003,12 @@ function DecisionSettingsSection({
         <SettingRow
           label="Extract decisions and features"
           htmlFor="decisions-enabled"
-          detail="Shows the decisions beside each pull request and the features in Timeline."
+          detail={
+            <>
+              Shows the decisions beside each pull request and the features in Timeline.
+              {automaticOn ? null : <span className="settings-caution"> {PAUSED_EXTRACTION}</span>}
+            </>
+          }
         >
           <input
             id="decisions-enabled"
@@ -2748,6 +3017,29 @@ function DecisionSettingsSection({
             className="local-switch"
             checked={draft.enabled}
             onChange={(event) => change({ enabled: event.target.checked })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Extract session goals"
+          htmlFor="decisions-scope"
+          detail={
+            <>
+              Reads what each agent session set out to do, in every repository, to group its pull
+              requests into review units. Turned off, session units come only from the goals already
+              read, and new sessions get none. A repository's Agent sessions grouping only hides its
+              session units.
+              {automaticOn ? null : <span className="settings-caution"> {PAUSED_EXTRACTION}</span>}
+            </>
+          }
+        >
+          <input
+            id="decisions-scope"
+            type="checkbox"
+            role="switch"
+            className="local-switch"
+            checked={draft.scope}
+            disabled={off}
+            onChange={(event) => change({ scope: event.target.checked })}
           />
         </SettingRow>
         <SettingRow
@@ -2769,8 +3061,8 @@ function DecisionSettingsSection({
                   extraction does not run.
                 </span>
               )
-            ) : signedOut.includes(backend) && !off ? (
-              <SignedOutCaution backend={backend} work="extraction" />
+            ) : agents[backend] && !off ? (
+              <AgentCaution agents={agents} backend={backend} work="extraction" />
             ) : null
           }
         >
@@ -2779,7 +3071,7 @@ function DecisionSettingsSection({
             value={draft.backend}
             options={extractionHarnesses}
             same={`Same as reviews (${harnessName(resolve(""))})`}
-            signedOut={signedOut}
+            agents={agents}
             disabled={off}
             // A new harness lists other models, so the model starts over.
             onChange={(next) =>
@@ -2818,6 +3110,8 @@ function DecisionSettingsSection({
               <EffortSelect
                 id="decisions-effort"
                 label="Extraction reasoning effort"
+                backend={backend}
+                model={draft.model || fallback}
                 value={draft.effort}
                 disabled={off}
                 onChange={(effort) => change({ effort })}
@@ -3276,18 +3570,10 @@ const automaticMode = (clone: Clone): AutomaticMode =>
       ? "on"
       : "off";
 
-/** A repository's Reviews section, saved as it changes, as Settings' are. */
-function RepositoryReviews({
-  clone,
-  automatic,
-  status,
-  changed,
-}: {
-  clone: Clone;
-  automatic: Automatic | null;
-  status?: AutomaticStatus;
-  changed: () => Promise<void>;
-}) {
+/** A repository's review settings as its controls hold them, saved as they
+ *  change: its page's Reviews section and Settings › Reviews' Review units
+ *  both edit them through this. */
+function useRepositoryReviewDraft(clone: Clone, changed: () => Promise<void>) {
   const saver = useAutoSave(changed, `api/repositories/${clone.repository}/settings`);
   const stored = () => ({
     mode: automaticMode(clone),
@@ -3306,8 +3592,8 @@ function RepositoryReviews({
       setDraft(latest.current);
     }
   }, [saver.failures]);
-  // Settings changed elsewhere (the assistant's saved proposal, another
-  // window) show here, unless this page is saving.
+  // Settings changed elsewhere (the other page, the assistant's saved
+  // proposal, another window) show here, unless this page is saving.
   const storedKey = JSON.stringify(clone.settings);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when the stored settings change
   useEffect(() => {
@@ -3334,7 +3620,29 @@ function RepositoryReviews({
         : { unit_window_days: next.windowDays }),
     });
   };
+  return { saver, draft, latest, change, storedKey };
+}
+type RepositoryReviewDraft = ReturnType<typeof useRepositoryReviewDraft>;
+
+/** A repository's Reviews section, saved as it changes, as Settings' are. */
+function RepositoryReviews({
+  clone,
+  automatic,
+  status,
+  changed,
+}: {
+  clone: Clone;
+  automatic: Automatic | null;
+  status?: AutomaticStatus;
+  changed: () => Promise<void>;
+}) {
+  const editor = useRepositoryReviewDraft(clone, changed);
+  const { saver, draft, change } = editor;
+  const goalsOff = useSessionGoalsOff();
   const notice = status ? automaticNotice(status) : null;
+  // The global switch off pauses decision capture and session goals, which
+  // the session and feature groupings read.
+  const paused = automatic !== null && !automatic.enabled;
   return (
     <section aria-labelledby="repository-reviews-heading" className="settings-section">
       <SectionHead
@@ -3384,7 +3692,12 @@ function RepositoryReviews({
         <SettingRow
           label="Capture decisions"
           htmlFor="repository-decisions"
-          detail="Read the decisions of agent sessions in this repository."
+          detail={
+            <>
+              Read the decisions of agent sessions in this repository.
+              {paused ? <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span> : null}
+            </>
+          }
         >
           <input
             id="repository-decisions"
@@ -3401,83 +3714,193 @@ function RepositoryReviews({
           Review units
         </h3>
         <p id="repository-units-detail" className="settings-row-detail">
-          Each grouping on makes its own units. Where they overlap, baum shows one per piece of
-          work, preferring the firmest link and whole units over parts; a unit's page lists the
-          others. Stacks and groups you make are always units.
+          {UNITS_OVERLAP} Stacks and groups you make are always units.
         </p>
       </div>
-      <div
-        role="group"
+      <UnitScoperRows
+        id="repository"
+        clone={clone}
+        editor={editor}
+        paused={paused}
+        goalsOff={goalsOff}
         aria-labelledby="repository-units-heading"
         aria-describedby="repository-units-detail"
-        className="local-panel settings-list"
-      >
-        {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
-          <Fragment key={scoper}>
-            <SettingRow
-              label={name}
-              htmlFor={`repository-unit-scoper-${scoper}`}
-              detail={
-                !draft.decisions && (scoper === "session" || scoper === "feature")
-                  ? `${detail} Needs Capture decisions.`
-                  : detail
-              }
-            >
-              <input
-                id={`repository-unit-scoper-${scoper}`}
-                type="checkbox"
-                role="switch"
-                className="local-switch"
-                checked={draft.scopers.includes(scoper)}
-                onChange={(event) =>
-                  change({
-                    scopers: UNIT_SCOPERS.map((s) => s.id).filter((id) =>
-                      id === scoper ? event.target.checked : latest.current.scopers.includes(id),
-                    ),
-                  })
-                }
-              />
-            </SettingRow>
-            {scoper === "linear_project" &&
-            (draft.scopers.includes("linear_issue") || draft.scopers.includes("linear_project")) ? (
-              <div className="settings-row-notice">
-                <LinearConnectPrompt needed="Linear issues and Linear projects make no units until Linear is connected." />
-              </div>
-            ) : null}
-          </Fragment>
-        ))}
-        {draft.scopers.includes("time_window") ? (
-          <SettingRow
-            label="Sprint length"
-            htmlFor="repository-unit-window"
-            detail="Used when Linear has no cycles for this repository."
-          >
-            <select
-              id="repository-unit-window"
-              className={cn(SELECT_FIELD, "settings-select")}
-              value={draft.windowDays}
-              onChange={(e) => change({ windowDays: Number(e.target.value) })}
-            >
-              {[7, 14, 21, 28].map((days) => (
-                <option key={days} value={days}>
-                  {days / 7} {days === 7 ? "week" : "weeks"}
-                </option>
-              ))}
-            </select>
-          </SettingRow>
-        ) : null}
-      </div>
+      />
       <p
         id="repository-units-none"
         role="status"
         className="settings-row-detail settings-caution settings-live"
       >
-        {draft.scopers.length === 0
-          ? "With every grouping off, only stacks and groups you make are units."
-          : null}
+        {draft.scopers.length === 0 ? ALL_UNITS_OFF : null}
       </p>
     </section>
   );
+}
+
+const UNITS_OVERLAP =
+  "Each grouping on makes its own units. Where they overlap, baum shows one per piece of work, preferring the firmest link and whole units over parts; a unit's page lists the others.";
+const ALL_UNITS_OFF = "With every grouping off, only stacks and groups you make are units.";
+const LINEAR_UNITS_NEEDED = "Issues and projects make no units until Linear is connected.";
+
+/** Why session goals are not read in Settings › Reviews: data extraction or
+ *  Extract session goals off; "" while they are. Read again on the decision
+ *  capture settings' events. */
+function useSessionGoalsOff() {
+  const decisionEvents = useContext(DecisionsRevision);
+  const [goalsOff, setGoalsOff] = useState("");
+  useEffect(() => {
+    request<{ decisions?: DecisionSettings }>("api/settings/decisions").then(
+      (settings) =>
+        setGoalsOff(
+          settings.decisions?.enabled === false
+            ? "Data extraction"
+            : settings.decisions?.scope === false
+              ? "Extract session goals"
+              : "",
+        ),
+      () => {},
+    );
+  }, [decisionEvents]);
+  return goalsOff;
+}
+
+/** A repository's Review units setting: a switch per unit scoper, each saying
+ *  what it groups and what keeps it from making units, and Sprint length
+ *  while sprints are on. Its page and Settings › Reviews both draw it. */
+function UnitScoperRows({
+  id,
+  clone,
+  editor,
+  paused,
+  goalsOff,
+  className = "local-panel settings-list",
+  linearNotice = true,
+  ...group
+}: {
+  /** Starts the controls' ids, unique on the page. */
+  id: string;
+  clone: Clone;
+  editor: RepositoryReviewDraft;
+  paused: boolean;
+  /** What keeps session goals from being read (useSessionGoalsOff). */
+  goalsOff: string;
+  className?: string;
+  /** The offer to connect Linear under the Linear rows, unless the page
+   *  shows it once for several repositories. */
+  linearNotice?: boolean;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
+}) {
+  const { draft, latest, change, storedKey } = editor;
+  const failures = useScoperFailures(clone.repository, storedKey);
+  return (
+    <div role="group" className={className} {...group}>
+      {UNIT_SCOPERS.map(({ id: scoper, name, detail }) => (
+        <Fragment key={scoper}>
+          <SettingRow
+            label={name}
+            htmlFor={`${id}-unit-scoper-${scoper}`}
+            detail={
+              <>
+                {/* Both groupings read decision capture: off says so,
+                    else the global switch's pause does. */}
+                {!draft.decisions && (scoper === "session" || scoper === "feature")
+                  ? `${detail} Needs Capture decisions.`
+                  : detail}
+                {paused && draft.decisions && (scoper === "session" || scoper === "feature") ? (
+                  <span className="settings-caution"> {PAUSED_IN_SETTINGS}</span>
+                ) : null}
+                {scoper === "session" && draft.decisions && !paused && goalsOff ? (
+                  <span className="settings-caution">
+                    {" "}
+                    {goalsOff} is off in Settings › Reviews: only sessions whose goal was already
+                    read make units.
+                  </span>
+                ) : null}
+                {draft.scopers.includes(scoper) && failures[scoper] ? (
+                  <span className="settings-caution" role="status">
+                    {" "}
+                    Its last run failed: {failures[scoper]}
+                  </span>
+                ) : null}
+              </>
+            }
+          >
+            <input
+              id={`${id}-unit-scoper-${scoper}`}
+              type="checkbox"
+              role="switch"
+              className="local-switch"
+              checked={draft.scopers.includes(scoper)}
+              onChange={(event) =>
+                change({
+                  scopers: UNIT_SCOPERS.map((s) => s.id).filter((other) =>
+                    other === scoper
+                      ? event.target.checked
+                      : latest.current.scopers.includes(other),
+                  ),
+                })
+              }
+            />
+          </SettingRow>
+          {linearNotice &&
+          scoper === "project" &&
+          (draft.scopers.includes("issue") || draft.scopers.includes("project")) ? (
+            <div className="settings-row-notice">
+              <LinearConnectPrompt needed={LINEAR_UNITS_NEEDED} />
+            </div>
+          ) : null}
+        </Fragment>
+      ))}
+      {draft.scopers.includes("time_window") ? (
+        <SettingRow
+          label="Sprint length"
+          htmlFor={`${id}-unit-window`}
+          detail="Used when Linear has no cycles for this repository."
+        >
+          <select
+            id={`${id}-unit-window`}
+            className={cn(SELECT_FIELD, "settings-select")}
+            value={draft.windowDays}
+            onChange={(e) => change({ windowDays: Number(e.target.value) })}
+          >
+            {[7, 14, 21, 28].map((days) => (
+              <option key={days} value={days}>
+                {days / 7} {days === 7 ? "week" : "weeks"}
+              </option>
+            ))}
+          </select>
+        </SettingRow>
+      ) : null}
+    </div>
+  );
+}
+
+/** What the repository settings say while automatic reviews are off
+ *  globally (Never). */
+const PAUSED_IN_SETTINGS = "Paused while automatic reviews are set to Never in Settings › Reviews.";
+
+/** What failed in the last run of each of a repository's unit scopers, by
+ *  scoper: read with its settings and every 10 seconds while shown, as the
+ *  scopers run in the background after a change. A failed read, or an
+ *  older daemon, has none. */
+function useScoperFailures(repository: string, revision: string) {
+  const [failures, setFailures] = useState<Record<string, string>>({});
+  const read = useCallback(
+    () =>
+      request<{ failures?: Record<string, string> }>(
+        `api/units/scopers?repository=${encodeURIComponent(repository)}`,
+      )
+        .then((answer) => setFailures(answer.failures ?? {}))
+        .catch(() => setFailures({})),
+    [repository],
+  );
+  useEffect(() => {
+    void read();
+  }, [read, revision]);
+  useVisibleInterval(() => void read(), 10_000);
+  return failures;
 }
 
 /** The scopers a repository runs, in the setting's order: the daemon

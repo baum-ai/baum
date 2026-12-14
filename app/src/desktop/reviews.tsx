@@ -186,8 +186,10 @@ function EffortPicker({
   );
 }
 
-/** The model dropdown: the harness's models, its default first, and a custom
- *  name. With `inherit`, a first option leaves it to the level above (null). */
+/** The model dropdown: "Agent default" (an empty model, which the agent
+ *  runs as its own default), the harness's models and a custom name; an
+ *  empty custom name is the agent's default too. With `inherit`, a first
+ *  option leaves it to the level above (null). */
 export function ModelPicker({
   backend,
   value,
@@ -212,7 +214,7 @@ export function ModelPicker({
   effort?: EffortSelection & { model?: string };
 }) {
   const presets = [...(modelPresets[backend] ?? []), ...(unused ? [unused] : [])];
-  const [custom, setCustom] = useState(value !== null && !presets.includes(value));
+  const [custom, setCustom] = useState(value !== null && value !== "" && !presets.includes(value));
   const selected = value === null ? INHERIT : custom ? CUSTOM : value;
   return (
     <div className={`review-section model-settings${effort ? " with-effort" : ""}`}>
@@ -233,6 +235,7 @@ export function ModelPicker({
               }}
             >
               {inherit ? <option value={INHERIT}>{inherit}</option> : null}
+              <option value="">Agent default</option>
               {presets.map((model) => (
                 <option key={model} value={model}>
                   {model === unused ? `${modelName(model)} (not used)` : modelName(model)}
@@ -253,7 +256,10 @@ export function ModelPicker({
           ) : null}
         </div>
         {custom && value !== null && !value.trim() ? (
-          <p className="review-note">Enter the model's name as {harnessName(backend)} lists it.</p>
+          <p className="review-note">
+            Enter the model's name as {harnessName(backend)} lists it, or leave it empty for the
+            agent's default.
+          </p>
         ) : null}
       </div>
       {effort ? (
@@ -327,7 +333,7 @@ export function ReviewSettingsForm({
         onChange={(backend) =>
           update({
             backend: backend ?? "",
-            model: modelPresets[backend ?? ""]?.[0] ?? "",
+            model: "",
           })
         }
       />
@@ -385,7 +391,7 @@ export function ReviewSettingsForm({
             onChange={(backend) =>
               update({
                 fix_backend: backend ?? "",
-                fix_model: backend ? (modelPresets[backend]?.[0] ?? "") : "",
+                fix_model: "",
                 fix_effort: backend ? settings.fix_effort : "",
               })
             }

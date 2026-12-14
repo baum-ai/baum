@@ -74,6 +74,17 @@ func TestAutomaticDefaultsOnAndExplicitChoicesWin(t *testing.T) {
 	if prefs, e = r.Preferences(ctx); e != nil || prefs.Automatic {
 		t.Fatalf("preferences with an old field %#v %v", prefs, e)
 	}
+	// So is the agent environment's agent_env_hidden, which a dropped build
+	// of the Settings routes saved; the environment itself still loads.
+	if _, e = r.db.ExecContext(ctx, "UPDATE preferences SET value=? WHERE key=?", `{"automatic":false,"agent_env":{"EXAMPLE_TOKEN":"dummy-123"},"agent_env_hidden":["EXAMPLE_TOKEN"]}`, automaticPreferences); e != nil {
+		t.Fatal(e)
+	}
+	if prefs, e = r.Preferences(ctx); e != nil || prefs.AgentEnv["EXAMPLE_TOKEN"] != "dummy-123" {
+		t.Fatalf("preferences with agent_env_hidden %#v %v", prefs, e)
+	}
+	if prefs, e = r.UpdatePreferences(ctx, func(p Preferences) Preferences { return p }); e != nil || prefs.AgentEnv["EXAMPLE_TOKEN"] != "dummy-123" {
+		t.Fatalf("updating preferences with agent_env_hidden %#v %v", prefs, e)
+	}
 	list, e := r.List(ctx)
 	if e != nil {
 		t.Fatal(e)

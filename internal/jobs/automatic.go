@@ -175,12 +175,9 @@ func (q *Queue) SubmitAutomatic(ctx context.Context, r AutomaticRequest) (Job, e
 		}
 	}
 	before := append([]Job(nil), q.jobs...)
-	// A review of a new head replaces a retry of the old head's details.
-	var superseded []Job
-	var stop []string
-	if p.Group == "" {
-		superseded, stop = q.supersedeDetails(p.Repository, p.PR, p.HeadSHA)
-	}
+	// A review of a new head, or of a group's new members or heads, replaces
+	// a retry of the old one's details.
+	superseded, stop := q.supersedeDetails(p)
 	if replace >= 0 {
 		q.jobs[replace] = j
 	} else {

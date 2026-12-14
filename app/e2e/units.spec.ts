@@ -333,8 +333,9 @@ test("a unit counts what is left to review and lists its done work apart", async
   await go(page, "page=inbox");
   const line = page.locator(".upnext-row", { hasText: group.name });
   await expect(line.locator(".upnext-row-line")).toContainText(/Unit, \d/);
+  // #11, approved, counts as approved only, not also as what it waits on.
   await expect(line.locator(".upnext-row-sub")).toHaveText(
-    /^\d.* · acme\/demo · #10 in another row · 1 approved · 2 merged$/,
+    /^1 [^·]+ · acme\/demo · #10 in another row · 1 approved · 2 merged$/,
   );
   await shoot(page, "unit-done-inbox");
   // Its panel leads with what is left to review and marks the done work.
@@ -408,6 +409,18 @@ test("a unit counts what is left to review and lists its done work apart", async
   await expect(mark).toBeVisible();
   await expect(mark).toHaveClass(/opacity-60/);
   await shoot(page, "unit-done-section");
+
+  // The reader's own pull request is not left to review: counted and listed
+  // apart.
+  answers.groups = [{ ...group, unit: { ...group.unit, own: [7] } }];
+  await go(page, `page=pulls&group=${ID}`);
+  await page
+    .getByRole("button", { name: "1 yours · 1 approved · 2 merged · 1 issue · 1 session" })
+    .click();
+  await expect(
+    list("Yours").getByRole("link", { name: "Reuse the existing PR page" }),
+  ).toBeVisible();
+  await expect(page.locator(".local-unit-list", { hasText: "To review" })).toHaveCount(0);
 });
 
 test("a unit's page shows its intent, members and review in each state", async ({ page }) => {
@@ -504,22 +517,6 @@ test("a unit's page shows its intent, members and review in each state", async (
     .catch(() => undefined);
   await expect(members.getByText(answers.unit.reasons[0]!)).toBeVisible();
   await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible();
-
-  // A unit with one pull request to review has its review stand in: over a
-  // saved unit review it says so, and without one it says so in its place.
-  answers.unit = unitView([
-    OPEN[0]!,
-    { number: 11, title: "A branch behind its base", state: "closed" },
-  ]);
-  await page.reload();
-  await expect(page.getByText(/This unit now has one pull request to review/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
-  answers.groups = [unitGroup({ versions: 0 })];
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "One pull request" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);
-  await page.getByRole("link", { name: "Open #7's review" }).click();
-  await expect(page).toHaveURL(/pr=7$/);
 });
 
 test("a unit's first review shows its draft as each stage is written", async ({ page }) => {
@@ -567,56 +564,93 @@ test("a unit's first review shows its draft as each stage is written", async ({ 
   await shoot(page, "unit-draft");
 });
 
-test("a unit with nothing to review of its own says why, without Generate", async ({ page }) => {
+test("a unit's failed section details are retried, and read as being written meanwhile", async ({
+  page,
+}) => {
+  const answers: Answers = { groups: [unitGroup({ versions: 1 })], unit: unitView(OPEN) };
+  await routeUnit(page, answers);
+  // The saved unit review's sec_retry failed its details. (The fixture's
+  // review of #7 stands in for it, with that review's version.)
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}/document`),
+    async (route) => {
+      const review = (await savedReview(route)) as { sections: { id: string; details?: string }[] };
+      for (const section of review.sections)
+        if (section.id === "sec_retry") section.details = "failed";
+      await route.fulfill({ json: review });
+    },
+  );
+  const posts: unknown[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith("/api/jobs"),
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const body = route.request().postDataJSON() as { items: { version: number }[] };
+      posts.push(body);
+      answers.jobs = [
+        {
+          id: "details-job",
+          clone: "",
+          repository: "acme/demo",
+          pr: 0,
+          state: "running",
+          phase: "review",
+          calls: 0,
+          tokens: 0,
+          repairs: 0,
+          actual_cost_usd: null,
+          group: ID,
+          unit: true,
+          kind: "details",
+          version: body.items[0]!.version,
+        },
+      ];
+      await route.fulfill({ json: { jobs: answers.jobs } });
+    },
+  );
+  await signIn(page);
+  await go(page, `page=pulls&group=${ID}&pane=section&section=sec_retry`);
+  await expect(page.getByText("1 section couldn't be written.")).toBeVisible();
+  await expect(page.getByText("Details unavailable")).toBeVisible();
+  await shoot(page, "unit-details-failed");
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Writing the details that couldn't be written.")).toBeVisible();
+  await expect(page.getByText("Writing details…")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  // The unit's review is not being generated again: Regenerate stays.
+  await expect(page.getByRole("button", { name: "Regenerate" })).toBeEnabled();
+  expect(posts).toEqual([
+    {
+      items: [expect.objectContaining({ group: ID, kind: "details", version: expect.any(Number) })],
+      mode: "single",
+    },
+  ]);
+  await shoot(page, "unit-details-retrying");
+});
+
+test("a unit left with one pull request opens read only with its saved review", async ({
+  page,
+}) => {
   const answers: Answers = {
-    groups: [unitGroup({ versions: 0 })],
+    groups: [],
     unit: unitView([
-      { number: 7, title: "Reuse the existing PR page", state: "merged" },
+      { number: 7, title: "Reuse the existing PR page", state: "open" },
       { number: 11, title: "A branch behind its base", state: "closed" },
     ]),
   };
   await routeUnit(page, answers);
+  // The list leaves it out; its page reads it alone, read only.
+  await page.route(
+    (url) => url.pathname.endsWith(`/api/groups/${ID}`),
+    (route) => route.fulfill({ json: { ...unitGroup({ versions: 1 }), read_only: true } }),
+  );
   await signIn(page);
   await go(page, `page=pulls&group=${ID}`);
-  const generate = page.getByRole("button", { name: "Generate review" });
-
-  // Its one pull request left is merged: that review stands in.
-  await expect(page.getByRole("heading", { name: "One merged pull request" })).toBeVisible();
-  await expect(
-    page.getByText(/only open or merged pull request is #7, which is merged/),
-  ).toBeVisible();
-  await expect(generate).toHaveCount(0);
-  // The side pane starts folded on the Overview, as on a pull request's page.
-  await page.getByRole("button", { name: "Expand side pane" }).click();
-  await expect(
-    page.getByText("This unit has no review of its own: #7's review stands in for it."),
-  ).toBeVisible();
-
-  // Every pull request closed unmerged: nothing is left to review.
-  answers.unit = unitView(OPEN.map((p) => ({ ...p, state: "closed" })));
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "Nothing left to review" })).toBeVisible();
-  await expect(page.getByText(/review stands in/)).toHaveCount(0);
-  await expect(generate).toHaveCount(0);
-  await shoot(page, "unit-all-closed");
-
-  // Over a saved review it says so, and the review stays.
-  answers.groups = [unitGroup({ versions: 1 })];
-  await page.reload();
-  await expect(page.getByText(/so it has nothing left to review/)).toBeVisible();
+  await expect(page.getByText(/it holds fewer than two\s+pull requests/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Regenerate" })).toHaveCount(0);
-
-  // Commits without a pull request have no review yet.
-  answers.groups = [unitGroup({ versions: 0 }, [])];
-  answers.unit = { ...unitView([]), commits: COMMITS };
-  await page.reload();
-  await expect(page.getByText(/A review needs at least one pull request/)).toBeVisible();
-  await page.getByRole("button", { name: "Expand side pane" }).click();
-  await expect(
-    page.getByText("This pane fills in once a pull request joins the unit and it has a review."),
-  ).toBeVisible();
-  await expect(generate).toHaveCount(0);
-  await shoot(page, "unit-commits-only");
+  await expect(page.getByRole("button", { name: "Generate review" })).toHaveCount(0);
+  await shoot(page, "unit-read-only-one-pull-request");
 });
 
 test("a unit's long intent folds to three lines and a long title wraps", async ({ page }) => {
@@ -775,7 +809,8 @@ test("a pull request's Part of strip opens the unit's page", async ({ page }) =>
   await expect(
     page.getByText("Serve saved reviews with the hosted review viewer, so the local"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "2 to review · 1 merged · 2 issues · 1 session" }).click();
+  // DEMO-41, which #3's branch names, counts before Linear reads it.
+  await page.getByRole("button", { name: "2 to review · 1 merged · 3 issues · 1 session" }).click();
   const members = page.getByRole("region", { name: "Unit members" });
   await expect(members.getByText("Opened by session live-e2e.")).toHaveCount(2);
   // The fixture's sprint unit holds #3 and #7 too, and lost the choice.
@@ -815,13 +850,17 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     choice,
     ...more,
   });
+  // Like every alternative the daemon lists, it holds two pull requests or more.
   const project: Unit = {
-    ...unitView(OPEN.slice(0, 1)),
+    ...unitView([
+      ...OPEN.slice(0, 1),
+      { number: 12, title: "Keep the review head readable", state: "open" },
+    ]),
     id: "unit-e2e-project",
-    scoper: "linear_project",
+    scoper: "project",
     title: "Review navigation: Header and 2 more",
     // It lost to another unit than this page's.
-    choice: '"Improve review navigation" (Linear issue) was chosen over it.',
+    choice: '"Improve review navigation" (issue) was chosen over it.',
   };
   const answers: Answers = {
     groups: [unitGroup({ versions: 1 })],
@@ -913,9 +952,10 @@ test("a unit's page lists the other groupings of its work and switches to one", 
     /local-unit-shared/,
   );
   await expect(shared(others.nth(1))).toHaveText(["#7 (also in this unit)"]);
-  await expect(others.nth(1)).toContainText("Linear project");
+  await expect(others.nth(1).getByRole("link", { name: "#12" })).toBeVisible();
+  await expect(others.nth(1)).toContainText("Project");
   await expect(others.nth(1)).toContainText(
-    '"Improve review navigation" (Linear issue) was chosen over it.',
+    '"Improve review navigation" (issue) was chosen over it.',
   );
   await expect(others.first().getByRole("link", { name: "#11" })).toHaveAttribute(
     "href",
@@ -1572,7 +1612,7 @@ test("the merge dialog orders a unit by the bases GitHub answers", async ({ page
   expect(w.merged).toEqual([322, 321]);
 });
 
-test("a unit's version menu says what each version covered", async ({ page }) => {
+test("a unit's version menu says what changed in each version", async ({ page }) => {
   const answers: Answers = { groups: [unitGroup({ versions: 2 })], unit: unitView(OPEN) };
   await routeUnit(page, answers);
   await page.route(
@@ -1603,10 +1643,11 @@ test("a unit's version menu says what each version covered", async ({ page }) =>
   await go(page, `page=pulls&group=${ID}`);
   await page.getByRole("button", { name: "Review version" }).click();
   const menu = page.getByRole("group", { name: "Review version options" });
-  await expect(menu).toContainText("#7 at c0ffee1, #11 at beadfee · commits 1aea84f, 73f2411");
+  // Each note says what changed since the version before.
+  await expect(menu).toContainText("#11 joined · #7 pushed · 2 commits joined");
   // Each note has the row's width under it, and describes its version.
   await expect(menu.getByRole("button", { name: "View v1" })).toHaveAccessibleDescription(
-    "#7 at abcdef0",
+    "First review of 1 pull request",
   );
   await shoot(page, "unit-versions");
 });
@@ -1774,9 +1815,14 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await add.selectOption(String(number));
   await expect.poll(() => sent.length).toBe(3);
   expect(sent.at(-1)!.body).toEqual({ members: [7, 11, number] });
+  // Removing #11 would leave #7 alone: it asks first.
   await members.getByRole("button", { name: "Remove #11" }).click();
-  await expect.poll(() => sent.length).toBe(4);
-  expect(sent.at(-1)!.body).toEqual({ members: [7] });
+  const ungroup = page.getByRole("dialog", { name: "Remove #11?" });
+  await expect(ungroup).toContainText("#7 is left on its own, so this is no longer a unit.");
+  await shoot(page, "unit-edit-ungroup");
+  await ungroup.getByRole("button", { name: "Cancel" }).click();
+  await expect(ungroup).toBeHidden();
+  expect(sent.length).toBe(3);
   await shoot(page, "unit-edit-members");
 
   // Combine with another unit of the repository.
@@ -1796,6 +1842,9 @@ test("a person renames a unit, changes its members, combines it and splits it", 
   await expect(dialog.getByRole("checkbox", { name: /DEMO-41/ })).toHaveCount(0);
   await dialog.getByRole("checkbox", { name: "#7 Reuse the existing PR page" }).check();
   await dialog.getByRole("checkbox", { name: "DEMO-42 Improve review navigation" }).check();
+  // Neither side keeps two pull requests: it says so.
+  await expect(dialog).toContainText("#11 is left on its own, so this is no longer a unit.");
+  await expect(dialog).toContainText("The new unit holds only #7, so it is no unit.");
   await shoot(page, "unit-edit-split");
   await dialog.getByRole("button", { name: "Split" }).click();
   await expect(dialog).toBeHidden();
@@ -1809,9 +1858,8 @@ test("a person renames a unit, changes its members, combines it and splits it", 
       ],
     },
   });
-  // The person goes on to the new unit.
-  await expect(page).toHaveURL(/[?&]group=unit-e2e-split(&|$)/);
-  await expect(page.getByRole("heading", { name: "Navigation" })).toBeVisible();
+  // Neither is a unit now: the person goes on to the pull request left.
+  await expect(page).toHaveURL(/[?&]repository=acme%2Fdemo&pr=11(&|$)/);
 });
 
 test("Edit unit opens the members at their controls, and Add says which unit a pull request is in", async ({
@@ -1855,6 +1903,17 @@ test("Edit unit opens the members at their controls, and Add says which unit a p
   await expect(
     members.getByText("Adding one that is in another unit moves it here."),
   ).toBeVisible();
+  // Picking one from another unit names that unit and asks first.
+  await add.selectOption("9");
+  const move = page.getByRole("dialog", { name: "Move #9 to this unit?" });
+  await expect(move).toContainText(
+    "#9 is in \u201cApprove the fork's change\u201d. Adding it here takes it out of that unit",
+  );
+  // A scoper's unit is grouped again without it.
+  await expect(move).toContainText("and baum groups the rest of its work again without it.");
+  await shoot(page, "unit-move-confirm", move);
+  await move.getByRole("button", { name: "Cancel" }).click();
+  await expect(move).toBeHidden();
 
   // Remove shows once its row holds the keyboard's focus.
   const remove = members.getByRole("button", { name: "Remove #11" });
@@ -1906,6 +1965,19 @@ test("a unit combined into another says so and leads to it", async ({ page }) =>
   // A group that is gone otherwise says so.
   await go(page, "page=pulls&group=unit-e2e-missing");
   await expect(page.getByText("This review group no longer exists")).toBeVisible();
+
+  // A unit its scoper dropped is named a unit.
+  await page.route(
+    (url) => url.pathname.endsWith("/api/units/unit-e2e-removed"),
+    (route) =>
+      route.fulfill({
+        status: 404,
+        json: { code: "unit_removed", message: "The review unit was removed." },
+      }),
+  );
+  await go(page, "page=pulls&group=unit-e2e-removed");
+  await expect(page.getByText("Review unit not found")).toBeVisible();
+  await expect(page.getByText("This review unit no longer exists")).toBeVisible();
 });
 
 test("Settings chooses the agent and model of unit reviews, saved by the daemon", async ({
@@ -1990,6 +2062,14 @@ test("approving a unit through the daemon previews, approves and links the unit"
   };
   try {
     await go(page, `page=pulls&group=${unit.id}`);
+    // #40, known nowhere, is no work to review: listed apart by its number.
+    const count = page.getByRole("button", { name: "1 to review · 1 state unknown · 1 merged" });
+    await count.click();
+    const members = page.getByRole("region", { name: "Unit members" });
+    await expect(members.getByText("State unknown", { exact: true })).toBeVisible();
+    await expect(members.locator("li", { hasText: "#40" })).toContainText("No title known");
+    await shoot(page, "unit-state-unknown", members);
+    await count.click();
     await page.getByRole("button", { name: "Approve unit…" }).click();
     const dialog = page.getByRole("dialog", { name: "Approve unit" });
     const preview = dialog.getByRole("list", { name: "Approval preview" });

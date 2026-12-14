@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS session_unit_call(
   PRIMARY KEY(repository, input));`
 
 // errUnitBackoff is a unit call not made because the same input failed
-// recently or too often.
+// recently or too often, or because session scope is off.
 var errUnitBackoff = errors.New("the unit call failed for these members; waiting")
 
 // SessionScoper is the session scoper of review units (README.md, "Session
@@ -92,12 +92,17 @@ type SessionScoper struct {
 // Name is the scoper's name on its units.
 func (x *SessionScoper) Name() string { return SessionScoperName }
 
-// Run scopes the repository's units and saves them, one run at a time. A
-// repository whose session scope is off is left as it is.
+// Run scopes the repository's units and saves them, one run at a time. While
+// the repository's session scope is off (Extract session goals, or its
+// decisions), the units come from the scopes already extracted and the unit
+// replies already made, without a model call, so turning its Agent sessions
+// level off and on again brings them back. A repository not picked is left
+// as it is.
 func (x *SessionScoper) Run(ctx context.Context, repository string) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if on, err := x.Scopes.enabled(ctx, repository); err != nil || !on {
+	on, picked, err := x.Scopes.enabled(ctx, repository)
+	if err != nil || !picked {
 		return err
 	}
 	started := x.Scopes.Store.now().UnixMilli()
@@ -105,7 +110,7 @@ func (x *SessionScoper) Run(ctx context.Context, repository string) error {
 	if err != nil {
 		return err
 	}
-	units, err := x.Scope(ctx, repository, current)
+	units, err := x.scope(ctx, repository, current, on)
 	if err != nil {
 		return err
 	}
@@ -175,6 +180,12 @@ func sameUnits(a, b []reviewgroups.Unit) bool {
 // extracted, keeping the IDs of current units they go on, else of removed
 // ones they bring back.
 func (x *SessionScoper) Scope(ctx context.Context, repository string, current []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
+	return x.scope(ctx, repository, current, true)
+}
+
+// scope is Scope; without calls, a component that needs a unit call takes
+// an earlier reply to the same input, else its leading session's scope.
+func (x *SessionScoper) scope(ctx context.Context, repository string, current []reviewgroups.Unit, calls bool) ([]reviewgroups.Unit, error) {
 	sessions, err := x.Scopes.Store.unitSessions(ctx, repository)
 	if err != nil {
 		return nil, err
@@ -188,7 +199,7 @@ func (x *SessionScoper) Scope(ctx context.Context, repository string, current []
 			return nil, err
 		}
 	}
-	return x.units(ctx, repository, sessions, current, removed)
+	return x.units(ctx, repository, sessions, current, removed, calls)
 }
 
 // unitSession is a root session with an extracted scope and the pull
@@ -431,7 +442,7 @@ type unitDraft struct {
 
 // units makes the units of sessions and carries the IDs of current, then of
 // removed, over.
-func (x *SessionScoper) units(ctx context.Context, repository string, sessions []unitSession, current, removed []reviewgroups.Unit) ([]reviewgroups.Unit, error) {
+func (x *SessionScoper) units(ctx context.Context, repository string, sessions []unitSession, current, removed []reviewgroups.Unit, calls bool) ([]reviewgroups.Unit, error) {
 	var parts []unitDraft
 	// byBranch counts, per issue key, the components whose sessions' branches
 	// name it.
@@ -443,7 +454,7 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 		}
 	}
 	for _, component := range components(sessions) {
-		drafts, err := x.drafts(ctx, repository, sessions, component)
+		drafts, err := x.drafts(ctx, repository, sessions, component, calls)
 		if err != nil {
 			return nil, err
 		}
@@ -479,8 +490,9 @@ func (x *SessionScoper) units(ctx context.Context, repository string, sessions [
 
 // drafts names the units of one component: a session alone with no other
 // work from its scope, any other from the unit call, or, when the call
-// cannot be made, from its leading session's scope.
-func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions []unitSession, component []int) ([]unitDraft, error) {
+// cannot be made (or calls is false and no earlier reply has it), from its
+// leading session's scope.
+func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions []unitSession, component []int, calls bool) ([]unitDraft, error) {
 	var pulls []int
 	for _, i := range component {
 		for _, p := range sessions[i].pulls {
@@ -502,7 +514,7 @@ func (x *SessionScoper) drafts(ctx context.Context, repository string, sessions 
 		whole.reasons = append(whole.reasons, "Title and intent are the session's scope.")
 		return []unitDraft{whole}, nil
 	}
-	drafts, err := x.call(ctx, repository, sessions, component, pulls)
+	drafts, err := x.call(ctx, repository, sessions, component, pulls, calls)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -822,8 +834,9 @@ type unitReply struct {
 }
 
 // call makes, or reads from the cache of earlier replies to the same
-// input, the unit call of a component.
-func (x *SessionScoper) call(ctx context.Context, repository string, sessions []unitSession, component, pulls []int) ([]unitDraft, error) {
+// input, the unit call of a component; with fresh false, it only reads
+// the cache.
+func (x *SessionScoper) call(ctx context.Context, repository string, sessions []unitSession, component, pulls []int, fresh bool) ([]unitDraft, error) {
 	if err := x.Scopes.ready(); err != nil {
 		return nil, err
 	}
@@ -887,6 +900,9 @@ func (x *SessionScoper) call(ctx context.Context, repository string, sessions []
 		}
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
+	}
+	if !fresh {
+		return nil, errUnitBackoff
 	}
 
 	prefs, err := x.Scopes.Registry.Preferences(ctx)
@@ -1023,14 +1039,18 @@ func parseUnits(data []byte, input unitInput, component []int) ([]unitDraft, err
 	return drafts, nil
 }
 
-// enabled reports whether session scope runs for repository.
-func (x *Scopes) enabled(ctx context.Context, repository string) (bool, error) {
+// enabled reports whether session scope runs for repository, and whether
+// the repository is picked.
+func (x *Scopes) enabled(ctx context.Context, repository string) (on, picked bool, err error) {
 	prefs, err := x.Registry.Preferences(ctx)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	settings, picked, err := x.Registry.RepositorySettings(ctx, repository)
-	return err == nil && picked && settings.ScopeEnabled(prefs), err
+	if err != nil {
+		return false, false, err
+	}
+	return picked && settings.ScopeEnabled(prefs), picked, nil
 }
 
 // ready makes the redactor the calls share.

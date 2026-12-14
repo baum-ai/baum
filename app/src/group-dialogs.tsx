@@ -4,7 +4,7 @@ import { Alert, Button } from "@baum/viewer/components/ui";
 import { Empty } from "@baum/viewer/components/states";
 import { ChevronLeftIcon } from "@baum/viewer/components/icons";
 import { SMALL } from "./action-classes";
-import { appURL, backTo, request } from "./api";
+import { appURL, backTo, LocalRequestError, request, type ReviewGroup } from "./api";
 import { useModal } from "./modal";
 import { PageBar } from "./shell";
 
@@ -169,10 +169,24 @@ export function ConfirmDialog({
   close: () => void;
 }) {
   const dialog = useModal();
+  const id = useId();
+  // Named and described for assistive technology, which does not always
+  // take a modal dialog's role from the element.
   return (
-    <dialog ref={dialog} onCancel={close} aria-label={title}>
-      <h2 className="text-lg font-semibold">{title}</h2>
-      <p className="my-3">{children}</p>
+    <dialog
+      ref={dialog}
+      onCancel={close}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-text`}
+    >
+      <h2 id={`${id}-title`} className="text-lg font-semibold">
+        {title}
+      </h2>
+      <p id={`${id}-text`} className="my-3">
+        {children}
+      </p>
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="compact" disabled={pending} onClick={close}>
           Cancel
@@ -190,6 +204,42 @@ export function ConfirmDialog({
   );
 }
 
+/** A group the list does not hold, read by its ID while `id` is set: a
+ *  unit no longer shown whose saved reviews its page still shows (read
+ *  only), or one the list has not caught up with yet. `group` is undefined
+ *  while read and null when the daemon has none (404) or the read failed,
+ *  which `error` then says; `retry` reads again. A failed read again keeps
+ *  what was read. Read again with `revision`. */
+export function useUnlistedGroup(id: string, revision: unknown) {
+  const [read, setRead] = useState<{ id: string; group: ReviewGroup | null; error: string }>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!id) return;
+    const abort = new AbortController();
+    request<ReviewGroup>(`api/groups/${encodeURIComponent(id)}`, undefined, "GET", abort.signal)
+      .then((group) => {
+        // Only an answer that is this group counts.
+        const found = group?.id === id && typeof group.repository === "string" ? group : null;
+        if (!abort.signal.aborted) setRead({ id, group: found, error: "" });
+      })
+      .catch((e) => {
+        if (abort.signal.aborted) return;
+        // Only a 404 says the group is gone; another failure may pass.
+        const missing = e instanceof LocalRequestError && e.status === 404;
+        setRead((r) =>
+          r?.id === id && !r.error ? r : { id, group: null, error: missing ? "" : errorText(e) },
+        );
+      });
+    return () => abort.abort();
+  }, [id, revision, attempt]);
+  const current = id && read?.id === id ? read : undefined;
+  return {
+    group: current?.group,
+    error: current?.error ?? "",
+    retry: () => setAttempt((n) => n + 1),
+  };
+}
+
 /** The page of a group id the daemon does not have, or no longer has. A
  *  unit combined into another says so and leads to it. */
 export function GroupMissing() {
@@ -198,8 +248,12 @@ export function GroupMissing() {
   const id = url.search.get("group") ?? "";
   // Undefined while the daemon is asked where the unit went.
   const [into, setInto] = useState<{ id: string; title: string } | null>();
+  // The id was a unit's that was removed, not a group's, or one that holds
+  // fewer than two pull requests now and so is no unit.
+  const [removedUnit, setRemovedUnit] = useState<"removed" | "not_a_unit" | null>(null);
   useEffect(() => {
     setInto(undefined);
+    setRemovedUnit(null);
     const abort = new AbortController();
     request<{ combined_into?: { id: string; title: string } }>(
       `api/units/${encodeURIComponent(id)}`,
@@ -210,8 +264,16 @@ export function GroupMissing() {
       .then((answer) => {
         if (!abort.signal.aborted) setInto(answer.combined_into ?? null);
       })
-      .catch(() => {
-        if (!abort.signal.aborted) setInto(null);
+      .catch((e) => {
+        if (abort.signal.aborted) return;
+        setRemovedUnit(
+          e instanceof LocalRequestError && e.code === "unit_removed"
+            ? "removed"
+            : e instanceof LocalRequestError && e.code === "not_a_unit"
+              ? "not_a_unit"
+              : null,
+        );
+        setInto(null);
       });
     return () => abort.abort();
   }, [id]);
@@ -220,7 +282,15 @@ export function GroupMissing() {
   return (
     <section>
       <PageBar
-        title={into === undefined ? "" : into ? "Unit combined" : "Review group not found"}
+        title={
+          into === undefined
+            ? ""
+            : into
+              ? "Unit combined"
+              : removedUnit
+                ? "Review unit not found"
+                : "Review group not found"
+        }
         back={
           <ViewerLink
             href={back.href}
@@ -251,14 +321,16 @@ export function GroupMissing() {
         ) : (
           <Empty
             variant="page"
-            title="This review group no longer exists"
+            title={`This review ${removedUnit ? "unit" : "group"} no longer exists`}
             action={
               <ViewerLink href={back.href} className={SMALL}>
                 Go to {back.label}
               </ViewerLink>
             }
           >
-            Its pull requests and saved reviews are kept.
+            {removedUnit === "not_a_unit"
+              ? "It holds fewer than two pull requests now, so it is no longer a unit. Its pull requests are kept."
+              : "Its pull requests and saved reviews are kept."}
           </Empty>
         )}
       </div>

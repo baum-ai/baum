@@ -2660,7 +2660,7 @@ hosted service does, with its private prompts. `StaticPrompts` is a fixed
 implementation for tests and simple hosts. The prompt is per backend because
 each backend submits its result differently. `UnitPrompts` is the staged
 prompt of a review of several pull requests, a review group's or a review
-unit's (`unit-review-public-v4`): the staged review's prompts with
+unit's (`unit-review-public-v5`): the staged review's prompts with
 `review-unit-public-v2.md` after the shared text, which says how its bundle,
 per-member checkout and `members.json` differ, what the review leads with,
 that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
@@ -4810,7 +4810,7 @@ an explicit `true`/`false`. The global preference is a master switch
 (`Settings.AutomaticEnabled`): off disables every repository, `true` included;
 on, only an explicit `false` disables one. The `preferences` table holds the
 global preferences as one JSON row: `automatic` (true until changed), the
-review harness and model, the fix agent (`fix_backend`, `fix_model`) and its network access (`fix_network`, on when absent), the unit reviews' agent (`unit_backend`, `unit_model`, `unit_effort`; `Preferences.ResolveUnit`), data
+review harness and model, the fix agent (`fix_backend`, `fix_model`) and its network access (`fix_network`, on when absent), the unit reviews' agent (`unit_backend`, `unit_model`, `unit_effort`; `Preferences.ResolveUnit`; also `baum internal reviews show` and `set --unit-backend`, `--unit-model`, `--unit-effort`, which change them through `automatic.EditPreferences` as `PUT /api/automatic` does), data
 extraction's (`decisions`: `enabled`, `backend`, `model`), `pull_requests`
 and `agent_env`; a field an older baum saved and this one dropped
 (`cursor_agent_acknowledged`) is ignored on read. The harnesses and models are
@@ -5697,6 +5697,11 @@ unavailable, which includes every repository picked without a clone, is
 and a queued job whose clone was removed ends with the reason `needs_clone`
 without running (`cancelled` when automatic, so its head is not used up;
 `failed` when manual). Pull requests of such a repository are still discovered.
+An item whose agent cannot run here (not installed, too old, or refusing to
+start; `generate.UnavailableError` from backend selection) answers `409` with
+`{"code":"agent_unavailable","agent","message"}`, the message naming the
+agent ("Codex isn't installed on this computer…"), which the app shows where
+the job was asked for.
 The runner has no subprocess invocation of baum itself. Only the agent
 backends and a fix's git commands run child processes, cancelled through their
 context.
@@ -5752,15 +5757,33 @@ for the automatic scheduler. A section that fails again stays `failed`. A
 failed retry's notice is `details_failed`; a completed one has none.
 
 A retry of a `baum.review/2` version (its metadata's schema) runs the levels
-instead (`completeV2Details`), whatever the tile reviews setting is now, with
-the version itself as the previous version: its complete sections and their
+(`completeV2Details`) with the version itself as the previous version: its complete sections and their
 tiles are reused without a call, so the map, the failed sections, their
 tiles, the context and the overview run, under the prompts in use now (the
 staged prompts' digest is not compared). Only the failed sections the new run
 wrote complete over the same hunks, and the tiles they own, are spliced into
 the version's latest bytes by ID (`spliceV2Sections`); its overview, other
 sections and metadata stay, and the write is fenced and retried on a
-conflict as a staged retry's is.
+conflict as described above.
+
+A group's or unit's Retry (`{"group", "kind": "details", "version"}`) completes
+its staged `baum.review/1` version instead (`completeStaged`), as groups
+and units are still written in stages. A retry whose
+review prompts changed since the version (its recorded prompt digest differs
+from the prompts the run would send, `generate.ErrPromptsChanged`) fails
+before any model call with the reason `prompts_changed`, which the app shows
+with Regenerate. It runs only the details stage, for every section of the
+version published without its details (`generate.Options.Continue`): the
+outline and context come from the stored version (`review.StoredOutline`),
+its complete sections are reused as they are, and the bundle is assembled
+again against the same heads, with the version before it as the previous
+version, so completion reconciles risks and sections as it did. The document
+keeps the version's number, model, prompt version and generation time. The
+write splices the sections it wrote into the latest bytes by ID
+(`review.DocumentValidator.SpliceSections`), checks the result with
+`ValidateStored` and replaces the version in place with
+`reviewgroups.Store.CompleteCurrent`, fenced and retried on a conflict as
+above. It never writes the outline or the context again.
 
 `Queue.SubmitAutomatic` is how the automatic scheduler (see "Automatic
 generation") queues a job nobody confirmed. It prepares the item like a
@@ -6017,7 +6040,9 @@ failed fix records a reason (`head_changed`, `threads_changed`, `no_remote`,
 `push_failed`, `signed_out`) and a bounded detail. `signed_out` is an agent
 failure whose provider refused its sign-in (`agent.SignInRejected`); review
 jobs (and the chat jobs of the earlier Ask did) report the same reason in
-place of `backend`. A
+place of `backend`, including a review whose map the provider refused to sign
+in for (not `validation`). A details retry that stood down because the
+prompts changed records `prompts_changed` in place of `input`. A
 `budget` detail names the limit the agent reached (its time limit, in
 minutes, or its call or token budget); a `backend` one points to the daemon
 log, where `fix.Options.Logger` (the job's logger) has the agent's own error,
@@ -8255,7 +8280,7 @@ home folder:
 | --- | --- | --- | --- |
 | `settings_general` | global | General | `/api/settings/appearance` (key hints, page shortcut modifier, review page) and `Options.PlanChoices` (each plan's shown, default and explicit) |
 | `settings_appearance` | global | Appearance | `/api/settings/appearance`: the `theme` mode, `light_theme` and `dark_theme`, `themes` as `{id, name, base, tokens, builtin}`. It adds `theme_tokens` (`themes.Seeds` and `themes.Roles()`), `theme_defaults` (`light` and `dark`: `themes.Resolve` with no overrides, allowlisted tokens as `#rrggbb` or `#rrggbbaa`), `slot_values` (the same for each slot's theme) and `theme_note` (the `theme` setting picks the active slot; system follows the operating system) |
-| `settings_reviews` | global | Reviews | `/api/automatic` (enabled, `pull_requests`), the review backend, model and effort of `/api/settings`, and decision capture as chosen and as resolved from `Options.DecisionSettings` (above: one resolution of an auto backend's harness checks per 45 seconds for unchanged preferences) |
+| `settings_reviews` | global | Reviews | `/api/automatic` (enabled, `pull_requests`), the review backend, model and effort of `/api/settings`, the unit reviews' agent (`unit_reviews`: the `unit_*` backend, model and effort of `/api/settings`, and whether they follow the reviews'), and decision capture (with its `scope` switch, on when an older daemon leaves it out) as chosen and as resolved from `Options.DecisionSettings` (above: one resolution of an auto backend's harness checks per 45 seconds for unchanged preferences) |
 | `settings_fixes` | global | Fixes | the fix backend, model and effort of `/api/settings`, and whether they follow the reviews' |
 | `settings_panel` | global | Session panel | `/api/settings/panel`: the agent and model a new session opens with, whether each is chosen (`panel`) or follows the fix agent (`fix`), its access `mode` and the `position` the panel opens from |
 | `settings_connections` | global | Connections | `/api/github-auth`: state, host (`github.com` or `other host`), login, the kind of place the token comes from (`baum`, `environment`, `config_file`), override, saved, workflow, the error code and message (scrubbed) and the organizations the sign-in cannot reach; a waiting sign-in is decoded for its presence alone, so its user code and address are never copied out of the body; the read may start the background check of those organizations, as the section's does (at most every 30 seconds, from a five-minute cache). The Codex hooks state and when it was read, from `Options.CodexHooks`. The desktop app's agent panel is the desktop shell's, not the daemon's |
@@ -8382,7 +8407,8 @@ their tools, and `current_page` lists a section's with its `section_tools`.
 | any (`app`, the `ProposalAnywhere` sentinel) | `propose_theme_choice`, a common tool listed on every page | `theme_choice` | `PUT /api/settings/appearance` of `{theme_id, slot, theme}`: `theme_id` is any existing built-in or custom theme (an unknown one is refused when proposed, naming `settings_appearance`), `slot` is `light`, `dark` or, when the agent omitted it, `in_use` (`agentcontext.SlotInUse`), and `theme` is the mode (system, light or dark); one of `theme_id` and `theme` is required and `slot` needs a `theme_id`. The daemon cannot see the operating system's appearance, so `in_use` is for the app to resolve (as `activeSlot` does, using the proposal's mode when it has one); the app always saves `SaveInput.Theme.Slot` as `light` or `dark`, which fills `light_theme` or `dark_theme` (an explicit `slot` in the proposal wins; a save with `in_use` and no slot is refused). The tool answers the receipt and `applies_to`: the slot's name when the mode is light or dark, "the slot in use" otherwise. The revision is a constant, as for `theme`; its "before" is the mode and the names of the slots' themes. The Settings page no longer has a theme proposal: `propose_appearance` still refuses `theme`, `light_theme` and `dark_theme`. |
 | `settings` (`general`) | `propose_plan_usage` | `plan_usage/<provider>` | `PUT /api/settings/plan-usage` |
 | `settings` (`reviews`) | `propose_reviews` | `reviews` | `PUT /api/automatic` (`automatic.Scheduler.SavePreferences`): enabled, pull requests, backend, model, effort |
-| `settings` (`reviews`) | `propose_decision_capture` | `decisions` | `PUT /api/settings/decisions`, the fields left out as the section shows them |
+| `settings` (`reviews`) | `propose_unit_reviews` | `unit_reviews` | `PUT /api/automatic`: unit backend, model, effort |
+| `settings` (`reviews`) | `propose_decision_capture` | `decisions` | `PUT /api/settings/decisions` (enabled, scope, backend, model, effort), the fields left out as the section shows them |
 | `settings` (`fixes`) | `propose_fixes` | `fixes` | `PUT /api/automatic`: fix backend, model, effort |
 | `settings` (`computer`) | `propose_time_limits` | `time_limits` | `PUT /api/settings/time-limits`, a limit left out as the section shows it |
 | `settings` (`computer`) | `propose_job_concurrency` | `job_concurrency` | `PUT /api/settings/job-concurrency`, then the queue's concurrency |

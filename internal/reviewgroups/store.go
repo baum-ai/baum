@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -120,6 +121,10 @@ type Summary struct {
 	// ReviewedCommits are the commits without a pull request a unit's
 	// latest version read, by SHA.
 	ReviewedCommits []string `json:"reviewed_commits,omitempty"`
+	// ReviewedApproved are the open members a unit's latest version read as
+	// approved by the reader (done work); nil for a version made before
+	// versions recorded them.
+	ReviewedApproved []int `json:"reviewed_approved,omitempty"`
 }
 
 // Store keeps group definitions and versions in the application database.
@@ -132,6 +137,10 @@ type Store struct {
 	// unmerged outdates a unit's review. Nil reads none: every pull request
 	// counts as open.
 	Facts func(ctx context.Context, repository string, pulls []int, sessions, commits []string) (MemberFacts, error)
+	// Reviewed reads which of a repository's pull requests have a saved
+	// review: a merged member counts toward a unit only with one, as its
+	// review reads it (Unit.isUnit). Nil counts every merged one.
+	Reviewed func(ctx context.Context, repository string) (map[int]bool, error)
 }
 
 // Open creates or opens a private store at path.
@@ -159,6 +168,10 @@ CREATE TABLE IF NOT EXISTS versions(group_id TEXT NOT NULL, version INTEGER NOT 
 		return nil, err
 	}
 	if err = migrateGroups(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err = renameScopers(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -567,18 +580,20 @@ func (s *Store) Versions(ctx context.Context, id string) ([]VersionInfo, error) 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, VersionInfo{Metadata: *decoded.Latest, Members: decoded.Reviewed, Commits: decoded.ReviewedCommits})
+		out = append(out, VersionInfo{Metadata: *decoded.Latest, Members: decoded.Reviewed, Commits: decoded.ReviewedCommits, Approved: decoded.ReviewedApproved})
 	}
 	return out, rows.Err()
 }
 
 // VersionInfo is a version as Versions lists it: its metadata and the
 // members it covers, each at the head and with the review version it read,
-// and a unit's commits without a pull request it read.
+// a unit's commits without a pull request it read, and the members it read
+// as approved (null for a version made before versions recorded them).
 type VersionInfo struct {
 	store.Metadata
-	Members []ReviewedMember `json:"members"`
-	Commits []string         `json:"commits,omitempty"`
+	Members  []ReviewedMember `json:"members"`
+	Commits  []string         `json:"commits,omitempty"`
+	Approved []int            `json:"approved"`
 }
 
 // Summary returns what the list shows of the group's versions.
@@ -638,6 +653,7 @@ func decodeSummary(count int, metadata, summary []byte) (Summary, error) {
 		out.Reviewed = stored.Members
 	}
 	out.ReviewedCommits = stored.Commits
+	out.ReviewedApproved = stored.Approved
 	return out, nil
 }
 
@@ -647,6 +663,9 @@ type versionSummary struct {
 	Members   []ReviewedMember `json:"members"`
 	RiskScore json.RawMessage  `json:"risk_score,omitempty"`
 	Commits   []string         `json:"commits,omitempty"`
+	// Approved is never omitted, so a version without it is one made before
+	// versions recorded it (Summary.ReviewedApproved).
+	Approved []int `json:"approved"`
 }
 
 // Put appends v only while previous is still the latest version of the
@@ -654,13 +673,14 @@ type versionSummary struct {
 // document must be the group's: a review of its repository with a stack, at
 // version previous+1.
 func (s *Store) Put(ctx context.Context, id string, previous int, v store.Version) error {
-	return s.put(ctx, id, previous, v, nil)
+	return s.put(ctx, id, previous, v, nil, nil)
 }
 
-// put is Put recording the commits without a pull request the version read.
+// put is Put recording the commits without a pull request the version read,
+// and the open members it read as approved.
 // It reads live units, chosen or not, so a review that finishes after its
 // unit lost the choice is still kept.
-func (s *Store) put(ctx context.Context, id string, previous int, v store.Version, commits []string) error {
+func (s *Store) put(ctx context.Context, id string, previous int, v store.Version, commits []string, approved []int) error {
 	g, _, err := s.reviewable(ctx, liveUnits, id)
 	if err != nil {
 		return err
@@ -690,7 +710,10 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	if err != nil {
 		return err
 	}
-	summary, err := json.Marshal(versionSummary{Members: doc.Stack.Members, RiskScore: doc.Summary.RiskScore, Commits: commits})
+	if approved == nil {
+		approved = []int{}
+	}
+	summary, err := json.Marshal(versionSummary{Members: doc.Stack.Members, RiskScore: doc.Summary.RiskScore, Commits: commits, Approved: approved})
 	if err != nil {
 		return err
 	}
@@ -702,6 +725,68 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 		return ErrConflict
 	}
 	return nil
+}
+
+// CompleteCurrent replaces the document of the group's latest version,
+// previous, with document, the same version with failed section details
+// written (a details retry), only while previous is still the latest and
+// unchanged; otherwise it fails with store.ErrConflict. The document must keep
+// the version's identity: its repository, version, generation time and stack.
+func (s *Store) CompleteCurrent(ctx context.Context, id string, previous store.Version, document []byte) error {
+	type identity struct {
+		Review struct {
+			Repository  string `json:"repository"`
+			Version     int    `json:"version"`
+			GeneratedAt string `json:"generated_at"`
+		} `json:"review"`
+		Stack   any `json:"stack"`
+		Summary struct {
+			RiskScore json.RawMessage `json:"risk_score"`
+		} `json:"summary"`
+	}
+	var before, after identity
+	if previous.Metadata.Version <= 0 || !json.Valid(document) || json.Unmarshal(previous.Document, &before) != nil || json.Unmarshal(document, &after) != nil {
+		return errors.New("invalid completion of the group review")
+	}
+	if before.Review != after.Review || before.Review.Version != previous.Metadata.Version || !reflect.DeepEqual(before.Stack, after.Stack) {
+		return errors.New("completion changed the group review's identity")
+	}
+	conflict := fmt.Errorf("%w; complete it again using the latest document", store.ErrConflict)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The list's summary keeps the version's members, commits and approvals;
+	// its risk score follows the completed document's.
+	var raw []byte
+	err = tx.QueryRowContext(ctx, `SELECT summary FROM versions WHERE group_id=? AND version=? AND document=? AND version=(SELECT MAX(version) FROM versions WHERE group_id=?)`, id, previous.Metadata.Version, []byte(previous.Document), id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return conflict
+	}
+	if err != nil {
+		return err
+	}
+	var summary map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &summary); err != nil {
+		return err
+	}
+	if len(after.Summary.RiskScore) > 0 {
+		summary["risk_score"] = after.Summary.RiskScore
+	} else {
+		delete(summary, "risk_score")
+	}
+	if raw, err = json.Marshal(summary); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE versions SET document=?, summary=? WHERE group_id=? AND version=? AND document=?`, document, raw, id, previous.Metadata.Version, []byte(previous.Document))
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return conflict
+	}
+	return tx.Commit()
 }
 
 // documentRepository is how a document names the repository: owner/name,
@@ -722,6 +807,9 @@ type Publisher struct {
 	// Commits are the unit's commits without a pull request the review
 	// read, recorded with the version.
 	Commits []string
+	// Approved are the open members the review read as approved by the
+	// reader, recorded with the version.
+	Approved []int
 }
 
 // Latest implements generate.Versions.
@@ -740,21 +828,30 @@ func (Publisher) FinishRun(context.Context, int64, string) error { return nil }
 
 // Put implements generate.Versions.
 func (p Publisher) Put(ctx context.Context, _ store.Key, previous, next store.Version) error {
-	return p.Store.put(ctx, p.Group, previous.Metadata.Version, next, p.Commits)
+	return p.Store.put(ctx, p.Group, previous.Metadata.Version, next, p.Commits, p.Approved)
 }
 
 // UnitOutdated is Outdated for a review unit, whose review leaves out the
 // pull requests that closed unmerged and keeps those that merged: a member
 // left (reviewed but no longer in members), a reviewed member closed
 // unmerged (in closed), an open member joined (its head known but not
-// reviewed) or a member's current head differs from the head reviewed. A
-// member that merged, or whose head is unknown, changes nothing until the
-// unit is reviewed again.
-func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string, closed map[int]bool) bool {
+// reviewed), a member's current head differs from the head reviewed, or
+// the reader's approvals of reviewed open members changed while one is left
+// to review, so the review's done and open work is no longer the reader's.
+// verdicts holds each open member with a known head: SkipApproved when the
+// reader approved it at that head, SkipChangesRequested or SkipOwn when a
+// unit approval would leave it (asked changes on, or the reader's own), and
+// "" when it is left to review; wasApproved are those the review read as
+// approved (nil when the version did not record them). Once the reader
+// approved every member they can, as approving the unit does, nothing is
+// left to review again. A member that merged, or whose head is unknown,
+// changes nothing until the unit is reviewed again.
+func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string, closed map[int]bool, verdicts map[int]string, wasApproved []int) bool {
 	if len(reviewed) == 0 {
 		return false
 	}
 	covered := map[int]bool{}
+	approvals, left := false, false
 	for _, member := range reviewed {
 		covered[member.Number] = true
 		if !slices.Contains(members, member.Number) || closed[member.Number] {
@@ -763,13 +860,17 @@ func UnitOutdated(members []int, reviewed []ReviewedMember, heads map[int]string
 		if head := heads[member.Number]; head != "" && !strings.EqualFold(head, member.HeadSHA) {
 			return true
 		}
+		if verdict, open := verdicts[member.Number]; open {
+			left = left || verdict == ""
+			approvals = approvals || (verdict == SkipApproved) != slices.Contains(wasApproved, member.Number)
+		}
 	}
 	for _, number := range members {
 		if heads[number] != "" && !covered[number] {
 			return true
 		}
 	}
-	return false
+	return wasApproved != nil && approvals && left
 }
 
 // Outdated reports whether a group review that covered reviewed no longer

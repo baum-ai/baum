@@ -24,8 +24,8 @@ const methodAdded = "manual"
 // takeOver makes u the person's in tx: the manual scoper's, recording the
 // scoper it came from, with every member the person's, and chosen, unless
 // it is a candidate the person keeps (keptCandidate), which stays one. Its
-// kind and intent stay. A caller that changed u's members clears its
-// reasons first: the scoper's reasons were about the members it had. A
+// kind and intent stay. A caller that changed u clears its reasons first:
+// the scoper's reasons were about the unit it made. A
 // unit's choice that named u as the one chosen over it names it as it is
 // now, renamed or the person's, by the person's rule; done is which of u's pull requests are
 // done (doneOf).
@@ -305,9 +305,9 @@ func editUnit(ctx context.Context, tx *sql.Tx, u Unit, edit func(Group) (*string
 	u.Members = members
 	var taken []Ref
 	changed := pulls != nil || len(remove) > 0
-	if changed {
-		u.Reasons = nil
-	}
+	// The scoper's reasons were about the unit it made: its members, title
+	// and intent ("The title and intent are the feature's.").
+	u.Reasons = nil
 	if changed || !u.Chosen {
 		if err := checkPulls(u, done); changed && err != nil {
 			return Group{}, nil, false, err
@@ -534,6 +534,15 @@ func (s *Store) UseUnit(ctx context.Context, id, from string) (Group, []Unit, er
 	replaced, err := writeMembers(ctx, tx, u, taken, true, done)
 	if err != nil {
 		return Group{}, nil, err
+	}
+	// The units the person kept before, sharing the work, now name id as
+	// the unit chosen over them, as Choose would.
+	if len(taken) > 0 {
+		held, args := holding(taken)
+		if _, err := tx.ExecContext(ctx, `UPDATE units SET choice=? WHERE repository=? AND id<>? AND chosen=0 AND taken_from<>'' AND deleted=0 AND `+held,
+			append([]any{chosenOver(u) + " " + personWins, u.Repository, u.ID}, args...)...); err != nil {
+			return Group{}, nil, err
+		}
 	}
 	return u.Group(), replaced, tx.Commit()
 }

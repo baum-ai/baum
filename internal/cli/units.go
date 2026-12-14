@@ -30,11 +30,24 @@ func newUnitsCommand() *cobra.Command {
 			}
 			defer func() { _ = store.Close() }()
 			scoper, _ := cmd.Flags().GetString("scoper")
+			if scoper != "" {
+				scoper = repos.CurrentUnitScoper(scoper)
+			}
 			if run, _ := cmd.Flags().GetString("run"); run != "" {
 				if err := runScoper(cmd.Context(), path, store, run, args[0]); err != nil {
 					return err
 				}
 			}
+			// The decision log's pull request states leave out a unit whose
+			// pull requests closed unmerged, as the daemon does. Which merged
+			// ones have a saved review needs the review index, which reads
+			// GitHub, so every merged one counts here (Store.Reviewed).
+			decisions, err := decisionlog.Open(path, decisionlog.OpenOptions{})
+			if err != nil {
+				return err
+			}
+			defer func() { _ = decisions.Close() }()
+			store.Facts = decisions.UnitFacts
 			units, err := store.Units(cmd.Context(), args[0], scoper)
 			if err != nil {
 				return err
@@ -43,8 +56,8 @@ func newUnitsCommand() *cobra.Command {
 			encoder.SetIndent("", "  ")
 			return encoder.Encode(units)
 		}}
-	cmd.Flags().String("scoper", "", "only the units this scoper made, chosen or not, such as session (default: every scoper's chosen units)")
-	cmd.Flags().String("run", "", "first run this scoper (session, linear_issue, linear_project, time_window or feature) through this computer's Linear connection and clones, and save its units, keeping the other scopers' units, then choose among them")
+	cmd.Flags().String("scoper", "", "only the units this scoper made, chosen or not, such as session (default: every scoper's chosen units of two or more open or merged pull requests; unlike the app, a merged one counts without a saved review)")
+	cmd.Flags().String("run", "", "first run this scoper (session, issue, project, time_window or feature) through this computer's Linear connection and clones, and save its units, keeping the other scopers' units, then choose among them")
 	return cmd
 }
 
@@ -57,11 +70,11 @@ var linearLookup = func(ctx context.Context) linearConnection {
 
 // linearConnection reads Linear issues and cycles; *linear.Provider is one.
 type linearConnection interface {
-	decisionlog.IssueLookup
+	linearIssues
 	decisionlog.CycleLookup
 }
 
-// runScoper runs the session, Linear, time-window or feature scoper name for
+// runScoper runs the session, issue, project, time-window or feature scoper name for
 // repository, as the daemon would with it turned on in the repository's
 // settings; the other scopers' units stay (decisionlog.UnitScopers.RunScoper).
 func runScoper(ctx context.Context, path string, units *reviewgroups.Store, name, repository string) error {
@@ -71,6 +84,7 @@ func runScoper(ctx context.Context, path string, units *reviewgroups.Store, name
 		return err
 	}
 	defer func() { _ = store.Close() }()
+	name = repos.CurrentUnitScoper(name)
 	switch name {
 	case decisionlog.SessionScoperName:
 		registry, err := repos.Open(path)
@@ -83,8 +97,8 @@ func runScoper(ctx context.Context, path string, units *reviewgroups.Store, name
 			return err
 		}
 		runner = &decisionlog.SessionScoper{Scopes: &decisionlog.Scopes{Store: store, Registry: registry, Config: cfg}, Units: units}
-	case decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName:
-		runner = &decisionlog.LinearScoper{Project: name == decisionlog.LinearProjectScoperName, Store: store, Units: units, Linear: linearLookup(ctx)}
+	case decisionlog.IssueScoperName, decisionlog.ProjectScoperName:
+		runner = &decisionlog.IssueScoper{Project: name == decisionlog.ProjectScoperName, Store: store, Units: units, Tracker: linearTracker{linearLookup(ctx)}}
 	case decisionlog.WindowScoperName:
 		registry, err := repos.Open(path)
 		if err != nil {
@@ -92,11 +106,11 @@ func runScoper(ctx context.Context, path string, units *reviewgroups.Store, name
 		}
 		defer func() { _ = registry.Close() }()
 		lookup := linearLookup(ctx)
-		runner = &decisionlog.WindowScoper{Store: store, Units: units, Registry: registry, Cycles: lookup, Issues: lookup, Mainline: decisionlog.LocalMainline(registry)}
+		runner = &decisionlog.WindowScoper{Store: store, Units: units, Registry: registry, Cycles: lookup, Issues: linearTracker{lookup}, Mainline: decisionlog.LocalMainline(registry)}
 	case decisionlog.FeatureScoperName:
 		runner = &decisionlog.FeatureScoper{Store: store, Units: units}
 	default:
-		return fmt.Errorf("--run takes %s, %s, %s, %s or %s", decisionlog.SessionScoperName, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName, decisionlog.FeatureScoperName)
+		return fmt.Errorf("--run takes %s, %s, %s, %s or %s", decisionlog.SessionScoperName, decisionlog.IssueScoperName, decisionlog.ProjectScoperName, decisionlog.WindowScoperName, decisionlog.FeatureScoperName)
 	}
 	scopers := &decisionlog.UnitScopers{Store: store, Units: units, Others: map[string]decisionlog.UnitRunner{name: runner}}
 	return scopers.RunScoper(ctx, repository, name)

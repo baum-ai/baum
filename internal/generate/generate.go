@@ -90,6 +90,10 @@ func CategoryOf(err error) Category {
 	return ""
 }
 
+// ErrPromptsChanged: a retry of a version's details would write them with
+// other prompts than the version's, so the review must be generated again.
+var ErrPromptsChanged = errors.New("the review prompts changed since this review was written; regenerate the review to use them")
+
 // Assembler builds the bundle and the archives of one pull request;
 // *assemble.Assembler implements it.
 type Assembler interface {
@@ -123,6 +127,14 @@ type Options struct {
 	// Tiles, for a single pull request's review, supplies its dedicated tile
 	// types (see Tiles). Group runs ignore it.
 	Tiles *Tiles
+	// Continue, for a Group, is the saved version to complete instead of
+	// writing a new one: the latest version, some of whose sections failed.
+	// Only the details of those sections are written again
+	// (agent.StagedRun.Outline), against the version's head, base and merge
+	// base, and the result is the same version with its metadata, model,
+	// prompt version and generation time. Request.Previous must be the
+	// version before it, which it was reconciled with.
+	Continue *store.Version
 	// NoReuse writes every section instead of reusing the previous version's.
 	// Only tools that measure the prompts set it.
 	NoReuse   bool
@@ -251,6 +263,9 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		return err
 	}
 
+	if o.Continue != nil && o.Group == nil {
+		return result, errors.New("only a review of several pull requests continues a saved version")
+	}
 	var validator *review.DocumentValidator
 	var stagedPrompts agent.StagedPrompts
 	var promptVersion, promptDigest string
@@ -271,6 +286,18 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 			return result, fail(CategoryBackend, err)
 		}
 		promptVersion, promptDigest = instructions.Version, instructions.Digest
+		// The sections a continuation writes must come from the prompts the
+		// version was written with: its metadata keeps theirs. A version
+		// saved without a digest only continues under built-in prompts.
+		if saved := o.Continue; saved != nil {
+			changed := saved.Metadata.PromptDigest != promptDigest
+			if saved.Metadata.PromptDigest == "" {
+				changed = strings.HasSuffix(promptVersion, prompt.CustomSuffix)
+			}
+			if changed {
+				return result, &Error{Category: CategoryInput, Err: ErrPromptsChanged}
+			}
+		}
 	}
 
 	archives, err := os.MkdirTemp("", "baum-generate-*")
@@ -343,6 +370,12 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	}
 	// A path the checkout holds may stay in the returned document as it is.
 	checkout := checkoutPaths(runDir, limits.Checkout.MaxTotalFiles)
+	var stagedRun agent.StagedRun
+	if o.Continue != nil {
+		if stagedRun, err = continuing(*o.Continue, assembled); err != nil {
+			return result, fail(CategoryInput, err)
+		}
+	}
 	backend := o.Backend
 	if o.PassTimeout > 0 {
 		backend = passBounded{Backend: backend, timeout: o.PassTimeout}
@@ -360,16 +393,19 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	// What the loop returned is masked on every path, as the hosted worker
 	// does, before any of it is shown, written or put in an error.
 	redactCtx := context.WithoutCancel(ctx)
-	stagedRun := agent.StagedRun{
-		Run: run, Prompts: stagedPrompts, NoReuse: o.NoReuse, Unit: true,
-		OpenHunks: openHunks(o.Group.Members, hunkMembers, b.Diff),
-	}
-	if len(o.Group.MemberSections) > 0 {
+	stagedRun.Run, stagedRun.Prompts, stagedRun.NoReuse, stagedRun.Unit = run, stagedPrompts, o.NoReuse, true
+	stagedRun.OpenHunks = openHunks(o.Group.Members, hunkMembers, b.Diff)
+	// A continued review reuses its own version's details: the sections
+	// that failed took none from the members' reviews.
+	if len(o.Group.MemberSections) > 0 && o.Continue == nil {
 		if stagedRun.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff, hunkMembers); err != nil {
 			return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))
 		}
 	}
 	draftModel := o.Model
+	if o.Continue != nil {
+		draftModel = o.Continue.Metadata.Model
+	}
 	if draftModel == "" {
 		draftModel = o.Backend.Name()
 	}
@@ -422,6 +458,14 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		return result, interrupted(err)
 	}
 	model, version, generatedAt := outcome.Model, promptVersion, now()
+	if o.Continue != nil {
+		// The version stays the one saved: its model, prompt and time.
+		saved := o.Continue.Metadata
+		model, version = saved.Model, saved.PromptVersion
+		if generatedAt, err = time.Parse(time.RFC3339Nano, saved.GeneratedAt); err != nil {
+			return result, fail(CategoryInput, fmt.Errorf("version %d has no generation time: %w", saved.Version, err))
+		}
+	}
 	// The stages settled: nothing will write a section still pending.
 	completed, findings := validator.CompleteStaged(review.FailPendingDetails(document), &b, runDir, model, version, generatedAt)
 	if findings != "" {
@@ -459,6 +503,13 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		SchemaRevision: stored.Review.Generator.SchemaRevision, PromptVersion: stored.Review.Generator.PromptVersion, PromptDigest: promptDigest, PromptSource: o.PromptSource,
 		Policy: stored.Review.Generator.ReviewMD, GeneratedAt: stored.Review.GeneratedAt, Elapsed: time.Since(started), Calls: outcome.Calls, Tokens: outcome.Tokens}
 	result.Author = b.PullRequest.AuthorLogin
+	if o.Continue != nil {
+		// The version keeps the provenance of the run that wrote it.
+		if stored.Review.Version != o.Continue.Metadata.Version || stored.Review.GeneratedAt != o.Continue.Metadata.GeneratedAt {
+			return result, fail(CategoryInternal, fmt.Errorf("the continued document is not version %d", o.Continue.Metadata.Version))
+		}
+		result.Metadata = o.Continue.Metadata
+	}
 	result.FailedSections, result.ContextFailed = Gaps(completed)
 	if len(result.FailedSections) > 0 {
 		progress("%d section(s) without their details", len(result.FailedSections))

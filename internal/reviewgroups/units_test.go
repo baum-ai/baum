@@ -1,6 +1,7 @@
 package reviewgroups
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -114,6 +115,26 @@ func scope(t *testing.T, s *Store, scoper Scoper, repository string) []Unit {
 	return saved
 }
 
+// chosenByID, chosenOfSession and chosenIn read chosen units as Unit and
+// Units with no scoper do, or by session, but of any number of pull
+// requests: these tests follow scopers, sources, edits and the chooser,
+// whose units of one pull request the lookups leave out (Unit.isUnit).
+func chosenByID(ctx context.Context, s *Store, id string) (Unit, error) {
+	units, err := s.queryUnitsIn(ctx, shownUnits, `id=?`, id)
+	if err != nil || len(units) == 0 {
+		return Unit{}, cmp.Or(err, ErrUnitNotFound)
+	}
+	return units[0], nil
+}
+
+func chosenOfSession(ctx context.Context, s *Store, id string) ([]Unit, error) {
+	return s.queryUnitsIn(ctx, shownUnits, scoperUnits+` AND id IN (SELECT unit_id FROM unit_members WHERE type=? AND ref=?)`, string(MemberSession), id)
+}
+
+func chosenIn(ctx context.Context, s *Store, repository string) ([]Unit, error) {
+	return s.queryUnitsIn(ctx, shownUnits, `repository=? AND `+scoperUnits, repository)
+}
+
 func unitIDs(units []Unit) []string {
 	out := []string{}
 	for _, u := range units {
@@ -137,7 +158,7 @@ func TestUnitsSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	got, err := s.Unit(ctx, saved[0].ID)
+	got, err := chosenByID(ctx, s, saved[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,18 +168,18 @@ func TestUnitsSurviveRestart(t *testing.T) {
 	if !slices.Equal(got.Members, saved[0].Members) || len(got.Members) != 3 {
 		t.Fatalf("members after restart = %+v, saved %+v", got.Members, saved[0].Members)
 	}
-	byPR, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 4)
+	byPR, err := s.ChosenOfPullRequest(ctx, "acme/widgets", 4)
 	if err != nil || !slices.Equal(unitIDs(byPR), []string{got.ID}) {
 		t.Fatalf("units of #4 = %v, %v", unitIDs(byPR), err)
 	}
-	bySession, err := s.UnitsOfSession(ctx, "s1")
+	bySession, err := chosenOfSession(ctx, s, "s1")
 	if err != nil || !slices.Equal(unitIDs(bySession), []string{got.ID}) {
 		t.Fatalf("units of s1 = %v, %v", unitIDs(bySession), err)
 	}
-	if other, err := s.UnitsOfPullRequest(ctx, "acme/other", 4); err != nil || len(other) != 0 {
+	if other, err := s.ChosenOfPullRequest(ctx, "acme/other", 4); err != nil || len(other) != 0 {
 		t.Fatalf("units of another repository's #4 = %v, %v", unitIDs(other), err)
 	}
-	if _, err := s.Unit(ctx, "missing"); !errors.Is(err, ErrUnitNotFound) {
+	if _, err := chosenByID(ctx, s, "missing"); !errors.Is(err, ErrUnitNotFound) {
 		t.Fatalf("missing unit: %v", err)
 	}
 }
@@ -177,7 +198,7 @@ func TestScoperKeepsUnitIDAsMembersJoin(t *testing.T) {
 	if len(second) != 1 || second[0].ID != first[0].ID || !second[0].CreatedAt.Equal(first[0].CreatedAt) {
 		t.Fatalf("second run = %+v, first %+v", second, first)
 	}
-	got, err := s.Unit(ctx, first[0].ID)
+	got, err := chosenByID(ctx, s, first[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,10 +209,10 @@ func TestScoperKeepsUnitIDAsMembersJoin(t *testing.T) {
 	if want := []string{"pull_request:3", "pull_request:9", "session:s1", "session:s3"}; !slices.Equal(refs, want) {
 		t.Fatalf("members = %v, want %v", refs, want)
 	}
-	if units, err := s.UnitsOfSession(ctx, "s2"); err != nil || len(units) != 0 {
+	if units, err := chosenOfSession(ctx, s, "s2"); err != nil || len(units) != 0 {
 		t.Fatalf("units of the gone session = %v, %v", unitIDs(units), err)
 	}
-	if units, err := s.Units(ctx, "acme/widgets", ""); err != nil || len(units) != 1 {
+	if units, err := chosenIn(ctx, s, "acme/widgets"); err != nil || len(units) != 1 {
 		t.Fatalf("units = %v, %v", unitIDs(units), err)
 	}
 }
@@ -209,7 +230,7 @@ func TestPullRequestInSeveralUnits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 3)
+	units, err := s.ChosenOfPullRequest(ctx, "acme/widgets", 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +242,7 @@ func TestPullRequestInSeveralUnits(t *testing.T) {
 	}
 	// One scoper's run leaves another's units alone.
 	scope(t, s, sessionScoper{}, "acme/widgets")
-	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 3); err != nil || !slices.Equal(unitIDs(units), []string{other[0].ID}) {
+	if units, err := s.ChosenOfPullRequest(ctx, "acme/widgets", 3); err != nil || !slices.Equal(unitIDs(units), []string{other[0].ID}) {
 		t.Fatalf("units of #3 after the session scoper emptied = %v, %v", unitIDs(units), err)
 	}
 }
@@ -250,7 +271,7 @@ func TestSourceMembersSurviveScoperRuns(t *testing.T) {
 	// The scoper runs again with a new session; the source's members stay.
 	scoper.created["s2"] = []int{3}
 	scope(t, s, scoper, "acme/widgets")
-	got, err := s.Unit(ctx, unit.ID)
+	got, err := chosenByID(ctx, s, unit.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,11 +301,11 @@ func TestScoperMergesUnits(t *testing.T) {
 	if len(merged) != 1 || merged[0].ID != first[0].ID {
 		t.Fatalf("merged = %v, first %v", unitIDs(merged), unitIDs(first))
 	}
-	if _, err := s.Unit(ctx, first[1].ID); !errors.Is(err, ErrUnitNotFound) {
+	if _, err := chosenByID(ctx, s, first[1].ID); !errors.Is(err, ErrUnitNotFound) {
 		t.Fatalf("the merged-away unit: %v", err)
 	}
 	// acme/other's unit of s2 is listed too; the merged-away one is not.
-	if units, err := s.UnitsOfSession(ctx, "s2"); err != nil || len(units) != 2 || !slices.Contains(unitIDs(units), first[0].ID) || slices.Contains(unitIDs(units), first[1].ID) {
+	if units, err := chosenOfSession(ctx, s, "s2"); err != nil || len(units) != 2 || !slices.Contains(unitIDs(units), first[0].ID) || slices.Contains(unitIDs(units), first[1].ID) {
 		t.Fatalf("units of s2 = %v, %v", unitIDs(units), err)
 	}
 	if err := s.AddMembers(ctx, first[1].ID, "test_linear", []Member{{Ref: SessionRef("s9")}}); !errors.Is(err, ErrUnitNotFound) {
@@ -294,7 +315,7 @@ func TestScoperMergesUnits(t *testing.T) {
 	if units, err := s.Units(ctx, "acme/other", "test_session"); err != nil || len(units) != 2 {
 		t.Fatalf("other repository's units = %v, %v", unitIDs(units), err)
 	}
-	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 7); err != nil || !slices.Equal(unitIDs(units), []string{first[0].ID}) {
+	if units, err := s.ChosenOfPullRequest(ctx, "acme/widgets", 7); err != nil || !slices.Equal(unitIDs(units), []string{first[0].ID}) {
 		t.Fatalf("units of #7 = %v, %v", unitIDs(units), err)
 	}
 }
@@ -313,10 +334,10 @@ func TestRemovedUnitComesBack(t *testing.T) {
 	if _, err := s.ReplaceUnits(ctx, "acme/widgets", "a", nil); err != nil {
 		t.Fatal(err)
 	}
-	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 3); err != nil || len(units) != 0 {
+	if units, err := s.ChosenOfPullRequest(ctx, "acme/widgets", 3); err != nil || len(units) != 0 {
 		t.Fatalf("units of #3 after removal = %v, %v", unitIDs(units), err)
 	}
-	if units, err := s.Units(ctx, "acme/widgets", ""); err != nil || len(units) != 0 {
+	if units, err := chosenIn(ctx, s, "acme/widgets"); err != nil || len(units) != 0 {
 		t.Fatalf("units after removal = %v, %v", unitIDs(units), err)
 	}
 	// The removed row is kept, and the scoper can bring the unit back by ID.
@@ -328,7 +349,7 @@ func TestRemovedUnitComesBack(t *testing.T) {
 	if len(back[0].Members) != 2 || back[0].Members[0].ID != "ABC-7" || back[0].Members[0].AddedBy != "test_linear" {
 		t.Fatalf("revived members = %+v, want the source's issue back", back[0].Members)
 	}
-	if units, err := s.UnitsOfPullRequest(ctx, "acme/widgets", 3); err != nil || !slices.Equal(unitIDs(units), []string{saved[0].ID}) {
+	if units, err := s.ChosenOfPullRequest(ctx, "acme/widgets", 3); err != nil || !slices.Equal(unitIDs(units), []string{saved[0].ID}) {
 		t.Fatalf("units of #3 after revival = %v, %v", unitIDs(units), err)
 	}
 }
@@ -365,7 +386,7 @@ func TestReplaceUnitsRefuses(t *testing.T) {
 		}
 	}
 	// A refused replacement writes nothing.
-	if units, err := s.Units(ctx, "acme/widgets", ""); err != nil || !slices.Equal(unitIDs(units), unitIDs(saved)) {
+	if units, err := chosenIn(ctx, s, "acme/widgets"); err != nil || !slices.Equal(unitIDs(units), unitIDs(saved)) {
 		t.Fatalf("units after refusals = %v, %v", unitIDs(units), err)
 	}
 }
@@ -519,5 +540,111 @@ func TestMemberSectionByReferenceWithDecisionOnlyAttention(t *testing.T) {
 	}
 	if section["attention"] != nil {
 		t.Fatalf("attention %v", section["attention"])
+	}
+}
+
+// Only work of two or more pull requests, open or merged, is a unit: the
+// lookups leave out a chosen unit of one, with commits beside it or not,
+// and one whose second pull request closed unmerged. It is still chosen,
+// and its pull request's review reads it (ChosenOfPullRequest).
+func TestOnlyWorkOfTwoPullRequestsIsAUnit(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	pulls := func(numbers ...int) []Member {
+		out := []Member{}
+		for _, n := range numbers {
+			out = append(out, Member{Ref: PullRequestRef(n)})
+		}
+		return out
+	}
+	saved, err := s.ReplaceUnits(ctx, "acme/widgets", "issue", []Unit{
+		{Title: "One", Members: append(pulls(1), Member{Ref: SessionRef("s1")})},
+		{Title: "One beside commits", Members: append(pulls(2), Member{Ref: Ref{Type: MemberCommit, ID: "c1"}})},
+		{Title: "One left open", Members: pulls(3, 4)},
+		{Title: "One open, one merged", Members: pulls(5, 6)},
+		{Title: "Two open", Members: append(pulls(7, 8), Member{Ref: SessionRef("s2")})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3, 5, 7, 8)); err != nil {
+		t.Fatal(err)
+	}
+	one, commits, closed, merged, open := saved[0], saved[1], saved[2], saved[3], saved[4]
+	s.Facts = func(_ context.Context, _ string, numbers []int, _, _ []string) (MemberFacts, error) {
+		states := map[int]string{4: StateClosed, 6: StateMerged}
+		out := MemberFacts{Pulls: map[int]PullFacts{}}
+		for _, n := range numbers {
+			out.Pulls[n] = PullFacts{State: cmp.Or(states[n], "open")}
+		}
+		return out, nil
+	}
+	want := []string{merged.ID, open.ID}
+	listed, _ := s.Units(ctx, "acme/widgets", "")
+	all, _ := s.AllUnits(ctx)
+	slices.Sort(want)
+	for name, got := range map[string][]Unit{"Units": listed, "AllUnits": all} {
+		if ids := unitIDs(got); !slices.Equal(slices.Sorted(slices.Values(ids)), want) {
+			t.Fatalf("%s = %v, want %v", name, ids, want)
+		}
+	}
+	for _, u := range []Unit{one, commits, closed} {
+		if _, err := s.Unit(ctx, u.ID); !errors.Is(err, ErrUnitNotFound) {
+			t.Errorf("%s: %v", u.Title, err)
+		}
+		if _, _, err := s.Reviewable(ctx, u.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s reviewable: %v", u.Title, err)
+		}
+	}
+	if _, unit, err := s.Reviewable(ctx, merged.ID); err != nil || unit == nil {
+		t.Fatalf("a unit of an open and a merged pull request: %v", err)
+	}
+	if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", 1); len(got) != 0 {
+		t.Fatalf("units of #1 %v", unitIDs(got))
+	}
+	// The pull request's own review still reads the unit it was chosen in.
+	if got, _ := s.ChosenOfPullRequest(ctx, "acme/widgets", 1); !slices.Equal(unitIDs(got), []string{one.ID}) {
+		t.Fatalf("chosen units of #1 %v", unitIDs(got))
+	}
+	// Saved reviews that cannot be read leave the states standing: a closed
+	// pull request still does not count, and a merged one is not known to
+	// have a saved review.
+	s.Reviewed = func(context.Context, string) (map[int]bool, error) {
+		return nil, errors.New("no versions")
+	}
+	if listed, err := s.Units(ctx, "acme/widgets", ""); err != nil || !slices.Equal(unitIDs(listed), []string{open.ID}) {
+		t.Fatalf("without saved reviews: %v %v, want %v", unitIDs(listed), err, open.ID)
+	}
+	s.Reviewed = nil
+	// States that cannot be read count every pull request.
+	s.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
+		return MemberFacts{}, errors.New("no decision log")
+	}
+	if _, err := s.Unit(ctx, closed.ID); err != nil {
+		t.Fatalf("without states: %v", err)
+	}
+}
+
+// A Linear issue's unit of one pull request still wins it over its
+// project's unit, which holds the rest of the work, though neither the
+// issue's work nor the pull request shows a unit.
+func TestAnIssueOfOnePullRequestStillKeepsItFromItsProject(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	issue, err := s.ReplaceUnits(ctx, "acme/widgets", "issue", []Unit{{Title: "Issue", Members: []Member{{Ref: PullRequestRef(1)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceUnits(ctx, "acme/widgets", "project", []Unit{{Title: "Project", Members: []Member{{Ref: PullRequestRef(1)}, {Ref: PullRequestRef(2)}, {Ref: PullRequestRef(3)}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChooseUnits(ctx, "acme/widgets", openPulls(1, 2, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ChosenOfPullRequest(ctx, "acme/widgets", 1); !slices.Equal(unitIDs(got), []string{issue[0].ID}) {
+		t.Fatalf("chosen units of #1 %v", unitIDs(got))
+	}
+	if got, _ := s.UnitsOfPullRequest(ctx, "acme/widgets", 1); len(got) != 0 {
+		t.Fatalf("units of #1 %v", unitIDs(got))
 	}
 }

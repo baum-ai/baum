@@ -16,7 +16,10 @@ import {
   doneSection,
   groupRows,
   unitLabelParts,
+  groupSettled,
 } from "./api";
+import { unitCounts } from "./units";
+import { versionNote } from "./group";
 import { inboxGroups } from "./inbox";
 import { forgetLastRows } from "./shortcuts";
 
@@ -49,6 +52,7 @@ vi.mock("@baum/viewer/components/review-viewer", () => ({
     decisions,
     files,
     liveThreads,
+    onRetryDetails,
   }: ReviewViewerProps) => (
     <div>
       {rail.hold(liveThreads)}
@@ -59,6 +63,15 @@ vi.mock("@baum/viewer/components/review-viewer", () => ({
       {header?.beside}
       {notices}
       {document ? <p>{document.summary.text}</p> : placeholder}
+      {document?.sections.map((section) => (
+        <span key={section.id} data-section={section.id} data-details={section.details} />
+      ))}
+      {/* The viewer offers the retry on a section whose details failed. */}
+      {onRetryDetails && document?.sections.some((section) => section.details === "failed") ? (
+        <button type="button" onClick={() => void onRetryDetails("")}>
+          Retry details
+        </button>
+      ) : null}
       {decisions ? (
         <section aria-label="Decisions">{decisions.renderPane({} as never)}</section>
       ) : null}
@@ -182,7 +195,10 @@ beforeEach(() => {
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       requests.push({ path, method, body });
-      if (path in answers) return Response.json(answers[path]);
+      if (path in answers) {
+        const answer = answers[path];
+        return typeof answer === "function" ? (answer as () => Response)() : Response.json(answer);
+      }
       if (method === "POST" && path === "api/groups")
         return Response.json(group([1, 2], { name: body.name }), { status: 201 });
       if (method === "PATCH" && path === "api/groups/g1") return Response.json(groups[0]);
@@ -296,6 +312,25 @@ it("places a group in its highest-priority bucket and nests its shown members", 
   ]);
 });
 
+it("asks for no review of a group or stack whose pull requests the reader all approved", () => {
+  const placed = (extra: Partial<ReviewGroup>) =>
+    inboxGroups([entry(1), entry(3)], [group([1, 3], extra)]).map((b) => [b.id, b.groups.length]);
+  expect(placed({ approved: [1] })).toEqual([["requested", 1]]);
+  expect(placed({ approved: [1, 3] })).toEqual([["other", 1]]);
+  expect(placed({ stack: true, approved: [1] })).toEqual([["requested", 1]]);
+  expect(placed({ stack: true, approved: [1, 3] })).toEqual([["other", 1]]);
+  // A person's group keeps a member that merged: only the open ones count.
+  const merged = { ...entry(5), pull_request: { ...entry(5).pull_request, state: "MERGED" } };
+  const withMerged = (approved: number[]) =>
+    inboxGroups([entry(1), entry(3)], [group([1, 3, 5], { approved })], [], true, [
+      entry(1),
+      entry(3),
+      merged,
+    ]).map((b) => [b.id, b.groups.length]);
+  expect(withMerged([1])).toEqual([["requested", 1]]);
+  expect(withMerged([1, 3])).toEqual([["other", 1]]);
+});
+
 it("asks for no review of a unit whose open pull requests the reader all approved", () => {
   const unit = (approved: number[]) =>
     group([1, 3, 7], {
@@ -385,6 +420,50 @@ it("counts a unit's row by the pull requests it holds", () => {
   // An approved pull request another row holds is not this row's.
   expect(unitLabelParts(unit, [7, 9])).toEqual(["Unit of 2", "1 merged"]);
   expect(unitLabelParts(unit)).toEqual(["Unit of 2", "1 approved", "1 merged"]);
+});
+
+it("counts the reader's own pull requests apart from those left to review, everywhere", () => {
+  const unit = group([7, 9, 10], {
+    unit: {
+      kind: "feature",
+      intent: "",
+      scoper: "session",
+      merged: [],
+      closed: [],
+      approved: [10],
+      own: [9],
+    },
+  });
+  expect(unitLabelParts(unit)).toEqual(["Unit of 1", "1 yours", "1 approved"]);
+  expect(groupSettled(unit)).toBe(false);
+  // Only the reader's own is left besides approved work: nothing asks for review.
+  const settled = { ...unit, unit: { ...unit.unit!, approved: [7, 10] } };
+  expect(unitLabelParts(settled)).toEqual(["Unit", "1 yours", "2 approved"]);
+  expect(groupSettled(settled)).toBe(true);
+  // The "Part of" line and the unit page count the same way.
+  const pulls = [7, 9, 10].map((number) => ({
+    number,
+    title: "",
+    state: "open",
+    url: "",
+    review_page: true,
+    method: "",
+    confidence: 1,
+    reason: "",
+  }));
+  const read = {
+    id: "u",
+    repository: "acme/demo",
+    scoper: "session",
+    kind: "feature",
+    title: "",
+    intent: "",
+    reasons: [],
+    pull_requests: pulls,
+    issues: [],
+    sessions: [],
+  };
+  expect(unitCounts(read as never, 0, unit.unit)).toBe("1 to review · 1 yours · 1 approved");
 });
 
 it("shows a unit's row with the pull requests it holds, their worst state and highest risk", async () => {
@@ -486,6 +565,32 @@ it("shows on a stack's row what most stands in the way of its pull requests", as
   expect(row.textContent).toContain("Commented");
   expect(row.textContent).toContain("~4 min");
   expect(row.querySelector('[aria-label^="Risk"]')?.getAttribute("aria-label")).toBe("Risk 3 of 5");
+});
+
+it("names stacks, units and the person's groups apart in Go to", async () => {
+  entries = [entry(11), entry(12), entry(13)];
+  groups = [
+    group([11, 12], { id: "st", name: "Stacked", stack: true }),
+    group([12, 13], {
+      id: "u1",
+      name: "A unit",
+      unit: { kind: "feature", intent: "", scoper: "session" },
+    }),
+    group([11, 13], { id: "mine", name: "Mine" }),
+  ];
+  await act(async () => root.render(<App />));
+  await act(async () => {
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+    );
+  });
+  const kind = (name: string) =>
+    [...node.querySelectorAll<HTMLElement>('[data-go-to] [role="option"]')]
+      .find((option) => option.textContent?.startsWith(name))
+      ?.querySelector(".go-to-kind")?.textContent;
+  expect(kind("Stacked")).toBe("Stack");
+  expect(kind("A unit")).toBe("Review unit");
+  expect(kind("Mine")).toBe("Review group");
 });
 
 it("sorts a group's row by the review time it shows", () => {
@@ -749,6 +854,58 @@ it("keeps group jobs apart from pull request jobs", () => {
   expect(groupJob(group([1, 2]), [forPR, forGroup])).toBe(forGroup);
 });
 
+it("retries a group review's failed section details as a pull request's are", async () => {
+  const gapped = structuredClone(example);
+  const first = gapped.sections[0] as { id: string; details?: string };
+  first.details = "failed";
+  const failed = first.id;
+  answers["api/groups/g1/document"] = gapped;
+  entries = [entry(7), entry(8)];
+  groups = [group([7, 8], { version_count: 1 })];
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("1 section couldn't be written.");
+  await press("Retry details");
+  expect(posted().at(-1)).toMatchObject({
+    path: "api/jobs",
+    method: "POST",
+    body: {
+      items: [{ clone: "clone", group: "g1", kind: "details", version: gapped.review.version }],
+      mode: "single",
+    },
+  });
+  // While the retry runs its sections read as being written, and the
+  // group's review is not taken for being generated again.
+  const base = {
+    clone: "clone",
+    repository: "acme/demo",
+    phase: "",
+    calls: 0,
+    tokens: 0,
+    repairs: 0,
+    actual_cost_usd: null,
+  };
+  const retry: Job = {
+    ...base,
+    id: "d1",
+    pr: 0,
+    group: "g1",
+    kind: "details",
+    state: "running",
+    version: gapped.review.version,
+  };
+  const review: Job = { ...base, id: "r1", pr: 0, group: "g1", state: "completed" };
+  jobs = [review, retry];
+  expect(groupJob(group([7, 8]), jobs)).toBe(review);
+  await act(async () => root.render(<App key="again" />));
+  expect(node.textContent).toContain("Writing the details that couldn't be written.");
+  expect(node.querySelector(`[data-section="${failed}"]`)!.getAttribute("data-details")).toBe(
+    "pending",
+  );
+  expect(buttons().some((b) => b.textContent === "Retry details")).toBe(false);
+  expect(buttons().some((b) => b.textContent === "Regenerate")).toBe(true);
+});
+
 it("labels a stack's automatic group review like one generated by hand", () => {
   const base = {
     clone: "clone",
@@ -804,6 +961,134 @@ it("shows a group's members and manages them", async () => {
   await type(node.querySelector<HTMLInputElement>("dialog input")!, "Login work");
   await press("Rename", node.querySelector("dialog")!);
   expect(posted().at(-1)).toMatchObject({ method: "PATCH", body: { name: "Login work" } });
+});
+
+it("opens a unit no longer shown read only, with its saved review", async () => {
+  // Not in the list: the page reads the unit alone.
+  answers["api/groups/g1"] = group([7, 8], {
+    version_count: 1,
+    read_only: true,
+    unit: { kind: "feature", intent: "Ship notes", scoper: "session", merged: [7, 8] },
+  });
+  answers["api/units/g1"] = {
+    unit: {
+      id: "g1",
+      scoper: "session",
+      kind: "feature",
+      title: "Auth rework",
+      intent: "Ship notes",
+      reasons: [],
+      choice: "",
+      pull_requests: [7, 8].map((number) => ({
+        number,
+        title: `Change ${number}`,
+        state: "merged",
+        url: "",
+        review_page: false,
+        method: "pr_created",
+        confidence: 1,
+        reason: "",
+      })),
+      issues: [],
+      sessions: [],
+      commits: [],
+    },
+  };
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.querySelector("h1")!.textContent).toBe("Auth rework");
+  expect(node.textContent).toContain("This unit is no longer shown");
+  expect(node.textContent).not.toContain("Review group not found");
+  expect(node.textContent).not.toContain("Regenerate");
+  expect(requests.some((r) => r.path === "api/groups/g1/versions")).toBe(true);
+});
+
+it("keeps a unit no longer shown when the groups cannot be read, saying so", async () => {
+  answers["api/groups"] = () => Response.json({ message: "The daemon is busy." }, { status: 500 });
+  answers["api/groups/g1"] = group([7, 8], {
+    version_count: 1,
+    read_only: true,
+    unit: { kind: "feature", intent: "Ship notes", scoper: "session", merged: [7, 8] },
+  });
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.querySelector("h1")!.textContent).toBe("Auth rework");
+  expect(node.textContent).toContain("Couldn't read the review groups again: The daemon is busy.");
+  expect(node.textContent).not.toContain("Couldn't load the review group");
+});
+
+it("calls a group gone only on a 404, and offers Retry on another failure", async () => {
+  let fail = true;
+  answers["api/groups/g1"] = () =>
+    fail
+      ? Response.json({ message: "The daemon is busy." }, { status: 500 })
+      : Response.json(group([7, 8], { read_only: true }));
+  answers["api/groups/g2"] = () =>
+    Response.json({ code: "not_found", message: "Not found." }, { status: 404 });
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("Couldn't load the review group");
+  expect(node.textContent).toContain("The daemon is busy.");
+  expect(node.textContent).not.toContain("Review group not found");
+  fail = false;
+  await press("Retry");
+  expect(node.querySelector("h1")!.textContent).toBe("Auth rework");
+
+  await act(async () => root.unmount());
+  root = createRoot(node);
+  history.replaceState(null, "", "/s/test-ns/?group=g2");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("Review group not found");
+});
+
+it("says a unit review waits for automatic reviews only while they are on globally", async () => {
+  const unitGroup = group([7, 8], {
+    unit: { kind: "feature", intent: "Ship notes", scoper: "session" },
+  });
+  groups = [unitGroup];
+  entries = [entry(7), entry(8)];
+  const automatic = (enabled: boolean) => ({
+    enabled,
+    repositories: [{ repository: "acme/demo", enabled: true, pending: 0 }],
+  });
+  answers["api/units/g1"] = {
+    unit: {
+      id: "g1",
+      scoper: "session",
+      kind: "feature",
+      title: "Auth rework",
+      intent: "Ship notes",
+      reasons: [],
+      choice: "",
+      pull_requests: [7, 8].map((number) => ({
+        number,
+        title: `Change ${number}`,
+        state: "open",
+        url: "",
+        review_page: false,
+        method: "pr_created",
+        confidence: 1,
+        reason: "",
+      })),
+      issues: [],
+      sessions: [],
+      commits: [],
+    },
+  };
+  answers["api/automatic"] = automatic(false);
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("No unit review yet");
+  expect(node.textContent).toContain("Automatic reviews are off, so generate it");
+  expect(node.textContent).not.toContain("It is generated once");
+
+  await act(async () => root.unmount());
+  root = createRoot(node);
+  answers["api/automatic"] = automatic(true);
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain(
+    "It is generated once its pull requests' own reviews are done",
+  );
 });
 
 it("says so when the group does not exist, and links groups on a pull request page", async () => {
@@ -1037,4 +1322,93 @@ it("lists and reads a group's files for the earlier version on screen", async ()
     (paths: string[]) =>
       paths.length > 0 && paths.every((path) => path.includes("version=2&path=queue%2Fearlier.go")),
   );
+});
+
+it("says what changed in a unit's review version since the one before", () => {
+  const v = (members: [number, string][], approved?: number[] | null, commits: string[] = []) => ({
+    version: 1,
+    model: "m",
+    recorded_cost_usd: null,
+    members: members.map(([number, head_sha]) => ({ number, head_sha, review_version: 1 })),
+    commits,
+    approved,
+  });
+  const first = v(
+    [
+      [7, "a"],
+      [8, "b"],
+    ],
+    [],
+    ["c1"],
+  );
+  expect(versionNote(first)).toBe("First review of 2 pull requests and 1 commit");
+  expect(
+    versionNote(
+      v(
+        [
+          [7, "a2"],
+          [9, "c"],
+        ],
+        [9],
+        [],
+      ),
+      first,
+    ),
+  ).toBe("#9 joined · #8 left · #7 pushed · 1 commit left · #9 approved");
+  expect(
+    versionNote(
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        [],
+        ["c1"],
+      ),
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        [8],
+        ["c1"],
+      ),
+    ),
+  ).toBe("#8 no longer approved");
+  // #8 joined; #7, approved before, merged since: not "no longer approved".
+  expect(
+    versionNote(
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        [],
+        [],
+      ),
+      v([[7, "a"]], [7], []),
+      [7],
+    ),
+  ).toBe("#8 joined");
+  // A version that did not record approvals compares none.
+  expect(
+    versionNote(
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        [7],
+        ["c1"],
+      ),
+      v(
+        [
+          [7, "a"],
+          [8, "b"],
+        ],
+        null,
+        ["c1"],
+      ),
+    ),
+  ).toBe("Same pull requests as the version before");
 });

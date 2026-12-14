@@ -40,7 +40,9 @@ const (
 	// re-link.
 	FeatureQuiet = 15 * time.Minute
 	// FeaturePathTries is how many failed reads of a pull request's commits
-	// at one head leave its paths unknown until the daily re-link.
+	// at one head leave its paths unknown until the daily re-link, and how
+	// many re-links since activation under a newer LinkVersion that skip an
+	// unreadable commit range record the version anyway.
 	FeaturePathTries = 3
 	// FeatureRelinkEvery is how often every commit of the lookback is linked
 	// again.
@@ -48,6 +50,7 @@ const (
 	// LinkVersion names the rules locallink links commits to sessions by.
 	// Raise it when they change to find links they missed: the next re-link
 	// then reads every commit since activation, not only the lookback's.
+	// One that skips an unreadable range is repeated by the daily re-links.
 	LinkVersion = 1
 	// FeatureReassignShare and FeatureReassignPaths are the large-update rule
 	// (features.LargeUpdate) for assigning a pull request again.

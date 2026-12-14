@@ -5,9 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 )
 
 func TestSettingsCheckedTidiesTileSettings(t *testing.T) {
@@ -114,9 +117,9 @@ func TestUnitScopersAreSavedByTheRoutes(t *testing.T) {
 	if _, e := r.Pick(ctx, "owner/repo", nil); e != nil {
 		t.Fatal(e)
 	}
-	// Agent sessions and Linear issues and projects are on by default;
-	// sprints and features are not.
-	if got := scopers(); !slices.Equal(got, []string{"session", "linear_issue", "linear_project"}) {
+	// Agent sessions and issues and projects are on by default; sprints
+	// and features are not.
+	if got := scopers(); !slices.Equal(got, []string{"session", "issue", "project"}) {
 		t.Fatal(got)
 	}
 	if w := do(`{"automatic":null,"unit_scopers":["feature","session","feature"]}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"unit_scopers":["session","feature"]`) {
@@ -128,11 +131,11 @@ func TestUnitScopersAreSavedByTheRoutes(t *testing.T) {
 	if got := scopers(); !slices.Equal(got, []string{"session", "feature"}) {
 		t.Fatalf("leaving the scopers out changed them: %v", got)
 	}
-	// An older app's pick turns its scoper on.
+	// An older app's pick turns its scoper on, by its earlier name too.
 	if w := do(`{"automatic":null,"unit_scoper":"linear_project"}`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "unit_scoper\"") {
 		t.Fatal(w.Code, w.Body)
 	}
-	if got := scopers(); !slices.Equal(got, []string{"session", "linear_project", "feature"}) {
+	if got := scopers(); !slices.Equal(got, []string{"session", "project", "feature"}) {
 		t.Fatal(got)
 	}
 	for _, body := range []string{`{"automatic":null,"unit_scoper":"sprint"}`, `{"automatic":null,"unit_scopers":["sprint"]}`} {
@@ -141,11 +144,18 @@ func TestUnitScopersAreSavedByTheRoutes(t *testing.T) {
 		}
 	}
 	// The default set is stored as absent, so the repository follows the
-	// default; every scoper is a set of its own.
+	// default, also when an older app names it by the earlier names; every
+	// scoper is a set of its own.
+	if w := do(`{"automatic":null,"unit_scopers":["project","issue","session"]}`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "unit_scopers") {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := do(`{"automatic":null,"unit_scopers":["feature","linear_project","linear_issue"]}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"unit_scopers":["issue","project","feature"]`) {
+		t.Fatal(w.Code, w.Body)
+	}
 	if w := do(`{"automatic":null,"unit_scopers":["linear_project","linear_issue","session"]}`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "unit_scopers") {
 		t.Fatal(w.Code, w.Body)
 	}
-	if w := do(`{"automatic":null,"unit_scopers":["feature","time_window","linear_project","linear_issue","session"]}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"unit_scopers":["session","linear_issue","linear_project","time_window","feature"]`) {
+	if w := do(`{"automatic":null,"unit_scopers":["feature","time_window","project","issue","session"]}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"unit_scopers":["session","issue","project","time_window","feature"]`) {
 		t.Fatal(w.Code, w.Body)
 	}
 	// None is a set too: only stacks and a person's groups.
@@ -187,12 +197,68 @@ func TestAPickedUnitScoperMigratesToTheDefaultSet(t *testing.T) {
 	if _, e := r.db.ExecContext(ctx, `UPDATE repositories SET settings='{"automatic":null,"unit_scoper":"feature"}'`); e != nil {
 		t.Fatal(e)
 	}
-	want := []string{"session", "linear_issue", "linear_project", "feature"}
+	want := []string{"session", "issue", "project", "feature"}
 	if s, _, _ := r.RepositorySettings(ctx, "owner/repo"); !slices.Equal(s.Scopers(), want) {
 		t.Fatal(s.Scopers())
 	}
 	saved, e := r.UpdateRepositoryIf(ctx, "owner/repo", func(s Settings) (Settings, error) { return s, nil })
 	if e != nil || saved.UnitScoper != "" || !slices.Equal(saved.UnitScopers, want) || !slices.Equal(saved.Scopers(), want) {
 		t.Fatalf("%+v %v", saved, e)
+	}
+}
+
+// Settings stored with the issue scopers' earlier names (RenamedUnitScopers)
+// are renamed when the registry opens, once, leaving the rest as stored.
+func TestOpenRenamesTheIssueScopersOfStoredSettings(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(appdbtest.TempDir(t), "baum.sqlite")
+	r, e := Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, name := range []string{"owner/a", "owner/b", "owner/c"} {
+		if _, e := r.Pick(ctx, name, nil); e != nil {
+			t.Fatal(e)
+		}
+	}
+	stored := map[string]string{
+		"owner/a": `{"automatic":false,"tiles":{"types":["linear_issue"]},"unit_scopers":["session","linear_issue","linear_project","feature"],"unit_window_days":21}`,
+		"owner/b": `{"automatic":null,"unit_scoper":"linear_project"}`,
+		"owner/c": `{"automatic":null,"unit_scopers":["feature"]}`,
+	}
+	for name, settings := range stored {
+		if _, e := r.db.ExecContext(ctx, `UPDATE repositories SET settings=? WHERE identity=?`, settings, name); e != nil {
+			t.Fatal(e)
+		}
+	}
+	_ = r.Close()
+	want := map[string]string{
+		"owner/a": `{"automatic":false,"tiles":{"types":["linear_issue"]},"unit_scopers":["session","issue","project","feature"],"unit_window_days":21}`,
+		"owner/b": `{"automatic":null,"unit_scoper":"project"}`,
+		"owner/c": `{"automatic":null,"unit_scopers":["feature"]}`,
+	}
+	// A second open finds nothing left to rename.
+	for range 2 {
+		r, e = Open(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for name, settings := range want {
+			var got string
+			if e := r.db.QueryRowContext(ctx, `SELECT settings FROM repositories WHERE identity=?`, name).Scan(&got); e != nil || got != settings {
+				t.Fatal(name, got, e)
+			}
+		}
+		if s, _, _ := r.RepositorySettings(ctx, "owner/a"); !slices.Equal(s.Scopers(), []string{"session", "issue", "project", "feature"}) || s.WindowDays() != 21 {
+			t.Fatalf("%+v", s)
+		}
+		if s, _, _ := r.RepositorySettings(ctx, "owner/b"); !slices.Equal(s.Scopers(), DefaultUnitScopers) {
+			t.Fatalf("%+v", s)
+		}
+		_ = r.Close()
+	}
+	// Settings read before they were renamed still turn the scopers on.
+	if got := (Settings{UnitScopers: []string{"linear_project"}, UnitScoper: "linear_issue"}).Scopers(); !slices.Equal(got, []string{"issue", "project"}) {
+		t.Fatal(got)
 	}
 }

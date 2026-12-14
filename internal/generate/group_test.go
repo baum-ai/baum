@@ -21,6 +21,7 @@ import (
 	"github.com/baum-ai/baum/internal/gitlocal"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/store"
+	"github.com/baum-ai/baum/review"
 )
 
 // groupGitHub answers each pull request of the fixture clone with its own
@@ -369,4 +370,93 @@ func TestUnitRunReusesMemberSections(t *testing.T) {
 		t.Errorf("sections %+v", doc.Sections)
 	}
 	f.requireClean(t)
+}
+
+// A group's or unit's saved version with a failed section is completed in
+// place: only that section's details are written again, and the result is
+// the same version, stack and all.
+func TestContinueCompletesAGroupVersion(t *testing.T) {
+	f := newFixture(t)
+	failing := true
+	without := generatetest.WithoutSection("sec_rest")
+	f.backend.RunFunc = generatetest.StagedReplies(func(stage string, request agent.Request) (agent.Result, error, bool) {
+		if !failing {
+			return agent.Result{}, nil, false
+		}
+		return without(stage, request)
+	})
+	first, err := generate.Run(context.Background(), f.groupOptions(t))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, f.progress.String())
+	}
+	if !slices.Equal(first.FailedSections, []string{"sec_rest"}) {
+		t.Fatalf("failed %v", first.FailedSections)
+	}
+	saved := store.Version{Metadata: first.Metadata, Document: first.Document}
+	failing = false
+	f.backend.Requests = nil
+	o := f.groupOptions(t)
+	o.Continue = &saved
+	result, err := generate.Run(context.Background(), o)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, f.progress.String())
+	}
+	if len(f.backend.Requests) != 1 || generatetest.Stage(f.backend.Requests[0]) != agent.StageDetails || !slices.Equal(generatetest.AskedSections(f.backend.Requests[0]), []string{"sec_rest"}) {
+		t.Fatalf("%d request(s)", len(f.backend.Requests))
+	}
+	if len(result.FailedSections) != 0 || result.Metadata != saved.Metadata {
+		t.Fatalf("failed %v, metadata %+v", result.FailedSections, result.Metadata)
+	}
+	var before, after groupDocument
+	if err := json.Unmarshal(saved.Document, &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(result.Document, &after); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(before.Stack.Members, after.Stack.Members) || len(after.Stack.Members) != 2 {
+		t.Errorf("stack %+v, was %+v", after.Stack.Members, before.Stack.Members)
+	}
+	// The job splices the section written into the saved bytes, which stay
+	// a valid stored group document.
+	validator, err := review.NewDocumentValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spliced, err := validator.SpliceSections(saved.Document, result.Document, []string{"sec_rest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findings := validator.ValidateStored(spliced, nil); len(findings) > 0 {
+		t.Fatalf("spliced: %v", findings)
+	}
+	if failed, _ := generate.Gaps(spliced); len(failed) != 0 {
+		t.Fatalf("still failed %v", failed)
+	}
+	f.requireClean(t)
+}
+
+// A continuation writes sections with the prompts the version was written
+// with: a version written under other prompts stands it down before any
+// model call.
+func TestContinueRefusesChangedPrompts(t *testing.T) {
+	f := newFixture(t)
+	without := generatetest.WithoutSection("sec_rest")
+	f.backend.RunFunc = generatetest.StagedReplies(without)
+	first, err := generate.Run(context.Background(), f.groupOptions(t))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, f.progress.String())
+	}
+	saved := store.Version{Metadata: first.Metadata, Document: first.Document}
+	saved.Metadata.PromptDigest = "written-with-other-prompts"
+	f.backend.Requests = nil
+	o := f.groupOptions(t)
+	o.Continue = &saved
+	_, err = generate.Run(context.Background(), o)
+	if !errors.Is(err, generate.ErrPromptsChanged) || generate.CategoryOf(err) != generate.CategoryInput {
+		t.Fatalf("err %v", err)
+	}
+	if len(f.backend.Requests) != 0 {
+		t.Fatalf("%d model request(s)", len(f.backend.Requests))
+	}
 }

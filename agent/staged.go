@@ -35,8 +35,19 @@ type StagedRun struct {
 	// Calls come from the stages' goroutines, one at a time, and hold up the
 	// stage that made them, so it must return quickly.
 	Progress func(StagedProgress)
+	// Outline, when set, continues a review whose outline was accepted
+	// before, such as a saved version some of whose sections failed: it is
+	// prepared as an outline reply (PrepareOutline) instead of being written,
+	// and the run writes no context. Only the details of the sections Reuse
+	// cannot supply are written, with every call and token of the budgets.
+	// Context is the context the review keeps, prepared with the outline
+	// (PrepareContext); nil, or one that no longer validates, leaves the
+	// document without one.
+	Outline, Context []byte
 	// Reuse is the version whose complete section details are reused
-	// (review.ReusableSectionDetails); nil is Run.Bundle.Previous.
+	// (review.ReusableSectionDetails); nil is Run.Bundle.Previous. A host
+	// that continues a saved version passes that version here and the
+	// version before it as the bundle's, which completion reconciles with.
 	Reuse *bundle.PreviousVersion
 	// NoReuse writes the details of every section, even those a previous
 	// version could supply. Tools that measure the prompts, not the reuse, set
@@ -127,6 +138,9 @@ type StageOutcome struct {
 //     details when the backend may run calls at once (ConcurrentCaller),
 //     else after them. A run whose context fails succeeds without one.
 //
+// A run given an Outline (StagedRun.Outline) skips the outline and the
+// context and writes only the details its Reuse version cannot supply.
+//
 // The returned document is the assembled authored document with its reading
 // time (review.ReviewMinutes), prepared with review's staged contract: a host
 // completes it with CompleteStaged, as it completes Generate's document with
@@ -148,7 +162,12 @@ func (g *Generator) StagedReview(ctx context.Context, run StagedRun) (outcome St
 	if err := s.prepare(ctx); err != nil {
 		return outcome, nil, err
 	}
-	if err := s.outlineStage(ctx); err != nil || outcome.Reason != "" {
+	continued := run.Outline != nil
+	if continued {
+		if err := s.continueOutline(); err != nil {
+			return outcome, nil, err
+		}
+	} else if err := s.outlineStage(ctx); err != nil || outcome.Reason != "" {
 		return outcome, s.rejected, err
 	}
 	toWrite := s.reuse()
@@ -167,6 +186,9 @@ func (g *Generator) StagedReview(ctx context.Context, run StagedRun) (outcome St
 		return b
 	}
 	detailsBudgets, contextBudgets = exhaust(detailsBudgets), exhaust(contextBudgets)
+	if continued {
+		detailsBudgets = run.Budgets
+	}
 	// A secret masked in a closed value rejects the run whatever the later
 	// stages write (RejectSecrets), so they are not run.
 	if s.closed() == 0 {
@@ -178,7 +200,9 @@ func (g *Generator) StagedReview(ctx context.Context, run StagedRun) (outcome St
 		}
 		// No section has its details: the run fails as a one-pass run would.
 		empty := func() bool { return len(outcome.Details.Written)+len(outcome.Details.Reused) == 0 }
-		if concurrentCalls(g.Backend) {
+		if continued {
+			details()
+		} else if concurrentCalls(g.Backend) {
 			var wg sync.WaitGroup
 			wg.Go(details)
 			wg.Go(func() { s.contextStage(ctx, contextBudgets) })
@@ -438,6 +462,28 @@ func (s *stagedReview) outlineStage(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.parts = review.StagedParts{Outline: outline, Sections: map[string][]byte{}, Failed: map[string]bool{}}
+	s.report(StagedProgress{Stage: StageOutline})
+	return nil
+}
+
+// continueOutline takes a run's given outline and context as the outline
+// and context stages would have accepted them. They were accepted before, so
+// an outline that no longer validates is the run's error, not a reply to
+// repair.
+func (s *stagedReview) continueOutline() error {
+	outline, findings := s.g.Validator.PrepareStoredOutline(s.run.Outline, s.run.Bundle, s.run.Directory)
+	if findings != "" {
+		return errors.New("the outline to continue is no longer valid: " + boundedText(findings, 2048))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.parts = review.StagedParts{Outline: outline, Sections: map[string][]byte{}, Failed: map[string]bool{}}
+	if s.run.Context != nil {
+		reply := []byte(`{"context":` + string(s.run.Context) + `}`)
+		if context, findings := s.g.Validator.PrepareContext(outline, reply, s.run.Bundle, s.run.Directory); findings == "" {
+			s.parts.Context = context
+		}
+	}
 	s.report(StagedProgress{Stage: StageOutline})
 	return nil
 }

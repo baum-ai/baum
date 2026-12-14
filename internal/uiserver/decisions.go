@@ -249,6 +249,9 @@ func (a LocalAPI) decisionsChanged() {
 	if a.DecisionsChanged != nil {
 		a.DecisionsChanged()
 	}
+	if a.DecisionSettingsChanged != nil {
+		a.DecisionSettingsChanged()
+	}
 }
 
 // putDecisionSettings serves PUT /api/settings/decisions, which replaces the

@@ -466,6 +466,8 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			events.Close()
 			return daemon.App{}, err
 		}
+		// A merged member counts toward a unit only with a saved review.
+		groups.Reviewed = savedReviews(index.Snapshot)
 		// A stack's page sums up its members' saved reviews in a few
 		// sentences, written again when they change; it runs once a model
 		// call can be made and recorded (the decision log's ledger, below).
@@ -530,7 +532,7 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 		// The Linear connection, which the integrations routes manage and a
 		// review unit's review reads its Linear issues through.
 		linearProvider := linear.New(ctx, os.Getenv("BAUM_LINEAR_CLIENT_ID"))
-		executor := &jobs.Local{Registry: registry, Groups: groups, Reviews: &uistate.Store{Path: database}, Context: integrations.Context{linearProvider}, UnitSources: []reviewgroups.Source{linear.NewSource(linearProvider)}, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
+		executor := &jobs.Local{Registry: registry, Groups: groups, Reviews: &uistate.Store{Path: database}, Index: index.Snapshot, Context: integrations.Context{linearProvider}, UnitSources: []reviewgroups.Source{linear.NewSource(linearProvider)}, Config: cfg, Client: github.NewFromConfig(cfg, github.Options{}), Features: builds, Log: log, Added: added, TileLibrary: tileLibrary, ReviewMCP: reviewMCP.Attach,
 			Attributions: &commitattribution.Store{}}
 		// The tiles a person added that a version has no data for are
 		// filled beside the queue.
@@ -666,17 +668,17 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				unitScopers = &decisionlog.UnitScopers{Registry: registry, Store: decisionStore, Units: groups, Log: log,
 					Session: &decisionlog.SessionScoper{Scopes: scopes, Units: groups},
 					Others: map[string]decisionlog.UnitRunner{
-						decisionlog.LinearIssueScoperName:   &decisionlog.LinearScoper{Store: decisionStore, Units: groups, Linear: linearProvider},
-						decisionlog.LinearProjectScoperName: &decisionlog.LinearScoper{Project: true, Store: decisionStore, Units: groups, Linear: linearProvider},
-						decisionlog.WindowScoperName: &decisionlog.WindowScoper{Store: decisionStore, Units: groups, Registry: registry, Cycles: linearProvider, Issues: linearProvider,
+						decisionlog.IssueScoperName:   &decisionlog.IssueScoper{Store: decisionStore, Units: groups, Tracker: linearTracker{linearProvider}},
+						decisionlog.ProjectScoperName: &decisionlog.IssueScoper{Project: true, Store: decisionStore, Units: groups, Tracker: linearTracker{linearProvider}},
+						decisionlog.WindowScoperName: &decisionlog.WindowScoper{Store: decisionStore, Units: groups, Registry: registry, Cycles: linearProvider, Issues: linearTracker{linearProvider},
 							Mainline: decisionlog.LocalMainline(registry)},
 						decisionlog.FeatureScoperName: &decisionlog.FeatureScoper{Store: decisionStore, Units: groups},
 					}}
-				// A repository with a Linear scoper on gets its Linear units
+				// A repository with an issue scoper on gets its issue units
 				// once Linear connects.
 				scopers := unitScopers
 				linearProvider.Connected = func() {
-					refreshUnits(ctx, registry, scopers, true, decisionlog.LinearIssueScoperName, decisionlog.LinearProjectScoperName, decisionlog.WindowScoperName)
+					refreshUnits(ctx, registry, scopers, true, decisionlog.IssueScoperName, decisionlog.ProjectScoperName, decisionlog.WindowScoperName)
 				}
 				// Disconnecting it removes them until it connects again.
 				linearProvider.Disconnected = func() {
@@ -693,8 +695,11 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				}
 				// Sprints move on with time, features with the feature log and
 				// Linear units with the pull requests naming their issues:
-				// their scopers run again every unitRefresh.
+				// their scopers run again every unitRefresh. At the start a
+				// refresh runs none and removes the units of the scopers each
+				// repository has off, such as those a new default turned off.
 				go func() {
+					refreshUnits(ctx, registry, scopers, false)
 					ticker := time.NewTicker(unitRefresh)
 					defer ticker.Stop()
 					for {
@@ -842,9 +847,13 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				found, unread := linearProvider.CachedIssues(keys)
 				return plainIssues(found), unread
 			},
-			Issues: func(ctx context.Context, keys []string) map[string]integrations.Issue {
-				return plainIssues(linearProvider.ReadIssues(ctx, keys))
+			Issues: func(ctx context.Context, keys []string) (map[string]integrations.Issue, []string) {
+				found, failed := linearProvider.ReadIssuesFailed(ctx, keys)
+				return plainIssues(found), failed
 			}}
+		if unitScopers != nil {
+			unitsAPI.Failures = unitScopers.Failures
+		}
 		if decisionStore != nil {
 			insights.Captures = decisionStore.Ledger
 			insights.Pulls = decisionStore.PullFlow
@@ -953,8 +962,9 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 			Groups:    groupsAPI.Handler(),
 			Units:     unitsAPI.Handler(),
 			Decisions: decisionsAPI, Facts: pageFacts, Log: log,
-			DecisionsChanged:   func() { _ = server.Publish("decisions", struct{}{}) },
-			ConcurrencyChanged: func(n int) { _ = queue.SetConcurrency(n) },
+			DecisionsChanged:        func() { _ = server.Publish("decisions", struct{}{}) },
+			DecisionSettingsChanged: decisionSettingsChanged(ctx, registry, func() *decisionlog.UnitScopers { return unitScopers }),
+			ConcurrencyChanged:      func(n int) { _ = queue.SetConcurrency(n) },
 			DecisionModel: func(ctx context.Context, prefs repos.Preferences) uiserver.DecisionModel {
 				e := decisionlog.EffectiveModel(ctx, cfg, prefs, generate.Backends{}, nil)
 				return uiserver.DecisionModel{Backend: e.Backend, Undetermined: e.Undetermined, Model: e.Model, Ignored: e.Ignored}
@@ -1609,6 +1619,52 @@ func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisi
 	}
 }
 
+// decisionSettingsChanged follows a saved change of the global decision
+// capture settings: when session goals turned on or off (sessionGoals),
+// each picked repository's units follow it, as session scope turned on runs
+// the session scoper again (refreshUnits). Any other change, such as the
+// model or effort, leaves the units: refreshing them runs scopers that call
+// models. A repository's settings change refreshes them itself
+// (settingsChanged). scopers is nil while decision capture is off.
+func decisionSettingsChanged(ctx context.Context, registry *repos.Registry, scopers func() *decisionlog.UnitScopers) func() {
+	goalsChanged := sessionGoalsChanged(ctx, registry)
+	return func() {
+		if goalsChanged() {
+			if s := scopers(); s != nil {
+				go refreshUnits(ctx, registry, s, true)
+			}
+		}
+	}
+}
+
+// sessionGoalsChanged returns a check of whether session goals
+// (sessionGoals) turned on or off since it was made or last called. A
+// failed read counts as a change, so units are not left behind.
+func sessionGoalsChanged(ctx context.Context, registry *repos.Registry) func() bool {
+	var mu sync.Mutex
+	goals, known := false, false
+	if prefs, err := registry.Preferences(ctx); err == nil {
+		goals, known = sessionGoals(prefs), true
+	}
+	return func() bool {
+		prefs, err := registry.Preferences(ctx)
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			return true
+		}
+		changed := !known || sessionGoals(prefs) != goals
+		goals, known = sessionGoals(prefs), true
+		return changed
+	}
+}
+
+// sessionGoals reports whether the global settings extract each session's
+// goals: decision capture and its session scope are both on.
+func sessionGoals(p repos.Preferences) bool {
+	return (p.Decisions.Enabled == nil || *p.Decisions.Enabled) && (p.Decisions.Scope == nil || *p.Decisions.Scope)
+}
+
 // unitEnsurer readies a pull request's units for its review;
 // *decisionlog.UnitScopers is one.
 type unitEnsurer interface {
@@ -1657,4 +1713,22 @@ func viewerLogin(ctx context.Context, registry *repos.Registry, cached func(cont
 		return connection()
 	}
 	return ""
+}
+
+// savedReviews answers which of a repository's pull requests the review
+// index lists with a saved review (reviewgroups.Store.Reviewed).
+func savedReviews(snapshot func(context.Context) (reviewindex.Snapshot, error)) func(context.Context, string) (map[int]bool, error) {
+	return func(ctx context.Context, repository string) (map[int]bool, error) {
+		listed, err := snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := map[int]bool{}
+		for _, e := range listed.Entries {
+			if e.Latest != nil && strings.EqualFold(e.PullRequest.Repository, repository) {
+				out[e.PullRequest.Number] = true
+			}
+		}
+		return out, nil
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,12 +28,17 @@ const (
 	maxContextSiblingIssue = 1 << 10
 	maxContextSummary      = 1 << 10
 	maxContextUnitIntent   = 1 << 10
+	// maxStackWalk bounds how many pull requests down a stack the relations
+	// look for a sibling.
+	maxStackWalk = 10
 )
 
-// UnitLookup finds the review units a pull request is in;
-// *reviewgroups.Store is one.
+// UnitLookup finds the chosen review units a pull request is in, one whose
+// only pull request it is included (reviewgroups.Store.ChosenOfPullRequest):
+// no unit, but its intent, issues and sessions still inform the pull
+// request's review. *reviewgroups.Store is one.
 type UnitLookup interface {
-	UnitsOfPullRequest(ctx context.Context, repository string, number int) ([]reviewgroups.Unit, error)
+	ChosenOfPullRequest(ctx context.Context, repository string, number int) ([]reviewgroups.Unit, error)
 }
 
 // UnitContext reads what a pull request's review units tell its review: each
@@ -94,7 +100,7 @@ func (u *UnitContext) Text(ctx context.Context, repository string, b *bundle.Bun
 	} else if u.Ensure != nil {
 		u.Ensure(ctx, repository, b.Sessions)
 	}
-	units, err := u.Units.UnitsOfPullRequest(ctx, repository, number)
+	units, err := u.Units.ChosenOfPullRequest(ctx, repository, number)
 	if err != nil {
 		u.warn("review units of #%d left out: %v", number, err)
 		return ""
@@ -298,6 +304,23 @@ func relations(self branches, siblings []int, pulls map[int]reviewindex.Entry) m
 			out[s.number] = fmt.Sprintf("#%d is stacked on this pull request: its base is this pull request's branch.", s.number)
 		}
 	}
+	// A sibling further down or up the stack, through pull requests
+	// between them, merges in the stack's order too.
+	walk := stackWalk(pulls)
+	below, _ := walk(self.base, "")
+	for i, n := range below {
+		if _, ok := out[n]; !ok && i > 0 && slices.Contains(siblings, n) {
+			out[n] = fmt.Sprintf("This pull request is stacked on #%d through %s: #%d merges first.", n, numberList(below[:i]), n)
+		}
+	}
+	for _, s := range known {
+		if _, ok := out[s.number]; ok || s.state != "open" || self.head == "" {
+			continue
+		}
+		if between, reached := walk(s.base, self.head); reached && len(between) > 0 {
+			out[s.number] = fmt.Sprintf("#%d is stacked on this pull request through %s: this pull request merges first.", s.number, numberList(between))
+		}
+	}
 	if len(out) == 0 {
 		return out
 	}
@@ -307,6 +330,54 @@ func relations(self branches, siblings []int, pulls map[int]reviewindex.Entry) m
 		}
 	}
 	return out
+}
+
+// stackWalk walks down a stack of the repository's open pull requests, by
+// their branches: from a base branch to the open pull request whose head it
+// is, then to that one's base, and so on. It returns the pull requests passed,
+// nearest first, until a branch no open pull request heads, one passed
+// before (a cycle), maxStackWalk of them, or the branch stop, which ends the
+// walk as reached. A branch two open pull requests head is the lower
+// number's.
+func stackWalk(pulls map[int]reviewindex.Entry) func(base, stop string) ([]int, bool) {
+	heads := map[string]int{}
+	for n, e := range pulls {
+		pr := e.PullRequest
+		if pr.Fork || pr.HeadRef == "" || !strings.EqualFold(pr.State, "open") {
+			continue
+		}
+		if m, ok := heads[pr.HeadRef]; !ok || n < m {
+			heads[pr.HeadRef] = n
+		}
+	}
+	return func(base, stop string) ([]int, bool) {
+		var passed []int
+		for base != "" && len(passed) < maxStackWalk {
+			if stop != "" && base == stop {
+				return passed, true
+			}
+			n, ok := heads[base]
+			if !ok || slices.Contains(passed, n) {
+				break
+			}
+			passed = append(passed, n)
+			base = pulls[n].PullRequest.BaseRef
+		}
+		return passed, false
+	}
+}
+
+// numberList names pull requests, given nearest first, in the order they
+// merge: "#3, #4 and #5".
+func numberList(nearestFirst []int) string {
+	names := make([]string, len(nearestFirst))
+	for i, n := range nearestFirst {
+		names[len(names)-1-i] = "#" + strconv.Itoa(n)
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // sibling is one other pull request of a unit: its number, state and title,

@@ -308,7 +308,7 @@ func writeDataset(ctx context.Context, out, repository string, numbers []int, wr
 // unitsOf is each pull request's one unit.
 type unitsOf map[int]reviewgroups.Unit
 
-func (u unitsOf) UnitsOfPullRequest(_ context.Context, _ string, number int) ([]reviewgroups.Unit, error) {
+func (u unitsOf) ChosenOfPullRequest(_ context.Context, _ string, number int) ([]reviewgroups.Unit, error) {
 	if unit, ok := u[number]; ok {
 		return []reviewgroups.Unit{unit}, nil
 	}

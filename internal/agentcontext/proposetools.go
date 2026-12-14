@@ -23,7 +23,8 @@ import (
 // The targets, by page:
 //
 //   - settings: TargetAppearance and TargetPlanUsage+provider (General),
-//     TargetReviews and TargetDecisions (Reviews), TargetFixes (Fixes),
+//     TargetReviews, TargetUnitReviews and TargetDecisions (Reviews),
+//     TargetFixes (Fixes),
 //     TargetTimeLimits, TargetJobConcurrency, TargetCodexApprovals and
 //     TargetAgentEnv+NAME (This computer).
 //   - any page (ProposalAnywhere, not a page): TargetTheme, a colour theme
@@ -47,6 +48,7 @@ const (
 	TargetPlanUsage          = "plan_usage/"
 	TargetReviews            = "reviews"
 	TargetDecisions          = "decisions"
+	TargetUnitReviews        = "unit_reviews"
 	TargetFixes              = "fixes"
 	TargetTimeLimits         = "time_limits"
 	TargetJobConcurrency     = "job_concurrency"
@@ -96,7 +98,7 @@ func ParsePullRequestTarget(target string) (repository string, number int, ok bo
 var (
 	// proposePageTools are the propose_* tools of each page.
 	proposePageTools = map[string][]string{
-		PageSettings:     {"propose_appearance", "propose_plan_usage", "propose_reviews", "propose_decision_capture", "propose_fixes", "propose_time_limits", "propose_job_concurrency", "propose_codex_approvals", "propose_agent_env"},
+		PageSettings:     {"propose_appearance", "propose_plan_usage", "propose_reviews", "propose_unit_reviews", "propose_decision_capture", "propose_fixes", "propose_time_limits", "propose_job_concurrency", "propose_codex_approvals", "propose_agent_env"},
 		PageRepositories: {"propose_repository_settings"},
 		PageInbox:        {"propose_inbox"},
 		PageGroup:        {"propose_group"},
@@ -108,7 +110,7 @@ var (
 	// (commonToolNames); the Prompts sections name them too.
 	settingsSectionProposals = map[string][]string{
 		"general":    {"propose_appearance", "propose_plan_usage"},
-		"reviews":    {"propose_reviews", "propose_decision_capture"},
+		"reviews":    {"propose_reviews", "propose_unit_reviews", "propose_decision_capture"},
 		"fixes":      {"propose_fixes"},
 		"computer":   {"propose_time_limits", "propose_job_concurrency", "propose_codex_approvals", "propose_agent_env"},
 		"prompts":    {"propose_prompt", "propose_prompt_reset"},
@@ -318,6 +320,25 @@ const promptToolsNote = "Works on any page, such as a pull request's while the p
 // it) and reads nothing.
 func proposeTools() []Tool {
 	effort := `{"type":"string","maxLength":32,"description":"The reasoning effort: low, medium, high, xhigh, max or ultra; empty for the harness's own."}`
+	// An agent of its own beside the reviews' (fixes, unit reviews).
+	ownAgentSchema := json.RawMessage(`{"type":"object","properties":{` +
+		`"backend":{"type":"string","maxLength":32},` +
+		`"model":{"type":"string","maxLength":256},` +
+		`"effort":` + effort + `},` +
+		`"minProperties":1,"additionalProperties":false}`)
+	proposeOwnAgent := func(target string) func(context.Context, CallContext, json.RawMessage) (string, error) {
+		return func(ctx context.Context, c CallContext, args json.RawMessage) (string, error) {
+			var a struct {
+				Backend *string `json:"backend,omitempty"`
+				Model   *string `json:"model,omitempty"`
+				Effort  *string `json:"effort,omitempty"`
+			}
+			if err := strictArgs(args, &a); err != nil {
+				return "", err
+			}
+			return propose(ctx, c, PageSettings, target, a)
+		}
+	}
 	return []Tool{{
 		Name:        "propose_appearance",
 		Description: "Proposes a change to the Settings page's General section appearance: whether key hints show, the modifier held with 1 to 8 for the sidebar's pages, and the review page (the full review or tiles). The theme mode and colour themes are propose_theme_choice's. The person must have Settings open at General. Nothing changes until the person saves the proposal; you get its id, never the current values.",
@@ -388,9 +409,10 @@ func proposeTools() []Tool {
 		},
 	}, {
 		Name:        "propose_decision_capture",
-		Description: "Proposes a change to decision capture on the Settings page's Reviews section: on or off, the harness it runs with (backend: claude or codex; empty follows the reviews'), its model (empty for the harness's default) and effort. Only the fields given change. The person must have Settings open at Reviews. Nothing changes until the person saves the proposal.",
+		Description: "Proposes a change to decision capture on the Settings page's Reviews section: on or off, whether it extracts each agent session's goal for review units (scope; off makes session units only from the goals already read, and a new session gets none), the harness it runs with (backend: claude or codex; empty follows the reviews'), its model (empty for the harness's default) and effort. Only the fields given change. The person must have Settings open at Reviews. Nothing changes until the person saves the proposal.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"enabled":{"type":"boolean"},` +
+			`"scope":{"type":"boolean","description":"Extract each agent session's goal, for review units."},` +
 			`"backend":{"type":"string","maxLength":32},` +
 			`"model":{"type":"string","maxLength":256},` +
 			`"effort":` + effort + `},` +
@@ -399,6 +421,7 @@ func proposeTools() []Tool {
 		Call: func(ctx context.Context, c CallContext, args json.RawMessage) (string, error) {
 			var a struct {
 				Enabled *bool   `json:"enabled,omitempty"`
+				Scope   *bool   `json:"scope,omitempty"`
 				Backend *string `json:"backend,omitempty"`
 				Model   *string `json:"model,omitempty"`
 				Effort  *string `json:"effort,omitempty"`
@@ -409,25 +432,17 @@ func proposeTools() []Tool {
 			return propose(ctx, c, PageSettings, TargetDecisions, a)
 		},
 	}, {
+		Name:        "propose_unit_reviews",
+		Description: "Proposes a change to the agent of unit reviews on the Settings page's Reviews section, the review of several pull requests together (a review unit's or a group's): its harness (backend: claude or codex; empty is the same as reviews'), its model (empty for the harness's default) and effort. Only the fields given change. The person must have Settings open at Reviews. Nothing changes until the person saves the proposal.",
+		InputSchema: ownAgentSchema,
+		Proposes:    true,
+		Call:        proposeOwnAgent(TargetUnitReviews),
+	}, {
 		Name:        "propose_fixes",
 		Description: "Proposes a change to the Settings page's Fixes section: the harness fixes use (backend: claude or codex; empty is the same as reviews'), its model (empty for the harness's default) and effort. Only the fields given change. The person must have Settings open at Fixes. Nothing changes until the person saves the proposal.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"backend":{"type":"string","maxLength":32},` +
-			`"model":{"type":"string","maxLength":256},` +
-			`"effort":` + effort + `},` +
-			`"minProperties":1,"additionalProperties":false}`),
-		Proposes: true,
-		Call: func(ctx context.Context, c CallContext, args json.RawMessage) (string, error) {
-			var a struct {
-				Backend *string `json:"backend,omitempty"`
-				Model   *string `json:"model,omitempty"`
-				Effort  *string `json:"effort,omitempty"`
-			}
-			if err := strictArgs(args, &a); err != nil {
-				return "", err
-			}
-			return propose(ctx, c, PageSettings, TargetFixes, a)
-		},
+		InputSchema: ownAgentSchema,
+		Proposes:    true,
+		Call:        proposeOwnAgent(TargetFixes),
 	}, {
 		Name:        "propose_time_limits",
 		Description: "Proposes new time limits, in minutes, on the Settings page's This computer section: how long a review, a fix or other agent run, and a turn of the session panel may take. The session time limit may be 0, no limit, its default. One left out keeps its current limit. The person must have Settings open at This computer. Nothing changes until the person saves the proposal.",

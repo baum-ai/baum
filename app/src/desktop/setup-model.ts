@@ -316,8 +316,8 @@ export type ReviewSettings = {
 
 const claudeModels = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 
-/** Models offered per harness, its default first; anything else is typed as
- *  a custom model. */
+/** Models offered per harness after "Agent default" (no model, which the
+ *  agent runs as its own default); anything else is typed as a custom model. */
 export const modelPresets: Record<string, string[]> = {
   claude: claudeModels,
   codex: ["gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra"],
@@ -342,17 +342,13 @@ export const decisionModelDefaults: Record<string, string> = {
   codex: "gpt-6-luna",
 };
 
-/** Settings with an explicit model: an unset one becomes the harness's
- *  default, so the user always sees and saves a real choice. The decision
- *  capture model, when the settings carry one, is filled the same way; a
- *  chosen one is kept, even one the harness ignores, which is shown so. */
+/** Settings as setup shows them. An unset review or fix model stays unset:
+ *  it is the agent's own default, which is what runs. An unset decision
+ *  capture model, when the settings carry one, becomes the model capture
+ *  uses by default; a chosen one is kept, even one the harness ignores,
+ *  which is shown so. */
 export function withModel(settings: ReviewSettings): ReviewSettings {
-  const next = {
-    ...settings,
-    model: settings.model.trim() ? settings.model : (modelPresets[settings.backend]?.[0] ?? ""),
-  };
-  if (next.fix_backend && !next.fix_model?.trim())
-    next.fix_model = modelPresets[next.fix_backend]?.[0] ?? "";
+  const next = { ...settings };
   const extraction = extractionHarness(next);
   const defaultDecisionModel = decisionModelDefaults[extraction] ?? "";
   if (next.decisions_model !== undefined && !next.decisions_model.trim())
@@ -422,6 +418,18 @@ export function setupSave(settings: ReviewSettings, saved: ReviewSettings): Revi
   };
 }
 
+/** The review model and effort setup shows for backend: the saved ones while
+ *  it is the saved agent, or the one a saved "auto" picks, else the agent's
+ *  default and its own effort. */
+export function savedModelFor(
+  backend: string,
+  saved: ReviewSettings | null,
+): Pick<ReviewSettings, "model" | "effort"> {
+  return backend && saved && (saved.backend === backend || saved.backend === "auto")
+    ? { model: saved.model, effort: saved.effort ?? "" }
+    : { model: "", effort: "" };
+}
+
 /** Fixes follow the reviews again when their saved agent is not installed. */
 export function shownFix(settings: ReviewSettings, available: readonly string[]): ReviewSettings {
   if (!settings.fix_backend || available.includes(settings.fix_backend)) return settings;
@@ -447,6 +455,21 @@ export function signedOutHarnesses(agents: readonly Agent[]): string[] {
         agent.signed_in === false,
     ),
   );
+}
+
+/** What stops an agent CLI from running jobs, by harness: "not installed"
+ *  (only when `detected` says the app could look) or "not signed in". A ready
+ *  agent, or one the app cannot tell about, is absent. */
+export type AgentStates = Readonly<Record<string, "not installed" | "not signed in">>;
+
+export function agentStates(agents: readonly Agent[], detected: boolean): AgentStates {
+  const found = detectedHarnesses(agents);
+  const out: Record<string, "not installed" | "not signed in"> = {};
+  for (const backend of ["claude", "codex"]) {
+    if (detected && !found.includes(backend)) out[backend] = "not installed";
+  }
+  for (const backend of signedOutHarnesses(agents)) out[backend] = "not signed in";
+  return out;
 }
 
 /** Keep a saved choice only while its CLI is installed. Never select a missing agent. */

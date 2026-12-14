@@ -6,7 +6,7 @@ import { inboxGroups } from "./inbox";
 import { App } from "./app";
 import { ReviewSettingsForm } from "./desktop/reviews";
 import { useLocation } from "./location";
-import { appBase, cost, filtered, type Entry, type Clone, type Job } from "./api";
+import { appBase, cost, filtered, jobModel, type Entry, type Clone, type Job } from "./api";
 import { openExternal } from "./outside-links";
 import { forgetLastRows } from "./shortcuts";
 
@@ -241,6 +241,18 @@ it.each([
   },
 );
 
+it("says the repositories could not be read when only their read fails, with Retry", async () => {
+  const heal = refuse("api/repositories");
+  history.replaceState(null, "", "/s/test-ns/?page=repositories");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("Couldn't load repositories");
+  expect(node.textContent).not.toContain("No repositories yet");
+  expect(retryButtons()).toHaveLength(1);
+  heal();
+  await act(async () => retryButtons()[0]!.click());
+  expect(node.textContent).not.toContain("Couldn't load repositories");
+});
+
 it("names the page in the window title", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=jobs");
   await act(async () => root.render(<App />));
@@ -348,6 +360,38 @@ it("keeps what a page read when a later read fails", async () => {
   expect(node.textContent).toContain("Change 1");
   expect(node.textContent).toContain("The daemon is not answering.");
   expect(node.textContent).not.toContain("Couldn't load");
+});
+it("keeps saying a read failed when a read of other parts queued behind it succeeds", async () => {
+  const listeners = new Map<string, () => void>();
+  vi.stubGlobal(
+    "EventSource",
+    class {
+      addEventListener(name: string, listener: () => void) {
+        listeners.set(name, listener);
+      }
+      close() {}
+    },
+  );
+  history.replaceState(null, "", "/s/test-ns/?page=jobs");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).not.toContain("The daemon is not answering.");
+  // The jobs read fails only once a read of other parts has queued behind it.
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (!path.endsWith("api/jobs")) return original(path, init);
+      await gate;
+      return Response.json({ message: "The daemon is not answering." }, { status: 500 });
+    }),
+  );
+  await act(async () => listeners.get("index")!());
+  await act(async () => listeners.get("automatic")!());
+  await act(async () => release());
+  expect(node.textContent).toContain("The daemon is not answering.");
+  expect(node.textContent).not.toContain("Couldn't load jobs");
 });
 it("shows actionable launch authorization failure", async () => {
   fail = true;
@@ -801,7 +845,9 @@ it("folds every repository GitHub could not refresh into one notice with one act
   await act(async () => root.render(<App />));
   const notices = [...node.querySelectorAll(".local-notice")];
   expect(notices).toHaveLength(1);
-  expect(notices[0]!.textContent).toContain("could not refresh 2 repositories from GitHub");
+  expect(notices[0]!.textContent).toContain(
+    "could not refresh acme/demo and acme/other from GitHub",
+  );
   expect(notices[0]!.querySelector("a")!.textContent).toBe("Open settings");
   expect(notices[0]!.querySelector("a")!.getAttribute("href")).toContain("page=settings");
 });
@@ -1117,15 +1163,46 @@ async function choose(select: HTMLSelectElement, value: string) {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+it("shows Reviews when the repositories can't be read, with Review units' own error and retry", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  stubAutomatic();
+  const served = vi.mocked(fetch).getMockImplementation()!;
+  let failing = true;
+  let answer = () => {};
+  vi.mocked(fetch).mockImplementation((...args) => {
+    if (String(args[0]) !== "/s/test-ns/api/repositories") return served(...args);
+    if (failing) return Promise.resolve(new Response("broken", { status: 500 }));
+    return new Promise<Response>((resolve) => {
+      answer = () => resolve(served(...args));
+    });
+  });
+  await act(async () => root.render(<App />));
+  const units = () => node.querySelector('[aria-labelledby="settings-review-units-heading"]')!;
+  // The rest of Reviews shows; Review units says why it has no repositories.
+  expect(node.querySelector("#review-agent")).not.toBeNull();
+  expect(units().textContent).toContain("Couldn't read the repositories");
+  expect(node.textContent).not.toContain("Reading your review settings");
+  failing = false;
+  const retry = [...units().querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+  await act(async () => retry.click());
+  expect(units().textContent).toContain("Reading the repositories…");
+  await act(async () => answer());
+  await vi.waitFor(() => expect(units().textContent).toContain("acme/demo"));
+  expect(units().textContent).not.toContain("Couldn't read the repositories");
+});
+
 it("saves each review setting as it changes", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
   stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
   const puts = stubAutomatic();
   await act(async () => root.render(<App />));
   const section = () => node.querySelector('[aria-labelledby="settings-reviews-heading"]')!;
-  // "auto" shows as the harness it runs first, with that harness's default model.
+  // "auto" shows as the harness it runs first, at that agent's own default model.
   expect(node.querySelector<HTMLSelectElement>("#review-agent")!.value).toBe("claude");
-  expect(node.querySelector<HTMLSelectElement>("#review-model")!.value).toBe("claude-haiku-5-5");
+  const reviewModel = node.querySelector<HTMLSelectElement>("#review-model")!;
+  expect(reviewModel.value).toBe("");
+  expect(reviewModel.selectedOptions[0]!.textContent).toBe("Agent default");
   const global = node.querySelector<HTMLSelectElement>("#review-automatic")!;
   // A daemon that sends no `updates` reviews every push.
   expect([...global.options].map((o) => o.textContent)).toEqual([
@@ -1174,9 +1251,9 @@ it("saves each review setting as it changes", async () => {
       pull_requests: "all",
     },
   });
-  // A new agent starts at its default model.
+  // A new agent starts at its default model, saved as none.
   await choose(node.querySelector<HTMLSelectElement>("#review-agent")!, "codex");
-  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "gpt-6-luna" });
+  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "" });
   // A custom model saves once the field is left, not on every key.
   await choose(node.querySelector<HTMLSelectElement>("#review-model")!, "\u0000custom");
   const count = puts.length;
@@ -1191,6 +1268,23 @@ it("saves each review setting as it changes", async () => {
   expect(puts.length).toBe(count);
   await act(async () => custom.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "gpt-6-terra" });
+});
+it("shows a review agent with no saved model at the agent's default", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, { backend: "codex", model: "" });
+  await act(async () => root.render(<App />));
+  expect(node.querySelector<HTMLSelectElement>("#review-agent")!.value).toBe("codex");
+  const model = node.querySelector<HTMLSelectElement>("#review-model")!;
+  expect(model.value).toBe("");
+  expect(model.selectedOptions[0]!.textContent).toBe("Agent default");
+  expect(node.querySelector('[aria-label="Custom model"]')).toBeNull();
+  // The default keeps an effort: the agent's default model takes the standard levels.
+  await choose(
+    node.querySelector<HTMLSelectElement>('select[aria-label="Review reasoning effort"]')!,
+    "high",
+  );
+  expect(puts.at(-1)!.body).toMatchObject({ backend: "codex", model: "", effort: "high" });
 });
 it("chooses a separate agent and model for fixes", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=fixes");
@@ -1214,8 +1308,12 @@ it("chooses a separate agent and model for fixes", async () => {
   await choose(agent, "claude");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/automatic",
-    body: { fix_backend: "claude", fix_model: "claude-haiku-5-5", fix_effort: "" },
+    body: { fix_backend: "claude", fix_model: "", fix_effort: "" },
   });
+  // No model of its own is the agent's default, which is what runs.
+  expect(node.querySelector<HTMLSelectElement>("#fix-model")!.selectedOptions[0]!.textContent).toBe(
+    "Agent default",
+  );
   await choose(node.querySelector<HTMLSelectElement>("#fix-model")!, "claude-opus-5-5");
   expect(puts.at(-1)!.body).toEqual({
     fix_backend: "claude",
@@ -1450,12 +1548,12 @@ it("saves one change at a time and only the newest of those made meanwhile", asy
   await choose(agent, "codex");
   // The first save is still running, so nothing else is sent yet.
   expect(puts.map((p) => p.body)).toEqual([
-    { fix_backend: "claude", fix_model: "claude-haiku-5-5", fix_effort: "" },
+    { fix_backend: "claude", fix_model: "", fix_effort: "" },
   ]);
   await act(async () => held.shift()!());
   expect(puts.map((p) => p.body).at(-1)).toEqual({
     fix_backend: "codex",
-    fix_model: "gpt-6-luna",
+    fix_model: "",
     fix_effort: "",
   });
   expect(puts).toHaveLength(2);
@@ -1886,6 +1984,17 @@ it("moves through Settings' sections and their controls from the keyboard", asyn
   await key("Enter");
   expect(document.activeElement).toBe(again);
 });
+it("names the model a job ran, the one its calls reported for the agent's default", () => {
+  const attempts = [{ model: "" }, { model: "claude-opus-5-5" }] as NonNullable<
+    Job["accounting"]
+  >["attempts"];
+  const job = (model: string, accounting?: Job["accounting"]) => ({ model, accounting }) as Job;
+  expect(jobModel(job("gpt-6-luna"))).toBe("gpt-6-luna");
+  expect(jobModel(job("", { usage: {} as never, charged_tokens: 0, attempts }))).toBe(
+    "claude-opus-5-5",
+  );
+  expect(jobModel(job(""))).toBe("");
+});
 it("edits the environment agents run with and shows server errors inline", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=computer");
   stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
@@ -2104,7 +2213,7 @@ it("shows a saved extraction model the agent ignores, and lets it be replaced", 
   await choose(section.querySelector<HTMLSelectElement>("#decisions-model")!, "gpt-6-luna");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "", effort: "" },
+    body: { enabled: true, scope: true, backend: "", model: "", effort: "" },
   });
 });
 it("says when the harness extraction uses could not be determined in time", async () => {
@@ -2144,12 +2253,12 @@ it("saves the data extraction switch and model as they change", async () => {
   await choose(model(), "gpt-6.1-sol");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "gpt-6.1-sol", effort: "" },
+    body: { enabled: true, scope: true, backend: "", model: "gpt-6.1-sol", effort: "" },
   });
   await act(async () => section().querySelector<HTMLInputElement>("#decisions-enabled")!.click());
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: false, backend: "", model: "gpt-6.1-sol", effort: "" },
+    body: { enabled: false, scope: true, backend: "", model: "gpt-6.1-sol", effort: "" },
   });
   expect(model().disabled).toBe(true);
 });
@@ -2170,7 +2279,7 @@ it("chooses the data extraction agent apart from the reviews'", async () => {
   await choose(agent, "claude");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "claude", model: "", effort: "" },
+    body: { enabled: true, scope: true, backend: "claude", model: "", effort: "" },
   });
   expect(section.querySelector<HTMLSelectElement>("#decisions-model")!.value).toBe(
     "claude-haiku-5-5",
@@ -2206,6 +2315,7 @@ it("chooses a Claude Code configuration directory for extraction with its own ag
     path: "/s/test-ns/api/settings/decisions",
     body: {
       enabled: true,
+      scope: true,
       backend: "claude",
       model: "",
       effort: "",
@@ -2232,7 +2342,7 @@ it("goes back to the reviews' agent from a chosen one", async () => {
   // The empty backend is sent, not left out, so the daemon clears the saved one.
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "", effort: "" },
+    body: { enabled: true, scope: true, backend: "", model: "", effort: "" },
   });
   expect(agent.value).toBe("");
 });
@@ -2256,7 +2366,7 @@ it("saves a reasoning effort per use case", async () => {
   await pick("Extraction reasoning effort", "low");
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "", effort: "low" },
+    body: { enabled: true, scope: true, backend: "", model: "", effort: "low" },
   });
   await pick("Review reasoning effort", "");
   expect(puts.at(-1)!.body).toMatchObject({ effort: "" });
@@ -2278,7 +2388,7 @@ it("offers a fix effort only with a fix agent of its own", async () => {
   );
   expect(puts.at(-1)!.body).toEqual({
     fix_backend: "codex",
-    fix_model: "gpt-6-luna",
+    fix_model: "",
     fix_effort: "medium",
   });
   // Following the reviews again drops the fix effort with the agent.
@@ -2297,9 +2407,7 @@ it("chooses the unit reviews' agent and model, following the reviews' until chos
   const agent = section.querySelector<HTMLSelectElement>("#unit-agent")!;
   // The default follows the reviews' agent and model, with no model of its own.
   expect(agent.value).toBe("");
-  expect(agent.selectedOptions[0]!.textContent).toBe(
-    "Same as reviews (Claude Code · claude-sonnet-5-5)",
-  );
+  expect(agent.selectedOptions[0]!.textContent).toBe("Same as reviews (Claude Sonnet 5.5)");
   expect(section.querySelector("#unit-model")).toBeNull();
   await choose(agent, "claude");
   await choose(section.querySelector<HTMLSelectElement>("#unit-model")!, "claude-opus-5-5");
@@ -2314,6 +2422,49 @@ it("chooses the unit reviews' agent and model, following the reviews' until chos
   // Following the reviews again drops the model and effort with the agent.
   await choose(agent, "");
   expect(puts.at(-1)!.body).toEqual({ unit_backend: "", unit_model: "", unit_effort: "" });
+});
+it("shows a unit agent with no model of its own at the agent's default", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, {
+    backend: "claude",
+    model: "claude-sonnet-5-5",
+    unit_backend: "codex",
+    unit_model: "",
+  });
+  await act(async () => root.render(<App />));
+  const model = node.querySelector<HTMLSelectElement>("#unit-model")!;
+  expect(model.value).toBe("");
+  expect(model.selectedOptions[0]!.textContent).toBe("Agent default");
+  expect(node.querySelector('[aria-label="Custom model"]')).toBeNull();
+  await choose(model, "gpt-6.1-sol");
+  await choose(model, "");
+  expect(puts.at(-1)!.body).toEqual({ unit_backend: "codex", unit_model: "", unit_effort: "" });
+});
+it("turns session goal extraction off and on, only while capture is on", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  const puts = stubAutomatic(demoClone, automaticOverview, {
+    backend: "codex",
+    model: "gpt-6.1-sol",
+    decisions: { enabled: true, backend: "", model: "", effective_backend: "codex" },
+  });
+  await act(async () => root.render(<App />));
+  const goals = () => node.querySelector<HTMLInputElement>("#decisions-scope")!;
+  // Absent, as from an older daemon, is on.
+  expect(goals().checked).toBe(true);
+  expect(goals().closest(".settings-row")!.textContent).toContain(
+    "Turned off, session units come only from the goals already read, and new sessions get none.",
+  );
+  await act(async () => goals().click());
+  expect(puts.at(-1)).toEqual({
+    path: "/s/test-ns/api/settings/decisions",
+    body: { enabled: true, scope: false, backend: "", model: "", effort: "" },
+  });
+  expect(goals().checked).toBe(false);
+  await act(async () => node.querySelector<HTMLInputElement>("#decisions-enabled")!.click());
+  expect(goals().disabled).toBe(true);
+  expect(puts.at(-1)!.body).toMatchObject({ enabled: false, scope: false });
 });
 it("says when the reviews' agent cannot extract", async () => {
   history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
@@ -2352,7 +2503,7 @@ it("types a custom data extraction model", async () => {
   await act(async () => custom.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(puts.at(-1)).toEqual({
     path: "/s/test-ns/api/settings/decisions",
-    body: { enabled: true, backend: "", model: "gpt-6-custom", effort: "" },
+    body: { enabled: true, scope: true, backend: "", model: "gpt-6-custom", effort: "" },
   });
 });
 it("puts the saved data extraction model back when the custom field is left empty", async () => {
@@ -2690,6 +2841,47 @@ it("marks signed-out agents in desktop Settings and says how to sign in", async 
     expect(fixes().querySelector(".settings-caution")).toBeNull();
     await choose(node.querySelector<HTMLSelectElement>("#fix-agent")!, "codex");
     expect(fixes().textContent).toContain("Codex isn't signed in, so fixes will fail.");
+  } finally {
+    Reflect.deleteProperty(window, "baumDesktop");
+  }
+});
+
+it("marks agents that aren't installed in desktop Settings' pickers", async () => {
+  history.replaceState(null, "", "/s/test-ns/?page=settings&section=reviews");
+  stubDiagnostics(async () => Response.json({ local: true, report: diagnosticsReport }));
+  stubAutomatic();
+  const agent = { detected: true, installed: true, enabled: true, plugin: "baum@baum" };
+  const view = {
+    first_run: false,
+    command: {
+      installed: true,
+      target: "/app/baum",
+      plan: { link: "/home/user/bin/baum", on_path: true, admin: false },
+    },
+    hooks: {
+      agents: [
+        { ...agent, agent: "codex", name: "Codex", detected: false, installed: false },
+        { ...agent, agent: "claude-code", name: "Claude Code", signed_in: true },
+      ],
+    },
+  };
+  const invoke = vi.fn(async (command: string) =>
+    command === "setup_state" ? view : { ok: true, lines: [] },
+  );
+  Object.defineProperty(window, "baumDesktop", { configurable: true, value: { invoke } });
+  try {
+    await act(async () => root.render(<App />));
+    const units = () => node.querySelector('[aria-labelledby="settings-units-heading"]')!;
+    const select = units().querySelector<HTMLSelectElement>("#unit-agent")!;
+    expect([...select.options].map((o) => o.textContent).slice(1)).toEqual([
+      "Claude Code",
+      "Codex (not installed)",
+    ]);
+    expect(units().querySelector(".settings-caution")).toBeNull();
+    await choose(select, "codex");
+    expect(units().textContent).toContain(
+      "Codex isn't installed on this computer, so unit reviews will fail. Install it, or choose another agent.",
+    );
   } finally {
     Reflect.deleteProperty(window, "baumDesktop");
   }

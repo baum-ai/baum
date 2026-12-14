@@ -6,7 +6,10 @@
 package config
 
 import (
+	"cmp"
 	"context"
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -76,10 +79,49 @@ func (b Backend) Desktop() bool {
 	return b == BackendAuto || b == "" || b == BackendClaude || b == BackendCodex
 }
 
+// efforts is efforts.json, the levels each model offers, which the app's
+// model-effort.ts offers too (its test reads the file).
+//
+//go:embed efforts.json
+var effortsJSON []byte
+
+var efforts = func() (e struct {
+	Standard        []string            `json:"standard"`
+	Delegated       []string            `json:"delegated"`
+	DelegatedModels map[string][]string `json:"delegated_models"`
+}) {
+	if err := json.Unmarshal(effortsJSON, &e); err != nil {
+		panic(err)
+	}
+	return e
+}()
+
 // Efforts are the reasoning efforts the app offers, passed to Claude Code as
 // --effort, to Codex as model_reasoning_effort and to the Anthropic API as
-// output_config.effort; cursor-agent has none.
-var Efforts = []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+// output_config.effort; cursor-agent has none. ModelEfforts are a model's.
+var Efforts = slices.Clone(efforts.Delegated)
+
+// ModelEfforts are the reasoning efforts offered for backend's model, as the
+// app's selectors offer them: Low to Max, and Ultra too for the Codex models
+// that delegate tasks. A model baum does not know, or none (the agent's
+// default), gets Low to Max; the agent handles a level a model lacks.
+func ModelEfforts(backend Backend, model string) []string {
+	if slices.Contains(efforts.DelegatedModels[string(backend)], model) {
+		return slices.Clone(efforts.Delegated)
+	}
+	return slices.Clone(efforts.Standard)
+}
+
+// CheckModelEffort refuses an effort ModelEfforts does not offer for
+// backend's model; empty, the agent's own, is always offered.
+func CheckModelEffort(backend Backend, model, effort string) error {
+	if effort == "" || slices.Contains(ModelEfforts(backend, model), effort) {
+		return nil
+	}
+	name := cmp.Or(model, "the agent's default model")
+	return fmt.Errorf("reasoning effort %q is not offered for %s with %s; use %s or leave it empty for the agent's own",
+		effort, cmp.Or(string(backend), "auto"), name, strings.Join(ModelEfforts(backend, model), ", "))
+}
 
 // ValidEffort reports whether effort is empty (the harness's own) or one of
 // Efforts.

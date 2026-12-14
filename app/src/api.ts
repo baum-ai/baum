@@ -30,12 +30,13 @@ export type Clone = {
   };
 };
 /** What a repository's review units are made at: an agent session's goal,
- *  a Linear issue, a Linear project, a sprint (a time window) or a feature. */
-export type UnitScoper = "session" | "linear_issue" | "linear_project" | "time_window" | "feature";
+ *  an issue or a project of the issue tracker (Linear), a sprint (a time
+ *  window) or a feature. */
+export type UnitScoper = "session" | "issue" | "project" | "time_window" | "feature";
 
 /** The review unit scopers a repository runs until it lists its own:
- *  agent sessions and Linear issues and projects, not sprints or features. */
-export const DEFAULT_UNIT_SCOPERS: UnitScoper[] = ["session", "linear_issue", "linear_project"];
+ *  agent sessions and issues and projects, not sprints or features. */
+export const DEFAULT_UNIT_SCOPERS: UnitScoper[] = ["session", "issue", "project"];
 
 /** The review unit scopers, in the order the setting lists them: what
  *  each groups a repository's work by, named as the setting lists them and,
@@ -45,7 +46,8 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
     id: "session",
     one: "Agent session",
     name: "Agent sessions",
-    detail: "A session's goal and the pull requests it opened or committed to.",
+    detail:
+      "A session's goal and the pull requests it opened or committed to. Off hides this repository's session units until it is on again.",
   },
   {
     id: "feature",
@@ -54,18 +56,18 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
     detail: "Features from the feature log: each one's open pull requests, merged ones as context.",
   },
   {
-    id: "linear_issue",
-    one: "Linear issue",
-    name: "Linear issues",
+    id: "issue",
+    one: "Issue",
+    name: "Issues",
     detail:
-      "Issues with open pull requests: the pull requests and sessions of the last 30 days that name them.",
+      "Issues in your issue tracker (Linear) with open pull requests: the pull requests and sessions of the last 30 days that name them.",
   },
   {
-    id: "linear_project",
-    one: "Linear project",
-    name: "Linear projects",
+    id: "project",
+    one: "Project",
+    name: "Projects",
     detail:
-      "The same work across a project's issues, with the project's description as the intent.",
+      "The same work across the issues of a project in your issue tracker (Linear), with the project's description as the intent.",
   },
   {
     id: "time_window",
@@ -241,6 +243,10 @@ export type ReviewGroup = {
   /** The members the latest version covered, with the heads it read. */
   reviewed: { number: number; head_sha: string; review_version: number }[];
   outdated: boolean;
+  /** A group's or a stack's members the reader approved at their current
+   *  head; a unit's are `unit.approved`. Absent when none, and from an older
+   *  daemon. */
+  approved?: number[];
   /** A stack's overview, in place of a combined review; absent for a group a
    *  person made (and from an older daemon). */
   overview?: StackOverviewData;
@@ -253,13 +259,23 @@ export type ReviewGroup = {
     /** How many commits without a pull request it holds; absent from an
      *  older daemon. */
     commits?: number;
-    /** Its pull requests that merged or closed unmerged, and its open ones
-     *  the reader approved at their current head; absent from an older
-     *  daemon. */
+    /** Its pull requests that merged or closed unmerged, its open ones
+     *  the reader approved at their current head, and the reader's own
+     *  open ones not approved, which are not left to review; absent from
+     *  an older daemon. */
     merged?: number[];
     closed?: number[];
+    /** Its merged pull requests without a saved review, which its review
+     *  does not read, so they count toward no unit; absent from an older
+     *  daemon. */
+    unread?: number[];
     approved?: number[];
+    own?: number[];
   };
+  /** A unit no longer shown (not chosen, removed, or of fewer than two pull
+   *  requests) whose saved reviews its page still shows, read only. Only
+   *  `api/groups/<id>` answers one. */
+  read_only?: boolean;
 };
 /** What a stack's page shows beside its pull requests, from their saved
  *  reviews. */
@@ -286,9 +302,12 @@ export function parseGroups(body: unknown): ReviewGroup[] {
     ? (list as ReviewGroup[])
     : [];
 }
-/** A unit's pull requests by what is left: those still to review (open and
- *  not approved by the reader), and its done work, approved or merged. */
-export function unitProgress(group: Pick<ReviewGroup, "members" | "unit">) {
+/** A unit's pull requests by what is left: those still to review (open, not
+ *  approved by the reader and not the reader's own), the reader's own, and
+ *  its done work, approved or merged. A
+ *  group's or a stack's are all open (a stack's landed ones are not members),
+ *  with its approved ones. */
+export function unitProgress(group: Pick<ReviewGroup, "members" | "unit" | "approved">) {
   const merged = group.unit?.merged ?? [];
   const closed = group.unit?.closed ?? [];
   return splitDone(
@@ -296,22 +315,38 @@ export function unitProgress(group: Pick<ReviewGroup, "members" | "unit">) {
       number,
       state: merged.includes(number) ? "merged" : closed.includes(number) ? "closed" : "open",
     })),
-    group.unit?.approved ?? [],
+    group.unit?.approved ?? group.approved ?? [],
+    group.unit?.own ?? [],
   );
 }
 
+/** A unit's pull requests that are not left to review though open: those
+ *  the reader approved and the reader's own, as `api/groups` reports them. */
+export type UnitDone = { approved?: number[]; own?: number[] };
+
 /** Pull requests by what is left: `toReview` (open, not in `approved`, the
- *  reader's approvals) and the done ones, `approved`, `merged` and `closed`;
- *  `open` is to review and approved. A state other than merged or closed is
- *  open. */
-export function splitDone<P extends { number: number; state: string }>(
+ *  reader's approvals, nor in `own`, the reader's own), the reader's own
+ *  `own`, `unknown` (state "", not known, and no review page: neither to
+ *  review nor done) and
+ *  the done ones, `approved`, `merged` and `closed`; `open` is to review,
+ *  own, approved and unknown. A state other than merged or closed is open. */
+export function splitDone<P extends { number: number; state: string; review_page?: boolean }>(
   pulls: P[],
   approved: number[],
+  own: number[] = [],
 ) {
   const open = pulls.filter((p) => p.state !== "merged" && p.state !== "closed");
+  const unknown = open.filter(
+    (p) =>
+      p.state === "" && !p.review_page && !approved.includes(p.number) && !own.includes(p.number),
+  );
   return {
     open,
-    toReview: open.filter((p) => !approved.includes(p.number)),
+    unknown,
+    toReview: open.filter(
+      (p) => !approved.includes(p.number) && !own.includes(p.number) && !unknown.includes(p),
+    ),
+    own: open.filter((p) => !approved.includes(p.number) && own.includes(p.number)),
     approved: open.filter((p) => approved.includes(p.number)),
     merged: pulls.filter((p) => p.state === "merged"),
     closed: pulls.filter((p) => p.state === "closed"),
@@ -335,11 +370,17 @@ export function doneSection(
     : null;
 }
 
-/** A unit that asks the reader for no review: it has open pull requests and
- *  the reader approved them all. */
-export function unitSettled(group: Pick<ReviewGroup, "members" | "unit">) {
-  const { open, toReview } = unitProgress(group);
-  return !!group.unit && open.length > 0 && toReview.length === 0;
+/** A unit, group or stack that asks the reader for no review: it has open
+ *  pull requests and the reader approved them all. `open`, when given, says
+ *  which of a group's or a stack's members are still open, as a person's
+ *  group keeps those that merged or closed; a unit knows its own. */
+export function groupSettled(
+  group: Pick<ReviewGroup, "members" | "unit" | "approved">,
+  open?: (number: number) => boolean,
+) {
+  const members = group.unit || !open ? group.members : group.members.filter(open);
+  const progress = unitProgress({ ...group, members });
+  return progress.open.length > 0 && progress.toReview.length === 0;
 }
 
 /** A unit's label by what is left to review, then its done work:
@@ -352,17 +393,19 @@ export function unitLabelParts(
   held?: number[],
   elsewhere: number[] = [],
 ) {
-  const { toReview, approved, merged } = unitProgress(group);
+  const { toReview, own, approved, merged } = unitProgress(group);
   const mine = <P extends { number: number }>(pulls: P[]) =>
     held ? pulls.filter((p) => held.includes(p.number)) : pulls;
   const here = mine(toReview);
   const done = mine(approved);
+  const yours = mine(own);
   const away = toReview.filter((p) => elsewhere.includes(p.number)).map((p) => `#${p.number}`);
   return [
     here.length > 0 ? `Unit of ${here.length}` : "Unit",
     away.length > 0
       ? `${away.join(", ")} in ${away.length > 1 ? "other rows" : "another row"}`
       : "",
+    yours.length > 0 ? `${yours.length} yours` : "",
     done.length > 0 ? `${done.length} approved` : "",
     merged.length > 0 ? `${merged.length} merged` : "",
   ].filter(Boolean);
@@ -474,6 +517,9 @@ export type Provenance = {
   members?: { number: number; head_sha: string; review_version: number }[];
   /** A unit version's commits without a pull request. */
   commits?: string[];
+  /** The pull requests a unit version read as approved; null or absent
+   *  when the version did not record them. */
+  approved?: number[] | null;
 };
 /** Evidence made available during a feature build, not proof every title was read. */
 export type BuildCoverage = {
@@ -555,6 +601,14 @@ export type Job = {
   fix_threads?: FixThread[];
   thread_outcomes?: ThreadOutcome[];
 };
+/** The model a job ran: the one chosen, else, for the agent's default, the
+ *  one its calls reported; empty while neither is known. */
+export function jobModel(job: Job): string {
+  if (job.model) return job.model;
+  const reported = (job.accounting?.attempts ?? []).map((a) => a.model).filter(Boolean);
+  return reported.at(-1) ?? "";
+}
+
 /** What a fix was started for. `threads`, when set, identifies the review
  *  threads it addresses. */
 export type FixInputs = {
@@ -619,6 +673,8 @@ const jobReasons: Record<string, string> = {
   superseded: "A newer commit replaced it.",
   version_changed: "A newer review replaced this version, so its details weren't written.",
   nothing_to_retry: "Every section of this review already has its details.",
+  prompts_changed:
+    "The review prompts changed since this review was written. Regenerate the review.",
   // A job an older baum stopped for its daily spending cap, which is gone.
   daily_cap: "It stopped before it started.",
   draft: "The pull request became a draft.",
@@ -691,13 +747,22 @@ export function summaryLead(summary: string | undefined): string {
     .split(/\n\s*\n/, 1)[0]!
     .trim();
 }
-/** A job's reason in words: a feature build's in its own, others' as
- *  reviews and fixes say them. */
-export function jobReasonText(reason: string, kind?: Job["kind"]): string {
+/** A job's reason in words: a feature build's in its own, a review unit's
+ *  (`unit`) naming the unit, others' as reviews and fixes say them. */
+export function jobReasonText(reason: string, kind?: Job["kind"], unit?: boolean): string {
   if (kind === "details" && Object.hasOwn(detailsReasons, reason)) return detailsReasons[reason]!;
   if (kind === "feature_build" && Object.hasOwn(buildReasons, reason)) return buildReasons[reason]!;
+  if (unit && Object.hasOwn(unitReasons, reason)) return unitReasons[reason]!;
   return jobReasons[reason] ?? reason.replaceAll("_", " ");
 }
+/** Why a review unit's review failed, where a group's words would say group. */
+const unitReasons: Record<string, string> = {
+  members_changed:
+    "The pull requests in the unit kept changing while its review waited. Generate it again.",
+  group_removed: "The review unit was removed before its review ran.",
+  members_need_reviews:
+    "A pull request's own review failed or was cancelled, and the unit review builds on it. Generate it again to retry.",
+};
 /** Why a retry of a review's details stopped or cannot run. */
 const detailsReasons: Record<string, string> = {
   superseded:
@@ -1142,6 +1207,9 @@ export type PullRequestDecisions = {
  *  reviews' harness; an empty `model` is the harness's default. */
 export type DecisionSettings = {
   enabled: boolean;
+  /** Whether the goal of each agent session is extracted, for session
+   *  units; absent (an older daemon) is on. */
+  scope?: boolean;
   backend: string;
   model: string;
   /** The reasoning effort; empty or absent is the agent's own. */
@@ -1313,6 +1381,15 @@ export function resetRevalidation(): void {
   kept.clear();
 }
 
+/** Says which pull requests need their own review before a review that
+ *  builds on them can be written. */
+export function membersNeedReviews(numbers: number[]): string {
+  const named = numbers.map((n) => `#${n}`);
+  const list =
+    named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : (named[0] ?? "");
+  return `${list} ${named.length > 1 ? "need their" : "needs its"} own review first: this review builds on ${named.length > 1 ? "them" : "it"}. Generate ${named.length > 1 ? "them" : "it"}, then retry.`;
+}
+
 async function failure(response: Response): Promise<LocalRequestError> {
   const text = await response.text();
   let body: {
@@ -1322,6 +1399,7 @@ async function failure(response: Response): Promise<LocalRequestError> {
     needs_clone?: boolean;
     blocked_reason?: string;
     isolation_required?: boolean;
+    members_need_reviews?: number[];
   } = {};
   try {
     body = JSON.parse(text);
@@ -1335,14 +1413,18 @@ async function failure(response: Response): Promise<LocalRequestError> {
       ? "Needs a local clone"
       : body.blocked_reason
         ? jobReasonText(body.blocked_reason)
-        : (body.message ??
-          body.error ??
-          `Local request failed (${response.status}): ${text.slice(0, 240)}`),
+        : Array.isArray(body.members_need_reviews)
+          ? membersNeedReviews(body.members_need_reviews)
+          : (body.message ??
+            body.error ??
+            `Local request failed (${response.status}): ${text.slice(0, 240)}`),
     body.needs_clone
       ? "needs_clone"
       : body.isolation_required
         ? "isolation_required"
-        : (body.blocked_reason ?? body.code),
+        : (body.blocked_reason ??
+          body.code ??
+          (Array.isArray(body.members_need_reviews) ? "members_need_reviews" : undefined)),
     response.status,
     body,
   );
@@ -1670,7 +1752,8 @@ function jobsOf(entry: Pick<Entry, "pull_request">, jobs: Job[]): Job[] {
 }
 /** What a fix or chat job is called: the Jobs list and transcript page title. */
 export function jobName(job: Job): string {
-  if (job.kind === "details") return `Details of #${job.pr}`;
+  if (job.kind === "details")
+    return `Details of ${job.group ? job.group_name || job.group : `#${job.pr}`}`;
   return job.kind === "chat" ? `Question on #${job.pr}` : fixName(job.fix ?? {});
 }
 /** The PR's latest fix job, an active one first. */
@@ -1700,9 +1783,17 @@ function prJob(entry: Entry, jobs: Job[], kind: (job: Job) => boolean): Job | un
   const ofThePR = jobsOf(entry, jobs);
   return ofThePR.findLast((job) => matches(job) && isActiveJob(job)) ?? ofThePR.findLast(matches);
 }
-/** The group's latest active job, else its latest job. */
+/** The group's latest active review job, else its latest one. A retry of its
+ *  review's details is not one: see groupDetailsJob. */
 export function groupJob(group: Pick<ReviewGroup, "id">, jobs: Job[]): Job | undefined {
-  const matches = (job: Job) => job.group === group.id;
+  return ofGroup(group, jobs, (job) => !job.kind);
+}
+/** The group's latest retry of its review's details, an active one first. */
+export function groupDetailsJob(group: Pick<ReviewGroup, "id">, jobs: Job[]): Job | undefined {
+  return ofGroup(group, jobs, (job) => job.kind === "details");
+}
+function ofGroup(group: Pick<ReviewGroup, "id">, jobs: Job[], kind: (job: Job) => boolean) {
+  const matches = (job: Job) => job.group === group.id && kind(job);
   return jobs.findLast((job) => matches(job) && isActiveJob(job)) ?? jobs.findLast(matches);
 }
 /** "a", "a and b", "a, b and c". */

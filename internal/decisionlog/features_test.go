@@ -933,15 +933,128 @@ func TestFeatureIndexRelinksSinceActivationOnNewRules(t *testing.T) {
 	}
 }
 
-// A store from before link_version gets the column.
+// A re-link under new rules that cannot read a commit range keeps the
+// version pending: the daily re-links read since activation again, until a
+// read succeeds or FeaturePathTries of them failed.
+func TestFeatureIndexRetriesNewRulesAfterAnUnreadableRange(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		readable int // the try after which the range can be read, 0 never
+		tries    int // the try that records the version
+	}{
+		{"read on the second try", 1, 2},
+		{"never read", 0, FeaturePathTries},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := linktest.New(t)
+			c := &clock{time.Date(2026, 6, 30, 12, 0, 0, 0, time.UTC)}
+			s := openStore(t, c)
+			if _, err := s.Activate(ctx, linktest.Repository); err != nil {
+				t.Fatal(err)
+			}
+			committed := time.Date(2026, 7, 1, 10, 30, 0, 0, time.UTC)
+			missing := strings.Repeat("0", 40)
+			pulls := []github.ListedPull{
+				{Number: 1, State: "open", HeadSHA: f.Head, BaseSHA: f.Base, UpdatedAt: committed},
+				{Number: 2, State: "open", HeadSHA: missing, BaseSHA: f.Base, UpdatedAt: committed},
+			}
+			if err := s.SavePulls(ctx, linktest.Repository, pulls, "", committed); err != nil {
+				t.Fatal(err)
+			}
+			var recorded []PullCommit
+			for _, sha := range f.Commits {
+				recorded = append(recorded, PullCommit{SHA: sha, CommittedAt: committed})
+			}
+			for _, p := range pulls {
+				if err := s.SetPullPaths(ctx, linktest.Repository, p.Number, p.HeadSHA, []string{"b.txt"}, recorded); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.SetLinkVersion(ctx, linktest.Repository, LinkVersion-1); err != nil {
+				t.Fatal(err)
+			}
+			c.now = committed.Add(20 * 24 * time.Hour)
+			w := &FeatureWorker{Store: s, Now: c.Now, Sessions: f.Store}
+			state := func() PullSync {
+				t.Helper()
+				st, err := s.Activate(ctx, linktest.Repository)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return st
+			}
+			for try := 1; ; try++ {
+				report, err := w.Index(ctx, linktest.Repository, f.Repo, nil, false)
+				if err != nil || !report.Full || report.Commits == 0 {
+					t.Fatalf("try %d: %+v, %v; want a full re-link since activation", try, report, err)
+				}
+				st := state()
+				if try == tc.tries {
+					if st.LinkVersion != LinkVersion || st.LinkFailures != 0 {
+						t.Fatalf("try %d: %+v; want the version recorded", try, st)
+					}
+					break
+				}
+				if st.LinkVersion == LinkVersion || st.LinkFailures != try {
+					t.Fatalf("try %d: %+v; want the version pending", try, st)
+				}
+				// Syncs before the next daily re-link do not read since activation.
+				c.now = c.now.Add(time.Hour)
+				if report, err := w.Index(ctx, linktest.Repository, f.Repo, nil, false); err != nil || report.Full {
+					t.Fatalf("try %d: %+v, %v; want no full re-link before the daily one", try, report, err)
+				}
+				if try == tc.readable {
+					// Its objects arrive.
+					if _, err := s.db.Exec(`UPDATE pull_request SET head_sha=?, paths_head_sha=? WHERE number=2`, f.Head, f.Head); err != nil {
+						t.Fatal(err)
+					}
+				}
+				c.now = c.now.Add(FeatureRelinkEvery)
+			}
+			// Recorded, the next daily re-link covers only the lookback.
+			c.now = c.now.Add(FeatureRelinkEvery)
+			if report, err := w.Index(ctx, linktest.Repository, f.Repo, nil, false); err != nil || !report.Full || report.Commits != 0 {
+				t.Fatalf("%+v, %v; want a daily re-link of the lookback alone", report, err)
+			}
+		})
+	}
+}
+
+// Failures under an earlier LinkVersion leave the current one its
+// immediate re-link and every try.
+func TestFeatureIndexRelinksAtOnceAfterFailuresUnderEarlierRules(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, &clock{time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)})
+	if _, err := s.Activate(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	// Two failed tries under the version before, then the rules changed again.
+	if _, err := s.db.Exec(`UPDATE pull_sync SET link_version=?, link_failures=2, link_failed_version=? WHERE repository='o/r'`, LinkVersion-2, LinkVersion-1); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.Activate(ctx, "o/r"); err != nil || st.LinkFailures != 0 {
+		t.Fatalf("%+v, %v; want no failures under the current version", st, err)
+	}
+	if done, err := s.LinkVersionFailed(ctx, "o/r"); err != nil || done {
+		t.Fatalf("%v, %v; want the first of FeaturePathTries", done, err)
+	}
+	if st, err := s.Activate(ctx, "o/r"); err != nil || st.LinkFailures != 1 {
+		t.Fatalf("%+v, %v; want one failure", st, err)
+	}
+}
+
+// A store from before link_version and its failures gets the columns.
 func TestOpenAddsLinkVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "decisions", "decisions.sqlite")
 	s, err := Open(path, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`ALTER TABLE pull_sync DROP COLUMN link_version`); err != nil {
-		t.Fatal(err)
+	for _, column := range []string{"link_version", "link_failures", "link_failed_version"} {
+		if _, err := s.db.Exec(`ALTER TABLE pull_sync DROP COLUMN ` + column); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_ = s.Close()
 	s, err = Open(path, OpenOptions{})
@@ -949,7 +1062,7 @@ func TestOpenAddsLinkVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	if state, err := s.Activate(context.Background(), "o/r"); err != nil || state.LinkVersion != 0 {
+	if state, err := s.Activate(context.Background(), "o/r"); err != nil || state.LinkVersion != 0 || state.LinkFailures != 0 {
 		t.Fatalf("state %+v, %v", state, err)
 	}
 }

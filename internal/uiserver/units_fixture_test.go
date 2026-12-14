@@ -3,6 +3,7 @@ package uiserver_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/baum-ai/baum/internal/decisionlog"
@@ -91,34 +92,44 @@ func fixtureUnitFacts(decided *decisionlog.Store) func(context.Context, string, 
 	}
 }
 
-// fixtureCachedIssues has read DEMO-42 lately and nothing else, so DEMO-41
-// and DEMO-99 are read when their unit is opened.
+// fixtureLinearRead holds the keys fixtureUnitIssues read, as the provider's
+// cache does: DEMO-41 found, any other key not found.
+var fixtureLinearRead sync.Map
+
+// fixtureCachedIssues has read DEMO-42 lately, and what fixtureUnitIssues
+// read since, so DEMO-41 and DEMO-99 are read when their unit is drawn.
 func fixtureCachedIssues(keys []string) (map[string]integrations.Issue, []string) {
 	found := map[string]integrations.Issue{}
 	var unread []string
 	for _, key := range keys {
-		if key == "DEMO-42" {
-			found[key] = integrations.Issue{Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL}
-		} else {
+		_, read := fixtureLinearRead.Load(key)
+		switch {
+		case key == "DEMO-42" || read && fixtureLinearIssues[key].Key != "":
+			found[key] = fixtureLinearIssues[key]
+		case !read:
 			unread = append(unread, key)
 		}
 	}
 	return found, unread
 }
 
-// fixtureUnitIssues reads DEMO-41 and DEMO-42, as a connected Linear would.
-func fixtureUnitIssues(_ context.Context, keys []string) map[string]integrations.Issue {
-	known := map[string]integrations.Issue{
-		"DEMO-41": {Key: "DEMO-41", Title: "Extract the review header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"},
-		"DEMO-42": {Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL},
-	}
+// fixtureLinearIssues are the issues the fixture's Linear knows.
+var fixtureLinearIssues = map[string]integrations.Issue{
+	"DEMO-41": {Key: "DEMO-41", Title: "Extract the review header", State: "Done", URL: "https://linear.app/acme/issue/DEMO-41"},
+	"DEMO-42": {Key: "DEMO-42", Title: "Improve review navigation", State: "In progress", URL: fixtureIssueURL},
+}
+
+// fixtureUnitIssues reads DEMO-41 and DEMO-42, as a connected Linear would;
+// no request fails.
+func fixtureUnitIssues(_ context.Context, keys []string) (map[string]integrations.Issue, []string) {
 	out := map[string]integrations.Issue{}
 	for _, key := range keys {
-		if issue, ok := known[key]; ok {
+		fixtureLinearRead.Store(key, true)
+		if issue, ok := fixtureLinearIssues[key]; ok {
 			out[key] = issue
 		}
 	}
-	return out
+	return out, nil
 }
 
 // approvalUnitTitle names the fixture's unit for approving through the real
@@ -138,7 +149,7 @@ func seedApprovalUnit(groups *reviewgroups.Store, decided *decisionlog.Store, ve
 	pull := func(number int) reviewgroups.Member {
 		return reviewgroups.Member{Ref: reviewgroups.PullRequestRef(number), Method: "issue_named", Confidence: 1, Reason: "Names DEMO-77."}
 	}
-	units, err := groups.ReplaceUnits(ctx, "acme/demo", "linear_issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFeature,
+	units, err := groups.ReplaceUnits(ctx, "acme/demo", "issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFeature,
 		Title: approvalUnitTitle, Intent: "Let a fork's pull request be reviewed and approved.", Reasons: []string{"Pull requests naming DEMO-77."},
 		Members: []reviewgroups.Member{pull(9), pull(41), pull(40)}}})
 	if err != nil {

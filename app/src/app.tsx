@@ -3,7 +3,8 @@ import { SavedStateNotice } from "./ui-state";
 import { checkWaitingJobs, onTileCheckEvent } from "./tiles/custom/check-host";
 import { TileCheckPage } from "./tiles/custom/check-runner";
 import { PreferencesProvider, usePreferences } from "./preferences";
-import { formatCount } from "@baum/viewer/components/format";
+import { formatCount, formatUSD } from "@baum/viewer/components/format";
+import { modelName } from "./desktop/setup-model";
 import { UsageDetails } from "./usage";
 import { applyJobUsage, useJobHistory, useOpenJob, usePullRequestJobs } from "./job-history";
 import { JobTiming, jobOrigin, jobTarget, jobType } from "./job-info";
@@ -27,7 +28,7 @@ import {
   type ViewerLinkProps,
 } from "@baum/viewer/navigation";
 import { CloneActions, type FoundClones } from "./repositories";
-import { ConfirmDialog, GroupMissing, NameDialog } from "./group-dialogs";
+import { ConfirmDialog, GroupMissing, NameDialog, useUnlistedGroup } from "./group-dialogs";
 import { Inbox, UpdatedAgo } from "./inbox";
 import { ListSection } from "./list";
 import {
@@ -181,6 +182,7 @@ import {
   type Snapshot,
   type Job,
   type LiveSession,
+  jobModel,
 } from "./api";
 import { useModal } from "./modal";
 import { PageRead, ReadFailed, RetryButton, readState } from "./page-state";
@@ -419,6 +421,8 @@ function Workspace({ url }: { url: UrlState }) {
   // Why the latest refresh from GitHub failed, on the page it was asked on.
   const [refreshError, setRefreshError] = useState("");
   const [error, setError] = useState("");
+  // Why the repositories' last read failed; "" once one succeeds.
+  const [clonesError, setClonesError] = useState("");
   // When the latest read of the daemon completed, for Pull requests' bar.
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   // Changes when the index was read: what the pull request and
@@ -455,6 +459,8 @@ function Workspace({ url }: { url: UrlState }) {
     {
       repository: string;
       stale: boolean;
+      /** When GitHub was last read for it. */
+      fetched_at?: string;
       error?: string;
       rate: { remaining: number | null; reset: string };
     }[]
@@ -608,8 +614,6 @@ function Workspace({ url }: { url: UrlState }) {
       parts?: readonly ReloadPart[];
     } = {}) => {
       for (const part of parts) reloadPending.current.add(part);
-      for (const part of failedParts.current) reloadPending.current.add(part);
-      failedParts.current.clear();
       if (reloadInFlight.current && !restart) return reloadInFlight.current;
       reloadAbort.current?.abort();
       const abort = new AbortController();
@@ -622,7 +626,15 @@ function Workspace({ url }: { url: UrlState }) {
         while (reloadPending.current.size > 0 && !signal.aborted) {
           const want = reloadPending.current;
           reloadPending.current = new Set();
+          // A read queued behind one that failed reads the failed parts too,
+          // so its success can't clear the error while they are still failing.
+          for (const part of failedParts.current) want.add(part);
+          failedParts.current.clear();
           let groupsFailure = "";
+          // A failed read of the picked repositories still shows the page's
+          // error, as any failed read does, but the rest of the read stands,
+          // so Settings › Reviews draws with Review units' own error.
+          let repositoriesFailure = "";
           try {
             const skip = Promise.resolve(undefined);
             const [
@@ -653,7 +665,12 @@ function Workspace({ url }: { url: UrlState }) {
               want.has("settings")
                 ? get<GitHubConnection>("api/github-auth").catch(() => null)
                 : skip,
-              want.has("clones") ? get<Repository[]>("api/repositories") : skip,
+              want.has("clones")
+                ? get<Repository[]>("api/repositories").catch((e) => {
+                    repositoriesFailure = errorText(e);
+                    return null;
+                  })
+                : skip,
               want.has("clones") ? get<FoundClones>("api/clones/found").catch(() => null) : skip,
               // An older daemon (404) has no groups; another failure is kept
               // apart, so it is not taken for a group that is gone.
@@ -672,8 +689,10 @@ function Workspace({ url }: { url: UrlState }) {
             ]);
             if (signal.aborted) return;
             if (repos !== undefined) {
+              setClonesError(repositoriesFailure);
               setClones(repos);
-              setPicked(Array.isArray(repositories) ? repositories : []);
+              if (repositoriesFailure) failedParts.current.add("clones");
+              else setPicked(Array.isArray(repositories) ? repositories : []);
             }
             if (Array.isArray(found?.attached)) {
               const keys = found.attached.map((a) => `${a.repository}:${a.at}`);
@@ -714,7 +733,7 @@ function Workspace({ url }: { url: UrlState }) {
               setDefaults(settings);
               setGitHub(connection ?? null);
             }
-            setError("");
+            setError(repositoriesFailure);
             if (want.has("index") || want.has("discovery")) setUpdatedAt(Date.now());
             // The pull request and group pages read their documents again only
             // when the index was read, not for a job's progress alone (a group
@@ -723,6 +742,7 @@ function Workspace({ url }: { url: UrlState }) {
           } catch (e) {
             if (!signal.aborted) {
               setError(errorText(e));
+              if (want.has("clones")) setClonesError(errorText(e));
               for (const part of want) failedParts.current.add(part);
             }
           } finally {
@@ -1090,6 +1110,11 @@ function Workspace({ url }: { url: UrlState }) {
   // reads, so what changes meanwhile is counted on coming back.
   const pullPage = page === "inbox" || page === "pulls";
   const openGroup = pullPage && groupId ? groups.find((group) => group.id === groupId) : undefined;
+  // A group page the list does not hold reads its group alone: a unit no
+  // longer shown keeps its saved reviews readable, also while the list
+  // cannot be read.
+  const listedGroup = groupId ? groups.find((group) => group.id === groupId) : undefined;
+  const unlisted = useUnlistedGroup(groupId && !listedGroup && !loading ? groupId : "", revision);
   const activity = usePullActivity(
     snapshot.entries,
     conversations.loaded && !conversations.error ? conversations.list : null,
@@ -1335,6 +1360,11 @@ function Workspace({ url }: { url: UrlState }) {
       ...rates.filter((r) => r.error).map((r) => r.repository),
     ]),
   ];
+  // When GitHub was last read for each of them, for Pull requests' bar.
+  const unsyncedSince = unsynced.map((repository) => {
+    const at = Date.parse(rates.find((r) => r.repository === repository)?.fetched_at ?? "");
+    return { repository, at: at > 0 ? at : null };
+  });
   // A failed refresh is already in the notice above.
   const limited = rates.filter((r) => !r.error && r.rate.remaining === 0);
   // Reads the repositories' pull requests from GitHub at once rather than
@@ -1442,9 +1472,11 @@ function Workspace({ url }: { url: UrlState }) {
   const retryRead = () => reload({ restart: true });
   // The pages that show what the first read brought: when it failed they say
   // so, once, rather than wait for it or call themselves empty.
+  // Repositories, which only the repositories' read fills, says so too while
+  // that read fails and none were read.
   const readFailed =
     Boolean(error) &&
-    revision === 0 &&
+    (revision === 0 || (page === "repositories" && Boolean(clonesError) && picked.length === 0)) &&
     !inboxPage &&
     !["settings", "diagnostics", "sessions", "timeline", "analytics"].includes(page);
   const hasRepositories = picked.length > 0 || clones.length > 0;
@@ -1598,7 +1630,11 @@ function Workspace({ url }: { url: UrlState }) {
       }),
       ...groups.map((group) => ({
         id: `group:${group.id}`,
-        kind: group.unit ? ("Review unit" as const) : ("Review group" as const),
+        kind: group.unit
+          ? ("Review unit" as const)
+          : group.stack
+            ? ("Stack" as const)
+            : ("Review group" as const),
         label: group.name,
         detail: group.repository,
         href: appURL(`?group=${encodeURIComponent(group.id)}`),
@@ -1847,7 +1883,7 @@ function Workspace({ url }: { url: UrlState }) {
               </Alert>
             </div>
           ) : null}
-          {groupsError && groupId && groups.some((g) => g.id === groupId) ? (
+          {groupsError && groupId && (listedGroup ?? unlisted.group) ? (
             <Alert>
               Couldn't read the review groups again: {groupsError} <RetryButton onClick={reload} />
             </Alert>
@@ -1863,22 +1899,25 @@ function Workspace({ url }: { url: UrlState }) {
               </div>
             </section>
           ) : page === "repositories" && openRepository ? (
-            <RepositoryPage
-              name={openRepository}
-              repositories={picked}
-              loading={loading && revision === 0}
-              automatic={automatic}
-              changed={reload}
-              section={repositorySection(url.search.get("section"))}
-              setSection={(section) =>
-                url.update((current) => {
-                  if (section === "reviews") current.delete("section");
-                  else current.set("section", section);
-                  return current;
-                })
-              }
-              Link={LocalLink}
-            />
+            // Its Reviews section follows the global data extraction settings.
+            <DecisionsRevision.Provider value={decisionsTick}>
+              <RepositoryPage
+                name={openRepository}
+                repositories={picked}
+                loading={loading && revision === 0}
+                automatic={automatic}
+                changed={reload}
+                section={repositorySection(url.search.get("section"))}
+                setSection={(section) =>
+                  url.update((current) => {
+                    if (section === "reviews") current.delete("section");
+                    else current.set("section", section);
+                    return current;
+                  })
+                }
+                Link={LocalLink}
+              />
+            </DecisionsRevision.Provider>
           ) : page === "repositories" ? (
             <RepositoriesPage
               repositories={picked}
@@ -1929,6 +1968,11 @@ function Workspace({ url }: { url: UrlState }) {
               codexTrust={codexTrust}
               commandLine={commandLine}
               updates={appUpdates}
+              repositories={picked}
+              repositoriesLoading={loading}
+              repositoriesError={clonesError}
+              decisionsRevision={decisionsTick}
+              Link={LocalLink}
             />
           ) : page === "sessions" && openSession ? (
             <SessionTranscriptPage
@@ -2069,7 +2113,7 @@ function Workspace({ url }: { url: UrlState }) {
             <ManageInboxesPage {...inboxPageProps} />
           ) : groupId ? (
             (() => {
-              const group = groups.find((g) => g.id === groupId);
+              const group = listedGroup ?? unlisted.group;
               return group ? (
                 // A unit's page reads its members again on the decisions
                 // event, as the pull request page's "Part of" does.
@@ -2085,6 +2129,16 @@ function Workspace({ url }: { url: UrlState }) {
                     revision={revision}
                     changed={reload}
                     others={groups}
+                    // The global switch stops every repository's.
+                    automatic={
+                      automatic
+                        ? automatic.enabled &&
+                          Boolean(
+                            automatic.repositories.find((r) => r.repository === group.repository)
+                              ?.enabled,
+                          )
+                        : undefined
+                    }
                     refresh={(press) =>
                       refreshFrom(
                         [
@@ -2100,13 +2154,17 @@ function Workspace({ url }: { url: UrlState }) {
                     }
                   />
                 </DecisionsRevision.Provider>
-              ) : loading ? (
+              ) : loading || unlisted.group === undefined ? (
                 <LoadingStatus block>Loading review group…</LoadingStatus>
-              ) : groupsError ? (
+              ) : unlisted.error ? (
                 <section>
                   <PageBar title="Review group" />
                   <div className="local-page-body">
-                    <ReadFailed what="the review group" message={groupsError} retry={retryRead} />
+                    <ReadFailed
+                      what="the review group"
+                      message={unlisted.error}
+                      retry={unlisted.retry}
+                    />
                   </div>
                 </section>
               ) : (
@@ -2175,7 +2233,7 @@ function Workspace({ url }: { url: UrlState }) {
                     g.members.includes(selectedEntry.pull_request.number),
                 )}
                 unitApprovals={Object.fromEntries(
-                  groups.flatMap((g) => (g.unit?.approved ? [[g.id, g.unit.approved]] : [])),
+                  groups.flatMap((g) => (g.unit ? [[g.id, g.unit]] : [])),
                 )}
                 generate={() => void generate([selectedEntry], "single")}
                 automatic={automatic}
@@ -2242,7 +2300,11 @@ function Workspace({ url }: { url: UrlState }) {
                 title="Pull requests"
                 actions={
                   <>
-                    <UpdatedAgo at={updatedAt} busy={loading || refreshing > 0} />
+                    <UpdatedAgo
+                      at={updatedAt}
+                      busy={loading || refreshing > 0}
+                      failing={unsyncedSince}
+                    />
                     <button
                       type="button"
                       aria-label="Keyboard shortcuts"
@@ -2887,6 +2949,8 @@ function jobPRTitle(entries: Entry[], job: Job | undefined) {
 /** How a job is named to assistive technology and in its menu. */
 function jobLabel(job: Job) {
   if (job.kind === "feature_build") return `Feature build of ${job.repository}`;
+  if (job.group && job.kind === "details")
+    return `${jobName(job)}, ${job.unit ? "review unit" : "review group"}`;
   if (job.group)
     return `${job.unit ? "Review unit" : "Review group"} ${job.group_name || job.group}`;
   return `${jobName(job)} of ${job.repository} #${job.pr}`;
@@ -2959,7 +3023,7 @@ function JobRow({
         </p>
         {job.reason ? (
           <p role="status" className="local-job-meta">
-            {jobReasonText(job.reason, job.kind)}
+            {jobReasonText(job.reason, job.kind, job.unit)}
           </p>
         ) : null}
         {keptReview(job) && summaryLead(job.summary) ? (
@@ -2973,7 +3037,15 @@ function JobRow({
         {job.kind === "fix" ? <FixDetails job={job} /> : null}
       </div>
       <JobTiming job={job} />
-      <span className="local-job-figure">{formatCount(job.tokens)} tokens</span>
+      <span className="local-job-figure">
+        <span>{formatCount(job.tokens)} tokens</span>
+        {job.actual_cost_usd != null ? <span>{formatUSD(job.actual_cost_usd)}</span> : null}
+        {jobModel(job) ? (
+          <span className="local-job-model" title={jobModel(job)}>
+            {modelName(jobModel(job))}
+          </span>
+        ) : null}
+      </span>
       <div className="local-job-actions">{actions}</div>
       {usage ? (
         <div className="local-job-usage">
@@ -2989,8 +3061,11 @@ function JobRow({
   );
 }
 
+/** Repositories in words: up to three by name ("acme/a and acme/b"), more
+ *  counted. */
 function repositoryList(names: string[]) {
-  return names.length === 1 ? names[0] : `${names.length} repositories`;
+  if (names.length > 3) return `${names.length} repositories`;
+  return names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 function syncNotice(github: GitHubConnection | null, repositories: string[]) {

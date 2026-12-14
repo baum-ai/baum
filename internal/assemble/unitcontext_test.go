@@ -20,7 +20,7 @@ import (
 
 type unitsOf map[int][]reviewgroups.Unit
 
-func (u unitsOf) UnitsOfPullRequest(_ context.Context, _ string, number int) ([]reviewgroups.Unit, error) {
+func (u unitsOf) ChosenOfPullRequest(_ context.Context, _ string, number int) ([]reviewgroups.Unit, error) {
 	return u[number], nil
 }
 
@@ -205,5 +205,70 @@ func TestUnitContextSaysWhatAStackOnDoneWorkMeans(t *testing.T) {
 	flat := text([]reviewindex.Entry{pr(11, "OPEN", "main", "paul/c")}, reviewgroups.Unit{ID: "u", Kind: reviewgroups.KindFix}, bundle.PullRequest{Number: 10, BaseRef: "main", HeadRef: "paul/b"})
 	if strings.Contains(flat, "base branch") || !strings.Contains(flat, "- #11 (open), titled:\n> Part 11\n  Not reviewed.\n") {
 		t.Errorf("a shared base is said with nothing stacked:\n%s", flat)
+	}
+}
+
+// A sibling further down or up a stack, through pull requests outside the
+// unit, is named with the pull requests between and the merge order; a
+// cycle of branches ends the walk.
+func TestUnitContextFollowsAStackThroughOtherPullRequests(t *testing.T) {
+	pr := func(number int, state, base, head string) reviewindex.Entry {
+		return reviewindex.Entry{PullRequest: discovery.PullRequest{Repository: "o/r", Number: number, Title: "Part " + strconv.Itoa(number), State: state, BaseRef: base, HeadRef: head}}
+	}
+	unit := reviewgroups.Unit{ID: "u", Kind: reviewgroups.KindFeature}
+	for _, n := range []int{1587, 1576, 1582, 1590, 1600} {
+		unit.Members = append(unit.Members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(n)})
+	}
+	u := &assemble.UnitContext{Units: unitsOf{1587: {unit}}, Index: func(context.Context) (reviewindex.Snapshot, error) {
+		return reviewindex.Snapshot{Entries: []reviewindex.Entry{
+			pr(1587, "OPEN", "b1585", "b1587"),
+			pr(1585, "OPEN", "b1584", "b1585"),
+			pr(1584, "OPEN", "b1582", "b1584"),
+			pr(1582, "OPEN", "b1576", "b1582"),
+			pr(1576, "OPEN", "main", "b1576"),
+			// Above this one, through #1589.
+			pr(1589, "OPEN", "b1587", "b1589"),
+			pr(1590, "OPEN", "b1589", "b1590"),
+			// Branches in a cycle, never reaching this one.
+			pr(1598, "OPEN", "b1599", "b1598"),
+			pr(1599, "OPEN", "b1598", "b1599"),
+			pr(1600, "OPEN", "b1598", "b1600"),
+		}}, nil
+	}}
+	text := u.Text(context.Background(), "o/r", &bundle.Bundle{PullRequest: bundle.PullRequest{Number: 1587, BaseRef: "b1585", HeadRef: "b1587"}})
+	for _, want := range []string{
+		"- #1576 (open), titled:\n> Part 1576\n  This pull request is stacked on #1576 through #1582, #1584 and #1585: #1576 merges first.\n",
+		"- #1582 (open), titled:\n> Part 1582\n  This pull request is stacked on #1582 through #1584 and #1585: #1582 merges first.\n",
+		"- #1590 (open), titled:\n> Part 1590\n  #1590 is stacked on this pull request through #1589: this pull request merges first.\n",
+		"- #1600 (open), titled:\n> Part 1600\n  Not reviewed.\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+}
+
+// A pull request whose chosen unit holds it alone is in no unit the app
+// shows, yet its review still reads that unit's intent and issues.
+func TestUnitContextReadsAUnitOfOnePullRequest(t *testing.T) {
+	ctx := context.Background()
+	units, err := reviewgroups.Open(filepath.Join(appdbtest.TempDir(t), "groups.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = units.Close() })
+	if _, err := units.ReplaceUnits(ctx, "o/r", "issue", []reviewgroups.Unit{{Kind: reviewgroups.KindFix, Title: "Fix login", Intent: "Login fails on Safari.",
+		Members: []reviewgroups.Member{{Ref: reviewgroups.PullRequestRef(10)}, {Ref: reviewgroups.Ref{Type: reviewgroups.MemberLinearIssue, ID: "WID-1"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if shown, err := units.UnitsOfPullRequest(ctx, "o/r", 10); err != nil || len(shown) != 0 {
+		t.Fatalf("units shown for #10: %v %v", shown, err)
+	}
+	source := &issues{}
+	text := (&assemble.UnitContext{Units: units, Linear: source}).Text(ctx, "o/r", &bundle.Bundle{PullRequest: bundle.PullRequest{Number: 10}})
+	for _, want := range []string{"## A unit (fix)", "> Fix login\n", "> Login fails on Safari.\n", "- WID-1:\n> Videos in reviews\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
 	}
 }

@@ -95,9 +95,15 @@ func (h *API) lifetime() context.Context {
 type View struct {
 	Group
 	Summary
-	Outdated bool       `json:"outdated"`
+	Outdated bool `json:"outdated"`
+	// Approved are a group's or a stack's members the reader approved at
+	// their current head (approvedOf); a unit's are Unit.Approved.
+	Approved []int      `json:"approved,omitempty"`
 	Overview *Overview  `json:"overview,omitempty"`
 	Unit     *UnitAbout `json:"unit,omitempty"`
+	// ReadOnly is a unit no longer shown (Store.Saved): its page shows its
+	// saved reviews and changes nothing.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // UnitAbout is what a review unit's view adds to a group's: its kind, intent
@@ -109,35 +115,53 @@ type UnitAbout struct {
 	// Commits counts its commits without a pull request.
 	Commits int `json:"commits"`
 	// Merged and Closed are its pull requests that merged or closed
-	// unmerged, and Approved its open ones the reader approved at their
-	// current head: what is left to review is the rest.
+	// unmerged, Unread its merged ones without a saved review, which its
+	// review does not read and which count toward no unit (Unit.isUnit),
+	// Approved its open ones the reader approved at their current
+	// head and Own the reader's own open ones not approved (SkipOwn): what
+	// is left to review is the rest.
 	Merged   []int `json:"merged"`
 	Closed   []int `json:"closed"`
+	Unread   []int `json:"unread"`
 	Approved []int `json:"approved"`
+	Own      []int `json:"own"`
 }
 
 // unitView is a review unit's view as a group with summary: states are its
-// members' states (memberStates) and records the review records
-// (reviewRecords).
-func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record) View {
-	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Approved: []int{}}
-	closed := map[int]bool{}
+// members' states (memberStates), records the review records
+// (reviewRecords), own the reader's pull requests (Authored) and reviewed
+// those with a saved review (savedReviews; nil when not known).
+func unitView(g Group, u Unit, summary Summary, current map[int]string, states map[int]string, records map[string]uistate.Record, own, reviewed map[int]bool) View {
+	about := &UnitAbout{Kind: u.Kind, Intent: u.Intent, Scoper: u.Scoper, Commits: len(u.Commits()), Merged: []int{}, Closed: []int{}, Unread: []int{}, Approved: []int{}, Own: []int{}}
+	// verdicts are the open members with a known head, by what the reader
+	// did about each (UnitOutdated).
+	closed, verdicts := map[int]bool{}, map[int]string{}
 	for _, n := range g.Members {
 		switch states[n] {
 		case StateMerged:
 			about.Merged = append(about.Merged, n)
+			if reviewed != nil && !reviewed[n] {
+				about.Unread = append(about.Unread, n)
+			}
 		case StateClosed:
 			about.Closed = append(about.Closed, n)
 			closed[n] = true
 		default:
-			if approvedAt(records[reviewKey(g.Repository, n)].Value, current[n]) {
+			if current[n] == "" {
+				break
+			}
+			verdicts[n] = memberVerdict(records[reviewKey(g.Repository, n)].Value, current[n], own[n])
+			switch verdicts[n] {
+			case SkipApproved:
 				about.Approved = append(about.Approved, n)
+			case SkipOwn:
+				about.Own = append(about.Own, n)
 			}
 		}
 	}
 	// A commit that joined or left since the version outdates it too.
 	commits := len(summary.Reviewed) > 0 && !sameSet(u.Commits(), summary.ReviewedCommits)
-	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current, closed), Unit: about}
+	return View{Group: g, Summary: summary, Outdated: commits || UnitOutdated(g.Members, summary.Reviewed, current, closed, verdicts, summary.ReviewedApproved), Unit: about}
 }
 
 const maxPatchReads = 4
@@ -244,6 +268,23 @@ func heads(snapshot reviewindex.Snapshot) map[string]map[int]string {
 	return out
 }
 
+// Authored are the reader's own pull requests the review index lists, by
+// repository: a unit approval leaves them (SkipOwn).
+func Authored(snapshot reviewindex.Snapshot) map[string]map[int]bool {
+	out := map[string]map[int]bool{}
+	for _, entry := range snapshot.Entries {
+		if !entry.PullRequest.AuthoredByMe {
+			continue
+		}
+		repository := strings.ToLower(entry.PullRequest.Repository)
+		if out[repository] == nil {
+			out[repository] = map[int]bool{}
+		}
+		out[repository][entry.PullRequest.Number] = true
+	}
+	return out
+}
+
 // memberStates are a repository's pull requests' states ("open", "merged"
 // or "closed"), as Facts reads them; none without Facts or when it fails,
 // since they only mark a unit review outdated and count a unit's done work.
@@ -263,6 +304,20 @@ func (h *API) memberStates(ctx context.Context, repository string, pulls []int) 
 	return out
 }
 
+// savedReviews are a repository's pull requests with a saved review
+// (Store.Reviewed); nil when that is not known.
+func (h *API) savedReviews(ctx context.Context, repository string) map[int]bool {
+	if h.Store.Reviewed == nil {
+		return nil
+	}
+	reviewed, err := h.Store.Reviewed(ctx, repository)
+	if err != nil {
+		slog.Debug("review groups: read saved reviews", "repository", repository, "error", err)
+		return nil
+	}
+	return reviewed
+}
+
 // reviewRecords are the pull requests' review records by key; none without
 // Reviews or when they cannot be read, since they only count a unit's
 // approved members.
@@ -277,6 +332,18 @@ func (h *API) reviewRecords() map[string]uistate.Record {
 	return records
 }
 
+// approvedOf are those of a repository's pull requests the reader approved
+// at their current head, by their review records.
+func approvedOf(repository string, pulls []int, current map[int]string, records map[string]uistate.Record) []int {
+	var out []int
+	for _, n := range pulls {
+		if approvedAt(records[reviewKey(repository, n)].Value, current[n]) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // view answers one group. A stack group's combined review versions, which
 // releases before stack overviews wrote, stay stored but are not reported.
 // unit is the review unit g is, as Reviewable reads it; nil for a group.
@@ -286,23 +353,25 @@ func (h *API) view(ctx context.Context, g Group, unit *Unit, snapshot reviewinde
 		if err != nil {
 			return View{}, err
 		}
-		return stackView(g, snapshot, summary), nil
+		return stackView(g, snapshot, summary, h.reviewRecords()), nil
 	}
 	summary, err := h.Store.Summary(ctx, g.ID)
 	if err != nil {
 		return View{}, err
 	}
+	current := heads(snapshot)[g.Repository]
 	if unit != nil {
-		return unitView(g, *unit, summary, heads(snapshot)[g.Repository], h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords()), nil
+		return unitView(g, *unit, summary, current, h.memberStates(ctx, g.Repository, g.Members), h.reviewRecords(), Authored(snapshot)[g.Repository], h.savedReviews(ctx, g.Repository)), nil
 	}
-	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, heads(snapshot)[g.Repository])}, nil
+	return View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current), Approved: approvedOf(g.Repository, g.Members, current, h.reviewRecords())}, nil
 }
 
 // stackView is a stack group's view: its overview from the members' saved
-// reviews and its summary, and no combined review.
-func stackView(g Group, snapshot reviewindex.Snapshot, summary *StackSummary) View {
+// reviews and its summary, the members the reader approved (records), and
+// no combined review.
+func stackView(g Group, snapshot reviewindex.Snapshot, summary *StackSummary, records map[string]uistate.Record) View {
 	o, risk := overview(g, memberReviews(g, snapshot), summary)
-	return View{Group: g, Summary: Summary{Reviewed: []ReviewedMember{}, RiskScore: risk}, Overview: &o}
+	return View{Group: g, Summary: Summary{Reviewed: []ReviewedMember{}, RiskScore: risk}, Overview: &o, Approved: approvedOf(g.Repository, g.Members, heads(snapshot)[g.Repository], records)}
 }
 
 func (h *API) list(w http.ResponseWriter, r *http.Request) {
@@ -322,7 +391,8 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snapshot := h.snapshot(r.Context())
-	current := heads(snapshot)
+	current, own := heads(snapshot), Authored(snapshot)
+	records := h.reviewRecords()
 	views := make([]View, 0, len(groups))
 	for _, g := range groups {
 		if g.Stack {
@@ -330,14 +400,14 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 			if stored, ok := stackSummaries[g.ID]; ok {
 				summary = &stored
 			}
-			views = append(views, stackView(g, snapshot, summary))
+			views = append(views, stackView(g, snapshot, summary, records))
 			continue
 		}
 		summary, ok := summaries[g.ID]
 		if !ok {
 			summary = Summary{Reviewed: []ReviewedMember{}}
 		}
-		views = append(views, View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current[g.Repository])})
+		views = append(views, View{Group: g, Summary: summary, Outdated: Outdated(g.Members, summary.Reviewed, current[g.Repository]), Approved: approvedOf(g.Repository, g.Members, current[g.Repository], records)})
 	}
 	// Review units follow the groups, as Reviewable reads them: those with a
 	// pull request the index lists, open or saved, so the list keeps to
@@ -364,27 +434,26 @@ func (h *API) list(w http.ResponseWriter, r *http.Request) {
 			pulls[g.Repository] = append(pulls[g.Repository], g.Members...)
 		}
 	}
-	// The members' states, read once per repository, and the review
-	// records once.
-	states := map[string]map[int]string{}
+	// The members' states, read once per repository.
+	states, reviewed := map[string]map[int]string{}, map[string]map[int]bool{}
 	for repository, numbers := range pulls {
 		slices.Sort(numbers)
 		states[repository] = h.memberStates(r.Context(), repository, slices.Compact(numbers))
+		reviewed[repository] = h.savedReviews(r.Context(), repository)
 	}
-	records := h.reviewRecords()
 	for _, u := range shown {
 		g := u.Group()
 		summary, ok := summaries[g.ID]
 		if !ok {
 			summary = Summary{Reviewed: []ReviewedMember{}}
 		}
-		views = append(views, unitView(g, u, summary, current[g.Repository], states[g.Repository], records))
+		views = append(views, unitView(g, u, summary, current[g.Repository], states[g.Repository], records, own[g.Repository], reviewed[g.Repository]))
 	}
 	respond(w, http.StatusOK, map[string]any{"available": true, "groups": views})
 }
 
 func (h *API) get(w http.ResponseWriter, r *http.Request) {
-	g, unit, err := h.Store.Reviewable(r.Context(), r.PathValue("id"))
+	g, unit, saved, err := h.readable(r.Context(), r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -394,7 +463,20 @@ func (h *API) get(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	v.ReadOnly = saved
 	respond(w, http.StatusOK, v)
+}
+
+// readable reads what the routes that read a group's page and saved
+// reviews answer: a group or a shown unit (Reviewable), else a unit no
+// longer shown with saved versions (Store.Saved, saved true).
+func (h *API) readable(ctx context.Context, id string) (Group, *Unit, bool, error) {
+	g, unit, err := h.Store.Reviewable(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		g, unit, err = h.Store.Saved(ctx, id)
+		return g, unit, err == nil, err
+	}
+	return g, unit, false, err
 }
 
 // pickedRepository is the registry's identity of a picked repository, by
@@ -629,7 +711,7 @@ func (h *API) remove(w http.ResponseWriter, r *http.Request) {
 
 func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	g, _, err := h.Store.Reviewable(r.Context(), id)
+	g, _, _, err := h.readable(r.Context(), id)
 	if err != nil {
 		fail(w, err)
 		return
@@ -653,7 +735,7 @@ func (h *API) versions(w http.ResponseWriter, r *http.Request) {
 // to read.
 func (h *API) version(w http.ResponseWriter, r *http.Request) (Group, store.Version, bool) {
 	id := r.PathValue("id")
-	g, _, err := h.Store.Reviewable(r.Context(), id)
+	g, _, _, err := h.readable(r.Context(), id)
 	if err == nil && g.Stack {
 		err = ErrStackOverview
 	}

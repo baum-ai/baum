@@ -200,7 +200,9 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 		if strings.Contains(genErr.Error(), agent.GenerationBudgetExceededReason("")) {
 			return result, fail(CategoryBudget, genErr)
 		}
-		if errors.Is(genErr, orchestrate.ErrMapFailed) && (strings.Contains(genErr.Error(), agent.ReasonValidationRejected) || strings.Contains(genErr.Error(), "no reply was accepted")) {
+		// A map the provider refused to sign in for is the backend's
+		// failure, as any other stage's is: signing in again fixes it.
+		if errors.Is(genErr, orchestrate.ErrMapFailed) && !agent.SignInRejected(genErr) && (strings.Contains(genErr.Error(), agent.ReasonValidationRejected) || strings.Contains(genErr.Error(), "no reply was accepted")) {
 			return result, fail(CategoryValidation, genErr)
 		}
 		category, cause := classify(ctx, runCtx, genErr)

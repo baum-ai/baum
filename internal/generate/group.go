@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
-	"unicode"
 
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/assemble"
@@ -172,21 +170,14 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 	return merged.Result, groupDecorator(stack, merged.HunkMembers), merged.HunkMembers, nil
 }
 
-// stackTitle is a name as a stack title: on one line and cut to a title's
-// length, or "Review unit" when nothing is left.
+// stackTitle is a name as a stack title: on one line and cut at a word to a
+// title's length, or "Review unit" when nothing is left.
 func stackTitle(name string) string {
-	title := strings.Join(strings.FieldsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
-	if runes := []rune(title); len(runes) > maxStackTitle {
-		title = strings.TrimSpace(string(runes[:maxStackTitle]))
+	if title := reviewgroups.ShortTitle(name); title != "" {
+		return title
 	}
-	if title == "" {
-		return "Review unit"
-	}
-	return title
+	return "Review unit"
 }
-
-// maxStackTitle is the schema's bound on a stack title.
-const maxStackTitle = 80
 
 type documentStack struct {
 	Title   string        `json:"title"`

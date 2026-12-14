@@ -81,6 +81,11 @@ func EditPreferences(p repos.Preferences, input PreferencesInput) (repos.Prefere
 				return p, err
 			}
 			next.FixBackend = &backend
+			// Another agent drops the model and effort chosen for the last
+			// one, unless the change names them.
+			if p.FixBackend == nil || *p.FixBackend != backend {
+				next.FixModel, next.FixEffort = nil, nil
+			}
 		}
 	}
 	if input.FixModel != nil {
@@ -101,6 +106,9 @@ func EditPreferences(p repos.Preferences, input PreferencesInput) (repos.Prefere
 				return p, err
 			}
 			next.UnitBackend = &backend
+			if p.UnitBackend == nil || *p.UnitBackend != backend {
+				next.UnitModel, next.UnitEffort = nil, nil
+			}
 		}
 	}
 	if input.UnitModel != nil {

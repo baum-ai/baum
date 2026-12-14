@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -282,5 +283,32 @@ func TestLookupIssuesDoesNotHoldTheProviderDuringARequest(t *testing.T) {
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Only a request to Linear that failed leaves a key failed, for the page to
+// read again: a key Linear does not know (a title naming UTF-8) is not, nor
+// is any key while Linear is not connected, and reads at once do not race.
+func TestReadIssuesFailedReportsOnlyFailedRequests(t *testing.T) {
+	if found, failed := New(t.Context(), "public").ReadIssuesFailed(t.Context(), []string{"UTF-8", "WID-1"}); len(found) != 0 || len(failed) != 0 {
+		t.Fatalf("not connected: found %v, failed %v", found, failed)
+	}
+	p := connected(t)
+	fakeLinear(t, p, 0, map[string]string{
+		"WID-1": `{"data":{"issue":{"identifier":"WID-1","title":"Add units","description":"","url":"https://linear.app/acme/issue/WID-1","state":{"name":"Todo"},"project":null}}}`,
+	})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if found, failed := p.ReadIssuesFailed(t.Context(), []string{"utf-8", "WID-1"}); len(found) != 1 || len(failed) != 0 {
+				t.Errorf("found %v, failed %v", found, failed)
+			}
+		})
+	}
+	wg.Wait()
+	down := connected(t)
+	fakeLinear(t, down, http.StatusBadGateway, nil)
+	if found, failed := down.ReadIssuesFailed(t.Context(), []string{"WID-2", "wid-2"}); len(found) != 0 || !reflect.DeepEqual(failed, []string{"WID-2"}) {
+		t.Fatalf("failed request: found %v, failed %v", found, failed)
 	}
 }

@@ -963,6 +963,11 @@ const ReasonNeedsClone = "needs_clone"
 // sign-in, which only signing in again in the agent fixes.
 const ReasonSignedOut = "signed_out"
 
+// ReasonPromptsChanged is a retry of a version's details that stood down
+// because the review prompts changed since the version: only generating the
+// review again uses them.
+const ReasonPromptsChanged = "prompts_changed"
+
 // ErrIsolationRequired is a direct generation that includes a fork or an
 // author without known write access, which needs its own confirmation.
 var ErrIsolationRequired = errors.New("isolation confirmation required")
@@ -1321,8 +1326,8 @@ func (q *Queue) SubmitConfirmed(ctx context.Context, estimateID string, c Confir
 			q.mark(j.ID)
 			changes = append(changes, *j)
 		}
-		if p.Kind == "" && p.Group == "" {
-			superseded, running := q.supersedeDetails(p.Repository, p.PR, p.HeadSHA)
+		if p.Kind == "" {
+			superseded, running := q.supersedeDetails(p)
 			changes, stop = append(changes, superseded...), append(stop, running...)
 		}
 		now := time.Now().UTC()
@@ -1414,16 +1419,17 @@ func (q *Queue) Seen(jobID string) (Job, error) {
 	return Job{}, os.ErrNotExist
 }
 
-// supersedeDetails cancels, as superseded, the queued retries of the pull
-// request's section details (KindDetails) at a head other than head, which a
-// review of head replaces, and returns them with the running ones, which
-// stopSuperseded stops once the caller has saved. The caller holds mu.
-func (q *Queue) supersedeDetails(repository string, pr int, head string) ([]Job, []string) {
+// supersedeDetails cancels, as superseded, the queued retries of the
+// section details (KindDetails) of the pull request or group review prepares,
+// at another head (for a group, other members or heads), which that review
+// replaces, and returns them with the running ones, which stopSuperseded
+// stops once the caller has saved. The caller holds mu.
+func (q *Queue) supersedeDetails(review Prepared) ([]Job, []string) {
 	var cancelled []Job
 	var running []string
 	for i := range q.jobs {
 		j := &q.jobs[i]
-		if j.Kind != KindDetails || !strings.EqualFold(j.Repository, repository) || j.PR != pr || j.HeadSHA == head {
+		if j.Kind != KindDetails || !strings.EqualFold(j.Repository, review.Repository) || j.PR != review.PR || j.Group != review.Group || (j.HeadSHA == review.HeadSHA && j.Members == review.Members) {
 			continue
 		}
 		switch j.State {
@@ -1719,6 +1725,8 @@ func (q *Queue) worker() {
 					current.Reason = "internal"
 				case current.Reason == string(generate.CategoryBackend) && agent.SignInRejected(err):
 					current.Reason = ReasonSignedOut
+				case errors.Is(err, generate.ErrPromptsChanged):
+					current.Reason = ReasonPromptsChanged
 				}
 				var failure *generate.Error
 				if errors.As(err, &failure) {

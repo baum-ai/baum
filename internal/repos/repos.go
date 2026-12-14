@@ -72,12 +72,25 @@ const UnitScoperSession = "session"
 
 // UnitScopers are the review unit scopers a repository can turn on. Stacks
 // and a person's groups are units of their own scopers, which are always on.
-var UnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project", "time_window", "feature"}
+var UnitScopers = []string{UnitScoperSession, "issue", "project", "time_window", "feature"}
 
 // DefaultUnitScopers are the scopers a repository runs until its settings
-// list them: agent sessions and Linear issues and projects. Sprints and
-// features group loosely, so a person turns them on.
-var DefaultUnitScopers = []string{UnitScoperSession, "linear_issue", "linear_project"}
+// list them: agent sessions and the issue tracker's issues and projects.
+// Sprints and features group loosely, so a person turns them on.
+var DefaultUnitScopers = []string{UnitScoperSession, "issue", "project"}
+
+// RenamedUnitScopers are the current names of review unit scopers by their
+// earlier ones, which an older app sends and an older baum stored.
+var RenamedUnitScopers = map[string]string{"linear_issue": "issue", "linear_project": "project"}
+
+// CurrentUnitScoper is a scoper's current name: name, or what it was
+// renamed to (RenamedUnitScopers).
+func CurrentUnitScoper(name string) string {
+	if current, ok := RenamedUnitScopers[name]; ok {
+		return current
+	}
+	return name
+}
 
 // DefaultUnitWindowDays is the time-window scoper's window length without
 // Linear cycles: two weeks, a common sprint. It is one to four weeks, as
@@ -90,15 +103,15 @@ const (
 
 // Scopers are the review unit scopers the settings turn on, in the order
 // of UnitScopers: DefaultUnitScopers unless UnitScopers lists them, and
-// an older app's UnitScoper. A Linear one runs only while Linear is
-// connected.
+// an older app's UnitScoper. An issue scoper runs only while the issue
+// tracker (Linear) is connected.
 func (s Settings) Scopers() []string {
 	on := s.UnitScopers
 	if on == nil {
 		on = DefaultUnitScopers
 	}
 	return slices.DeleteFunc(slices.Clone(UnitScopers), func(name string) bool {
-		return name != s.UnitScoper && !slices.Contains(on, name)
+		return name != CurrentUnitScoper(s.UnitScoper) && !slices.ContainsFunc(on, func(n string) bool { return CurrentUnitScoper(n) == name })
 	})
 }
 
@@ -879,6 +892,9 @@ func Open(path string) (*Registry, error) {
 	_, e = db.Exec(`CREATE TABLE IF NOT EXISTS repositories(identity TEXT PRIMARY KEY,settings TEXT NOT NULL); CREATE TABLE IF NOT EXISTS clones(id TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE,common_dir TEXT NOT NULL,repository TEXT NOT NULL REFERENCES repositories(identity)); CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS picked(identity TEXT PRIMARY KEY REFERENCES repositories(identity) ON DELETE CASCADE); CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY,repository TEXT NOT NULL); CREATE TABLE IF NOT EXISTS prompt_overrides(repository TEXT NOT NULL,prompt_id TEXT NOT NULL,text TEXT NOT NULL,based_on TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(repository,prompt_id));`)
 
 	if e == nil {
+		e = migrateUnitScopers(db)
+	}
+	if e == nil {
 		e = loadAliases(db)
 	}
 	if e != nil {
@@ -886,6 +902,66 @@ func Open(path string) (*Registry, error) {
 		return nil, e
 	}
 	return &Registry{db: db}, nil
+}
+
+// migrateUnitScopers renames the review unit scopers repository settings
+// store under their earlier names (RenamedUnitScopers), leaving the rest of
+// the settings as stored. Settings already renamed are left alone, so it
+// changes each repository once.
+func migrateUnitScopers(db *sql.DB) error {
+	rows, e := db.Query(`SELECT identity, settings FROM repositories WHERE settings LIKE '%"linear!_%' ESCAPE '!'`)
+	if e != nil {
+		return e
+	}
+	type rename struct{ from, to string }
+	renamed := map[string]rename{}
+	for rows.Next() {
+		var identity, raw string
+		if e = rows.Scan(&identity, &raw); e != nil {
+			_ = rows.Close()
+			return e
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(raw), &fields) != nil {
+			continue
+		}
+		changed := false
+		var list []string
+		if json.Unmarshal(fields["unit_scopers"], &list) == nil {
+			for i, name := range list {
+				if current := CurrentUnitScoper(name); current != name {
+					list[i], changed = current, true
+				}
+			}
+			fields["unit_scopers"], _ = json.Marshal(list)
+		}
+		var one string
+		if json.Unmarshal(fields["unit_scoper"], &one) == nil {
+			if current := CurrentUnitScoper(one); current != one {
+				fields["unit_scoper"], _ = json.Marshal(current)
+				changed = true
+			}
+		}
+		if changed {
+			out, e := json.Marshal(fields)
+			if e != nil {
+				_ = rows.Close()
+				return e
+			}
+			renamed[identity] = rename{raw, string(out)}
+		}
+	}
+	if e = errors.Join(rows.Err(), rows.Close()); e != nil {
+		return e
+	}
+	// Only settings still as read, so a save in between is kept; its own
+	// names are current.
+	for identity, settings := range renamed {
+		if _, e = db.Exec(`UPDATE repositories SET settings=? WHERE identity=? AND settings=?`, settings.to, identity, settings.from); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // OpenReadOnly opens an existing registry only to list it. Unlike Open it

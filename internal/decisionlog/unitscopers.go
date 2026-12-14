@@ -5,16 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 
-	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
 )
 
 // UnitRunner scopes one repository's review units and saves them;
-// *SessionScoper and *LinearScoper are ones.
+// *SessionScoper and *IssueScoper are ones.
 type UnitRunner interface {
 	Run(ctx context.Context, repository string) error
 }
@@ -39,21 +40,58 @@ type UnitScopers struct {
 	// at its last refresh after a change, to tell what the next change
 	// turned on or changed.
 	seen map[string]seenSettings
+
+	// failed is what failed in each repository's scopers' last runs, by
+	// repository (lower case), then scoper (Failures). Its own lock, so
+	// reading it never waits on a run.
+	failedMu sync.Mutex
+	failed   map[string]map[string]string
+}
+
+// Failures returns the scopers of repository whose last run failed, with
+// what failed, by name; a run that succeeds, or skips an issue scoper while
+// the issue tracker is not connected, clears its scoper's.
+func (u *UnitScopers) Failures(repository string) map[string]string {
+	u.failedMu.Lock()
+	defer u.failedMu.Unlock()
+	return maps.Clone(u.failed[strings.ToLower(repository)])
+}
+
+// ran records how scoper name's run of repository went (Failures).
+func (u *UnitScopers) ran(repository, name string, err error) {
+	u.failedMu.Lock()
+	defer u.failedMu.Unlock()
+	repository = strings.ToLower(repository)
+	if err == nil || errors.Is(err, ErrTrackerNotConnected) {
+		delete(u.failed[repository], name)
+		return
+	}
+	if u.failed == nil {
+		u.failed = map[string]map[string]string{}
+	}
+	if u.failed[repository] == nil {
+		u.failed[repository] = map[string]string{}
+	}
+	u.failed[repository][name] = err.Error()
 }
 
 // seenSettings is what a refresh after a change records of a repository's
-// settings: the scopers it turns on and its sprint length.
+// settings: the scopers it turns on, its sprint length and whether its
+// session scope is on.
 type seenSettings struct {
 	scopers []string
 	window  int
+	scope   bool
 }
 
 // unitState is what a run reads of a repository under the lock: the
-// scopers its settings turn on, its units, and the scopers it turned on at
-// the last refresh after a change (known false before one).
+// scopers its settings turn on, whether its session scope is on, its units,
+// and the scopers it turned on at the last refresh after a change (known
+// false before one).
 type unitState struct {
 	enabled []string
 	window  int
+	scope   bool
 	units   []reviewgroups.Unit
 	seen    seenSettings
 	known   bool
@@ -103,7 +141,11 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 		return err
 	}
 	// A run that failed after saving its units still has them chosen among.
-	return errors.Join(runner.Run(ctx, repository), u.choose(ctx, repository, before))
+	err = runner.Run(ctx, repository)
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		u.ran(repository, name, err)
+	}
+	return errors.Join(err, u.choose(ctx, repository, before))
 }
 
 // run reads, under the lock, the scopers the repository turns on, runs
@@ -112,13 +154,17 @@ func (u *UnitScopers) RunScoper(ctx context.Context, repository, name string) er
 // after a change does, so another run in between hides no newly turned-on
 // scoper from it. Every run goes through it, so a settings change between reading
 // and removing cannot remove a scoper's units it turned on again. Then it
-// chooses among the units (reviewgroups.Choose). A Linear
-// scoper while Linear is not connected is skipped; a scoper that fails
-// otherwise, such as on a failed Linear request, keeps its units as they
+// chooses among the units (reviewgroups.Choose). An issue
+// scoper while the issue tracker is not connected is skipped; a scoper that
+// fails otherwise, such as on a failed tracker request, keeps its units as they
 // are, and the others still run.
 func (u *UnitScopers) run(ctx context.Context, repository string, record bool, due func(unitState) []string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	prefs, err := u.Registry.Preferences(ctx)
+	if err != nil {
+		return err
+	}
 	settings, _, err := u.Registry.RepositorySettings(ctx, repository)
 	if err != nil {
 		return err
@@ -129,13 +175,13 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 	if err != nil {
 		return err
 	}
-	state := unitState{enabled: settings.Scopers(), window: settings.UnitWindowDays, units: units}
+	state := unitState{enabled: settings.Scopers(), window: settings.UnitWindowDays, scope: settings.ScopeEnabled(prefs), units: units}
 	state.seen, state.known = u.seen[repository]
 	if record {
 		if u.seen == nil {
 			u.seen = map[string]seenSettings{}
 		}
-		u.seen[repository] = seenSettings{scopers: state.enabled, window: state.window}
+		u.seen[repository] = seenSettings{scopers: state.enabled, window: state.window, scope: state.scope}
 	}
 	var errs []error
 	for _, name := range due(state) {
@@ -143,8 +189,12 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 		if runner == nil {
 			continue
 		}
-		// Connecting Linear runs its scopers (the daemon's Refresh).
-		if err := runner.Run(ctx, repository); err != nil && !errors.Is(err, linear.ErrNotConnected) {
+		// Connecting the issue tracker runs its scopers (the daemon's Refresh).
+		err := runner.Run(ctx, repository)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			u.ran(repository, name, err)
+		}
+		if err != nil && !errors.Is(err, ErrTrackerNotConnected) {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
@@ -161,14 +211,15 @@ func (u *UnitScopers) run(ctx context.Context, repository string, record bool, d
 	return errors.Join(append(errs, u.choose(ctx, repository, units))...)
 }
 
-// LinearScopers are the scopers of Linear's levels, whose units a Linear
-// disconnect removes (Disconnected).
-var LinearScopers = []string{LinearIssueScoperName, LinearProjectScoperName}
+// TrackerScopers are the scopers of the issue tracker's levels, whose units
+// a tracker disconnect removes (Disconnected).
+var TrackerScopers = []string{IssueScoperName, ProjectScoperName}
 
-// Disconnected removes the units of the Linear scopers of a repository
-// after a person disconnected Linear, as the Linear levels make no units
+// Disconnected removes the units of the issue scopers of a repository
+// after a person disconnected the issue tracker, as they make no units
 // until it is connected again; connecting runs them, and their units come
-// back under their IDs. Linear only needing reconnecting removes nothing.
+// back under their IDs. The tracker only needing reconnecting removes
+// nothing.
 func (u *UnitScopers) Disconnected(ctx context.Context, repository string) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -177,7 +228,7 @@ func (u *UnitScopers) Disconnected(ctx context.Context, repository string) error
 		return err
 	}
 	removed := false
-	for _, name := range LinearScopers {
+	for _, name := range TrackerScopers {
 		current, err := u.Units.Units(ctx, repository, name)
 		if err != nil {
 			return err
@@ -275,21 +326,23 @@ func (u *UnitScopers) EnsureUnits(ctx context.Context, repository string, sessio
 
 // RefreshScopers are the scopers the daemon runs every 15 minutes when they
 // are on: sprints move on with time, features with the feature log, and
-// Linear units with the pull requests naming their issues.
-var RefreshScopers = []string{WindowScoperName, FeatureScoperName, LinearIssueScoperName, LinearProjectScoperName}
+// issue units with the pull requests naming their issues.
+var RefreshScopers = []string{WindowScoperName, FeatureScoperName, IssueScoperName, ProjectScoperName}
 
 // Refresh runs the scopers of always that the repository turns on and, when
-// changed (its settings changed, or Linear connected), those turned on
-// since the last such refresh, or before one, that have no units, and the
-// sprint scoper when the sprint length may have changed; it removes the
-// units of the scopers turned off. A repository with nothing to run costs
-// two reads.
+// changed (its settings changed, or the issue tracker connected), those turned on
+// since the last such refresh, or before one, that have no units, the
+// sprint scoper when the sprint length may have changed, and the session
+// scoper when session scope may have turned on, so its unit calls are made;
+// it removes the units of the scopers turned off. A repository with nothing
+// to run costs three reads.
 func (u *UnitScopers) Refresh(ctx context.Context, repository string, changed bool, always ...string) {
 	err := u.run(ctx, repository, changed, func(s unitState) []string {
 		return s.on(func(name string) bool {
 			fresh := !s.has(name) && (!s.known || !slices.Contains(s.seen.scopers, name))
 			resized := name == WindowScoperName && (!s.known || s.window != s.seen.window)
-			return slices.Contains(always, name) || changed && (fresh || resized)
+			scoping := name == SessionScoperName && s.scope && (!s.known || !s.seen.scope)
+			return slices.Contains(always, name) || changed && (fresh || resized || scoping)
 		})
 	})
 	if err != nil && ctx.Err() == nil {

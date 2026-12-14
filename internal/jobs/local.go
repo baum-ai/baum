@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,10 +33,12 @@ import (
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewgroups"
+	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/reviewrefs"
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/tilelibrary"
 	"github.com/baum-ai/baum/internal/uistate"
+	"github.com/baum-ai/baum/review"
 	"github.com/baum-ai/baum/reviewv2"
 )
 
@@ -85,6 +88,9 @@ type Local struct {
 	// reader approved at its head is done work in the unit's review. Nil
 	// reads none.
 	Reviews *uistate.Store
+	// Index is the review index, for which of a unit's members are the
+	// reader's own (reviewgroups.Authored); nil knows none.
+	Index func(context.Context) (reviewindex.Snapshot, error)
 }
 
 type identityVersions struct {
@@ -201,28 +207,39 @@ const (
 )
 
 // prepareDetails prepares a retry of the failed section details of the
-// latest version, item.Version: the pull request's review preparation, with
-// the backend and model that wrote the version, blocked when the pull
-// request's head moved since, the version is no longer the latest, or none
-// of its sections failed.
+// latest version, item.Version, of a pull request's review or of a group's
+// or unit's (item.Group): its review preparation, with the backend and model
+// that wrote the version, blocked when the pull request's head (a member's
+// head, or the members) moved since, the version is no longer the latest, or
+// none of its sections failed.
 func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string, error) {
-	if item.Group != "" || item.PR <= 0 || item.Version <= 0 {
+	if (item.Group == "") != (item.PR > 0) || item.Version <= 0 {
 		return Prepared{}, "", errors.New("invalid details retry")
 	}
-	p, version, e := l.Prepare(ctx, Item{Clone: item.Clone, PR: item.PR})
+	p, version, e := l.Prepare(ctx, Item{Clone: item.Clone, PR: item.PR, Group: item.Group})
 	if e != nil {
 		return Prepared{}, "", e
 	}
 	p.Item = item
-	c, e := l.clone(ctx, item.Clone)
-	if e != nil {
-		return Prepared{}, "", e
+	var latest store.Version
+	// What a group's version read besides its members: a unit's commits
+	// without a pull request and the members read as approved.
+	var read reviewgroups.Summary
+	if item.Group != "" {
+		if latest, e = l.Groups.Latest(ctx, item.Group); e == nil {
+			read, e = l.Groups.Summary(ctx, item.Group)
+		}
+	} else {
+		c, err := l.clone(ctx, item.Clone)
+		if err != nil {
+			return Prepared{}, "", err
+		}
+		versions, err := store.Open(c.CommonDir, "", false)
+		if err != nil {
+			return Prepared{}, "", err
+		}
+		latest, e = versions.Latest(ctx, store.Key{Repository: p.Repository, Number: item.PR})
 	}
-	versions, e := store.Open(c.CommonDir, "", false)
-	if e != nil {
-		return Prepared{}, "", e
-	}
-	latest, e := versions.Latest(ctx, store.Key{Repository: p.Repository, Number: item.PR})
 	if e != nil && !errors.Is(e, store.ErrNotFound) {
 		return Prepared{}, "", e
 	}
@@ -230,9 +247,9 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	switch {
 	case e != nil || latest.Metadata.Version != item.Version:
 		p.BlockedReason = ReasonVersionChanged
-	case latest.Metadata.Schema != reviewv2.Name:
+	case item.Group == "" && latest.Metadata.Schema != reviewv2.Name:
 		return Prepared{}, "", errors.New("this review uses an earlier format; regenerate the review instead")
-	case latest.Metadata.Head != p.HeadSHA:
+	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && (!reviewedMembers(latest.Document, p.Members) || commitsChanged(read, preparedCommits(p), false) || l.approvalsChanged(ctx, p, read))):
 		p.BlockedReason = ReasonHeadChanged
 	case p.BaseSHA != "" && latest.Metadata.Base != p.BaseSHA:
 		p.BlockedReason = ReasonBaseChanged
@@ -243,7 +260,7 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 		return p, version, nil
 	}
 	// The details are written by what wrote the rest of the version.
-	cfg, e := l.resolve(ctx)
+	cfg, e := l.resolveReview(ctx, item.Group != "")
 	if e != nil {
 		return Prepared{}, "", e
 	}
@@ -257,6 +274,102 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	}
 	p.Backend, p.Model = selected.Backend.Name(), selected.Model
 	return p, version, nil
+}
+
+// reviewedMembers reports whether a group version's document reviewed exactly
+// members (Prepared.Members), each at its head.
+func reviewedMembers(document []byte, members string) bool {
+	var doc struct {
+		Stack struct {
+			Members []struct {
+				Number  int    `json:"number"`
+				HeadSHA string `json:"head_sha"`
+			} `json:"members"`
+		} `json:"stack"`
+	}
+	if json.Unmarshal(document, &doc) != nil {
+		return false
+	}
+	reviewed := make([]string, 0, len(doc.Stack.Members))
+	for _, m := range doc.Stack.Members {
+		reviewed = append(reviewed, strconv.Itoa(m.Number)+"@"+m.HeadSHA)
+	}
+	current := strings.Split(members, ",")
+	slices.Sort(reviewed)
+	slices.Sort(current)
+	return slices.Equal(reviewed, current)
+}
+
+// commitsChanged reports whether a unit's version read other commits
+// without a pull request than a retry would read now: its details would then
+// be written from evidence the rest of the version did not see. Before the
+// run (all false) commits holds every commit of the unit, of which the
+// version may have read only some within its evidence share, so only commits
+// it read and the unit no longer holds count; once the run has read them
+// (all) they must be the same.
+func commitsChanged(version reviewgroups.Summary, commits []string, all bool) bool {
+	if all {
+		a, b := slices.Clone(version.ReviewedCommits), slices.Clone(commits)
+		slices.Sort(a)
+		slices.Sort(b)
+		if !slices.Equal(a, b) {
+			return true
+		}
+	}
+	for _, sha := range version.ReviewedCommits {
+		if !slices.Contains(commits, sha) {
+			return true
+		}
+	}
+	return false
+}
+
+// approvalsChanged reports whether a unit's version is outdated by the
+// reader's approvals, by the rule its page uses (reviewgroups.UnitOutdated
+// with reviewgroups.MemberVerdict): the approvals of its open members
+// changed while one is left to review, which the reader's own are not.
+// A merged member, or one that merged since, counts for nothing. Only a
+// unit is checked.
+func (l *Local) approvalsChanged(ctx context.Context, p Prepared, version reviewgroups.Summary) bool {
+	if !p.Unit {
+		return false
+	}
+	members, err := groupMembers(p.Members)
+	if err != nil {
+		return true
+	}
+	merged := map[int]bool{}
+	for part := range strings.SplitSeq(p.Done, ",") {
+		number, status, _ := strings.Cut(part, ":")
+		if n, err := strconv.Atoi(number); err == nil && status == reviewgroups.StateMerged {
+			merged[n] = true
+		}
+	}
+	var own map[int]bool
+	if l.Index != nil {
+		if snapshot, err := l.Index(ctx); err == nil {
+			own = reviewgroups.Authored(snapshot)[strings.ToLower(p.Repository)]
+		}
+	}
+	numbers := make([]int, 0, len(members))
+	heads, verdicts := map[int]string{}, map[int]string{}
+	for _, m := range members {
+		numbers = append(numbers, m.Number)
+		heads[m.Number] = m.Head
+		if !merged[m.Number] {
+			verdicts[m.Number] = reviewgroups.MemberVerdict(l.Reviews, p.Repository, m.Number, m.Head, own[m.Number])
+		}
+	}
+	return reviewgroups.UnitOutdated(numbers, version.Reviewed, heads, nil, verdicts, version.ReviewedApproved)
+}
+
+// preparedCommits are Prepared.Commits, the unit's commits without a pull
+// request.
+func preparedCommits(p Prepared) []string {
+	if p.Commits == "" {
+		return nil
+	}
+	return strings.Split(p.Commits, ",")
 }
 
 // pull is what preparation reads of a pull request from GitHub.
@@ -511,7 +624,25 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		}
 		assembler.Images = nil
 		guarded = assembler
-		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group, Commits: commits}, manager}
+		var approved []int
+		for _, m := range group.Members {
+			if m.Done == reviewgroups.StatusApproved {
+				approved = append(approved, m.Number)
+			}
+		}
+		// A retry of a unit's details reads the commits its version read, or
+		// stands down. (Its approvals are those it was prepared with, which
+		// confirmed checked.)
+		if p.Kind == KindDetails {
+			version, err := l.Groups.Summary(ctx, p.Group)
+			if err != nil {
+				return nil, err
+			}
+			if commitsChanged(version, commits, true) {
+				return nil, &BlockedError{ReasonHeadChanged}
+			}
+		}
+		published = identityVersions{reviewgroups.Publisher{Store: l.Groups, Group: p.Group, Commits: commits, Approved: approved}, manager}
 		key.Number = group.Members[0].Number
 	}
 	name := selected.Backend.Name()
@@ -555,9 +686,12 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 		}
 	}
 	var result generate.Result
-	if p.Kind == KindDetails {
+	switch {
+	case p.Kind == KindDetails && group != nil:
+		result, e = completeStaged(ctx, groupVersions{l.Groups, p.Group}, manager, p, options)
+	case p.Kind == KindDetails:
 		result, e = l.completeDetails(ctx, versions, manager, key, p, options)
-	} else {
+	default:
 		result, e = generate.Publish(ctx, published, key, options, func(r generate.Result) *float64 {
 			return list.BackendOutcomeCost(name, r.Outcome.Model, r.Outcome)
 		})
@@ -600,6 +734,99 @@ func (l *Local) completeDetails(ctx context.Context, versions *store.Store, mana
 	return l.completeV2Details(ctx, versions, manager, key, p, o, latest)
 }
 
+// groupVersions are the versions of a group or unit a details retry
+// completes.
+type groupVersions struct {
+	groups *reviewgroups.Store
+	id     string
+}
+
+func (v groupVersions) Latest(ctx context.Context) (store.Version, error) {
+	return v.groups.Latest(ctx, v.id)
+}
+
+func (v groupVersions) Get(ctx context.Context, version int) (store.Version, error) {
+	return v.groups.Version(ctx, v.id, version)
+}
+
+func (v groupVersions) CompleteCurrent(ctx context.Context, previous store.Version, document []byte) error {
+	return v.groups.CompleteCurrent(ctx, v.id, previous, document)
+}
+
+// completeStaged is completeDetails for a group's or unit's staged
+// (baum.review/1) version: it continues the version (generate.Options
+// Continue) and splices the sections written into its latest bytes.
+func completeStaged(ctx context.Context, versions groupVersions, manager *githubauth.Manager, p Prepared, o generate.Options) (generate.Result, error) {
+	latest, e := versions.Latest(ctx)
+	if e != nil {
+		return generate.Result{}, e
+	}
+	if latest.Metadata.Version != p.Version {
+		return generate.Result{}, ErrSuperseded
+	}
+	// The version was reconciled with the one before it, and so is its
+	// completion.
+	if p.Version > 1 {
+		earlier, e := versions.Get(ctx, p.Version-1)
+		if e != nil {
+			return generate.Result{}, e
+		}
+		if o.Request.Previous, e = review.PreviousVersionOf(earlier.Document, p.Version-1); e != nil {
+			return generate.Result{}, e
+		}
+	}
+	validator := o.Validator
+	if validator == nil {
+		if validator, e = review.NewDocumentValidator(); e != nil {
+			return generate.Result{}, e
+		}
+		o.Validator = validator
+	}
+	o.Continue = &latest
+	result, e := generate.Run(ctx, o)
+	if e != nil {
+		return result, e
+	}
+	// Only the sections that failed and now have their details change.
+	failed, _ := generate.Gaps(latest.Document)
+	var written []string
+	for _, id := range failed {
+		if !slices.Contains(result.FailedSections, id) {
+			written = append(written, id)
+		}
+	}
+	if len(written) == 0 {
+		return result, nil
+	}
+	for range 2 {
+		current, e := versions.Latest(ctx)
+		if e != nil {
+			return result, e
+		}
+		if current.Metadata.Version != p.Version {
+			return result, ErrSuperseded
+		}
+		spliced, e := validator.SpliceSections(current.Document, result.Document, written)
+		if e != nil {
+			return result, ErrSuperseded
+		}
+		if findings := validator.ValidateStored(spliced, nil); len(findings) > 0 {
+			return result, &generate.Error{Category: generate.CategoryInternal, Err: errors.New("the completed version is not a valid stored document")}
+		}
+		write := func() error { return versions.CompleteCurrent(ctx, current, spliced) }
+		if manager != nil {
+			e = manager.WithIdentity(ctx, write)
+		} else {
+			e = write()
+		}
+		if !errors.Is(e, store.ErrConflict) {
+			result.Document = spliced
+			return result, e
+		}
+	}
+	return result, ErrSuperseded
+}
+
 // trackedBackend reports a job's calls, tokens, repairs, usage and drafts as
 // they happen. The stages of a staged review call it from their own
 // goroutines, so its counts are locked.
@@ -618,10 +845,12 @@ type trackedBackend struct {
 	// live is what each run in progress has reported so far
 	// (agent.Request.Usage), by the order the runs started in: a staged
 	// review runs several at once. liveAt is when it was last reported.
-	live   map[int][]agent.UsageAttempt
-	runs   int
-	liveAt time.Time
-	phase  string
+	live map[int][]agent.UsageAttempt
+	runs int
+	// running counts the calls in progress.
+	running int
+	liveAt  time.Time
+	phase   string
 	// transcript, when set, keeps every call's steps, each call marked by a
 	// "call" entry; marked counts them.
 	transcript func(agent.TranscriptEntry)
@@ -642,7 +871,14 @@ func (b *trackedBackend) Run(ctx context.Context, r agent.Request) (agent.Result
 	b.mu.Lock()
 	b.runs++
 	run := b.runs
-	b.report(cmp.Or(b.level, "generating"), nil)
+	// A staged review's context is written beside its sections, which stay
+	// the phase while they are written.
+	step := cmp.Or(b.level, stagedStep(r.Stage))
+	if b.running > 0 && r.Stage == agent.StageContext {
+		step = b.phase
+	}
+	b.running++
+	b.report(step, nil)
 	id := ""
 	if b.transcript != nil && r.Transcript == nil {
 		b.marked++
@@ -692,6 +928,7 @@ func (b *trackedBackend) Run(ctx context.Context, r agent.Request) (agent.Result
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.live, run)
+	b.running--
 	b.calls += result.Calls
 	b.tokens += result.Tokens
 	next := &agent.Accounting{}
@@ -701,8 +938,28 @@ func (b *trackedBackend) Run(ctx context.Context, r agent.Request) (agent.Result
 	}
 	next.Add(result, e != nil)
 	b.accounting = next
-	b.report("validating", nil)
+	// Its reply is checked while no other call runs; otherwise the phase
+	// stays the other call's.
+	if b.running == 0 {
+		b.report("validating", nil)
+	} else {
+		b.report(b.phase, nil)
+	}
 	return result, e
+}
+
+// stagedStep is what a call of a staged review does, in words, the job's
+// phase while it runs: "generating" for a review in one pass.
+func stagedStep(stage string) string {
+	switch stage {
+	case agent.StageOutline:
+		return "Mapping the changes"
+	case agent.StageDetails:
+		return "Writing the sections"
+	case agent.StageContext:
+		return "Writing the context"
+	}
+	return "generating"
 }
 
 // callName is a call's name in a review's transcript: its stage, or the

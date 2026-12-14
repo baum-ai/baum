@@ -8,6 +8,7 @@ import type { ReviewDocument } from "@baum/viewer/review-document";
 import example from "../../schema/review-example.json" with { type: "json" };
 import { App } from "./app";
 import { LocalReview } from "./review";
+import { reviewPhase } from "./fix";
 import { reviewJob, type Entry, type Job } from "./api";
 import type { FixState } from "./fix";
 import { forgetLastRows, MAC, useCommandKeys } from "./shortcuts";
@@ -192,6 +193,14 @@ const githubKey = () =>
     cancelable: true,
   });
 
+it("names a review job's steps in words, a unit's checking its pull requests", () => {
+  const job = (phase: string, group?: string) => ({ phase, group }) as Job;
+  expect(reviewPhase(job("assembling"))).toBe("Gathering the evidence");
+  expect(reviewPhase(job("validating"))).toBe("Checking what the agent wrote");
+  expect(reviewPhase(job("preparing"))).toBe("Checking the pull request");
+  expect(reviewPhase(job("preparing", "unit-1"))).toBe("Checking the pull requests");
+  expect(reviewPhase(job("Writing the sections", "unit-1"))).toBe("Writing the sections");
+});
 it("opens the pull request on GitHub with the command key, Shift and G", async () => {
   const opened: string[] = [];
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (

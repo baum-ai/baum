@@ -127,6 +127,8 @@ func TestProposeToolsNameTheirTargets(t *testing.T) {
 		{settings("general"), "propose_plan_usage", map[string]any{"provider": "codex", "shown": nil}, TargetPlanUsage + "codex", `{"shown":null}`},
 		{settings("reviews"), "propose_reviews", map[string]any{"enabled": false, "model": "m"}, TargetReviews, `{"enabled":false,"model":"m"}`},
 		{settings("reviews"), "propose_decision_capture", map[string]any{"effort": "low"}, TargetDecisions, `{"effort":"low"}`},
+		{settings("reviews"), "propose_decision_capture", map[string]any{"scope": false}, TargetDecisions, `{"scope":false}`},
+		{settings("reviews"), "propose_unit_reviews", map[string]any{"backend": "codex", "model": ""}, TargetUnitReviews, `{"backend":"codex","model":""}`},
 		{settings("fixes"), "propose_fixes", map[string]any{"backend": ""}, TargetFixes, `{"backend":""}`},
 		{settings("computer"), "propose_time_limits", map[string]any{"run_time_limit_minutes": 5}, TargetTimeLimits, `{"run_time_limit_minutes":5}`},
 		{settings("computer"), "propose_job_concurrency", map[string]any{"job_concurrency": 2}, TargetJobConcurrency, `{"job_concurrency":2}`},
