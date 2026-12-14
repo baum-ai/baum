@@ -110,9 +110,6 @@ func copiedLines(s library.Sample, diff map[string]bool) int {
 	return len(seen)
 }
 
-// Target is the target of a proposal about a type.
-func Target(name string) string { return "tile_type:" + name }
-
 // Propose checks a request and returns the change a proposal holds, which a
 // save then writes (Create or Update). It refuses what could not be saved,
 // with the reason for the agent: a check that is unknown or did not pass on

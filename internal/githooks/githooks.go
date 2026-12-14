@@ -155,15 +155,10 @@ exit 0
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// Ensure installs the dispatchers into the clone at root, repairing outdated
-// ones, or takes them out when the clone opted out. It is idempotent and never
-// deletes or follows a file it did not write. It goes on past a hook it cannot
-// handle and returns what failed, joined.
-func Ensure(ctx context.Context, root string) (Report, error) {
-	return EnsureWith(ctx, root, Options{})
-}
-
-// EnsureWith is Ensure with options.
+// EnsureWith installs the dispatchers into the clone at root, repairing
+// outdated ones, or takes them out when the clone opted out. It is idempotent
+// and never deletes or follows a file it did not write. It goes on past a hook
+// it cannot handle and returns what failed, joined.
 func EnsureWith(ctx context.Context, root string, opts Options) (Report, error) {
 	dir, skipped, err := hooksDirectory(ctx, root, opts)
 	if err != nil || skipped != "" {
