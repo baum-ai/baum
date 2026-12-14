@@ -1078,7 +1078,7 @@ it("says a unit review waits for automatic reviews only while they are on global
   history.replaceState(null, "", "/s/test-ns/?group=g1");
   await act(async () => root.render(<App />));
   expect(node.textContent).toContain("No unit review yet");
-  expect(node.textContent).toContain("Automatic reviews are off for this repository");
+  expect(node.textContent).toContain("Automatic reviews are off, so generate it");
   expect(node.textContent).not.toContain("It is generated once");
 
   await act(async () => root.unmount());

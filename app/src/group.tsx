@@ -1115,7 +1115,7 @@ function GroupReviewPage({
                   ? "Generate it to start it."
                   : automatic
                     ? "It is generated once its pull requests' own reviews are done; generate it now to start it."
-                    : "Automatic reviews are off for this repository, so generate it to start it."}
+                    : "Automatic reviews are off, so generate it to start it."}
               </p>
               <Button size="compact" disabled={busy} onClick={() => void generate()}>
                 {busy ? "Starting…" : "Generate review"}
