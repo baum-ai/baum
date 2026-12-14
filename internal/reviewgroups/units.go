@@ -646,8 +646,10 @@ func (s *Store) queryUnits(ctx context.Context, where string, args ...any) ([]Un
 
 // shown keeps those of units that are units (Unit.isUnit), reading their
 // pull requests' states (Facts) and, with a merged one, which have a saved
-// review (Reviewed), once per repository. What cannot be read counts every
-// pull request, as without Facts or Reviewed.
+// review (Reviewed), once per repository. States that cannot be read count
+// every pull request, as without Facts; without Reviewed every merged one
+// counts. When Reviewed fails, no merged one counts, as none is known to
+// have a saved review, and closed ones still do not.
 func (s *Store) shown(ctx context.Context, units []Unit) ([]Unit, error) {
 	pulls := map[string][]int{}
 	for _, u := range units {
@@ -660,13 +662,17 @@ func (s *Store) shown(ctx context.Context, units []Unit) ([]Unit, error) {
 		slices.Sort(numbers)
 		facts, err := s.Facts(ctx, repository, slices.Compact(numbers), nil, nil)
 		if err == nil && s.Reviewed != nil && slices.ContainsFunc(numbers, func(n int) bool { return facts.Pulls[n].State == StateMerged }) {
-			var reviewed map[int]bool
-			if reviewed, err = s.Reviewed(ctx, repository); err == nil {
-				for n, f := range facts.Pulls {
-					if f.State == StateMerged && !reviewed[n] {
-						f.State = StateClosed
-						facts.Pulls[n] = f
-					}
+			reviewed, rerr := s.Reviewed(ctx, repository)
+			if rerr != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				slog.Debug("review units: read saved reviews", "repository", repository, "error", rerr)
+			}
+			for n, f := range facts.Pulls {
+				if f.State == StateMerged && !reviewed[n] {
+					f.State = StateClosed
+					facts.Pulls[n] = f
 				}
 			}
 		}

@@ -606,6 +606,16 @@ func TestOnlyWorkOfTwoPullRequestsIsAUnit(t *testing.T) {
 	if got, _ := s.ChosenOfPullRequest(ctx, "acme/widgets", 1); !slices.Equal(unitIDs(got), []string{one.ID}) {
 		t.Fatalf("chosen units of #1 %v", unitIDs(got))
 	}
+	// Saved reviews that cannot be read leave the states standing: a closed
+	// pull request still does not count, and a merged one is not known to
+	// have a saved review.
+	s.Reviewed = func(context.Context, string) (map[int]bool, error) {
+		return nil, errors.New("no versions")
+	}
+	if listed, err := s.Units(ctx, "acme/widgets", ""); err != nil || !slices.Equal(unitIDs(listed), []string{open.ID}) {
+		t.Fatalf("without saved reviews: %v %v, want %v", unitIDs(listed), err, open.ID)
+	}
+	s.Reviewed = nil
 	// States that cannot be read count every pull request.
 	s.Facts = func(context.Context, string, []int, []string, []string) (MemberFacts, error) {
 		return MemberFacts{}, errors.New("no decision log")

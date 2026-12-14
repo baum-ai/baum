@@ -1111,12 +1111,10 @@ function Workspace({ url }: { url: UrlState }) {
   const pullPage = page === "inbox" || page === "pulls";
   const openGroup = pullPage && groupId ? groups.find((group) => group.id === groupId) : undefined;
   // A group page the list does not hold reads its group alone: a unit no
-  // longer shown keeps its saved reviews readable.
+  // longer shown keeps its saved reviews readable, also while the list
+  // cannot be read.
   const listedGroup = groupId ? groups.find((group) => group.id === groupId) : undefined;
-  const unlistedGroup = useUnlistedGroup(
-    groupId && !listedGroup && !loading && !groupsError ? groupId : "",
-    revision,
-  );
+  const unlisted = useUnlistedGroup(groupId && !listedGroup && !loading ? groupId : "", revision);
   const activity = usePullActivity(
     snapshot.entries,
     conversations.loaded && !conversations.error ? conversations.list : null,
@@ -1885,7 +1883,7 @@ function Workspace({ url }: { url: UrlState }) {
               </Alert>
             </div>
           ) : null}
-          {groupsError && groupId && groups.some((g) => g.id === groupId) ? (
+          {groupsError && groupId && (listedGroup ?? unlisted.group) ? (
             <Alert>
               Couldn't read the review groups again: {groupsError} <RetryButton onClick={reload} />
             </Alert>
@@ -2115,7 +2113,7 @@ function Workspace({ url }: { url: UrlState }) {
             <ManageInboxesPage {...inboxPageProps} />
           ) : groupId ? (
             (() => {
-              const group = listedGroup ?? unlistedGroup;
+              const group = listedGroup ?? unlisted.group;
               return group ? (
                 // A unit's page reads its members again on the decisions
                 // event, as the pull request page's "Part of" does.
@@ -2131,9 +2129,11 @@ function Workspace({ url }: { url: UrlState }) {
                     revision={revision}
                     changed={reload}
                     others={groups}
+                    // The global switch stops every repository's.
                     automatic={
                       automatic
-                        ? Boolean(
+                        ? automatic.enabled &&
+                          Boolean(
                             automatic.repositories.find((r) => r.repository === group.repository)
                               ?.enabled,
                           )
@@ -2154,13 +2154,17 @@ function Workspace({ url }: { url: UrlState }) {
                     }
                   />
                 </DecisionsRevision.Provider>
-              ) : loading || (unlistedGroup === undefined && !groupsError) ? (
+              ) : loading || unlisted.group === undefined ? (
                 <LoadingStatus block>Loading review group…</LoadingStatus>
-              ) : groupsError ? (
+              ) : unlisted.error ? (
                 <section>
                   <PageBar title="Review group" />
                   <div className="local-page-body">
-                    <ReadFailed what="the review group" message={groupsError} retry={retryRead} />
+                    <ReadFailed
+                      what="the review group"
+                      message={unlisted.error}
+                      retry={unlisted.retry}
+                    />
                   </div>
                 </section>
               ) : (

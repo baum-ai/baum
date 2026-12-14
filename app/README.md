@@ -1761,8 +1761,8 @@ pull requests to review (neither closed ones nor the view's `unread`
 merged ones count; `leftAlone`: "#12 is left on its own, so this is
 no longer a unit") says so first: Remove of such a pull request asks in a
 dialog, Split notes it under the name, and the move dialog adds it. Moving
-one out of a scoper's unit makes that unit no unit at all (the daemon no
-longer chooses it), which the move dialog says instead (`movingText`). After
+one out of a scoper's unit has baum group the rest of its work again
+without it, which the move dialog says too (`movingText`). After
 it the page goes on to the pull request left (or Pull requests), or after a
 split to the new unit only when it holds two. Remove on each member (an
 issue key a pull request only names is no member) shows on hover or when its row has the focus. A name longer than
@@ -1797,11 +1797,14 @@ hold it. A unit page the list does not hold reads its group alone
 (`api/groups/<id>`): a unit no longer shown, not chosen, removed or of fewer
 than two pull requests, that has
 saved reviews opens read only (`read_only`), saying so, with its saved
-reviews and members and no controls that change, approve, merge or review it. It has no Delete, and the chat's `propose_group` and
+reviews and members and no controls that change, approve, merge or review it.
+It is read so even while the list cannot be read, and keeps its page then
+with the notice a listed group's page shows; only a 404 calls the group
+gone, and another failed read says so with Retry. It has no Delete, and the chat's `propose_group` and
 `delete_group` refuse a unit, and a group they cannot read to tell. Its review, versions, Generate and Regenerate,
 rail and Activity are a group's, in the unit's words ("No unit review yet",
 which says it is generated once its pull requests' reviews are done only
-while automatic reviews are on for the repository, says they are off only
+while automatic reviews are on, globally and for the repository, says they are off only
 once the setting has loaded, and "Generating the unit
 review"). A first review shows its draft as each stage
 is written (`useJobDraft`, `api/jobs/{id}/draft`), as a pull request's page

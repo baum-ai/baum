@@ -217,7 +217,9 @@ feature, a Linear issue), with pull requests as members.
   (`MinMembers`): its open ones and, as its review reads them, its merged
   ones with a saved review (`Store.Reviewed`, from the review index), not
   those closed unmerged (states from `Store.Facts`; a pull request it does
-  not know counts). Commits without a pull request do not count.
+  not know counts, as does every one when the states cannot be read; when
+  the saved reviews cannot be read, no merged one counts). Commits without
+  a pull request do not count.
   `Unit.isUnit` decides it in one place and `Store.shown` applies it to every
   read that lists, shows, reviews, approves or merges units (`Units` with no
   scoper, `AllUnits`, `UnitsOfPullRequest`, `Unit`, `Reviewable`), and to

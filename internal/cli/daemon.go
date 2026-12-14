@@ -1602,16 +1602,49 @@ func refreshUnits(ctx context.Context, registry *repos.Registry, scopers *decisi
 }
 
 // decisionSettingsChanged follows a saved change of the global decision
-// capture settings: each picked repository's units follow it, as session
-// scope turned on runs the session scoper again (refreshUnits). A
-// repository's settings change refreshes them itself (settingsChanged).
-// scopers is nil while decision capture is off.
+// capture settings: when session goals turned on or off (sessionGoals),
+// each picked repository's units follow it, as session scope turned on runs
+// the session scoper again (refreshUnits). Any other change, such as the
+// model or effort, leaves the units: refreshing them runs scopers that call
+// models. A repository's settings change refreshes them itself
+// (settingsChanged). scopers is nil while decision capture is off.
 func decisionSettingsChanged(ctx context.Context, registry *repos.Registry, scopers func() *decisionlog.UnitScopers) func() {
+	goalsChanged := sessionGoalsChanged(ctx, registry)
 	return func() {
-		if s := scopers(); s != nil {
-			go refreshUnits(ctx, registry, s, true)
+		if goalsChanged() {
+			if s := scopers(); s != nil {
+				go refreshUnits(ctx, registry, s, true)
+			}
 		}
 	}
+}
+
+// sessionGoalsChanged returns a check of whether session goals
+// (sessionGoals) turned on or off since it was made or last called. A
+// failed read counts as a change, so units are not left behind.
+func sessionGoalsChanged(ctx context.Context, registry *repos.Registry) func() bool {
+	var mu sync.Mutex
+	goals, known := false, false
+	if prefs, err := registry.Preferences(ctx); err == nil {
+		goals, known = sessionGoals(prefs), true
+	}
+	return func() bool {
+		prefs, err := registry.Preferences(ctx)
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			return true
+		}
+		changed := !known || sessionGoals(prefs) != goals
+		goals, known = sessionGoals(prefs), true
+		return changed
+	}
+}
+
+// sessionGoals reports whether the global settings extract each session's
+// goals: decision capture and its session scope are both on.
+func sessionGoals(p repos.Preferences) bool {
+	return (p.Decisions.Enabled == nil || *p.Decisions.Enabled) && (p.Decisions.Scope == nil || *p.Decisions.Scope)
 }
 
 // unitEnsurer readies a pull request's units for its review;

@@ -1909,10 +1909,8 @@ test("Edit unit opens the members at their controls, and Add says which unit a p
   await expect(move).toContainText(
     "#9 is in \u201cApprove the fork's change\u201d. Adding it here takes it out of that unit",
   );
-  // A scoper's unit gives up being one: baum groups its other work again.
-  await expect(move).toContainText(
-    "so \u201cApprove the fork's change\u201d is no longer a unit: baum groups the rest of its work again.",
-  );
+  // A scoper's unit is grouped again without it.
+  await expect(move).toContainText("and baum groups the rest of its work again without it.");
   await shoot(page, "unit-move-confirm", move);
   await move.getByRole("button", { name: "Cancel" }).click();
   await expect(move).toBeHidden();

@@ -91,3 +91,43 @@ func TestTurningSessionGoalsOnRescopesSessionUnits(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// Only turning session goals on or off refreshes the units: another save of
+// the decision settings, such as the effort, runs no scoper.
+func TestOnlySessionGoalsChangingRefreshesUnits(t *testing.T) {
+	ctx := context.Background()
+	registry, err := repos.Open(filepath.Join(appdbtest.TempDir(t), "app.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	changed := sessionGoalsChanged(ctx, registry)
+	update := func(edit func(*repos.DecisionPreferences)) bool {
+		t.Helper()
+		if _, err := registry.UpdatePreferences(ctx, func(p repos.Preferences) repos.Preferences {
+			edit(&p.Decisions)
+			return p
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return changed()
+	}
+	steps := []struct {
+		name string
+		edit func(*repos.DecisionPreferences)
+		want bool
+	}{
+		{"effort", func(d *repos.DecisionPreferences) { d.Effort = new("high") }, false},
+		{"model", func(d *repos.DecisionPreferences) { d.Model = new("other") }, false},
+		{"goals off", func(d *repos.DecisionPreferences) { d.Scope = new(false) }, true},
+		{"effort while off", func(d *repos.DecisionPreferences) { d.Effort = nil }, false},
+		{"goals on", func(d *repos.DecisionPreferences) { d.Scope = nil }, true},
+		{"capture off", func(d *repos.DecisionPreferences) { d.Enabled = new(false) }, true},
+		{"goals off while capture off", func(d *repos.DecisionPreferences) { d.Scope = new(false) }, false},
+	}
+	for _, step := range steps {
+		if got := update(step.edit); got != step.want {
+			t.Errorf("%s: changed %v, want %v", step.name, got, step.want)
+		}
+	}
+}

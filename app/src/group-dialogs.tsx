@@ -206,10 +206,13 @@ export function ConfirmDialog({
 
 /** A group the list does not hold, read by its ID while `id` is set: a
  *  unit no longer shown whose saved reviews its page still shows (read
- *  only), or one the list has not caught up with yet. Undefined while
- *  read, null when the daemon has none. Read again with `revision`. */
+ *  only), or one the list has not caught up with yet. `group` is undefined
+ *  while read and null when the daemon has none (404) or the read failed,
+ *  which `error` then says; `retry` reads again. A failed read again keeps
+ *  what was read. Read again with `revision`. */
 export function useUnlistedGroup(id: string, revision: unknown) {
-  const [read, setRead] = useState<{ id: string; group: ReviewGroup | null }>();
+  const [read, setRead] = useState<{ id: string; group: ReviewGroup | null; error: string }>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!id) return;
     const abort = new AbortController();
@@ -217,14 +220,24 @@ export function useUnlistedGroup(id: string, revision: unknown) {
       .then((group) => {
         // Only an answer that is this group counts.
         const found = group?.id === id && typeof group.repository === "string" ? group : null;
-        if (!abort.signal.aborted) setRead({ id, group: found });
+        if (!abort.signal.aborted) setRead({ id, group: found, error: "" });
       })
-      .catch(() => {
-        if (!abort.signal.aborted) setRead((r) => (r?.id === id ? r : { id, group: null }));
+      .catch((e) => {
+        if (abort.signal.aborted) return;
+        // Only a 404 says the group is gone; another failure may pass.
+        const missing = e instanceof LocalRequestError && e.status === 404;
+        setRead((r) =>
+          r?.id === id && !r.error ? r : { id, group: null, error: missing ? "" : errorText(e) },
+        );
       });
     return () => abort.abort();
-  }, [id, revision]);
-  return id && read?.id === id ? read.group : undefined;
+  }, [id, revision, attempt]);
+  const current = id && read?.id === id ? read : undefined;
+  return {
+    group: current?.group,
+    error: current?.error ?? "",
+    retry: () => setAttempt((n) => n + 1),
+  };
 }
 
 /** The page of a group id the daemon does not have, or no longer has. A

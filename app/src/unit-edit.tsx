@@ -67,16 +67,17 @@ export function leftAlone(left: number[], name?: string) {
     : `No pull request is left${name ? ` in ${unit}` : ""}, so ${unit} is no longer a unit.`;
 }
 
-/** What moving pull request `number` here from unit `from` does to it: a
- *  unit of the person's gives it up and keeps `left` to review, which may
- *  leave it no unit; a scoper's unit is no longer chosen, and baum groups the
- *  rest of its work again (the daemon's writeMembers). */
+/** What moving pull request `number` here from unit `from` does to it: it
+ *  gives it up and keeps `left` to review, which may leave it no unit. A
+ *  unit of the person's keeps the rest as it is; a scoper's is grouped again
+ *  without it (the daemon's writeMembers, then the scoper's run). */
 export function movingText(number: number, from: ReviewGroup, left: number[]) {
   const name = from.name || "Review unit";
-  const start = `#${number} is in \u201c${name}\u201d.`;
-  if (!isPersons(from.unit?.scoper))
-    return `${start} Adding it here takes it out of that unit, so \u201c${name}\u201d is no longer a unit: baum groups the rest of its work again.`;
-  return `${start} Adding it here takes it out of that unit, which then no longer reviews it.${left.length < 2 ? ` ${leftAlone(left, name)}` : ""}`;
+  const start = `#${number} is in \u201c${name}\u201d. Adding it here takes it out of that unit`;
+  const rest = isPersons(from.unit?.scoper)
+    ? ", which then no longer reviews it."
+    : ", and baum groups the rest of its work again without it.";
+  return `${start}${rest}${left.length < 2 ? ` ${leftAlone(left, name)}` : ""}`;
 }
 
 /** A unit's changes by a person: rename it, add and remove its members,

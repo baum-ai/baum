@@ -196,7 +196,10 @@ beforeEach(() => {
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       requests.push({ path, method, body });
-      if (path in answers) return Response.json(answers[path]);
+      if (path in answers) {
+        const answer = answers[path];
+        return typeof answer === "function" ? (answer as () => Response)() : Response.json(answer);
+      }
       if (method === "POST" && path === "api/groups")
         return Response.json(group([1, 2], { name: body.name }), { status: 201 });
       if (method === "PATCH" && path === "api/groups/g1") return Response.json(groups[0]);
@@ -997,6 +1000,94 @@ it("opens a unit no longer shown read only, with its saved review", async () => 
   expect(node.textContent).not.toContain("Review group not found");
   expect(node.textContent).not.toContain("Regenerate");
   expect(requests.some((r) => r.path === "api/groups/g1/versions")).toBe(true);
+});
+
+it("keeps a unit no longer shown when the groups cannot be read, saying so", async () => {
+  answers["api/groups"] = () => Response.json({ message: "The daemon is busy." }, { status: 500 });
+  answers["api/groups/g1"] = group([7, 8], {
+    version_count: 1,
+    read_only: true,
+    unit: { kind: "feature", intent: "Ship notes", scoper: "session", merged: [7, 8] },
+  });
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.querySelector("h1")!.textContent).toBe("Auth rework");
+  expect(node.textContent).toContain("Couldn't read the review groups again: The daemon is busy.");
+  expect(node.textContent).not.toContain("Couldn't load the review group");
+});
+
+it("calls a group gone only on a 404, and offers Retry on another failure", async () => {
+  let fail = true;
+  answers["api/groups/g1"] = () =>
+    fail
+      ? Response.json({ message: "The daemon is busy." }, { status: 500 })
+      : Response.json(group([7, 8], { read_only: true }));
+  answers["api/groups/g2"] = () =>
+    Response.json({ code: "not_found", message: "Not found." }, { status: 404 });
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("Couldn't load the review group");
+  expect(node.textContent).toContain("The daemon is busy.");
+  expect(node.textContent).not.toContain("Review group not found");
+  fail = false;
+  await press("Retry");
+  expect(node.querySelector("h1")!.textContent).toBe("Auth rework");
+
+  await act(async () => root.unmount());
+  root = createRoot(node);
+  history.replaceState(null, "", "/s/test-ns/?group=g2");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("Review group not found");
+});
+
+it("says a unit review waits for automatic reviews only while they are on globally", async () => {
+  const unitGroup = group([7, 8], {
+    unit: { kind: "feature", intent: "Ship notes", scoper: "session" },
+  });
+  groups = [unitGroup];
+  entries = [entry(7), entry(8)];
+  const automatic = (enabled: boolean) => ({
+    enabled,
+    repositories: [{ repository: "acme/demo", enabled: true, pending: 0 }],
+  });
+  answers["api/units/g1"] = {
+    unit: {
+      id: "g1",
+      scoper: "session",
+      kind: "feature",
+      title: "Auth rework",
+      intent: "Ship notes",
+      reasons: [],
+      choice: "",
+      pull_requests: [7, 8].map((number) => ({
+        number,
+        title: `Change ${number}`,
+        state: "open",
+        url: "",
+        review_page: false,
+        method: "pr_created",
+        confidence: 1,
+        reason: "",
+      })),
+      issues: [],
+      sessions: [],
+      commits: [],
+    },
+  };
+  answers["api/automatic"] = automatic(false);
+  history.replaceState(null, "", "/s/test-ns/?group=g1");
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain("No unit review yet");
+  expect(node.textContent).toContain("Automatic reviews are off for this repository");
+  expect(node.textContent).not.toContain("It is generated once");
+
+  await act(async () => root.unmount());
+  root = createRoot(node);
+  answers["api/automatic"] = automatic(true);
+  await act(async () => root.render(<App />));
+  expect(node.textContent).toContain(
+    "It is generated once its pull requests' own reviews are done",
+  );
 });
 
 it("says so when the group does not exist, and links groups on a pull request page", async () => {
