@@ -93,6 +93,13 @@ off: the checks' result shows within about a minute. Checks that never report
 stop holding the interval once the pull requests have stayed as they are for
 `checksHold` (an hour).
 
+GitHub counts the jobs of a cancelled run as failing even after a later run of
+the same workflow replaced it on that commit. When only cancelled checks fail a
+pull request, one more query (`replaced.go`) reads its workflow runs, once for
+each time its checks are read. If a later run for the same event replaced every
+cancelled one, the checks are passing. Otherwise, or when that read fails,
+GitHub's answer stands.
+
 A **full sweep** reads every open pull request, the most recently updated
 first. It runs on the first poll, after a cache-format upgrade, every
 `sweepInterval` (10 minutes) and when the window's count disagrees.

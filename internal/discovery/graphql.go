@@ -37,7 +37,20 @@ type rollup struct {
 		CheckRunCountsByState      []stateCount
 		StatusContextCountsByState []stateCount
 	}
+	// Replaced is whether every cancelled check belongs to a workflow run that
+	// a later run of the workflow replaced (poll.replaced); nil until read.
+	Replaced *bool `json:",omitempty"`
 }
+
+// onlyCancelled is whether cancelled checks alone make GitHub call the
+// checks failed.
+func (r *rollup) onlyCancelled() bool {
+	return (r.State == "FAILURE" || r.State == "ERROR") && r.Contexts != nil && !r.failed() &&
+		slices.ContainsFunc(r.Contexts.CheckRunCountsByState, func(c stateCount) bool { return c.State == "CANCELLED" && c.Count > 0 })
+}
+
+// replaced is whether nothing but replaced cancelled runs fail the checks.
+func (r *rollup) replaced() bool { return r.Replaced != nil && *r.Replaced && r.onlyCancelled() }
 
 type stateCount struct {
 	State string
@@ -196,8 +209,10 @@ func (pr gqlPR) states() (review, checks, merge string, unresolved *int, capped 
 			}
 		}
 	}
+	var replaced bool
 	if pr.Commits != nil && len(pr.Commits.Nodes) > 0 {
 		rollup := pr.Commits.Nodes[0].Commit.StatusCheckRollup
+		replaced = rollup != nil && rollup.replaced()
 		if rollup == nil {
 			checks = "none"
 		} else {
@@ -206,6 +221,9 @@ func (pr gqlPR) states() (review, checks, merge string, unresolved *int, capped 
 				checks = "passing"
 			case "FAILURE", "ERROR":
 				checks = "failing"
+				if replaced {
+					checks = "passing"
+				}
 			case "PENDING", "EXPECTED":
 				// GitHub waits for every check before calling the rollup
 				// failed; one that already failed is failing now.
@@ -221,6 +239,9 @@ func (pr gqlPR) states() (review, checks, merge string, unresolved *int, capped 
 		merge = "draft"
 	case pr.Mergeable == "CONFLICTING" || pr.MergeStateStatus == "DIRTY":
 		merge = "conflict"
+	// Unstable is mergeable but for checks that are not required.
+	case replaced && pr.MergeStateStatus == "UNSTABLE":
+		merge = "ready"
 	case pr.MergeStateStatus == "CLEAN" || pr.MergeStateStatus == "HAS_HOOKS":
 		merge = "ready"
 	case pr.MergeStateStatus == "BLOCKED" || pr.MergeStateStatus == "BEHIND" || pr.MergeStateStatus == "UNSTABLE":

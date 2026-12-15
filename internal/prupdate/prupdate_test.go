@@ -639,6 +639,33 @@ func TestAllChecks(t *testing.T) {
 	}
 }
 
+// The jobs of a cancelled run stay on the commit after a later run of the
+// workflow replaced it. Only those of a run nothing replaced are listed.
+func TestAllChecksLeavesOutReplacedCancelledRuns(t *testing.T) {
+	job := func(id, suite int, name, conclusion string) string {
+		return fmt.Sprintf(`{"id":%d,"name":%q,"status":"completed","conclusion":%q,"app":{"slug":"github-actions"},"check_suite":{"id":%d},"output":{}}`, id, name, conclusion, suite)
+	}
+	workflow := func(suite, id, number int, name string) string {
+		return fmt.Sprintf(`{"name":%q,"event":"pull_request","workflow_id":%d,"run_number":%d,"check_suite_id":%d}`, name, id, number, suite)
+	}
+	fake := fakeGitHub{
+		head:   "abc",
+		checks: []string{job(1, 10, "test", "cancelled"), job(2, 11, "test", "success"), job(3, 20, "deploy", "cancelled")},
+		runs:   []string{workflow(11, 1, 6486, "CI"), workflow(10, 1, 6478, "CI"), workflow(20, 2, 5, "Docs")},
+	}
+	got, err := Service{Client: fake.client()}.AllChecks(context.Background(), repo, 7, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, check := range got.Checks {
+		names = append(names, check.Name+" "+check.Conclusion)
+	}
+	if want := []string{"Docs / deploy cancelled", "CI / test success"}; !reflect.DeepEqual(names, want) || got.Total != 2 || got.Capped {
+		t.Fatalf("listed %v of %d, capped %v", names, got.Total, got.Capped)
+	}
+}
+
 // A head with more checks than the app lists keeps its failing checks and
 // its commit statuses, however late GitHub lists them, and says how many
 // there are.

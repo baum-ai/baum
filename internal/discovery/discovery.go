@@ -778,6 +778,9 @@ func (s *Service) poll(ctx context.Context, repository github.Repository, force 
 		p.cache.Authors = map[string]authorPermission{}
 	}
 	err = p.refresh(ctx, repository)
+	if err == nil {
+		p.replaced(ctx, repository)
+	}
 	if err != nil && ctx.Err() != nil && !errors.Is(err, errRateLimit) {
 		err = failed(ctx, err)
 	}

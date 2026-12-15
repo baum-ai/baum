@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/baum-ai/baum/internal/github"
@@ -216,6 +217,27 @@ type workflowNames struct {
 	sha        string
 	read       bool
 	bySuite    map[int64]string
+	runs       []workflowRun
+}
+
+type workflowRun struct {
+	Name, Event  string
+	WorkflowID   int64 `json:"workflow_id"`
+	RunNumber    int   `json:"run_number"`
+	CheckSuiteID int64 `json:"check_suite_id"`
+}
+
+// replaced is whether a later run of the same workflow, for the same event,
+// replaced the one suite belongs to.
+func (w *workflowNames) replaced(suite int64) bool {
+	i := slices.IndexFunc(w.runs, func(run workflowRun) bool { return run.CheckSuiteID == suite })
+	if suite == 0 || i < 0 || w.runs[i].WorkflowID == 0 {
+		return false
+	}
+	run := w.runs[i]
+	return slices.ContainsFunc(w.runs, func(later workflowRun) bool {
+		return later.WorkflowID == run.WorkflowID && later.Event == run.Event && later.RunNumber > run.RunNumber
+	})
 }
 
 func (w *workflowNames) name(actions bool, suite *struct{ ID int64 }, job string) string {
@@ -227,14 +249,12 @@ func (w *workflowNames) name(actions bool, suite *struct{ ID int64 }, job string
 		w.bySuite = map[int64]string{}
 		for page := 1; page <= maxWorkflowPages; page++ {
 			var list struct {
-				WorkflowRuns []struct {
-					Name         string
-					CheckSuiteID int64 `json:"check_suite_id"`
-				} `json:"workflow_runs"`
+				WorkflowRuns []workflowRun `json:"workflow_runs"`
 			}
 			if readJSON(w.ctx, w.r, fmt.Sprintf("%s/actions/runs?head_sha=%s&per_page=100&page=%d", repositoryPath(w.repository), url.QueryEscape(w.sha), page), &list) != nil {
 				break
 			}
+			w.runs = append(w.runs, list.WorkflowRuns...)
 			for _, run := range list.WorkflowRuns {
 				if run.Name != "" && run.CheckSuiteID != 0 {
 					w.bySuite[run.CheckSuiteID] = run.Name
@@ -299,10 +319,12 @@ func readStatuses(ctx context.Context, r Reader, path string) (statuses []commit
 // The caller sorts and caps the list. A commit status that is pending is
 // in_progress, and any other is completed; JobID is set only for a failing or
 // cancelled GitHub Actions run, which the app can re-run.
+// A cancelled run that a later run of its workflow replaced is left out, and
+// of the total: its jobs say nothing about the commit.
 func AllChecks(ctx context.Context, r Reader, repository github.Repository, sha string) (checks []Check, total int, err error) {
 	workflows := workflowNames{ctx: ctx, r: r, repository: repository, sha: sha}
 	path := repositoryPath(repository) + "/commits/" + url.PathEscape(sha)
-	runTotal := 0
+	runTotal, read, replaced := 0, 0, 0
 	for page := 1; page <= maxCheckPages; page++ {
 		var runs struct {
 			TotalCount int `json:"total_count"`
@@ -336,13 +358,18 @@ func AllChecks(ctx context.Context, r Reader, repository github.Repository, sha 
 					check.JobID = run.ID
 				}
 			}
+			read++
+			if actions && check.Conclusion == "cancelled" && run.CheckSuite != nil && workflows.replaced(run.CheckSuite.ID) {
+				replaced++
+				continue
+			}
 			checks = append(checks, check)
 		}
-		if len(runs.CheckRuns) < 100 || len(checks) >= runs.TotalCount {
+		if len(runs.CheckRuns) < 100 || read >= runs.TotalCount {
 			break
 		}
 	}
-	runTotal = max(runTotal, len(checks))
+	runTotal = max(runTotal, read) - replaced
 	statuses, statusTotal, err := readStatuses(ctx, r, path)
 	if err != nil {
 		return nil, 0, err
