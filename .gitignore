@@ -18,6 +18,9 @@ node_modules/
 *.swp
 .DS_Store
 
+# Claude Code's config backups, written to whatever config directory it runs with
+.claude.json.backup.*
+
 # Local planning notes and agent worktrees
 .plans/
 /.agents/worktrees
