@@ -24,9 +24,13 @@ type checkSuite struct {
 // suitesReplaced is whether a later run of the same workflow, for the same
 // event, replaced every cancelled run. A workflow that cancels its older runs
 // leaves their jobs on the commit, and GitHub counts them as failing for good.
+// A suite that failed since the checks were read keeps them failing.
 func suitesReplaced(suites []checkSuite) bool {
 	found := false
 	for _, s := range suites {
+		if failedRuns[s.Conclusion] {
+			return false
+		}
 		if s.Conclusion != "CANCELLED" {
 			continue
 		}

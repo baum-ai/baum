@@ -35,6 +35,7 @@ func TestReplacedCancelledRunsDoNotFailTheChecks(t *testing.T) {
 		"another workflow":       {suites: []string{cancelled, suite("SUCCESS", "pull_request", 2, 9000)}, checks: "failing", merge: "blocked"},
 		"another event":          {suites: []string{cancelled, suite("SUCCESS", "push", 1, 6486)}, checks: "failing", merge: "blocked"},
 		"another app":            {suites: []string{cancelled, passed, `{"conclusion":"CANCELLED","workflowRun":null}`}, checks: "failing", merge: "blocked"},
+		"the later run failed":   {suites: []string{cancelled, suite("FAILURE", "pull_request", 1, 6486)}, checks: "failing", merge: "blocked"},
 		"a check failed too":     {suites: []string{cancelled, passed}, failed: 1, checks: "failing", merge: "blocked"},
 		"more suites than read":  {suites: []string{cancelled, passed}, more: true, checks: "failing", merge: "blocked"},
 		"head moved":             {suites: []string{cancelled, passed}, head: "newer", checks: "failing", merge: "blocked"},
