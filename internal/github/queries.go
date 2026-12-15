@@ -1,6 +1,7 @@
 package github
 
 import (
+	"slices"
 	"time"
 
 	"github.com/baum-ai/baum/githubapi"
@@ -222,7 +223,24 @@ type checkRunConnection struct {
 type checkSuite struct {
 	ID         string `graphql:"id"`
 	DatabaseID githubapi.BigInt
-	CheckRuns  checkRunConnection `graphql:"checkRuns(first: 100, filterBy: {checkType: ALL})"`
+	// WorkflowRun is the GitHub Actions run the suite is; nil for another
+	// app's suite.
+	WorkflowRun *struct {
+		RunNumber int
+		Event     string
+		Workflow  struct{ DatabaseID githubapi.BigInt }
+	}
+	CheckRuns checkRunConnection `graphql:"checkRuns(first: 100, filterBy: {checkType: ALL})"`
+}
+
+// replaced is whether a later run of the same workflow, for the same event,
+// replaced the one the suite is.
+func (s checkSuite) replaced(suites []checkSuite) bool {
+	run := s.WorkflowRun
+	return run != nil && run.Workflow.DatabaseID != 0 && slices.ContainsFunc(suites, func(other checkSuite) bool {
+		later := other.WorkflowRun
+		return later != nil && later.Workflow == run.Workflow && later.Event == run.Event && later.RunNumber > run.RunNumber
+	})
 }
 
 type statusContext struct {

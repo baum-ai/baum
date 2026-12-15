@@ -98,7 +98,9 @@ the same workflow replaced it on that commit. When only cancelled checks fail a
 pull request, one more query (`replaced.go`) reads its workflow runs, once for
 each time its checks are read. If a later run for the same event replaced every
 cancelled one, the checks are passing. Otherwise, or when that read fails,
-GitHub's answer stands.
+GitHub's answer stands. The background read of one pull request leaves the same
+jobs out of its checks (`checks` in `internal/github/mapping.go`): the newer of
+the two reads is the one shown, so they must agree.
 
 A **full sweep** reads every open pull request, the most recently updated
 first. It runs on the first poll, after a cache-format upgrade, every

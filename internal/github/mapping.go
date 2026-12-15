@@ -70,7 +70,9 @@ func requestedReviewers(requests []reviewRequest) []string {
 }
 
 // checks lists the head's check runs, the newest run of each name in a suite
-// since a re-run supersedes the earlier one, and its commit statuses. With
+// since a re-run supersedes the earlier one, and its commit statuses. The
+// cancelled jobs of a workflow run that a later run replaced are left out:
+// GitHub keeps them on the commit, but they say nothing about it. With
 // protection readable a check is required when its name is a required
 // context; otherwise required stays unknown.
 func checks(suites []checkSuite, statuses []statusContext, required map[string]bool, requiredKnown bool) []bundle.Check {
@@ -93,8 +95,12 @@ func checks(suites []checkSuite, statuses []statusContext, required map[string]b
 				newest[run.Name] = run
 			}
 		}
+		replaced := suite.replaced(suites)
 		for _, name := range names {
 			run := newest[name]
+			if replaced && valueOrEmpty(run.Conclusion) == "CANCELLED" {
+				continue
+			}
 			out = append(out, bundle.Check{
 				ID: bundle.CheckRunID(int64(run.DatabaseID)), Name: run.Name, Kind: "check_run",
 				Status: strings.ToLower(run.Status), Conclusion: strings.ToLower(valueOrEmpty(run.Conclusion)),

@@ -784,3 +784,48 @@ func TestMetadataOnlyFetchSkipsUnusedEvidence(t *testing.T) {
 		t.Fatal("metadata-only fetch loaded unused evidence")
 	}
 }
+
+func TestChecksLeaveOutReplacedCancelledRuns(t *testing.T) {
+	suite := func(id, number, workflow int, event string, runs ...any) map[string]any {
+		return map[string]any{
+			"id": "CS_" + strconv.Itoa(id), "databaseId": id, "checkRuns": page(runs, ""),
+			"workflowRun": map[string]any{"runNumber": number, "event": event, "workflow": map[string]any{"databaseId": workflow}},
+		}
+	}
+	cancelled := checkRunNode(11, "test", "COMPLETED", "CANCELLED")
+	passed := checkRunNode(21, "test", "COMPLETED", "SUCCESS")
+	for name, tc := range map[string]struct {
+		suites []any
+		want   []string
+	}{
+		"replaced":                {[]any{suite(1, 51, 9, "pull_request", cancelled), suite(2, 71, 9, "pull_request", passed)}, []string{"check_run:21"}},
+		"replaced, listed last":   {[]any{suite(2, 71, 9, "pull_request", passed), suite(1, 51, 9, "pull_request", cancelled)}, []string{"check_run:21"}},
+		"failed before cancelled": {[]any{suite(1, 51, 9, "pull_request", cancelled, checkRunNode(12, "lint", "COMPLETED", "FAILURE")), suite(2, 71, 9, "pull_request", passed)}, []string{"check_run:12", "check_run:21"}},
+		"the latest run":          {[]any{suite(1, 81, 9, "pull_request", cancelled), suite(2, 71, 9, "pull_request", passed)}, []string{"check_run:11", "check_run:21"}},
+		"another event":           {[]any{suite(1, 51, 9, "push", cancelled), suite(2, 71, 9, "pull_request", passed)}, []string{"check_run:11", "check_run:21"}},
+		"another workflow":        {[]any{suite(1, 51, 8, "pull_request", cancelled), suite(2, 71, 9, "pull_request", passed)}, []string{"check_run:11", "check_run:21"}},
+		"another app": {[]any{
+			map[string]any{"id": "CS_1", "databaseId": 1, "checkRuns": page([]any{cancelled}, ""), "workflowRun": nil},
+			suite(2, 71, 9, "pull_request", passed),
+		}, []string{"check_run:11", "check_run:21"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			routes := fixtureRoutes(t)
+			routes["HeadChecks"] = func(gqlRequest, int) fakeResponse {
+				return data(map[string]any{"repository": map[string]any{"object": map[string]any{"oid": headSHA, "checkSuites": page(tc.suites, ""), "status": nil}}})
+			}
+			evidence, err := newFakeGitHub(t, routes).client(nil).Fetch(context.Background(), acme, 7, FetchOptions{MetadataOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, check := range evidence.Checks {
+				got = append(got, check.ID)
+			}
+			slices.Sort(got)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("checks (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
