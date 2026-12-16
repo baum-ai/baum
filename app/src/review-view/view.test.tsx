@@ -765,6 +765,7 @@ describe("How it works as one page", () => {
 describe("Where this fits with a host that reads repository files", () => {
   const files = {
     source: "api/file?pr=1303",
+    media: "api/media?pr=1303",
     href: (path: string) => `https://github.com/baum-ai/baum/blob/head/${path}`,
   };
   const filePage = (initial: string) =>

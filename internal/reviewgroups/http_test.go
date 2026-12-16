@@ -247,6 +247,55 @@ func TestFileReadsACitedPathAtTheTopHead(t *testing.T) {
 	}
 }
 
+// A changed image is read after the last member that changes it and before
+// the first, by its old name there when a member renamed it.
+func TestMediaReadsTheGroupsFirstAndLastSide(t *testing.T) {
+	f := newAPI(t)
+	var read []locallink.FileRequest
+	f.api.Media = func(_ context.Context, request locallink.FileRequest) (locallink.MediaResult, error) {
+		read = append(read, request)
+		return locallink.MediaResult{ContentType: "image/png", Content: []byte("png"), OID: "abc"}, nil
+	}
+	g, err := f.store.Create(context.Background(), "acme/demo", "Trio", []int{7, 8, 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := func(base, path string) any {
+		return map[string]any{"base_revision": base, "changes": []any{map[string]any{"path": path}}}
+	}
+	document, _ := json.Marshal(map[string]any{
+		"review": map[string]any{"repository": "acme/demo", "pull_request": 7, "version": 1},
+		"stack":  map[string]any{"title": "Trio", "members": []ReviewedMember{{Number: 7, HeadSHA: "head7"}, {Number: 8, HeadSHA: "head8"}, {Number: 9, HeadSHA: "head9"}}},
+		"index": map[string]any{
+			"hunks":            []any{map[string]any{"id": "h7", "path": "new.png", "old_path": "old.png"}, map[string]any{"id": "h8", "path": "new.png"}},
+			"file_comparisons": []any{changes("base7", "new.png"), changes("base8", "new.png"), changes("base9", "c.go")},
+		},
+	})
+	version := groupReview(t, "acme/demo", 1)
+	version.Document = document
+	if err := f.store.Put(context.Background(), g.ID, 0, version); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ query, head, path string }{
+		{"path=new.png&side=after", "head8", "new.png"},
+		{"path=old.png&side=before", "base7", "old.png"},
+	} {
+		status, raw := f.do(t, "GET", "/api/groups/"+g.ID+"/media?"+tt.query, "")
+		if status != http.StatusOK || string(raw) != "png" {
+			t.Fatalf("%s: %d %s", tt.query, status, raw)
+		}
+		if last := read[len(read)-1]; last.Head != tt.head || last.Path != tt.path || last.Dir != "/clone" {
+			t.Errorf("%s read %+v", tt.query, last)
+		}
+	}
+	reads := len(read)
+	for _, query := range []string{"path=secret.png", "path=old.png&side=after", ""} {
+		if status, _ := f.do(t, "GET", "/api/groups/"+g.ID+"/media?"+query, ""); status != http.StatusNotFound || len(read) != reads {
+			t.Errorf("%q answered %d after %d reads", query, status, len(read)-reads)
+		}
+	}
+}
+
 func TestPatchPicksTheMemberHoldingTheHunk(t *testing.T) {
 	f := newAPI(t)
 	g, err := f.store.Create(context.Background(), "acme/demo", "Pair", []int{7, 8})

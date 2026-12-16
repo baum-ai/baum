@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { REVIEW_1303 } from "../src/review-view/fixture-1303";
@@ -1735,5 +1735,66 @@ test("a right click comments on what is under it, on the most precise code", asy
   await commentFromMenu();
   await expect(composer.locator(".review-comment-title")).toHaveText("The pull request");
   await expect(composer.locator(".review-comment-where")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// bundle/testdata/video/clip.webm, which the browser container does not hold.
+const CLIP =
+  "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAH9EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEeTbuMU6uEHFO7a1OsggHn7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiEBEAAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYg6n6RS+d5hBJyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAJiWgDgibCBKLqBGJqBAhJUw2f8c3OgY8CAZ8iaRaOHRU5DT0RFUkSHjUxhdmY2MC4xNi4xMDBzc9ZjwItjxYg6n6RS+d5hBGfIoUWjh0VOQ09ERVJEh5RMYXZjNjAuMzEuMTAyIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuMDQwMDAwMDAwAB9DtnXD54EAo76BAACA8AIAnQEqKAAYAABHCIWFiIWEiAICAnWqA/gCB5GrnQoA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmABxTu2uRu4+zgQC3iveBAfGCAZ/wgQM=";
+
+test("Files changed shows a changed image before and after and plays an added video", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  const file = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url));
+  const bodies: Record<string, { contentType: string; body: Buffer }> = {
+    "before:docs/logo.png": { contentType: "image/png", body: file("desktop/icons/tray/idle.png") },
+    "after:docs/logo.png": { contentType: "image/png", body: file("desktop/icons/icon.png") },
+    "after:docs/demo.webm": { contentType: "video/webm", body: Buffer.from(CLIP, "base64") },
+  };
+  await page.route(/\/api\/media\?/, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const found = bodies[`${query.get("side")}:${query.get("path")}`];
+    return route.fulfill(found ?? { status: 404 });
+  });
+  await page.route(/\/api\/patch\?/, (route) => route.fulfill({ json: { patch: null } }));
+  const binary = (id: string, path: string, change: "added" | "modified") => ({
+    id,
+    path,
+    new_range: [0, 0] as [number, number],
+    additions: 0,
+    deletions: 0,
+    change,
+    role: "docs" as const,
+  });
+  const document = {
+    ...REVIEW_1303,
+    index: {
+      ...REVIEW_1303.index,
+      hunks: [
+        ...REVIEW_1303.index.hunks,
+        binary("h_00000000a001", "docs/logo.png", "modified"),
+        binary("h_00000000a002", "docs/demo.webm", "added"),
+      ],
+    },
+  };
+  const at = (path: string) => `${PR7}&pane=tile&tile=code&tile_item=${encodeURIComponent(path)}`;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, at("docs/logo.png"), { document });
+  const opened = page.locator("#review-view-file");
+  await expect(opened.getByText("Before · 64 × 64")).toBeVisible();
+  await expect(opened.getByText("After · 512 × 512")).toBeVisible();
+  await expect(opened.getByRole("button", { name: "View whole file" })).toHaveCount(0);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "media-image.png") });
+  await opened.getByRole("button", { name: "View full size: After: docs/logo.png" }).click();
+  await expect(page.getByRole("dialog", { name: "After: docs/logo.png" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^demo\.webm/ }).click();
+  const video = opened.locator("video");
+  await expect(video).toHaveCount(1);
+  await expect(opened.getByText(/^Added · \d+ × \d+$/)).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "media-video.png") });
   expect(errors).toEqual([]);
 });

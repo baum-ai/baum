@@ -7697,6 +7697,12 @@ dialog.local-file-dialog {
   font-size: var(--text-xs);
   color: var(--text-tertiary);
 }
+/* Behind a changed image, so its transparent parts show as such. */
+.media-checkerboard {
+  background:
+    repeating-conic-gradient(var(--surface-sunken) 0 25%, var(--surface-card) 0 50%) 0 0 / 16px 16px;
+}
+
 .local-file-code {
   position: relative;
   max-height: min(65vh, 48rem);

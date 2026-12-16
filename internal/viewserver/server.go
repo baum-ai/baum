@@ -101,6 +101,10 @@ type Options struct {
 	// GET /api/intel/file, for any path. It is called on demand. Unset,
 	// every file is unavailable.
 	File FileFunc
+	// Media reads one image or video the document cites, at its head or at
+	// the commit its patches start from, for GET /api/media. It is called on
+	// demand. Unset, there are none.
+	Media MediaFunc
 	// IntelStatus, IntelQuery and IntelExternal answer the code
 	// intelligence routes: GET /api/intel/status, POST /api/intel/query and
 	// GET /api/intel/external. Unset, and for the sample, code intelligence
@@ -269,6 +273,7 @@ func New(opts Options) (*Server, error) {
 	s.mux.HandleFunc("GET /api/commit", s.handleCommit)
 	s.mux.HandleFunc("GET /api/commit-patch", s.handleCommitPatch)
 	s.mux.HandleFunc("GET /api/file", s.handleFile)
+	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/intel/status", s.handleIntelStatus)
 	s.mux.HandleFunc("POST /api/intel/query", s.handleIntelQuery)
 	s.mux.HandleFunc("GET /api/intel/file", s.handleIntelFile)

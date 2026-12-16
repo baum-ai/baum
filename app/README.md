@@ -332,7 +332,8 @@ holds (which is every hunk of the change), each with its lines added and
 removed, folded in the pane until it is opened from there or the rail
 (`documentFilesSlot` in `src/facts.tsx`). A pull request's file diff is read
 with `GET api/patch` for the version on screen; a stack's is its hunks'
-patches from `api/groups/<id>/patch`, joined.
+patches from `api/groups/<id>/patch`, joined. An image or a video is shown
+itself, as on a reviewed page (`src/media-change.tsx`, below).
 
 A pull request with no saved review still shows its facts (`useFacts` and
 `factsFilesSlot` in `src/facts.tsx`): what GitHub, the clone and the sessions
@@ -346,7 +347,8 @@ head discovery shows, again at each index change; the daemon reads GitHub at
 most once per refresh interval for the same head and at once for a new one
 (see "Pull request facts" in ARCHITECTURE.md). Sessions, transcripts, commits
 and patches come from `api/facts/sessions`, `api/facts/commits`,
-`api/facts/commit`, `api/facts/commit-patch` and `api/facts/patch`, read
+`api/facts/commit`, `api/facts/commit-patch`, `api/facts/patch` and
+`api/facts/media`, read
 against the facts the page was shown (each names their head, and a newer build
 answers 404). Facts are no
 version: they are never in the version menu (**Ask** is about the pull
@@ -3653,6 +3655,16 @@ builds the rail's model (the sections and the file list) from it.
   and `Enter` or `Space` opens the row they are on. A section with nothing but its
   Overview keeps one column. The full review's check
   callouts and line counts are not shown.
+- **Changed images and videos** (`src/media-change.tsx`) are shown themselves
+  wherever a file's diff is: Before and After side by side (one above the other
+  in a narrow pane), or the one side an added or removed file has, each with
+  its size in pixels. A renamed file's Before has its old name. An image opens
+  in the image viewer and a video plays in place. An SVG, whose change is also
+  code, is drawn above its diff. The bytes come from `api/media` (a group's
+  from `api/groups/<id>/media`), read from the clone at the version's base and
+  head; a side that cannot be read there, such as a Git LFS file or one over
+  100 MiB, says so, with the link to GitHub in the file's header. A file is
+  taken for an image or a video by its extension (`mediaKind`).
 - **Files changed** (`code-tab.tsx`) lists every changed file beside the open
   file, or above it when the review pane is narrow. Beside the diff the list
   holds its place (`sticky`, as tall as the panel that scrolls it, with its own

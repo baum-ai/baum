@@ -387,6 +387,12 @@ func (c *documentCache) newServer(clone repos.Clone, document []byte) (*viewserv
 		}
 		defer func() { <-c.reads }()
 		return locallink.ReadFile(ctx, locallink.FileRequest{Dir: clone.Path, Repository: v.Repository, Head: v.Head, Path: path})
+	}, Media: func(ctx context.Context, v viewserver.Review, commit, path string) (locallink.MediaResult, error) {
+		if !acquire(ctx, c.reads) {
+			return locallink.MediaResult{}, ctx.Err()
+		}
+		defer func() { <-c.reads }()
+		return locallink.ReadMedia(ctx, locallink.FileRequest{Dir: clone.Path, Repository: v.Repository, Head: commit, Path: path})
 	}, CustomProperties: func(ctx context.Context, v viewserver.Review) (locallink.CustomPropertiesResult, error) {
 		if !acquire(ctx, c.reads) {
 			return locallink.CustomPropertiesResult{}, ctx.Err()

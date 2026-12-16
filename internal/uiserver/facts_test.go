@@ -105,6 +105,10 @@ func TestFactsAreServedBesideVersionsAndNeverAsOne(t *testing.T) {
 	if w := get("/api/facts/patch?" + selector + "&path=other.go"); w.Code != 404 {
 		t.Errorf("patch of a file the facts do not change: %d", w.Code)
 	}
+	// The clone lacks the facts' commits, so there are no bytes to show.
+	if w := get("/api/facts/media?" + selector + "&path=main.go"); w.Code != 404 {
+		t.Errorf("media: %d %s", w.Code, w.Body.String())
+	}
 	// A linked commit is read from the clone, which lacks it here; any other
 	// commit is not answered for.
 	if w := get("/api/facts/commit?" + selector + "&oid=" + linked); w.Code != 200 || !strings.Contains(w.Body.String(), `"files":null`) {

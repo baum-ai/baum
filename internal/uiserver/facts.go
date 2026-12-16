@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baum-ai/baum/internal/github"
@@ -16,8 +17,9 @@ import (
 //   - GET /api/facts?clone=&pr=&head= answers the facts (review.Facts) at the
 //     head the page shows, built when due (internal/facts).
 //   - GET /api/facts/sessions, /api/facts/sessions/{id}, /api/facts/patch,
-//     /api/facts/commits, /api/facts/commit and /api/facts/commit-patch answer
-//     what /api/sessions, /api/patch, /api/commits, /api/commit and
+//     /api/facts/media, /api/facts/commits, /api/facts/commit and
+//     /api/facts/commit-patch answer what /api/sessions, /api/patch,
+//     /api/media, /api/commits, /api/commit and
 //     /api/commit-patch answer for a version, for the facts last built: they never
 //     read GitHub, and are 404 before the facts are, or when an optional
 //     head= names another head than the facts describe.
@@ -64,7 +66,8 @@ func (a LocalAPI) factsRoutes(mux *http.ServeMux, cache *documentCache) {
 		if !acquire(r.Context(), cache.requests) {
 			return
 		}
-		defer func() { <-cache.requests }()
+		free := sync.OnceFunc(func() { <-cache.requests })
+		defer free()
 		c, key, _, ok := a.selector(w, r)
 		if !ok {
 			return
@@ -84,6 +87,11 @@ func (a LocalAPI) factsRoutes(mux *http.ServeMux, cache *documentCache) {
 			return
 		}
 		defer release()
+		// A video's answer lasts as long as it is played, so it holds up no
+		// other read.
+		if r.URL.Path == "/api/facts/media" {
+			free()
+		}
 		// The viewer serves the facts as it serves a document, at its own
 		// paths.
 		routed := r.Clone(r.Context())
@@ -94,6 +102,7 @@ func (a LocalAPI) factsRoutes(mux *http.ServeMux, cache *documentCache) {
 	mux.HandleFunc("GET /api/facts/sessions", local)
 	mux.HandleFunc("GET /api/facts/sessions/{id}", local)
 	mux.HandleFunc("GET /api/facts/patch", local)
+	mux.HandleFunc("GET /api/facts/media", local)
 	mux.HandleFunc("GET /api/facts/commits", local)
 	mux.HandleFunc("GET /api/facts/commit", local)
 	mux.HandleFunc("GET /api/facts/commit-patch", local)

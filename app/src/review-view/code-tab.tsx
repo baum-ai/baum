@@ -20,8 +20,10 @@ import { NavRow } from "./nav-row";
 import { Button } from "@baum/viewer/components/ui";
 import { codeDiffHunk, indexedHunkFromFilePatch } from "@baum/viewer/patch";
 import { hunkUrl, type IndexedHunk, type ReviewDocument } from "@baum/viewer/review-document";
+import { isSvg, mediaKind, MediaFile, MediaSides, wholeChange } from "../media-change";
 import { LoadingStatus } from "../nine-dots";
 import { RepositoryFileView } from "../repository-file";
+import { useRepositoryFileSource } from "../repository-file-source";
 import {
   CodeIntelContext,
   type IntelLocation,
@@ -731,7 +733,7 @@ function FileView({
   const note = (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {where}
-      {intel && !removed ? (
+      {intel && !removed && (!mediaKind(file.path) || isSvg(file.path)) ? (
         <Button
           variant="ghost"
           size="compact"
@@ -784,7 +786,9 @@ type Shown = { hunk: IndexedHunk; diff: CodeDiffHunk | null };
 /** The file's hunks as the review indexed them. A hunk whose code the review
  *  left out is read from the compared version's patch (not while two
  *  versions are compared), each hunk from its own: a group's hunks of one
- *  file may come from different members' comparisons. */
+ *  file may come from different members' comparisons. An image or a video is
+ *  shown itself, before and after; one with code too (an SVG) above its
+ *  diff. */
 export function FileDiff({
   document,
   file,
@@ -801,6 +805,10 @@ export function FileDiff({
   /** Drawn under the diff's header, above its code. */
   intro?: ReactNode;
 }) {
+  const mediaSource = useRepositoryFileSource(document)?.media;
+  // The source whose file could not be shown: another version is tried again.
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const noPreview = unavailable !== null && unavailable === mediaSource;
   const missing = file.hunks.filter((hunk) => !hunk.diff).map((hunk) => hunk.id);
   const source = context.hunkPatches;
   // Each missing hunk's patch, by hunk; undefined while they are read. A
@@ -852,6 +860,29 @@ export function FileDiff({
           hunks: drawn.map((item) => item.diff),
         }
       : null;
+  const media =
+    mediaSource && mediaKind(file.path)
+      ? {
+          path: file.path,
+          oldPath: file.hunks.find((hunk) => hunk.old_path)?.old_path,
+          change: wholeChange(file.hunks.map((hunk) => hunk.change)),
+          source: mediaSource,
+        }
+      : null;
+  if (media && !diff && file.hunks[0])
+    return <MediaFile media={media} href={hunkUrl(document, file.hunks[0])} note={header?.note} />;
+  const above = (
+    <>
+      {media && diff && !noPreview ? (
+        <MediaSides
+          key={media.source}
+          media={media}
+          onUnavailable={() => setUnavailable(media.source)}
+        />
+      ) : null}
+      {intro}
+    </>
+  );
   return (
     <div className="space-y-3">
       {diff ? null : header?.heading}
@@ -861,7 +892,7 @@ export function FileDiff({
           files={[diff]}
           className="mt-0"
           headerNote={header?.note ? () => header.note : undefined}
-          intro={intro ? () => intro : undefined}
+          intro={intro || (media && !noPreview) ? () => above : undefined}
         />
       ) : null}
       {lost.length > 0 ? (

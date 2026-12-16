@@ -3329,7 +3329,7 @@ fixture review is `internal/tileview/testdata/view-example.json`.
 `internal/viewserver` is the reference host used by package integrations and
 viewer tests. The desktop uses its handlers behind the authenticated local
 application boundary. The standalone CLI launcher has been removed.
-The server has fourteen API routes and an asset fallback:
+The server has fifteen API routes and an asset fallback:
 
 | Route | Serves |
 | --- | --- |
@@ -3343,6 +3343,7 @@ The server has fourteen API routes and an asset fallback:
 | `GET /api/commit?oid=` | one of those commits' message body and changed files, as below; `no-store` |
 | `GET /api/commit-patch?oid=&path=` | the patch of one file one of those commits changed, as below; `no-store` |
 | `GET /api/file?path=` | one file the document cites, as it is at the document's head, as below; `no-store` |
+| `GET /api/media?path=&side=` | the bytes of one image or video the document cites, before or after the change, as below; `no-store` |
 | `GET /api/intel/status` | the code intelligence state of each language among the document's changed files, as below; `no-store` |
 | `POST /api/intel/query` | go to definition, type definition, implementations, references or hover at a position of a file at the head, as below; `no-store` |
 | `GET /api/intel/file?path=` | any file at the document's head, in `/api/file`'s shape; `no-store` |
@@ -3718,6 +3719,31 @@ file in the app (see the app README). `GET /api/file?path=<path>` answers
   head, or its top member's for a stack whose document names none, from a
   registered clone; it shares the group's patch reads' pool and a 20-second
   limit.
+
+### Changed images and videos
+
+Files changed shows a changed image or video itself.
+`GET /api/media?path=<path>&side=before|after` answers its bytes from
+`locallink.ReadMedia` (`viewserver.Options.Media`), over the same clone, remote
+matching and cited paths as `/api/file`.
+
+- `after` (the default) is read at the document's head, `before` at the merge
+  base, or the base when the document records none: the commits the patches
+  are between. The page asks for a renamed file's `before` by its old path.
+- The content type comes from the bytes, never the name: PNG, JPEG, GIF, WebP,
+  AVIF, BMP, ICO, MP4 (QuickTime movies too) and WebM. Only an SVG, which is
+  text, is known by its `.svg` name. Anything else, a page named `.png` or a
+  Git LFS pointer included, is 404, as are a side the file is not on, a blob
+  over 100 MiB (`MaxMediaBytes`) and a clone that cannot answer.
+- The answer carries `Content-Security-Policy: default-src 'none'; …; sandbox`
+  and `nosniff`, so an SVG opened on its own runs no script. Range requests
+  are answered, for video playback.
+- The blob is read whole for each request and kept nowhere. The read takes one
+  of the four patch slots; sending it holds none, since a video's answer
+  lasts as long as it is played.
+- `GET /api/facts/media` answers the same for a pull request's facts, and
+  `GET /api/groups/{id}/media?version=&path=&side=` for a group: after the last
+  member that changes the file, before the first.
 
 ### Code intelligence
 
@@ -5525,7 +5551,7 @@ else `503` with `{"code":"rate_limited","resume_at"}`; a build that is
 rate-limited extends the shared pause (`Service.Limited`). A pull request
 without a registered clone gets none (the selector is a clone ID).
 `/api/facts/sessions`, `/api/facts/sessions/{id}`, `/api/facts/patch`,
-`/api/facts/commits`, `/api/facts/commit` and `/api/facts/commit-patch` serve
+`/api/facts/media`, `/api/facts/commits`, `/api/facts/commit` and `/api/facts/commit-patch` serve
 what the version routes serve, through the same
 per-document viewer cache, for the facts last built, and never read GitHub.
 They take the `head` of the facts the page shows and answer `404` when the

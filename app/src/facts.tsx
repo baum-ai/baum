@@ -7,7 +7,8 @@ import type {
 } from "@baum/viewer/components/review-viewer";
 import { SideNavButton } from "@baum/viewer/components/side-nav";
 import { parseFilePatch } from "@baum/viewer/patch";
-import { parseReviewFacts, type ReviewFacts } from "@baum/viewer/review-document";
+import { type HunkChange, parseReviewFacts, type ReviewFacts } from "@baum/viewer/review-document";
+import { mediaKind, MediaFile, MediaSides, wholeChange } from "./media-change";
 import { LoadingStatus } from "./nine-dots";
 import { LocalRequestError, request, selector } from "./api";
 
@@ -76,7 +77,11 @@ export function useFacts(
 }
 
 /** A changed file the facts list, with its line counts. */
-export type FactsFile = ReviewFile & { additions: number; deletions: number };
+export type FactsFile = ReviewFile & {
+  additions: number;
+  deletions: number;
+  change: HunkChange;
+};
 
 /** The facts' changed files, in the order their hunks are indexed. */
 export function factsFiles(facts: ReviewFacts): FactsFile[] {
@@ -87,7 +92,13 @@ export function factsFiles(facts: ReviewFacts): FactsFile[] {
  *  whose index holds every hunk of the change), in the order indexed, each
  *  with its lines added and removed summed. */
 export function indexFiles(
-  hunks: readonly { path: string; old_path?: string; additions: number; deletions: number }[],
+  hunks: readonly {
+    path: string;
+    old_path?: string;
+    additions: number;
+    deletions: number;
+    change: HunkChange;
+  }[],
 ): FactsFile[] {
   const files = new Map<string, FactsFile>();
   for (const hunk of hunks) {
@@ -98,7 +109,10 @@ export function indexFiles(
       viewed: false,
       additions: 0,
       deletions: 0,
+      change: hunk.change,
     };
+    file.old_path ??= hunk.old_path;
+    file.change = wholeChange([file.change, hunk.change]);
     file.additions += hunk.additions;
     file.deletions += hunk.deletions;
     files.set(hunk.path, file);
@@ -117,28 +131,33 @@ export function factsFilesSlot(
   retry: () => void,
   patches: FilePatchSource,
   pullRequestUrl: string,
+  media: string,
 ): ReviewFilesSlot<FactsFile> {
   return filesSlot(
     load.state === "ready" ? factsFiles(load.facts) : null,
     { loading: load.state === "loading", failed: load.state === "failed", retry },
     patches,
     pullRequestUrl ? `${pullRequestUrl}/files` : "",
+    media,
   );
 }
 
 /** The viewer's Files slot for a saved review, as GitHub's Files changed
  *  shows a pull request: every file its index holds, folded, each diff read
- *  when it is opened (`patches`). `href` is where a file's header links. */
+ *  when it is opened (`patches`). `href` is where a file's header links, and
+ *  `media` the route of its changed images and videos. */
 export function documentFilesSlot(
   hunks: Parameters<typeof indexFiles>[0],
   patches: FilePatchSource,
   href: string,
+  media: string,
 ): ReviewFilesSlot<FactsFile> {
   return filesSlot(
     indexFiles(hunks),
     { loading: false, failed: false, retry: () => {} },
     patches,
     href,
+    media,
   );
 }
 
@@ -147,6 +166,7 @@ function filesSlot(
   state: { loading: boolean; failed: boolean; retry: () => void },
   patches: FilePatchSource,
   href: string,
+  media: string,
 ): ReviewFilesSlot<FactsFile> {
   return {
     files,
@@ -173,7 +193,7 @@ function filesSlot(
       </>
     ),
     renderFiles: ({ files, open }) => (
-      <FactsFilesPane files={files} open={open} patches={patches} href={href} />
+      <FactsFilesPane files={files} open={open} patches={patches} href={href} media={media} />
     ),
   };
 }
@@ -184,11 +204,13 @@ function FactsFilesPane({
   open,
   patches,
   href,
+  media,
 }: {
   files: FactsFile[];
   open: FileOpenRequest;
   patches: FilePatchSource;
   href: string;
+  media: string;
 }) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(() =>
     open ? new Set([open.id]) : new Set(),
@@ -216,6 +238,9 @@ function FactsFilesPane({
               deletions={file.deletions}
               patches={patches}
               href={href}
+              media={media}
+              oldPath={file.old_path}
+              change={file.change}
             />
           ) : (
             <button
@@ -247,13 +272,23 @@ export const FilePatch = memo(function FilePatch({
   deletions,
   patches,
   href,
+  media,
+  oldPath,
+  change = "modified",
 }: {
   path: string;
   additions: number;
   deletions: number;
   patches: FilePatchSource;
   href: string;
+  /** The route of the change's images and videos; without one, neither is
+   *  shown. */
+  media?: string;
+  oldPath?: string;
+  change?: HunkChange;
 }) {
+  // The source whose file could not be shown: another version is tried again.
+  const [unavailable, setUnavailable] = useState<string | null>(null);
   const [patch, setPatch] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let current = true;
@@ -274,7 +309,10 @@ export const FilePatch = memo(function FilePatch({
   );
   if (patch === undefined)
     return <LoadingStatus block>Reading {path} from the local clone…</LoadingStatus>;
-  if (!diff || diff.hunks.length === 0)
+  const changed = media && mediaKind(path) ? { path, oldPath, change, source: media } : null;
+  const hasDiff = Boolean(diff && diff.hunks.length > 0);
+  if (changed && !hasDiff) return <MediaFile media={changed} href={href} />;
+  if (!diff || !hasDiff)
     return (
       <p className="rounded-sm border border-default px-3 py-2 text-base text-secondary">
         <span className="font-mono text-xs">{path}</span>: no text diff to show here.{" "}
@@ -283,5 +321,22 @@ export const FilePatch = memo(function FilePatch({
         </a>
       </p>
     );
-  return <CodeDiff bare files={[diff]} className="mt-0" />;
+  return (
+    <CodeDiff
+      bare
+      files={[diff]}
+      className="mt-0"
+      intro={
+        changed && unavailable !== changed.source
+          ? () => (
+              <MediaSides
+                key={changed.source}
+                media={changed}
+                onUnavailable={() => setUnavailable(changed.source)}
+              />
+            )
+          : undefined
+      }
+    />
+  );
 });
