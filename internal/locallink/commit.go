@@ -160,13 +160,18 @@ func CommitPatch(ctx context.Context, req CommitPatchRequest) (PatchResult, erro
 // openFor opens the clone containing dir for reads, once one of its remotes
 // is repository. A clone that cannot answer is a code, not an error.
 func openFor(ctx context.Context, dir, repository string) (*gitlocal.Repo, string, error) {
+	return openWith(ctx, dir, repository, gitlocal.Options{MaxPatchBytes: MaxPatchBytes})
+}
+
+// openWith is openFor with other bounds on what is read.
+func openWith(ctx context.Context, dir, repository string, opts gitlocal.Options) (*gitlocal.Repo, string, error) {
 	if repository == "" {
 		return nil, CodeNoHead, nil
 	}
 	if dir == "" {
 		dir = "."
 	}
-	repo, err := gitlocal.Open(ctx, dir, gitlocal.Options{MaxPatchBytes: MaxPatchBytes})
+	repo, err := gitlocal.Open(ctx, dir, opts)
 	if err != nil {
 		var gitErr *gitlocal.Error
 		if errors.As(err, &gitErr) && gitErr.Command == "rev-parse" {

@@ -651,6 +651,8 @@ export function LocalReview({
         pr.number,
         document.review.version === latestVersion ? undefined : document.review.version,
       )}`,
+      // Always with the version, so a newer one's image has another address.
+      media: `api/media?${selector(clone, pr.number, document.review.version)}`,
       href: (path) => contextRefUrl(document, path),
     });
   }, [showingDraft, clone, pr.number, latestVersion]);
@@ -1507,6 +1509,7 @@ export function LocalReview({
                             () => setFactsRetry((n) => n + 1),
                             factsPatches,
                             pr.url,
+                            `api/facts/media?${factsSelector}`,
                           )
                         : viewedDocument && !showingDraft
                           ? // Every file of the change, as GitHub's Files changed shows them,
@@ -1515,6 +1518,7 @@ export function LocalReview({
                               viewedDocument.index.hunks,
                               filePatches,
                               `${pr.url}/files`,
+                              `api/media?${selector(clone, pr.number, filesVersion)}`,
                             )
                           : undefined
                     }

@@ -615,7 +615,8 @@ func (a LocalAPI) Handler() *LocalHandler {
 	// viewed serves a request with the document's viewer. hold keeps one of
 	// the request slots while the viewer answers; a code intelligence
 	// request, which may wait half a minute on a language server, gives its
-	// slot back once it has the viewer so it never holds up the page's reads.
+	// slot back once it has the viewer so it never holds up the page's reads,
+	// and so does a video, whose answer lasts as long as it is played.
 	viewed := func(hold bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			serveViewed(a, cache, hold, w, r)
@@ -636,6 +637,7 @@ func (a LocalAPI) Handler() *LocalHandler {
 	mux.HandleFunc("GET /api/commit", document)
 	mux.HandleFunc("GET /api/commit-patch", document)
 	mux.HandleFunc("GET /api/file", document)
+	mux.HandleFunc("GET /api/media", intel)
 	mux.HandleFunc("GET /api/intel/status", intel)
 	mux.HandleFunc("POST /api/intel/query", intel)
 	mux.HandleFunc("GET /api/intel/file", intel)

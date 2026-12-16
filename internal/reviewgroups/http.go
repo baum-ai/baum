@@ -44,6 +44,9 @@ type API struct {
 	Patch func(context.Context, locallink.PatchRequest) (locallink.PatchResult, error)
 	// File reads one file at a commit; nil uses locallink.ReadFile.
 	File func(context.Context, locallink.FileRequest) (locallink.FileResult, error)
+	// Media reads one image or video at a commit; nil uses
+	// locallink.ReadMedia.
+	Media func(context.Context, locallink.FileRequest) (locallink.MediaResult, error)
 	// Reviews keeps each pull request's review record, where approving a
 	// unit records its approvals; nil refuses approving one.
 	Reviews *uistate.Store
@@ -176,6 +179,9 @@ func (h *API) Handler() http.Handler {
 	if h.File == nil {
 		h.File = locallink.ReadFile
 	}
+	if h.Media == nil {
+		h.Media = locallink.ReadMedia
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/groups", h.list)
 	mux.HandleFunc("POST /api/groups", h.create)
@@ -189,6 +195,7 @@ func (h *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/groups/{id}/document", h.document)
 	mux.HandleFunc("GET /api/groups/{id}/patch", h.patch)
 	mux.HandleFunc("GET /api/groups/{id}/file", h.file)
+	mux.HandleFunc("GET /api/groups/{id}/media", h.media)
 	mux.HandleFunc("POST /api/groups/{id}/approve", h.approve)
 	return mux
 }
@@ -795,6 +802,7 @@ type patchDocument struct {
 		Hunks []struct {
 			ID       string `json:"id"`
 			Path     string `json:"path"`
+			OldPath  string `json:"old_path"`
 			NewRange []int  `json:"new_range"`
 		} `json:"hunks"`
 		FileComparisons []struct {
@@ -804,6 +812,28 @@ type patchDocument struct {
 			} `json:"changes"`
 		} `json:"file_comparisons"`
 	} `json:"index"`
+}
+
+// comparedRange is the commits one member's comparison is between.
+type comparedRange struct{ head, base string }
+
+// comparisons are the ranges of the members that change path, in the
+// group's order.
+func (doc patchDocument) comparisons(path string) []comparedRange {
+	var ranges []comparedRange
+	for i, member := range doc.Stack.Members {
+		if i >= len(doc.Index.FileComparisons) {
+			break
+		}
+		comparison := doc.Index.FileComparisons[i]
+		for _, change := range comparison.Changes {
+			if change.Path == path {
+				ranges = append(ranges, comparedRange{member.HeadSHA, comparison.BaseRevision})
+				break
+			}
+		}
+	}
+	return ranges
 }
 
 var hunkHeader = regexp.MustCompile(`(?m)^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
@@ -852,20 +882,7 @@ func (h *API) patch(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	type candidate struct{ head, base string }
-	var candidates []candidate
-	for i, member := range doc.Stack.Members {
-		if i >= len(doc.Index.FileComparisons) {
-			break
-		}
-		comparison := doc.Index.FileComparisons[i]
-		for _, change := range comparison.Changes {
-			if change.Path == path {
-				candidates = append(candidates, candidate{member.HeadSHA, comparison.BaseRevision})
-				break
-			}
-		}
-	}
+	candidates := doc.comparisons(path)
 	clone := h.clone(r.Context(), g.Repository)
 	answer := map[string]*string{"patch": nil}
 	if clone == "" || len(candidates) == 0 {
@@ -967,6 +984,65 @@ func (h *API) file(w http.ResponseWriter, r *http.Request) {
 		answer.Content, answer.Truncated = &result.Content, result.Truncated
 	}
 	respond(w, http.StatusOK, answer)
+}
+
+// media serves GET /api/groups/{id}/media?version=<n>&path=<path>&side=
+// before|after: the bytes of an image or a video the version's document says
+// changed, as a pull request's GET /api/media answers: after the last member
+// that changes it (the default), or before the first, where a renamed file
+// has its old path. Whatever has none is 404.
+func (h *API) media(w http.ResponseWriter, r *http.Request) {
+	g, version, ok := h.version(w, r)
+	if !ok {
+		return
+	}
+	path, side := r.URL.Query().Get("path"), r.URL.Query().Get("side")
+	var doc patchDocument
+	if path == "" || json.Unmarshal(version.Document, &doc) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	var ranges []comparedRange
+	for _, item := range doc.Index.Hunks {
+		if item.Path == path || (side == locallink.MediaBefore && item.OldPath == path) {
+			ranges = doc.comparisons(item.Path)
+			break
+		}
+	}
+	clone := h.clone(r.Context(), g.Repository)
+	if clone == "" || len(ranges) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	commit := ""
+	switch side {
+	case "", locallink.MediaAfter:
+		commit = ranges[len(ranges)-1].head
+	case locallink.MediaBefore:
+		commit = ranges[0].base
+	}
+	// The pool bounds the read, not the answer, which for a video lasts as
+	// long as it is played.
+	read := func() (locallink.MediaResult, error) {
+		select {
+		case h.patches <- struct{}{}:
+			defer func() { <-h.patches }()
+		case <-r.Context().Done():
+			return locallink.MediaResult{}, r.Context().Err()
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		return h.Media(ctx, locallink.FileRequest{Dir: clone, Repository: doc.Review.Repository, Head: commit, Path: path})
+	}
+	result, err := read()
+	if r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		failure(w, http.StatusInternalServerError, "internal", "cannot read this file")
+		return
+	}
+	locallink.ServeMedia(w, r, result)
 }
 
 // clone is the path of an available registered clone of repository, "" when

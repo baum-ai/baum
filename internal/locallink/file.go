@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
-	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/gitlocal"
 )
 
@@ -72,40 +69,9 @@ func (r FileResult) Stable() bool {
 // the clone lacks. The caller decides which paths may be read; ReadFile only
 // refuses one git would read outside the tree.
 func ReadFile(ctx context.Context, req FileRequest) (FileResult, error) {
-	unavailable := func(code string) (FileResult, error) { return FileResult{Code: code}, nil }
-	if req.Head == "" {
-		return unavailable(CodeNoHead)
-	}
-	repo, code, err := openFor(ctx, req.Dir, req.Repository)
+	blob, code, err := readBlob(ctx, req, gitlocal.Options{})
 	if err != nil || code != "" {
 		return FileResult{Code: code}, err
-	}
-	defer func() { _ = repo.Close() }()
-	head, err := repo.ResolveCommit(ctx, req.Head)
-	switch {
-	case err == nil:
-	case errors.Is(err, gitlocal.ErrObjectNotFound):
-		return unavailable(CodeCommitsMissing)
-	case errors.Is(err, gitlocal.ErrAmbiguous):
-		return unavailable(CodeAmbiguousCommit)
-	case errors.Is(err, gitlocal.ErrInvalidInput):
-		return unavailable(CodeNoHead)
-	default:
-		return FileResult{}, fmt.Errorf("resolving commit %s: %w", req.Head, err)
-	}
-	blob, err := repo.ReadBlob(ctx, head, req.Path)
-	switch {
-	case err == nil:
-	case errors.Is(err, gitlocal.ErrObjectNotFound):
-		return unavailable(CodeNotAFile)
-	case errors.Is(err, gitlocal.ErrInvalidInput):
-		return unavailable(CodeNotAFile)
-	case errors.Is(err, bundle.ErrOutputTooLarge):
-		return unavailable(CodeTooLarge)
-	case errors.Is(err, gitlocal.ErrPartialClone):
-		return unavailable(CodePartialClone)
-	default:
-		return FileResult{}, fmt.Errorf("reading %s: %w", req.Path, err)
 	}
 	return fileText(blob.Content), nil
 }

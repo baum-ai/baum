@@ -438,6 +438,7 @@ function GroupReviewPage({
   const repositoryFiles = useMemo<RepositoryFileSources>(
     () => (document) => ({
       source: `api/groups/${encodeURIComponent(group.id)}/file?version=${document.review.version}`,
+      media: `api/groups/${encodeURIComponent(group.id)}/media?version=${document.review.version}`,
       href: (path) => contextRefUrl(document, path),
     }),
     [group.id],
@@ -794,7 +795,12 @@ function GroupReviewPage({
         // them: a file's diff is its hunks' patches, read when it is opened.
         files={
           viewedDocument
-            ? documentFilesSlot(viewedDocument.index.hunks, filePatches, "")
+            ? documentFilesSlot(
+                viewedDocument.index.hunks,
+                filePatches,
+                "",
+                `api/groups/${encodeURIComponent(group.id)}/media?version=${viewedDocument.review.version}`,
+              )
             : undefined
         }
         header={{
