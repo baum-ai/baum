@@ -154,6 +154,19 @@ export function isPanelKey(
   return event.key === "`" || event.code === "Backquote";
 }
 
+/** The key of a new session in the panel, as drawn: the panel's key with
+ *  Shift, as an editor's new terminal has it. */
+export const NEW_SESSION_KEY_LABEL = MAC ? "⌃⇧`" : "Ctrl+Shift+`";
+
+/** Whether a keydown is the new session's key: the panel's with Shift, which
+ *  types a tilde on many layouts. */
+export function isNewSessionKey(
+  event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
+) {
+  if (!event.ctrlKey || !event.shiftKey || event.metaKey || event.altKey) return false;
+  return event.key === "~" || event.code === "Backquote";
+}
+
 /** The app's command modifier as drawn: ⌘ on a Mac, Ctrl elsewhere. */
 export const COMMAND = MAC ? "⌘" : "Ctrl+";
 
@@ -898,6 +911,7 @@ function shortcutGroups(
           keys: [PANEL_KEY_LABEL],
           label: "Show the session panel or write in it; from its composer, hide it",
         },
+        { keys: [NEW_SESSION_KEY_LABEL], label: "New session in the session panel" },
         { keys: [`${COMMAND}.`], label: "Actions for the focused row, as a right click" },
         { keys: [REFRESH_KEY_LABEL], label: "Refresh the page" },
         {
@@ -1100,6 +1114,7 @@ function shortcutGroups(
           keys: [PANEL_KEY_LABEL],
           label: "Show the panel, or write in it; from its composer, hide it",
         },
+        { keys: [NEW_SESSION_KEY_LABEL], label: "New session" },
         {
           keys: ["↑"],
           label: "At the composer's start: leave it for the session, on its latest message",

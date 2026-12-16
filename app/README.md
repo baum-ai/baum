@@ -755,7 +755,8 @@ query ranks first, `↑` and `↓` move, `Enter` opens and `Esc` closes; it also
 offers **Open the session panel** and **Keyboard shortcuts**. The sidebar
 draws each page's key while Alt is held and names it in the link's tooltip and
 `aria-keyshortcuts`. Ctrl with the backtick (`` Ctrl+` ``) shows the session
-panel, or hides it from its composer, anywhere (see "Session panel").
+panel, or hides it from its composer, anywhere, and with Shift
+(`` Ctrl+Shift+` ``) shows it on a new session (see "Session panel").
 
 Tab (`useTabStops`) reaches every control without leaving the keys' model
 behind. On a page it moves by place: the sidebar is one stop, on the current
@@ -3176,7 +3177,10 @@ and **Open the session panel** in Go to (⌘K) show or hide it. Its key
 with the key in the backtick's place on a layout where it is a dead key) works
 anywhere, a text field included, but not under a dialog: with the panel
 hidden it shows it, with the panel open and the keys elsewhere it puts them
-in the composer, and from the composer it hides the panel. Escape in a field
+in the composer, and from the composer it hides the panel. With Shift
+(`` Ctrl+Shift+` ``, `isNewSessionKey`) it shows the panel on a new session from
+anywhere, the composer included, as **New session** in the Sessions menu does:
+what is typed stays, and the session starts with its first message. Escape in a field
 of the panel, the composer included, empty or not, gives the keys to the
 panel, and Escape anywhere else in the panel gives them back to the page (to
 what had them before the panel took them), the panel staying open; the page

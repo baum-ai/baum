@@ -343,8 +343,32 @@ it("opens with its key or button, names the page, and hides with its key", async
   // On a layout where the key is a dead key, the key in its place.
   await key(composer(), "Dead", { code: "Backquote", ctrlKey: true });
   expect(panel()).toBeNull();
-  await key(document.body, "Dead", { code: "Backquote", ctrlKey: true, shiftKey: true });
-  expect(panel()).toBeNull();
+});
+
+it("shows a new session on the panel's key with Shift, keeping what is typed", async () => {
+  conversation = made({ title: "Why the cap?" });
+  await host(pr);
+  const fresh = { code: "Backquote", ctrlKey: true, shiftKey: true };
+  const title = () => panel()!.querySelector("h2")!.textContent;
+  await act(async () => sessionPanel.show("c1"));
+  await until(() => expect(title()).toBe("Why the cap?"));
+  await type(composer(), "draft");
+  // From the composer too, where the key without Shift hides the panel.
+  await key(composer(), "~", fresh);
+  expect(title()).toBe("New session");
+  expect(document.activeElement).toBe(composer());
+  expect(composer().value).toBe("draft");
+  // Pressed again it stays there, and no session starts before a message.
+  await key(composer(), "~", fresh);
+  expect(title()).toBe("New session");
+  expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/conversations"))).toBe(false);
+  // Hidden on a session, the panel opens on a new one, also on a layout
+  // where the key is a dead key.
+  await act(async () => sessionPanel.select("c1"));
+  await act(async () => sessionPanel.hide());
+  await key(document.body, "Dead", fresh);
+  expect(title()).toBe("New session");
+  expect(document.activeElement).toBe(composer());
 });
 
 it("takes two Escapes to give the page its keys back, never letting it have one of them", async () => {

@@ -549,6 +549,7 @@ it("lists exactly the keys that work in the sheet", async () => {
   expect(listed("Anywhere")).toEqual([
     "Ctrl+K",
     "Ctrl+`",
+    "Ctrl+Shift+`",
     "Ctrl+.",
     "Ctrl+R",
     "Ctrl+N",
