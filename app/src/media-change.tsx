@@ -46,9 +46,10 @@ export type ChangedMedia = {
 /** The change of a file's hunks or entries as one: added or removed when
  *  each is, since a group's members may each change it. */
 export function wholeChange(changes: readonly HunkChange[]): HunkChange {
-  if (changes.includes("added")) return "added";
-  if (changes.includes("removed")) return "removed";
-  return changes[0] ?? "modified";
+  const [first] = changes;
+  if (first && changes.every((change) => change === first)) return first;
+  // Mixed changes, such as a removal and a re-addition, may have both sides.
+  return changes.includes("renamed") ? "renamed" : "modified";
 }
 
 /** The file before and after the change, side by side where there is room.
