@@ -67,7 +67,14 @@ import { ThemeMiniature, useSystemDark } from "./theme-thumbnail";
 import { Diff } from "./prompt-editor";
 import { AgentMark } from "./sessions";
 import { MESSAGE, POLL_RUNNING, TranscriptReader, useLiveTranscript } from "./session-transcript";
-import { isPanelKey, KeyBar, PANEL_KEY, PANEL_KEY_LABEL } from "./shortcuts";
+import {
+  isNewSessionKey,
+  isPanelKey,
+  KeyBar,
+  NEW_SESSION_KEY_LABEL,
+  PANEL_KEY,
+  PANEL_KEY_LABEL,
+} from "./shortcuts";
 import { useToast } from "./toast";
 import { useVisibleInterval } from "./visible-interval";
 import {
@@ -405,13 +412,17 @@ export function SessionPanelHost({
   // The panel's key works anywhere, a text field included, so it is not one
   // of the page's keys (`useShortcuts`): from the composer it hides the
   // panel, from anywhere else it shows the panel, or puts the keys in the
-  // composer of the one already open. A dialog keeps its keys.
+  // composer of the one already open. With Shift it shows the panel on a new
+  // session, what is typed in the composer staying. A dialog keeps its keys.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !isPanelKey(event)) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      const fresh = isNewSessionKey(event);
+      if (!fresh && !isPanelKey(event)) return;
       if (document.querySelector("dialog[open]")) return;
       event.preventDefault();
-      if (document.activeElement?.matches(COMPOSER)) sessionPanel.hide();
+      if (fresh) sessionPanel.show(null);
+      else if (document.activeElement?.matches(COMPOSER)) sessionPanel.hide();
       else sessionPanel.show();
     };
     addEventListener("keydown", onKeyDown);
@@ -816,7 +827,12 @@ function SessionPanel({
   };
   const pickerItems = (): MenuItem[] => {
     const items: MenuItem[] = [
-      { label: "New session", checked: id === null, onSelect: () => sessionPanel.select(null) },
+      {
+        label: "New session",
+        hint: NEW_SESSION_KEY_LABEL,
+        checked: id === null,
+        onSelect: () => sessionPanel.select(null),
+      },
     ];
     for (const c of conversations)
       items.push({

@@ -111,6 +111,14 @@ test("opens the session panel on a pull request and starts a session there", asy
   await expect(panel(page)).toHaveCount(0);
   await page.keyboard.press("Control+`");
   await expect(composer).toHaveValue("A half-written question");
+  // With Shift it shows a new session, what is typed staying.
+  await composer.press("Control+Shift+Backquote");
+  await expect(panel(page).getByRole("heading", { name: "New session" })).toBeVisible();
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("A half-written question");
+  await panel(page).getByRole("button", { name: "Sessions" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "New session" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await composer.fill("");
 
   // The Sessions page lists it as the panel's, to open in the panel.
