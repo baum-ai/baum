@@ -33,13 +33,16 @@
 //
 // The run's call and token budgets and its time limit are split between the
 // levels (Shares), with the map given at least MapTime; what a level
-// leaves flows to the next. Each landed part
+// leaves flows to the next. Once the map says how many sections there are to
+// write, the time limit grows to fit them (Run.Limit, SectionTime). Each
+// landed part
 // publishes a draft (Run.Draft), completed by Run.Complete
 // (reviewv2.Complete) as the final document is.
 package orchestrate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -98,6 +101,12 @@ func MapTime(lines int) time.Duration {
 	return MinMapTime + time.Duration(max(lines, 0))*time.Minute/MapLinesPerMinute
 }
 
+// SectionTime is how long the sections that run at once are given. The
+// sections get it once for each time the concurrency slots fill: more
+// sections than slots wait for a free one, and were stopped, or never
+// started, when the level's share of the limit did not allow for the wait.
+const SectionTime = 4 * time.Minute
+
 // DefaultConcurrency is how many calls run at once when Run.Concurrency is
 // zero.
 const DefaultConcurrency = 4
@@ -145,8 +154,12 @@ type Run struct {
 	Directory string
 	Worktree  Worktree
 	Budgets   agent.Budgets
-	Endpoint  *agent.Endpoint
-	Prompts   agent.ReviewV2Prompts
+	// Limit is the run's time limit, split between the levels. It grows when
+	// the sections to write need longer (SectionTime), never past the
+	// context's deadline. Zero is the context's deadline, which cannot grow.
+	Limit    time.Duration
+	Endpoint *agent.Endpoint
+	Prompts  agent.ReviewV2Prompts
 	// FillPrompts are the library fill texts dedicated tiles are filled
 	// with (prompt.TilesPrompts); nil fails every dedicated tile.
 	FillPrompts agent.TileAnalysisPrompts
@@ -171,6 +184,12 @@ type Run struct {
 	// (reviewv2.RevisableSections). NoReuse does neither. Nil has none.
 	Previous []byte
 	NoReuse  bool
+	// OnlyFailed writes just the sections Previous has as failed, with their
+	// tiles, over Previous's own map: no map, context or overview call, so
+	// the sections keep their hunks and get the whole run. A Previous whose
+	// failed sections rest on hunks the pull request no longer has is
+	// written by every level instead.
+	OnlyFailed bool
 	// Concurrency bounds the calls at once; zero is DefaultConcurrency.
 	Concurrency int
 	// Complete completes drafts and the final document; nil is
@@ -250,12 +269,17 @@ func Generate(ctx context.Context, run Run) (Outcome, reviewv2.Document, error) 
 		return *o.out, reviewv2.Document{}, err
 	}
 	defer o.stopDrafts()
-	if err := o.mapLevel(ctx); err != nil {
-		o.finish()
-		return *o.out, reviewv2.Document{}, err
+	o.onlyFailed = run.OnlyFailed && o.keepMap()
+	if !o.onlyFailed {
+		if err := o.mapLevel(ctx); err != nil {
+			o.finish()
+			return *o.out, reviewv2.Document{}, err
+		}
 	}
 	o.middleLevels(ctx)
-	o.overviewLevel(ctx)
+	if !o.onlyFailed {
+		o.overviewLevel(ctx)
+	}
 	o.finish()
 	doc, err := o.complete(o.document(true))
 	return *o.out, doc, err
@@ -273,10 +297,18 @@ type orchestration struct {
 	tools    string
 	started  time.Time
 	deadline time.Time
+	// latest is the context's deadline, past which deadline never grows;
+	// zero is none. extra is how much the levels after the map were given
+	// over the limit (growTime); it is set before their calls start.
+	latest time.Time
+	extra  time.Duration
 	// mapTime is the least time the map gets (MapTime).
 	mapTime time.Duration
-	sem     chan struct{}
-	budget  *budgets
+	// onlyFailed says the run keeps the previous version's map
+	// (Run.OnlyFailed).
+	onlyFailed bool
+	sem        chan struct{}
+	budget     *budgets
 
 	// mu guards everything below and the outcome.
 	mu       sync.Mutex
@@ -301,7 +333,10 @@ func (o *orchestration) prepare(ctx context.Context) error {
 	o.started = time.Now()
 	o.mapTime = MapTime(run.Bundle.ChangedLines())
 	if d, ok := ctx.Deadline(); ok {
-		o.deadline = d
+		o.deadline, o.latest = d, d
+	}
+	if limit := o.started.Add(run.Limit); run.Limit > 0 && (o.deadline.IsZero() || limit.Before(o.deadline)) {
+		o.deadline = limit
 	}
 	backend := run.Generator.Backend.Name()
 	prompt, err := run.Prompts.ReviewV2Instructions(ctx, backend)
@@ -366,12 +401,38 @@ func levelIndex(level string) int {
 // levelContext bounds a level's calls by its share of the run's time: each
 // level must end by the time the shares up to it have passed, so what an
 // earlier level leaves flows on. The map gets at least MapTime
-// (levelEnd).
+// (levelEnd), and the levels after it what growTime added.
 func (o *orchestration) levelContext(ctx context.Context, level string) (context.Context, context.CancelFunc) {
 	if o.deadline.IsZero() {
 		return context.WithCancel(ctx)
 	}
-	return context.WithDeadline(ctx, levelEnd(o.started, o.deadline, level, o.mapTime))
+	end := levelEnd(o.started, o.deadline, level, o.mapTime)
+	if level != LevelMap {
+		end = end.Add(o.extra)
+	}
+	return context.WithDeadline(ctx, end)
+}
+
+// growTime gives the levels after the map more time when the sections still
+// to write need longer than is left of their share.
+func (o *orchestration) growTime(sections int) {
+	if o.deadline.IsZero() {
+		return
+	}
+	o.extra = extraTime(time.Now(), levelEnd(o.started, o.deadline, LevelSections, o.mapTime), sections, cap(o.sem))
+	if !o.latest.IsZero() {
+		o.extra = min(o.extra, o.latest.Sub(o.deadline))
+	}
+}
+
+// extraTime is how much longer than end sections started now need when slots
+// of them run at once: SectionTime each time the slots fill.
+func extraTime(now, end time.Time, sections, slots int) time.Duration {
+	if sections == 0 {
+		return 0
+	}
+	rounds := (sections + slots - 1) / slots
+	return max(now.Add(time.Duration(rounds)*SectionTime).Sub(end), 0)
 }
 
 // levelEnd is when a level of a run from started to deadline must end: once
@@ -653,4 +714,63 @@ func (o *orchestration) mapLevel(ctx context.Context) error {
 	o.mu.Unlock()
 	o.publish()
 	return nil
+}
+
+// keepMap takes the previous version's map as the run's plan, with the tiles
+// of its failed sections to draw again, and reports whether it could: every
+// failed section must rest on hunks the pull request still has. The other
+// tiles and the context stay as they are.
+func (o *orchestration) keepMap() bool {
+	if !reviewv2.IsV2(o.run.Previous) {
+		return false
+	}
+	doc, err := reviewv2.Read(o.run.Previous)
+	if err != nil {
+		return false
+	}
+	p := plan{ChangeKind: doc.Summary.ChangeKind, Hunks: map[string][]string{}}
+	failed := map[string]bool{}
+	for _, s := range doc.Sections {
+		var derived struct {
+			State string `json:"state"`
+		}
+		if len(s.Derived) > 0 && json.Unmarshal(s.Derived, &derived) == nil && derived.State == "stale" {
+			continue
+		}
+		if s.Details != "" {
+			if len(s.Hunks) == 0 || slices.ContainsFunc(s.Hunks, func(h string) bool { return !o.facts.refs.HasHunk(h) }) {
+				return false
+			}
+			failed[s.ID] = true
+		}
+		s.Body, s.Risks, s.Details, s.Derived = []reviewv2.Block{}, []reviewv2.Risk{}, "pending", nil
+		p.Sections = append(p.Sections, s)
+	}
+	if len(failed) == 0 {
+		return false
+	}
+	var tiles []reviewv2.Tile
+	for _, t := range doc.Tiles {
+		if failed[t.Owner] {
+			if _, offered := o.registry.Get(t.Type); !offered {
+				continue
+			}
+			t.Title, t.Caption, t.Data, t.Definition, t.Problems, t.State = "", "", nil, nil, nil, reviewv2.TilePending
+			p.Tiles = append(p.Tiles, t)
+			p.Hunks[t.ID] = hunkCites(t.Cites)
+		}
+		tiles = append(tiles, t)
+	}
+	o.mu.Lock()
+	o.plan, o.tiles, o.context = p, tiles, doc.Context
+	for i := range p.Sections {
+		s := p.Sections[i]
+		o.sections[s.ID] = &s
+	}
+	o.mu.Unlock()
+	o.budget.close(0)
+	for _, level := range []string{LevelMap, LevelContext, LevelOverview} {
+		o.record(level, level, StatusReused, "")
+	}
+	return true
 }

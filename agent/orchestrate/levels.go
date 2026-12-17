@@ -53,6 +53,7 @@ func (o *orchestration) middleLevels(ctx context.Context) {
 	for _, list := range refill {
 		tileCalls += len(list)
 	}
+	o.growTime(len(toWrite))
 	o.budget.expect(1, len(toWrite)+1)
 	o.budget.expect(2, tileCalls)
 	o.step("Writing " + count(len(toWrite), "section"))
@@ -95,7 +96,9 @@ func (o *orchestration) middleLevels(ctx context.Context) {
 	// The context reads what the sections say, so it says only what they
 	// do not; their tiles are drawn meanwhile.
 	written.Wait()
-	o.contextLevel(ctx)
+	if !o.onlyFailed {
+		o.contextLevel(ctx)
+	}
 	startTiles(reviewv2.OwnerContext, append(ownedBy(reviewv2.OwnerContext), mandatory[reviewv2.OwnerContext]...))
 	o.budget.close(1)
 	if n := o.pendingTiles(); n > 0 {
