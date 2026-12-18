@@ -817,9 +817,10 @@ export function LocalReview({
     job?.context_failed === true &&
     job.state === "completed";
   // Retries the failed sections' details: each section's Retry and the
-  // gaps notice's offer it under the same conditions.
+  // gaps notice's offer it under the same conditions. A baum.review/1
+  // version's are not retried: the next review replaces it.
   const retryDetails =
-    doc && !showingDraft && !generating && details.failed.length > 0
+    doc && servedReview(doc) && !showingDraft && !generating && details.failed.length > 0
       ? () => void details.retry()
       : undefined;
   const gaps =
@@ -2001,11 +2002,10 @@ export function CancelJob({ job, changed }: { job: Job; changed: () => Promise<v
     </>
   );
 }
-/** While the daemon writes a review in stages it holds a draft of it, the
- *  latest read here each time the job counts a new one. It is never a
- *  version: nothing is saved, listed or asked about until published. With
- *  `tiles` it is read as a pull request's page reads its review (in tiles),
- *  else as served, as a group's or a unit's page reads its own; `key` reads
+/** While the daemon writes a review it holds a draft of it, the latest read
+ *  here each time the job counts a new one. It is never a version: nothing
+ *  is saved, listed or asked about until published. With `tiles` it is read
+ *  as a review page reads its review (in tiles), else as served; `key` reads
  *  it again when it changes. */
 export function useJobDraft(
   job: Job | undefined,

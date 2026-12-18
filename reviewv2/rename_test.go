@@ -223,3 +223,30 @@ func TestRenamedOverTheSameHunksIsReused(t *testing.T) {
 		t.Errorf("revised = %v", got)
 	}
 }
+
+// A previous version is not reused when this run offers an image its index
+// does not list; a clip, or an image it was offered, does not count, and a
+// baum.review/1 version was offered none.
+func TestNewImages(t *testing.T) {
+	image, clip := "att_"+"11111111111111111111111111111111", "att_"+"22222222222222222222222222222222"
+	refs := newRefs()
+	refs.Attachments[image], refs.Attachments[clip], refs.Videos[clip] = true, true, true
+	v2 := func(listed ...string) []byte {
+		var attachments []map[string]string
+		for _, id := range listed {
+			attachments = append(attachments, map[string]string{"id": id, "content_type": "image/png"})
+		}
+		b, _ := json.Marshal(map[string]any{"schema": Name, "review": map[string]any{"version": 1}, "index": map[string]any{"attachments": attachments}})
+		return b
+	}
+	if !NewImages(v2(), refs) || NewImages(v2(image), refs) {
+		t.Error("v2 previous")
+	}
+	if !NewImages([]byte(`{"schema":"baum.review/1","index":{"attachments":[{"id":"`+image+`"}]}}`), refs) {
+		t.Error("a v1 previous version counts as offered none")
+	}
+	delete(refs.Attachments, image)
+	if NewImages(v2(), refs) || NewImages(nil, refs) {
+		t.Error("a clip alone, or no previous version, is not a new image")
+	}
+}

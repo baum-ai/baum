@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { ReviewViewerProps } from "@baum/viewer/components/review-viewer";
+import { REVIEW_1303 } from "./review-view/fixture-1303";
 import example from "../../schema/review-example.json" with { type: "json" };
 import { App } from "./app";
 import {
@@ -855,7 +856,8 @@ it("keeps group jobs apart from pull request jobs", () => {
 });
 
 it("retries a group review's failed section details as a pull request's are", async () => {
-  const gapped = structuredClone(example);
+  // Only a baum.review/2 version's details are retried.
+  const gapped = structuredClone(REVIEW_1303);
   const first = gapped.sections[0] as { id: string; details?: string };
   first.details = "failed";
   const failed = first.id;

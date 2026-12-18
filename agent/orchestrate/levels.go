@@ -230,7 +230,13 @@ func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bo
 	if o.run.Group != nil {
 		members = o.run.Group.MemberSections
 	}
-	if (len(o.run.Previous) == 0 && len(members) == 0) || o.run.NoReuse {
+	// A previous version not offered an image this run offers is not
+	// reused: only a section agent places one (reviewv2.NewImages).
+	previous := o.run.Previous
+	if reviewv2.NewImages(previous, o.facts.refs) {
+		previous = nil
+	}
+	if (len(previous) == 0 && len(members) == 0) || o.run.NoReuse {
 		return reused, refill
 	}
 	logical := map[string]bool{}
@@ -242,7 +248,7 @@ func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bo
 	// Every section is given, so a section renamed over the same hunks
 	// is reused too. The previous version's sections come first, then the
 	// members' own (Group.MemberSections).
-	reusable := reviewv2.ReusableSections(o.run.Previous, sections, o.facts.refs)
+	reusable := reviewv2.ReusableSections(previous, sections, o.facts.refs)
 	for id, r := range reviewv2.ReusableSections(members, sections, o.facts.refs) {
 		if _, ok := reusable[id]; !ok {
 			if reusable == nil {

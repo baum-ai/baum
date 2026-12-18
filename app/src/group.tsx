@@ -58,6 +58,7 @@ import { Notice, PageBar, RefreshButton, type RefreshRun, usePageRefreshAction }
 import { StackOverview, type StackMember } from "./stack-overview";
 import { useVersionLoader } from "./version-cache";
 import { useViewPlaces } from "./review-view/places";
+import { servedReview } from "./review-view/model";
 import {
   openActiveBlock,
   reviewKeyStep,
@@ -673,9 +674,16 @@ function GroupReviewPage({
   );
   const saved = provenance.find((p) => p.version === doc?.review.version);
   // Retries the failed sections' details: each section's Retry and the gaps
-  // notice's offer it under the same conditions.
+  // notice's offer it under the same conditions. A baum.review/1 version's
+  // are not retried: the next review replaces it.
   const retryDetails =
-    !readOnly && doc && clone && !showingDraft && !generating && details.failed.length > 0
+    !readOnly &&
+    doc &&
+    servedReview(doc) &&
+    clone &&
+    !showingDraft &&
+    !generating &&
+    details.failed.length > 0
       ? () => void details.retry()
       : undefined;
   const versionNotes = useMemo(

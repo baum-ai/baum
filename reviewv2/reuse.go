@@ -27,7 +27,7 @@ type Reused struct {
 // and tiles, now owned under its ID, and Complete carries the risks.
 //
 // A host that offers images the previous version was not offered should
-// reuse nothing, since only a section agent places them.
+// reuse nothing (NewImages), since only a section agent places them.
 func ReusableSections(previous []byte, sections []Section, current *Refs) map[string]Reused {
 	if len(previous) == 0 {
 		return nil
@@ -558,4 +558,26 @@ func sameHunks(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(a, b)
+}
+
+// NewImages reports whether current offers an image (not a video clip,
+// which only the overview places) that the previous version's index does
+// not list. A baum.review/1 previous version counts as offered none, as
+// none of its sections placed one the way a section agent does.
+func NewImages(previous []byte, current *Refs) bool {
+	if len(previous) == 0 || current == nil {
+		return false
+	}
+	var offered map[string]bool
+	if IsV2(previous) {
+		if prior, err := Read(previous); err == nil {
+			offered = RefsOfIndex(prior.Index).Attachments
+		}
+	}
+	for id := range current.Attachments {
+		if !current.Videos[id] && !offered[id] {
+			return true
+		}
+	}
+	return false
 }

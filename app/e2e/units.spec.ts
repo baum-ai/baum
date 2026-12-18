@@ -182,8 +182,9 @@ async function routeUnit(page: Page, answers: Answers) {
   );
 }
 
-/** The fixture's saved review of #7, which the unit's routes answer with. */
-async function savedReview(route: Route) {
+/** The fixture's saved review of #7, which the unit's routes answer with;
+ *  `v2` reads it as the tile route serves it, a baum.review/2 document. */
+async function savedReview(route: Route, v2 = false) {
   const base = route
     .request()
     .url()
@@ -193,9 +194,9 @@ async function savedReview(route: Route) {
   };
   const seven = index.entries.find((e) => e.pull_request.number === 7 && !e.historical);
   const doc = await route.fetch({
-    url: `${base}api/document?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
+    url: `${base}api/${v2 ? "tiles" : "document"}?clone=${encodeURIComponent(seven?.clone_id ?? "")}&pr=7`,
   });
-  return doc.json();
+  return v2 ? ((await doc.json()) as { document: unknown }).document : doc.json();
 }
 
 async function signIn(page: Page) {
@@ -570,11 +571,14 @@ test("a unit's failed section details are retried, and read as being written mea
   const answers: Answers = { groups: [unitGroup({ versions: 1 })], unit: unitView(OPEN) };
   await routeUnit(page, answers);
   // The saved unit review's sec_retry failed its details. (The fixture's
-  // review of #7 stands in for it, with that review's version.)
+  // review of #7, as a baum.review/2 document, stands in for it, with that
+  // review's version: only such a version's details are retried.)
   await page.route(
     (url) => url.pathname.endsWith(`/api/groups/${ID}/document`),
     async (route) => {
-      const review = (await savedReview(route)) as { sections: { id: string; details?: string }[] };
+      const review = (await savedReview(route, true)) as {
+        sections: { id: string; details?: string }[];
+      };
       for (const section of review.sections)
         if (section.id === "sec_retry") section.details = "failed";
       await route.fulfill({ json: review });

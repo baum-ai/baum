@@ -8,6 +8,7 @@ import example from "../../schema/review-example.json" with { type: "json" };
 import { LocalReview } from "./review";
 import { detailsJob as detailsJobOf, type Entry, type Job } from "./api";
 import { forgetLastRows } from "./shortcuts";
+import { REVIEW_1303 } from "./review-view/fixture-1303";
 // The viewer is drawn thinly here: what the page passes it is what is tested.
 vi.mock("@baum/viewer/components/review-viewer", () => ({
   ReviewViewer: ({
@@ -113,13 +114,17 @@ function draftDocument(): ReviewDocument {
   doc.sections[0]!.details = "pending";
   return doc;
 }
-// A published version missing the first section's details and the context.
+// A published baum.review/2 version missing the first section's details and
+// the context: only such a version's details are retried.
 function gappedDocument(): ReviewDocument {
-  const doc = clone();
+  const doc = structuredClone(REVIEW_1303) as unknown as Record<string, unknown> & {
+    summary: { text: string };
+    sections: { details?: string }[];
+  };
   doc.summary.text = "Saved text";
-  delete doc.summary.context;
+  doc.context = null;
   doc.sections[0]!.details = "failed";
-  return doc;
+  return doc as unknown as ReviewDocument;
 }
 let root: Root, node: HTMLDivElement;
 let savedDocument: ReviewDocument | null, draftValue: ReviewDocument | null;
@@ -150,6 +155,8 @@ beforeEach(() => {
         return draftValue
           ? Response.json({ draft: 1, document: draftValue })
           : new Response("none", { status: 404 });
+      if (path.startsWith("/s/test-ns/api/tiles"))
+        return Response.json({ document: savedDocument });
       if (path.startsWith("/s/test-ns/api/document"))
         return savedDocument
           ? Response.json(savedDocument)
@@ -246,7 +253,11 @@ it("says what a published version is missing and retries its details", async () 
   ]);
   expect(changed).toHaveBeenCalled();
   // While the details job runs the section reads as being written.
-  const running = job("running", { id: "details", kind: "details", version: 3 });
+  const running = job("running", {
+    id: "details",
+    kind: "details",
+    version: savedDocument!.review.version,
+  });
   await render(saved, job("completed"), running);
   expect(node.textContent).toContain("Writing details…");
   expect(node.textContent).not.toContain("Details unavailable");
