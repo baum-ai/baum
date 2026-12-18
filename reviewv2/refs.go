@@ -25,6 +25,10 @@ type Refs struct {
 	Checks    map[string]bool
 	Threads   map[string]bool
 	TileTypes map[string]bool
+	// Context are the hunks that may stay out of every section: in a
+	// review of several pull requests, those only its done work makes,
+	// read as context. Nil holds every hunk to the rule.
+	Context map[string]bool
 	// order is the hunks in diff order.
 	order []string
 }

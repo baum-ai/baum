@@ -4,7 +4,7 @@ A review group is a named set of open pull requests of one repository: either
 chosen by a person in the inbox ("Review together"), when the members need not
 be stacked or related by branch, or made by baum for a stack of pull requests
 (a **stack group**, below). Generating a group a person made writes one
-combined `baum.review/1` document across every member: how the changes fit
+combined `baum.review/2` document across every member: how the changes fit
 together, risks that cross members (the same file or function changed twice,
 conflicting assumptions, merge order), and each member's own findings in
 sections attributed to the members whose hunks they cover. A stack group has
@@ -645,15 +645,18 @@ prepared and run as below, with its kind, intent and evidence.
 
 `generate.Run` with `Options.Group`, the composer:
 
-1. Assembles each member with the ordinary assembler (no description
-   images), each into its own checkout archive. Each member's checkout gets
+1. Assembles each member with the ordinary assembler, description and
+   session images included, each into its own checkout archive and its own
+   attachments archive. Each member's checkout gets
    an equal share of the checkout byte and file budgets.
 2. Merges them (`assemble.MergeGroup`) into one bundle: the group's name and
    a list of the members with their descriptions as the pull request header
    (number and branches of the lowest member), every member's hunks in member
    order with duplicates (the same change in two members) listed once,
    the union of checks, conversation, threads, sessions and references,
-   and `FileComparisons` with one comparison per member. A unit's body opens
+   the members' images in member order, each once, within the image limit
+   and `bundle.MaxVideos` clips (a note in `truncated` counts those left
+   out), and `FileComparisons` with one comparison per member. A unit's body opens
    with its kind and quoted intent (`Unit.About`) and ends with its evidence:
    what the job's unit sources (`jobs.Local.UnitSources`: sessions, Linear
    issues and features; the pull requests are the bundle itself) and, for its
@@ -675,74 +678,47 @@ prepared and run as below, with its kind, intent and evidence.
    `sec_pr<number>_` and the section's own ID without `sec_`. A section
    whose details are pending or failed has "Details for this section are
    unavailable." in place of its summary.
-4. Writes the review in stages (`agent.Generator.StagedReview`), with the
-   unit reviews' agent when the person chose one in Settings
-   (`unit_backend`, `unit_model` and `unit_effort`,
-   `repos.Preferences.ResolveUnit`, read when the job is prepared and run)
-   and otherwise the reviews' backend and model, under one run's budget, with the
-   unit prompts (`agent/prompt` `UnitPrompts`, version
-   `unit-review-public-v5`): the staged review's prompts with
-   `review-unit-public-v2.md` after the shared text. It leads the overview
-   with what the unit achieves against its intent, then how its pull
-   requests fit together; the sections, which may cover hunks of several
-   members, carry what needs attention. Each done member gets one short
-   section after the open work's, at level 1 without risks or attention,
-   holding only its hunks the open work builds on; its other hunks stay
-   unassigned, in the diff as context. Findings, `implements` and the
-   recommendation are about the open members the reader has not approved,
-   and done work only where it bears on them. It is about as long as one pull
-   request's review: one to six logical sections for the whole unit, and
-   details sized as for one pull request. A section of the outline takes a
-   member section's saved details by reference (`MemberSections`, as
-   `StagedRun.Reuse`, with the group's own previous version, whose sections
-   win an ID both hold) when it has that section's `MemberSectionID` and
-   hunks, or, under any ID, when it holds that section's hunks and
-   otherwise only a later stack member's changes to the same files: hunks
-   of another member whose diff also holds one of the section's hunks
-   (`review.ReusableSectionDetails`). A hunk of a member beside it, or of
-   the section's own member, needs details written, so a risk across
-   members or across the member's own sections is not lost. Of several
-   member sections that fit, the one with the most hunks is taken, the
-   earliest member's on a tie. What is reused is the summary, ending
-   "Details are in #N's review.", the attention and the risks, without the
-   evidence and blocks. Inside a stack an earlier member's risk may already
-   be fixed by a later member; the reused section keeps it as that
-   member's review says. A tile review (`baum.review/2`) offers each
-   section's gist as its summary, anchored on the section's hunks, and its
-   risks, anchored on the hunks they cite. Hunk IDs
-   hash their content, so the same hunks are the same code. Details a
-   member's review wrote under older rules are still reused: evidence of
-   kind `ci` is dropped, and so are evidence items, behaviour steps and the
-   attention's sentences whose wording a later rule rejects
-   (`review.PruneReusedSectionDetails`, reported as the run's pruned
-   sections); a summary or risk that fails sends the section to the details
-   stage. The run is marked `StagedRun.Unit`: an
-   overview text over `agent.UnitOverviewWords` words, or an outline of more
-   than `agent.UnitMaxSections` sections, is sent back for repair while
-   repairs remain, and the context keeps only its `area`. With done members,
-   `StagedRun.OpenHunks` names the hunks of the members to review: one in no
-   section is sent back too, and only sections holding one count toward the
-   bound. Their line
-   anchors are first moved to where each hunk is in the merged diff, by the
-   member's own hunk ranges (`review.FitPreviousHunkAnchors`). To every
-   draft and to the document the host adds `stack` (title: the name on one
-   line, cut at a word to 80 characters with "…" (`ShortTitle`, as a stack's
-   suggested name is); `members`: number, head SHA and member review
-   version) and each section's `pull_requests`, the members whose hunks the
-   section lists. A previous version's sections are carried without their
-   `pull_requests`, which are named again from their hunks. A previous
-   section none of whose hunks is in the diff any more (a member left, or it
-   was already obsolete) is not carried at all, so it does not stay in every
-   later version as an obsolete section with its old risks.
-5. `Store.Put` stores the version of the group or unit. A review never
-   renames a group.
+4. Writes the review as a pull request's (`agent/orchestrate`, map,
+   sections, context, tiles, overview), with the unit reviews' agent when
+   the person chose one in Settings (`unit_backend`, `unit_model` and
+   `unit_effort`, `repos.Preferences.ResolveUnit`, read when the job is
+   prepared and run) and otherwise the reviews' backend and model, under one
+   run's budget, with the unit prompts (`agent/prompt` `V2UnitPrompts`,
+   version `review-v2-unit-public-v1`): the level prompts with
+   `review-unit-v2.md`, the `review-group` prompt, after the shared text.
+   The run is `orchestrate.Run.Group`: the agent reads the members' trees
+   under `members/<number>/`, has no worktree and no MCP tools, and its text
+   may name the members as `#N` and no other pull request. The overview
+   picks screenshots and clips from the members' images as a pull
+   request's does. It leads with what the unit achieves against its intent,
+   then how its pull requests fit together. With done members,
+   `Group.OpenHunks` names the hunks of the members to review: the map must
+   put each in a section, while a hunk only done work makes may stay out
+   (`reviewv2.Refs.Context`), in the diff as context. A section of the map
+   takes a saved section's text and ready tiles
+   (`reviewv2.ReusableSections`) when it has its ID and hunks: first the
+   group's own previous version's, then the open members' own reviews'
+   (`MemberSections`, a `baum.review/2` document of their complete sections
+   under their `MemberSectionID`s, their tiles renamed `tl_pr<number>_…`;
+   a member's `baum.review/1` review is read as one). To every draft and to
+   the document the host adds `stack` (title: the name on one line, cut at
+   a word to 80 characters with "…" (`ShortTitle`, as a stack's suggested
+   name is); `members`: number, head SHA and member review version), each
+   section's `pull_requests`, the members whose hunks the section lists,
+   and `index.file_comparisons`, the merged bundle's, which the patch,
+   file and media routes read.
+5. `Store.Put` stores the version of the group or unit with its images
+   (`version_attachments`, in the groups database). A review never renames
+   a group.
 
 The run's calls, tokens and cost are the job's, as a pull request review's:
 they show in the job's progress and in baum's work (the jobs ledger).
 
-The stored document is a stack-shaped `baum.review/1`: `review.pull_request`
+The stored document is a `baum.review/2` with `stack`: `review.pull_request`
 is the lowest member's number, as a hosted stack review holds its root
-member, and `stack` names the members. No schema change.
+member, and `stack` names the members. A version stored before groups moved
+to `baum.review/2` is still shown; its failed section details cannot be
+retried, and the next review replaces it.
 
 ### Unit review checks
 
@@ -787,6 +763,7 @@ Behind the daemon's authenticated host. JSON is decoded strictly; errors are
 | `POST /api/groups/{id}/combine` `{"unit"}` | combine another unit into a unit |
 | `POST /api/groups/{id}/split` `{"name","members":[{type,id}]}` | split members off into a new unit (201) |
 | `POST /api/groups/{id}/use` | make a unit the chosen one of its work, the person's |
+| `GET /api/groups/{id}/attachments/{attachment}?version=` | one image or clip of the version (latest by default), served as a pull request's `GET /api/attachments` is |
 | `GET /api/groups/{id}/versions` | `store.Metadata` with `members` (`reviewed`'s shape), for a unit `commits` (the commits without a pull request it read), and `approved` (the members it read as approved; null for a version made before versions recorded them), newest first |
 | `GET /api/groups/{id}/document?version=` | the latest or the named version |
 | `GET /api/groups/{id}/patch?version=&path=&hunk=` | `{"patch": string or null}` |

@@ -45,6 +45,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -192,6 +193,31 @@ type Run struct {
 	// (assemble.UnitContext), masked, waiting for it at most until ctx ends;
 	// "" when it has none. The overview reads it, waiting at most UnitWait.
 	Unit func(ctx context.Context) string
+	// Group, when set, makes the run a review of several pull requests: a
+	// review unit's or a review group's. Nil reviews one pull request.
+	Group *Group
+}
+
+// Group is what changes in a review of several pull requests. The bundle
+// is the members' merged one, and there is no Worktree: each member's
+// trees are members/<number>/head/ and members/<number>/merge-base/ in
+// Run.Directory, beside members.json, the members' own reviews in brief.
+type Group struct {
+	// Members are the pull requests' numbers, in member order. The text
+	// may name them by number, as no other pull request or issue.
+	Members []int
+	// OpenHunks are the hunks of the members to review, those the map must
+	// put in a section. The others are done work's (merged, or approved by
+	// the reader), read as context, and may stay out. Nil holds every hunk
+	// to the rule.
+	OpenHunks []string
+	// MemberSections is a baum.review/2 document of the members' own
+	// sections, under their IDs in this review (MemberSectionID): a section
+	// of the map with one's ID, or renamed over exactly its hunks, takes its
+	// text and ready tiles as from a previous version
+	// (reviewv2.ReusableSections). Previous's sections come first. Nil
+	// reuses none.
+	MemberSections []byte
 }
 
 // Call is one pass of one call, as Run.Record receives it.
@@ -321,11 +347,33 @@ func (o *orchestration) prepare(ctx context.Context) error {
 	}
 	o.dir = run.Directory
 	roots := []string{filepath.Join(run.Directory, "head"), filepath.Join(run.Directory, "merge-base")}
-	if run.Worktree.Dir != "" {
+	switch {
+	case run.Group != nil:
+		roots = nil
+		for _, n := range run.Group.Members {
+			member := filepath.Join(run.Directory, "members", strconv.Itoa(n))
+			roots = append(roots, filepath.Join(member, "head"), filepath.Join(member, "merge-base"))
+		}
+	case run.Worktree.Dir != "":
 		o.dir = run.Worktree.Dir
 		roots = []string{run.Worktree.Dir}
 	}
 	o.facts = newFacts(run.Bundle, roots)
+	if g := run.Group; g != nil {
+		o.facts.members = map[int]bool{}
+		for _, n := range g.Members {
+			o.facts.members[n] = true
+		}
+		// The hunks that are not open work's may stay out of the sections.
+		if g.OpenHunks != nil {
+			o.facts.refs.Context = map[string]bool{}
+			for _, h := range o.facts.order {
+				if !slices.Contains(g.OpenHunks, h) {
+					o.facts.refs.Context[h] = true
+				}
+			}
+		}
+	}
 	if len(run.EncodedBundle) > 0 {
 		if err := os.WriteFile(filepath.Join(o.dir, "bundle.json"), run.EncodedBundle, 0o400); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
@@ -340,7 +388,7 @@ func (o *orchestration) prepare(ctx context.Context) error {
 	}
 	o.sem = make(chan struct{}, n)
 	o.budget = newBudgets(run.Budgets)
-	o.tools = workspaceSection(run.Worktree, run.Shell) + "\n" + toolsSection(run.MCP != nil)
+	o.tools = workspaceSection(run.Worktree, run.Group != nil, run.Shell) + "\n" + toolsSection(run.MCP != nil)
 	o.sections = map[string]*reviewv2.Section{}
 	if run.Draft != nil {
 		o.drafts, o.draftsDone = make(chan struct{}, 1), make(chan struct{})

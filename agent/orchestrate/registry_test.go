@@ -157,3 +157,29 @@ func TestMapChecks(t *testing.T) {
 		t.Errorf("an uncovered hunk is not reported: %s", findings)
 	}
 }
+
+// In a review of several pull requests the map must still put every open
+// hunk in a section, but a done member's hunks (Refs.Context) may stay out,
+// and its text may name the members by number, and no other pull request.
+func TestMapChecksOfAGroup(t *testing.T) {
+	f := newFacts(testBundle(), nil)
+	f.members = map[int]bool{12: true, 14: true}
+	f.refs.Context = map[string]bool{hunkD: true}
+	r := NewRegistry(nil)
+	withoutD := strings.Replace(mapReplyJSON, `"hunks":["`+hunkD+`"]`, `"hunks":[]`, 1)
+	if _, findings := checkMap([]byte(withoutD), f, r, false); strings.Contains(findings, hunkD) {
+		t.Errorf("a done member's hunk must stay out: %s", findings)
+	}
+	withoutC := strings.Replace(mapReplyJSON, `"hunks":["`+hunkC+`"]`, `"hunks":[]`, 1)
+	if _, findings := checkMap([]byte(withoutC), f, r, false); !strings.Contains(findings, hunkC) {
+		t.Errorf("an open hunk left out is not reported: %s", findings)
+	}
+	named := strings.Replace(mapReplyJSON, "Failed jobs retry with a growing wait.", "#12 retries failed jobs before #14 merges.", 1)
+	if _, findings := checkMap([]byte(named), f, r, false); strings.Contains(findings, "by number") {
+		t.Errorf("naming the members is refused: %s", findings)
+	}
+	other := strings.Replace(mapReplyJSON, "Failed jobs retry with a growing wait.", "Failed jobs retry as #99 asked.", 1)
+	if _, findings := checkMap([]byte(other), f, r, false); !strings.Contains(findings, "by number") {
+		t.Errorf("naming another pull request is let through: %s", findings)
+	}
+}

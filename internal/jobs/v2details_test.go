@@ -109,7 +109,6 @@ func v2DetailsFixture(t *testing.T) (generate.Options, *store.Store, store.Key, 
 // version in place; one that fails again leaves it as it was.
 func TestCompleteDetailsRetriesAV2VersionInPlace(t *testing.T) {
 	ctx := context.Background()
-	local := &Local{}
 	details := Prepared{Item: Item{Kind: KindDetails, Version: 1}}
 
 	t.Run("written", func(t *testing.T) {
@@ -117,7 +116,7 @@ func TestCompleteDetailsRetriesAV2VersionInPlace(t *testing.T) {
 		saved, _ := versions.Latest(ctx, key)
 		calls()
 		*failing = false
-		result, err := local.completeDetails(ctx, versions, nil, key, details, o)
+		result, err := completeDetails(ctx, pullVersions{versions, key}, nil, details, o)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +141,7 @@ func TestCompleteDetailsRetriesAV2VersionInPlace(t *testing.T) {
 	t.Run("fails again", func(t *testing.T) {
 		o, versions, key, _, _ := v2DetailsFixture(t)
 		saved, _ := versions.Latest(ctx, key)
-		result, err := local.completeDetails(ctx, versions, nil, key, details, o)
+		result, err := completeDetails(ctx, pullVersions{versions, key}, nil, details, o)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +163,7 @@ func TestCompleteDetailsRetriesAV2VersionInPlace(t *testing.T) {
 		if err := versions.Put(ctx, key, store.Version{}, v1); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := local.completeDetails(ctx, versions, nil, key, details, generate.Options{}); err == nil || !strings.Contains(err.Error(), "earlier format") {
+		if _, err := completeDetails(ctx, pullVersions{versions, key}, nil, details, generate.Options{}); err == nil || !strings.Contains(err.Error(), "earlier format") {
 			t.Fatalf("err = %v", err)
 		}
 	})

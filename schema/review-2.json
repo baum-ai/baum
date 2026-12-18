@@ -27,11 +27,12 @@
     },
     "stats": { "$ref": "#/$defs/reviewStats" },
     "index": { "$ref": "#/$defs/reviewIndex" },
-    "generation": { "$ref": "#/$defs/v2Generation" }
+    "generation": { "$ref": "#/$defs/v2Generation" },
+    "stack": { "$ref": "#/$defs/reviewStack" }
   },
   "$defs": {
     "v2SchemaRevision": {
-      "const": "2026-12-02.1",
+      "const": "2026-12-18.1",
       "description": "Date-based revision of this schema file, bumped on every additive edit. A document records it in review.generator.schema_revision."
     },
     "v2Summary": {
@@ -200,7 +201,8 @@
           }
         },
         "details": { "enum": ["pending", "failed"] },
-        "derived": { "$ref": "#/$defs/reviewDerived" }
+        "derived": { "$ref": "#/$defs/reviewDerived" },
+        "pull_requests": { "$ref": "#/$defs/reviewSectionPullRequests" }
       }
     },
     "v2Block": {

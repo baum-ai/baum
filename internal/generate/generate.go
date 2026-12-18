@@ -30,13 +30,11 @@ import (
 
 	"github.com/baum-ai/baum/agent"
 	"github.com/baum-ai/baum/agent/orchestrate"
-	"github.com/baum-ai/baum/agent/prompt"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/pricing"
 	"github.com/baum-ai/baum/internal/store"
-	"github.com/baum-ai/baum/review"
 )
 
 // Category classifies why a run failed.
@@ -117,29 +115,17 @@ type Options struct {
 	// PromptSource is recorded in the stored metadata as store.Metadata's
 	// PromptSource; the host that chose the prompts sets it.
 	PromptSource string
-	// StagedPrompts, for a Group, defaults to this module's public unit prompt.
-	StagedPrompts agent.StagedPrompts
 	// OnDraft receives the review so far each time a part lands, masked and
 	// completed as the published document is, with parts still being written
 	// pending. It is never a version. Calls come one at a time, from a
 	// goroutine of the run, and the last one returns before Run does.
 	OnDraft func(Draft)
-	// Tiles, for a single pull request's review, supplies its dedicated tile
-	// types (see Tiles). Group runs ignore it.
+	// Tiles supplies the review's dedicated tile types (see Tiles).
 	Tiles *Tiles
-	// Continue, for a Group, is the saved version to complete instead of
-	// writing a new one: the latest version, some of whose sections failed.
-	// Only the details of those sections are written again
-	// (agent.StagedRun.Outline), against the version's head, base and merge
-	// base, and the result is the same version with its metadata, model,
-	// prompt version and generation time. Request.Previous must be the
-	// version before it, which it was reconciled with.
-	Continue *store.Version
 	// NoReuse writes every section instead of reusing the previous version's.
 	// Only tools that measure the prompts set it.
-	NoReuse   bool
-	Validator *review.DocumentValidator
-	Redactor  *bundle.Redactor
+	NoReuse  bool
+	Redactor *bundle.Redactor
 	// Progress receives one line per step; nil discards them. The document is
 	// never written to it.
 	Progress io.Writer
@@ -160,14 +146,14 @@ type Options struct {
 	// Now defaults to time.Now.
 	Now func() time.Time
 	// Group, when set, generates the review of the pull requests it names,
-	// a review group's or a review unit's, in stages (baum.review/1) instead
-	// of the single pull request Request names.
+	// a review group's or a review unit's, instead of the single pull
+	// request Request names.
 	Group *Group
-	// V2 configures a single pull request's review (no Group), which is
-	// always written as a baum.review/2 document in the levels of
-	// agent/orchestrate (see V2); nil uses default V2 settings. Tiles, when
-	// set too, supplies the dedicated tile types (its library and saved
-	// types) and their fill texts. Groups keep baum.review/1.
+	// V2 configures the review, which is always written as a baum.review/2
+	// document in the levels of agent/orchestrate (see V2); nil uses default
+	// V2 settings. Tiles, when set too, supplies the dedicated tile types
+	// (its library and saved types) and their fill texts. A Group's review
+	// runs over the members' unpacked trees, without V2's Clone and MCP.
 	V2 *V2
 	// Unit, when set, reads the review unit context of the assembled pull
 	// request (assemble.UnitContext.Text), masked before a model reads it,
@@ -190,22 +176,11 @@ type Result struct {
 	RunDir string
 	// Elapsed is the wall time of the run.
 	Elapsed time.Duration
-	// FailedSections, for a staged run, are the sections the document holds
-	// without their details, and ContextFailed says it has no context.
+	// FailedSections are the sections the document holds without their
+	// details, and ContextFailed says it has no context.
 	FailedSections []string
 	ContextFailed  bool
-	// OutlineRepairs and OutlineRejections, for a staged run, count the
-	// outline stage's validation repairs and the replies its harness
-	// rejected against the schema, which tile reviews widen.
-	OutlineRepairs, OutlineRejections int
-	// ReusedSections, for a staged run, are the sections whose details were
-	// taken from a previous version or a member's review, not written.
-	ReusedSections []string
-	// PrunedSections are the reused sections that lost items a rule written
-	// since rejects.
-	PrunedSections []string
-	// V2, for a baum.review/2 run (Options.V2), is what its levels did; its
-	// Outcome is Outcome before masking.
+	// V2 is what the levels did; its Outcome is Outcome before masking.
 	V2 *orchestrate.Outcome
 }
 
@@ -263,43 +238,6 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		return err
 	}
 
-	if o.Continue != nil && o.Group == nil {
-		return result, errors.New("only a review of several pull requests continues a saved version")
-	}
-	var validator *review.DocumentValidator
-	var stagedPrompts agent.StagedPrompts
-	var promptVersion, promptDigest string
-	if o.Group != nil {
-		validator = o.Validator
-		if validator == nil {
-			if validator, err = review.NewDocumentValidator(); err != nil {
-				return result, err
-			}
-		}
-		stagedPrompts = o.StagedPrompts
-		if stagedPrompts == nil {
-			stagedPrompts = prompt.UnitPrompts{}
-		}
-		stagedPrompts = markedStagedPrompts{stagedPrompts}
-		instructions, err := stagedPrompts.StagedInstructions(ctx, o.Backend.Name())
-		if err != nil {
-			return result, fail(CategoryBackend, err)
-		}
-		promptVersion, promptDigest = instructions.Version, instructions.Digest
-		// The sections a continuation writes must come from the prompts the
-		// version was written with: its metadata keeps theirs. A version
-		// saved without a digest only continues under built-in prompts.
-		if saved := o.Continue; saved != nil {
-			changed := saved.Metadata.PromptDigest != promptDigest
-			if saved.Metadata.PromptDigest == "" {
-				changed = strings.HasSuffix(promptVersion, prompt.CustomSuffix)
-			}
-			if changed {
-				return result, &Error{Category: CategoryInput, Err: ErrPromptsChanged}
-			}
-		}
-	}
-
 	archives, err := os.MkdirTemp("", "baum-generate-*")
 	if err != nil {
 		return result, err
@@ -319,11 +257,11 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	request := o.Request
 	var assembled assemble.Result
 	var captured []store.Attachment
-	var decorate func([]byte) []byte
-	var hunkMembers map[string][]int
+	var group *groupRun
 	if o.Group != nil {
 		progress("assembling the bundle for a group of %d pull request(s) of %s", len(o.Group.Members), request.Repository)
-		if assembled, decorate, hunkMembers, err = assembleGroup(ctx, o, archives, runDir, fail, interrupted); err != nil {
+		group = &groupRun{}
+		if assembled, captured, group.decorate, group.hunkMembers, err = assembleGroup(ctx, o, archives, runDir, fail, interrupted); err != nil {
 			return result, err
 		}
 	} else if assembled, captured, err = assembleOne(ctx, o, archives, runDir, fail, interrupted); err != nil {
@@ -336,7 +274,6 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 			return result, fmt.Errorf("writing the bundle: %w", err)
 		}
 	}
-	limits := request.Limits
 	label := o.Backend.Name()
 	if o.BackendVersion != "" {
 		label += " " + o.BackendVersion
@@ -365,161 +302,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		runCtx, cancel = context.WithTimeout(ctx, o.Budgets.WallClock)
 	}
 	defer cancel()
-	if o.Group == nil {
-		return v2Run(ctx, runCtx, o, assembled, captured, runDir, redactor, fail, progress, started, now)
-	}
-	// A path the checkout holds may stay in the returned document as it is.
-	checkout := checkoutPaths(runDir, limits.Checkout.MaxTotalFiles)
-	var stagedRun agent.StagedRun
-	if o.Continue != nil {
-		if stagedRun, err = continuing(*o.Continue, assembled); err != nil {
-			return result, fail(CategoryInput, err)
-		}
-	}
-	backend := o.Backend
-	if o.PassTimeout > 0 {
-		backend = passBounded{Backend: backend, timeout: o.PassTimeout}
-	}
-	generator := agent.Generator{
-		Backend: backend, Validator: validator, Redactor: redactor,
-		Logger: slog.New(&progressHandler{w: o.Progress, repairs: o.OnRepairs, stages: map[string]int{}}),
-	}
-	run := agent.Run{Bundle: &b, EncodedBundle: assembled.JSON, Directory: runDir, Budgets: o.Budgets}
-	// A review of several pull requests fills its stack and its sections'
-	// members in every draft and in the document (groupDecorator).
-	if decorate == nil {
-		decorate = func(document []byte) []byte { return document }
-	}
-	// What the loop returned is masked on every path, as the hosted worker
-	// does, before any of it is shown, written or put in an error.
-	redactCtx := context.WithoutCancel(ctx)
-	stagedRun.Run, stagedRun.Prompts, stagedRun.NoReuse, stagedRun.Unit = run, stagedPrompts, o.NoReuse, true
-	stagedRun.OpenHunks = openHunks(o.Group.Members, hunkMembers, b.Diff)
-	// A continued review reuses its own version's details: the sections
-	// that failed took none from the members' reviews.
-	if len(o.Group.MemberSections) > 0 && o.Continue == nil {
-		if stagedRun.Reuse, err = withMemberSections(b.Previous, o.Group.MemberSections, b.Diff, hunkMembers); err != nil {
-			return result, fail(CategoryInput, fmt.Errorf("member reviews: %w", err))
-		}
-	}
-	draftModel := o.Model
-	if o.Continue != nil {
-		draftModel = o.Continue.Metadata.Model
-	}
-	if draftModel == "" {
-		draftModel = o.Backend.Name()
-	}
-	var stopDrafts func()
-	if o.OnDraft != nil {
-		stagedRun.Progress, stopDrafts = drafts(runCtx, o.OnDraft, func(p agent.StagedProgress) (Draft, bool) {
-			var scratch agent.Outcome
-			masked, closed, err := agent.RedactOutput(redactCtx, validator, redactor, decorate(p.Document), &b, checkout, &scratch)
-			if err != nil || closed > 0 {
-				return Draft{}, false
-			}
-			completed, findings := validator.CompleteStaged(masked, &b, runDir, draftModel, promptVersion, now())
-			if findings != "" {
-				return Draft{}, false
-			}
-			return Draft{Document: completed}, true
-		})
-	}
-	stages, document, genErr := generator.StagedReview(runCtx, stagedRun)
-	result.OutlineRepairs, result.OutlineRejections = stages.Outline.ValidationRepairs, stages.Outline.StructuredOutputRejections
-	result.ReusedSections, result.PrunedSections = stages.Details.Reused, stages.Details.Pruned
-	if stopDrafts != nil {
-		stopDrafts()
-	}
-	document, closed, redactErr := agent.RedactStagedOutput(redactCtx, validator, redactor, decorate(document), &b, checkout, &stages)
-	outcome := stages.Outcome
-	if redactErr == nil {
-		document, _ = agent.RejectSecrets(&outcome, document, closed)
-	}
-	result.Outcome = outcome
-	defer func() {
-		if err == nil {
-			progress("generated in %s: %s, %d repair(s)", time.Since(started).Round(time.Second), spent(outcome), outcome.ValidationRepairs)
-		} else if outcome.Calls > 0 || outcome.Tokens > 0 {
-			progress("spent before failing: %s, %d repair(s)", spent(outcome), outcome.ValidationRepairs)
-		}
-	}()
-
-	if genErr != nil {
-		category, cause := classify(ctx, runCtx, genErr)
-		return result, fail(category, cause)
-	}
-	if redactErr != nil {
-		return result, fail(CategoryInternal, fmt.Errorf("masking the output: %w", redactErr))
-	}
-	if outcome.Reason == agent.ReasonValidationRejected {
-		return result, rejection(fail, outcome.Findings)
-	}
-	if err := ctx.Err(); err != nil {
-		return result, interrupted(err)
-	}
-	model, version, generatedAt := outcome.Model, promptVersion, now()
-	if o.Continue != nil {
-		// The version stays the one saved: its model, prompt and time.
-		saved := o.Continue.Metadata
-		model, version = saved.Model, saved.PromptVersion
-		if generatedAt, err = time.Parse(time.RFC3339Nano, saved.GeneratedAt); err != nil {
-			return result, fail(CategoryInput, fmt.Errorf("version %d has no generation time: %w", saved.Version, err))
-		}
-	}
-	// The stages settled: nothing will write a section still pending.
-	completed, findings := validator.CompleteStaged(review.FailPendingDetails(document), &b, runDir, model, version, generatedAt)
-	if findings != "" {
-		outcome.Reason, outcome.Findings = agent.ReasonValidationRejected, findings
-		result.Outcome = outcome
-		return result, rejection(fail, findings)
-	}
-	// CompleteStaged already validates the full document, so this strict
-	// check of the stored form is defence in depth, as the hosted worker's
-	// storage path is: no document the model can write reaches it, because the
-	// host normalises line ranges and unresolved anchors before it.
-	if stored := validator.ValidateStored(completed, &b); len(stored) > 0 {
-		outcome.Reason, outcome.Findings = agent.ReasonValidationRejected, strings.Join(stored, "\n")
-		result.Outcome = outcome
-		return result, rejection(fail, outcome.Findings)
-	}
-	var stored struct {
-		Schema string `json:"schema"`
-		Review struct {
-			Version     int    `json:"version"`
-			GeneratedAt string `json:"generated_at"`
-			Generator   struct {
-				Model          string  `json:"model"`
-				SchemaRevision string  `json:"schema_revision"`
-				PromptVersion  string  `json:"prompt_version"`
-				ReviewMD       *string `json:"review_md"`
-			} `json:"generator"`
-		} `json:"review"`
-	}
-	if err := json.Unmarshal(completed, &stored); err != nil {
-		return result, err
-	}
-	result.Metadata = store.Metadata{Accounting: outcome.Accounting, Version: stored.Review.Version, Head: assembled.Head, Base: assembled.Base, MergeBase: assembled.MergeBase, BundleDigest: b.Digest,
-		Backend: o.Backend.Name(), BackendVersion: o.BackendVersion, Model: stored.Review.Generator.Model, Schema: stored.Schema,
-		SchemaRevision: stored.Review.Generator.SchemaRevision, PromptVersion: stored.Review.Generator.PromptVersion, PromptDigest: promptDigest, PromptSource: o.PromptSource,
-		Policy: stored.Review.Generator.ReviewMD, GeneratedAt: stored.Review.GeneratedAt, Elapsed: time.Since(started), Calls: outcome.Calls, Tokens: outcome.Tokens}
-	result.Author = b.PullRequest.AuthorLogin
-	if o.Continue != nil {
-		// The version keeps the provenance of the run that wrote it.
-		if stored.Review.Version != o.Continue.Metadata.Version || stored.Review.GeneratedAt != o.Continue.Metadata.GeneratedAt {
-			return result, fail(CategoryInternal, fmt.Errorf("the continued document is not version %d", o.Continue.Metadata.Version))
-		}
-		result.Metadata = o.Continue.Metadata
-	}
-	result.FailedSections, result.ContextFailed = Gaps(completed)
-	if len(result.FailedSections) > 0 {
-		progress("%d section(s) without their details", len(result.FailedSections))
-	}
-	if result.ContextFailed {
-		progress("the review has no codebase context")
-	}
-	result.Attachments = captured
-	result.Document = completed
-	return result, nil
+	return v2Run(ctx, runCtx, o, assembled, captured, group, runDir, redactor, fail, progress, started, now)
 }
 
 // assembleOne assembles the pull request o.Request names into archives and
@@ -661,26 +444,6 @@ func (p passBounded) KeepsSessions() bool { return agent.KeepsSessions(p.Backend
 func ConcurrentCalls(backend agent.Backend) bool {
 	caller, ok := backend.(agent.ConcurrentCaller)
 	return ok && caller.ConcurrentCalls()
-}
-
-// checkoutPaths lists the repository paths of the regular files of the
-// unpacked head and merge-base trees.
-func checkoutPaths(dir string, limit int) map[string]bool {
-	paths := map[string]bool{}
-	for _, root := range []string{"head", "merge-base"} {
-		_ = filepath.WalkDir(filepath.Join(dir, root), func(path string, entry fs.DirEntry, err error) error {
-			if err != nil || len(paths) > limit {
-				return fs.SkipAll
-			}
-			if entry.Type().IsRegular() {
-				if rel, err := filepath.Rel(filepath.Join(dir, root), path); err == nil {
-					paths[filepath.ToSlash(rel)] = true
-				}
-			}
-			return nil
-		})
-	}
-	return paths
 }
 
 // RemoveTree removes a directory whose subdirectories may be read-only, as an

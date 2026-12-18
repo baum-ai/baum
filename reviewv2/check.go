@@ -269,7 +269,7 @@ func CheckMap(changeKind string, sections []Section, planned []Tile, refs *Refs)
 	}
 	var missing []string
 	for _, h := range refs.HunkIDs() {
-		if !inSection[h] {
+		if !inSection[h] && !refs.Context[h] {
 			missing = append(missing, h)
 		}
 	}

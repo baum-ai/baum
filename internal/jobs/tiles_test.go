@@ -24,7 +24,8 @@ func TestTileReviewUsesTheRepositorysPrompts(t *testing.T) {
 		t.Errorf("%v %q", err, o.PromptSource)
 	}
 	group := generate.Options{Group: &generate.Group{}}
-	if err := (&Local{Registry: registry}).applyPrompts(context.Background(), clone.Repository, &group); err != nil || group.PromptSource != "" {
+	// A group's review composes the same level prompts, with the unit text.
+	if err := (&Local{Registry: registry}).applyPrompts(context.Background(), clone.Repository, &group); err != nil || group.PromptSource != "repository" {
 		t.Errorf("group review: %v %q", err, group.PromptSource)
 	}
 }

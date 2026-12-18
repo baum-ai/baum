@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/agent"
+	"github.com/baum-ai/baum/agent/orchestrate"
 	"github.com/baum-ai/baum/agent/prompt"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/appdb"
@@ -319,7 +320,7 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	limit := time.Duration(u.cfg.Budgets.ReviewTimeout)
 	limit += time.Duration(min(len(group.Members)-1, 4)) * limit / 2
 	result, err := generate.Run(ctx, generate.Options{
-		Group: group, StagedPrompts: prompt.UnitPrompts{Overrides: u.overrides}, PriceList: u.prices,
+		Group: group, V2: &generate.V2{Prompts: prompt.V2UnitPrompts{Overrides: u.overrides}}, PriceList: u.prices,
 		Assembler: assembler, Request: assemble.Request{Repository: u.repository, Limits: assemble.LimitsFrom(u.caps)},
 		Backend: u.selected.Backend, BackendVersion: u.selected.Version, Model: u.selected.Model,
 		Budgets:     agent.Budgets{WallClock: limit, MaxCalls: u.cfg.Budgets.MaxCalls, MaxTokens: u.cfg.Budgets.MaxTokens, MaxProviderAttempts: 3, MaxRepairAttempts: 2},
@@ -332,7 +333,16 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 	}
 	r.PromptVersion = result.Metadata.PromptVersion
 	r.Unit = sizeOf(result.Document)
-	r.Reused, r.Written, r.Pruned = result.ReusedSections, r.Unit.Sections-len(result.ReusedSections), result.PrunedSections
+	var reused []string
+	if result.V2 != nil {
+		for id, call := range result.V2.Generation.Sections {
+			if call.Status == orchestrate.StatusReused {
+				reused = append(reused, id)
+			}
+		}
+		slices.Sort(reused)
+	}
+	r.Reused, r.Written = reused, r.Unit.Sections-len(reused)
 	merged, err := os.ReadFile(bundlePath)
 	if err != nil {
 		return err

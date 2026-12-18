@@ -163,6 +163,10 @@ CREATE TABLE IF NOT EXISTS versions(group_id TEXT NOT NULL, version INTEGER NOT 
 		_ = db.Close()
 		return nil, err
 	}
+	if err = createAttachmentTable(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err = createUnitTables(db); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -703,6 +707,9 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	if err := json.Unmarshal(v.Document, &doc); err != nil {
 		return err
 	}
+	if err := validAttachments(v.Attachments); err != nil {
+		return err
+	}
 	if doc.Stack == nil || len(doc.Stack.Members) == 0 || doc.Review.Version != v.Metadata.Version || !strings.EqualFold(doc.Review.Repository, documentRepository(g.Repository)) {
 		return errors.New("document identity does not match the group")
 	}
@@ -717,14 +724,24 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO versions(group_id,version,metadata,summary,document) SELECT ?,?,?,?,? WHERE COALESCE((SELECT MAX(version) FROM versions WHERE group_id=?),0)=?`, id, v.Metadata.Version, metadata, summary, []byte(v.Document), id, previous)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `INSERT INTO versions(group_id,version,metadata,summary,document) SELECT ?,?,?,?,? WHERE COALESCE((SELECT MAX(version) FROM versions WHERE group_id=?),0)=?`, id, v.Metadata.Version, metadata, summary, []byte(v.Document), id, previous)
 	if err != nil {
 		return err
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return ErrConflict
 	}
-	return nil
+	for _, a := range v.Attachments {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO version_attachments(group_id,version,id,content_type,bytes) VALUES(?,?,?,?,?)`, id, v.Metadata.Version, a.ID, a.ContentType, a.Bytes); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // CompleteCurrent replaces the document of the group's latest version,

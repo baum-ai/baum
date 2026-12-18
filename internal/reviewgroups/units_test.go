@@ -3,7 +3,6 @@ package reviewgroups
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/baum-ai/baum/internal/appdb/appdbtest"
 	"github.com/baum-ai/baum/internal/store"
+	"github.com/baum-ai/baum/reviewv2"
 )
 
 // sessionScoper is a test Scoper: each session and the pull requests it
@@ -461,85 +461,37 @@ func TestEvidenceTextQuotesTitlesWithinTheBudget(t *testing.T) {
 	}
 }
 
-// A tile review's sections read in brief from their gist, and are offered
-// for reuse by reference: the gist as the summary, anchored on the section's
-// hunks, and the risks, anchored on the hunks they cite. A section whose
-// details failed is not offered, though its gist was written.
+// A tile review's sections read in brief from their gist in members.json,
+// and are offered for reuse in a baum.review/2 document under their
+// member's IDs, their tiles too, with the tile blocks placing them. A
+// section whose details failed, and a done member's, are not offered.
 func TestMemberSectionsOfATileReview(t *testing.T) {
 	tile := []byte(`{"schema":"baum.review/2","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[
-		{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],"gist":"Adds notes.","level":2,"body":[],
-		 "risks":[{"id":"rsk_a","tier":"low","category":"correctness","text":"Breaks.","cites":[{"type":"hunk","id":"h_0123456789ab","lines":[1,1]},{"type":"tile","id":"tl_a"}],"state":"active","introduced_version":1}]},
-		{"id":"sec_rest","title":"Rest","kind":"logical","hunks":["h_ba9876543210"],"gist":"Adds the rest.","details":"failed"}],
+		{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],"gist":"Adds notes.","level":2,
+		 "body":[{"type":"prose","text":"Keeps notes."},{"type":"tile","tile":"tl_flow"}],
+		 "risks":[{"id":"rsk_a","tier":"low","category":"correctness","text":"Breaks.","cites":[{"type":"hunk","id":"h_0123456789ab","lines":[1,1]}],"state":"active","introduced_version":1}]},
+		{"id":"sec_rest","title":"Rest","kind":"logical","hunks":["h_ba9876543210"],"gist":"Adds the rest.","body":[],"details":"failed"}],
+		"tiles":[{"id":"tl_flow","type":"flow","owner":"sec_notes","state":"ready"}],
 		"index":{"hunks":[{"id":"h_0123456789ab","path":"notes.go","new_range":[1,1]}]}}`)
-	members := []MemberReview{{Number: 7, Head: "abc", Version: 2, Document: tile}}
+	members := []MemberReview{{Number: 7, Head: "abc", Version: 2, Document: tile}, {Number: 9, Head: "def", Version: 1, Document: tile, Status: StateMerged}}
 	file, err := MembersFile(members)
 	if err != nil || !strings.Contains(string(file), `"summary": "Adds notes."`) || !strings.Contains(string(file), `"id": "sec_pr7_notes"`) {
 		t.Fatalf("members.json %s %v", file, err)
 	}
-	reuse, err := MemberSections(members)
-	if err != nil || len(reuse) != 1 || len(reuse[0].Sections) != 2 || reuse[0].HunkRanges["h_0123456789ab"] != [2]int{1, 1} {
-		t.Fatalf("reuse %+v %v", reuse, err)
-	}
-	notes := reuse[0].Sections[0]
-	var section struct {
-		Summary struct {
-			Text    string
-			Anchors []map[string]any
-		}
-		Risks []struct {
-			ID, Source string
-			Anchors    []map[string]any
-		}
-	}
-	if err := json.Unmarshal(notes.Content, &section); err != nil {
+	encoded, err := MemberSections(members)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if notes.ID != "sec_pr7_notes" || notes.Member != 7 || section.Summary.Text != "Adds notes. Details are in #7's review." || len(section.Summary.Anchors) != 1 ||
-		len(section.Risks) != 1 || section.Risks[0].Source != "model" || len(section.Risks[0].Anchors) != 1 {
-		t.Fatalf("section %s", notes.Content)
+	doc, err := reviewv2.Read(encoded)
+	if err != nil || len(doc.Sections) != 1 || len(doc.Tiles) != 1 {
+		t.Fatalf("reuse %s %v", encoded, err)
 	}
-	if !strings.Contains(string(reuse[0].Sections[1].Content), `"details":"pending"`) {
-		t.Fatalf("a section without its gist offered: %s", reuse[0].Sections[1].Content)
+	notes, flow := doc.Sections[0], doc.Tiles[0]
+	if notes.ID != "sec_pr7_notes" || len(notes.Risks) != 1 || len(notes.Body) != 2 || notes.Body[1].Tile != "tl_pr7_flow" || flow.ID != "tl_pr7_flow" || flow.Owner != "sec_pr7_notes" {
+		t.Fatalf("section %+v, tile %+v", notes, flow)
 	}
-}
-
-// A member's section is reused by reference: its summary, pointing to the
-// member's review, its attention and its risks, without its evidence and
-// blocks or references to that evidence.
-func TestMemberSectionsByReference(t *testing.T) {
-	doc := []byte(`{"schema":"baum.review/1","review":{"head":"abc"},"summary":{"title":"Notes","text":"Keeps notes."},"sections":[{"id":"sec_notes","title":"Notes","kind":"logical","hunks":["h_0123456789ab"],
-		"summary":{"text":"Adds notes.","anchors":[]},"attention":{"refs":["rsk_a","ev_a","dec_a"],"text":"Look."},"risks":[{"id":"rsk_a","text":"Breaks.","state":"active"}],
-		"evidence":[{"id":"ev_a","kind":"test","claim":"Tested."}],"blocks":[{"kind":"behavior","steps":[]},{"kind":"decisions","items":[{"id":"dec_a"}]}]}],
-		"index":{"hunks":[{"id":"h_0123456789ab","path":"notes.go","start_line":1,"line_count":1}]}}`)
-	reuse, err := MemberSections([]MemberReview{{Number: 7, Head: "abc", Version: 1, Document: doc}})
-	if err != nil || len(reuse) != 1 || len(reuse[0].Sections) != 1 {
-		t.Fatalf("reuse %+v %v", reuse, err)
-	}
-	var section struct {
-		Summary   struct{ Text string }
-		Attention struct{ Refs []string }
-		Risks     []any
-		Evidence  []any
-		Blocks    []any
-	}
-	if err := json.Unmarshal(reuse[0].Sections[0].Content, &section); err != nil {
-		t.Fatal(err)
-	}
-	if section.Summary.Text != "Adds notes. Details are in #7's review." || !slices.Equal(section.Attention.Refs, []string{"rsk_a"}) || len(section.Risks) != 1 || len(section.Evidence) != 0 || len(section.Blocks) != 0 {
-		t.Fatalf("section %+v", section)
-	}
-}
-
-// A reused section whose attention pointed only at what stays in the
-// member's review has no attention.
-func TestMemberSectionByReferenceWithDecisionOnlyAttention(t *testing.T) {
-	content := json.RawMessage(`{"summary":{"text":"Adds notes."},"attention":{"refs":["dec_a"],"text":"Look."},"risks":[],"evidence":[],"blocks":[{"kind":"decisions","items":[{"id":"dec_a"}]}]}`)
-	var section map[string]any
-	if err := json.Unmarshal(byReference(content, 7), &section); err != nil {
-		t.Fatal(err)
-	}
-	if section["attention"] != nil {
-		t.Fatalf("attention %v", section["attention"])
+	if none, err := MemberSections(members[1:]); err != nil || none != nil {
+		t.Fatalf("a done member's sections offered: %s %v", none, err)
 	}
 }
 

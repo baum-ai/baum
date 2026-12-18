@@ -152,6 +152,45 @@ func (p V2Prompts) ReviewV2Instructions(_ context.Context, backend string) (agen
 	return out, nil
 }
 
+// V2UnitVersion is the prompt version of a baum.review/2 review of several
+// pull requests: V2Version's texts with review-unit-v2.md after the shared
+// text. Change it with the text of review-unit-v2.md or of any file of
+// V2Version.
+const V2UnitVersion = "review-v2-unit-public-v1"
+
+//go:embed review-unit-v2.md
+var v2Unit string
+
+// V2UnitPrompts implements agent.ReviewV2Prompts for a review of several
+// pull requests, a review unit's or a review group's: V2Prompts with the
+// unit text (review-unit-v2.md, prompt review-group) after the shared
+// text, which every call starts with.
+type V2UnitPrompts struct {
+	// Overrides replaces built-in texts: the entries of V2ReviewIDs as for
+	// V2Prompts, and review-group, the unit text. Callers must Validate the
+	// text first; composition does not.
+	Overrides Overrides
+}
+
+var _ agent.ReviewV2Prompts = V2UnitPrompts{}
+
+// ReviewV2Instructions returns V2Prompts' texts with the unit text after
+// the shared text, versioned V2UnitVersion.
+func (u V2UnitPrompts) ReviewV2Instructions(ctx context.Context, backend string) (agent.ReviewV2Prompt, error) {
+	out, err := V2Prompts(u).ReviewV2Instructions(ctx, backend)
+	if err != nil {
+		return out, err
+	}
+	unit, custom := u.Overrides.text(IDReviewGroup, v2Unit)
+	if custom {
+		unit = "\n" + unit
+	}
+	out.Shared += unit
+	out.Version = withCustom(V2UnitVersion, custom || strings.HasSuffix(out.Version, CustomSuffix))
+	out.Digest = V2Digest(out)
+	return out, nil
+}
+
 // V2Digest is the digest of a set of baum.review/2 texts: the sha256 of
 // each text followed by a NUL byte, the shared text and the levels first,
 // then the native parts in type order. A host that changes a text (such as

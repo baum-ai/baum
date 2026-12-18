@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -33,6 +34,7 @@ const changeCount = `\b\d+(?:,\d{3})*\s+(?:(?:new|changed|deleted)\s+)?(?:lines?
 
 var (
 	barePR   = regexp.MustCompile(`(?i)(?:^|[^\w&])#\d+\b|\b(?:PR|pull request)\s+#?\d+\b`)
+	digits   = regexp.MustCompile(`\d+`)
 	diffStat = regexp.MustCompile(`(?i)\b(?:adds?|changes?|deletes?|removes?|touches|modifies)\s+` + changeCount + `|` + changeCount + `\s+(?:added|changed|deleted|removed|modified)\b`)
 	mdLink   = regexp.MustCompile(`\[([^\]\n]+)\]\([^)\s]+\)`)
 	// Keep code spans intact. A pair of markers must hug the words it
@@ -45,6 +47,9 @@ var (
 // value it is about, in the host's words.
 type checker struct {
 	findings []string
+	// members are the pull requests of a review of several pull requests,
+	// which its text may name by number; nil on one pull request's review.
+	members map[int]bool
 	// lenient is the check of a call's last pass: what is wrong with a
 	// text's style or length is fixed (cut) or let through rather than
 	// sent back, so a section or a tile is not lost over its wording. What
@@ -138,11 +143,23 @@ func fit(s string, limit int) string {
 // hunk IDs, lengths, sentences and titles).
 func (c *checker) copyRules(path, s string) {
 	switch {
-	case barePR.MatchString(s):
+	case c.namesOther(s):
 		c.style(path, "names a pull request or issue by number; say what the other pull request did")
 	case diffStat.MatchString(s):
 		c.style(path, "reports the size of the patch. Describe the behaviour instead, keeping any limit the code applies")
 	}
+}
+
+// namesOther reports whether s names a pull request or issue by number,
+// other than a member of the review of several pull requests (members).
+func (c *checker) namesOther(s string) bool {
+	for _, mention := range barePR.FindAllString(s, -1) {
+		n, err := strconv.Atoi(digits.FindString(mention))
+		if err != nil || !c.members[n] {
+			return true
+		}
+	}
+	return false
 }
 
 // Labels and other short fields can be cut at a word boundary.
@@ -257,6 +274,9 @@ type facts struct {
 	pathMu    sync.Mutex
 	// refs are what the document layer's checks resolve cites against.
 	refs *reviewv2.Refs
+	// members, on a review of several pull requests (Run.Group), are its
+	// pull requests, which its text may name by number.
+	members map[int]bool
 }
 
 func newFacts(b *bundle.Bundle, roots []string) *facts {

@@ -47,6 +47,10 @@ type Document struct {
 	// Generation records how the levels went, for the page's states and for
 	// replay: which calls ran, failed or were skipped. Host-written.
 	Generation *Generation `json:"generation,omitempty"`
+	// Stack, on a review of several pull requests (a review unit's or a
+	// review group's), names its title and members, each at the head and
+	// member review version it read: baum.review/1's stack. Host.
+	Stack json.RawMessage `json:"stack,omitempty"`
 }
 
 // Summary is the document's standing facts.
@@ -200,6 +204,9 @@ type Section struct {
 	// Derived is the host's: state across versions, review score and the
 	// rest, the same object as baum.review/1's section derived.
 	Derived json.RawMessage `json:"derived,omitempty"`
+	// PullRequests, on a document with a Stack, are the members whose hunks
+	// the section lists, in member order. Host.
+	PullRequests []int `json:"pull_requests,omitempty"`
 }
 
 // LevelReason says why a section has its level, citing what it rests on.

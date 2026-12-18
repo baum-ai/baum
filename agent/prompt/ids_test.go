@@ -6,7 +6,7 @@ import (
 )
 
 func TestUnitReviewIDs(t *testing.T) {
-	want := []ID{IDReviewStagedShared, IDReviewStagedOutline, IDReviewStagedDetails, IDReviewStagedContext, IDReviewGroup}
+	want := append(V2ReviewIDs(), IDReviewGroup)
 	if got := UnitReviewIDs(); !slices.Equal(got, want) {
 		t.Errorf("UnitReviewIDs() = %v, want %v", got, want)
 	}

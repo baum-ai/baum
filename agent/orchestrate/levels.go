@@ -226,7 +226,11 @@ func (o *orchestration) dropTile(id string) {
 // returned by owner (refill) to be filled again.
 func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bool, refill map[string][]reviewv2.Tile) {
 	reused, refill = map[string]bool{}, map[string][]reviewv2.Tile{}
-	if len(o.run.Previous) == 0 || o.run.NoReuse {
+	var members []byte
+	if o.run.Group != nil {
+		members = o.run.Group.MemberSections
+	}
+	if (len(o.run.Previous) == 0 && len(members) == 0) || o.run.NoReuse {
 		return reused, refill
 	}
 	logical := map[string]bool{}
@@ -236,8 +240,18 @@ func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bo
 		}
 	}
 	// Every section is given, so a section renamed over the same hunks
-	// is reused too.
-	for id, r := range reviewv2.ReusableSections(o.run.Previous, sections, o.facts.refs) {
+	// is reused too. The previous version's sections come first, then the
+	// members' own (Group.MemberSections).
+	reusable := reviewv2.ReusableSections(o.run.Previous, sections, o.facts.refs)
+	for id, r := range reviewv2.ReusableSections(members, sections, o.facts.refs) {
+		if _, ok := reusable[id]; !ok {
+			if reusable == nil {
+				reusable = map[string]reviewv2.Reused{}
+			}
+			reusable[id] = r
+		}
+	}
+	for id, r := range reusable {
 		if !logical[id] || len(r.Section.Body) == 0 {
 			continue
 		}
@@ -1015,12 +1029,15 @@ func (o *orchestration) stopDrafts() {
 // workspaceSection says where the calls run: a git worktree at the head,
 // with the merge base named, or the unpacked trees; and whether they may run
 // commands that read.
-func workspaceSection(w Worktree, shell bool) string {
+func workspaceSection(w Worktree, group, shell bool) string {
 	var b strings.Builder
 	b.WriteString("## Your workspace\n\n")
-	if w.Dir != "" {
+	switch {
+	case group:
+		b.WriteString("Your working directory holds, for each pull request of the review, `members/<number>/head/`, the repository at its head, and `members/<number>/merge-base/`, the repository at its merge base (both without git history); `members.json`, the pull requests' own reviews in brief; and `bundle.json`, the pull requests together as one JSON document. Paths you write stay repository-relative, without the `members/<number>/head/` prefix.\n")
+	case w.Dir != "":
 		fmt.Fprintf(&b, "Your working directory is a git worktree of the repository at the pull request's head (`%s`), with its full history. The merge base is `%s`: `git diff %s..HEAD` is the pull request's change, and `git log`, `git show` and `git blame` work as in any clone. `bundle.json` beside the code holds the pull request as one JSON document.\n", short(w.Head), short(w.MergeBase), short(w.MergeBase))
-	} else {
+	default:
 		b.WriteString("Your working directory holds `head/`, the repository at the pull request's head, `merge-base/`, the repository at its merge base (both without git history), and `bundle.json`, the pull request as one JSON document.\n")
 	}
 	if shell {

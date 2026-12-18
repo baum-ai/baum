@@ -211,7 +211,7 @@ func TestCatalogue(t *testing.T) {
 		t.Error("unknown id found")
 	}
 	// the defaults are their files
-	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != readFile(t, "review-unit-public-v2.md") || e.DefaultVersion != prompt.UnitVersion {
+	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != readFile(t, "review-unit-v2.md") || e.DefaultVersion != prompt.V2UnitVersion {
 		t.Error("unit default")
 	}
 	if e, _ := prompt.Lookup(prompt.IDReviewStagedOutline); e.Default+"## Submitting\n" != readFile(t, "review-outline-public-v1.md") {

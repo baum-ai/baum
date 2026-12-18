@@ -21,14 +21,15 @@ import (
 // map and the overview. Only those sections, and the tiles they own, are
 // spliced into the stored bytes (spliceV2Sections), so the rest of the
 // version, its overview and its metadata stay as they were. A section the
-// new map keeps with other hunks, or that fails again, stays failed.
-func (l *Local) completeV2Details(ctx context.Context, versions *store.Store, manager *githubauth.Manager, key store.Key, p Prepared, o generate.Options, latest store.Version) (generate.Result, error) {
+// new map keeps with other hunks, or that fails again, stays failed. A
+// group's or a unit's version is completed the same way.
+func completeV2Details(ctx context.Context, versions detailVersions, manager *githubauth.Manager, p Prepared, o generate.Options, latest store.Version) (generate.Result, error) {
 	v := *o.V2
 	v.Previous, v.PreviousVersion, v.NoReuse = latest.Document, p.Version-1, false
 	o.V2 = &v
 	o.Request.Previous = nil
 	if p.Version > 1 {
-		if earlier, e := versions.Get(ctx, key, p.Version-1); e == nil {
+		if earlier, e := versions.Get(ctx, p.Version-1); e == nil {
 			// A baum.review/1 version before it reconciles the bundle as a
 			// new version's does; a baum.review/2 one is not read so.
 			o.Request.Previous, _ = review.PreviousVersionOf(earlier.Document, p.Version-1)
@@ -40,7 +41,7 @@ func (l *Local) completeV2Details(ctx context.Context, versions *store.Store, ma
 	}
 	failed, _ := generate.Gaps(latest.Document)
 	for range 2 {
-		current, e := versions.Latest(ctx, key)
+		current, e := versions.Latest(ctx)
 		if e != nil {
 			return result, e
 		}
@@ -65,7 +66,7 @@ func (l *Local) completeV2Details(ctx context.Context, versions *store.Store, ma
 		if _, e := reviewv2.Read(spliced); e != nil {
 			return result, &generate.Error{Category: generate.CategoryInternal, Err: errors.New("the completed version is not a valid baum.review/2 document")}
 		}
-		write := func() error { return versions.CompleteCurrent(ctx, key, current, spliced) }
+		write := func() error { return versions.CompleteCurrent(ctx, current, spliced) }
 		if manager != nil {
 			e = manager.WithIdentity(ctx, write)
 		} else {
@@ -77,6 +78,32 @@ func (l *Local) completeV2Details(ctx context.Context, versions *store.Store, ma
 		}
 	}
 	return result, ErrSuperseded
+}
+
+// detailVersions are the versions a details retry completes: a pull
+// request's (pullVersions) or a group's or unit's (groupVersions).
+type detailVersions interface {
+	Latest(ctx context.Context) (store.Version, error)
+	Get(ctx context.Context, version int) (store.Version, error)
+	CompleteCurrent(ctx context.Context, previous store.Version, document []byte) error
+}
+
+// pullVersions are a pull request's versions.
+type pullVersions struct {
+	store *store.Store
+	key   store.Key
+}
+
+func (v pullVersions) Latest(ctx context.Context) (store.Version, error) {
+	return v.store.Latest(ctx, v.key)
+}
+
+func (v pullVersions) Get(ctx context.Context, version int) (store.Version, error) {
+	return v.store.Get(ctx, v.key, version)
+}
+
+func (v pullVersions) CompleteCurrent(ctx context.Context, previous store.Version, document []byte) error {
+	return v.store.CompleteCurrent(ctx, v.key, previous, document)
 }
 
 // spliceV2Sections puts into current, a stored baum.review/2 document, the

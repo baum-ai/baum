@@ -167,7 +167,7 @@ func checkMap(reply []byte, f *facts, r *Registry, lenient bool) (plan, string) 
 	if problem := decode(reply, &m); problem != "" {
 		return plan{}, problem
 	}
-	c := &checker{lenient: lenient}
+	c := &checker{lenient: lenient, members: f.members}
 	p := plan{ChangeKind: m.ChangeKind, Hunks: map[string][]string{}}
 	if !slices.Contains(reviewv2.ChangeKinds, m.ChangeKind) {
 		c.add("/change_kind", "must be one of %s", strings.Join(reviewv2.ChangeKinds, ", "))
@@ -228,7 +228,7 @@ func checkMap(reply []byte, f *facts, r *Registry, lenient bool) (plan, string) 
 	}
 	var missing []string
 	for _, h := range f.order {
-		if !covered[h] {
+		if !covered[h] && !f.refs.Context[h] {
 			missing = append(missing, h)
 		}
 	}
@@ -337,7 +337,7 @@ func checkSection(reply []byte, section reviewv2.Section, rev *reviewv2.Revised,
 	if problem := decode(reply, &s); problem != "" {
 		return sectionResult{}, problem
 	}
-	c := &checker{lenient: lenient}
+	c := &checker{lenient: lenient, members: f.members}
 	out := sectionResult{Briefs: map[string]tileBrief{}, Dropped: map[string]string{}, Body: []reviewv2.Block{}, Risks: []reviewv2.Risk{}}
 	if s.Keep {
 		switch {
@@ -634,7 +634,7 @@ func checkContext(reply []byte, f *facts, lenient bool) (*reviewv2.Context, stri
 	if problem := decode(reply, &x); problem != "" {
 		return nil, problem
 	}
-	c := &checker{lenient: lenient}
+	c := &checker{lenient: lenient, members: f.members}
 	part := func(name string, p contextPart, required bool) reviewv2.ContextPart {
 		out := reviewv2.ContextPart{Text: c.completeText("/"+name+"/text", p.Text, reviewv2.MaxContextPart, required), Files: []string{}}
 		for _, path := range p.Files {
@@ -698,7 +698,7 @@ func checkNative(reply []byte, kind string, brief []reviewv2.Anchor, f *facts, l
 	d := drawing.ReplyDiagram
 	d.Source = hunkCites(checked)
 	d.Type = kind
-	c := &checker{lenient: lenient}
+	c := &checker{lenient: lenient, members: f.members}
 	title, data, _, problem := view.CheckDiagram(d, func(id string) bool { _, ok := f.hunks[id]; return ok })
 	if problem != "" {
 		c.add("/", "the tile is not drawable: %s", problem)
@@ -774,7 +774,7 @@ func checkOverview(reply []byte, f *facts, docSections []reviewv2.Section, tiles
 	if problem := decode(reply, &o); problem != "" {
 		return overviewResult{}, problem
 	}
-	c := &checker{lenient: lenient}
+	c := &checker{lenient: lenient, members: f.members}
 	out := overviewResult{Overview: reviewv2.Overview{Screenshots: []string{}, Intent: []reviewv2.Intent{}}}
 	out.Text = c.completeText("/summary", o.Summary, reviewv2.MaxSummary, true)
 	if !slices.Contains(reviewv2.Decisions, o.Verdict.Decision) {

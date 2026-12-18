@@ -34,6 +34,8 @@ var review2Parts = []struct {
 	{name: "reviewChangeKind", path: []string{"properties", "summary", "properties", "change_kind"}},
 	{name: "reviewRiskScore", path: []string{"properties", "summary", "properties", "risk_score"}},
 	{name: "reviewDerived", path: []string{"$defs", "section", "properties", "derived"}},
+	{name: "reviewStack", path: []string{"properties", "stack"}},
+	{name: "reviewSectionPullRequests", path: []string{"$defs", "section", "properties", "pull_requests"}},
 }
 
 // mergedReview2 is the baum.review/2 schema with baum.review/1's definitions,

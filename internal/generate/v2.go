@@ -28,13 +28,13 @@ import (
 // server is not listening yet: the run goes on without it.
 type ReviewMCP func(repository string, number int) (*agent.MCPServer, func(), error)
 
-// V2 writes a single pull request's review as a baum.review/2 document, in
-// the levels of agent/orchestrate, instead of the staged review
-// (Options.V2). The completed document is the version's document;
-// it has no composition.
+// V2 configures a review written as a baum.review/2 document in the levels
+// of agent/orchestrate (Options.V2). The completed document is the
+// version's document; it has no composition.
 type V2 struct {
-	// Prompts defaults to prompt.V2Prompts{} and FillPrompts, the library
-	// fill texts of dedicated tiles, to prompt.TilesPrompts{}.
+	// Prompts defaults to prompt.V2Prompts{}, or prompt.V2UnitPrompts{} for
+	// a Group, and FillPrompts, the library fill texts of dedicated tiles,
+	// to prompt.TilesPrompts{}.
 	Prompts     agent.ReviewV2Prompts
 	FillPrompts agent.TileAnalysisPrompts
 	// Previous is the latest stored version's document, of either schema;
@@ -62,10 +62,10 @@ type V2 struct {
 	PreviousVersion int
 }
 
-// v2Run writes the review of the assembled pull request with the
-// orchestration. Only a failed map, or a run stopped or out of time before
-// the map is in, fails it.
-func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, captured []store.Attachment, runDir string, redactor *bundle.Redactor,
+// v2Run writes the review of the assembled pull request, or of a Group's
+// pull requests (group), with the orchestration. Only a failed map, or a
+// run stopped or out of time before the map is in, fails it.
+func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, captured []store.Attachment, group *groupRun, runDir string, redactor *bundle.Redactor,
 	fail func(Category, error) error, progress func(string, ...any), started time.Time, now func() time.Time) (result Result, err error) {
 	var v V2
 	if o.V2 != nil {
@@ -76,8 +76,21 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 	}
 	b := assembled.Bundle
 	prompts := v.Prompts
-	if prompts == nil {
+	switch {
+	case prompts != nil:
+	case group != nil:
+		prompts = prompt.V2UnitPrompts{}
+	default:
 		prompts = prompt.V2Prompts{}
+	}
+	// A review of several pull requests fills its stack and its sections'
+	// members in every draft and in the document (groupDecorator).
+	decorate := func(document []byte) []byte { return document }
+	if group != nil {
+		decorate = group.decorate
+		// Its calls read the members' unpacked trees: no one head to add a
+		// worktree at, and baum's MCP server is scoped to one pull request.
+		v.Clone, v.MCP = "", nil
 	}
 	prompts = markedV2Prompts{prompts}
 	fills := v.FillPrompts
@@ -134,7 +147,9 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 			}
 		},
 	}
-	if o.Unit != nil {
+	if group != nil {
+		run.Group = group.orchestration(o.Group, b.Diff)
+	} else if o.Unit != nil {
 		run.Unit = unitContext(runCtx, o.Unit, &b, redactor)
 	}
 	// A shell that reads, where the backend can sandbox it.
@@ -176,7 +191,7 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 	if o.OnDraft != nil {
 		run.Draft = func(doc reviewv2.Document) {
 			if encoded, err := json.Marshal(doc); err == nil {
-				o.OnDraft(Draft{Document: encoded})
+				o.OnDraft(Draft{Document: decorate(encoded)})
 			}
 		}
 	}
@@ -220,6 +235,7 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 		return result, fail(CategoryInternal, fmt.Errorf("masking the document: %w", err))
 	}
 	result.Outcome.OutputMaskedSpans += maskedOutcome
+	encoded = decorate(encoded)
 	var header struct {
 		Review struct {
 			Version     int    `json:"version"`

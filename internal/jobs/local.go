@@ -38,7 +38,6 @@ import (
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/tilelibrary"
 	"github.com/baum-ai/baum/internal/uistate"
-	"github.com/baum-ai/baum/review"
 	"github.com/baum-ai/baum/reviewv2"
 )
 
@@ -247,7 +246,7 @@ func (l *Local) prepareDetails(ctx context.Context, item Item) (Prepared, string
 	switch {
 	case e != nil || latest.Metadata.Version != item.Version:
 		p.BlockedReason = ReasonVersionChanged
-	case item.Group == "" && latest.Metadata.Schema != reviewv2.Name:
+	case latest.Metadata.Schema != reviewv2.Name:
 		return Prepared{}, "", errors.New("this review uses an earlier format; regenerate the review instead")
 	case latest.Metadata.Head != p.HeadSHA || (item.Group != "" && (!reviewedMembers(latest.Document, p.Members) || commitsChanged(read, preparedCommits(p), false) || l.approvalsChanged(ctx, p, read))):
 		p.BlockedReason = ReasonHeadChanged
@@ -617,12 +616,11 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	var group *generate.Group
 	if p.Group != "" {
 		// A group's members carry their confirmed heads, which the group
-		// assembly checks; its description images are left out.
+		// assembly checks.
 		var commits []string
 		if group, commits, e = l.groupRequest(ctx, p, versions, clone); e != nil {
 			return nil, e
 		}
-		assembler.Images = nil
 		guarded = assembler
 		var approved []int
 		for _, m := range group.Members {
@@ -647,19 +645,19 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	}
 	name := selected.Backend.Name()
 	progress(Progress{Phase: "assembling", Backend: name, Model: selected.Model})
-	// A pull request review is written as a tile review (baum.review/2) in
-	// levels, with a draft while they run; a group's or a unit's is written in
-	// stages under a longer limit.
+	// A review is written as a tile review (baum.review/2) in levels, with a
+	// draft while they run; a group's or a unit's under a longer limit.
 	limit := time.Duration(cfg.Budgets.ReviewTimeout)
 	if group != nil {
 		limit = groupReviewTimeout(limit, len(group.Members))
 	}
 	options := generate.Options{Group: group, PriceList: list, Assembler: guarded, Request: assemble.Request{Repository: repository, Number: key.Number, Limits: assemble.LimitsFrom(caps)}, Backend: backend, BackendVersion: selected.Version, Model: selected.Model, Budgets: agent.Budgets{WallClock: limit, MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens, MaxProviderAttempts: 3, MaxRepairAttempts: 2},
 		OnRepairs: backend.repaired, PassTimeout: max(time.Duration(cfg.Budgets.PassTimeout), limit)}
+	// A single pull request's review runs in a git worktree of the clone at
+	// its head, with baum's MCP server; a group's over its members' trees.
+	options.V2 = &generate.V2{Step: backend.step}
 	if group == nil {
-		// Every single pull request's review is written as a baum.review/2
-		// document, in levels, in a git worktree of the clone at the head.
-		options.V2 = &generate.V2{Clone: c.Path, MCP: l.ReviewMCP, Step: backend.step}
+		options.V2.Clone, options.V2.MCP = c.Path, l.ReviewMCP
 		if p.Kind != KindDetails {
 			// The library types the person added to the pull request's review
 			// are filled in the new version.
@@ -688,9 +686,9 @@ func (l *Local) Execute(ctx context.Context, p Prepared, progress func(Progress)
 	var result generate.Result
 	switch {
 	case p.Kind == KindDetails && group != nil:
-		result, e = completeStaged(ctx, groupVersions{l.Groups, p.Group}, manager, p, options)
+		result, e = completeDetails(ctx, groupVersions{l.Groups, p.Group}, manager, p, options)
 	case p.Kind == KindDetails:
-		result, e = l.completeDetails(ctx, versions, manager, key, p, options)
+		result, e = completeDetails(ctx, pullVersions{versions, key}, manager, p, options)
 	default:
 		result, e = generate.Publish(ctx, published, key, options, func(r generate.Result) *float64 {
 			return list.BackendOutcomeCost(name, r.Outcome.Model, r.Outcome)
@@ -715,10 +713,10 @@ func (l *Local) reviewUnits(repository string) func(context.Context, *bundle.Bun
 }
 
 // completeDetails writes again the failed sections of the latest
-// baum.review/2 version, p.Version, and updates it in place
-// (store.Store.CompleteCurrent).
-func (l *Local) completeDetails(ctx context.Context, versions *store.Store, manager *githubauth.Manager, key store.Key, p Prepared, o generate.Options) (generate.Result, error) {
-	latest, e := versions.Latest(ctx, key)
+// baum.review/2 version, p.Version, of a pull request's review or a group's,
+// and updates it in place (completeV2Details).
+func completeDetails(ctx context.Context, versions detailVersions, manager *githubauth.Manager, p Prepared, o generate.Options) (generate.Result, error) {
+	latest, e := versions.Latest(ctx)
 	if e != nil {
 		return generate.Result{}, e
 	}
@@ -731,7 +729,7 @@ func (l *Local) completeDetails(ctx context.Context, versions *store.Store, mana
 	if o.V2 == nil {
 		o.V2 = &generate.V2{}
 	}
-	return l.completeV2Details(ctx, versions, manager, key, p, o, latest)
+	return completeV2Details(ctx, versions, manager, p, o, latest)
 }
 
 // groupVersions are the versions of a group or unit a details retry
@@ -751,80 +749,6 @@ func (v groupVersions) Get(ctx context.Context, version int) (store.Version, err
 
 func (v groupVersions) CompleteCurrent(ctx context.Context, previous store.Version, document []byte) error {
 	return v.groups.CompleteCurrent(ctx, v.id, previous, document)
-}
-
-// completeStaged is completeDetails for a group's or unit's staged
-// (baum.review/1) version: it continues the version (generate.Options
-// Continue) and splices the sections written into its latest bytes.
-func completeStaged(ctx context.Context, versions groupVersions, manager *githubauth.Manager, p Prepared, o generate.Options) (generate.Result, error) {
-	latest, e := versions.Latest(ctx)
-	if e != nil {
-		return generate.Result{}, e
-	}
-	if latest.Metadata.Version != p.Version {
-		return generate.Result{}, ErrSuperseded
-	}
-	// The version was reconciled with the one before it, and so is its
-	// completion.
-	if p.Version > 1 {
-		earlier, e := versions.Get(ctx, p.Version-1)
-		if e != nil {
-			return generate.Result{}, e
-		}
-		if o.Request.Previous, e = review.PreviousVersionOf(earlier.Document, p.Version-1); e != nil {
-			return generate.Result{}, e
-		}
-	}
-	validator := o.Validator
-	if validator == nil {
-		if validator, e = review.NewDocumentValidator(); e != nil {
-			return generate.Result{}, e
-		}
-		o.Validator = validator
-	}
-	o.Continue = &latest
-	result, e := generate.Run(ctx, o)
-	if e != nil {
-		return result, e
-	}
-	// Only the sections that failed and now have their details change.
-	failed, _ := generate.Gaps(latest.Document)
-	var written []string
-	for _, id := range failed {
-		if !slices.Contains(result.FailedSections, id) {
-			written = append(written, id)
-		}
-	}
-	if len(written) == 0 {
-		return result, nil
-	}
-	for range 2 {
-		current, e := versions.Latest(ctx)
-		if e != nil {
-			return result, e
-		}
-		if current.Metadata.Version != p.Version {
-			return result, ErrSuperseded
-		}
-		spliced, e := validator.SpliceSections(current.Document, result.Document, written)
-		if e != nil {
-			return result, ErrSuperseded
-		}
-		if findings := validator.ValidateStored(spliced, nil); len(findings) > 0 {
-			return result, &generate.Error{Category: generate.CategoryInternal, Err: errors.New("the completed version is not a valid stored document")}
-		}
-		write := func() error { return versions.CompleteCurrent(ctx, current, spliced) }
-		if manager != nil {
-			e = manager.WithIdentity(ctx, write)
-		} else {
-			e = write()
-		}
-		if !errors.Is(e, store.ErrConflict) {
-			result.Document = spliced
-			return result, e
-		}
-	}
-	return result, ErrSuperseded
 }
 
 // trackedBackend reports a job's calls, tokens, repairs, usage and drafts as
@@ -1186,16 +1110,14 @@ func (l *Local) applyPrompts(ctx context.Context, repository string, o *generate
 	if e != nil {
 		return fmt.Errorf("resolving the prompts: %w", e)
 	}
-	var ids []prompt.ID
+	if o.V2 == nil {
+		o.V2 = &generate.V2{}
+	}
+	o.V2.Prompts = prompt.V2Prompts{Overrides: overrides}
+	ids := prompt.V2ReviewIDs()
 	if o.Group != nil {
-		o.StagedPrompts = prompt.UnitPrompts{Overrides: overrides}
+		o.V2.Prompts = prompt.V2UnitPrompts{Overrides: overrides}
 		ids = prompt.UnitReviewIDs()
-	} else {
-		if o.V2 == nil {
-			o.V2 = &generate.V2{}
-		}
-		o.V2.Prompts = prompt.V2Prompts{Overrides: overrides}
-		ids = prompt.V2ReviewIDs()
 	}
 	o.PromptSource = promptSourceOf(ids, overrides, sources)
 	return nil

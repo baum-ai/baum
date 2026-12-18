@@ -8,10 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baum-ai/baum/bundle"
-	"github.com/baum-ai/baum/review"
 	"github.com/baum-ai/baum/reviewv2"
-	"github.com/baum-ai/baum/schema"
 )
 
 // MemberReview is one member's saved review, as a group run reads it.
@@ -166,191 +163,68 @@ func MemberSectionID(number int, id string) string {
 	return "sec_pr" + strconv.Itoa(number) + "_" + strings.TrimPrefix(id, "sec_")
 }
 
-// MemberSections is each member's saved review sections as a previous
-// version whose section details a review of several pull requests reuses
-// (agent.StagedRun.Reuse): a section of that review with a member section's
-// MemberSectionID and the same hunks takes its details by reference, and so
-// does any section holding its hunks and a later stack member's changes to
-// the same files again (bundle.PreviousSection.Member). Hunk IDs hash their
-// content, so the same hunks are the same code; each version keeps its
-// member's hunk ranges, so the run can move its line anchors to where the
-// hunks are now. A tile review (baum.review/2)
-// offers each section's gist and active risks (tileSections).
-func MemberSections(members []MemberReview) ([]*bundle.PreviousVersion, error) {
-	var out []*bundle.PreviousVersion
+// MemberSections is the members' saved review sections as one
+// baum.review/2 document, whose text and ready tiles a review of several
+// pull requests reuses where its map keeps a section's ID and hunks
+// (orchestrate.Group.MemberSections). Each section has its
+// MemberSectionID, and its tiles IDs of their member too, so two members'
+// never share one. Hunk IDs hash their content, so the same hunks are the
+// same code. A baum.review/1 review's sections are read as baum.review/2
+// ones (reviewv2.Read). The members that are done work offer none: their
+// sections in the review are new and short. Nil when none has a section.
+func MemberSections(members []MemberReview) ([]byte, error) {
+	out := reviewv2.Document{Schema: reviewv2.Name, Sections: []reviewv2.Section{}, Tiles: []reviewv2.Tile{}}
+	taken := map[string]bool{}
 	for _, member := range members {
-		var doc struct {
-			Schema string `json:"schema"`
-		}
-		if json.Unmarshal(member.Document, &doc) != nil {
+		if member.Status != "" {
 			continue
 		}
-		document := member.Document
-		switch doc.Schema {
-		case schema.Name:
-		case reviewv2.Name:
-			var err error
-			if document, err = tileSections(member.Document); err != nil {
-				return nil, fmt.Errorf("the saved review of #%d: %w", member.Number, err)
-			}
-		default:
-			continue
-		}
-		previous, err := review.PreviousVersionOf(document, member.Version)
+		doc, err := reviewv2.Read(member.Document)
 		if err != nil {
-			return nil, fmt.Errorf("the saved review of #%d: %w", member.Number, err)
-		}
-		for i := range previous.Sections {
-			previous.Sections[i].ID = MemberSectionID(member.Number, previous.Sections[i].ID)
-			previous.Sections[i].Content = byReference(previous.Sections[i].Content, member.Number)
-			previous.Sections[i].Member = member.Number
-		}
-		out = append(out, previous)
-	}
-	return out, nil
-}
-
-// tileSections is a tile review's sections in the shape of baum.review/1
-// section details, with its hunk index: each section's gist as its summary,
-// anchored on its hunks, and its risks, anchored where they cite hunks or
-// on the section's first hunk, and a risk without a category as "general".
-// A section whose details are pending or failed (the gist is written before
-// them) carries a details state and is not reused.
-func tileSections(document []byte) ([]byte, error) {
-	var doc struct {
-		Sections []struct {
-			ID      string   `json:"id"`
-			Title   string   `json:"title"`
-			Kind    string   `json:"kind"`
-			Hunks   []string `json:"hunks"`
-			Gist    string   `json:"gist"`
-			Details string   `json:"details"`
-			Risks   []struct {
-				ID                string `json:"id"`
-				Tier              string `json:"tier"`
-				Category          string `json:"category"`
-				Text              string `json:"text"`
-				State             string `json:"state"`
-				IntroducedVersion int    `json:"introduced_version"`
-				MitigatedVersion  *int   `json:"mitigated_version"`
-				Cites             []struct {
-					Type  string `json:"type"`
-					ID    string `json:"id"`
-					Lines []int  `json:"lines,omitempty"`
-				} `json:"cites"`
-			} `json:"risks"`
-		} `json:"sections"`
-		Index struct {
-			Hunks json.RawMessage `json:"hunks"`
-		} `json:"index"`
-	}
-	if err := json.Unmarshal(document, &doc); err != nil {
-		return nil, err
-	}
-	type anchor struct {
-		Type  string `json:"type"`
-		ID    string `json:"id"`
-		Lines []int  `json:"lines,omitempty"`
-	}
-	sections := []map[string]any{}
-	for _, s := range doc.Sections {
-		section := map[string]any{"id": s.ID, "title": s.Title, "kind": s.Kind, "hunks": s.Hunks, "attention": nil, "evidence": []any{}, "blocks": []any{}}
-		if s.Details != "" || s.Gist == "" || len(s.Hunks) == 0 {
-			section["details"] = "pending"
-			sections = append(sections, section)
 			continue
 		}
-		var anchors []anchor
-		for _, id := range s.Hunks {
-			anchors = append(anchors, anchor{Type: "hunk", ID: id})
-		}
-		section["summary"] = map[string]any{"text": s.Gist, "anchors": anchors}
-		risks := []any{}
-		for _, r := range s.Risks {
-			var cited []anchor
-			for _, cite := range r.Cites {
-				if cite.Type == "hunk" && slices.Contains(s.Hunks, cite.ID) {
-					cited = append(cited, anchor(cite))
+		tiles := map[string]string{}
+		for _, s := range doc.Sections {
+			if s.Details != "" || len(s.Body) == 0 {
+				continue
+			}
+			id := MemberSectionID(member.Number, s.ID)
+			for _, t := range doc.Tiles {
+				if t.Owner != s.ID {
+					continue
+				}
+				tile := memberTileID(member.Number, t.ID)
+				if taken[tile] {
+					continue
+				}
+				taken[tile], tiles[t.ID] = true, tile
+				t.ID, t.Owner = tile, id
+				out.Tiles = append(out.Tiles, t)
+			}
+			section := s
+			section.ID, section.Derived, section.PullRequests = id, nil, nil
+			section.Body = slices.Clone(s.Body)
+			for i, b := range section.Body {
+				if b.Type == reviewv2.BlockTile {
+					section.Body[i].Tile = tiles[b.Tile]
 				}
 			}
-			if len(cited) == 0 {
-				cited = anchors[:1]
-			}
-			category := r.Category
-			if category == "" {
-				category = "general"
-			}
-			risks = append(risks, map[string]any{"id": r.ID, "tier": r.Tier, "category": category, "source": "model", "text": r.Text, "anchors": cited,
-				"finding": nil, "state": r.State, "introduced_version": max(r.IntroducedVersion, 1), "mitigated_version": r.MitigatedVersion})
+			section.Body = slices.DeleteFunc(section.Body, func(b reviewv2.Block) bool { return b.Type == reviewv2.BlockTile && b.Tile == "" })
+			out.Sections = append(out.Sections, section)
 		}
-		section["risks"] = risks
-		sections = append(sections, section)
 	}
-	hunks := doc.Index.Hunks
-	if hunks == nil {
-		hunks = json.RawMessage("[]")
+	if len(out.Sections) == 0 {
+		return nil, nil
 	}
-	return json.Marshal(map[string]any{"schema": schema.Name, "sections": sections, "index": map[string]any{"hunks": hunks}})
+	return json.Marshal(out)
 }
 
-// byReference is a member section's details as a unit's review reuses them:
-// its summary, attention and risks, with a pointer to the member's own
-// review for the rest. Its evidence and blocks stay in that review, so a
-// unit's review is not the sum of its members'.
-func byReference(content json.RawMessage, number int) json.RawMessage {
-	var section map[string]any
-	if json.Unmarshal(content, &section) != nil {
-		return content
+// memberTileID is the ID a member's tile has in a review of several pull
+// requests, within a tile ID's length.
+func memberTileID(number int, id string) string {
+	tile := "tl_pr" + strconv.Itoa(number) + "_" + strings.TrimPrefix(id, "tl_")
+	if len(tile) > 63 {
+		tile = strings.TrimRight(tile[:63], "_")
 	}
-	// The IDs of what stays in the member's review: evidence items and what
-	// the blocks hold (behaviour steps, decisions), which the attention may
-	// cite.
-	var left []string
-	var collect func(any)
-	collect = func(node any) {
-		switch node := node.(type) {
-		case map[string]any:
-			if id, ok := node["id"].(string); ok {
-				left = append(left, id)
-			}
-			for _, child := range node {
-				collect(child)
-			}
-		case []any:
-			for _, child := range node {
-				collect(child)
-			}
-		}
-	}
-	for _, key := range []string{"evidence", "blocks"} {
-		if _, ok := section[key]; ok {
-			collect(section[key])
-			section[key] = []any{}
-		}
-	}
-	if attention, ok := section["attention"].(map[string]any); ok {
-		if refs, ok := attention["refs"].([]any); ok {
-			kept := []any{}
-			for _, ref := range refs {
-				if id, _ := ref.(string); !slices.Contains(left, id) {
-					kept = append(kept, ref)
-				}
-			}
-			attention["refs"] = kept
-			// An attention with nothing to point at cannot stand.
-			if len(kept) == 0 {
-				section["attention"] = nil
-			}
-		}
-	}
-	if summary, ok := section["summary"].(map[string]any); ok {
-		if text, ok := summary["text"].(string); ok {
-			summary["text"] = strings.TrimSpace(text) + fmt.Sprintf(" Details are in #%d's review.", number)
-		}
-	}
-	encoded, err := json.Marshal(section)
-	if err != nil {
-		return content
-	}
-	return encoded
+	return tile
 }

@@ -115,8 +115,8 @@ func TestGroupReviewUsesTheRepositorysPrompts(t *testing.T) {
 	if err := local.applyPrompts(context.Background(), clone.Repository, &o); err != nil {
 		t.Fatal(err)
 	}
-	got, err := o.StagedPrompts.StagedInstructions(context.Background(), agent.BackendClaude)
-	if err != nil || !strings.Contains(got.Shared, "GROUP-MARKER") || got.Version != prompt.UnitVersion+prompt.CustomSuffix || o.PromptSource != "repository" {
+	got, err := o.V2.Prompts.ReviewV2Instructions(context.Background(), agent.BackendClaude)
+	if err != nil || !strings.Contains(got.Shared, "GROUP-MARKER") || got.Version != prompt.V2UnitVersion+prompt.CustomSuffix || o.PromptSource != "repository" {
 		t.Fatalf("version %q source %q err %v", got.Version, o.PromptSource, err)
 	}
 }
@@ -132,7 +132,7 @@ func TestPromptSourcePrefersTheRepository(t *testing.T) {
 	if got := promptSourceOf(ids, overrides, sources); got != "global" {
 		t.Fatal(got)
 	}
-	if got := promptSourceOf(prompt.UnitReviewIDs(), overrides, sources); got != "" {
+	if got := promptSourceOf([]prompt.ID{prompt.IDReviewGroup}, overrides, sources); got != "" {
 		t.Fatal(got)
 	}
 }

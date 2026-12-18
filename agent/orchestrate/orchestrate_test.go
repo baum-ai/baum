@@ -943,10 +943,10 @@ func TestToolsSection(t *testing.T) {
 	if without := toolsSection(false); strings.Contains(without, "MCP") || !strings.Contains(without, "bundle.json") {
 		t.Errorf("without MCP: %s", without)
 	}
-	if w := workspaceSection(Worktree{Dir: "/x", Head: "abcdef0123456789", MergeBase: "0123456789abcdef"}, true); !strings.Contains(w, "git diff 0123456789ab..HEAD") || !strings.Contains(w, "shell") {
+	if w := workspaceSection(Worktree{Dir: "/x", Head: "abcdef0123456789", MergeBase: "0123456789abcdef"}, false, true); !strings.Contains(w, "git diff 0123456789ab..HEAD") || !strings.Contains(w, "shell") {
 		t.Errorf("workspace: %s", w)
 	}
-	if w := workspaceSection(Worktree{}, false); !strings.Contains(w, "head/") || strings.Contains(w, "shell") {
+	if w := workspaceSection(Worktree{}, false, false); !strings.Contains(w, "head/") || strings.Contains(w, "shell") {
 		t.Errorf("workspace without a worktree: %s", w)
 	}
 }

@@ -2,6 +2,7 @@ package reviewgroups
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"github.com/baum-ai/baum/internal/locallink"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewindex"
+	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/uistate"
 )
 
@@ -172,8 +174,22 @@ func TestGroupLifecycleOverHTTP(t *testing.T) {
 	// A review of members 7 and 8 (before 9 joined) is outdated.
 	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1}}
 	version := groupReview(t, "acme/demo", 1, reviewed...)
+	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+	image := "att_" + strings.Repeat("ab", 16)
+	version.Attachments = []store.Attachment{{ID: image, ContentType: "image/png", Bytes: png}}
 	if err := f.store.Put(context.Background(), id, 0, version); err != nil {
 		t.Fatal(err)
+	}
+	// The version's images are served as a pull request's are.
+	for path, want := range map[string]int{
+		"/attachments/" + image:                        http.StatusOK,
+		"/attachments/" + image + "?version=1":         http.StatusOK,
+		"/attachments/att_" + strings.Repeat("cd", 16): http.StatusNotFound,
+	} {
+		status, raw := f.do(t, "GET", "/api/groups/"+id+path, "")
+		if status != want || (want == http.StatusOK && string(raw) != string(png)) {
+			t.Errorf("%s: %d", path, status)
+		}
 	}
 	var list struct {
 		Available bool   `json:"available"`

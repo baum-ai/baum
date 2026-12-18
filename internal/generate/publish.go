@@ -38,22 +38,17 @@ func Publish(ctx context.Context, versions Versions, key store.Key, o Options, c
 		return result, err
 	}
 	if err == nil {
+		// A baum.review/2 run reads its previous version itself; the
+		// bundle carries a baum.review/1 one's sections when it can.
 		o.Request.Previous, err = review.PreviousVersionOf(latest.Document, latest.Metadata.Version)
-		if o.Group == nil {
-			// A baum.review/2 run reads its previous version itself; the
-			// bundle carries a baum.review/1 one's sections when it can.
-			var v V2
-			if o.V2 != nil {
-				v = *o.V2
-			}
-			v.Previous, v.PreviousVersion = latest.Document, latest.Metadata.Version
-			o.V2 = &v
-			if err != nil {
-				o.Request.Previous, err = nil, nil
-			}
+		var v V2
+		if o.V2 != nil {
+			v = *o.V2
 		}
+		v.Previous, v.PreviousVersion = latest.Document, latest.Metadata.Version
+		o.V2 = &v
 		if err != nil {
-			return result, err
+			o.Request.Previous = nil
 		}
 	}
 	runID, err := versions.BeginRun(ctx, key, time.Now().Add(2*time.Minute))

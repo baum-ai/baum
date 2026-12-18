@@ -28,6 +28,7 @@ import (
 	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/internal/uistate"
+	"github.com/baum-ai/baum/reviewv2"
 )
 
 // A group job is keyed by its group, never by a pull request: it runs beside
@@ -428,7 +429,7 @@ func TestPrepareDetailsChecksAGroupVersion(t *testing.T) {
 		t.Helper()
 		version++
 		document := fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":%q},{"number":2,"head_sha":%q}]},"sections":[{"id":"sec_a","details":%q}]}`, version, heads[0], heads[1], details)
-		v := store.Version{Metadata: store.Metadata{Version: version, Head: heads[0], Backend: "claude", Model: "claude-opus-5-5"}, Document: []byte(document)}
+		v := store.Version{Metadata: store.Metadata{Version: version, Head: heads[0], Backend: "claude", Model: "claude-opus-5-5", Schema: reviewv2.Name}, Document: []byte(document)}
 		if err := groups.Put(ctx, group.ID, version-1, v); err != nil {
 			t.Fatal(err)
 		}
@@ -460,7 +461,7 @@ func TestPrepareDetailsChecksAGroupVersion(t *testing.T) {
 	}
 	// A version of one member: #2 joined since.
 	version++
-	joined := store.Version{Metadata: store.Metadata{Version: version, Head: "first"}, Document: []byte(fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":"first"}]},"sections":[{"id":"sec_a","details":"failed"}]}`, version))}
+	joined := store.Version{Metadata: store.Metadata{Version: version, Head: "first", Schema: reviewv2.Name}, Document: []byte(fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":"first"}]},"sections":[{"id":"sec_a","details":"failed"}]}`, version))}
 	if err := groups.Put(ctx, group.ID, version-1, joined); err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +483,7 @@ func TestPrepareDetailsChecksAGroupVersion(t *testing.T) {
 	read := func(previous int, commits ...string) {
 		t.Helper()
 		document := fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":"first"},{"number":2,"head_sha":"first"}]},"sections":[{"id":"sec_a","details":"failed"}]}`, previous+1)
-		v := store.Version{Metadata: store.Metadata{Version: previous + 1, Head: "first", Backend: "claude", Model: "claude-opus-5-5"}, Document: []byte(document)}
+		v := store.Version{Metadata: store.Metadata{Version: previous + 1, Head: "first", Backend: "claude", Model: "claude-opus-5-5", Schema: reviewv2.Name}, Document: []byte(document)}
 		if err := (reviewgroups.Publisher{Store: groups, Group: unit, Commits: commits}).Put(ctx, store.Key{}, store.Version{Metadata: store.Metadata{Version: previous}}, v); err != nil {
 			t.Fatal(err)
 		}
@@ -570,7 +571,7 @@ func TestPrepareDetailsFollowsTheUnitsApprovals(t *testing.T) {
 		t.Helper()
 		version++
 		document := fmt.Sprintf(`{"review":{"repository":"owner/repo","version":%d},"stack":{"members":[{"number":1,"head_sha":"first","review_version":1},{"number":2,"head_sha":"first","review_version":1}]},"sections":[{"id":"sec_a","details":"failed"}]}`, version)
-		v := store.Version{Metadata: store.Metadata{Version: version, Head: "first", Backend: "claude", Model: "claude-opus-5-5"}, Document: []byte(document)}
+		v := store.Version{Metadata: store.Metadata{Version: version, Head: "first", Backend: "claude", Model: "claude-opus-5-5", Schema: reviewv2.Name}, Document: []byte(document)}
 		if err := (reviewgroups.Publisher{Store: groups, Group: unit, Approved: approved}).Put(ctx, store.Key{}, store.Version{Metadata: store.Metadata{Version: version - 1}}, v); err != nil {
 			t.Fatal(err)
 		}
@@ -650,7 +651,7 @@ func TestPrepareDetailsAfterApprovingAUnitWithAnOwnPullRequest(t *testing.T) {
 	local.Reviews = &uistate.Store{Path: filepath.Join(appdbtest.TempDir(t), "app.sqlite")}
 	local.Index = index
 	document := `{"review":{"repository":"owner/repo","version":1},"stack":{"members":[{"number":1,"head_sha":"first","review_version":1},{"number":2,"head_sha":"first","review_version":1}]},"sections":[{"id":"sec_a","details":"failed"}]}`
-	v := store.Version{Metadata: store.Metadata{Version: 1, Head: "first", Backend: "claude", Model: "claude-opus-5-5"}, Document: []byte(document)}
+	v := store.Version{Metadata: store.Metadata{Version: 1, Head: "first", Backend: "claude", Model: "claude-opus-5-5", Schema: reviewv2.Name}, Document: []byte(document)}
 	if err := (reviewgroups.Publisher{Store: groups, Group: unit}).Put(ctx, store.Key{}, store.Version{}, v); err != nil {
 		t.Fatal(err)
 	}
@@ -770,7 +771,7 @@ func TestUnitJobReviewsItsPullRequests(t *testing.T) {
 	if !strings.Contains(group.Evidence, "> Add notes") || strings.Contains(group.Evidence, "left out") {
 		t.Errorf("evidence %q", group.Evidence)
 	}
-	if len(group.MemberSections) != 2 || len(group.Members) != 2 || group.Members[0].ReviewVersion != 1 {
+	if len(group.Members) != 2 || group.Members[0].ReviewVersion != 1 {
 		t.Errorf("group %+v", group)
 	}
 	for _, single := range []reviewgroups.Unit{units[1], units[3]} {

@@ -1,6 +1,7 @@
 package reviewgroups
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -19,9 +20,12 @@ import (
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/reviewindex"
 	"github.com/baum-ai/baum/internal/store"
+	"github.com/baum-ai/baum/internal/tileview"
 	"github.com/baum-ai/baum/internal/uistate"
 	"github.com/baum-ai/baum/internal/viewserver"
 	"github.com/baum-ai/baum/review"
+	"github.com/baum-ai/baum/reviewv2"
+	"github.com/baum-ai/baum/tiles"
 )
 
 // Registry is the part of *repos.Registry the handler reads: the picked
@@ -196,6 +200,7 @@ func (h *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/groups/{id}/patch", h.patch)
 	mux.HandleFunc("GET /api/groups/{id}/file", h.file)
 	mux.HandleFunc("GET /api/groups/{id}/media", h.media)
+	mux.HandleFunc("GET /api/groups/{id}/attachments/{attachment}", h.attachment)
 	mux.HandleFunc("POST /api/groups/{id}/approve", h.approve)
 	return mux
 }
@@ -785,6 +790,13 @@ func (h *API) document(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		document = version.Document
 	}
+	// A baum.review/2 version is served as a pull request's tile route
+	// serves one: its tiles' frames registered, its hunks' links derived.
+	if reviewv2.IsV2(document) {
+		if served := tileview.Serve(document, nil, nil, tiles.Options{}); served.Problem == "" {
+			document = served.Document
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(document)
@@ -1043,6 +1055,25 @@ func (h *API) media(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	locallink.ServeMedia(w, r, result)
+}
+
+// attachment answers GET /api/groups/{id}/attachments/{attachment}?version=
+// n: an image or a clip of the version (the latest without one), as a pull
+// request's GET /api/attachments/{id} does.
+func (h *API) attachment(w http.ResponseWriter, r *http.Request) {
+	_, version, ok := h.version(w, r)
+	if !ok {
+		return
+	}
+	image, err := h.Store.Attachment(r.Context(), r.PathValue("id"), version.Metadata.Version, r.PathValue("attachment"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", image.ContentType)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	// ServeContent answers range requests, which video playback makes.
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(image.Bytes))
 }
 
 // clone is the path of an available registered clone of repository, "" when

@@ -1,27 +1,32 @@
 package generate
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 
+	"github.com/baum-ai/baum/agent/orchestrate"
 	"github.com/baum-ai/baum/bundle"
 	"github.com/baum-ai/baum/internal/assemble"
 	"github.com/baum-ai/baum/internal/github"
 	"github.com/baum-ai/baum/internal/reviewgroups"
+	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/review"
 )
 
 // Group asks Run for the review of several pull requests, a review group's
 // or a review unit's, instead of one pull request's: Request names the
-// repository and the limits, and its Number is ignored. It is written in
-// stages with the unit prompts (prompt.UnitPrompts). See
+// repository and the limits, and its Number is ignored. It is written as a
+// baum.review/2 document in the levels of agent/orchestrate, as one pull
+// request's, with the unit text (prompt.V2UnitPrompts). See
 // internal/reviewgroups.
 type Group struct {
 	// Name is the group's or the unit's name, the document's stack title.
@@ -38,11 +43,11 @@ type Group struct {
 	// MemberReviews is written to the run directory as members.json, the
 	// members' own reviews in brief for the model to read.
 	MemberReviews []byte
-	// MemberSections are the members' saved review sections, one version a
-	// member, whose details the review reuses where it keeps a section's ID
-	// and hunks (reviewgroups.MemberSections); their hunk anchors are moved
-	// to where the hunks are in the merged diff first. Nil reuses none.
-	MemberSections []*bundle.PreviousVersion
+	// MemberSections is a baum.review/2 document of the members' saved
+	// review sections (reviewgroups.MemberSections), whose text and tiles
+	// the review reuses where it keeps a section's ID and hunks
+	// (orchestrate.Group.MemberSections). Nil reuses none.
+	MemberSections []byte
 }
 
 // GroupMember is one pull request of a group.
@@ -81,19 +86,38 @@ func openHunks(members []GroupMember, hunkMembers map[string][]int, diff []bundl
 	return out
 }
 
+// groupRun is what a Group's assembly gives its run: the decorator that
+// fills the document's stack and its sections' members, and the members
+// of each hunk.
+type groupRun struct {
+	decorate    func([]byte) []byte
+	hunkMembers map[string][]int
+}
+
+// orchestration is the group's part of the levels' run.
+func (g *groupRun) orchestration(group *Group, diff []bundle.Hunk) *orchestrate.Group {
+	out := &orchestrate.Group{OpenHunks: openHunks(group.Members, g.hunkMembers, diff), MemberSections: group.MemberSections}
+	for _, m := range group.Members {
+		out.Members = append(out.Members, m.Number)
+	}
+	return out
+}
+
 // MaxGroupMembers bounds a group; internal/reviewgroups enforces it on
 // definitions, and its scopers cut units to it.
 const MaxGroupMembers = reviewgroups.MaxUnitPullRequests
 
 // assembleGroup assembles every member on its own, each into its own
-// checkout archive, merges their bundles, unpacks each member's checkout at
-// members/<number>/ in the run directory, writes members.json there, and
-// returns the merged assembly with the decorator that fills the document's
-// stack and its sections' members, and the members of each hunk.
-func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail func(Category, error) error, interrupted func(error) error) (assemble.Result, func([]byte) []byte, map[string][]int, error) {
+// checkout and image archives, merges their bundles, unpacks each member's
+// checkout at members/<number>/ in the run directory and the merged
+// bundle's images at attachments/, writes members.json there, and returns
+// the merged assembly with its images to store, the decorator that fills
+// the document's stack and its sections' members, and the members of each
+// hunk.
+func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail func(Category, error) error, interrupted func(error) error) (assemble.Result, []store.Attachment, func([]byte) []byte, map[string][]int, error) {
 	group := o.Group
 	if len(group.Members) == 0 || len(group.Members) > MaxGroupMembers {
-		return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("a review group has 1 to %d pull requests, not %d", MaxGroupMembers, len(group.Members)))
+		return assemble.Result{}, nil, nil, nil, fail(CategoryInput, fmt.Errorf("a review group has 1 to %d pull requests, not %d", MaxGroupMembers, len(group.Members)))
 	}
 	request := o.Request
 	limits := request.Limits
@@ -104,56 +128,82 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 	share.Checkout.MaxTotalFiles /= len(group.Members)
 	members := make([]assemble.GroupMember, 0, len(group.Members))
 	paths := make([]string, 0, len(group.Members))
+	images := make([]string, 0, len(group.Members))
 	for _, member := range group.Members {
 		if member.Number <= 0 || member.ReviewVersion <= 0 {
-			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d of the group has no saved review", member.Number))
+			return assemble.Result{}, nil, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d of the group has no saved review", member.Number))
 		}
 		path := filepath.Join(archives, "member-"+strconv.Itoa(member.Number)+".tar.gz")
+		imagePath := filepath.Join(archives, "member-"+strconv.Itoa(member.Number)+"-attachments.tar")
 		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return assemble.Result{}, nil, nil, err
+			return assemble.Result{}, nil, nil, nil, err
 		}
-		assembled, err := o.Assembler.Assemble(ctx, assemble.Request{Repository: request.Repository, Number: member.Number, Limits: share, Checkout: file})
-		closeErr := file.Close()
+		imageFile, err := os.OpenFile(imagePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			_ = file.Close()
+			return assemble.Result{}, nil, nil, nil, err
+		}
+		assembled, err := o.Assembler.Assemble(ctx, assemble.Request{Repository: request.Repository, Number: member.Number, Limits: share, Checkout: file, Attachments: imageFile})
+		closeErr := errors.Join(file.Close(), imageFile.Close())
 		if err != nil {
 			err = interrupted(err)
 			if CategoryOf(err) != "" {
-				return assemble.Result{}, nil, nil, err
+				return assemble.Result{}, nil, nil, nil, err
 			}
 			if errors.Is(err, github.ErrNotFound) {
 				err = fmt.Errorf("pull request %s#%d was not found: it does not exist, or your token cannot see it: %w", request.Repository, member.Number, err)
 			}
-			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w", member.Number, err))
+			return assemble.Result{}, nil, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w", member.Number, err))
 		}
 		if closeErr != nil {
-			return assemble.Result{}, nil, nil, closeErr
+			return assemble.Result{}, nil, nil, nil, closeErr
 		}
 		if member.Head != "" && assembled.Head != member.Head {
-			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w; start it again", member.Number, ErrHeadChanged))
+			return assemble.Result{}, nil, nil, nil, fail(CategoryInput, fmt.Errorf("pull request #%d: %w; start it again", member.Number, ErrHeadChanged))
 		}
 		members = append(members, assemble.GroupMember{Number: member.Number, Result: assembled, Done: member.Done})
 		paths = append(paths, path)
+		images = append(images, imagePath)
 	}
-	merged, err := assemble.MergeGroup(ctx, assemble.GroupText{Name: group.Name, About: group.About, Evidence: group.Evidence, Commits: group.Commits}, members, request.Previous, limits.Caps, o.Redactor)
+	merged, err := assemble.MergeGroup(ctx, assemble.GroupText{Name: group.Name, About: group.About, Evidence: group.Evidence, Commits: group.Commits, MaxImages: limits.MaxImages}, members, request.Previous, limits.Caps, o.Redactor)
 	if err != nil {
 		if err = interrupted(err); CategoryOf(err) != "" {
-			return assemble.Result{}, nil, nil, err
+			return assemble.Result{}, nil, nil, nil, err
 		}
-		return assemble.Result{}, nil, nil, fail(CategoryInput, err)
+		return assemble.Result{}, nil, nil, nil, fail(CategoryInput, err)
 	}
 	if err := review.FitPreviousHunkAnchors(&merged.Bundle); err != nil {
-		return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("previous group review: %w", err))
+		return assemble.Result{}, nil, nil, nil, fail(CategoryInput, fmt.Errorf("previous group review: %w", err))
 	}
 	for i, member := range group.Members {
 		dir := filepath.Join(runDir, "members", strconv.Itoa(member.Number))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return assemble.Result{}, nil, nil, err
+			return assemble.Result{}, nil, nil, nil, err
 		}
 		if err := bundle.UnpackCheckout(ctx, paths[i], dir, share.Checkout); err != nil {
 			if err = interrupted(err); CategoryOf(err) != "" {
-				return assemble.Result{}, nil, nil, err
+				return assemble.Result{}, nil, nil, nil, err
 			}
-			return assemble.Result{}, nil, nil, fail(CategoryInput, fmt.Errorf("unpacking the checkout of #%d: %w", member.Number, err))
+			return assemble.Result{}, nil, nil, nil, fail(CategoryInput, fmt.Errorf("unpacking the checkout of #%d: %w", member.Number, err))
+		}
+	}
+	// The merged bundle's images, each from the first member's archive
+	// that holds it, unpacked and stored as one pull request's are.
+	var captured []store.Attachment
+	if attachments := merged.Bundle.Attachments; len(attachments) > 0 {
+		combined := filepath.Join(archives, "attachments.tar")
+		if err := combineAttachments(images, attachments, combined); err != nil {
+			return assemble.Result{}, nil, nil, nil, fail(CategoryInput, fmt.Errorf("the members' images: %w", err))
+		}
+		if err := bundle.UnpackAttachments(ctx, combined, runDir, attachments, limits.MaxImageBytes); err != nil {
+			if err = interrupted(err); CategoryOf(err) != "" {
+				return assemble.Result{}, nil, nil, nil, err
+			}
+			return assemble.Result{}, nil, nil, nil, fail(CategoryInput, fmt.Errorf("unpacking the members' images: %w", err))
+		}
+		if captured, err = capturedAttachments(combined, attachments); err != nil {
+			return assemble.Result{}, nil, nil, nil, fail(CategoryInput, err)
 		}
 	}
 	reviews := group.MemberReviews
@@ -161,13 +211,67 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 		reviews = []byte("[]\n")
 	}
 	if err := os.WriteFile(filepath.Join(runDir, "members.json"), reviews, 0o400); err != nil {
-		return assemble.Result{}, nil, nil, err
+		return assemble.Result{}, nil, nil, nil, err
 	}
 	stack := documentStack{Title: stackTitle(merged.Bundle.PullRequest.Title)}
 	for i, member := range group.Members {
 		stack.Members = append(stack.Members, stackMember{Number: member.Number, HeadSHA: members[i].Result.Head, ReviewVersion: member.ReviewVersion})
 	}
-	return merged.Result, groupDecorator(stack, merged.HunkMembers), merged.HunkMembers, nil
+	return merged.Result, captured, groupDecorator(stack, merged.HunkMembers, merged.Bundle.FileComparisons), merged.HunkMembers, nil
+}
+
+// combineAttachments writes to out the archive of the images listed, each
+// copied from the first of the members' archives that holds it.
+func combineAttachments(archives []string, listed []bundle.Attachment, out string) (err error) {
+	wanted := map[string]bool{}
+	for _, a := range listed {
+		wanted[a.Path] = true
+	}
+	file, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	writer := tar.NewWriter(file)
+	for _, archive := range archives {
+		if err := copyEntries(archive, wanted, writer); err != nil {
+			return err
+		}
+	}
+	if len(wanted) > 0 {
+		return errors.New("an image is in no member's archive")
+	}
+	return writer.Close()
+}
+
+// copyEntries copies the regular entries of archive that wanted names to
+// writer, and takes them out of wanted.
+func copyEntries(archive string, wanted map[string]bool, writer *tar.Writer) error {
+	file, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	reader := tar.NewReader(file)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if header.Typeflag != tar.TypeReg || !wanted[header.Name] {
+			continue
+		}
+		delete(wanted, header.Name)
+		if err := writer.WriteHeader(&tar.Header{Name: header.Name, Typeflag: tar.TypeReg, Mode: 0o400, Size: header.Size}); err != nil {
+			return err
+		}
+		if _, err := io.CopyN(writer, reader, header.Size); err != nil {
+			return err
+		}
+	}
 }
 
 // stackTitle is a name as a stack title: on one line and cut at a word to a
@@ -192,10 +296,11 @@ type stackMember struct {
 
 // groupDecorator returns the decorator of a review of several pull
 // requests, applied to every draft and to the document: it sets the
-// document's stack and gives each section the members whose hunks it lists,
-// in member order, replacing whatever the model wrote there; a section
-// listing no member's hunk names none.
-func groupDecorator(stack documentStack, hunkMembers map[string][]int) func([]byte) []byte {
+// document's stack and its index's file comparisons, one a member, which
+// the bundle keeps from the model, and gives each section the members whose
+// hunks it lists, in member order, replacing whatever the model wrote there;
+// a section listing no member's hunk names none.
+func groupDecorator(stack documentStack, hunkMembers map[string][]int, comparisons []bundle.FileComparison) func([]byte) []byte {
 	return func(document []byte) []byte {
 		decoder := json.NewDecoder(bytes.NewReader(document))
 		decoder.UseNumber()
@@ -204,6 +309,9 @@ func groupDecorator(stack documentStack, hunkMembers map[string][]int) func([]by
 			return document
 		}
 		doc["stack"] = stack
+		if index, ok := doc["index"].(map[string]any); ok && len(comparisons) > 0 {
+			index["file_comparisons"] = comparisons
+		}
 		sections, _ := doc["sections"].([]any)
 		for _, raw := range sections {
 			section, ok := raw.(map[string]any)
@@ -237,34 +345,4 @@ func groupDecorator(stack documentStack, hunkMembers map[string][]int) func([]by
 		}
 		return encoded
 	}
-}
-
-// withMemberSections is the version whose section details a review of several
-// pull requests reuses: the members' sections (matched by the paths and the
-// members of diff's hunks, hunkMembers), their line anchors moved to
-// where their hunks are in diff (review.FitPreviousHunkAnchors, with each
-// member's own hunk ranges), and, when it has one, the review's own previous
-// version, whose sections win an ID both hold.
-func withMemberSections(previous *bundle.PreviousVersion, members []*bundle.PreviousVersion, diff []bundle.Hunk, hunkMembers map[string][]int) (*bundle.PreviousVersion, error) {
-	reuse := &bundle.PreviousVersion{}
-	if previous != nil {
-		copied := *previous
-		reuse = &copied
-	}
-	var sections []bundle.PreviousSection
-	for _, member := range members {
-		fitted := *member
-		fitted.Sections = slices.Clone(member.Sections)
-		if err := review.FitPreviousHunkAnchors(&bundle.Bundle{Diff: diff, Previous: &fitted}); err != nil {
-			return nil, err
-		}
-		sections = append(sections, fitted.Sections...)
-		reuse.Attachments = append(slices.Clone(reuse.Attachments), member.Attachments...)
-	}
-	reuse.Sections = append(sections, reuse.Sections...)
-	reuse.HunkPaths, reuse.HunkMembers = map[string]string{}, hunkMembers
-	for _, hunk := range diff {
-		reuse.HunkPaths[hunk.ID] = hunk.Path
-	}
-	return reuse, nil
 }

@@ -43,6 +43,10 @@ type GroupText struct {
 	// Commits counts a unit's commits without a pull request, whose
 	// evidence is in Evidence.
 	Commits int
+	// MaxImages bounds the members' images the merged bundle keeps, first
+	// members first, as Limits.MaxImages bounds one pull request's; zero
+	// keeps every one. Video clips are bounded by bundle.MaxVideos.
+	MaxImages int
 }
 
 // doneText is what the body says of a member that is done work, by
@@ -66,7 +70,10 @@ const maxGroupMemberBody = 4096
 //   - the diff holds every member's hunks in member order, a hunk ID the
 //     earlier member already holds listed once;
 //   - checks, conversation, threads, sessions and references are the union,
-//     each identifier once; description images are left out;
+//     each identifier once;
+//   - attachments, the members' description and session images, are the
+//     union in member order, each ID once, within text.MaxImages images
+//     and bundle.MaxVideos clips; each member's archive holds its own;
 //   - FileComparisons holds one comparison per member, from its merge base,
 //     with its file changes before deduplication;
 //   - previous is the group's latest version, without its sections' pull
@@ -129,6 +136,7 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	}
 	hunkMembers := map[string][]int{}
 	seen := map[string]bool{}
+	images, clips, dropped := 0, 0, 0
 	for _, member := range members {
 		mb := member.Result.Bundle
 		pr := mb.PullRequest
@@ -210,6 +218,22 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 				b.Context = append(b.Context, item)
 			}
 		}
+		for _, attachment := range mb.Attachments {
+			if seen["attachment:"+attachment.ID] {
+				continue
+			}
+			count, limit := &images, text.MaxImages
+			if bundle.IsVideo(attachment.ContentType) {
+				count, limit = &clips, bundle.MaxVideos
+			}
+			if limit > 0 && *count >= limit {
+				dropped++
+				continue
+			}
+			*count++
+			seen["attachment:"+attachment.ID] = true
+			b.Attachments = append(b.Attachments, attachment)
+		}
 		for _, note := range mb.Truncated {
 			if !slices.Contains(b.Truncated, note) {
 				b.Truncated = append(b.Truncated, note)
@@ -228,7 +252,9 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	}
 	b.PullRequest.Body = body.String()
 	bundle.SortConversation(b.Conversation)
-	b.Sources["attachments"] = false
+	if dropped > 0 {
+		b.Truncated = append(b.Truncated, fmt.Sprintf("%d image(s) of the members left out for the image limit", dropped))
+	}
 	b.Sources["diff"] = len(b.Diff) > 0
 	numbers := make([]int, len(members))
 	for i, member := range members {
@@ -264,6 +290,8 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	if err := bundle.Fit(&b, caps); err != nil {
 		return GroupResult{}, err
 	}
+	// A session image whose session Fit left out goes with it.
+	pruneImageOrigins(&b)
 	fittedIDs := map[string][]string{}
 	for _, hunk := range b.Diff {
 		fittedIDs[hunk.Path] = append(fittedIDs[hunk.Path], hunk.ID)

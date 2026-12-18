@@ -207,3 +207,38 @@ func TestMergeGroupStalePreviousSectionsDoNotTrimEvidence(t *testing.T) {
 		t.Fatalf("previous %+v", merged.Bundle.Previous)
 	}
 }
+
+// The members' images are the merged bundle's, in member order, each ID
+// once, within the image limit and bundle.MaxVideos clips.
+func TestMergeGroupKeepsTheMembersImages(t *testing.T) {
+	image := func(n int, contentType string) bundle.Attachment {
+		id := fmt.Sprintf("att_%032x", n)
+		return bundle.Attachment{ID: id, Path: "attachments/" + id + ".png", ContentType: contentType, SourceURL: fmt.Sprintf("https://example.com/%d.png", n), SHA256: strings.Repeat("a", 64)}
+	}
+	member := func(number int, attachments ...bundle.Attachment) assemble.GroupMember {
+		b := bundle.Bundle{Repository: "acme/widgets", PullRequest: bundle.PullRequest{Number: number, Title: fmt.Sprint(number)}, Diff: []bundle.Hunk{
+			{ID: fmt.Sprintf("h_%012x", number), Path: fmt.Sprintf("pr%d.go", number), Change: "modified", Role: bundle.RoleCode, StartLine: 1, LineCount: 1, Additions: 1},
+		}, Attachments: attachments, Sources: bundle.Sources{"attachments": len(attachments) > 0}}
+		return assemble.GroupMember{Number: number, Result: assemble.Result{Bundle: b, Head: "head", Base: "base", MergeBase: "base"}}
+	}
+	clips := []bundle.Attachment{image(10, "video/mp4"), image(11, "video/mp4"), image(12, "video/mp4"), image(13, "video/mp4")}
+	members := []assemble.GroupMember{
+		member(7, image(1, "image/png"), image(2, "image/png"), clips[0], clips[1]),
+		member(8, image(2, "image/png"), image(3, "image/png"), image(4, "image/png"), clips[2], clips[3]),
+	}
+	merged, err := assemble.MergeGroup(context.Background(), assemble.GroupText{Name: "Group", MaxImages: 3}, members, nil, bundle.Caps{MaxBytes: 1 << 20}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, a := range merged.Bundle.Attachments {
+		ids = append(ids, a.ID)
+	}
+	want := []string{image(1, "").ID, image(2, "").ID, clips[0].ID, clips[1].ID, image(3, "").ID, clips[2].ID}
+	if !slices.Equal(ids, want) || !merged.Bundle.Sources["attachments"] {
+		t.Fatalf("attachments %v, want %v", ids, want)
+	}
+	if !slices.ContainsFunc(merged.Bundle.Truncated, func(note string) bool { return strings.Contains(note, "image limit") }) {
+		t.Errorf("no note of the images left out: %v", merged.Bundle.Truncated)
+	}
+}
