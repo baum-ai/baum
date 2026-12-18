@@ -256,8 +256,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	var group *groupRun
 	if o.Group != nil {
 		progress("assembling the bundle for a group of %d pull request(s) of %s", len(o.Group.Members), request.Repository)
-		group = &groupRun{}
-		if assembled, captured, group.decorate, group.hunkMembers, err = assembleGroup(ctx, o, archives, runDir, fail, interrupted); err != nil {
+		if assembled, captured, group, err = assembleGroup(ctx, o, archives, runDir, fail, interrupted); err != nil {
 			return result, err
 		}
 	} else if assembled, captured, err = assembleOne(ctx, o, archives, runDir, fail, interrupted); err != nil {
