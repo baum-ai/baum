@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -277,4 +278,39 @@ func (r *Repo) ChangedSince(ctx context.Context, base, head string) (string, []s
 		paths = paths[:MaxChangedPaths]
 	}
 	return mergeBase, paths, truncated, nil
+}
+
+// maxLineCountBytes bounds LineCounts' output: a path and a count per file.
+const maxLineCountBytes = 64 << 20
+
+// LineCounts counts the lines of every text file in commit rev, by path.
+// Binary files, which git tells by a NUL byte, and empty files are left out.
+func (r *Repo) LineCounts(ctx context.Context, rev string) (map[string]int, error) {
+	if !validOID(rev) {
+		return nil, ErrInvalidInput
+	}
+	done, err := r.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	// Each line is "<rev>:<path>\0<count>"; -z keeps any path intact.
+	out, err := r.read(ctx, maxLineCountBytes, "grep", "--no-color", "-c", "-I", "-z", "-e", "", rev)
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return map[string]int{}, nil // no text file
+	}
+	if err != nil {
+		if passThrough(err) || errors.Is(err, errOutputTooLarge) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: commit %s is not in this clone", ErrObjectNotFound, rev)
+	}
+	counts := map[string]int{}
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(out), "\n"), "\n") {
+		name, count, ok := strings.Cut(strings.TrimPrefix(line, rev+":"), "\x00")
+		if n, err := strconv.Atoi(count); ok && err == nil {
+			counts[name] = n
+		}
+	}
+	return counts, nil
 }
