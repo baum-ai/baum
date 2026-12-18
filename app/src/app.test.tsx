@@ -2772,7 +2772,7 @@ it("names a feature build by its repository in the jobs list", async () => {
   );
   await act(async () => root.render(<App />));
   const row = node.querySelector("#job-build")!;
-  expect(row.querySelector(".local-job-type")!.textContent).toBe("Feature build");
+  expect(row.querySelector(".local-job-type")!.textContent).toBe("Changes build");
   expect(row.querySelector(".local-job-title")!.textContent).toBe("acme/demo");
   expect(row.querySelector(".local-job-title")!.getAttribute("href")).toBe(
     "/s/test-ns/?page=jobs&job=build",

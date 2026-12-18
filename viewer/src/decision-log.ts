@@ -50,6 +50,12 @@ export type DecisionSummary = {
   summary: string;
   superseded: boolean;
   file_count: number;
+  /** A feature's attribution marked it key; superseded decisions never
+   *  are. Only the local log sends it. */
+  key?: boolean;
+  /** Why it was chosen. Sent in a feature's detail and its top key
+   *  decision. */
+  rationale?: string | null;
 };
 
 export type DecisionSession = {
@@ -86,6 +92,9 @@ export type DecisionDetail = {
     rejected_alternative: string | null;
     superseded: boolean;
     files: string[];
+    /** As DecisionSummary's. Only the local log sends them. */
+    key?: boolean;
+    rationale?: string | null;
   }[];
   /** The cited prompts. Empty, with `prompts_withheld`, when the reader
    *  cannot read every repository the session belongs to. */
@@ -126,9 +135,48 @@ export type FeatureSummary = {
   session_count: number;
   decision_count: number;
   key_decisions: KeyDecision[];
+  /** Its key decisions and the rest. Only the local log sends them. */
+  key_count?: number;
+  other_count?: number;
+  /** Of its key decisions, the newest its text names, else the newest;
+   *  null without one. */
+  top_key_decision?: DecisionSummary | null;
+  /** The keys of the Linear issues its pull requests name. Only the local
+   *  log sends them. */
+  issue_keys?: string[];
+};
+
+/** A Linear issue a pull request names. `named` is set when its branch or
+ *  title names it (the pull request is for it); else it is only mentioned
+ *  in a description. `state` is its Linear state, such as "In Progress". */
+export type FeatureIssue = {
+  key: string;
+  title: string;
+  url: string;
+  state?: string;
+  named?: boolean;
+};
+
+/** The features list's views (`view=`); absent is every feature. */
+export type FeatureView = "in_progress" | "changed_week" | "shipped_recent" | "older" | "abandoned";
+
+/** The features list's orders (`sort=`); absent is `recent`. The answer's
+ *  `order` is `newest` for `recent`, else the sort. */
+export type FeatureSort = "recent" | "key" | "title";
+
+/** `/api/timeline/facets`: each view's count under every filter but the
+ *  view, and each person's under every filter but the person. */
+export type FeatureFacets = {
+  views: { all: number } & Record<FeatureView, number>;
+  people: FeaturePersonCount[];
+  /** All's features by repository. Only the local log sends them. */
+  repositories?: Record<string, number>;
 };
 
 export type FeaturePullRequest = DecisionPullRequest & {
+  /** When it was opened and merged. Only the local log sends them. */
+  opened_at?: string | null;
+  merged_at?: string | null;
   /** The current review's summary, null without one. */
   summary: string | null;
   decisions: DecisionSummary[];
@@ -137,11 +185,44 @@ export type FeaturePullRequest = DecisionPullRequest & {
 export type FeatureSession = DecisionSession & { decisions: DecisionSummary[] };
 
 export type FeatureDetail = {
-  feature: FeatureSummary & { digest: string | null };
+  /** `issues` are its pull requests' Linear issues, each once. Only the
+   *  local log sends them. `area_id` is its home area, "" for none, and
+   *  `area_set_by_person` whether a person set it rather than its code;
+   *  only the local log has areas. */
+  feature: FeatureSummary & {
+    digest: string | null;
+    issues?: FeatureIssue[];
+    area_id?: string;
+    area_set_by_person?: boolean;
+  };
   /** Newest first, each with the decisions attributed to it. */
   pull_requests: FeaturePullRequest[];
   /** The feature's sessions that have no pull request. */
   sessions: FeatureSession[];
+  /** The code it touched, and the features sharing it. Only the local log
+   *  sends them. */
+  footprint?: FeatureFootprint;
+  related?: RelatedFeature[];
+};
+
+/** A feature's footprint: its code, test and migration files, each pull
+ *  request and session on its own weighing 1 over the files it touched.
+ *  `weight` is the total; `folders` group all `file_count` files by the
+ *  folder each is directly in ("." for the top); `files` are the heaviest
+ *  100. Both heaviest first. */
+export type FeatureFootprint = {
+  weight: number;
+  file_count: number;
+  folders: { path: string; weight: number; files: number }[];
+  files: { path: string; weight: number; pull_requests: number[] }[];
+};
+
+/** Another feature sharing files with one, by the weight they share. */
+export type RelatedFeature = {
+  id: string;
+  title: string;
+  shared_weight: number;
+  shared_files: number;
 };
 export const CATEGORIES: readonly DecisionCategory[] = [
   "architecture",

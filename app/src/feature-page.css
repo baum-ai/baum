@@ -1,0 +1,19 @@
+/* A feature's page lies over the Features directory, which stays laid out
+   underneath, hidden, so going back finds its list, filters and scroll as
+   they were. The page's bar and tabs stay above it. */
+.features-layout.feature-open > :not(.feature-page) {
+  visibility: hidden;
+}
+.feature-page {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow-y: auto;
+  background: var(--surface-card);
+}
+
+/* The title's ⋯ shows at rest: it is the only way to what it holds. */
+.feature-page-title .row-menu-button {
+  flex: none;
+  opacity: 1;
+}

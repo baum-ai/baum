@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "@baum/viewer/components/ui";
+import { cn } from "@baum/viewer/components/classnames";
+import { Alert, Button } from "@baum/viewer/components/ui";
 import { LoadingStatus } from "./nine-dots";
 
 /** What a page that reads something shows: waiting for the first read, saying
@@ -22,6 +23,24 @@ export function readState({
 }): ReadState {
   if (!loaded) return failed ? "failed" : "loading";
   return empty ? "empty" : "ready";
+}
+
+/** What failed, with its Retry, beside the content a failed read leaves. */
+export function RetryAlert({
+  children,
+  retry,
+  className,
+}: {
+  children: ReactNode;
+  retry: () => unknown;
+  className?: string;
+}) {
+  return (
+    <Alert className={cn("flex flex-wrap items-center gap-x-3 gap-y-2", className)}>
+      <span>{children}</span>
+      <RetryButton onClick={retry} />
+    </Alert>
+  );
 }
 
 /** The app's one Retry button: secondary and compact, beside the alert or

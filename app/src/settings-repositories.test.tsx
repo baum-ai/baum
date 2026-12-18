@@ -317,7 +317,7 @@ it("says what all groupings off means and which groupings need decision capture"
   const details = [...node.querySelectorAll(".settings-row")]
     .filter((row) => row.textContent?.includes("Needs Capture decisions."))
     .map((row) => row.querySelector(".settings-row-label")!.textContent);
-  expect(details).toEqual(["Agent sessions", "Features"]);
+  expect(details).toEqual(["Agent sessions", "Changes"]);
 });
 
 it("says on Agent sessions when session goals are not read, and follows the setting", async () => {
@@ -435,7 +435,7 @@ it("lists each repository's groupings in Settings and changes them in place with
   const group = node.querySelector('[role="group"][aria-label="Review units of acme/api"]')!;
   expect(
     [...group.querySelectorAll(".settings-row-label")].map((label) => label.textContent),
-  ).toEqual(["Agent sessions", "Features", "Issues", "Projects", "Sprints"]);
+  ).toEqual(["Agent sessions", "Changes", "Issues", "Projects", "Sprints"]);
   const toggle = (scoper: string) =>
     node.querySelector<HTMLInputElement>(`#settings-units-acme-api-unit-scoper-${scoper}`)!;
   await act(async () => toggle("feature").click());
@@ -457,7 +457,7 @@ it("lists each repository's groupings in Settings and changes them in place with
       unit_scopers: ["session", "feature", "issue", "project", "time_window"],
     },
   ]);
-  expect(summary("acme/api")).toBe("Agent sessions, Features, Issues, Projects, Sprints (2 wk)");
+  expect(summary("acme/api")).toBe("Agent sessions, Changes, Issues, Projects, Sprints (2 wk)");
   expect(node.querySelector("#settings-units-acme-api-unit-window")).not.toBeNull();
   // The other repository is untouched and stays closed.
   expect(summary("solo/tool")).toBe("Agent sessions, Issues, Projects");
@@ -510,7 +510,7 @@ it("keeps Settings and the repository page in step without a reload", async () =
   await act(async () => {});
   expect(daemon.stored["acme/api"]!.unit_scopers).toEqual(["feature", "issue", "project"]);
   expect(settings("session").checked).toBe(false);
-  expect(summary("acme/api")).toBe("Features, Issues, Projects");
+  expect(summary("acme/api")).toBe("Changes, Issues, Projects");
 });
 
 it("says while the repositories are read, when they can't be, and when there are none", async () => {

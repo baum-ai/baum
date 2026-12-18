@@ -1010,7 +1010,7 @@ function Flow({ data }: { data: Analytics }) {
     >
       {!flow.available ? (
         <p className="analytics-note">
-          The Timeline keeps the pull requests these charts read; it is not available on this
+          These charts read the pull requests in baum's decision log, which is not available on this
           computer.
         </p>
       ) : empty ? (
@@ -1049,8 +1049,8 @@ function Flow({ data }: { data: Analytics }) {
       )}
       {flow.unlisted.length ? (
         <p className="analytics-note">
-          Not counted: <RepositoryNames names={flow.unlisted} />. The Timeline reads a repository's
-          pull requests once its decisions are on and it has a clone.
+          Not counted: <RepositoryNames names={flow.unlisted} />. baum reads a repository's pull
+          requests once its decisions are on and it has a clone.
         </p>
       ) : null}
       {flow.unread?.length ? (

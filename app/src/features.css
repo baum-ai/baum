@@ -1,0 +1,420 @@
+/* The Features page: its views and people down the left, as Settings'
+   sections are, beside the list or the cards, which scroll on their own.
+   Every colour is a token, so dark mode follows. */
+.timeline-build {
+  padding: 0.75rem 1.5rem 0;
+}
+/* A build with nothing to say takes no room. */
+.timeline-build:empty {
+  display: none;
+}
+.timeline-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  container: features-page / inline-size;
+}
+/* Key decisions: the filters stay, the list under them scrolls. */
+.timeline-panel > .timeline-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: size;
+}
+.features-layout {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  min-height: 0;
+}
+.features-nav {
+  margin-top: -1px;
+}
+.features-nav-label {
+  padding: 0.75rem 0.625rem 0.25rem;
+}
+.features-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.features-nav-item {
+  position: relative;
+  flex: none;
+  min-width: 0;
+}
+/* The ⋯ takes the count's place while the item is pointed at; a touch screen
+   has no pointer to ask for it, so there it stands beside the count. */
+.features-nav-item > .row-menu-button {
+  position: absolute;
+  top: 50%;
+  right: 0.375rem;
+  transform: translateY(-50%);
+}
+@media (hover: hover) {
+  .features-nav-item:hover > .row-menu-button {
+    opacity: 1;
+  }
+  .features-nav-item.removable:is(
+      :hover,
+      :has(> .row-menu-button:is(:focus-visible, [aria-expanded="true"]))
+    )
+    > .settings-nav-item
+    > :not(.settings-nav-label) {
+    visibility: hidden;
+  }
+}
+@media (hover: none) {
+  .features-nav-item.removable > .settings-nav-item {
+    padding-right: 2.25rem;
+  }
+}
+.features-nav-group > .filter-menu {
+  flex: none;
+  padding: 0.25rem 0.25rem 0;
+}
+.features-nav .settings-nav-item[aria-pressed="true"] {
+  background: var(--nav-selected);
+}
+.features-nav .settings-nav-item[aria-pressed="true"] .settings-nav-label {
+  font-weight: 500;
+}
+.features-main {
+  position: relative;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+.local-filter-bar.features-filters {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-content: flex-start;
+  gap: 0.625rem;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  background: var(--surface-card);
+}
+.features-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 1rem 1.5rem 0.25rem;
+}
+.features-heading h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+.features-heading p {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+.features-stale {
+  opacity: 0.6;
+  transition: opacity 150ms;
+}
+.features-more {
+  display: flex;
+  justify-content: center;
+  padding: 1rem 1.5rem 1.5rem;
+}
+/* A row: the title over a muted line (its key decision count, top key
+   decision and, over several repositories, its repository), then its
+   status, last change and ⋯ in fixed columns. */
+.features-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem 6rem auto;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.features-title {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.features-title:hover {
+  text-decoration: underline;
+}
+.features-status {
+  justify-self: start;
+}
+.features-figure {
+  justify-self: end;
+  white-space: nowrap;
+}
+.features-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+/* The area tree: each area's heading, its description, its editor while
+   open, then its rows. */
+.features-area .list-heading {
+  border-bottom: 0;
+}
+/* An area's name reads as a heading of the product's map. */
+.features-area .list-heading-label {
+  padding-top: 1.5rem;
+  font-size: var(--text-base);
+  color: var(--text-primary);
+}
+/* An area's ⋯ shows faintly at rest, so the edits are found, and fully
+   while its heading is pointed at or holds the keys. */
+@media (hover: hover) {
+  .features-area .list-heading .row-menu-button {
+    opacity: 0.4;
+  }
+  .features-area .list-heading:is(:hover, :focus-within) .row-menu-button,
+  .features-area .list-heading .row-menu-button[aria-expanded="true"] {
+    opacity: 1;
+  }
+}
+/* Over several repositories, each one's heading: a band across the list,
+   with its branch and ⋯, over its areas or its features. */
+.features-repository > .list-heading {
+  margin-top: 1rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-wash);
+}
+.features-repository > .list-heading > .list-heading-label {
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+.features-repository > .list-heading > .features-repository-actions {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-weight: 400;
+}
+.features-repository > .list-heading .row-menu-button {
+  opacity: 1;
+}
+/* The areas inside an area, after its own rows, each a step in; their
+   names a size down. */
+.features-area-children {
+  margin-left: 1.5rem;
+  border-left: 1px solid var(--border-subtle);
+}
+.features-area-children .features-area .list-heading-label {
+  padding-top: 0.875rem;
+  font-size: var(--text-xs);
+}
+/* What an edit made, said at the area it left in place. */
+.features-area-saved {
+  margin-top: 0.25rem;
+  color: var(--text-primary);
+}
+.features-area-more {
+  padding: 0.25rem 1rem 0.5rem;
+}
+.features-area-description {
+  margin: 0;
+  padding: 0.375rem 1.5rem 0.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.features-area-editor {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 40rem;
+  padding: 0.75rem 1.5rem 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.features-area-notice {
+  margin: 0;
+  padding: 0 1.5rem 0.5rem;
+}
+/* The area's paths the branch viewed lacks: each, where it is, and Remove
+   for one in no open branch. */
+.features-area-elsewhere {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.features-area-elsewhere li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  min-width: 0;
+}
+.features-area-elsewhere code {
+  overflow-wrap: anywhere;
+}
+/* A retired area over the map changes: its name over what became of it, then
+   its ⋯. */
+.features-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.features-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.5rem 1.5rem 0;
+  list-style: none;
+}
+.features-card[data-focused] > section {
+  box-shadow: inset 3px 0 0 var(--text-primary);
+  background: var(--surface-sunken);
+}
+.features-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-wash);
+  list-style: none;
+}
+.features-keys li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+/* A narrow list, beside the views or under the session panel, gives the
+   titles the room: the status and the last change stack in one column. */
+@container (max-width: 40rem) {
+  .features-row {
+    grid-template-columns: minmax(0, 1fr) 6.5rem auto;
+    grid-template-areas:
+      "main status actions"
+      "main figure actions";
+    gap: 0.125rem 0.75rem;
+  }
+  .features-row > :first-child {
+    grid-area: main;
+  }
+  .features-row .features-status {
+    grid-area: status;
+  }
+  .features-row .features-figure {
+    grid-area: figure;
+    justify-self: start;
+  }
+  .features-row .features-actions {
+    grid-area: actions;
+  }
+}
+/* A repository's name and ⋯ share a line, its branch under them. */
+@container (max-width: 30rem) {
+  .features-repository > .list-heading {
+    flex-wrap: wrap;
+  }
+  .features-repository > .list-heading > .features-repository-actions {
+    display: contents;
+  }
+  .features-repository-actions > .row-menu-button {
+    margin-right: 1.5rem;
+  }
+  .features-repository-actions > .features-branch {
+    flex-basis: 100%;
+    order: 1;
+    padding: 0 1.5rem 0.625rem;
+  }
+}
+/* A page too narrow for the views beside the list, in a narrow window or
+   beside the session panel, stacks them. */
+@container features-page (max-width: 44rem) {
+  .features-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  /* The views and the people each in one row that scrolls sideways. */
+  .features-nav {
+    flex-flow: row wrap;
+    padding: 2px 4px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .features-nav-label {
+    display: none;
+  }
+  .features-nav-group {
+    flex-direction: row;
+    align-items: center;
+    /* Room for a focus ring, which the row would cut off, also at the edge
+       something is scrolled to. */
+    padding: 4px;
+    scroll-padding-inline: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .features-nav .settings-nav-item {
+    width: auto;
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+  .features-nav-group > .filter-menu {
+    padding: 0;
+  }
+}
+@media (max-width: 40rem) {
+  .timeline-build {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+}
+@container features-page (max-width: 36rem) {
+  /* On a phone, or beside the session panel, a row gives its title the room
+     the last change took; a long title still ends in an ellipsis. */
+  .features-row {
+    grid-template-columns: minmax(0, 1fr) 5.25rem auto;
+  }
+  .features-row .features-figure {
+    display: none;
+  }
+  .local-filter-bar.features-filters,
+  .features-heading,
+  .features-area-description,
+  .features-area-editor,
+  .features-area-notice,
+  .features-area-more,
+  .features-cards {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+  .features-area-children {
+    margin-left: 0.75rem;
+  }
+}
+/* The branch and sort pickers, one row at any width. */
+.features-view-pickers {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+}
+.features-branch {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+}
+.features-branch select {
+  min-width: 5rem;
+}
+.features-view-pickers > select {
+  min-width: 0;
+}

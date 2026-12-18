@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { CLOSED, comboboxKey, type ComboboxState } from "@baum/viewer/combobox";
 import { formatCount } from "@baum/viewer/components/format";
@@ -62,6 +63,175 @@ const SUBMENU_VALUES = 100;
 /** Whether the menu's "Write a query…" asked for the query box, so a
  *  `FilterBar` in its footer shows the box even with no filter. */
 const WritingQuery = createContext(false);
+
+/** Where an open menu's panel goes; null until measured. The panel sits on the
+ *  window, not in the page, so no scrolling column clips it: under its
+ *  button, its right edge on the button's (its left edge when the button is in
+ *  the left half of the window), kept on screen. */
+function usePanelPlace(
+  button: RefObject<HTMLElement | null>,
+  panel: RefObject<HTMLElement | null>,
+  open: boolean,
+) {
+  const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const icon = button.current?.getBoundingClientRect();
+      const width = panel.current?.offsetWidth ?? 0;
+      if (!icon) return;
+      const preferred = icon.left < window.innerWidth / 2 ? icon.left : icon.right - width;
+      setPlace({
+        top: icon.bottom + 4,
+        left: Math.max(8, Math.min(preferred, window.innerWidth - width - 8)),
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open]);
+  return place;
+}
+
+/** "+ Add …" and its menu, as the filter's Add filter is drawn: a search box
+ *  over `options`, each with how many it holds. Picking one closes it. */
+export function AddMenu({
+  label,
+  placeholder,
+  options,
+  onPick,
+}: {
+  label: string;
+  placeholder: string;
+  /** `words` are found by the search as the label is. */
+  options: { value: string; label: string; words?: string; count?: number }[];
+  onPick: (value: string) => void;
+}) {
+  const { detailsProps, close, open } = useDisclosure();
+  const panel = useRef<HTMLDivElement>(null);
+  useTopLayer(panel, open);
+  const place = usePanelPlace(detailsProps.ref, panel, open);
+  const ids = useId();
+  const [search, setSearch] = useState("");
+  const [pointed, setActive] = useState(0);
+  const positioned = place !== null;
+  useLayoutEffect(() => {
+    if (!open) {
+      setSearch("");
+      setActive(0);
+    } else if (positioned) panel.current?.querySelector("input")?.focus();
+  }, [open, positioned]);
+  const words = search.trim().toLowerCase();
+  const rows = options.filter((each) =>
+    `${each.label} ${each.words ?? ""}`.toLowerCase().includes(words),
+  );
+  // A refresh can leave fewer options than the one highlighted: the last then.
+  const active = Math.min(pointed, rows.length - 1);
+  const pick = (value: string) => {
+    close();
+    onPick(value);
+  };
+  // Its button can be low in a column: the list then takes the room left
+  // below it, and the panel moves up once that is under 22rem.
+  const top = place ? `max(8px, min(${place.top}px, 100vh - 22rem))` : "0px";
+  return (
+    <details
+      {...detailsProps}
+      className="filter-menu"
+      // Tab out of it closes it, as a pointer elsewhere does.
+      onBlur={(event) => {
+        const next = event.relatedTarget as Node | null;
+        if (next && !event.currentTarget.contains(next)) close();
+      }}
+    >
+      <summary
+        className="filter-menu-lead"
+        onClick={(event) => {
+          event.preventDefault();
+          if (detailsProps.ref.current) detailsProps.ref.current.open = !open;
+          detailsProps.onToggle();
+        }}
+      >
+        <PlusIcon size={12} />
+        {label}
+      </summary>
+      {open ? (
+        <div
+          ref={panel}
+          className="filter-menu-panel"
+          style={place ? { top, left: place.left } : { visibility: "hidden" }}
+        >
+          <input
+            type="text"
+            role="combobox"
+            aria-label={label}
+            aria-expanded="true"
+            aria-controls={`${ids}-rows`}
+            aria-activedescendant={rows.length > 0 ? `${ids}-row-${active}` : undefined}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={placeholder}
+            className="filter-menu-search"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setActive(0);
+            }}
+            onKeyDown={(event) => {
+              // Escape is the menu's own (`useDisclosure`).
+              if (event.nativeEvent.isComposing || event.key === "Escape") return;
+              const { state, action, handled } = comboboxKey(
+                { open: true, active },
+                event.key,
+                rows.length,
+              );
+              if (!handled) return;
+              event.preventDefault();
+              if (action === "select") pick(rows[active]!.value);
+              else if (state.open) {
+                setActive(Math.max(state.active, 0));
+                document
+                  .getElementById(`${ids}-row-${state.active}`)
+                  ?.scrollIntoView({ block: "nearest" });
+              }
+            }}
+          />
+          <div
+            id={`${ids}-rows`}
+            role="listbox"
+            aria-label={label}
+            className="filter-menu-rows"
+            style={{ maxHeight: `min(26rem, calc(100vh - ${top} - 4.5rem))` }}
+          >
+            {rows.map((each, index) => (
+              <div
+                key={each.value}
+                id={`${ids}-row-${index}`}
+                role="option"
+                aria-selected={index === active}
+                tabIndex={-1}
+                className={index === active ? "filter-menu-row active" : "filter-menu-row"}
+                onMouseEnter={() => setActive(index)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => pick(each.value)}
+              >
+                <span className="filter-menu-label">{each.label}</span>
+                {each.count === undefined ? null : (
+                  <span className="filter-menu-count">{formatCount(each.count)}</span>
+                )}
+              </div>
+            ))}
+            {rows.length === 0 ? <p className="filter-menu-empty">Nothing by that name.</p> : null}
+          </div>
+        </div>
+      ) : null}
+    </details>
+  );
+}
 
 /** The filter icon and its menu, as Linear draws one: a search box over the
  *  fields, each opening its values beside the menu, and the query itself at
@@ -130,30 +300,7 @@ export function FilterButton({
     onOpened?.();
   }, [openRequest]);
   useTopLayer(panel, open);
-  // The panel sits on the window, not in the page, so no scrolling column
-  // clips it: under the icon, its right edge on the icon's (its left edge when
-  // the icon is in the left half of the window), kept on screen.
-  const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const measure = () => {
-      const icon = detailsProps.ref.current?.getBoundingClientRect();
-      const width = panel.current?.offsetWidth ?? 0;
-      if (!icon) return;
-      const preferred = icon.left < window.innerWidth / 2 ? icon.left : icon.right - width;
-      setPlace({
-        top: icon.bottom + 4,
-        left: Math.max(8, Math.min(preferred, window.innerWidth - width - 8)),
-      });
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
-    return () => {
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
-    };
-  }, [open]);
+  const place = usePanelPlace(detailsProps.ref, panel, open);
   const wasOpen = useRef(false);
   const positioned = place !== null;
   useLayoutEffect(() => {
@@ -506,8 +653,8 @@ export function FilterButton({
       <summary
         // A labelled button is named by its words.
         aria-label={label ? undefined : lit ? "Filter, in force" : "Filter"}
-        title={lit ? `Filter: ${query} (/)` : "Filter (/)"}
-        aria-keyshortcuts="/"
+        title={`${lit ? `Filter: ${query}` : "Filter"}${slashOpens ? " (/)" : ""}`}
+        aria-keyshortcuts={slashOpens ? "/" : undefined}
         className={
           label
             ? "filter-menu-lead"

@@ -950,7 +950,17 @@ type Filters = {
   tabs: SavedTab[];
   /** Each page's sort, where it has one. */
   sorts?: Record<FilterPage, string>;
+  /** The Features page's left column, where it was changed. */
+  features?: FeatureColumn;
 };
+/** What the Features page's left column lists: its views in order, absent
+ *  while they are the defaults; the people added (by address); and whether
+ *  the user, who is listed without being added, was removed. The user is not
+ *  among `people` just because they are listed: who they are can be unknown
+ *  when somebody else is added. */
+export type FeatureColumn = { views?: string[]; people?: string[]; hide_self?: true };
+/** The daemon keeps at most 200 people; the first added go first. */
+const KEEP_PEOPLE = 200;
 /** The daemon keeps at most 64 pages; the least recently changed go first. */
 const KEEP_PAGES = 60;
 export const MAX_TABS = 20;
@@ -972,7 +982,37 @@ function readable(value: Partial<Filters>): Filters {
   const sorts: Record<string, string> = {};
   for (const [page, sort] of Object.entries(value.sorts ?? {}))
     if (typeof sort === "string" && sort) sorts[page] = sort;
-  return Object.keys(sorts).length ? { pages, tabs, sorts } : { pages, tabs };
+  const features: FeatureColumn = {};
+  for (const key of ["views", "people"] as const) {
+    const list: unknown = value.features?.[key];
+    if (Array.isArray(list)) features[key] = list.filter((one) => typeof one === "string");
+  }
+  if (value.features?.hide_self === true) features.hide_self = true;
+  return {
+    pages,
+    tabs,
+    ...(Object.keys(sorts).length ? { sorts } : {}),
+    ...(Object.keys(features).length ? { features } : {}),
+  };
+}
+
+/** What the Features page's left column lists, remembered in the daemon
+ *  (`ui/filters`). */
+export function useFeatureColumn() {
+  const saved = useUIState(filters());
+  return {
+    ...readable(saved.value).features,
+    saved,
+    change: (edit: (column: FeatureColumn) => FeatureColumn) =>
+      saved.update((value) => {
+        const current = readable(value);
+        const { people, ...rest } = edit(current.features ?? {});
+        return {
+          ...current,
+          features: { ...rest, ...(people ? { people: people.slice(-KEEP_PEOPLE) } : {}) },
+        };
+      }),
+  };
 }
 
 /** A page's sort, remembered in the daemon (`ui/filters`) beside its filter:

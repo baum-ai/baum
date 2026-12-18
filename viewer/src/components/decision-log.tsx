@@ -89,6 +89,17 @@ export function PersonName({
   );
 }
 
+/** Marks a key decision: one its feature's attribution found shaped it.
+ *  Drawn in the inverse surface, a token every palette sets, so it stands
+ *  apart from the status pills beside it without a brand or status colour. */
+export function KeyBadge() {
+  return (
+    <Badge size="compact" className="bg-surface-inverse text-inverse" title="Key decision">
+      Key
+    </Badge>
+  );
+}
+
 const SUMMARY_WEIGHT = {
   strong: "text-base font-medium text-primary",
   normal: "text-base text-primary",
@@ -105,6 +116,7 @@ export function DecisionRow({
   rowRef,
   withDate = false,
   repository,
+  markKey = false,
 }: {
   decision: DecisionSummary;
   expanded: boolean;
@@ -118,6 +130,8 @@ export function DecisionRow({
   withDate?: boolean;
   /** The repository's name, for a log over several. */
   repository?: string;
+  /** Marks it when it is key. */
+  markKey?: boolean;
 }) {
   const id = useId();
   const who = whoPresentation(decision.who, decision.person);
@@ -170,6 +184,7 @@ export function DecisionRow({
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-secondary">
+            {markKey && decision.key ? <KeyBadge /> : null}
             <DecisionByBadge decision={who.marker} />
             {decision.person ? (
               <PersonName person={decision.person} size={quiet ? 16 : 20} />
@@ -240,34 +255,12 @@ export function DecisionDetailBody<T>({
    *  hosted reason by default. */
   withheldNote?: ReactNode;
 }) {
-  if (!state || state.status === "loading") {
+  if (state?.status !== "ready")
     return (
-      <p className="flex items-center gap-2 py-2 text-base text-tertiary italic">
-        <Spinner />
-        Loading this decision…
-      </p>
-    );
-  }
-  if (state.status === "failed") {
-    return (
-      <p role="alert" className="flex flex-wrap items-center gap-2 py-2 text-base">
-        <span className="text-status-critical">This decision could not be loaded.</span>
-        <Button variant="secondary" size="tiny" onClick={onRetry}>
-          Try again
-        </Button>
-      </p>
-    );
-  }
-  if (state.status === "missing") {
-    return (
-      <div className="flex flex-col gap-3 py-2">
-        <p role="status" className="text-base text-secondary">
-          This decision is no longer available.
-        </p>
+      <DetailNotReady state={state} onRetry={onRetry}>
         {at ? <OpenSession at={at} source={openSession} /> : null}
-      </div>
+      </DetailNotReady>
     );
-  }
 
   const { detail } = state;
   const decision = detail.decisions.find((each) => each.id === decisionId);
@@ -321,20 +314,7 @@ export function DecisionDetailBody<T>({
 
       {decision.files.length > 0 ? (
         <DetailPart label="Files">
-          <ul className="flex flex-wrap gap-1.5">
-            {decision.files.map((path) => (
-              <li key={path} className="min-w-0">
-                <button
-                  type="button"
-                  className={FILE_CHIP}
-                  title={`Show decisions about ${path}`}
-                  onClick={() => onFile(path)}
-                >
-                  <span className="truncate font-mono">{path}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <FileChips files={decision.files} onFile={onFile} />
         </DetailPart>
       ) : null}
 
@@ -404,6 +384,63 @@ export function DecisionDetailBody<T>({
   );
 }
 
+/** A decision detail read that is not ready: loading, failed with a retry,
+ *  or gone, `children` (its session, say) under the last. */
+export function DetailNotReady({
+  state,
+  onRetry,
+  children,
+}: {
+  state: Exclude<DetailState, { status: "ready" }> | undefined;
+  onRetry: () => void;
+  children?: ReactNode;
+}) {
+  if (!state || state.status === "loading")
+    return (
+      <p className="flex items-center gap-2 py-2 text-base text-tertiary italic">
+        <Spinner />
+        Loading this decision…
+      </p>
+    );
+  if (state.status === "failed")
+    return (
+      <p role="alert" className="flex flex-wrap items-center gap-2 py-2 text-base">
+        <span className="text-status-critical">This decision could not be loaded.</span>
+        <Button variant="secondary" size="tiny" onClick={onRetry}>
+          Try again
+        </Button>
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-3 py-2">
+      <p role="status" className="text-base text-secondary">
+        This decision is no longer available.
+      </p>
+      {children}
+    </div>
+  );
+}
+
+/** A decision's files, each filtering the log by it. */
+export function FileChips({ files, onFile }: { files: string[]; onFile: (path: string) => void }) {
+  return (
+    <ul className="flex flex-wrap gap-1.5">
+      {files.map((path) => (
+        <li key={path} className="min-w-0">
+          <button
+            type="button"
+            className={FILE_CHIP}
+            title={`Show decisions about ${path}`}
+            onClick={() => onFile(path)}
+          >
+            <span className="truncate font-mono">{path}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** A pull request's state, whether it is a draft, and its review's state. */
 export function PullRequestState({ pull }: { pull: DecisionPullRequest }) {
   const state = pull.merged ? "merged" : pull.state;
@@ -430,7 +467,7 @@ export function DetailPart({ label, children }: { label: string; children: React
 /** The prompts a decision cites, drawn as the session's transcript draws
  *  them: bubbles in their author's name, shown as typed, with a pill for each
  *  new day. The detail carries no replies, so none are drawn. */
-function CitedPrompts({
+export function CitedPrompts({
   turns,
   person,
 }: {
@@ -492,7 +529,7 @@ type LoadedSession<T> =
 
 /** The session opens in place, at the turn the decision cites, as the host
  *  draws it. */
-function OpenSession<T>({ at, source }: { at: SessionTurn; source: OpenSessionSource<T> }) {
+export function OpenSession<T>({ at, source }: { at: SessionTurn; source: OpenSessionSource<T> }) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState<LoadedSession<T>>({ status: "loading" });
   // Another session starts over; a new turn in the same one does not.

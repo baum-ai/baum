@@ -44,7 +44,21 @@ it("names a subject only as the MCP server takes it", () => {
   expect(of(`page=jobs&job=${long}`)).toEqual({ page: "jobs" });
   expect(of(`page=jobs&job=${"x".repeat(1024)}`)).toEqual({ page: "job", job: "x".repeat(1024) });
   // Bytes, not characters: 400 three-byte characters are too many.
-  expect(of(`page=timeline&feature=${"€".repeat(400)}`)).toEqual({ page: "timeline" });
+  expect(of(`page=timeline&feature=${"€".repeat(400)}`)).toEqual({
+    page: "features",
+    filters: { view: "in_progress" },
+  });
+  // Over the area tree the Changes page opens on All.
+  expect(pageContextOf(new URLSearchParams("page=features"), undefined, "", true)).toEqual({
+    page: "features",
+    filters: { view: "all" },
+  });
+  expect(
+    pageContextOf(new URLSearchParams("page=features&view=shipped_recent"), undefined, "", true),
+  ).toEqual({
+    page: "features",
+    filters: { view: "shipped_recent" },
+  });
   expect(of(`page=pulls&long=${"x".repeat(300)}`)).toEqual({ page: "pulls" });
   expect(of("repository=acme%2Fdemo&pr=99999999999").page).toBe("inbox");
 });
@@ -65,7 +79,7 @@ it("names the page as the panel's bar does, and links back to it", () => {
     "page=pulls&group=g1",
     "page=sessions&session=claude-code%3As1",
     "page=jobs&job=j1",
-    "page=timeline&feature=f1",
+    "page=features&feature=f1",
     "page=settings&section=fixes",
     "page=settings&section=tiles&type=migration_steps",
     "page=repositories&repository=acme%2Fdemo&section=prompts",

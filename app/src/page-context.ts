@@ -1,5 +1,6 @@
 import { agentName, appURL, type ChatFocus } from "./api";
 import { PAGES } from "./pages";
+import { defaultView } from "./feature-links";
 import { framesAllowedHere } from "./tiles/custom/environment";
 import { CODE_PLACE } from "./review-view/model";
 import { readSelection } from "@baum/viewer/review-selection";
@@ -10,7 +11,7 @@ import { readSelection } from "@baum/viewer/review-selection";
 type ContextPage =
   | "inbox"
   | "pulls"
-  | "timeline"
+  | "features"
   | "sessions"
   | "analytics"
   | "jobs"
@@ -80,7 +81,7 @@ const SETTINGS_SECTIONS = [
  *  section's address names as `type`. */
 const TILE_TYPE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const REPOSITORY_SECTIONS = ["reviews", "prompts", "registration"];
-const LIST_PAGES: ContextPage[] = ["inbox", "pulls", "timeline", "sessions", "analytics", "jobs"];
+const LIST_PAGES: ContextPage[] = ["inbox", "pulls", "features", "sessions", "analytics", "jobs"];
 
 /** The filters of a list page's address: every parameter but those naming
  *  the page or its subject, as the page's own links write them. */
@@ -99,13 +100,17 @@ function filtersOf(search: URLSearchParams): Record<string, string> | undefined 
 /** The page context of the app's address, the one place the app derives it:
  *  the inverse of the MCP server's `link`. `cloneRepository` names the
  *  repository of a clone id, for a pull request's address that names its
- *  clone. */
+ *  clone. `tree` says the Features page shows the area tree, whose default
+ *  view differs (`defaultView`). */
 export function pageContextOf(
   search: URLSearchParams,
   cloneRepository: (clone: string) => string | undefined = () => undefined,
   hash = "",
+  tree = false,
 ): PageContext {
-  const requested = search.get("page") ?? "inbox";
+  // The Timeline's addresses are the Features page's.
+  const asked = search.get("page") ?? "inbox";
+  const requested = asked === "timeline" ? "features" : asked;
   // A subject is named only as the MCP server takes it: a field of at most
   // MAX_PAGE_TEXT bytes, a pull request by its whole number.
   const subject = (key: string) => {
@@ -139,7 +144,7 @@ export function pageContextOf(
   const job = subject("job");
   if (requested === "jobs" && job) return { page: "job", job };
   const feature = subject("feature");
-  if (requested === "timeline" && feature) return { page: "feature", feature };
+  if (requested === "features" && feature) return { page: "feature", feature };
   if (requested === "settings" || requested === "diagnostics") {
     // As the Settings page opens it: an unknown section is General.
     const asked = requested === "diagnostics" ? "computer" : (search.get("section") ?? "general");
@@ -166,7 +171,7 @@ export function pageContextOf(
   // The inbox's own pages (a new or edited inbox, the list of them) are the
   // Inbox's; an address naming no known page is the Inbox, as the app opens it.
   const page = LIST_PAGES.includes(requested as ContextPage) ? (requested as ContextPage) : "inbox";
-  return withFilters({ page }, search);
+  return withFilters({ page }, page === "features" ? withFeatureDefaults(search, tree) : search);
 }
 
 /** The review page's focus names where the
@@ -207,6 +212,17 @@ function tilesFocus(search: URLSearchParams) {
   }
 }
 
+/** The Features page's address with the defaults it leaves out said, so the
+ *  agent reads the list the page shows: the default view, and on Key
+ *  decisions the key ones. */
+function withFeatureDefaults(search: URLSearchParams, tree: boolean): URLSearchParams {
+  const next = new URLSearchParams(search);
+  if (search.get("tab") === "all") {
+    if (!next.has("importance")) next.set("importance", "key");
+  } else if (!next.has("view")) next.set("view", defaultView(tree));
+  return next;
+}
+
 function withFilters(context: PageContext, search: URLSearchParams): PageContext {
   const filters = filtersOf(search);
   return filters ? { ...context, filters } : context;
@@ -242,7 +258,7 @@ export function pageLabel(context: PageContext, title?: string): string {
     case "job":
       return named("Job");
     case "feature":
-      return named("Feature");
+      return named("Change");
     case "settings": {
       const section = `Settings · ${SECTION_TITLES[context.section ?? "general"] ?? context.section}`;
       const type = (context.focus as { type?: unknown } | undefined)?.type;
@@ -278,7 +294,7 @@ export function hrefOf(context: PageContext): string {
       query.set("job", context.job ?? "");
       break;
     case "feature":
-      query.set("page", "timeline");
+      query.set("page", "features");
       query.set("feature", context.feature ?? "");
       break;
     case "settings": {
@@ -296,7 +312,6 @@ export function hrefOf(context: PageContext): string {
       break;
     default:
       query.set("page", context.page);
-      if (context.page === "timeline" && !context.filters) query.set("who", "human");
   }
   for (const [key, value] of Object.entries(context.filters ?? {})) query.set(key, value);
   return appURL(`?${query}`);

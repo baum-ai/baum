@@ -61,8 +61,8 @@ your own Claude Code or Codex. See [privacy and data](https://docs.usebaum.com/p
   much they need you, instead of a line-by-line diff.
 - **Sessions**: which agent sessions are waiting on you, and one click to their
   terminal or Claude app.
-- **Timeline**: pull requests grouped into features, from work in progress to
-  shipped, with the decisions made along the way.
+- **Changes**: related pull requests grouped into one piece of work, from in
+  progress to shipped, with the decisions made along the way.
 - **Decision log**: the reasoning from the agent session behind any piece of
   code.
 - **Usage**: how much of your Claude and Codex plans is left. A review is one

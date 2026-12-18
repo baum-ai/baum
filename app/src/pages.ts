@@ -15,7 +15,7 @@ import { appURL } from "./api";
 export type Page =
   | "inbox"
   | "pulls"
-  | "timeline"
+  | "features"
   | "sessions"
   | "analytics"
   | "jobs"
@@ -39,12 +39,10 @@ export const PAGES: {
     href: () => appURL("?page=sessions"),
     icon: SessionsIcon,
   },
-  // The Timeline opens on human decisions, as the hosted rail's does; the
-  // address alone is every decision, so clearing the filters stays cleared.
   {
-    page: "timeline",
-    label: "Timeline",
-    href: () => appURL("?page=timeline&who=human"),
+    page: "features",
+    label: "Changes",
+    href: () => appURL("?page=features"),
     icon: TimelineIcon,
   },
   {

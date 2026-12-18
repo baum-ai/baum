@@ -455,7 +455,7 @@ export function JobTranscript({
             {isActiveJob(job)
               ? "The agent's transcript shows here once it starts."
               : job.kind === "feature_build"
-                ? "A feature build doesn't keep a transcript."
+                ? "A build of changes doesn't keep a transcript."
                 : "No transcript was kept for this job. Reviews keep one from this version of baum on."}
           </p>
         </section>

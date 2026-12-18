@@ -51,9 +51,9 @@ export const UNIT_SCOPERS: { id: UnitScoper; name: string; one: string; detail: 
   },
   {
     id: "feature",
-    one: "Feature",
-    name: "Features",
-    detail: "Features from the feature log: each one's open pull requests, merged ones as context.",
+    one: "Change",
+    name: "Changes",
+    detail: "Each change's open pull requests, with its merged ones as context.",
   },
   {
     id: "issue",
@@ -779,7 +779,7 @@ const buildReasons: Record<string, string> = {
     "The build needs attention because recent steps made no progress. Saved progress is ready to resume.",
   selected_work_incomplete: "Some selected work is unfinished. Saved progress is ready to resume.",
   concurrent_build: "Another build changed the saved progress. Resume to use its latest results.",
-  build_running: "A feature build is already queued or running for this repository.",
+  build_running: "A build of changes is already queued or running for this repository.",
   rate_limited: "GitHub asked baum to wait before reading more pull requests.",
   workflow_mismatch:
     "This saved build uses a different discovery method. Resume it or start a new build.",
@@ -787,7 +787,7 @@ const buildReasons: Record<string, string> = {
   disabled: "Decisions are turned off for this repository, so it cannot be built.",
   preferences_unreadable: "baum could not read its preferences, so it did not make a call.",
   backend_unavailable: "The model backend is not available on this computer.",
-  backend_unsupported: "The configured backend cannot make the feature log's calls.",
+  backend_unsupported: "The configured backend cannot group pull requests into changes.",
   git_auth_ssh:
     "baum couldn't sign in over SSH to fetch pull requests. Background fetches can't ask for a key passphrase, so add your key to your SSH agent (ssh-add) and try again.",
   git_auth_https:
@@ -1267,13 +1267,13 @@ export function appURL(path = ""): string {
  *  keep their `back`, so going back leaves the place in one step. */
 type AppHistory = { depth: number; place: string; back?: number };
 
-/** The place an address shows: the pull request, group, job transcript or
- *  session open in it, else its page and inbox. */
+/** The place an address shows: the pull request, group, job transcript,
+ *  session or feature open in it, else its page and inbox. */
 function placeOf(search: URLSearchParams): string {
-  const detail = ["pr", "clone", "repository", "group", "job", "session"]
+  const detail = ["pr", "clone", "repository", "group", "job", "session", "feature"]
     .map((key) => (search.get(key) ? `${key}=${search.get(key)}` : ""))
     .filter(Boolean);
-  if (search.get("pr") || search.get("group") || search.get("job") || search.get("session"))
+  if (["pr", "group", "job", "session", "feature"].some((key) => search.get(key)))
     return detail.join("&");
   return `page=${search.get("page") ?? "inbox"}&inbox=${search.get("inbox") ?? ""}`;
 }
