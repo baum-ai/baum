@@ -569,8 +569,8 @@ export type Job = {
   /** "fix" for a fix of the pull request, "feature_build" for a
    * repository's first feature build (its `pr` is 0); absent for a review. */
   kind?: "fix" | "feature_build" | "chat" | "details";
-  /** While a review of one pull request is written in stages, how many drafts
-   *  the daemon holds so far; above 0 `api/jobs/{id}/draft` answers. */
+  /** While a review is being written, how many drafts the daemon holds so
+   *  far; above 0 `api/jobs/{id}/draft` answers. */
   draft?: number;
   /** The sections the review was published without details for, and whether
    *  without its context. */

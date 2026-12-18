@@ -600,3 +600,16 @@ func TestAnIssueOfOnePullRequestStillKeepsItFromItsProject(t *testing.T) {
 		t.Fatalf("units of #1 %v", unitIDs(got))
 	}
 }
+
+// A member's long section ID is cut to a section ID's length, the same way
+// every time, so the review reuses it under one ID.
+func TestMemberSectionIDFitsASectionID(t *testing.T) {
+	long := "sec_" + strings.Repeat("a", 60)
+	id := MemberSectionID(1234, long)
+	if !regexp.MustCompile(`^sec_[a-z0-9_]{1,60}$`).MatchString(id) || id != MemberSectionID(1234, long) {
+		t.Errorf("%q", id)
+	}
+	if got := MemberSectionID(7, "sec_retry"); got != "sec_pr7_retry" {
+		t.Errorf("%q", got)
+	}
+}

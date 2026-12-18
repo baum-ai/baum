@@ -136,7 +136,10 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	}
 	hunkMembers := map[string][]int{}
 	seen := map[string]bool{}
-	images, clips, dropped := 0, 0, 0
+	// kept is where each kept attachment is in b.Attachments; dropped are
+	// the images and clips left out for the limits, each ID once.
+	images, clips, droppedClips := 0, 0, 0
+	kept, dropped := map[string]int{}, map[string]bool{}
 	for _, member := range members {
 		mb := member.Result.Bundle
 		pr := mb.PullRequest
@@ -219,7 +222,19 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 			}
 		}
 		for _, attachment := range mb.Attachments {
-			if seen["attachment:"+attachment.ID] {
+			// An image two members carry is kept once, with the sessions
+			// it came from in either, so pruning a left-out session keeps
+			// it while another stays.
+			if at, ok := kept[attachment.ID]; ok {
+				k := &b.Attachments[at]
+				for _, origin := range attachment.Origins {
+					if !slices.Contains(k.Origins, origin) {
+						k.Origins = append(k.Origins, origin)
+					}
+				}
+				if k.SourceURL == "" {
+					k.SourceURL = attachment.SourceURL
+				}
 				continue
 			}
 			count, limit := &images, text.MaxImages
@@ -227,11 +242,14 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 				count, limit = &clips, bundle.MaxVideos
 			}
 			if *count >= limit {
-				dropped++
+				if !dropped[attachment.ID] && bundle.IsVideo(attachment.ContentType) {
+					droppedClips++
+				}
+				dropped[attachment.ID] = true
 				continue
 			}
 			*count++
-			seen["attachment:"+attachment.ID] = true
+			kept[attachment.ID] = len(b.Attachments)
 			b.Attachments = append(b.Attachments, attachment)
 		}
 		for _, note := range mb.Truncated {
@@ -252,8 +270,13 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 	}
 	b.PullRequest.Body = body.String()
 	bundle.SortConversation(b.Conversation)
-	if dropped > 0 {
-		b.Truncated = append(b.Truncated, fmt.Sprintf("%d image(s) of the members left out for the image limit", dropped))
+	if len(dropped) > 0 {
+		if n := len(dropped) - droppedClips; n > 0 {
+			b.Truncated = append(b.Truncated, fmt.Sprintf("%d image(s) of the members left out for the image limit", n))
+		}
+		if droppedClips > 0 {
+			b.Truncated = append(b.Truncated, fmt.Sprintf("%d clip(s) of the members left out for the clip limit", droppedClips))
+		}
 	}
 	b.Sources["diff"] = len(b.Diff) > 0
 	numbers := make([]int, len(members))

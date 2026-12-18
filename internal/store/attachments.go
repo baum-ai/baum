@@ -121,10 +121,17 @@ func putAttachment(ctx context.Context, tx execer, repository string, pr, versio
 	return err
 }
 
-// writeVideo stores a clip's file once, renamed into place whole.
-func writeVideo(root string, a Attachment) error {
+// ClipPath is where WriteClip keeps a clip whose bytes hash to sha256 under
+// root.
+func ClipPath(root, sha256 string) string {
+	return filepath.Join(root, "attachments", sha256)
+}
+
+// WriteClip stores a clip's file under root once (ClipPath), renamed into
+// place whole; its blob row holds no bytes.
+func WriteClip(root string, a Attachment) error {
 	dir := filepath.Join(root, "attachments")
-	path := filepath.Join(dir, contentHash(a.Bytes))
+	path := ClipPath(root, contentHash(a.Bytes))
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
@@ -159,7 +166,7 @@ func saveAttachments(ctx context.Context, tx *sql.Tx, root string, k Key, v Vers
 	}
 	for _, a := range v.Attachments {
 		if bundle.IsVideo(a.ContentType) {
-			if err := writeVideo(root, a); err != nil {
+			if err := WriteClip(root, a); err != nil {
 				return err
 			}
 		}
@@ -278,7 +285,7 @@ func (s *Store) Attachment(ctx context.Context, k Key, version int, id string) (
 		}
 		if err == nil && bundle.IsVideo(a.ContentType) {
 			// The clip's file was hash checked when it was saved.
-			a.Bytes, a.Path = nil, filepath.Join(s.root, "attachments", hash)
+			a.Bytes, a.Path = nil, ClipPath(s.root, hash)
 			if _, err := os.Stat(a.Path); errors.Is(err, fs.ErrNotExist) {
 				return Attachment{}, ErrNotFound
 			}

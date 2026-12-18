@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -175,19 +176,34 @@ func TestGroupLifecycleOverHTTP(t *testing.T) {
 	reviewed := []ReviewedMember{{Number: 7, HeadSHA: "aaaaaaa", ReviewVersion: 1}, {Number: 8, HeadSHA: "bbbbbbb", ReviewVersion: 1}}
 	version := groupReview(t, "acme/demo", 1, reviewed...)
 	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
-	image := "att_" + strings.Repeat("ab", 16)
-	version.Attachments = []store.Attachment{{ID: image, ContentType: "image/png", Bytes: png}}
+	clip, err := os.ReadFile("../../bundle/testdata/video/clip.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, video := "att_"+strings.Repeat("ab", 16), "att_"+strings.Repeat("ef", 16)
+	var doc map[string]any
+	_ = json.Unmarshal(version.Document, &doc)
+	doc["index"] = map[string]any{"attachments": []map[string]string{{"id": image, "content_type": "image/png"}, {"id": video, "content_type": "video/mp4"}}}
+	version.Document, _ = json.Marshal(doc)
+	// An image the document does not list is refused.
+	version.Attachments = []store.Attachment{{ID: "att_" + strings.Repeat("cd", 16), ContentType: "image/png", Bytes: png}}
+	if err := f.store.Put(context.Background(), id, 0, version); err == nil {
+		t.Fatal("an unlisted image was stored")
+	}
+	version.Attachments = []store.Attachment{{ID: image, ContentType: "image/png", Bytes: png}, {ID: video, ContentType: "video/mp4", Bytes: clip}}
 	if err := f.store.Put(context.Background(), id, 0, version); err != nil {
 		t.Fatal(err)
 	}
-	// The version's images are served as a pull request's are.
-	for path, want := range map[string]int{
-		"/attachments/" + image:                        http.StatusOK,
-		"/attachments/" + image + "?version=1":         http.StatusOK,
-		"/attachments/att_" + strings.Repeat("cd", 16): http.StatusNotFound,
+	// The version's images are served as a pull request's are, a clip from
+	// its file.
+	for path, want := range map[string][]byte{
+		"/attachments/" + image:                        png,
+		"/attachments/" + image + "?version=1":         png,
+		"/attachments/" + video:                        clip,
+		"/attachments/att_" + strings.Repeat("cd", 16): nil,
 	} {
 		status, raw := f.do(t, "GET", "/api/groups/"+id+path, "")
-		if status != want || (want == http.StatusOK && string(raw) != string(png)) {
+		if (want == nil && status != http.StatusNotFound) || (want != nil && (status != http.StatusOK || string(raw) != string(want))) {
 			t.Errorf("%s: %d", path, status)
 		}
 	}

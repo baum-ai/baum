@@ -48,7 +48,7 @@ Generation itself runs through the job queue (`internal/jobs`) and
 - A group's review runs under a longer time limit than a member's: the
   review time limit plus half of it for each member after the first, at
   most three times it (15 minutes for two members with the default 10). It
-  is written in stages like a pull request's; its job serves drafts
+  is written as a pull request's is; its job serves drafts
   (`GET /api/jobs/{id}/draft`), which the group page shows while a first
   review runs, as a pull request's page does.
 - A version published with sections whose details failed is completed as a

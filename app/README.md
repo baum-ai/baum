@@ -1601,9 +1601,9 @@ and cancellation even before its first document exists. Duplicate generation
 controls stay disabled until that job finishes, and completion/cancellation
 updates the page through SSE.
 
-A review of one pull request is written in stages (outline, each section's
-details, then the codebase context), and the daemon holds a draft while the
-job runs (`Job.draft`, read from `GET api/jobs/{id}/draft`). A page with no
+A review, of one pull request or of a group or unit, is written in levels
+(the map, each section, the context, the tiles, then the overview), and the
+daemon holds a draft while the job runs (`Job.draft`, read from `GET api/jobs/{id}/draft`). A page with no
 saved version shows the draft in the viewer as soon as there is one, with
 sections still being written reading "Writing details…" and a notice that it
 is a draft; before that it keeps the facts view. A page with a saved version

@@ -199,8 +199,7 @@ export type Attention = { text: string; refs: string[] } | null;
 export type RecommendationDecision = "approve" | "look_first" | "request_changes";
 
 /** The reviewer's bottom line for a person deciding what to do with the pull
- *  request. `refs` are section IDs on a staged review and risk, evidence,
- *  decision or section IDs on a single-pass one. */
+ *  request. `refs` are risk, evidence, decision or section IDs. */
 export type Recommendation = {
   decision: RecommendationDecision;
   text: string;

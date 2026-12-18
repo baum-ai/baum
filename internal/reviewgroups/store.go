@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -130,6 +131,9 @@ type Summary struct {
 // Store keeps group definitions and versions in the application database.
 type Store struct {
 	db *sql.DB
+	// root holds the versions' clip files (store.WriteClip), beside the
+	// database.
+	root string
 	// Facts reads the titles, states and issue keys of a repository's pull
 	// requests and what is known of its sessions and commits: the units'
 	// views (UnitsAPI, API) show them, and a unit's changes and alternatives
@@ -179,7 +183,7 @@ CREATE TABLE IF NOT EXISTS versions(group_id TEXT NOT NULL, version INTEGER NOT 
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, root: filepath.Dir(path)}, nil
 }
 
 // addChainColumn adds groups.chain, a stack group's placements (SyncStacks),
@@ -707,7 +711,7 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	if err := json.Unmarshal(v.Document, &doc); err != nil {
 		return err
 	}
-	if err := validAttachments(v.Attachments); err != nil {
+	if err := validAttachments(v.Document, v.Attachments); err != nil {
 		return err
 	}
 	if doc.Stack == nil || len(doc.Stack.Members) == 0 || doc.Review.Version != v.Metadata.Version || !strings.EqualFold(doc.Review.Repository, documentRepository(g.Repository)) {
@@ -736,7 +740,7 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return ErrConflict
 	}
-	if err := putAttachments(ctx, tx, id, v.Metadata.Version, v.Attachments); err != nil {
+	if err := s.putAttachments(ctx, tx, id, v.Metadata.Version, v.Attachments); err != nil {
 		return err
 	}
 	return tx.Commit()

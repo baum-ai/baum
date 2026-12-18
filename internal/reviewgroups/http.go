@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1070,10 +1071,20 @@ func (h *API) attachment(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	var content io.ReadSeeker = bytes.NewReader(image.Bytes)
+	if image.Path != "" {
+		file, err := os.Open(image.Path)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		defer file.Close()
+		content = file
+	}
 	w.Header().Set("Content-Type", image.ContentType)
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	// ServeContent answers range requests, which video playback makes.
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(image.Bytes))
+	http.ServeContent(w, r, "", time.Time{}, content)
 }
 
 // clone is the path of an available registered clone of repository, "" when

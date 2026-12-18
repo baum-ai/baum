@@ -158,9 +158,14 @@ func MembersFile(members []MemberReview) ([]byte, error) {
 
 // MemberSectionID is the ID a member's section has in a review of several
 // pull requests: the member's number and the section's own ID, so the
-// sections of two members never share one.
+// sections of two members never share one, cut to a section ID's length as
+// memberTileID cuts a tile's.
 func MemberSectionID(number int, id string) string {
-	return "sec_pr" + strconv.Itoa(number) + "_" + strings.TrimPrefix(id, "sec_")
+	section := "sec_pr" + strconv.Itoa(number) + "_" + strings.TrimPrefix(id, "sec_")
+	if len(section) > 64 {
+		section = strings.TrimRight(section[:64], "_")
+	}
+	return section
 }
 
 // MemberSections is the members' saved review sections as one

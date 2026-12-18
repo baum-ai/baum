@@ -55,7 +55,7 @@ type Item struct {
 }
 
 // KindDetails is the Item.Kind of a retry of a saved version's failed
-// section details: only the details stage runs, for the sections of the
+// section details: only the section level runs, for the sections of the
 // latest version, Version, that were published without their details,
 // against the same head and base, and the version is updated in place
 // (store.Store.CompleteCurrent). The pull request's head having moved, or a
@@ -289,7 +289,7 @@ type Job struct {
 	// Requeued counts the times a group job went back to waiting because a
 	// member's head moved (maxGroupRequeues).
 	Requeued int `json:"requeued,omitempty"`
-	// Draft counts the drafts of a review written in stages while it runs:
+	// Draft counts the drafts of a review while it runs:
 	// GET /api/jobs/{id}/draft serves the latest, which lives in memory only
 	// and is dropped, with this count, when the job ends. Zero has none.
 	Draft int `json:"draft,omitempty"`

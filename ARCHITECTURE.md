@@ -5682,7 +5682,7 @@ group hides it and keeps every version. `/api/groups` serves the definitions
 metadata, risk, the members that version covered and whether it is outdated
 (other members, or a member head in the review index that differs from the one
 reviewed), and a group's versions, documents and patches. A group's combined
-review is written in stages like a pull request's, and its job has a draft.
+review is written as a pull request's is, and its job has a draft.
 A review unit is reviewed the same way, as a group of its open pull requests
 with its intent and its sources' evidence, and its versions are kept as a
 group's, keyed by the unit's ID (see the package README).
@@ -5966,7 +5966,7 @@ request's facts (see "Pull request facts") to the viewer's `facts` prop, whose
 Details and Activity tabs draw them with the document's parts
 (`FactsDetails`, `FactsActivity`), and fills the Sessions, Commits and Files
 changed slots from the facts' routes; the version menu and history never
-see them. While a review of the pull request runs in stages, the page
+see them. While a review of the pull request is being written, the page
 reads the job's draft (`GET /api/jobs/{id}/draft`, again on each change of
 its `draft` count): without a saved version it shows the draft as soon as the
 outline lands, sections still being written as "Writing details…" and the
@@ -8614,7 +8614,7 @@ pause of automatic generation, an icon that shows idle, running or attention),
 the window's close and quit behaviour and start at login; the daemon serves
 `app/` to it like any loopback client, including the PR page's facts before
 any review exists (see "Pull request facts") and the draft of a review being
-written in stages (see "Persistent generation jobs"). Besides `ensure` and `stop`, the tray
+written (see "Persistent generation jobs"). Besides `ensure` and `stop`, the tray
 reads `GET /api/jobs`, `/api/automatic` and `/api/diagnostics`, sets
 `PUT /api/automatic` and, once when first-run setup finishes, sends
 `POST /api/automatic/catch-up` (see "Setup catch-up"), with the launch token
