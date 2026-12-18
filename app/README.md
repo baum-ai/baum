@@ -3987,7 +3987,7 @@ builds the rail's model (the sections and the file list) from it.
   request on GitHub) go to the next and previous match, going round at the
   ends, and `Escape` closes it. The matches are marked with the CSS Custom
   Highlight API (`::highlight(code-find-0)` and `code-find-current-0`, with a `-1` pair for the second of two compared versions, in
-  `highlights.css`, in palette tokens), so the diff is not touched; the current one
+  `style.css`, in palette tokens), so the diff is not touched; the current one
   comes to the middle of the panel. The diff is read again when its DOM changes
   (the syntax highlighter swaps the text after the first draw, debounced), when
   the open file changes and when the query changes. A generated file that is
