@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -223,7 +224,10 @@ func (o *orchestration) dropTile(id string) {
 // previous ones. A previous tile whose type is no longer offered with the
 // definition it was filled with (sameDefinition) stands pending, with its
 // ID, type and brief, so the text's tile block still places it: it is
-// returned by owner (refill) to be filled again.
+// returned by owner (refill) to be filled again. So does a tile that names
+// an image the run does not offer (missingAttachment), and a section whose
+// text or risks name one is written again: the image may be over the
+// limits, or gone since.
 func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bool, refill map[string][]reviewv2.Tile) {
 	reused, refill = map[string]bool{}, map[string][]reviewv2.Tile{}
 	var members []byte
@@ -252,7 +256,7 @@ func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bo
 		}
 	}
 	for id, r := range reusable {
-		if !logical[id] || len(r.Section.Body) == 0 {
+		if !logical[id] || len(r.Section.Body) == 0 || o.missingAttachment(r.Section.Body) || o.missingAttachment(r.Section.Risks) {
 			continue
 		}
 		reused[id] = true
@@ -264,7 +268,7 @@ func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bo
 		o.tiles = slices.DeleteFunc(o.tiles, func(t reviewv2.Tile) bool { return t.Owner == id })
 		o.mu.Unlock()
 		for _, t := range r.Tiles {
-			if !o.sameDefinition(t) {
+			if !o.sameDefinition(t) || o.missingAttachment(t.Data) {
 				t.Title, t.Caption, t.Data, t.Definition, t.Problems, t.State = "", "", nil, nil, nil, reviewv2.TilePending
 				o.setTile(t)
 				refill[id] = append(refill[id], t)
@@ -512,6 +516,25 @@ func (o *orchestration) sameDefinition(t reviewv2.Tile) bool {
 	}
 	var a, b bytes.Buffer
 	return json.Compact(&a, t.Definition) == nil && json.Compact(&b, kind.Entry.Encoded) == nil && bytes.Equal(a.Bytes(), b.Bytes())
+}
+
+// attachmentID matches an attachment's ID wherever reused text or a tile's
+// data names one (a cite, an images item).
+var attachmentID = regexp.MustCompile(`att_[0-9a-f]{32}`)
+
+// missingAttachment reports whether v names an attachment the run's bundle
+// does not offer.
+func (o *orchestration) missingAttachment(v any) bool {
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		return true
+	}
+	for _, id := range attachmentID.FindAll(encoded, -1) {
+		if !o.facts.refs.Attachments[string(id)] {
+			return true
+		}
+	}
+	return false
 }
 
 // tileIDs are the IDs of every tile the map planned or a section proposed.

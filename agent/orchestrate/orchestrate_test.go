@@ -1011,3 +1011,44 @@ func TestBasicsListLinkedIssues(t *testing.T) {
 		t.Fatal("an empty context is listed")
 	}
 }
+
+// A reused section whose text names an image the run does not offer (over
+// the limits, or gone since) is written again; a reused tile whose data
+// names one is filled again.
+func TestReuseLeavesOutImagesTheRunDoesNotOffer(t *testing.T) {
+	missing := "att_" + strings.Repeat("9", 32)
+	level := 3
+	previous := func(body []reviewv2.Block, data json.RawMessage) []byte {
+		doc, _ := json.Marshal(reviewv2.Document{Schema: reviewv2.Name,
+			Sections: []reviewv2.Section{{ID: "sec_retry", Kind: "logical", Hunks: []string{hunkB, hunkA}, Level: &level,
+				Body:  append([]reviewv2.Block{{Type: reviewv2.BlockProse, Text: "Before."}, {Type: reviewv2.BlockTile, Tile: "tl_old"}}, body...),
+				Risks: []reviewv2.Risk{{ID: "rsk_old", Tier: "low", Text: "Old.", State: "active"}}}},
+			Tiles: []reviewv2.Tile{{ID: "tl_old", Type: "flow", Owner: "sec_retry", State: reviewv2.TileReady, Title: "Old tile", Data: data}},
+		})
+		return doc
+	}
+	// The text cites the image: the section is written again.
+	f := fullFake()
+	run := testRun(t, f)
+	run.Previous = previous([]reviewv2.Block{{Type: reviewv2.BlockPoints, Items: []reviewv2.Point{{Text: "Looks right.",
+		Cites: []json.RawMessage{json.RawMessage(`{"type":"attachment","id":"` + missing + `"}`)}}}}}, nil)
+	out, _, err := Generate(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, called := f.requests["section-sec-retry"]; !called || out.Generation.Sections["sec_retry"].Status == StatusReused {
+		t.Errorf("a section citing a missing image was reused: %+v", out.Generation.Sections["sec_retry"])
+	}
+	// Only the tile names it: the section is reused, the tile filled again.
+	f = fullFake()
+	delete(f.replies, "section-sec-retry")
+	run = testRun(t, f)
+	run.Previous = previous(nil, json.RawMessage(`{"items":[{"attachment":"`+missing+`"}]}`))
+	out, _, err = Generate(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Generation.Sections["sec_retry"].Status != StatusReused || out.Generation.Tiles["tl_old"].Status == StatusReused {
+		t.Errorf("generation: %+v", out.Generation)
+	}
+}
