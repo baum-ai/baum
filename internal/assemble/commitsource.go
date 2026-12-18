@@ -11,7 +11,10 @@ import (
 )
 
 // The parts of a commit's evidence, as Evidence.Missing names them.
-const PartMessage = "message"
+const (
+	PartMessage = "message"
+	PartDiff    = "diff"
+)
 
 // CommitReader reads one commit's message, files and patches from the clone
 // without fetching; *gitlocal.Repo is one.
