@@ -601,13 +601,22 @@ func TestAnIssueOfOnePullRequestStillKeepsItFromItsProject(t *testing.T) {
 	}
 }
 
-// A member's long section ID is cut to a section ID's length, the same way
-// every time, so the review reuses it under one ID.
+// A member's long section or tile ID is cut to an ID's length, the same
+// way every time, so the review reuses it under one ID, and two that share a
+// long start, or differ only in a trailing "_", stay apart.
 func TestMemberSectionIDFitsASectionID(t *testing.T) {
+	section, tile := regexp.MustCompile(`^sec_[a-z0-9_]{1,60}$`), regexp.MustCompile(`^tl_[a-z0-9_]{1,60}$`)
 	long := "sec_" + strings.Repeat("a", 60)
 	id := MemberSectionID(1234, long)
-	if !regexp.MustCompile(`^sec_[a-z0-9_]{1,60}$`).MatchString(id) || id != MemberSectionID(1234, long) {
+	if !section.MatchString(id) || id != MemberSectionID(1234, long) {
 		t.Errorf("%q", id)
+	}
+	if MemberSectionID(1234, long+"b") == MemberSectionID(1234, long+"c") || MemberSectionID(1234, long) == MemberSectionID(1234, long+"_") {
+		t.Error("two long IDs became one")
+	}
+	longTile := "tl_" + strings.Repeat("b", 60)
+	if got := memberTileID(1234, longTile); !tile.MatchString(got) || got == memberTileID(1234, longTile+"_") {
+		t.Errorf("tile %q", got)
 	}
 	if got := MemberSectionID(7, "sec_retry"); got != "sec_pr7_retry" {
 		t.Errorf("%q", got)

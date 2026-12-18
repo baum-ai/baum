@@ -183,7 +183,12 @@ CREATE TABLE IF NOT EXISTS versions(group_id TEXT NOT NULL, version INTEGER NOT 
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db, root: filepath.Dir(path)}, nil
+	root, err := filepath.Abs(filepath.Dir(path))
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Store{db: db, root: root}, nil
 }
 
 // addChainColumn adds groups.chain, a stack group's placements (SyncStacks),

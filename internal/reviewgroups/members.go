@@ -2,6 +2,8 @@ package reviewgroups
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -158,14 +160,21 @@ func MembersFile(members []MemberReview) ([]byte, error) {
 
 // MemberSectionID is the ID a member's section has in a review of several
 // pull requests: the member's number and the section's own ID, so the
-// sections of two members never share one, cut to a section ID's length as
-// memberTileID cuts a tile's.
+// sections of two members never share one, within a section ID's length
+// (cutID).
 func MemberSectionID(number int, id string) string {
-	section := "sec_pr" + strconv.Itoa(number) + "_" + strings.TrimPrefix(id, "sec_")
-	if len(section) > 64 {
-		section = strings.TrimRight(section[:64], "_")
+	return cutID("sec_pr"+strconv.Itoa(number)+"_"+strings.TrimPrefix(id, "sec_"), 64)
+}
+
+// cutID returns id when it is at most limit bytes, else its start with a
+// short hash of the whole of it: always the same for one id, and different
+// for two that share a long start or differ only at the end.
+func cutID(id string, limit int) string {
+	if len(id) <= limit {
+		return id
 	}
-	return section
+	sum := sha256.Sum256([]byte(id))
+	return strings.TrimRight(id[:limit-9], "_") + "_" + hex.EncodeToString(sum[:4])
 }
 
 // MemberSections is the members' saved review sections as one
@@ -227,9 +236,5 @@ func MemberSections(members []MemberReview) ([]byte, error) {
 // memberTileID is the ID a member's tile has in a review of several pull
 // requests, within a tile ID's length.
 func memberTileID(number int, id string) string {
-	tile := "tl_pr" + strconv.Itoa(number) + "_" + strings.TrimPrefix(id, "tl_")
-	if len(tile) > 63 {
-		tile = strings.TrimRight(tile[:63], "_")
-	}
-	return tile
+	return cutID("tl_pr"+strconv.Itoa(number)+"_"+strings.TrimPrefix(id, "tl_"), 63)
 }
