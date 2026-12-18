@@ -207,9 +207,9 @@ func TestOpenReadOnlyWithoutPromptTable(t *testing.T) {
 	}
 }
 
-// A review-group text written for the one-pass group prompt replaced the
-// whole review; it is not added to the staged review of several pull
-// requests, which uses the built-in unit text instead.
+// A review-group text written for an earlier group prompt (one-pass or
+// staged) is not added to the review of several pull requests, which uses
+// the built-in unit text instead.
 func TestOnePassGroupOverrideIsNotUsed(t *testing.T) {
 	ctx := context.Background()
 	r := registry(t)
@@ -224,5 +224,11 @@ func TestOnePassGroupOverrideIsNotUsed(t *testing.T) {
 	}
 	if got, _, e := r.ResolvePrompts(ctx, GlobalPrompts); e != nil || got[prompt.IDReviewGroup] != "" {
 		t.Fatalf("a one-pass group override is used: %v %v", got, e)
+	}
+	if _, e := r.db.ExecContext(ctx, `UPDATE prompt_overrides SET based_on='unit-review-public-v5' WHERE prompt_id=?`, string(prompt.IDReviewGroup)); e != nil {
+		t.Fatal(e)
+	}
+	if got, _, e := r.ResolvePrompts(ctx, GlobalPrompts); e != nil || got[prompt.IDReviewGroup] != "" {
+		t.Fatalf("a staged unit override is used: %v %v", got, e)
 	}
 }

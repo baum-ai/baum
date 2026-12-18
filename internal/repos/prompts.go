@@ -148,12 +148,13 @@ func resolvePrompt(c prompt.Entry, global, own map[prompt.ID]PromptOverride) res
 }
 
 // Usable reports why a stored override is not used, else nil: a text Validate
-// refuses, or a review-group text written for the one-pass group prompt
-// (based on group-review-*), which replaced the whole review and would now
-// contradict the staged review it is added to.
+// refuses, or a review-group text written for an earlier review of several
+// pull requests (based on the one-pass group-review-* or the staged
+// unit-review-* prompt), whose instructions would contradict the review it
+// is now added to.
 func Usable(o PromptOverride) error {
-	if o.ID == prompt.IDReviewGroup && strings.HasPrefix(o.BasedOn, "group-review-") {
-		return errors.New("it was written for the earlier one-pass group prompt; reviews of several pull requests are now staged")
+	if o.ID == prompt.IDReviewGroup && (strings.HasPrefix(o.BasedOn, "group-review-") || strings.HasPrefix(o.BasedOn, "unit-review-")) {
+		return errors.New("it was written for an earlier review of several pull requests; write it again from the current text")
 	}
 	return prompt.Validate(o.ID, o.Text)
 }
