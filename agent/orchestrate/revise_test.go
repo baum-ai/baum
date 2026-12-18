@@ -893,3 +893,18 @@ func TestVerdictPointLinkStaysInTheRepository(t *testing.T) {
 		}
 	}
 }
+
+// A baum.review/1 previous version's sections are not reused, even over the
+// same hunks: its sections were written without images and tiles to place.
+func TestABaumReview1PreviousVersionIsNotReused(t *testing.T) {
+	f := fullFake()
+	doc := strings.Replace(string(previousDoc(t, retrySection([]string{hunkA, hunkB}, hunkA))), `"schema":"baum.review/2"`, `"schema":"baum.review/1"`, 1)
+	run, _ := revisedRun(t, f, []byte(doc))
+	out, _, err := Generate(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, called := f.requests["section-sec-retry"]; !called || out.Generation.Sections["sec_retry"].Status == StatusReused {
+		t.Fatalf("called %v, record %+v", called, out.Generation.Sections["sec_retry"])
+	}
+}

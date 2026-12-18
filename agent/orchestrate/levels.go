@@ -230,10 +230,13 @@ func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bo
 	if o.run.Group != nil {
 		members = o.run.Group.MemberSections
 	}
-	// A previous version not offered an image this run offers is not
-	// reused: only a section agent places one (reviewv2.NewImages).
+	// A baum.review/1 previous version's sections are not reused: they were
+	// written without the images and tiles a section agent places, so the
+	// first baum.review/2 review after one (a group's or unit's, or an old
+	// pull request's) writes every section. A details retry's previous
+	// version is the baum.review/2 version it completes.
 	previous := o.run.Previous
-	if reviewv2.NewImages(previous, o.facts.refs) {
+	if !reviewv2.IsV2(previous) {
 		previous = nil
 	}
 	if (len(previous) == 0 && len(members) == 0) || o.run.NoReuse {
