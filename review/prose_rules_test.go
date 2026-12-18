@@ -1,6 +1,7 @@
 package review
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -372,19 +373,14 @@ func TestRecommendationIsRequiredForAuthoredDocumentsOnly(t *testing.T) {
 	v, err := sharedValidator()
 	checkNoError(t, err)
 	// The model is asked for the key, null or not; the stored contract does not.
-	for name, build := range map[string]func() ([]byte, error){
-		"model":   func() ([]byte, error) { return v.Schema, nil },
-		"outline": v.OutlineSchema,
-	} {
-		schema, err := build()
-		checkNoError(t, err)
-		summary := properties(schemaTree(t, schema))["summary"].(map[string]any)
-		if !containsString(stringSlice(summary["required"]), "recommendation") {
-			t.Errorf("the %s schema does not require summary.recommendation", name)
-		}
+	var tree map[string]any
+	checkNoError(t, json.Unmarshal(v.Schema, &tree))
+	summary := properties(tree)["summary"].(map[string]any)
+	if !containsString(stringSlice(summary["required"]), "recommendation") {
+		t.Error("the model schema does not require summary.recommendation")
 	}
 	contract := v.Contract()
-	summary := properties(contract)["summary"].(map[string]any)
+	summary = properties(contract)["summary"].(map[string]any)
 	if !containsString(stringSlice(summary["required"]), "recommendation") {
 		t.Error("the authored contract does not require summary.recommendation")
 	}
@@ -417,7 +413,7 @@ func TestStoredDocumentsKeepTheirOldWording(t *testing.T) {
 	}
 }
 
-func TestRecommendationSurvivesCompletionRefreshAndStaging(t *testing.T) {
+func TestRecommendationSurvivesCompletionAndRefresh(t *testing.T) {
 	v, err := sharedValidator()
 	checkNoError(t, err)
 	recommendation := map[string]any{"decision": "look_first", "text": "Start with the parser.", "refs": []any{"sec_parser"}}
@@ -455,23 +451,8 @@ func TestRecommendationSurvivesCompletionRefreshAndStaging(t *testing.T) {
 	if _, present := mustDecode(t, refreshed)["summary"].(map[string]any)["recommendation"]; present {
 		t.Error("refresh added a recommendation to a document that had none")
 	}
+}
 
-	// The outline stage writes it; it survives into the assembled and the
-	// completed staged document.
-	b := stagedBundle()
-	outlineReply := stagedOutlineReply(t, func(outline map[string]any) {
-		outline["summary"].(map[string]any)["recommendation"] = map[string]any{"decision": "look_first", "text": "Start with the parser.", "refs": []any{"sec_parser"}}
-	})
-	outline, findingsText := v.PrepareOutline(outlineReply, b, t.TempDir())
-	checkEqual(t, "", findingsText)
-	check("outline", outline)
-	check("outline of", OutlineOf(outline))
-	assembled, err := AssembleStaged(StagedParts{Outline: outline}, false)
-	checkNoError(t, err)
-	check("assembled", assembled)
-	schema, err := v.OutlineSchema()
-	checkNoError(t, err)
-	if !strings.Contains(string(schema), `"recommendation"`) {
-		t.Error("the outline schema does not offer the recommendation")
-	}
+func properties(node any) map[string]any {
+	return node.(map[string]any)["properties"].(map[string]any)
 }

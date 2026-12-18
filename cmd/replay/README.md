@@ -419,7 +419,7 @@ cases the analysis the metrics see is unchanged. It writes `compare.json` with
 
 ```text
 <out>/<run>/manifest.json         settings, backend and version, the generator's settings (prompt
-                                  version and digest, override hashes, staged, reuse), caps, the
+                                  version and digest, override IDs, reuse), caps, the
                                   tool's git commit, the case ids and the SHA-256 of the dataset index
 <out>/<run>/summary.json          one row per case, totals, failures by reason
 <out>/<run>/cases/<id>/document.json    the generated document (successful cases)
@@ -461,18 +461,12 @@ prefix, which discovery skips.
 ## Previous versions
 
 A case's bundle may carry the previous review of the pull request (`previous`),
-which the model reads as it did in the app. In the app, a staged run reuses the
-previous version's section details for a section whose hunks are unchanged,
-unless the bundle offers an image the previous version was not offered.
+which the model reads as it did in the app. In the app, a run reuses the
+previous version's sections whose hunks are unchanged.
 
 By default a replay generates every section (the pipeline's `NoReuse`), so a
-prompt change is measured on all of them. `--reuse` keeps the pipeline's
-behaviour, with one difference: a saved bundle does not record which images the
-previous version was offered, so the pipeline treats any image the bundle offers
-as new. With `--reuse` details are therefore reused only for a case whose bundle
-offers no image; the app also reuses them when the images are unchanged. For
-v2, `--reuse` instead turns on revising and keeping from the previous document
-(see "baum.review/2 in levels").
+prompt change is measured on all of them. `--reuse` turns on revising and
+keeping from the previous document (see "baum.review/2 in levels").
 
 ## Adding another kind of output
 

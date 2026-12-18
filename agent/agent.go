@@ -41,8 +41,7 @@ type Backend interface {
 // ConcurrentCaller is a Backend that reports whether it may run several
 // calls over one run directory at once, each with its own schema: one that
 // writes nothing per call to a shared fixed path. A Backend that does not
-// implement it, or reports false, gets one call at a time
-// (Generator.StagedReview).
+// implement it, or reports false, gets one call at a time.
 type ConcurrentCaller interface {
 	ConcurrentCalls() bool
 }

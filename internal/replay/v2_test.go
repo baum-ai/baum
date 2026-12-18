@@ -16,7 +16,7 @@ func TestV2GeneratorOptions(t *testing.T) {
 	for _, c := range []replay.GeneratorConfig{
 		{Options: map[string]string{"library": "off"}},
 		{Options: map[string]string{"concurrency": "0"}},
-		{PromptOverrides: map[string]string{"review-staged-outline": "x"}},
+		{PromptOverrides: map[string]string{"fix": "x"}},
 	} {
 		if _, err := replay.NewGenerator("v2", c); err == nil {
 			t.Errorf("accepted %+v", c)

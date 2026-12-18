@@ -83,7 +83,7 @@ scopeeval review -cases <set.json> -clone <clone> -out <dir> -units <case>,<case
 
 `review` writes the review of every unit of the named cases with two or more
 pull requests, or one beside commits, as the desktop app's composer writes a unit's review
-(`generate.Run` with a group, the unit prompts, staged), beside each
+(`generate.Run` with a group and the unit prompts), beside each
 member's saved review. Everything it reads is local, so it needs no GitHub
 token:
 

@@ -174,11 +174,7 @@ func TestGenerationOffersAndKeepsNoTiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	details, err := validator.DetailsSchema()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, schema := range map[string][]byte{"model": validator.Schema, "details": details, "contract": encodeJSON(t, validator.Contract())} {
+	for name, schema := range map[string][]byte{"model": validator.Schema, "contract": encodeJSON(t, validator.Contract())} {
 		if bytes.Contains(schema, []byte(`"tiles"`)) {
 			t.Errorf("the %s schema offers tiles", name)
 		}

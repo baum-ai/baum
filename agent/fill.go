@@ -348,8 +348,9 @@ func dropNullLines(data json.RawMessage) json.RawMessage {
 	return out
 }
 
-// focusedPrefix is stagedReview.focusedPrefix for a bundle and its run
-// directory.
+// focusedPrefix is the prefix of a call about some of a bundle's hunks
+// (ids): the pull request, those hunks with their patches, the other hunks
+// without, and the source excerpts of the run directory.
 func focusedPrefix(b *bundle.Bundle, directory string, ids []string) string {
 	type indexed struct {
 		ID        string `json:"id"`

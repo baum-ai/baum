@@ -7,11 +7,7 @@ type ID string
 
 // The prompts a host can replace.
 const (
-	IDReviewGroup         ID = "review-group"
-	IDReviewStagedShared  ID = "review-staged-shared"
-	IDReviewStagedOutline ID = "review-staged-outline"
-	IDReviewStagedDetails ID = "review-staged-details"
-	IDReviewStagedContext ID = "review-staged-context"
+	IDReviewGroup ID = "review-group"
 	// IDReviewTriage decides, with automatic reviews set to review on
 	// change, whether new commits need a new review.
 	IDReviewTriage ID = "review-triage"
@@ -41,14 +37,9 @@ func withCustom(version string, custom bool) string {
 
 // The built-in texts without their trailing Submitting heading, which stays
 // baum's: an override replaces only what comes before it.
-const stagedSubmitting = "## Submitting\n"
+const levelSubmitting = "## Submitting\n"
 
-var (
-	reviewBody        = strings.TrimSuffix(reviewPublic, submitting)
-	stagedOutlineBody = strings.TrimSuffix(stagedOutline, stagedSubmitting)
-	stagedDetailsBody = strings.TrimSuffix(stagedDetails, stagedSubmitting)
-	stagedContextBody = strings.TrimSuffix(stagedContext, stagedSubmitting)
-)
+var reviewBody = strings.TrimSuffix(reviewPublic, submitting)
 
 // text returns the override for id, else builtin, and whether it is an
 // override. An override that does not end in a newline gets one, so what

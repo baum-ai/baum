@@ -62,6 +62,16 @@ var v2TileTable string
 //go:embed review-overview-v4.md
 var v2Overview string
 
+// The backends' submit blocks of a call, with {part} for what it returns.
+var (
+	//go:embed submit-stage-claude.md
+	submitStageClaude string
+	//go:embed submit-stage-codex.md
+	submitStageCodex string
+	//go:embed submit-stage-cursor.md
+	submitStageCursor string
+)
+
 // The baum.review/2 prompts a host can replace.
 const (
 	IDReviewV2Shared  ID = "review-v2-shared"
@@ -90,11 +100,11 @@ const (
 // The built-in texts of the level prompts, without their Submitting
 // heading, which stays baum's.
 var (
-	v2MapBody      = strings.TrimSuffix(v2Map, stagedSubmitting)
-	v2SectionBody  = strings.TrimSuffix(v2Section, stagedSubmitting)
-	v2ContextBody  = strings.TrimSuffix(v2Context, stagedSubmitting)
-	v2TileBody     = strings.TrimSuffix(v2Tile, stagedSubmitting)
-	v2OverviewBody = strings.TrimSuffix(v2Overview, stagedSubmitting)
+	v2MapBody      = strings.TrimSuffix(v2Map, levelSubmitting)
+	v2SectionBody  = strings.TrimSuffix(v2Section, levelSubmitting)
+	v2ContextBody  = strings.TrimSuffix(v2Context, levelSubmitting)
+	v2TileBody     = strings.TrimSuffix(v2Tile, levelSubmitting)
+	v2OverviewBody = strings.TrimSuffix(v2Overview, levelSubmitting)
 	v2Natives      = map[string]string{
 		view.TypeFlow: v2TileFlow, view.TypeColumns: v2TileColumns,
 		view.TypeSequence: v2TileSequence, view.TypeTable: v2TileTable,
@@ -133,7 +143,7 @@ func (p V2Prompts) ReviewV2Instructions(_ context.Context, backend string) (agen
 	default:
 		return agent.ReviewV2Prompt{}, fmt.Errorf("no public baum.review/2 prompt for backend %q", backend)
 	}
-	block := func(part string) string { return stagedSubmitting + "\n" + strings.ReplaceAll(submit, "{part}", part) }
+	block := func(part string) string { return levelSubmitting + "\n" + strings.ReplaceAll(submit, "{part}", part) }
 	shared, c0 := p.Overrides.text(IDReviewV2Shared, v2Shared)
 	mapText, c1 := p.Overrides.text(IDReviewMap, v2MapBody)
 	section, c2 := p.Overrides.text(IDReviewSection, v2SectionBody)

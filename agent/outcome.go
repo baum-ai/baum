@@ -67,3 +67,33 @@ func RetainedDocument(document []byte) json.RawMessage {
 	}
 	return json.RawMessage(append([]byte(nil), document...))
 }
+
+// Add sums the spending of another part of the run, such as a level of a
+// baum.review/2 run, into the outcome: its calls, tokens, attempts, repairs,
+// usage, accounting, structured output rejections, diagnostics (within
+// MaxDiagnostics over the run), sessions and model.
+func (o *Outcome) Add(part Outcome) {
+	if part.Model != "" {
+		o.Model = part.Model
+	}
+	o.Calls += part.Calls
+	o.Tokens += part.Tokens
+	o.ProviderAttempts += part.ProviderAttempts
+	o.ErroredAttempts += part.ErroredAttempts
+	o.ValidationRepairs += part.ValidationRepairs
+	o.StructuredOutputRejections += part.StructuredOutputRejections
+	o.OutputMaskedSpans = saturatingSum(o.OutputMaskedSpans, part.OutputMaskedSpans)
+	if part.ProviderAttempts > 0 {
+		o.Usage.Add(part.Usage)
+	}
+	if a := part.Accounting; a != nil {
+		if o.Accounting == nil {
+			o.Accounting = &Accounting{}
+		}
+		o.Accounting.Usage.Add(a.Usage)
+		o.Accounting.Attempts = append(o.Accounting.Attempts, a.Attempts...)
+		o.Accounting.ChargedTokens += a.ChargedTokens
+	}
+	o.Diagnostics = append(o.Diagnostics, part.Diagnostics[:min(len(part.Diagnostics), MaxDiagnostics-len(o.Diagnostics))]...)
+	o.Sessions = append(o.Sessions, part.Sessions...)
+}

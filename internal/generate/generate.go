@@ -88,10 +88,6 @@ func CategoryOf(err error) Category {
 	return ""
 }
 
-// ErrPromptsChanged: a retry of a version's details would write them with
-// other prompts than the version's, so the review must be generated again.
-var ErrPromptsChanged = errors.New("the review prompts changed since this review was written; regenerate the review to use them")
-
 // Assembler builds the bundle and the archives of one pull request;
 // *assemble.Assembler implements it.
 type Assembler interface {
@@ -440,7 +436,7 @@ func (p passBounded) KeepsSessions() bool { return agent.KeepsSessions(p.Backend
 
 // ConcurrentCalls reports whether backend may run several calls over one run
 // directory at once (agent.ConcurrentCaller). A host's wrapper of a backend
-// forwards it, or a staged review runs its stages in turn.
+// forwards it, or a review runs its calls in turn.
 func ConcurrentCalls(backend agent.Backend) bool {
 	caller, ok := backend.(agent.ConcurrentCaller)
 	return ok && caller.ConcurrentCalls()
@@ -487,7 +483,7 @@ func WriteFileAtomic(path string, data []byte) (err error) {
 
 // progressHandler prints the loop's milestones as lines for a person. It
 // prints counts and fixed words only: never a finding, a model's text or a
-// path, so what it writes needs no masking. The stages of a staged run log
+// path, so what it writes needs no masking. A run's calls log
 // from their own goroutines, so it is used by pointer and locks.
 type progressHandler struct {
 	w       io.Writer

@@ -125,42 +125,18 @@ const (
 	// proseFull is a document written in one pass: every rule, every
 	// identifier resolved against the document and the bundle.
 	proseFull proseScope = iota
-	// proseOutline is a staged outline: no risk, evidence or decision exists
-	// yet, so prose and the recommendation may cite section IDs only.
-	proseOutline
-	// proseDetails is one section's details merged into the outline: its own
-	// items resolve, and so does any section ID; the recommendation was
-	// checked with the outline.
-	proseDetails
-	// proseReused is details a previous version wrote: the wording rules, but
-	// no identifier is resolved against the bundle (a check or hunk of an
-	// earlier head does not exist now).
-	proseReused
 	// proseHostExchange is proseFull for a document whose review exchange the
 	// host wrote, which the rules do not read.
 	proseHostExchange
-	// proseOff applies no prose rule: a stored outline being continued, the
-	// context stage and the final assembly of stages already checked one by
-	// one.
-	proseOff
 )
 
 // proseFindings applies the prose rules to an authored document's decoded
 // value; the bundle, when there is one, tells which identifiers exist.
 func proseFindings(value any, bundle *bundlepkg.Bundle, scope proseScope) []string {
-	if scope == proseOff {
-		return nil
-	}
-	if scope == proseReused {
-		bundle = nil
-	}
 	root, _ := value.(map[string]any)
-	known := newKnownIDs(root, bundle, scope)
+	known := newKnownIDs(root, bundle)
 	var findings []string
-	// A section's details are checked on their own: the outline around them was
-	// accepted by its stage, or is a stored one that is continued.
-	detailsOnly := scope == proseDetails || scope == proseReused
-	if summary, ok := root["summary"].(map[string]any); ok && !detailsOnly {
+	if summary, ok := root["summary"].(map[string]any); ok {
 		if scope == proseHostExchange {
 			trimmed := make(map[string]any, len(summary))
 			for key, value := range summary {
@@ -178,14 +154,11 @@ func proseFindings(value any, bundle *bundlepkg.Bundle, scope proseScope) []stri
 	sections := jsonObjects(root["sections"])
 	for i, section := range sections {
 		id, _ := section["id"].(string)
-		if detailsOnly && section["details"] != nil {
-			continue
-		}
 		prefix := fmt.Sprintf("section %d (%s)", i+1, id)
 		visit := func(where, key, text string) {
 			findings = append(findings, textFindings(known, prefix+" "+where, key, text)...)
 		}
-		if title, ok := section["title"].(string); ok && !detailsOnly {
+		if title, ok := section["title"].(string); ok {
 			visit("title", "title", title)
 		}
 		for _, field := range []string{"summary", "attention"} {
@@ -207,16 +180,10 @@ func proseFindings(value any, bundle *bundlepkg.Bundle, scope proseScope) []stri
 				walkProse(block, "block "+kind, visit)
 			}
 		}
-		findings = append(findings, sectionJudgmentFindings(prefix, section, detailsOnly)...)
+		findings = append(findings, sectionJudgmentFindings(prefix, section)...)
 		findings = append(findings, sectionShapeFindings(prefix, section)...)
 	}
-	switch scope {
-	case proseFull, proseHostExchange:
-		findings = append(findings, recommendationFindings(root, sections, false)...)
-	case proseOutline:
-		findings = append(findings, recommendationFindings(root, sections, true)...)
-	}
-	return findings
+	return append(findings, recommendationFindings(root, sections)...)
 }
 
 // The run-state and meta rules apply only to the fields that carry the
@@ -251,7 +218,7 @@ func summaryJudgmentFindings(summary map[string]any) []string {
 	return findings
 }
 
-func sectionJudgmentFindings(prefix string, section map[string]any, skipAssessment bool) []string {
+func sectionJudgmentFindings(prefix string, section map[string]any) []string {
 	var findings []string
 	judge := func(where, text string) {
 		findings = append(findings, judgmentFindings(prefix+" "+where, text)...)
@@ -275,7 +242,7 @@ func sectionJudgmentFindings(prefix string, section map[string]any, skipAssessme
 			}
 		}
 	}
-	if assessment, ok := section["assessment"].(map[string]any); ok && !skipAssessment {
+	if assessment, ok := section["assessment"].(map[string]any); ok {
 		for i, reason := range jsonObjects(assessment["reasons"]) {
 			if text, ok := reason["text"].(string); ok {
 				judge(fmt.Sprintf("assessment reason %d text", i+1), text)
@@ -537,16 +504,14 @@ func wordSet(text string) map[string]bool {
 
 // recommendationFindings checks summary.recommendation.refs: each names a
 // section, or a risk, evidence item or decision of some section, and a
-// decision to look first or request changes names at least one. The outline
-// stage writes the recommendation before any risk exists, so there
-// (sectionsOnly) a ref may name a section only.
-func recommendationFindings(root map[string]any, sections []map[string]any, sectionsOnly bool) []string {
+// decision to look first or request changes names at least one.
+func recommendationFindings(root map[string]any, sections []map[string]any) []string {
 	summary, _ := root["summary"].(map[string]any)
 	recommendation, _ := summary["recommendation"].(map[string]any)
 	if recommendation == nil {
 		return nil
 	}
-	known := newKnownIDs(root, nil, proseFull)
+	known := newKnownIDs(root, nil)
 	refs := stringSlice(recommendation["refs"])
 	var findings []string
 	decision, _ := recommendation["decision"].(string)
@@ -562,8 +527,6 @@ func recommendationFindings(root map[string]any, sections []map[string]any, sect
 	for _, ref := range refs {
 		switch {
 		case sectionIDs[ref]:
-		case sectionsOnly:
-			findings = append(findings, fmt.Sprintf("summary recommendation ref %q: the outline can cite only section IDs; cite the section", ref))
 		case !known.items[ref]:
 			findings = append(findings, fmt.Sprintf("summary recommendation ref %q: does not resolve to a section, or a risk, evidence or decision of a section; name an existing ID or drop the ref", ref))
 		}
@@ -574,18 +537,16 @@ func recommendationFindings(root map[string]any, sections []map[string]any, sect
 // knownIDs are the identifiers prose may name: the document's own items, and
 // the bundle's hunks, checks, review threads, comments and sessions.
 type knownIDs struct {
-	// items holds the section, risk, evidence and decision IDs; sectionsOnly is
-	// set for a staged outline, which can cite sections only.
-	items        map[string]bool
-	sectionsOnly bool
+	// items holds the section, risk, evidence and decision IDs.
+	items map[string]bool
 	// withBundle is false without a bundle, which leaves hunk, check, thread,
 	// comment and session IDs unchecked.
 	withBundle                                 bool
 	hunks, checks, threads, comments, sessions map[string]bool
 }
 
-func newKnownIDs(root map[string]any, bundle *bundlepkg.Bundle, scope proseScope) knownIDs {
-	known := knownIDs{items: map[string]bool{}, sectionsOnly: scope == proseOutline}
+func newKnownIDs(root map[string]any, bundle *bundlepkg.Bundle) knownIDs {
+	known := knownIDs{items: map[string]bool{}}
 	for _, section := range jsonObjects(root["sections"]) {
 		if id, _ := section["id"].(string); id != "" {
 			known.items[id] = true
@@ -641,10 +602,7 @@ func (k knownIDs) unresolved(where, text string) []string {
 		findings = append(findings, fmt.Sprintf("%s: %q is not a known %s; cite an existing one or drop it", where, match, kind))
 	}
 	for _, match := range itemIDPattern.FindAllString(text, -1) {
-		switch {
-		case k.sectionsOnly && !strings.HasPrefix(match, "sec_"):
-			findings = append(findings, fmt.Sprintf("%s: %q: the outline can cite only section IDs; cite the section", where, match))
-		case !k.items[match]:
+		if !k.items[match] {
 			report(match, "section, risk, evidence or decision ID of this review")
 		}
 	}

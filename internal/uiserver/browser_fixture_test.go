@@ -603,13 +603,12 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		b, _ := json.Marshal(body)
 		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
 	})})
-	// Single-PR reviews run in levels (baum.review/2); group reviews run in
-	// stages (baum.review/1). The first review of pull request 8 loses one
+	// Reviews run in levels (baum.review/2). The first review of pull request 8 loses one
 	// section's details and its context, so the page shows a published version
 	// with gaps; its retry, a later run, writes them.
 	var gapMu sync.Mutex
 	gappedDir := ""
-	gapped := func(r agent.Request, stage string) bool {
+	gapped := func(r agent.Request) bool {
 		var b struct {
 			PullRequest struct {
 				Number int `json:"number"`
@@ -621,12 +620,12 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 		}
 		gapMu.Lock()
 		defer gapMu.Unlock()
-		if gappedDir == "" && (stage == "map" || stage == agent.StageOutline) {
+		if gappedDir == "" && r.Stage == "map" {
 			gappedDir = r.Directory
 		}
 		return r.Directory == gappedDir
 	}
-	backend := &generatetest.Backend{Version: "fixture", RunFunc: func(ctx context.Context, r agent.Request, n int) (agent.Result, error) {
+	backend := &generatetest.Backend{Version: "fixture", RunFunc: func(ctx context.Context, r agent.Request, _ int) (agent.Result, error) {
 		if generatetest.IsV2Stage(r.Stage) {
 			delay := map[string]time.Duration{"map": time.Second, "context": 500 * time.Millisecond, "overview": 500 * time.Millisecond}[r.Stage]
 			if delay == 0 {
@@ -637,36 +636,20 @@ func TestLocalAppBrowserFixture(t *testing.T) {
 				return agent.Result{}, ctx.Err()
 			case <-time.After(delay):
 			}
-			if gapped(r, r.Stage) && (r.Stage == "section-sec-rest" || r.Stage == "context") {
+			if gapped(r) && (r.Stage == "section-sec-rest" || r.Stage == "context") {
 				return agent.Result{Calls: 1}, errors.New("unavailable")
 			}
 			doc, e := generatetest.V2ReplyWith(r, true)
 			return agent.Result{Document: doc, Model: cfg.Model, Calls: 1, Tokens: 100, Usage: agent.Usage{Input: 60, Output: 40, CacheRead: 900}}, e
 		}
-		stage := generatetest.Stage(r)
-		delay := map[string]time.Duration{agent.StageOutline: time.Second, agent.StageDetails: 1500 * time.Millisecond, agent.StageContext: 500 * time.Millisecond}[stage]
-		if stage == "" {
-			delay = 3 * time.Second
-		}
+		// A review in one pass.
 		select {
 		case <-ctx.Done():
 			return agent.Result{}, ctx.Err()
-		case <-time.After(delay):
+		case <-time.After(3 * time.Second):
 		}
-		var answer generatetest.Answer
-		if gapped(r, stage) {
-			withoutRest := generatetest.WithoutSection("sec_rest")
-			answer = func(stage string, request agent.Request) (agent.Result, error, bool) {
-				if stage == agent.StageContext {
-					return agent.Result{Calls: 1}, errors.New("unavailable"), true
-				}
-				return withoutRest(stage, request)
-			}
-		}
-		result, e := generatetest.StagedReplies(answer)(ctx, r, n)
-		result.Model, result.Calls, result.Tokens = cfg.Model, 1, 100
-		result.Usage = agent.Usage{Input: 60, Output: 40, CacheRead: 900}
-		return result, e
+		doc, e := generatetest.Document(r.Directory, generatetest.TwoSections)
+		return agent.Result{Document: doc, Model: cfg.Model, Calls: 1, Tokens: 100, Usage: agent.Usage{Input: 60, Output: 40, CacheRead: 900}}, e
 	}}
 	// The stored conversations of the earlier Ask feature, read-only.
 	chats := &chat.Service{Registry: registry}

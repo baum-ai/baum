@@ -233,7 +233,7 @@ func (c Case) FreshBundle() (bundle.Bundle, error) {
 	}
 	b.Digest = c.Digest
 	if c.carried != nil && b.Previous != nil {
-		b.Previous.HunkRanges, b.Previous.Attachments = c.carried.HunkRanges, c.carried.Attachments
+		b.Previous.HunkRanges = c.carried.HunkRanges
 	}
 	return b, nil
 }

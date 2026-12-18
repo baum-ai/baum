@@ -414,8 +414,8 @@ type trackedBackend struct {
 	text bytes.Buffer
 }
 
-// ConcurrentCalls forwards the backend's agent.ConcurrentCaller, so a staged
-// review runs its details and context at once where the backend allows.
+// ConcurrentCalls forwards the backend's agent.ConcurrentCaller, so a
+// review runs its sections and context at once where the backend allows.
 func (b *trackedBackend) ConcurrentCalls() bool { return generate.ConcurrentCalls(b.CheckedBackend) }
 
 // KeepsSessions forwards the backend's agent.SessionKeeper, so the overview

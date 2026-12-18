@@ -41,7 +41,7 @@ const entry = (
 });
 const all = () => [
   entry("review", "reviews"),
-  entry("details", "reviews", { title: "Staged details" }),
+  entry("details", "reviews", { title: "Section details" }),
   entry("fix", "fixes"),
   entry("capture", "extraction"),
 ];
@@ -86,7 +86,7 @@ function RepositorySection() {
   return <RepositoryPrompts repository="acme/demo" prompts={prompts} />;
 }
 
-it("lists every prompt grouped, staged ones included, with its state", async () => {
+it("lists every prompt grouped, with its state", async () => {
   const list = all();
   list[0] = entry("review", "reviews", {
     custom_text: "mine",
@@ -111,7 +111,7 @@ it("lists every prompt grouped, staged ones included, with its state", async () 
   expect(review.textContent).toContain("Used by review");
   // A default prompt carries no label.
   expect(host.querySelector('[data-prompt="details"]')!.textContent).toBe(
-    "Staged detailsUsed by details",
+    "Section detailsUsed by details",
   );
 });
 

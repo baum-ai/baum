@@ -293,7 +293,7 @@ type Job struct {
 	// GET /api/jobs/{id}/draft serves the latest, which lives in memory only
 	// and is dropped, with this count, when the job ends. Zero has none.
 	Draft int `json:"draft,omitempty"`
-	// FailedSections are the sections a staged review published, or a
+	// FailedSections are the sections a review published, or a
 	// details job left, without their details, and ContextFailed says the
 	// review was published without its codebase context.
 	FailedSections []string  `json:"failed_sections,omitempty"`
@@ -352,7 +352,7 @@ type Queue struct {
 	// superseded marks the running details retries a review of a newer head
 	// replaced: their cancellation ends them as superseded.
 	superseded map[string]bool
-	// drafts holds the latest draft of each running staged review, by job.
+	// drafts holds the latest draft of each running review, by job.
 	drafts map[string]heldDraft
 	// draftTiles keeps the encoded tile view of each draft in drafts; an
 	// entry goes with its job's draft.
@@ -962,11 +962,6 @@ const ReasonNeedsClone = "needs_clone"
 // ReasonSignedOut is a backend failure whose provider refused the agent's
 // sign-in, which only signing in again in the agent fixes.
 const ReasonSignedOut = "signed_out"
-
-// ReasonPromptsChanged is a retry of a version's details that stood down
-// because the review prompts changed since the version: only generating the
-// review again uses them.
-const ReasonPromptsChanged = "prompts_changed"
 
 // ErrIsolationRequired is a direct generation that includes a fork or an
 // author without known write access, which needs its own confirmation.
@@ -1725,8 +1720,6 @@ func (q *Queue) worker() {
 					current.Reason = "internal"
 				case current.Reason == string(generate.CategoryBackend) && agent.SignInRejected(err):
 					current.Reason = ReasonSignedOut
-				case errors.Is(err, generate.ErrPromptsChanged):
-					current.Reason = ReasonPromptsChanged
 				}
 				var failure *generate.Error
 				if errors.As(err, &failure) {

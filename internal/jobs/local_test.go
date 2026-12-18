@@ -221,7 +221,7 @@ func TestProgressPricesTheReportedModelBeforeRedaction(t *testing.T) {
 }
 
 // A run in progress reports its usage as its calls report it, so its cost
-// and tokens show before it finishes, as a lower bound; a staged review's
+// and tokens show before it finishes, as a lower bound; a review's
 // concurrent runs each count.
 func TestProgressReportsUsageDuringARun(t *testing.T) {
 	var reports []Progress
@@ -328,10 +328,10 @@ func TestReviewTranscriptMarksEachCall(t *testing.T) {
 		}
 		return agent.Result{Calls: 1, Tokens: 10}, nil
 	}}, progress: func(p Progress) { reports = append(reports, p) }, transcript: func(e agent.TranscriptEntry) { kept = append(kept, e) }}
-	if _, err := b.Run(context.Background(), agent.Request{Stage: agent.StageOutline, Pass: 1}); err != nil {
+	if _, err := b.Run(context.Background(), agent.Request{Stage: "map", Pass: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Run(context.Background(), agent.Request{Stage: agent.StageDetails, Pass: 2}); err == nil {
+	if _, err := b.Run(context.Background(), agent.Request{Stage: "context", Pass: 2}); err == nil {
 		t.Fatal("the failed call succeeded")
 	}
 	var got []string
@@ -339,14 +339,14 @@ func TestReviewTranscriptMarksEachCall(t *testing.T) {
 		got = append(got, e.Kind+"|"+e.ID+"|"+e.Title+"|"+e.Status+"|"+e.Call)
 	}
 	want := []string{
-		"call|call-1|Outline|running|Outline",
-		"message||||Outline",
-		"tool|call-1/item_0|||Outline",
-		"call|call-1||completed|Outline",
-		"call|call-2|Details · repair 1|running|Details · repair 1",
-		"message||||Details · repair 1",
-		"tool|call-2/item_0|||Details · repair 1",
-		"call|call-2||failed|Details · repair 1",
+		"call|call-1|map|running|map",
+		"message||||map",
+		"tool|call-1/item_0|||map",
+		"call|call-1||completed|map",
+		"call|call-2|Codebase context · repair 1|running|Codebase context · repair 1",
+		"message||||Codebase context · repair 1",
+		"tool|call-2/item_0|||Codebase context · repair 1",
+		"call|call-2||failed|Codebase context · repair 1",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("transcript =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -437,7 +437,7 @@ func TestPreferencesChooseTheBackendAndModel(t *testing.T) {
 	}
 }
 
-// A job's tracked backend keeps the backend's answer to whether a staged
+// A job's tracked backend keeps the backend's answer to whether a
 // review's calls may run at once.
 func TestTrackedBackendForwardsConcurrentCalls(t *testing.T) {
 	backends := generate.DefaultBackendsFor(config.Config{})
@@ -809,33 +809,31 @@ func TestLocalWithoutAnAvailableCloneNeedsOne(t *testing.T) {
 	}
 }
 
-// A staged review's phase says which stage its calls write, in words, and
-// the sections stay the phase while the context is written beside them.
-func TestStagedReviewPhasesNameTheStage(t *testing.T) {
+// A tile review's phase is its level, and the sections stay the phase while
+// the context is written beside them.
+func TestReviewPhaseKeepsTheSectionsBesideTheContext(t *testing.T) {
 	var phases []string
 	started, release := make(chan struct{}), make(chan struct{})
 	b := &trackedBackend{Backend: &generatetest.Backend{RunFunc: func(_ context.Context, r agent.Request, _ int) (agent.Result, error) {
-		if r.Stage == agent.StageDetails {
+		if r.Stage == "section-a" {
 			close(started)
 			<-release
 		}
 		return agent.Result{Calls: 1}, nil
 	}}, progress: func(p Progress) { phases = append(phases, p.Phase) }}
-	if _, err := b.Run(context.Background(), agent.Request{Stage: agent.StageOutline}); err != nil {
-		t.Fatal(err)
-	}
+	b.step("Writing the sections")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = b.Run(context.Background(), agent.Request{Stage: agent.StageDetails})
+		_, _ = b.Run(context.Background(), agent.Request{Stage: "section-a"})
 	}()
 	<-started
-	if _, err := b.Run(context.Background(), agent.Request{Stage: agent.StageContext}); err != nil {
+	if _, err := b.Run(context.Background(), agent.Request{Stage: contextCall}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
 	<-done
-	want := []string{"Mapping the changes", "validating", "Writing the sections", "Writing the sections", "Writing the sections", "validating"}
+	want := []string{"Writing the sections", "Writing the sections", "Writing the sections", "Writing the sections", "validating"}
 	if !slices.Equal(phases, want) {
 		t.Fatalf("phases %q, want %q", phases, want)
 	}

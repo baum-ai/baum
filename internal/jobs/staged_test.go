@@ -77,7 +77,7 @@ func readDraft(t *testing.T, handler http.Handler, id string) (int, map[string]a
 	return recorder.Code, body
 }
 
-// The queue holds a running staged review's latest draft in memory and
+// The queue holds a running review's latest draft in memory and
 // serves it, with its count, until the job ends; then the draft is gone and
 // the job records what the review was published without.
 func TestQueueServesTheDraftUntilTheJobEnds(t *testing.T) {

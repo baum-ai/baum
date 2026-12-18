@@ -673,8 +673,6 @@ const jobReasons: Record<string, string> = {
   superseded: "A newer commit replaced it.",
   version_changed: "A newer review replaced this version, so its details weren't written.",
   nothing_to_retry: "Every section of this review already has its details.",
-  prompts_changed:
-    "The review prompts changed since this review was written. Regenerate the review.",
   // A job an older baum stopped for its daily spending cap, which is gone.
   daily_cap: "It stopped before it started.",
   draft: "The pull request became a draft.",

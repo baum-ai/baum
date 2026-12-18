@@ -30,37 +30,12 @@ type Prompts interface {
 	Instructions(ctx context.Context, backend string) (Prompt, error)
 }
 
-// StagedPrompts supplies the instructions of a staged review
-// (Generator.StagedReview).
-type StagedPrompts interface {
-	// StagedInstructions returns the staged review instructions for a
-	// backend. The loop ignores Version and Digest, as it does a Prompt's.
-	StagedInstructions(ctx context.Context, backend string) (StagedPrompt, error)
-}
-
-// StagedPrompt is one immutable set of staged review instructions for one
-// backend. Every stage's prompt starts with the same prefix, Shared followed
-// by the input bundle and the source excerpts; the stage's own instructions
-// (Outline, Details or Context, each ending with the backend's submit text)
-// and what it is given follow. Within a stage, its repairs reuse the cached
-// prefix. Across stages a provider probably caches nothing, since each
-// stage's schema (a StructuredOutput tool or --json-schema) comes before the
-// prompt in what it caches; the evaluation measures it. Digest identifies
-// all the texts together.
-type StagedPrompt struct {
-	Version, Digest string
-	Shared          string
-	Outline         string
-	Details         string
-	Context         string
-}
-
 // ReviewV2Prompts supplies the instructions of a baum.review/2 generation
 // (agent/orchestrate): the map, the section and context agents, the tile
 // agents and the overview.
 type ReviewV2Prompts interface {
 	// ReviewV2Instructions returns the texts for a backend. Version and
-	// Digest are recorded with the version, as a staged prompt's are.
+	// Digest are recorded with the version.
 	ReviewV2Instructions(ctx context.Context, backend string) (ReviewV2Prompt, error)
 }
 

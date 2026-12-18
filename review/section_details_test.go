@@ -143,24 +143,3 @@ func TestCompleteCarriesAnObsoleteSectionWithFailedDetails(t *testing.T) {
 		t.Fatalf("completed document rejected: %v", findings)
 	}
 }
-
-// Only a live draft holds pending details: before a version is published or
-// saved every pending section becomes failed, and nothing else changes.
-func TestFailPendingDetails(t *testing.T) {
-	doc := storedExample(t)
-	sections := doc["sections"].([]any)
-	withoutDetails(sections[0].(map[string]any), sectionDetailsPending, true)
-	withoutDetails(sections[1].(map[string]any), sectionDetailsFailed, false)
-	draft, err := json.Marshal(doc)
-	checkNoError(t, err)
-	got := mustDecode(t, FailPendingDetails(draft))
-	sections[0].(map[string]any)["details"] = sectionDetailsFailed
-	checkEqual(t, doc, got)
-	if findings := validateStored(t, got, nil); findings != nil {
-		t.Fatalf("published draft rejected: %q", findings)
-	}
-	// A document without pending details is returned as it is.
-	for _, unchanged := range []string{`{"sections":[{"id":"sec_a","details":"failed"}]}`, "not json"} {
-		checkEqual(t, unchanged, string(FailPendingDetails([]byte(unchanged))))
-	}
-}

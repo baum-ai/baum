@@ -447,7 +447,7 @@ unit with a pull request the review index lists (open or saved), so the
 app's lists and pages take units as groups and the list does not grow with
 all history.
 
-A new review of a pull request, tile or staged, reads the units it is in
+A new review of a pull request reads the units it is in
 (`assemble.UnitContext`), so its overview can say how the pull request fits
 the larger work. A pull request in no unit gets the same prompt as without
 units, and only the lookup of its units:
@@ -460,10 +460,7 @@ units, and only the lookup of its units:
   extracted are scoped first (`decisionlog.SessionScoper.EnsureUnits`), so a
   new session's pull request is in its unit, and the units are scoped again
   so a pull request linked to a session later joins it; a session with a
-  stored scope costs no extraction. A staged review reads it before its outline, its first
-  stage, and only the outline reads it; it waits at most 10 seconds
-  (`generate.StagedUnitWait`), and the read ends two seconds sooner with what
-  it has. Scoping the sessions is waited for at most 3 seconds and goes on
+  stored scope costs no extraction. Scoping the sessions is waited for at most 3 seconds and goes on
   in the background, so a pull request whose session was never scoped may be
   in its unit only from its next review; each unit's Linear issues are read
   for at most 2 seconds, then marked not read. A part that cannot be read is

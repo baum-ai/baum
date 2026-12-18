@@ -36,7 +36,7 @@ func (p TilesPrompts) TileAnalysisInstructions(_ context.Context, backend string
 	}
 	out := agent.TileAnalysisPrompt{
 		Version: TilesVersion, Fill: tilesFill,
-		FillSubmit: stagedSubmitting + "\n" + strings.ReplaceAll(submit, "{part}", "the tile's answer"),
+		FillSubmit: levelSubmitting + "\n" + strings.ReplaceAll(submit, "{part}", "the tile's answer"),
 	}
 	digest := sha256.New()
 	for _, text := range []string{out.Fill, out.FillSubmit} {

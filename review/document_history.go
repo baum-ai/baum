@@ -1,7 +1,6 @@
 package review
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -236,40 +235,6 @@ func failPendingDetails(section map[string]any) {
 	if section["details"] == sectionDetailsPending {
 		section["details"] = sectionDetailsFailed
 	}
-}
-
-// FailPendingDetails returns the document with every section whose details
-// are still being written (pending) marked as failed. Only a live draft
-// holds pending details: a host applies this before it publishes or saves a
-// version. The document is returned unchanged when no section is pending or
-// it cannot be read as an object with sections.
-func FailPendingDetails(document []byte) []byte {
-	if !bytes.Contains(document, []byte(`"`+sectionDetailsPending+`"`)) {
-		return document
-	}
-	// Numbers stay as written, so nothing but the states changes meaning.
-	decoder := json.NewDecoder(bytes.NewReader(document))
-	decoder.UseNumber()
-	var root map[string]any
-	if decoder.Decode(&root) != nil {
-		return document
-	}
-	sections, _ := root["sections"].([]any)
-	changed := false
-	for _, value := range sections {
-		if section, ok := value.(map[string]any); ok && section["details"] == sectionDetailsPending {
-			section["details"] = sectionDetailsFailed
-			changed = true
-		}
-	}
-	if !changed {
-		return document
-	}
-	encoded, err := json.Marshal(root)
-	if err != nil {
-		return document
-	}
-	return encoded
 }
 
 func previousSections(previous *bundlepkg.PreviousVersion) ([]any, error) {

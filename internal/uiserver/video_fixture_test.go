@@ -871,15 +871,14 @@ func TestLocalAppVideoFixture(t *testing.T) {
 	client := github.New(cfg.ResolveGitHubToken, github.Options{Transport: videoGitHub(pulls)})
 	// Reviews are already current for every head; a regenerated one takes
 	// a few seconds, as in the browser fixture.
-	backend := &generatetest.Backend{Version: "fixture", RunFunc: func(ctx context.Context, r agent.Request, n int) (agent.Result, error) {
+	backend := &generatetest.Backend{Version: "fixture", RunFunc: func(ctx context.Context, r agent.Request, _ int) (agent.Result, error) {
 		select {
 		case <-ctx.Done():
 			return agent.Result{}, ctx.Err()
 		case <-time.After(time.Second):
 		}
-		result, e := generatetest.StagedReplies(nil)(ctx, r, n)
-		result.Model, result.Calls, result.Tokens = cfg.Model, 1, 100
-		return result, e
+		doc, e := generatetest.Document(r.Directory, generatetest.TwoSections)
+		return agent.Result{Document: doc, Model: cfg.Model, Calls: 1, Tokens: 100}, e
 	}}
 	index := &reviewindex.Service{Registry: registry, Discovery: disc}
 	paths := daemon.Paths{State: state, Socket: filepath.Join(state, "daemon.sock")}

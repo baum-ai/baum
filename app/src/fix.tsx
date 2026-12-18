@@ -51,8 +51,8 @@ export const phases: Record<string, string> = {
  *  to the daemon, or refused with the reason in words. */
 export type FixState = { starting: boolean; error: string };
 
-/** The steps of a review job the daemon names by a word, in words; a staged
- *  or tile review names its other steps in words itself. */
+/** The steps of a review job the daemon names by a word, in words; a tile
+ *  review names its other steps in words itself. */
 const reviewPhases: Record<string, string> = {
   assembling: "Gathering the evidence",
   validating: "Checking what the agent wrote",

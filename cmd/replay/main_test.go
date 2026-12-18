@@ -30,7 +30,7 @@ func TestFlagsAreChecked(t *testing.T) {
 		"no dataset":        {nil, "--dataset"},
 		"not a dataset":     {[]string{"--dataset", t.TempDir()}, "not a replay dataset"},
 		"resume no name":    {[]string{"--dataset", dir, "--resume"}, "--resume needs --name"},
-		"override syntax":   {[]string{"--dataset", dir, "-prompt-override", "review-staged-outline"}, "<id>=<file>"},
+		"override syntax":   {[]string{"--dataset", dir, "-prompt-override", "review-map"}, "<id>=<file>"},
 		"seed":              {[]string{"--dataset", dir, "--shuffle-seed", "x"}, "--shuffle-seed"},
 		"empty selection":   {[]string{"--dataset", dir, "--dry-run", "--case", "a", "--split", "calibration"}, "cannot be combined"},
 		"positional value":  {[]string{"--dataset", dir, "--with-images", "false", "--limit", "3", "--dry-run"}, `unexpected argument "false"`},

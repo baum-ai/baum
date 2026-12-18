@@ -228,7 +228,7 @@ func (q *Queue) Handler() http.Handler {
 		}
 		respond(w, v)
 	})
-	// draft serves a running staged review's latest draft: masked and
+	// draft serves a running review's latest draft: masked and
 	// completed like a version, with the sections still being written
 	// pending, and never a version. A job without one, or ended, is 404.
 	// Only the exact value tiles=1 answers as GET /api/tiles does (the draft

@@ -1758,14 +1758,7 @@ export function DetailsRetryNotices({
       {retry.error ? <Alert>{retry.error}</Alert> : null}
       {retry.outcome && retry.job ? (
         <div className="local-job-outcome">
-          {retry.job.reason === "prompts_changed" ? (
-            // Only a new review uses the new prompts.
-            <Alert>
-              {jobReasonText(retry.job.reason)} {regenerate}
-            </Alert>
-          ) : (
-            <GenerationOutcome job={retry.job} compact />
-          )}
+          <GenerationOutcome job={retry.job} compact />
           <Button variant="secondary" size="compact" onClick={retry.dismiss}>
             Dismiss
           </Button>

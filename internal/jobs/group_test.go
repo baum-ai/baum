@@ -931,7 +931,7 @@ func TestUnitReviewKeepsMergedAndLeavesOutClosedPullRequests(t *testing.T) {
 }
 
 // A job that failed says why in its own words: the agent signed out while
-// mapping, or a details retry whose prompts changed since the version.
+// mapping.
 func TestJobFailureReasons(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -939,7 +939,6 @@ func TestJobFailureReasons(t *testing.T) {
 		want string
 	}{
 		{"signed out", &generate.Error{Category: generate.CategoryBackend, Err: errors.New("the pull request could not be mapped: " + agent.ProviderRejectedReason("authentication_error") + ": Invalid API key")}, ReasonSignedOut},
-		{"prompts changed", &generate.Error{Category: generate.CategoryInput, Err: generate.ErrPromptsChanged}, ReasonPromptsChanged},
 		{"other input", &generate.Error{Category: generate.CategoryInput, Err: errors.New("unpacking the checkout")}, "input"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

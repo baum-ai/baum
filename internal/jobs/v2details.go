@@ -14,8 +14,7 @@ import (
 )
 
 // completeV2Details writes again the failed sections of a baum.review/2
-// version, p.Version, and updates it in place, as completeDetails does a
-// staged one's. The levels run over the version itself as the previous
+// version, p.Version, and updates it in place (completeDetails). The levels run over the version itself as the previous
 // version, so its complete sections are reused without a call
 // (orchestrate.Run.Previous) and only its failed ones are written, with the
 // map and the overview. Only those sections, and the tiles they own, are

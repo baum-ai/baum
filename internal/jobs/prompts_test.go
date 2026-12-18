@@ -99,10 +99,9 @@ func TestReviewWithoutCustomPromptsIsUnmarked(t *testing.T) {
 	registry, clone := registeredClone(t)
 	_, before := runReview(t, registry, clone.Repository)
 	setOverride(t, registry, clone.Repository, prompt.IDFix, "FIX-ONLY-MARKER")
-	setOverride(t, registry, clone.Repository, prompt.IDReviewStagedShared, "STAGED-ONLY-MARKER")
 	setOverride(t, registry, clone.Repository, prompt.IDReviewGroup, "GROUP-ONLY-MARKER")
 	requests, after := runReview(t, registry, clone.Repository)
-	if requestsMention(requests, "STAGED-ONLY-MARKER") || requestsMention(requests, "GROUP-ONLY-MARKER") || after.PromptSource != "" || after.PromptVersion != before.PromptVersion || strings.HasSuffix(after.PromptVersion, prompt.CustomSuffix) {
+	if requestsMention(requests, "FIX-ONLY-MARKER") || requestsMention(requests, "GROUP-ONLY-MARKER") || after.PromptSource != "" || after.PromptVersion != before.PromptVersion || strings.HasSuffix(after.PromptVersion, prompt.CustomSuffix) {
 		t.Fatalf("%q %q (was %q)", after.PromptVersion, after.PromptSource, before.PromptVersion)
 	}
 }

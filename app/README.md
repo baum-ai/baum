@@ -1467,8 +1467,7 @@ Pull request, Review time, Review and Status columns. The pull requests of a
 repository without a local clone are listed from discovery (its entries have
 `needs_clone` and no clone); a review needs a local clone. Risk is the latest
 saved review's score as a coloured pill (a lower bound reads `≥`). Review time
-is that review's reading estimate in whole minutes. For staged PR reviews,
-it counts prose at 400 words a minute, rounded up within 1–240 minutes;
+is that review's reading estimate in whole minutes. It counts prose at 400 words a minute, rounded up within 1–240 minutes;
 code excerpts add no time. Review is GitHub's review
 decision with a count of unresolved threads beside it. Status combines checks
 and merge state into the one that stands first between the pull request and
@@ -2541,7 +2540,7 @@ limit. An entry may also carry `invalid` and `invalid_reason`: a stored text tha
 no longer passes validation after an upgrade, which jobs skip.
 
 **Settings › Prompts** (`PromptsSection`, `src/prompt-editor.tsx`) lists every
-prompt, staged review ones included, under Reviews, Fixes and Data extraction.
+prompt under Reviews, Fixes and Data extraction.
 Each row is one button, with no buttons of its own: a chevron, its title and what
 uses it, and on the right only what sets it apart from the default, a **Custom**
 pill and "Unsaved changes". A problem is spelled out on the row in the caution

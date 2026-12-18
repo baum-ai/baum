@@ -315,8 +315,7 @@ hidden by default and can be revealed with “View obsolete changes.”
 The document's `summary.recommendation` follows the Summary's overview as a
 normal section labelled with the decision (Approve, Look first or Request changes),
 its one sentence, and a chip for each ref
-that names a section, risk, evidence or decision the document has (a staged
-review's refs are section IDs). A chip opens the section and scrolls to the
+that names a section, risk, evidence or decision the document has. A chip opens the section and scrolls to the
 item, opening a disclosure that holds it; a ref the document does not have is
 left out. It speaks of the code and the decisions in it, never of CI, which the
 Details tab's live checks report. A document without the key, or with null,

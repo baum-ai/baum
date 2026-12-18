@@ -92,8 +92,8 @@ type Manifest struct {
 	MaxCostUSD         float64        `json:"max_cost_usd"`
 	PriceVersion       string         `json:"price_version,omitempty"`
 	// Generator and GeneratorSettings are the generator's name and its
-	// description (Generator.Describe): staged, reuse, prompt version and
-	// digest, prompt override hashes for the review generator.
+	// description (Generator.Describe): reuse, prompt version and digest,
+	// prompt override IDs for the review generator.
 	Generator         string         `json:"generator"`
 	GeneratorSettings map[string]any `json:"generator_settings"`
 	// Chain says the run replayed pull requests' revisions in order.

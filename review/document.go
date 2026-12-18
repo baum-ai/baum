@@ -34,12 +34,8 @@ type DocumentValidator struct {
 	Revision string
 	strict   map[string]any
 	authored authoredView
-	// staged is the authored contract of a document a staged generator
-	// assembles (stagedContract): a section may lack its details and the
-	// summary its context.
-	staged authoredView
-	full   *jsonschema.Resolved
-	items  *sectionItemSchemas
+	full     *jsonschema.Resolved
+	items    *sectionItemSchemas
 }
 
 // authoredView is one authored contract with its resolved schemas: the whole
@@ -132,14 +128,6 @@ func newDocumentValidator() (*DocumentValidator, error) {
 	if err != nil {
 		return nil, err
 	}
-	stagedTree, err := stagedContract(contract)
-	if err != nil {
-		return nil, err
-	}
-	staged, err := resolveAuthoredView(stagedTree)
-	if err != nil {
-		return nil, fmt.Errorf("staged review contract: %w", err)
-	}
 	lenient, err := lenientContract(contract)
 	if err != nil {
 		return nil, err
@@ -160,7 +148,7 @@ func newDocumentValidator() (*DocumentValidator, error) {
 		return nil, err
 	}
 	revision := defs["schemaRevision"].(map[string]any)["const"].(string)
-	return &DocumentValidator{Schema: modelSchema, Revision: revision, strict: contract, authored: authored, staged: staged, full: full, items: items}, nil
+	return &DocumentValidator{Schema: modelSchema, Revision: revision, strict: contract, authored: authored, full: full, items: items}, nil
 }
 
 // resolveAuthoredView resolves an authored contract as a whole, a section of

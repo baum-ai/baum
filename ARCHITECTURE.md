@@ -331,63 +331,14 @@ schema derived from it for a model (`ModelSchema`, Codex's strict schema)
 leave it out and require an object summary, exactly as before the state
 existed, so an authored section that carries it is a validation finding.
 `pending` belongs to a live draft only: a host never publishes or saves a
-version with it, and turns any section still pending into `failed` first
-(`review.FailPendingDetails`). A section the next version drops keeps
+version with it, and turns any section still pending into `failed` first.
+A section the next version drops keeps
 `failed` and turns `pending` into `failed`, since nothing will write its
 details; the viewer shows an obsolete section without details as
 "Details unavailable", with no retry. After a rollback to a release without
 the state, a desktop daemon fails stored validation and refresh of a local
 document that carries `details` or the `incomplete_sections` limitation;
 the hosted service never stores either, so a hosted rollback is unaffected.
-
-A staged review (`agent.Generator.StagedReview`) is written in parts, and
-`review` holds everything it validates them with, so no rule has a second
-copy:
-
-- **Stage schemas.** `OutlineSchema`, `DetailsSchema(kinds)` and
-  `ContextSchema` project the model schema (`ModelSchema`): the outline keeps
-  the document's `schema`, `summary` (every model-written field but
-  `context` and `review_minutes`), `relations` and, per section, `id`,
-  `title`, `kind`, `hunks` and `assessment`; the details are
-  `{"sections": [...]}` with each section's `id`, `summary`, `attention`,
-  `risks`, `evidence` and `blocks`; the context is
-  `{"context": ...}`. Each property is the model schema's own, rules naming
-  a dropped property go, and so do unreachable definitions.
-- **The staged contract**: the strict authored contract, except that a
-  section may carry the `details` state (with a null summary, a null
-  attention and no evidence or blocks) and the summary may lack its
-  context. `PrepareStaged` and `CompleteStaged` are `Prepare` and
-  `CompleteWithPrompt` under it; the one-pass contract is unchanged.
-- **Parts.** `PrepareOutline` keeps the outline fields, gives every section
-  pending details, applies the whole-document rules (schema, hunk and
-  section IDs, at most one mechanical section) plus one of its own (every
-  logical section with hunks has an assessment), and puts the previous
-  version's sections first in their order, as completion would.
-  `PrepareSectionDetails` merges one section's details into that outline and
-  validates the whole document, every other section still pending, so each
-  finding is the section's own. `PrepareContext` does the same for the
-  context. `AssembleStaged` builds a draft (sections not written are
-  `pending`, or `failed` once they failed) or the final document (no
-  `pending`, and the reading time set).
-- **Reuse.** `ReusableSectionDetails` returns, for each outline section
-  whose hunk IDs are those of the previous version's section with the same
-  ID, that section's previous details, when they were complete (no
-  `details` state): its summary, attention, active risks without their
-  lifecycle fields, evidence and blocks. A mitigated risk is left
-  out, so completion keeps it mitigated. The generator validates what it
-  reuses like model output and sends a section it rejects to the model.
-  Nothing is reused when the bundle offers an image the previous version
-  was not offered (`NewImages`, against `PreviousVersion.Attachments` from
-  its `index.attachments`): only the details stage opens and places images,
-  and images often arrive after the code, as a session is linked later.
-- **Reading time.** `ReviewMinutes` replaces the model's estimate in a
-  staged review: the words of the overview (text, attention, review
-  exchange, release note, breaking change), the context, and each section's
-  title, summary, attention, behaviour steps (title, text, before, after,
-  question), risks, evidence (claim, detail, expects) and decisions (title,
-  text, rationale, trigger, rejected alternative, evidence) at 400 words a
-  minute, rounded up and kept within 1 to 240. Code excerpts add no time.
-  A one-pass review keeps the model's estimate.
 
 ### Validation and derivation
 
@@ -421,28 +372,16 @@ copy:
 - `summary.recommendation` (`null`, or a `decision` of `approve`,
   `look_first` or `request_changes` with a `text` and `refs`) is optional in
   the stored schema, for documents generated before it existed, and required
-  (null allowed) in the authored contract and the model schema. The outline
-  stage writes it, so it survives into the assembled and stored document;
-  refresh never adds or changes it. `summary.review_exchange.summary` may be
+  (null allowed) in the authored contract and the model schema. It survives
+  into the stored document; refresh never adds or changes it. `summary.review_exchange.summary` may be
   null, for a pull request nobody has reviewed.
 - Prose rules (`prose_rules.go`) run on newly authored documents only, and
   their findings go back to the model through the repair loop. The public
   prompts (`agent/prompt`) state the same rules up front, so a repair is the
   exception. `ValidateStored`
   and `Refresh` never apply them, so a stored review is never rejected or
-  rewritten for them. Which rules run depends on what is being prepared:
-  a one-pass document (`Validate`, `Prepare`) gets all of them; a staged
-  outline (`PrepareOutline`) gets them with prose and recommendation refs
-  limited to section IDs, because no risk, evidence or decision exists yet
-  ("the outline can cite only section IDs; cite the section"); a section's
-  details (`PrepareSectionDetails`) are checked without the outline around
-  them (summary, section title and assessment belong to the outline, which a
-  details reply cannot change), citing their own items and any section; details a previous version wrote
-  (`PrepareReusedSectionDetails`) get the wording rules but no identifier is
-  resolved against the bundle, since a check or hunk of an earlier head does
-  not exist now and the section would be rewritten on every push; the context
-  stage and the final assembly (`PrepareStaged`, `CompleteStaged`) apply none, since each
-  part was checked when it was written or accepted.
+  rewritten for them. A newly authored document (`Validate`, `Prepare`)
+  gets all of them.
 - A host that writes the summary's review exchange itself, as a stack review
   does from its members' exchanges, uses `PrepareHostExchange` and
   `CompleteWithPromptHostExchange`: the model never sees that field, so no
@@ -644,7 +583,7 @@ and an added tile's fill is checked against its diff (`library.DiffOf`). It
 has two parts.
 
 - **The substrate**, in the same shapes as `baum.review/1`, so scoring,
-  refresh, staged details and history work on the same fields: the review
+  refresh, section details and history work on the same fields: the review
   header, `facts` (the pull request's title, author, authorship, review
   exchange and reading time), `stack`, `stats`, `index`, `agent_reviews`,
   `unassigned_hunks`, `recommendation` and `risk_score`, then `changes` (each
@@ -2632,16 +2571,14 @@ prompts used came from: `repository` when any did, `global` when only global
 ones did, absent when every prompt was built in. The daemon's jobs use the
 prompts resolved for the repository (repository, then global, then built in);
 replay opens no registry and uses the built-in prompts unless given
-`--prompt-override`. The replaceable review prompts are the four of a staged
-review, the six of a tile review (`review-v2-shared`, `review-map`,
-`review-section`, `review-context-v2`, `review-tile` and `review-overview`),
-the On change check's (`review-triage`, see "Automatic generation") and the
-unit text (`review-group`), which a review of several pull requests (a review
-group's or a review unit's) adds after the staged review's shared text; the
-one-pass review
-prompt (`prompt.Prompts`) is not replaceable, as no job writes one pull
-request's review in one pass. A retry of a staged review's details refuses to run when the
-prompts' digest differs from the saved version's `prompt_digest`. The local app
+`--prompt-override`. The replaceable review prompts are the six of a tile
+review (`review-v2-shared`, `review-map`, `review-section`,
+`review-context-v2`, `review-tile` and `review-overview`), the On change
+check's (`review-triage`, see "Automatic generation") and the unit text
+(`review-group`), which a review of several pull requests (a review group's
+or a review unit's) adds after the tile review's shared text; the one-pass
+review prompt (`prompt.Prompts`) is not replaceable, as no job writes one pull
+request's review in one pass. The local app
 edits the overrides through `api/settings/prompts` and
 `api/repositories/{owner}/{name}/prompts` (see the app README, Settings ›
 Prompts) and shows `prompt_source` beside a review version.
@@ -2658,18 +2595,16 @@ embedded with `go:embed`.
 and fails for any other backend. A host may supply another implementation; the
 hosted service does, with its private prompts. `StaticPrompts` is a fixed
 implementation for tests and simple hosts. The prompt is per backend because
-each backend submits its result differently. `UnitPrompts` is the staged
-prompt of a review of several pull requests, a review group's or a review
-unit's (`unit-review-public-v5`): the staged review's prompts with
-`review-unit-public-v2.md` after the shared text, which says how its bundle,
-per-member checkout and `members.json` differ, what the review leads with,
-that it is about as long as one pull request's review, and how a section reuses a member's saved section (see "Review groups").
+each backend submits its result differently.
 
 A tile review takes its instructions through `ReviewV2Prompts`; the module's
 `prompt.V2Prompts` (`review-v2-public-v18`) embeds the shared text and one
 text per level (`review-map-v3.md`, `review-section-v4.md`,
 `review-context-v3.md`, `review-tile-v2.md` with a part per native type, and
-`review-overview-v4.md`). The shared text asks for a review whose length
+`review-overview-v4.md`). `prompt.V2UnitPrompts` (`V2UnitVersion`) adds
+`review-unit-v2.md` after the shared text for a review of several pull
+requests, a review group's or a review unit's (see "Review groups"). The
+shared text asks for a review whose length
 follows the size and risk of the change. A brief (one section of at most
 60 changed lines at level 1 or 2) usually needs fewer than 100 words, with
 "Where this fits" as its area alone. A short summary leads with
@@ -2697,20 +2632,6 @@ which part of the larger work this is, name a sibling only for what it
 changes for the reader, and use nothing the units do not say. A library tile's fill opens with
 `review-tiles-fill-public-v1.md` (`prompt.TilesPrompts`, version
 `review-tiles-public-v1`), which is built in and not replaceable.
-
-A staged review (used for reviews of several pull requests) takes its instructions through `StagedPrompts`, whose
-`StagedInstructions(ctx, backend)` returns a `StagedPrompt`: `Shared` and
-one text per stage (`Outline`, `Details`, `Context`), with a `Version` and a
-`Digest` covering them all. The module's `prompt.StagedPrompts`
-(`review-staged-public-v9`) embeds `review-shared-public-v1.md` (the stages
-and what each writes, so none repeats another, plus the ground rules,
-inputs, checks, anchors, writing and calibration of `review-public-v6.md`)
-and `review-outline-public-v1.md`, `review-details-public-v1.md` and
-`review-context-public-v1.md`, which carry the v6 rules for the parts each
-stage writes, name the stage's own schema file and end with a "Submitting"
-heading under which the backend's submit block goes, as for `Prompts`.
-`prompt.UnitPrompts` appends `review-group-public-v1.md` for reviews of several
-pull requests.
 
 The loop owns the rest of what a run sends:
 
@@ -2828,112 +2749,6 @@ exactly as the hosted worker does: `ReasonValidationRejected`, the document
 withheld and only its masked copy kept. They are for hosts to call, including
 the local CLI (not yet wired); today only the hosted worker calls them.
 
-### Staged review
-
-```go
-outcome, document, err := generator.StagedReview(ctx, agent.StagedRun{
-	Run: agent.Run{Bundle: b, EncodedBundle: encoded, Directory: dir,
-		Budgets: budgets},
-	Prompts: prompt.StagedPrompts{}, Progress: onProgress})
-completed, findings := validator.CompleteStaged(document, b, dir, outcome.Model, version, now)
-```
-
-`StagedReview` writes a review in three stages so a reader sees part of it
-sooner and a failure loses less. `Generate` is unchanged and still writes a
-review in one pass. A review of several pull requests is staged too; its
-host fills the stack and the sections' members into each draft and the
-document (see "Review groups"). Each stage is a `RunTask` task in the same run directory,
-labelled with its name (`Task.Label`), so its schema and rejected replies
-are `schema-outline.json`, `rejected-details-1.json` and so on, and the
-stage prompts name their own file. Every stage's prompt starts with the
-same prefix (the shared instructions, the bundle and the source excerpts),
-followed by the stage's instructions, the accepted outline (for the later
-stages) and, on a repair, the rejected part and its findings; a repair
-resends the prefix, which its stage's earlier call has cached, and nothing
-the stage did not write. Across stages the prefix probably does not hit the
-provider's cache: each stage's schema (the `StructuredOutput` tool, Claude
-Code's `--json-schema`, Codex's output schema) comes before the prompt in
-what the provider caches, and it differs per stage. The evaluation after
-the daemon wiring measures it; if it matters, the follow-up is one schema
-shared by the stages and a cache breakpoint after the prefix.
-
-The details and the context run at the same time only when the backend
-reports that its calls may share the run directory
-(`agent.ConcurrentCaller`): Claude Code's `User` profile (the schema goes on
-the command line), Codex's `Local` profile (a temporary schema directory per
-call) and the Anthropic API backend (HTTP and read-only tools). Claude
-Code's `Isolated` profile shares one `HOME` and config directory under the
-run directory, Codex's `Container` profile writes the output schema into the
-shared `CODEX_HOME`, and Cursor's per-workspace state is not known to be
-safe, so they run the details first and then the context, which is skipped
-when no section has its details. A host that wraps a backend must forward
-`ConcurrentCalls` for it to apply.
-
-1. **Outline**, first: the overview and each section's `id`, `title`,
-   `kind`, `hunks` and `assessment`, with little or no reading of files.
-   `review.PrepareOutline` validates it, and a repair resends only the
-   outline and its findings. A failed outline fails the run as `Generate`
-   fails (`ReasonValidationRejected` with the rejected outline, or the
-   error).
-2. **Section details**, once the outline is accepted. A section whose hunks
-   are unchanged since a previous version with complete details keeps those
-   (`review.ReusableSectionDetails`) and is not sent, unless the bundle
-   offers an image that version was not offered. The model writes the
-   rest in one call; each section is validated on its own
-   (`review.PrepareSectionDetails`), and a repair sends only the sections
-   still failing, each with its rejected details and its findings, and
-   cannot reactivate a risk the section's first details left out
-   (`review.PreserveSectionRiskOmissions`). A section still invalid after
-   `MaxRepairAttempts`, or never reached because the stage ended early (a
-   spent budget, a provider failure), is published with `details: "failed"`
-   and its outline. If no section ends with its details (none written and
-   none reused), the run fails as a one-pass run would; a regeneration that
-   reuses some sections succeeds even if every section sent fails.
-3. **Context**, with or after the details: `summary.context`, with
-   the reading the context rules ask for (`review.PrepareContext`). If it
-   fails, after its repairs or with any error, the document has no context
-   and the run still succeeds.
-
-The result is `review.AssembleStaged`'s final document (complete sections,
-failed ones without details, the context when written, and
-`summary.review_minutes` from `review.ReviewMinutes`, which no model
-writes), checked with `review.PrepareStaged`; it never holds `pending`. A
-host completes it with `CompleteStaged` where it completes `Generate`'s
-document with `CompleteWithPrompt`, after `RedactStagedOutput` (where it
-calls `RedactOutput`) and `RejectSecrets`: each stage's outcome carries its
-own findings, rejected part, model and diagnostics, and
-`RedactStagedOutput` masks them, and each stage's reason, as `RedactOutput`
-masks the run's. One identifier pass masks every reply of every stage
-before anything is built from it, so its
-counts cover the run; a secret masked in a closed value during the outline
-skips the later stages, since the host rejects the run anyway.
-
-`StagedRun.Progress` is told of each stage result as it lands (the outline
-accepted, each section's details written, reused or failed, the context
-written or failed) with `AssembleStaged`'s draft so far, in which sections
-not yet written are `pending`; calls come one at a time from the stages'
-goroutines. A host completes a draft with `CompleteStaged` to show it, and
-never stores one with `pending`.
-
-**Budgets.** The outline has a quarter of the run's calls and tokens (at
-least one of each). What it leaves goes two thirds to the details (at least
-one call while any remains) and the rest to the context, or all to the
-context when every section was reused, so the stages never spend more than
-the run's budgets together. `MaxProviderAttempts`, `MaxRepairAttempts`,
-`StallTimeout` and `ToolTimeout` apply per stage and per call as in
-`Generate`, and the host's wall clock covers the whole run. A stage whose
-share is spent fails with `GenerationBudgetExceededReason`, with the
-consequences above.
-
-**Outcome.** `StagedOutcome` embeds the run's `Outcome`, with the calls,
-tokens, attempts, repairs, usage, accounting, diagnostics (at most 512) and
-sessions of every stage summed, and has each stage's own `StageOutcome`:
-its outcome, with its reason when it failed even if the run went on, and
-for the details stage the sections written, reused and failed. Each stage
-records the backend session of its call; the details stage's is its first
-pass, the one that wrote most of the document, and it is the run's
-`SessionID` (the outline's when nothing was sent to the details stage).
-
 ### Tasks
 
 ```go
@@ -2962,15 +2777,23 @@ model wrote. A host masks the outcome with `RedactTaskOutput`, which is
 included, is free text, and none is a closed value. A task with a `Label`
 (lowercase letters, digits and dashes) writes `schema-<label>.json` and
 `rejected-<label>-N.json` instead (`TaskSchemaFile`), so tasks running in
-one directory at once, such as a staged review's stages, keep their own
-files; without one the names are unchanged.
+one directory at once, such as a tile review's calls, keep their own files;
+without one the names are unchanged.
+
+Calls run at the same time over one run directory only when the backend
+reports that they may (`agent.ConcurrentCaller`): Claude Code's `User`
+profile (the schema goes on the command line), Codex's `Local` profile (a
+temporary schema directory per call) and the Anthropic API backend (HTTP and
+read-only tools). Claude Code's `Isolated` profile shares one `HOME` and
+config directory under the run directory, Codex's `Container` profile writes
+the output schema into the shared `CODEX_HOME`, and Cursor's per-workspace
+state is not known to be safe, so they run one call at a time. A host that
+wraps a backend must forward `ConcurrentCalls` for it to apply.
 
 ### Tiles in the pipeline
 
-`generate.Options.V2` turns tile reviews on for a new review of one pull
-request (a review group, a stack and a details retry of a `baum.review/1`
-version keep `baum.review/1`). The run writes a `baum.review/2` document in
-the levels of `agent/orchestrate` instead of the staged review:
+`generate.Options.V2` makes a new review a tile review: the run writes a
+`baum.review/2` document in the levels of `agent/orchestrate`:
 
 1. **The map.** One call groups the hunks into sections, judges each
    section's level and plans at most eight tiles, choosing from the native
@@ -3076,11 +2899,11 @@ A `baum.review/1` version stored before tile reviews became the default
 may carry a composition (`baum.composition/2`, see "Review view"), which the
 tile routes still read (`tileview.Serve`).
 
-Every new review of a single pull request, manual or automatic, is written
-as a `baum.review/2` tile review in levels (`generate.Options.V2`). The job's
-phase follows the levels (`Step`: "Mapping the pull request" and so on).
-Reviews of several pull requests (groups and review units) still run the
-staged `baum.review/1` pipeline (`prompt.UnitPrompts`).
+Every new review, of a single pull request or of several (groups and review
+units), manual or automatic, is written as a `baum.review/2` tile review in
+levels (`generate.Options.V2`); a review of several pull requests uses the
+unit prompts (`prompt.V2UnitPrompts`). The job's phase follows the levels
+(`Step`: "Mapping the pull request" and so on).
 
 ## `decisions`
 
@@ -3426,7 +3249,7 @@ fields are optional in `review-1.json`, so the schema is unchanged.
   stores its own documents (its generation reads its own hunks' `diff`), and
   no hosted path accepts a locally generated document. Group documents live
   in the daemon's group store, not this one, and keep their evidence; their
-  patches are not retained (see "Retained review commits"). Staged drafts are
+  patches are not retained (see "Retained review commits"). Drafts are
   held in memory while a job runs and never stored.
 
 ### Local patches
@@ -4421,15 +4244,14 @@ A desktop generation job uses `internal/generate` to:
 5. loads the previous local version, if any, and builds the bundle, with the
    previous version's hunk anchors refitted to the diff
    (`review.FitPreviousHunkAnchors`, as the hosted builder does);
-6. runs the configured backend with the public staged prompt, in stages (see
-   "Staged review"): the outline, then the sections' details and the
-   context;
+6. runs the configured backend with the public tile review prompts, in
+   levels (see "Tiles in the pipeline");
 7. validates, derives and redacts the document, and stores it as the next
    version, with any section whose details failed `failed` and no context
-   when the context stage failed.
+   when the context failed.
 
 The shared engine retains a one-pass mode for package consumers and tests;
-the desktop uses staged generation. Desktop jobs open `internal/store`, load
+the desktop writes tile reviews. Desktop jobs open `internal/store`, load
 the previous local version and pass `review.PreviousVersionOf` into
 `assemble.Request.Previous`. They select and check the backend before
 assembling with `generate.SelectDesktop`: only `auto`, `claude` and `codex`
@@ -4492,15 +4314,7 @@ the unpacked tree's paths as the known checkout paths) and
 `agent.RejectSecrets` rejects a run that masked a secret in a closed value; then
 `DocumentValidator.CompleteWithPrompt` derives the host-owned fields and records
 the model and prompt version, and `ValidateStored` checks the result strictly
-against the bundle. A staged run masks with `agent.RedactStagedOutput` instead,
-which masks every stage's outcome too, then rejects secrets the same way, marks
-any section still pending as failed (`review.FailPendingDetails`) and completes
-with `CompleteStaged`; the version records the staged prompt's version and the
-digest of its texts as sent, whose shared part, which starts every stage's
-prompt, starts with `sessions.GenerationRunMarker`. The progress output names
-each stage's passes ("details, pass 2: the validator found problems") and, at
-the end, how many sections lack their details and whether the context is
-missing. Failures are `*generate.Error` values of a category (input,
+against the bundle. Failures are `*generate.Error` values of a category (input,
 backend, budget, validation, interrupted, internal) that `cli.ExitCode` maps to
 exit codes 2, 3, 4, 5, 130 and 1. A failure to mask the output is internal, as
 the hosted worker reports it as a plain failure rather than a rejected
@@ -5732,12 +5546,11 @@ The runner has no subprocess invocation of baum itself. Only the agent
 backends and a fix's git commands run child processes, cancelled through their
 context.
 
-A single pull request's job, manual or automatic, writes its review in stages
-(`generate.Options.Staged`, see "Staged review"); a review group's stays one
-pass. While it runs, `generate.Options.OnDraft` hands the job each draft, the
-review so far masked (`RedactOutput`) and completed (`CompleteStaged`) as a
-version would be, with the sections not yet written `pending` and no context
-until the context stage lands. The queue keeps only the latest draft of each
+A review job, manual or automatic, of a pull request or of several, writes
+its review in levels (see "Tiles in the pipeline"). While it runs,
+`generate.Options.OnDraft` hands the job each draft, the review so far masked
+and completed as a version would be, with the parts not yet written pending.
+The queue keeps only the latest draft of each
 running job, in memory, counts them in the job's `draft` field (each draft is a
 `progress` event) and serves it at `GET /api/jobs/{id}/draft` as
 `{"draft": <count>, "document": …}` (with `?tiles=1`, the tile view of the
@@ -5745,17 +5558,16 @@ draft, see "Tile documents"), under the same authentication as the rest
 of `/api/jobs`; a job without one, or ended, is `404`. A draft is never a
 version: it is not stored, listed or read through the document routes, and it
 goes with the job when the job ends, the `draft` count back to zero. A daemon
-restart interrupts the job, which runs again from its outline when it is
-started again, as any interrupted job does. When the stages settle the job
+restart interrupts the job, which runs again from its map when it is
+started again, as any interrupted job does. When the levels settle the job
 publishes one version through `generate.Publish`, with any section still
-without its details `failed` and without a context when the context stage
-failed; the job fails only when the outline fails (or the run fails as a
-one-pass run would). The job then records what the version lacks:
-`failed_sections` (their IDs) and `context_failed`. The stages report their
-calls through the job's tracked backend from their own goroutines, so its
-counts are locked, and it forwards `agent.ConcurrentCaller`, as the pass
-timeout's and `backend_paths`' wrappers do, so the details and the context run
-at once where the backend allows it.
+without its details `failed` and without a context when the context failed;
+the job fails only when the map fails. The job then records what the version
+lacks: `failed_sections` (their IDs) and `context_failed`. The levels report
+their calls through the job's tracked backend from their own goroutines, so
+its counts are locked, and it forwards `agent.ConcurrentCaller`, as the pass
+timeout's and `backend_paths`' wrappers do, so the sections and the context
+run at once where the backend allows it.
 
 A section's Retry on the latest saved `baum.review/2` version queues a `details` job
 (`jobs.KindDetails`, `{"clone", "pr", "kind": "details", "version"}`, single
@@ -5785,31 +5597,14 @@ failed retry's notice is `details_failed`; a completed one has none.
 A retry of a `baum.review/2` version (its metadata's schema) runs the levels
 (`completeV2Details`) with the version itself as the previous version: its complete sections and their
 tiles are reused without a call, so the map, the failed sections, their
-tiles, the context and the overview run, under the prompts in use now (the
-staged prompts' digest is not compared). Only the failed sections the new run
+tiles, the context and the overview run, under the prompts in use now. Only the failed sections the new run
 wrote complete over the same hunks, and the tiles they own, are spliced into
 the version's latest bytes by ID (`spliceV2Sections`); its overview, other
 sections and metadata stay, and the write is fenced and retried on a
 conflict as described above.
 
-A group's or unit's Retry (`{"group", "kind": "details", "version"}`) completes
-its staged `baum.review/1` version instead (`completeStaged`), as groups
-and units are still written in stages. A retry whose
-review prompts changed since the version (its recorded prompt digest differs
-from the prompts the run would send, `generate.ErrPromptsChanged`) fails
-before any model call with the reason `prompts_changed`, which the app shows
-with Regenerate. It runs only the details stage, for every section of the
-version published without its details (`generate.Options.Continue`): the
-outline and context come from the stored version (`review.StoredOutline`),
-its complete sections are reused as they are, and the bundle is assembled
-again against the same heads, with the version before it as the previous
-version, so completion reconciles risks and sections as it did. The document
-keeps the version's number, model, prompt version and generation time. The
-write splices the sections it wrote into the latest bytes by ID
-(`review.DocumentValidator.SpliceSections`), checks the result with
-`ValidateStored` and replaces the version in place with
-`reviewgroups.Store.CompleteCurrent`, fenced and retried on a conflict as
-above. It never writes the outline or the context again.
+A group's or unit's Retry (`{"group", "kind": "details", "version"}`)
+completes its `baum.review/2` version the same way, in the group store.
 
 `Queue.SubmitAutomatic` is how the automatic scheduler (see "Automatic
 generation") queues a job nobody confirmed. It prepares the item like a
@@ -5953,8 +5748,8 @@ the union of the other evidence, one `FileComparison` per member, refitted to
 the caps, with a review unit's kind, intent and source evidence in the
 body), unpacks each checkout at `members/<number>/` with no top-level
 `head/`, writes `members.json` (each member's saved review in brief, its
-sections with their IDs and hunks) and writes the review in stages with the
-unit prompt (`prompt.UnitPrompts`). A section that keeps a member section's
+sections with their IDs and hunks) and writes the review in levels with the
+unit prompts (`prompt.V2UnitPrompts`). A section that keeps a member section's
 ID and hunks reuses that member's saved details. The host sets `stack` (the
 group's or unit's name on one line, cut to 80 characters, and each member's
 number, head and saved review version) and each section's `pull_requests`
@@ -6067,8 +5862,7 @@ failed fix records a reason (`head_changed`, `threads_changed`, `no_remote`,
 failure whose provider refused its sign-in (`agent.SignInRejected`); review
 jobs (and the chat jobs of the earlier Ask did) report the same reason in
 place of `backend`, including a review whose map the provider refused to sign
-in for (not `validation`). A details retry that stood down because the
-prompts changed records `prompts_changed` in place of `input`. A
+in for (not `validation`). A
 `budget` detail names the limit the agent reached (its time limit, in
 minutes, or its call or token budget); a `backend` one points to the daemon
 log, where `fix.Options.Logger` (the job's logger) has the agent's own error,

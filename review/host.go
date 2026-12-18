@@ -274,9 +274,11 @@ func HunkLines(h bundlepkg.Hunk) (string, []HunkLine, bool) {
 	return diff.Header, lines, true
 }
 
+// readingWordsPerMinute is the review's reading speed.
+const readingWordsPerMinute = 400
+
 // MinutesForWords is the reading time of words at the review's reading
-// speed, as ReviewMinutes rounds it: whole minutes, rounded up, within 1 to
-// 240.
+// speed: whole minutes, rounded up, within 1 to 240.
 func MinutesForWords(words int) int {
 	minutes := float64(words) / readingWordsPerMinute
 	return int(min(max(math.Ceil(minutes), minReviewMinutes), maxReviewMinutes))

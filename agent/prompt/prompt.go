@@ -18,34 +18,15 @@
 // joined Body. The repair wording stays in agent.RepairText, so it does not
 // belong in these files.
 //
-// A staged review (agent.Generator.StagedReview, StagedPrompts) has four
-// more, derived from review-public-v6.md, used for reviews of several pull
-// requests (UnitPrompts):
-//
-//	review-shared-public-v1.md   what every stage shares: the stages and what
-//	                             each writes, the ground rules, the inputs,
-//	                             checking a change, anchors, writing and
-//	                             calibration; with the bundle and the source
-//	                             excerpts, the prefix of every stage's prompt
-//	review-outline-public-v1.md  the overview and the sections' outline
-//	review-details-public-v1.md  the sections' details
-//	review-context-public-v1.md  the summary's codebase context
-//
-// Each stage file ends with a "## Submitting" heading, under which the
-// backend's stage submit block goes (submit-stage-claude.md,
-// submit-stage-codex.md, submit-stage-cursor.md, with {part} replaced by what
-// the stage returns), and names its schema file (agent.TaskSchemaFile).
-//
-// A review of several pull requests, a review unit's or a review group's, is
-// staged too (UnitPrompts): review-unit-public-v2.md, what changes when the
-// review covers several pull requests, follows the shared text.
+// A baum.review/2 review (V2Prompts, v2.go) has its own files, one per
+// level; a review of several pull requests, a review unit's or a review
+// group's, adds review-unit-v2.md after their shared text (V2UnitPrompts).
 //
 // # Custom prompts
 //
 // A host may replace the text of any prompt by passing Overrides (a map from
-// ID to text) in the Overrides field of StagedPrompts, UnitPrompts or
-// V2Prompts, or to FixWith. The one-pass review (Prompts) is not
-// replaceable: a review of pull requests is staged. The unit text
+// ID to text) in the Overrides field of V2Prompts or V2UnitPrompts, or to
+// FixWith. The one-pass review (Prompts) is not replaceable. The unit text
 // (review-group) is the part after the shared text of a review of several
 // pull requests. An override replaces the built-in text of its part only: the
 // Submitting heading and the backend's submit block (the output contract)
@@ -72,7 +53,6 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"fmt"
-	"strings"
 
 	"github.com/baum-ai/baum/agent"
 )
@@ -98,8 +78,7 @@ var submitCodex string
 var submitCursor string
 
 // Prompts implements agent.Prompts with this module's public review prompt,
-// written in one pass. A review of one pull request is staged
-// (StagedPrompts), so it is not one of the prompts a host replaces.
+// written in one pass. It is not one of the prompts a host replaces.
 type Prompts struct{}
 
 var _ agent.Prompts = Prompts{}
@@ -115,134 +94,6 @@ func (p Prompts) Instructions(_ context.Context, backend string) (agent.Prompt, 
 		return agent.Prompt{}, err
 	}
 	return composed(Version, reviewBody+submitting+"\n"+submit), nil
-}
-
-// StagedVersion is the prompt version of a staged review. Change it with the
-// text of any review-*-public-v1.md file of the staged review.
-const StagedVersion = "review-staged-public-v9"
-
-//go:embed review-shared-public-v1.md
-var stagedShared string
-
-//go:embed review-outline-public-v1.md
-var stagedOutline string
-
-//go:embed review-details-public-v1.md
-var stagedDetails string
-
-//go:embed review-context-public-v1.md
-var stagedContext string
-
-//go:embed submit-stage-claude.md
-var submitStageClaude string
-
-//go:embed submit-stage-codex.md
-var submitStageCodex string
-
-//go:embed submit-stage-cursor.md
-var submitStageCursor string
-
-// What each stage returns, in its submit block.
-const (
-	outlinePart = "the outline"
-	detailsPart = "the section details"
-	contextPart = "the context"
-)
-
-// StagedPrompts implements agent.StagedPrompts with this module's public
-// staged review prompts.
-type StagedPrompts struct {
-	// Overrides replaces built-in texts; StagedPrompts uses the
-	// review-staged-* entries. Callers must Validate the text first;
-	// composition does not.
-	Overrides Overrides
-}
-
-var _ agent.StagedPrompts = StagedPrompts{}
-
-// StagedInstructions returns the staged review prompts for a backend: the
-// shared text, and each stage's text with the backend's stage submit block
-// appended, naming what the stage returns, as Prompts appends the submit
-// block for a review written in one pass. Digest is the sha256 of the texts,
-// each followed by a NUL byte. Any other backend is an error.
-func (p StagedPrompts) StagedInstructions(_ context.Context, backend string) (agent.StagedPrompt, error) {
-	var submit string
-	switch backend {
-	case agent.BackendClaude, agent.BackendAnthropic:
-		submit = submitStageClaude
-	case agent.BackendCodex:
-		submit = submitStageCodex
-	case agent.BackendCursorAgent:
-		submit = submitStageCursor
-	default:
-		return agent.StagedPrompt{}, fmt.Errorf("no public staged review prompt for backend %q", backend)
-	}
-	block := func(part string) string { return "\n" + strings.ReplaceAll(submit, "{part}", part) }
-	shared, c0 := p.Overrides.text(IDReviewStagedShared, stagedShared)
-	outline, c1 := p.Overrides.text(IDReviewStagedOutline, stagedOutlineBody)
-	details, c2 := p.Overrides.text(IDReviewStagedDetails, stagedDetailsBody)
-	contextText, c3 := p.Overrides.text(IDReviewStagedContext, stagedContextBody)
-	staged := agent.StagedPrompt{
-		Version: withCustom(StagedVersion, c0 || c1 || c2 || c3), Shared: shared,
-		Outline: outline + stagedSubmitting + block(outlinePart), Details: details + stagedSubmitting + block(detailsPart), Context: contextText + stagedSubmitting + block(contextPart),
-	}
-	staged.Digest = stagedDigest(staged)
-	return staged, nil
-}
-
-// StagedTexts are the texts a staged prompt's digest covers, in order.
-func StagedTexts(staged agent.StagedPrompt) []string {
-	return []string{staged.Shared, staged.Outline, staged.Details, staged.Context}
-}
-
-// stagedDigest is the sha256 of a staged prompt's texts (StagedTexts), each
-// followed by a NUL byte.
-func stagedDigest(staged agent.StagedPrompt) string {
-	digest := sha256.New()
-	for _, text := range StagedTexts(staged) {
-		digest.Write([]byte(text))
-		digest.Write([]byte{0})
-	}
-	return hex.EncodeToString(digest.Sum(nil))
-}
-
-// UnitVersion is the prompt version of a staged review of several pull
-// requests: a review unit's or a review group's. Change it with the text of
-// review-unit-public-v2.md or of any file of the staged review.
-const UnitVersion = "unit-review-public-v5"
-
-//go:embed review-unit-public-v2.md
-var unitPublic string
-
-// UnitPrompts implements agent.StagedPrompts for a review of several pull
-// requests: the staged review prompts (StagedPrompts) with the unit text
-// (review-unit-public-v2.md, prompt review-group) appended to the shared
-// text, which every stage starts with.
-type UnitPrompts struct {
-	// Overrides replaces built-in texts: the review-staged-* entries as for
-	// StagedPrompts, and review-group, the unit text. Callers must Validate
-	// the text first; composition does not.
-	Overrides Overrides
-}
-
-var _ agent.StagedPrompts = UnitPrompts{}
-
-// StagedInstructions returns the staged prompts with the unit text after the
-// shared text, versioned UnitVersion. Digest covers the texts as for
-// StagedPrompts.
-func (u UnitPrompts) StagedInstructions(ctx context.Context, backend string) (agent.StagedPrompt, error) {
-	staged, err := StagedPrompts(u).StagedInstructions(ctx, backend)
-	if err != nil {
-		return staged, err
-	}
-	unit, custom := u.Overrides.text(IDReviewGroup, unitPublic)
-	if custom {
-		unit = "\n" + unit
-	}
-	staged.Shared += unit
-	staged.Version = withCustom(UnitVersion, custom || strings.HasSuffix(staged.Version, CustomSuffix))
-	staged.Digest = stagedDigest(staged)
-	return staged, nil
 }
 
 func submitBlock(backend string) (string, error) {

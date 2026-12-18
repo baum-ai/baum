@@ -212,7 +212,7 @@ func textlessFileID(comparison Comparison, file FileChange, path string) string 
 // and modes on both sides, so a file's one entry changes ID whenever the
 // file's change does, as a hunk ID would: a later version reuses a
 // section's details only when the file is unchanged (hunk IDs are what
-// review.ReusableSectionDetails and reviewv2.ReusableSections compare). A
+// reviewv2.ReusableSections compares). A
 // comparison without blob IDs hashes its base and head commits instead, so
 // the entry changes with every new head rather than hide a change.
 func fileEntryID(comparison Comparison, file FileChange, path, kind string) string {

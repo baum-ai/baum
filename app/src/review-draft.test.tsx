@@ -284,19 +284,6 @@ it("names the pull requests a retry waits for in words", async () => {
   );
   expect(node.textContent).not.toContain("Local request failed");
 });
-it("says the prompts changed under a retry and offers to regenerate", async () => {
-  savedDocument = gappedDocument();
-  const running = job("running", { id: "details", kind: "details", version: 3 });
-  await render(saved, job("completed"), running);
-  await render(saved, job("completed"), { ...running, state: "failed", reason: "prompts_changed" });
-  const alert = [...node.querySelectorAll('[role="alert"]')].find((a) =>
-    a.textContent?.includes("The review prompts changed since this review was written."),
-  );
-  expect(alert?.textContent).toContain("Regenerate the review.");
-  expect(node.textContent).not.toContain("couldn't gather what the review needs");
-  await act(async () => alert!.querySelector("button")!.click());
-  expect(generate).toHaveBeenCalledOnce();
-});
 it("does not offer a retry or a gap notice without gaps", async () => {
   savedDocument = clone();
   await render(saved, job("completed"));

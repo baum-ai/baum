@@ -20,17 +20,9 @@ var backends = []string{agent.BackendClaude, agent.BackendAnthropic, agent.Backe
 // digests of the built-in texts; update them with the prompt versions.
 var baseline = map[string]string{
 	"claude review":       "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
-	"claude unit":         "23a879da9ee0bf30bfc386a7e2e36a75b141f68548042f6e7ee7b9c09c074b83",
-	"claude staged":       "6fcb1cd42ac759c7f7ae26a32968343a97172014c1fabf7f3a6c0d477e8fb464",
 	"anthropic review":    "8aee2f681ac5c7a854ff94a8d6d47f8725f8ade5d1d2a9151f51112fb3cfef84",
-	"anthropic unit":      "23a879da9ee0bf30bfc386a7e2e36a75b141f68548042f6e7ee7b9c09c074b83",
-	"anthropic staged":    "6fcb1cd42ac759c7f7ae26a32968343a97172014c1fabf7f3a6c0d477e8fb464",
 	"codex review":        "98aa0b576212d2d4a09a4f22fa489ccadcdb8e984341a0255d2eebde22310d09",
-	"codex unit":          "16124dcf07e9b9fdca2210c8f48862d4bfe94386a396df5acc88c6cb18f60fb9",
-	"codex staged":        "5f3f41fe897b863683f0cdc14178f8c252ebf23016026e8b5d4085b65dac0a38",
 	"cursor-agent review": "d5998d7816dd1f46a8649fe185259d8d457fd1969246d8ed56f043258999c269",
-	"cursor-agent unit":   "d9109172b68b909366facdc8d3c5d9ee547f527044b12f4c67b87fb89122c15f",
-	"cursor-agent staged": "595994252a27c2970fd9674f82588c97808df0c75f09136dba2dc06489b96e4d",
 	"fix 0":               "fe66f520877324fce47415babd1b6a499ae14439c3b54228110ac37e642370ee",
 	"fix 1":               "fb8a3cbd108bfcf1a9a3ddc8fa27cb32c5cd9617d20c69cde9af0cd389334871",
 	"fix 2":               "ee1eb9f72e6c822e23501fb2c5dd47fae531f0c736ee5aea598397604af93d2e",
@@ -54,13 +46,10 @@ func TestZeroValueMatchesPreviousOutput(t *testing.T) {
 			t.Errorf("%s review: %v %q %s", b, err, p.Version, p.Digest)
 		}
 		for _, o := range []prompt.Overrides{nil, {}, {prompt.IDReviewGroup: "", prompt.IDFix: ""}} {
-			u, err := prompt.UnitPrompts{Overrides: o}.StagedInstructions(ctx, b)
-			if err != nil || u.Version != prompt.UnitVersion || u.Digest != baseline[b+" unit"] {
+			def, _ := prompt.V2UnitPrompts{}.ReviewV2Instructions(ctx, b)
+			u, err := prompt.V2UnitPrompts{Overrides: o}.ReviewV2Instructions(ctx, b)
+			if err != nil || u.Version != prompt.V2UnitVersion || u.Digest != def.Digest {
 				t.Errorf("%s unit: %v %q %s", b, err, u.Version, u.Digest)
-			}
-			s, err := prompt.StagedPrompts{Overrides: o}.StagedInstructions(ctx, b)
-			if err != nil || s.Version != prompt.StagedVersion || s.Digest != baseline[b+" staged"] {
-				t.Errorf("%s staged: %v %q %s", b, err, s.Version, s.Digest)
 			}
 		}
 	}
@@ -80,76 +69,26 @@ func TestZeroValueMatchesPreviousOutput(t *testing.T) {
 func TestOverridesAreUsed(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range backends {
-		stageSubmit := readFile(t, map[string]string{"claude": "submit-stage-claude.md", "anthropic": "submit-stage-claude.md", "codex": "submit-stage-codex.md", "cursor-agent": "submit-stage-cursor.md"}[b])
-
 		// unit: its text follows the shared text, with and without a
-		// trailing newline; a staged override applies to it too
-		def, _ := prompt.StagedPrompts{}.StagedInstructions(ctx, b)
+		// trailing newline; a level override applies to it too
+		def, _ := prompt.V2Prompts{}.ReviewV2Instructions(ctx, b)
+		unit, _ := prompt.V2UnitPrompts{}.ReviewV2Instructions(ctx, b)
 		for _, text := range []string{"MY UNIT\n", "MY UNIT"} {
-			u, _ := prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDReviewGroup: text}}.StagedInstructions(ctx, b)
-			if u.Shared != def.Shared+"\nMY UNIT\n" || u.Outline != def.Outline || u.Version != prompt.UnitVersion+"+custom" {
+			u, _ := prompt.V2UnitPrompts{Overrides: prompt.Overrides{prompt.IDReviewGroup: text}}.ReviewV2Instructions(ctx, b)
+			if u.Shared != def.Shared+"\nMY UNIT\n" || u.Map != def.Map || u.Version != prompt.V2UnitVersion+"+custom" || u.Digest == unit.Digest {
 				t.Errorf("%s unit override: %q %q", b, u.Version, u.Shared)
 			}
 		}
-		u, _ := prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDReviewStagedOutline: "MINE"}}.StagedInstructions(ctx, b)
-		if !strings.HasPrefix(u.Outline, "MINE\n") || u.Version != prompt.UnitVersion+"+custom" {
-			t.Errorf("%s: a staged override did not reach the unit", b)
+		u, _ := prompt.V2UnitPrompts{Overrides: prompt.Overrides{prompt.IDReviewMap: "MINE"}}.ReviewV2Instructions(ctx, b)
+		if !strings.HasPrefix(u.Map, "MINE\n") || u.Version != prompt.V2UnitVersion+"+custom" {
+			t.Errorf("%s: a level override did not reach the unit", b)
 		}
-		u, _ = prompt.UnitPrompts{Overrides: prompt.Overrides{prompt.IDFix: "x"}}.StagedInstructions(ctx, b)
-		if u.Digest != baseline[b+" unit"] || u.Version != prompt.UnitVersion {
+		u, _ = prompt.V2UnitPrompts{Overrides: prompt.Overrides{prompt.IDFix: "x"}}.ReviewV2Instructions(ctx, b)
+		if u.Digest != unit.Digest || u.Version != prompt.V2UnitVersion {
 			t.Errorf("%s: an unrelated override changed the unit", b)
 		}
-
-		// staged: each of the four parts
-		for _, id := range []prompt.ID{prompt.IDReviewStagedShared, prompt.IDReviewStagedOutline, prompt.IDReviewStagedDetails, prompt.IDReviewStagedContext} {
-			s, err := prompt.StagedPrompts{Overrides: prompt.Overrides{id: "CUSTOM"}}.StagedInstructions(ctx, b)
-			if err != nil || s.Version != prompt.StagedVersion+"+custom" {
-				t.Fatalf("%s %s: %v %q", b, id, err, s.Version)
-			}
-			got := map[prompt.ID]*[2]string{
-				prompt.IDReviewStagedShared:  {def.Shared, s.Shared},
-				prompt.IDReviewStagedOutline: {def.Outline, s.Outline},
-				prompt.IDReviewStagedDetails: {def.Details, s.Details},
-				prompt.IDReviewStagedContext: {def.Context, s.Context},
-			}
-			for other, pair := range got {
-				if other == id && pair[0] == pair[1] {
-					t.Errorf("%s %s not applied", b, id)
-				}
-				if other != id && pair[0] != pair[1] {
-					t.Errorf("%s %s changed %s", b, id, other)
-				}
-			}
-			var changed string
-			switch id {
-			case prompt.IDReviewStagedShared:
-				changed = s.Shared
-				if changed != "CUSTOM\n" {
-					t.Errorf("shared %q", changed)
-				}
-			case prompt.IDReviewStagedOutline:
-				changed = s.Outline
-			case prompt.IDReviewStagedDetails:
-				changed = s.Details
-			case prompt.IDReviewStagedContext:
-				changed = s.Context
-			}
-			if id != prompt.IDReviewStagedShared {
-				part := map[prompt.ID]string{prompt.IDReviewStagedOutline: "the outline", prompt.IDReviewStagedDetails: "the section details", prompt.IDReviewStagedContext: "the context"}[id]
-				if want := "CUSTOM\n## Submitting\n\n" + strings.ReplaceAll(stageSubmit, "{part}", part); changed != want {
-					t.Errorf("%s %s: %q", b, id, changed)
-				}
-			}
-			h := sha256.New()
-			for _, x := range []string{s.Shared, s.Outline, s.Details, s.Context} {
-				h.Write([]byte(x + "\x00"))
-			}
-			if s.Digest != hex.EncodeToString(h.Sum(nil)) || s.Digest == def.Digest {
-				t.Errorf("%s %s digest", b, id)
-			}
-		}
-		if s, _ := (prompt.StagedPrompts{Overrides: prompt.Overrides{prompt.IDReviewGroup: "x"}}).StagedInstructions(ctx, b); s.Digest != def.Digest || s.Version != prompt.StagedVersion {
-			t.Errorf("%s: the group override changed the staged review", b)
+		if s, _ := (prompt.V2Prompts{Overrides: prompt.Overrides{prompt.IDReviewGroup: "x"}}).ReviewV2Instructions(ctx, b); s.Digest != def.Digest || s.Version != prompt.V2Version {
+			t.Errorf("%s: the group override changed the review of one pull request", b)
 		}
 	}
 }
@@ -203,7 +142,7 @@ func TestCatalogue(t *testing.T) {
 			}
 		}
 	}
-	want := []prompt.ID{"review-group", "review-staged-shared", "review-staged-outline", "review-staged-details", "review-staged-context", "review-v2-shared", "review-map", "review-section", "review-context-v2", "review-tile", "review-overview", "review-triage", "fix", "fix-conflicts", "fix-checks", "fix-threads", "extraction"}
+	want := []prompt.ID{"review-group", "review-v2-shared", "review-map", "review-section", "review-context-v2", "review-tile", "review-overview", "review-triage", "fix", "fix-conflicts", "fix-checks", "fix-threads", "extraction"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("order: %v", ids)
 	}
@@ -214,8 +153,8 @@ func TestCatalogue(t *testing.T) {
 	if e, _ := prompt.Lookup(prompt.IDReviewGroup); e.Default != readFile(t, "review-unit-v2.md") || e.DefaultVersion != prompt.V2UnitVersion {
 		t.Error("unit default")
 	}
-	if e, _ := prompt.Lookup(prompt.IDReviewStagedOutline); e.Default+"## Submitting\n" != readFile(t, "review-outline-public-v1.md") {
-		t.Error("outline default")
+	if e, _ := prompt.Lookup(prompt.IDReviewMap); e.Default+"## Submitting\n" != readFile(t, "review-map-v3.md") {
+		t.Error("map default")
 	}
 	if e, _ := prompt.Lookup(prompt.IDReviewTriage); e.Default != readFile(t, "review-triage-public-v1.md") || e.DefaultVersion != prompt.TriageVersion {
 		t.Error("triage default")
@@ -239,23 +178,19 @@ func TestCatalogue(t *testing.T) {
 
 func TestSafetyRulesPerEntry(t *testing.T) {
 	want := map[prompt.ID][]string{
-		prompt.IDReviewGroup:         {"review-group.run-directory", "review-group.untrusted-member-reviews", "review-group.untrusted-unit-evidence"},
-		prompt.IDReviewStagedShared:  {"review-staged-shared.untrusted-data", "review-staged-shared.no-secrets", "review-staged-shared.run-directory", "review-staged-shared.restricted-sessions"},
-		prompt.IDReviewStagedOutline: {"review-staged-outline.no-injected-instructions"},
-		prompt.IDReviewStagedDetails: {"review-staged-details.no-injected-instructions"},
-		prompt.IDReviewStagedContext: {"review-staged-context.no-injected-instructions"},
-		prompt.IDReviewV2Shared:      {"review-v2-shared.untrusted-data", "review-v2-shared.no-secrets", "review-v2-shared.restricted-sessions"},
-		prompt.IDReviewMap:           {"review-map.no-injected-instructions"},
-		prompt.IDReviewSection:       {"review-section.no-injected-instructions"},
-		prompt.IDReviewContextV2:     nil,
-		prompt.IDReviewTile:          nil,
-		prompt.IDReviewOverview:      nil,
-		prompt.IDReviewTriage:        {"review-triage.untrusted-data", "review-triage.when-unsure"},
-		prompt.IDFix:                 {"fix.untrusted-data", "fix.no-git-writes", "fix.no-secrets"},
-		prompt.IDFixConflicts:        nil,
-		prompt.IDFixChecks:           nil,
-		prompt.IDFixThreads:          {"fix-threads.untrusted-comments"},
-		prompt.IDExtraction:          {"extraction.output-format", "extraction.masked-text"},
+		prompt.IDReviewGroup:     {"review-group.run-directory", "review-group.untrusted-member-reviews", "review-group.untrusted-unit-evidence"},
+		prompt.IDReviewV2Shared:  {"review-v2-shared.untrusted-data", "review-v2-shared.no-secrets", "review-v2-shared.restricted-sessions"},
+		prompt.IDReviewMap:       {"review-map.no-injected-instructions"},
+		prompt.IDReviewSection:   {"review-section.no-injected-instructions"},
+		prompt.IDReviewContextV2: nil,
+		prompt.IDReviewTile:      nil,
+		prompt.IDReviewOverview:  nil,
+		prompt.IDReviewTriage:    {"review-triage.untrusted-data", "review-triage.when-unsure"},
+		prompt.IDFix:             {"fix.untrusted-data", "fix.no-git-writes", "fix.no-secrets"},
+		prompt.IDFixConflicts:    nil,
+		prompt.IDFixChecks:       nil,
+		prompt.IDFixThreads:      {"fix-threads.untrusted-comments"},
+		prompt.IDExtraction:      {"extraction.output-format", "extraction.masked-text"},
 	}
 	entries := prompt.Catalogue()
 	if len(entries) != len(want) {
@@ -314,12 +249,12 @@ func TestValidate(t *testing.T) {
 		{"limit", prompt.IDFix, strings.Repeat("a", prompt.MaxOverrideBytes), ""},
 		{"over the limit", prompt.IDFix, strings.Repeat("a", prompt.MaxOverrideBytes+1), "limit"},
 		{"submitting 10", prompt.IDReviewGroup, "Intro\n## 10. Submitting\nmore", "Submitting"},
-		{"submitting plain", prompt.IDReviewStagedDetails, "Intro\n## Submitting\n", "Submitting"},
-		{"submitting h3 crlf", prompt.IDReviewStagedShared, "Intro\r\n### Submitting  \r\nx", "Submitting"},
+		{"submitting plain", prompt.IDReviewSection, "Intro\n## Submitting\n", "Submitting"},
+		{"submitting h3 crlf", prompt.IDReviewV2Shared, "Intro\r\n### Submitting  \r\nx", "Submitting"},
 		{"submitting group", prompt.IDReviewGroup, "# Submitting", "Submitting"},
 		{"submitting feedback", prompt.IDReviewGroup, "## Submitting feedback\n", "Submitting"},
 		{"submitting colon", prompt.IDReviewGroup, "### Submitting:\n", "Submitting"},
-		{"submitting upper closed", prompt.IDReviewStagedOutline, "## SUBMITTING ##\n", "Submitting"},
+		{"submitting upper closed", prompt.IDReviewMap, "## SUBMITTING ##\n", "Submitting"},
 		{"submitting indented", prompt.IDReviewGroup, " ## Submitting\n", "Submitting"},
 		{"submitting numbered", prompt.IDReviewGroup, "## 3.2 Submitting\n", "Submitting"},
 		{"heading ending in the word", prompt.IDReviewGroup, "## Results Submitting\n", ""},

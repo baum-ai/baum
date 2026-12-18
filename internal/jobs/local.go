@@ -752,7 +752,7 @@ func (v groupVersions) CompleteCurrent(ctx context.Context, previous store.Versi
 }
 
 // trackedBackend reports a job's calls, tokens, repairs, usage and drafts as
-// they happen. The stages of a staged review call it from their own
+// they happen. A review's calls run on their own
 // goroutines, so its counts are locked.
 type trackedBackend struct {
 	prices *pricing.List
@@ -767,7 +767,7 @@ type trackedBackend struct {
 	calls, tokens, repairs int
 	accounting             *agent.Accounting
 	// live is what each run in progress has reported so far
-	// (agent.Request.Usage), by the order the runs started in: a staged
+	// (agent.Request.Usage), by the order the runs started in: a
 	// review runs several at once. liveAt is when it was last reported.
 	live map[int][]agent.UsageAttempt
 	runs int
@@ -783,8 +783,8 @@ type trackedBackend struct {
 	level string
 }
 
-// ConcurrentCalls forwards the backend's agent.ConcurrentCaller, so a staged
-// review runs its details and context at once where the backend allows it.
+// ConcurrentCalls forwards the backend's agent.ConcurrentCaller, so a
+// review runs its sections and context at once where the backend allows it.
 func (b *trackedBackend) ConcurrentCalls() bool { return generate.ConcurrentCalls(b.Backend) }
 
 // KeepsSessions forwards the backend's agent.SessionKeeper, so a tile
@@ -795,10 +795,10 @@ func (b *trackedBackend) Run(ctx context.Context, r agent.Request) (agent.Result
 	b.mu.Lock()
 	b.runs++
 	run := b.runs
-	// A staged review's context is written beside its sections, which stay
+	// A tile review's context is written beside its sections, which stay
 	// the phase while they are written.
-	step := cmp.Or(b.level, stagedStep(r.Stage))
-	if b.running > 0 && r.Stage == agent.StageContext {
+	step := cmp.Or(b.level, "generating")
+	if b.running > 0 && r.Stage == contextCall {
 		step = b.phase
 	}
 	b.running++
@@ -872,30 +872,16 @@ func (b *trackedBackend) Run(ctx context.Context, r agent.Request) (agent.Result
 	return result, e
 }
 
-// stagedStep is what a call of a staged review does, in words, the job's
-// phase while it runs: "generating" for a review in one pass.
-func stagedStep(stage string) string {
-	switch stage {
-	case agent.StageOutline:
-		return "Mapping the changes"
-	case agent.StageDetails:
-		return "Writing the sections"
-	case agent.StageContext:
-		return "Writing the context"
-	}
-	return "generating"
-}
+// contextCall is the label of a tile review's context call
+// (agent.Request.Stage).
+const contextCall = "context"
 
-// callName is a call's name in a review's transcript: its stage, or the
+// callName is a call's name in a review's transcript: its label, or the
 // review for a one-pass one, and which repair it is.
 func callName(r agent.Request) string {
 	name := "Review"
 	switch r.Stage {
-	case agent.StageOutline:
-		name = "Outline"
-	case agent.StageDetails:
-		name = "Details"
-	case agent.StageContext:
+	case contextCall:
 		name = "Codebase context"
 	case "":
 	default:
@@ -932,9 +918,9 @@ func (b *trackedBackend) draft(d generate.Draft) {
 	b.reportDraft(b.phase, d)
 }
 
-// finish reports the run's redacted outcome, and what a staged review was
-// published without.
-func (b *trackedBackend) finish(result generate.Result, staged bool) {
+// finish reports the run's redacted outcome, and, once it is published, what
+// the review was published without.
+func (b *trackedBackend) finish(result generate.Result, published bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.repairs = result.Outcome.ValidationRepairs
@@ -944,7 +930,7 @@ func (b *trackedBackend) finish(result generate.Result, staged bool) {
 	b.live = nil
 	cost, reason := b.cost(b.accounting)
 	p := Progress{Phase: b.phase, Calls: b.calls, Tokens: b.tokens, Repairs: b.repairs, Accounting: b.accounting.Clone(), CostUSD: cost, CostReason: reason, HasTranscript: b.transcript != nil}
-	if staged {
+	if published {
 		p.Gaps, p.FailedSections, p.ContextFailed = true, result.FailedSections, result.ContextFailed
 	}
 	b.progress(p)

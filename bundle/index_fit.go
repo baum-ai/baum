@@ -200,7 +200,7 @@ func collapseHunks(hunks []Hunk) Hunk {
 // stands for, in order. Those IDs address the hunks' content, so the entry's
 // ID changes whenever the file's change does: a later version whose section
 // holds the same collapsed entry reuses its details only when the code is
-// unchanged (review.ReusableSectionDetails compares hunk IDs).
+// unchanged (reviewv2.ReusableSections compares hunk IDs).
 func collapsedHunkID(path string, hunks []Hunk) string {
 	digest := newHunkIDDigest(path)
 	digest.Write([]byte("collapsed\x00"))

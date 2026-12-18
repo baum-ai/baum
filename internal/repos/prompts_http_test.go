@@ -76,7 +76,7 @@ func TestGlobalPromptRoutes(t *testing.T) {
 			t.Fatalf("entry %d: %+v", i, e)
 		}
 	}
-	promptByID(t, list, prompt.IDReviewStagedDetails)
+	promptByID(t, list, prompt.IDReviewSection)
 	// A raw list has arrays, never null.
 	if _, raw := do("GET", "/api/settings/prompts", ""); strings.Contains(string(raw), `"missing_safety_rules":null`) || strings.Contains(string(raw), `"safety_rules":null`) {
 		t.Fatal("null array")
