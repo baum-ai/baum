@@ -736,10 +736,8 @@ func (s *Store) put(ctx context.Context, id string, previous int, v store.Versio
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return ErrConflict
 	}
-	for _, a := range v.Attachments {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO version_attachments(group_id,version,id,content_type,bytes) VALUES(?,?,?,?,?)`, id, v.Metadata.Version, a.ID, a.ContentType, a.Bytes); err != nil {
-			return err
-		}
+	if err := putAttachments(ctx, tx, id, v.Metadata.Version, v.Attachments); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

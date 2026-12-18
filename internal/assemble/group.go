@@ -45,7 +45,7 @@ type GroupText struct {
 	Commits int
 	// MaxImages bounds the members' images the merged bundle keeps, first
 	// members first, as Limits.MaxImages bounds one pull request's; zero
-	// keeps every one. Video clips are bounded by bundle.MaxVideos.
+	// keeps none. Video clips are bounded by bundle.MaxVideos.
 	MaxImages int
 }
 
@@ -226,7 +226,7 @@ func MergeGroup(ctx context.Context, text GroupText, members []GroupMember, prev
 			if bundle.IsVideo(attachment.ContentType) {
 				count, limit = &clips, bundle.MaxVideos
 			}
-			if limit > 0 && *count >= limit {
+			if *count >= limit {
 				dropped++
 				continue
 			}

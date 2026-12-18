@@ -684,7 +684,7 @@ prepared and run as below, with its kind, intent and evidence.
    `unit_effort`, `repos.Preferences.ResolveUnit`, read when the job is
    prepared and run) and otherwise the reviews' backend and model, under one
    run's budget, with the unit prompts (`agent/prompt` `V2UnitPrompts`,
-   version `review-v2-unit-public-v1`): the level prompts with
+   version `V2UnitVersion`, `V2Version` with a `+unit-v1` suffix): the level prompts with
    `review-unit-v2.md`, the `review-group` prompt, after the shared text.
    The run is `orchestrate.Run.Group`: the agent reads the members' trees
    under `members/<number>/`, has no worktree and no MCP tools, and its text
@@ -708,7 +708,7 @@ prepared and run as below, with its kind, intent and evidence.
    and `index.file_comparisons`, the merged bundle's, which the patch,
    file and media routes read.
 5. `Store.Put` stores the version of the group or unit with its images
-   (`version_attachments`, in the groups database). A review never renames
+   (content-addressed, in the groups database). A review never renames
    a group.
 
 The run's calls, tokens and cost are the job's, as a pull request review's:

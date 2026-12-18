@@ -350,7 +350,7 @@ function GroupReviewPage({
   // A first review shows its draft as each stage is written, as a pull
   // request's page does; a saved version stays on screen until the new one
   // is saved.
-  const draft = useJobDraft(job, false);
+  const draft = useJobDraft(job, true);
   const clone = clones.find((c) => sameRepository(c.repository, group.repository) && c.available);
   const members = group.members.map((number) => {
     const same = entries.filter((e) => sameRepository(e.pull_request.repository, group.repository));

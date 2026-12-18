@@ -154,9 +154,8 @@ func (p V2Prompts) ReviewV2Instructions(_ context.Context, backend string) (agen
 
 // V2UnitVersion is the prompt version of a baum.review/2 review of several
 // pull requests: V2Version's texts with review-unit-v2.md after the shared
-// text. Change it with the text of review-unit-v2.md or of any file of
-// V2Version.
-const V2UnitVersion = "review-v2-unit-public-v1"
+// text. It follows V2Version; change its suffix with review-unit-v2.md.
+const V2UnitVersion = V2Version + "+unit-v1"
 
 //go:embed review-unit-v2.md
 var v2Unit string
