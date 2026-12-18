@@ -1624,9 +1624,8 @@ and updates the same version in place; meanwhile they read "Writing details…".
 The notice has **Retry details** too, which does the same from wherever the
 review is open. If the pull request has new commits (`head_changed`) the page
 says the details can't be retried and offers **Regenerate**; a details job that
-ends cancelled or failed shows why until dismissed, and one that failed because
-the review prompts changed since the version (`prompts_changed`, only a
-group's or unit's retry checks this) says so with **Regenerate**. A review group's or unit's page does the
+ends cancelled or failed shows why until dismissed, and a version in an
+earlier format is not retried: the job says to regenerate it. A review group's or unit's page does the
 same through the same code (`group` in place of `pr` in the job item), its
 retry blocked when a member has new commits or pull requests joined or left. Repository settings, including automatic reviews, decision capture, backend and model overrides, are shared across registered clones.
 GitHub discovery and the latest saved review's free evidence refresh periodically
@@ -1696,7 +1695,12 @@ heading, member labels on sections, and, folded to a line under the title ("7
 pull requests · 4 merged", landed members counted), the members (state and
 their own review status, each linking to its page) with Rename, Add pull
 request, Remove (never below two members, nor above eight) and Delete group;
-the line opens and closes them and starts closed.
+the line opens and closes them and starts closed. A `baum.review/2` version
+reads as a pull request's (Overview with its screenshots, clips and diagram,
+How it works, tiles), its document from `api/groups/<id>/document` served as
+the tile route serves one, its images from
+`api/groups/<id>/attachments/<id>?version=`; an earlier `baum.review/1`
+version keeps the built-in view.
 Its rail has the Decisions, Sessions and Commits rows of a pull request's page, aggregated from the members' own saved reviews (the daemon has no group routes for them): a session linked to several members is listed once, commits are listed once, oldest first, and a commit's detail or a session's transcript is read through a member whose review linked it; sessions in progress on any open member are marked.
 Deleting never deletes saved reviews. Generating needs an available clone of
 the repository, and the group review builds on a saved review of every member:

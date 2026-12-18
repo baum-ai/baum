@@ -100,11 +100,13 @@ export function chromeOf(review: ReviewV2): ReviewDocument {
             }
           : {}),
         derived: section.derived,
+        ...(section.pull_requests ? { pull_requests: section.pull_requests } : {}),
       }),
     ),
     agent_reviews: [],
     unassigned_hunks: review.index.hunks.flatMap((hunk) => (listed.has(hunk.id) ? [] : [hunk.id])),
     index: review.index,
+    ...(review.stack ? { stack: review.stack } : {}),
   };
 }
 

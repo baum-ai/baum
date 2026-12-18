@@ -58,6 +58,29 @@ describe("parseReviewV2", () => {
     expect(REVIEW.context).toEqual(REVIEW_1303.context);
   });
 
+  it("keeps a review of several pull requests' members and each section's", () => {
+    const stack = {
+      title: "Ship notes",
+      members: [
+        { number: 7, head_sha: "a", review_version: 1 },
+        { number: 8, head_sha: "b", review_version: 2 },
+      ],
+    };
+    const [first, ...rest] = REVIEW_1303.sections;
+    const review = parseReviewV2({
+      ...REVIEW_1303,
+      stack,
+      sections: [{ ...first, pull_requests: [7, "8", 8] }, ...rest],
+    })!;
+    expect(review.stack).toEqual(stack);
+    expect(review.sections[0]!.pull_requests).toEqual([7, 8]);
+    expect(review.sections[1]!.pull_requests).toBeUndefined();
+    const chrome = chromeOf(review);
+    expect(chrome.stack).toEqual(stack);
+    expect(chrome.sections[0]!.pull_requests).toEqual([7, 8]);
+    expect(REVIEW.stack).toBeUndefined();
+  });
+
   it("is null for anything that is not a baum.review/2 document", () => {
     expect(parseReviewV2(undefined)).toBeNull();
     expect(parseReviewV2({ ...REVIEW_1303, schema: "baum.review/1" })).toBeNull();

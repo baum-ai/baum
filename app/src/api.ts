@@ -1698,13 +1698,16 @@ export function addedTileRequest(
     action,
   });
 }
+/** A version of a group's or review unit's review as its page reads it: a
+ *  baum.review/1 version as stored, a baum.review/2 one as the review the
+ *  chrome reads carrying the document the tabs read, as a pull request's. */
 export function groupDocumentRequest(id: string, version?: number, signal?: AbortSignal) {
-  return request<ReviewDocument>(
+  return request<ReviewDocument | ReviewV2>(
     `api/groups/${encodeURIComponent(id)}/document${version ? `?version=${version}` : ""}`,
     undefined,
     "GET",
     signal,
-  ).then(readableDocument);
+  ).then((doc) => tiledDocument({ document: doc }));
 }
 export function rowKey(row: Entry) {
   return `${row.clone_id ?? ""}:${row.pull_request.repository}:${row.pull_request.number}`;

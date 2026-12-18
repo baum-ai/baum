@@ -44,6 +44,9 @@ export type ReviewV2 = {
   stats: ReviewDocument["stats"];
   index: ReviewDocument["index"];
   generation?: unknown;
+  /** A review of several pull requests' members, in order (a review unit's or
+   *  a group's); absent on one pull request's. */
+  stack?: ReviewDocument["stack"];
   /** Page-only, from the tile route's `drafts`: the tiles being made in the
    *  session panel, as pending cards on the sections they will stand on. */
   drafts?: DraftCard[];
@@ -150,6 +153,9 @@ export type V2Section = {
   /** Absent once written. */
   details?: SectionDetailsState;
   derived: Section["derived"];
+  /** On a review of several pull requests: the members whose hunks the
+   *  section lists, in member order. */
+  pull_requests?: number[];
 };
 
 type ViewTileType =
@@ -274,6 +280,9 @@ export function parseReviewV2(value: unknown, drafts?: unknown): ReviewV2 | null
     ...(value.generation !== undefined && value.generation !== null
       ? { generation: value.generation }
       : {}),
+    ...(isRecord(value.stack) && Array.isArray(value.stack.members)
+      ? { stack: value.stack as ReviewDocument["stack"] }
+      : {}),
     ...(pending.length > 0 ? { drafts: pending } : {}),
   };
 }
@@ -391,6 +400,13 @@ function parseSection(value: Record<string, unknown>, tiles: ViewTile[]): V2Sect
     risks,
     ...(details ? { details } : {}),
     derived: value.derived as Section["derived"],
+    ...(Array.isArray(value.pull_requests)
+      ? {
+          pull_requests: value.pull_requests.filter(
+            (n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0,
+          ),
+        }
+      : {}),
   };
 }
 

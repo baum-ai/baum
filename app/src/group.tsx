@@ -9,6 +9,7 @@ import {
 import { documentFilesSlot } from "./facts";
 import { Alert, Badge, Button, LiveDot } from "@baum/viewer/components/ui";
 import { Empty } from "@baum/viewer/components/states";
+import { AttachmentUrlProvider } from "@baum/viewer/host";
 import { useHistoryView } from "@baum/viewer/use-review-version";
 import { ViewerLink, useUrlState } from "@baum/viewer/navigation";
 import {
@@ -443,6 +444,15 @@ function GroupReviewPage({
     }),
     [group.id],
   );
+  // The screenshots and clips the review shows, each from the group's own
+  // attachment route for the version on screen.
+  const attachments = useMemo(
+    () => (id: string, document?: ReviewDocument) =>
+      appURL(
+        `api/groups/${encodeURIComponent(group.id)}/attachments/${encodeURIComponent(id)}${document ? `?version=${document.review.version}` : ""}`,
+      ),
+    [group.id],
+  );
   // The group review's threads are its members' (removed and landed included), as a
   // snapshot from when it was generated; the Activity tab reads them as
   // GitHub has them now.
@@ -761,510 +771,518 @@ function GroupReviewPage({
 
   return (
     <RepositoryFileSourceContext.Provider value={repositoryFiles}>
-      <ReviewViewer
-        sidePaneKey={SIDE_PANE_KEY}
-        // A file a context chip names opens here, in a dialog over the page,
-        // read at the stack's head from the group's own file route.
-        openRepositoryFile={(reference) => {
-          if (!viewedDocument) return false;
-          setRepositoryFile({
-            reference,
-            version: viewedDocument.review.version,
-            href: contextRefUrl(viewedDocument, reference.path),
-          });
-          return true;
-        }}
-        document={showingDraft ? shownDraft : details.shown}
-        liveThreads={(shown) =>
-          sameRepository(shown.review.repository, group.repository) ? threadsNow : null
-        }
-        history={showingDraft ? undefined : history}
-        versions={
-          showingDraft
-            ? []
-            : provenance.map((p) => p.version).filter((v) => v !== doc?.review.version)
-        }
-        versionNotes={versionNotes}
-        loadVersion={showingDraft ? undefined : loadVersion}
-        versionsFailed={
-          historyFailed && !showingDraft ? { retry: () => setRetry((n) => n + 1) } : undefined
-        }
-        onRetryDetails={retryDetails}
-        steps={steps}
-        // Every file of the stack's change, as GitHub's Files changed shows
-        // them: a file's diff is its hunks' patches, read when it is opened.
-        files={
-          viewedDocument
-            ? documentFilesSlot(
-                viewedDocument.index.hunks,
-                filePatches,
-                "",
-                `api/groups/${encodeURIComponent(group.id)}/media?version=${viewedDocument.review.version}`,
-              )
-            : undefined
-        }
-        header={{
-          heading: group.name,
-          // A unit's kind with it, in one badge: the review's own change kind
-          // may stand beside it.
-          titleAside: group.unit ? (
-            <span className="inline-flex flex-wrap items-center gap-1.5">
-              <Badge
-                size="compact"
-                title={
-                  isPersons(group.unit.scoper)
-                    ? "You changed this unit"
-                    : `Grouped by ${UNIT_SCOPERS.find((s) => s.id === group.unit?.scoper)?.one ?? "baum"}`
-                }
-              >
-                {kindLabel[group.unit.kind] ? `${kindLabel[group.unit.kind]} unit` : "Review unit"}
-              </Badge>
-              {isPersons(group.unit.scoper) ? (
+      <AttachmentUrlProvider resolve={attachments}>
+        <ReviewViewer
+          sidePaneKey={SIDE_PANE_KEY}
+          // A file a context chip names opens here, in a dialog over the page,
+          // read at the stack's head from the group's own file route.
+          openRepositoryFile={(reference) => {
+            if (!viewedDocument) return false;
+            setRepositoryFile({
+              reference,
+              version: viewedDocument.review.version,
+              href: contextRefUrl(viewedDocument, reference.path),
+            });
+            return true;
+          }}
+          document={showingDraft ? shownDraft : details.shown}
+          liveThreads={(shown) =>
+            sameRepository(shown.review.repository, group.repository) ? threadsNow : null
+          }
+          history={showingDraft ? undefined : history}
+          versions={
+            showingDraft
+              ? []
+              : provenance.map((p) => p.version).filter((v) => v !== doc?.review.version)
+          }
+          versionNotes={versionNotes}
+          loadVersion={showingDraft ? undefined : loadVersion}
+          versionsFailed={
+            historyFailed && !showingDraft ? { retry: () => setRetry((n) => n + 1) } : undefined
+          }
+          onRetryDetails={retryDetails}
+          steps={steps}
+          // Every file of the stack's change, as GitHub's Files changed shows
+          // them: a file's diff is its hunks' patches, read when it is opened.
+          files={
+            viewedDocument
+              ? documentFilesSlot(
+                  viewedDocument.index.hunks,
+                  filePatches,
+                  "",
+                  `api/groups/${encodeURIComponent(group.id)}/media?version=${viewedDocument.review.version}`,
+                )
+              : undefined
+          }
+          header={{
+            heading: group.name,
+            // A unit's kind with it, in one badge: the review's own change kind
+            // may stand beside it.
+            titleAside: group.unit ? (
+              <span className="inline-flex flex-wrap items-center gap-1.5">
                 <Badge
                   size="compact"
-                  tone="info"
-                  title="You changed this unit, so baum's scopers leave it as it is."
+                  title={
+                    isPersons(group.unit.scoper)
+                      ? "You changed this unit"
+                      : `Grouped by ${UNIT_SCOPERS.find((s) => s.id === group.unit?.scoper)?.one ?? "baum"}`
+                  }
                 >
-                  Edited by you
+                  {kindLabel[group.unit.kind]
+                    ? `${kindLabel[group.unit.kind]} unit`
+                    : "Review unit"}
                 </Badge>
-              ) : null}
-            </span>
-          ) : group.stack ? (
-            <Badge
-              size="compact"
-              className="gap-1"
-              title="baum grouped these stacked pull requests"
-            >
-              <StackIcon size={12} />
-              Stack
-            </Badge>
-          ) : (
-            <Badge size="compact">Review group</Badge>
-          ),
-          // Its pull requests, folded to a line under the title until asked
-          // for, rather than a panel over the review. A unit says why each
-          // member is there.
-          statistics: group.unit ? (
-            <UnitAbout
-              read={unitRead}
-              intent={group.unit.intent}
-              members={group.members.length}
-              repository={group.repository}
-              linkPrefix={back.prefix}
-              edit={editing}
-              approved={group.unit.approved}
-              own={group.unit.own}
-            />
-          ) : (
-            <div className="local-group-fold">
-              <button
-                type="button"
-                className="local-group-toggle"
-                aria-expanded={membersOpen}
-                aria-controls={membersId}
-                onClick={() => setMembersOpen((open) => !open)}
+                {isPersons(group.unit.scoper) ? (
+                  <Badge
+                    size="compact"
+                    tone="info"
+                    title="You changed this unit, so baum's scopers leave it as it is."
+                  >
+                    Edited by you
+                  </Badge>
+                ) : null}
+              </span>
+            ) : group.stack ? (
+              <Badge
+                size="compact"
+                className="gap-1"
+                title="baum grouped these stacked pull requests"
               >
-                <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
-                <span>
-                  {group.members.length + landed.length} pull requests
-                  {mergedCount > 0 ? ` · ${mergedCount} merged` : ""}
-                </span>
-              </button>
-              {membersOpen ? (
-                <div id={membersId} className="local-group-fold-body">
-                  <section aria-label="Group members" className="local-group-panel">
-                    <header className="local-group-head">
-                      {addable.length > 0 && group.members.length < MAX_GROUP_MEMBERS ? (
-                        <select
-                          aria-label="Add pull request"
-                          className="local-field local-group-add"
-                          value=""
-                          disabled={managing}
-                          onChange={(event) => {
-                            const number = Number(event.target.value);
-                            if (number) void change({ members: [...group.members, number] });
-                          }}
-                        >
-                          <option value="">
-                            {managing && removing === null ? "Adding…" : "Add…"}
-                          </option>
-                          {addable.map((e) => (
-                            <option key={e.pull_request.number} value={e.pull_request.number}>
-                              #{e.pull_request.number} {e.pull_request.title}
+                <StackIcon size={12} />
+                Stack
+              </Badge>
+            ) : (
+              <Badge size="compact">Review group</Badge>
+            ),
+            // Its pull requests, folded to a line under the title until asked
+            // for, rather than a panel over the review. A unit says why each
+            // member is there.
+            statistics: group.unit ? (
+              <UnitAbout
+                read={unitRead}
+                intent={group.unit.intent}
+                members={group.members.length}
+                repository={group.repository}
+                linkPrefix={back.prefix}
+                edit={editing}
+                approved={group.unit.approved}
+                own={group.unit.own}
+              />
+            ) : (
+              <div className="local-group-fold">
+                <button
+                  type="button"
+                  className="local-group-toggle"
+                  aria-expanded={membersOpen}
+                  aria-controls={membersId}
+                  onClick={() => setMembersOpen((open) => !open)}
+                >
+                  <ChevronRightIcon size={12} className="local-group-toggle-chevron" />
+                  <span>
+                    {group.members.length + landed.length} pull requests
+                    {mergedCount > 0 ? ` · ${mergedCount} merged` : ""}
+                  </span>
+                </button>
+                {membersOpen ? (
+                  <div id={membersId} className="local-group-fold-body">
+                    <section aria-label="Group members" className="local-group-panel">
+                      <header className="local-group-head">
+                        {addable.length > 0 && group.members.length < MAX_GROUP_MEMBERS ? (
+                          <select
+                            aria-label="Add pull request"
+                            className="local-field local-group-add"
+                            value=""
+                            disabled={managing}
+                            onChange={(event) => {
+                              const number = Number(event.target.value);
+                              if (number) void change({ members: [...group.members, number] });
+                            }}
+                          >
+                            <option value="">
+                              {managing && removing === null ? "Adding…" : "Add…"}
                             </option>
-                          ))}
-                        </select>
-                      ) : null}
-                    </header>
-                    <ul className="local-group-members">
-                      {landed.map(({ number, state, entry }) => (
-                        <li
-                          key={`landed-${number}`}
-                          className="local-group-member"
-                          data-landed={state}
-                        >
-                          <span className="local-group-number">#{number}</span>
-                          <div className="local-group-member-title">
-                            {entry ? (
-                              <ViewerLink href={memberHref(entry)}>
-                                {entry.pull_request.title}
-                              </ViewerLink>
-                            ) : (
-                              <span className="text-tertiary">Not in the inbox</span>
-                            )}
-                            <span className="local-group-member-state">
-                              {state === "merged" ? (
-                                <span className="local-merged">
-                                  <MergeIcon size={13} className="flex-none" />
-                                  Merged
-                                </span>
+                            {addable.map((e) => (
+                              <option key={e.pull_request.number} value={e.pull_request.number}>
+                                #{e.pull_request.number} {e.pull_request.title}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null}
+                      </header>
+                      <ul className="local-group-members">
+                        {landed.map(({ number, state, entry }) => (
+                          <li
+                            key={`landed-${number}`}
+                            className="local-group-member"
+                            data-landed={state}
+                          >
+                            <span className="local-group-number">#{number}</span>
+                            <div className="local-group-member-title">
+                              {entry ? (
+                                <ViewerLink href={memberHref(entry)}>
+                                  {entry.pull_request.title}
+                                </ViewerLink>
                               ) : (
-                                <span>{landedLabel[state] ?? "No longer open"}</span>
+                                <span className="text-tertiary">Not in the inbox</span>
                               )}
-                            </span>
-                          </div>
-                        </li>
-                      ))}
-                      {members.map(({ number, entry }) => (
-                        <li key={number} className="local-group-member">
-                          <span className="local-group-number">#{number}</span>
-                          <div className="local-group-member-title">
-                            {entry ? (
-                              <ViewerLink href={memberHref(entry)}>
-                                {entry.pull_request.title}
-                              </ViewerLink>
-                            ) : (
-                              <span className="text-tertiary">Not in the inbox</span>
-                            )}
-                            {entry ? (
                               <span className="local-group-member-state">
-                                <PullRequestState entry={entry} />
-                                {entry.status === "generating" ? (
-                                  <span className="inline-flex items-center gap-1.5 text-secondary">
-                                    <NineDots size={14} />
-                                    {reviewStatus.generating}
+                                {state === "merged" ? (
+                                  <span className="local-merged">
+                                    <MergeIcon size={13} className="flex-none" />
+                                    Merged
                                   </span>
                                 ) : (
-                                  <span>{reviewStatus[entry.status] ?? entry.status}</span>
+                                  <span>{landedLabel[state] ?? "No longer open"}</span>
                                 )}
                               </span>
+                            </div>
+                          </li>
+                        ))}
+                        {members.map(({ number, entry }) => (
+                          <li key={number} className="local-group-member">
+                            <span className="local-group-number">#{number}</span>
+                            <div className="local-group-member-title">
+                              {entry ? (
+                                <ViewerLink href={memberHref(entry)}>
+                                  {entry.pull_request.title}
+                                </ViewerLink>
+                              ) : (
+                                <span className="text-tertiary">Not in the inbox</span>
+                              )}
+                              {entry ? (
+                                <span className="local-group-member-state">
+                                  <PullRequestState entry={entry} />
+                                  {entry.status === "generating" ? (
+                                    <span className="inline-flex items-center gap-1.5 text-secondary">
+                                      <NineDots size={14} />
+                                      {reviewStatus.generating}
+                                    </span>
+                                  ) : (
+                                    <span>{reviewStatus[entry.status] ?? entry.status}</span>
+                                  )}
+                                </span>
+                              ) : null}
+                            </div>
+                            {group.members.length > 2 ? (
+                              <button
+                                type="button"
+                                className="local-group-remove"
+                                aria-label={`Remove #${number}`}
+                                title="Remove from the group"
+                                disabled={managing}
+                                onClick={() => {
+                                  setRemoving(number);
+                                  void change({
+                                    members: group.members.filter((n) => n !== number),
+                                  }).finally(() => setRemoving(null));
+                                }}
+                              >
+                                {removing === number ? "Removing…" : "Remove"}
+                              </button>
                             ) : null}
-                          </div>
-                          {group.members.length > 2 ? (
-                            <button
-                              type="button"
-                              className="local-group-remove"
-                              aria-label={`Remove #${number}`}
-                              title="Remove from the group"
-                              disabled={managing}
-                              onClick={() => {
-                                setRemoving(number);
-                                void change({
-                                  members: group.members.filter((n) => n !== number),
-                                }).finally(() => setRemoving(null));
-                              }}
-                            >
-                              {removing === number ? "Removing…" : "Remove"}
-                            </button>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                    <footer className="local-group-foot">
-                      <Button
-                        variant="secondary"
-                        size="tiny"
-                        disabled={managing}
-                        onClick={() => setRenaming(true)}
-                      >
-                        Rename
-                      </Button>
-                      <Button
-                        variant="danger-outline"
-                        size="tiny"
-                        disabled={managing}
-                        onClick={() => setDeleting(true)}
-                      >
-                        Delete group
-                      </Button>
-                    </footer>
-                    {manageError ? <Alert>{manageError}</Alert> : null}
-                  </section>
+                          </li>
+                        ))}
+                      </ul>
+                      <footer className="local-group-foot">
+                        <Button
+                          variant="secondary"
+                          size="tiny"
+                          disabled={managing}
+                          onClick={() => setRenaming(true)}
+                        >
+                          Rename
+                        </Button>
+                        <Button
+                          variant="danger-outline"
+                          size="tiny"
+                          disabled={managing}
+                          onClick={() => setDeleting(true)}
+                        >
+                          Delete group
+                        </Button>
+                      </footer>
+                      {manageError ? <Alert>{manageError}</Alert> : null}
+                    </section>
+                  </div>
+                ) : null}
+              </div>
+            ),
+            back: { href: back.href, label: back.label },
+            generation: { state: generationState, rewriting: generating && Boolean(doc) },
+            // A unit's Regenerate waits for its read.
+            // A unit with open pull requests is approved as a whole beside it,
+            // and its pull requests merged, with or without a review.
+            // Merge… stays mounted once nothing is open, so its dialog outlives
+            // the last merge.
+            beside:
+              !readOnly && (doc || unit) && !(group.unit && !unit) ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {doc ? regenerate : null}
+                  {/* Only the latest review, on screen, is approved. */}
+                  {unit &&
+                  doc &&
+                  !history.selection &&
+                  doc.review.version === group.latest?.version &&
+                  (unit.pull_requests.some((p) => p.state === "open") ||
+                    unit.commits?.some((c) => !c.approved)) ? (
+                    <UnitApproveButton
+                      id={group.id}
+                      repository={group.repository}
+                      version={doc.review.version}
+                      unit={unit}
+                      noun={noun}
+                      entries={entries.filter((e) =>
+                        sameRepository(e.pull_request.repository, group.repository),
+                      )}
+                    />
+                  ) : null}
+                  {unit ? (
+                    <UnitMergeButton
+                      unit={unit}
+                      entries={entries.filter((e) =>
+                        sameRepository(e.pull_request.repository, group.repository),
+                      )}
+                      changed={changed}
+                      noun={noun}
+                    />
+                  ) : null}
+                </div>
+              ) : null,
+            actions: refresh ? (
+              <RefreshButton refresh={refresh} label="Refresh from GitHub" />
+            ) : undefined,
+          }}
+          placeholder={
+            group.unit && !unit && !generating ? (
+              // The unit's page waits for its read.
+              <div className="local-review-empty">
+                {unitRead.failed ? (
+                  <>
+                    <h2>The unit couldn't be read</h2>
+                    <Button size="compact" onClick={unitRead.retry}>
+                      Retry
+                    </Button>
+                  </>
+                ) : (
+                  <LoadingStatus block>Loading the unit…</LoadingStatus>
+                )}
+              </div>
+            ) : !clone ? (
+              <div className="local-review-empty">
+                <h2>Needs a local clone</h2>
+                <CloneActions repository={group.repository} changed={changed} />
+              </div>
+            ) : waiting ? (
+              <section aria-label="Review generation" className="local-review-empty">
+                <LiveDot />
+                <h2 role="status">Reviewing the pull requests first</h2>
+                <p>{waitingText(reviewing, word)}</p>
+                {job ? <CancelJob job={job} changed={changed} /> : null}
+              </section>
+            ) : generating ? (
+              <section aria-label="Review generation" className="local-review-empty">
+                <LiveDot />
+                <h2 role="status">
+                  {job?.state === "queued"
+                    ? `${groupKind(group)} review queued`
+                    : `Generating the ${word} review`}
+                </h2>
+                <p>
+                  {job && automaticLabel(job) ? `${automaticLabel(job)}. ` : ""}This page updates
+                  when it is ready.
+                </p>
+                {job ? <CancelJob job={job} changed={changed} /> : null}
+              </section>
+            ) : group.version_count === 0 && reviewing.length > 0 ? (
+              <section aria-label="Member review generation" className="local-review-empty">
+                <LiveDot />
+                <h2 role="status">Reviewing the pull requests</h2>
+                <p>
+                  A {word} review builds on each pull request's own review. {numberList(reviewing)}{" "}
+                  {reviewing.length === 1 ? "is" : "are"} being reviewed. Generate now and the{" "}
+                  {word} review starts when {reviewing.length === 1 ? "it finishes" : "they finish"}
+                  .
+                </p>
+                <Button size="compact" disabled={busy} onClick={() => void generate()}>
+                  {busy ? "Starting…" : "Generate review"}
+                </Button>
+              </section>
+            ) : failed && group.version_count > 0 ? (
+              <div className="local-review-empty">
+                <h2>The saved review couldn't be read</h2>
+                <Button size="compact" onClick={() => setRetry((n) => n + 1)}>
+                  Retry review
+                </Button>
+              </div>
+            ) : group.version_count > 0 ? (
+              <div className="local-review-empty">
+                <LoadingStatus block>Loading review…</LoadingStatus>
+              </div>
+            ) : job && job.state !== "completed" ? (
+              <div className="local-review-empty">
+                <GenerationOutcome job={job} />
+                <Button size="compact" disabled={busy} onClick={() => void generate()}>
+                  {busy ? "Starting…" : job.state === "failed" ? "Try again" : "Generate review"}
+                </Button>
+              </div>
+            ) : group.unit ? (
+              <div className="local-review-empty">
+                <h2>No unit review yet</h2>
+                <p>
+                  A unit's review says what its pull requests achieve against its intent, how they
+                  fit together and what needs attention.{" "}
+                  {automatic === undefined
+                    ? "Generate it to start it."
+                    : automatic
+                      ? "It is generated once its pull requests' own reviews are done; generate it now to start it."
+                      : "Automatic reviews are off, so generate it to start it."}
+                </p>
+                <Button size="compact" disabled={busy} onClick={() => void generate()}>
+                  {busy ? "Starting…" : "Generate review"}
+                </Button>
+              </div>
+            ) : (
+              <div className="local-review-empty">
+                <h2>No group review yet</h2>
+                <p>
+                  Generate one to see how these pull requests fit together: shared files,
+                  conflicting assumptions and merge order. It builds on each pull request's own
+                  review.
+                </p>
+                <Button size="compact" disabled={busy} onClick={() => void generate()}>
+                  {busy ? "Starting…" : "Generate review"}
+                </Button>
+              </div>
+            )
+          }
+          asidePlaceholder={
+            <Empty title="Nothing here yet">This pane fills in once the {noun} has a review.</Empty>
+          }
+          detailsFooter={() =>
+            saved ? <p className="local-generated-by">Generated with {saved.model}</p> : null
+          }
+          notices={
+            <>
+              {readOnly ? (
+                <Notice>
+                  This unit is no longer shown: another unit holds its work, it holds fewer than two
+                  pull requests, or baum no longer groups it this way. Its saved reviews stay here
+                  to read.
+                </Notice>
+              ) : null}
+              {!readOnly &&
+              group.outdated &&
+              !generating &&
+              group.version_count > 0 &&
+              !(group.unit && !unit) ? (
+                <Notice
+                  action={
+                    <button
+                      type="button"
+                      disabled={generating || busy || !clone}
+                      onClick={() => void generate()}
+                    >
+                      {busy ? "Starting…" : "Regenerate"}
+                    </button>
+                  }
+                >
+                  {group.unit
+                    ? "Pull requests joined or left the unit, or got new commits, since this review was generated."
+                    : "Members changed since this group review was generated."}
+                </Notice>
+              ) : null}
+              {!clone && doc ? (
+                <Notice>
+                  Needs a local clone. This saved review remains available.
+                  <CloneActions repository={group.repository} changed={changed} />
+                </Notice>
+              ) : null}
+              {waiting && doc ? <Notice>{waitingText(reviewing, word)}</Notice> : null}
+              {error ? <Alert className="mb-3">{error}</Alert> : null}
+              {showingDraft ? (
+                <Notice>
+                  Draft — the review is still being written. Sections fill in as they're written.
+                </Notice>
+              ) : null}
+              {job && generating && (doc || showingDraft) ? (
+                <ReviewJob key={job.id} job={job} changed={changed} saved={Boolean(doc)} />
+              ) : job && doc && job.state !== "completed" && !generating ? (
+                <div className="local-job-outcome">
+                  <GenerationOutcome job={job} compact />
                 </div>
               ) : null}
-            </div>
-          ),
-          back: { href: back.href, label: back.label },
-          generation: { state: generationState, rewriting: generating && Boolean(doc) },
-          // A unit's Regenerate waits for its read.
-          // A unit with open pull requests is approved as a whole beside it,
-          // and its pull requests merged, with or without a review.
-          // Merge… stays mounted once nothing is open, so its dialog outlives
-          // the last merge.
-          beside:
-            !readOnly && (doc || unit) && !(group.unit && !unit) ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {doc ? regenerate : null}
-                {/* Only the latest review, on screen, is approved. */}
-                {unit &&
-                doc &&
-                !history.selection &&
-                doc.review.version === group.latest?.version &&
-                (unit.pull_requests.some((p) => p.state === "open") ||
-                  unit.commits?.some((c) => !c.approved)) ? (
-                  <UnitApproveButton
-                    id={group.id}
-                    repository={group.repository}
-                    version={doc.review.version}
-                    unit={unit}
-                    noun={noun}
-                    entries={entries.filter((e) =>
-                      sameRepository(e.pull_request.repository, group.repository),
-                    )}
-                  />
-                ) : null}
-                {unit ? (
-                  <UnitMergeButton
-                    unit={unit}
-                    entries={entries.filter((e) =>
-                      sameRepository(e.pull_request.repository, group.repository),
-                    )}
-                    changed={changed}
-                    noun={noun}
-                  />
-                ) : null}
-              </div>
-            ) : null,
-          actions: refresh ? (
-            <RefreshButton refresh={refresh} label="Refresh from GitHub" />
-          ) : undefined,
-        }}
-        placeholder={
-          group.unit && !unit && !generating ? (
-            // The unit's page waits for its read.
-            <div className="local-review-empty">
-              {unitRead.failed ? (
-                <>
-                  <h2>The unit couldn't be read</h2>
-                  <Button size="compact" onClick={unitRead.retry}>
-                    Retry
-                  </Button>
-                </>
-              ) : (
-                <LoadingStatus block>Loading the unit…</LoadingStatus>
-              )}
-            </div>
-          ) : !clone ? (
-            <div className="local-review-empty">
-              <h2>Needs a local clone</h2>
-              <CloneActions repository={group.repository} changed={changed} />
-            </div>
-          ) : waiting ? (
-            <section aria-label="Review generation" className="local-review-empty">
-              <LiveDot />
-              <h2 role="status">Reviewing the pull requests first</h2>
-              <p>{waitingText(reviewing, word)}</p>
-              {job ? <CancelJob job={job} changed={changed} /> : null}
-            </section>
-          ) : generating ? (
-            <section aria-label="Review generation" className="local-review-empty">
-              <LiveDot />
-              <h2 role="status">
-                {job?.state === "queued"
-                  ? `${groupKind(group)} review queued`
-                  : `Generating the ${word} review`}
-              </h2>
-              <p>
-                {job && automaticLabel(job) ? `${automaticLabel(job)}. ` : ""}This page updates when
-                it is ready.
-              </p>
-              {job ? <CancelJob job={job} changed={changed} /> : null}
-            </section>
-          ) : group.version_count === 0 && reviewing.length > 0 ? (
-            <section aria-label="Member review generation" className="local-review-empty">
-              <LiveDot />
-              <h2 role="status">Reviewing the pull requests</h2>
-              <p>
-                A {word} review builds on each pull request's own review. {numberList(reviewing)}{" "}
-                {reviewing.length === 1 ? "is" : "are"} being reviewed. Generate now and the {word}{" "}
-                review starts when {reviewing.length === 1 ? "it finishes" : "they finish"}.
-              </p>
-              <Button size="compact" disabled={busy} onClick={() => void generate()}>
-                {busy ? "Starting…" : "Generate review"}
-              </Button>
-            </section>
-          ) : failed && group.version_count > 0 ? (
-            <div className="local-review-empty">
-              <h2>The saved review couldn't be read</h2>
-              <Button size="compact" onClick={() => setRetry((n) => n + 1)}>
-                Retry review
-              </Button>
-            </div>
-          ) : group.version_count > 0 ? (
-            <div className="local-review-empty">
-              <LoadingStatus block>Loading review…</LoadingStatus>
-            </div>
-          ) : job && job.state !== "completed" ? (
-            <div className="local-review-empty">
-              <GenerationOutcome job={job} />
-              <Button size="compact" disabled={busy} onClick={() => void generate()}>
-                {busy ? "Starting…" : job.state === "failed" ? "Try again" : "Generate review"}
-              </Button>
-            </div>
-          ) : group.unit ? (
-            <div className="local-review-empty">
-              <h2>No unit review yet</h2>
-              <p>
-                A unit's review says what its pull requests achieve against its intent, how they fit
-                together and what needs attention.{" "}
-                {automatic === undefined
-                  ? "Generate it to start it."
-                  : automatic
-                    ? "It is generated once its pull requests' own reviews are done; generate it now to start it."
-                    : "Automatic reviews are off, so generate it to start it."}
-              </p>
-              <Button size="compact" disabled={busy} onClick={() => void generate()}>
-                {busy ? "Starting…" : "Generate review"}
-              </Button>
-            </div>
-          ) : (
-            <div className="local-review-empty">
-              <h2>No group review yet</h2>
-              <p>
-                Generate one to see how these pull requests fit together: shared files, conflicting
-                assumptions and merge order. It builds on each pull request's own review.
-              </p>
-              <Button size="compact" disabled={busy} onClick={() => void generate()}>
-                {busy ? "Starting…" : "Generate review"}
-              </Button>
-            </div>
-          )
-        }
-        asidePlaceholder={
-          <Empty title="Nothing here yet">This pane fills in once the {noun} has a review.</Empty>
-        }
-        detailsFooter={() =>
-          saved ? <p className="local-generated-by">Generated with {saved.model}</p> : null
-        }
-        notices={
-          <>
-            {readOnly ? (
-              <Notice>
-                This unit is no longer shown: another unit holds its work, it holds fewer than two
-                pull requests, or baum no longer groups it this way. Its saved reviews stay here to
-                read.
-              </Notice>
-            ) : null}
-            {!readOnly &&
-            group.outdated &&
-            !generating &&
-            group.version_count > 0 &&
-            !(group.unit && !unit) ? (
-              <Notice
-                action={
-                  <button
-                    type="button"
-                    disabled={generating || busy || !clone}
-                    onClick={() => void generate()}
-                  >
-                    {busy ? "Starting…" : "Regenerate"}
-                  </button>
-                }
-              >
-                {group.unit
-                  ? "Pull requests joined or left the unit, or got new commits, since this review was generated."
-                  : "Members changed since this group review was generated."}
-              </Notice>
-            ) : null}
-            {!clone && doc ? (
-              <Notice>
-                Needs a local clone. This saved review remains available.
-                <CloneActions repository={group.repository} changed={changed} />
-              </Notice>
-            ) : null}
-            {waiting && doc ? <Notice>{waitingText(reviewing, word)}</Notice> : null}
-            {error ? <Alert className="mb-3">{error}</Alert> : null}
-            {showingDraft ? (
-              <Notice>
-                Draft — the review is still being written. Sections fill in as they're written.
-              </Notice>
-            ) : null}
-            {job && generating && (doc || showingDraft) ? (
-              <ReviewJob key={job.id} job={job} changed={changed} saved={Boolean(doc)} />
-            ) : job && doc && job.state !== "completed" && !generating ? (
-              <div className="local-job-outcome">
-                <GenerationOutcome job={job} compact />
-              </div>
-            ) : null}
-            {failed && doc ? (
-              <Alert>
-                The latest review could not be read. This saved version remains available.{" "}
-                <Button onClick={() => setRetry((n) => n + 1)}>Retry review</Button>
-              </Alert>
-            ) : null}
-            {doc && !viewedVersion ? <DetailsGaps retry={details} onRetry={retryDetails} /> : null}
-            <DetailsRetryNotices retry={details} regenerate={regenerate} />
-          </>
-        }
-        places={places}
-        renderSectionLabels={sectionLabels}
-        // A unit review's section of only merged or approved work is done
-        // work, read as context.
-        sectionDone={sectionDone}
-        // A draft is no saved version: the daemon has no patches of it.
-        hunkPatches={showingDraft ? undefined : patches}
-        {...rail}
-      />
-      {repositoryFile ? (
-        <RepositoryFileDialog
-          reference={repositoryFile.reference}
-          source={`api/groups/${encodeURIComponent(group.id)}/file?version=${repositoryFile.version}`}
-          href={repositoryFile.href}
-          close={() => setRepositoryFile(null)}
+              {failed && doc ? (
+                <Alert>
+                  The latest review could not be read. This saved version remains available.{" "}
+                  <Button onClick={() => setRetry((n) => n + 1)}>Retry review</Button>
+                </Alert>
+              ) : null}
+              {doc && !viewedVersion ? (
+                <DetailsGaps retry={details} onRetry={retryDetails} />
+              ) : null}
+              <DetailsRetryNotices retry={details} regenerate={regenerate} />
+            </>
+          }
+          places={places}
+          renderSectionLabels={sectionLabels}
+          // A unit review's section of only merged or approved work is done
+          // work, read as context.
+          sectionDone={sectionDone}
+          // A draft is no saved version: the daemon has no patches of it.
+          hunkPatches={showingDraft ? undefined : patches}
+          {...rail}
         />
-      ) : null}
-      {editing.dialogs}
-      {renaming ? (
-        <NameDialog
-          title="Rename review group"
-          initial={group.name}
-          action="Rename"
-          close={() => setRenaming(false)}
-          submit={async (name) => {
-            await patch({ name });
-            setRenaming(false);
-          }}
-        />
-      ) : null}
-      {deleting ? (
-        <ConfirmDialog
-          title="Delete review group?"
-          action={managing ? "Deleting…" : "Delete group"}
-          pending={managing}
-          close={() => setDeleting(false)}
-          confirm={() => void remove()}
-        >
-          Delete this review group? The pull requests and their saved reviews are kept.
-        </ConfirmDialog>
-      ) : null}
-      <DetailsRetryDialog retry={details}>
-        One of these pull requests comes from a fork or from an author without write access.
-        Retrying the review's details runs your agent on its code. Only continue if you trust it, or
-        if your agent runs in an isolated environment.
-      </DetailsRetryDialog>
-      {confirming ? (
-        <ConfirmDialog
-          title="Review code from outside your team?"
-          action={busy ? "Starting…" : "Generate anyway"}
-          pending={busy}
-          close={() => setConfirming(false)}
-          confirm={() => void generate(true)}
-        >
+        {repositoryFile ? (
+          <RepositoryFileDialog
+            reference={repositoryFile.reference}
+            source={`api/groups/${encodeURIComponent(group.id)}/file?version=${repositoryFile.version}`}
+            href={repositoryFile.href}
+            close={() => setRepositoryFile(null)}
+          />
+        ) : null}
+        {editing.dialogs}
+        {renaming ? (
+          <NameDialog
+            title="Rename review group"
+            initial={group.name}
+            action="Rename"
+            close={() => setRenaming(false)}
+            submit={async (name) => {
+              await patch({ name });
+              setRenaming(false);
+            }}
+          />
+        ) : null}
+        {deleting ? (
+          <ConfirmDialog
+            title="Delete review group?"
+            action={managing ? "Deleting…" : "Delete group"}
+            pending={managing}
+            close={() => setDeleting(false)}
+            confirm={() => void remove()}
+          >
+            Delete this review group? The pull requests and their saved reviews are kept.
+          </ConfirmDialog>
+        ) : null}
+        <DetailsRetryDialog retry={details}>
           One of these pull requests comes from a fork or from an author without write access.
-          Generating the review runs your agent on its code. Only continue if you trust it, or if
-          your agent runs in an isolated environment.
-        </ConfirmDialog>
-      ) : null}
+          Retrying the review's details runs your agent on its code. Only continue if you trust it,
+          or if your agent runs in an isolated environment.
+        </DetailsRetryDialog>
+        {confirming ? (
+          <ConfirmDialog
+            title="Review code from outside your team?"
+            action={busy ? "Starting…" : "Generate anyway"}
+            pending={busy}
+            close={() => setConfirming(false)}
+            confirm={() => void generate(true)}
+          >
+            One of these pull requests comes from a fork or from an author without write access.
+            Generating the review runs your agent on its code. Only continue if you trust it, or if
+            your agent runs in an isolated environment.
+          </ConfirmDialog>
+        ) : null}
+      </AttachmentUrlProvider>
     </RepositoryFileSourceContext.Provider>
   );
 }
