@@ -16,8 +16,8 @@ type Reused struct {
 // ReusableSections returns, by section ID, the sections of the previous
 // version's stored document (either schema) that a new map gives unchanged:
 // the same ID and the same hunks (hunk IDs hash their content, so the same
-// set is the same code). A previous section whose details are pending or failed is not
-// reusable. Only the section agent's fields are taken (body,
+// set is the same code). A previous section whose details are pending or
+// failed is not reusable. Only the section agent's fields are taken (body,
 // risks); the map's fields (title, gist, level) are the new map's. A
 // reusable section's tiles are its ready tiles in the previous version.
 //
@@ -25,10 +25,6 @@ type Reused struct {
 // (RenamedSections; sections is then every section of the new map, its
 // hunks placed by current) is reusable too: it takes that section's text
 // and tiles, now owned under its ID, and Complete carries the risks.
-//
-// The orchestrator reuses a baum.review/2 previous version's sections only:
-// a baum.review/1 version's were written without images and tiles to place,
-// so the first baum.review/2 review after one writes every section.
 func ReusableSections(previous []byte, sections []Section, current *Refs) map[string]Reused {
 	if len(previous) == 0 {
 		return nil

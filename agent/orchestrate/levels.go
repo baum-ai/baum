@@ -230,16 +230,7 @@ func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bo
 	if o.run.Group != nil {
 		members = o.run.Group.MemberSections
 	}
-	// A baum.review/1 previous version's sections are not reused: they were
-	// written without the images and tiles a section agent places, so the
-	// first baum.review/2 review after one (a group's or unit's, or an old
-	// pull request's) writes every section. A details retry's previous
-	// version is the baum.review/2 version it completes.
-	previous := o.run.Previous
-	if !reviewv2.IsV2(previous) {
-		previous = nil
-	}
-	if (len(previous) == 0 && len(members) == 0) || o.run.NoReuse {
+	if (len(o.run.Previous) == 0 && len(members) == 0) || o.run.NoReuse {
 		return reused, refill
 	}
 	logical := map[string]bool{}
@@ -251,7 +242,7 @@ func (o *orchestration) reuse(sections []reviewv2.Section) (reused map[string]bo
 	// Every section is given, so a section renamed over the same hunks
 	// is reused too. The previous version's sections come first, then the
 	// members' own (Group.MemberSections).
-	reusable := reviewv2.ReusableSections(previous, sections, o.facts.refs)
+	reusable := reviewv2.ReusableSections(o.run.Previous, sections, o.facts.refs)
 	for id, r := range reviewv2.ReusableSections(members, sections, o.facts.refs) {
 		if _, ok := reusable[id]; !ok {
 			if reusable == nil {
