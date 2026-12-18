@@ -217,9 +217,9 @@ var actionRoutes = []actionRoute{
 	// their responses. The people lists and a session's transcript are not
 	// here: the first names no repository, the second nothing that says whose
 	// it is.
-	{pattern: "/api/timeline/decisions", bind: byRepository, params: []string{"q", "who", "category", "file", "person", "superseded", "from", "to", "limit", "cursor"}},
+	{pattern: "/api/timeline/decisions", bind: byRepository, params: []string{"q", "who", "category", "file", "person", "superseded", "importance", "from", "to", "limit", "cursor"}},
 	{pattern: "/api/timeline/decisions/{id}", bind: byResponse, check: timelineRepositoryField},
-	{pattern: "/api/timeline/features", bind: byRepository, params: []string{"q", "status", "file", "person", "from", "to", "limit", "cursor"}},
+	{pattern: "/api/timeline/features", bind: byRepository, params: []string{"q", "status", "file", "person", "view", "sort", "from", "to", "limit", "cursor"}},
 	{pattern: "/api/timeline/features/{id}", bind: byResponse, check: timelineRepositoryField},
 	{pattern: "/api/timeline/build", bind: byRepository},
 	{pattern: "/api/timeline/files", bind: byRepository, params: []string{"prefix", "limit"}},

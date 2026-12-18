@@ -12,11 +12,15 @@ import (
 // They follow the hosted feature log's unless a comment says otherwise.
 const (
 	// AssignVersion, SummaryVersion and ConsolidateVersion are the published
-	// prompts the feature log calls.
-	AssignVersion      = assign.PublicVersion
-	LiveAssignVersion  = assign.RepositoryVersion
-	SummaryVersion     = summary.RepositoryVersion
-	ConsolidateVersion = consolidate.RepositoryVersion
+	// prompts the feature log calls; a call with Linear context calls its
+	// Linear version (README.md, "Linear context").
+	AssignVersion            = assign.PublicVersion
+	LiveAssignVersion        = assign.RepositoryVersion
+	LiveAssignLinearVersion  = assign.RepositoryLinearVersion
+	SummaryVersion           = summary.RepositoryVersion
+	SummaryLinearVersion     = summary.RepositoryLinearVersion
+	ConsolidateVersion       = consolidate.RepositoryVersion
+	ConsolidateLinearVersion = consolidate.RepositoryLinearVersion
 
 	// FeatureTick is how often the feature worker runs its stages.
 	FeatureTick = time.Minute

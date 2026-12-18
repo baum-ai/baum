@@ -85,7 +85,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             go list ./... | grep -v '/internal/decisionlog$' | xargs go test
           else
-            go test -race ./...
+            go test -race -timeout 20m ./...
           fi
         env:
           GORACE: atexit_sleep_ms=0

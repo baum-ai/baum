@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/baum-ai/baum/decisions"
+	linear "github.com/baum-ai/baum/features"
 )
 
 // Version is a released prompt version: its merge and split prompt. A
@@ -143,6 +144,10 @@ type Feature struct {
 	// feature a recent split created this one from, nil for none; set only
 	// for a version that UsesFeatureContext.
 	SplitFrom *int
+	// Issues are the keys of the Linear issues its pull requests name, and
+	// Projects their projects, most pull requests first; a host sets them
+	// only for a Linear version.
+	Issues, Projects []string
 }
 
 // PullRequestTitle is a pull request of a feature in the merge call.
@@ -162,6 +167,8 @@ type renderedFeature struct {
 	Sessions     int                   `json:"sessions"`
 	Withheld     bool                  `json:"withheld,omitempty"`
 	SplitFrom    string                `json:"split_from,omitempty"`
+	Issues       []string              `json:"linear_issues,omitempty"`
+	Projects     []string              `json:"linear_projects,omitempty"`
 	splitFrom    int
 }
 
@@ -217,6 +224,9 @@ func RenderMerge(features []Feature, maxBytes int) (RenderedMerge, error) {
 			ID: featureRef(i), Title: title, Description: description, Digest: digest, Withheld: feature.Withheld,
 			Paths: boundPaths(feature.Paths, maxFeaturePaths), PullRequests: []renderedPullRequest{}, Sessions: feature.Sessions,
 			splitFrom: -1,
+		}
+		if !feature.Withheld {
+			rendered[i].Issues, rendered[i].Projects = linear.RenderKeys(feature.Issues), linear.RenderNames(feature.Projects)
 		}
 		if feature.SplitFrom != nil && *feature.SplitFrom >= 0 && *feature.SplitFrom < len(offered) && *feature.SplitFrom != i {
 			rendered[i].SplitFrom, rendered[i].splitFrom = featureRef(*feature.SplitFrom), *feature.SplitFrom
@@ -308,11 +318,12 @@ func RenderMerge(features []Feature, maxBytes int) (RenderedMerge, error) {
 }
 
 // Group is a set of duplicate features of a validated merge reply, as
-// indexes into the features given to RenderMerge: the survivor, and the
-// duplicates that join it.
+// indexes into the features given to RenderMerge: the survivor, the
+// duplicates that join it, and the reply's reason.
 type Group struct {
 	Survivor   int
 	Duplicates []int
+	Reason     string
 }
 
 type mergeReply struct {
@@ -349,6 +360,7 @@ func ParseMergeReply(data []byte, rendered RenderedMerge) ([]Group, int, error) 
 		known      bool
 		duplicates []int
 		cut        bool
+		reason     string
 	}
 	candidates := make([]candidate, 0, len(*r.Groups))
 	named := map[int]int{}
@@ -356,7 +368,7 @@ func ParseMergeReply(data []byte, rendered RenderedMerge) ([]Group, int, error) 
 		if group.Reason == nil || group.Survivor == nil || group.Duplicates == nil {
 			return nil, 0, fmt.Errorf("%w: a field is missing", ErrInvalidReply)
 		}
-		var next candidate
+		next := candidate{reason: strings.TrimSpace(*group.Reason)}
 		next.survivor, next.known = refs[strings.TrimSpace(*group.Survivor)]
 		if next.known {
 			named[next.survivor]++
@@ -382,7 +394,7 @@ func ParseMergeReply(data []byte, rendered RenderedMerge) ([]Group, int, error) 
 		if next.cut {
 			dropped++
 		}
-		groups = append(groups, Group{Survivor: next.survivor, Duplicates: next.duplicates})
+		groups = append(groups, Group{Survivor: next.survivor, Duplicates: next.duplicates, Reason: next.reason})
 	}
 	return groups, dropped, nil
 }
@@ -398,6 +410,9 @@ type PullRequest struct {
 	State    string
 	OpenedAt time.Time
 	Paths    []string
+	// Issues are the Linear issues it names; their descriptions are not
+	// rendered.
+	Issues []linear.Issue
 }
 
 // SplitInput is one oversized feature: its text and its pull requests,
@@ -426,14 +441,15 @@ func withheldText(withheld bool, title, description string) (string, string) {
 }
 
 type renderedSplitPullRequest struct {
-	ID      string   `json:"id"`
-	Number  int32    `json:"number"`
-	Title   string   `json:"title"`
-	Summary string   `json:"summary,omitempty"`
-	Body    string   `json:"description"`
-	State   string   `json:"state"`
-	Opened  string   `json:"opened"`
-	Paths   []string `json:"paths"`
+	ID      string         `json:"id"`
+	Number  int32          `json:"number"`
+	Title   string         `json:"title"`
+	Summary string         `json:"summary,omitempty"`
+	Body    string         `json:"description"`
+	State   string         `json:"state"`
+	Opened  string         `json:"opened"`
+	Paths   []string       `json:"paths"`
+	Issues  []linear.Issue `json:"linear_issues,omitempty"`
 }
 
 type renderedSplit struct {
@@ -443,11 +459,11 @@ type renderedSplit struct {
 
 // SplitCut counts what was left out of a split call's input.
 type SplitCut struct {
-	Descriptions, Paths, Summaries int
+	Descriptions, Issues, Paths, Summaries int
 }
 
 // Total is everything left out.
-func (c SplitCut) Total() int { return c.Descriptions + c.Paths + c.Summaries }
+func (c SplitCut) Total() int { return c.Descriptions + c.Issues + c.Paths + c.Summaries }
 
 // RenderedSplit is the user message of a split call.
 type RenderedSplit struct {
@@ -461,7 +477,8 @@ type RenderedSplit struct {
 // RenderSplit is the user message of a split call: the feature and every
 // one of its pull requests, each field truncated to its bound, at most
 // maxBytes long. When it is longer, pull request descriptions are left out
-// first, earliest first, then their paths, then their summaries, so a large
+// first, earliest first, then their Linear issues, then their paths, then
+// their summaries, so a large
 // feature is still split on what its pull requests changed. A summary is
 // rendered only when set and the feature is not withheld, so a version that
 // does not UsesFeatureContext renders as before. A feature with more than
@@ -490,6 +507,9 @@ func RenderSplit(input SplitInput, maxBytes int) (RenderedSplit, error) {
 			Body: truncate(pull.Body, maxSplitBodyRunes), State: truncate(pull.State, maxShortRunes), Opened: opened,
 			Paths: boundPaths(pull.Paths, maxSplitPaths),
 		})
+		if !input.Withheld {
+			split.PullRequests[i].Issues = linear.RenderIssues(pull.Issues, linear.MaxIssues, false)
+		}
 	}
 	var cut SplitCut
 	size, err := encodedSize(split)
@@ -516,7 +536,7 @@ func RenderSplit(input SplitInput, maxBytes int) (RenderedSplit, error) {
 }
 
 // cutSplit leaves out the next description, else the next pull request's
-// paths, else its summary, and returns about how many bytes that saved;
+// Linear issues, else its paths, else its summary, and returns about how many bytes that saved;
 // false when nothing is left to cut.
 func cutSplit(split *renderedSplit, cut *SplitCut) (int, bool) {
 	for i := range split.PullRequests {
@@ -524,6 +544,14 @@ func cutSplit(split *renderedSplit, cut *SplitCut) (int, bool) {
 			removed := elementSize(pull.Body) - 3
 			pull.Body = ""
 			cut.Descriptions++
+			return removed, true
+		}
+	}
+	for i := range split.PullRequests {
+		if pull := &split.PullRequests[i]; len(pull.Issues) > 0 {
+			removed := elementSize(pull.Issues) + len(`,"linear_issues":`)
+			pull.Issues = nil
+			cut.Issues++
 			return removed, true
 		}
 	}

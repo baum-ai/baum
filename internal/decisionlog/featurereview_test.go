@@ -237,13 +237,13 @@ func TestConsolidationWritesNothingToARetiredVersion(t *testing.T) {
 	f.exec(`UPDATE feature_version SET state=? WHERE id=?`, VersionRetired, version)
 	ctx := context.Background()
 	expected := map[string]int64{"A": 0, "B": 0}
-	if done, err := f.store.mergeFeature(ctx, version, repo, "A", "B", expected, t0); err != nil || done {
+	if done, err := f.store.mergeFeature(ctx, version, repo, "A", "B", expected, AreaChange{}, t0); err != nil || done {
 		t.Fatalf("merge = %v, %v", done, err)
 	}
 	pulls := []consolidationPull{{Number: 1}, {Number: 2}}
 	partition := consolidate.Partition{Parts: []consolidate.Part{{Title: "One", Description: "One.", PullRequests: []int{0}},
 		{Title: "Two", Description: "Two.", PullRequests: []int{1}}}}
-	if created, err := f.store.splitFeature(ctx, version, repo, "A", pulls, partition, expected, t0); err != nil || created != -1 {
+	if created, err := f.store.splitFeature(ctx, version, repo, "A", pulls, partition, expected, AreaChange{}, t0); err != nil || created != -1 {
 		t.Fatalf("split = %d, %v", created, err)
 	}
 	if err := recordConsolidation(ctx, f.store.db, version, repo, "fingerprint", t0); err != nil {

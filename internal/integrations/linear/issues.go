@@ -523,7 +523,7 @@ func (p *Provider) fetchIssue(ctx context.Context, token, key string) (*detailNo
 	if i == nil || i.Identifier == "" {
 		return nil, errNotFound
 	}
-	if u, err := url.Parse(i.URL); err != nil || u.Scheme != "https" || u.Host != "linear.app" || u.User != nil {
+	if !linearURL(i.URL) {
 		return nil, errNotFound
 	}
 	return i, nil

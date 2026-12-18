@@ -222,7 +222,7 @@ func (t Tool) visible(consumer Consumer) bool {
 func (s *Server) builtinTools() []Tool {
 	return []Tool{{
 		Name:        "current_page",
-		Description: "The page the user has open in the baum app, the pull request, group, session, job or feature it shows, the Settings or repository section open, its filters and focus, and the tools that read it; on a page with sections, section_tools are the tools that read the open section.",
+		Description: "The page the user has open in the baum app, the pull request, group, session, job or change it shows, the Settings or repository section open, its filters and focus, and the tools that read it; on a page with sections, section_tools are the tools that read the open section.",
 		// An action's page is its own pull request.
 		Scope: ScopeRepository,
 		Call: func(_ context.Context, c CallContext, _ json.RawMessage) (string, error) {

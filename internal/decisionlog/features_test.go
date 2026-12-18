@@ -1066,3 +1066,43 @@ func TestOpenAddsLinkVersion(t *testing.T) {
 		t.Fatalf("state %+v, %v", state, err)
 	}
 }
+
+// A store from before the change log's columns gets them, and their indexes.
+func TestOpenAddsChangeLogColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "decisions", "decisions.sqlite")
+	s, err := Open(path, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{`DROP TABLE feature_pull_pin`, `DROP TABLE feature_rejection`, `DROP INDEX feature_area_change_responds_to`, `DROP INDEX feature_area_change_unsure`, `DROP INDEX feature_area_change_pull`,
+		`ALTER TABLE feature_area_change DROP COLUMN unsure`, `ALTER TABLE feature_area_change DROP COLUMN responds_to`,
+		`ALTER TABLE feature DROP COLUMN pinned_json`,
+		`INSERT INTO feature_area_change(id, repository, at, kind, actor) VALUES ('old', 'o/r', 1, 'pull_placed', 'model')`} {
+		if _, err := s.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = s.Close()
+	s, err = Open(path, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	var columns, indexes int
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM pragma_table_info('feature') WHERE name='pinned_json' AND dflt_value='''[]''')
++ (SELECT count(*) FROM pragma_table_info('feature_area_change') WHERE name IN ('responds_to', 'unsure')),
+(SELECT count(*) FROM sqlite_master WHERE name IN ('feature_area_change_responds_to', 'feature_area_change_unsure', 'feature_area_change_pull'))`).Scan(&columns, &indexes); err != nil || columns != 3 || indexes != 3 {
+		t.Fatalf("columns %d, indexes %d, %v", columns, indexes, err)
+	}
+	// A record from before the checks is not unsure.
+	if old, err := s.AreaChange(context.Background(), "old"); err != nil || old.Unsure {
+		t.Fatalf("old record %+v, %v", old, err)
+	}
+	// The pin and rejection tables, on an old store and a new one.
+	for _, store := range []*Store{s, openStore(t, &clock{t0})} {
+		var tables int
+		if err := store.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('feature_pull_pin', 'feature_rejection')`).Scan(&tables); err != nil || tables != 2 {
+			t.Fatalf("tables %d, %v", tables, err)
+		}
+	}
+}

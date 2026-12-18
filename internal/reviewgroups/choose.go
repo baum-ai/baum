@@ -349,7 +349,7 @@ func pullNumber(ref Ref) int {
 // named as it is.
 var scoperNames = map[string]string{
 	"session":     "agent session",
-	"feature":     "feature",
+	"feature":     "change",
 	"issue":       "issue",
 	"project":     "project",
 	"time_window": "sprint",

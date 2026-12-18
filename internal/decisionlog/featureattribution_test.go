@@ -137,7 +137,7 @@ func TestRepositorySemanticAttributionAndReadAgreement(t *testing.T) {
 		t.Fatalf("app source %+v %v", app, err)
 	}
 	timeline := &Timeline{Store: f.store, Registry: &timelineRegistry{prefs: repos.DefaultPreferences(), list: []repos.Repository{{Repository: repo}}}}
-	snap, err := timeline.snapshot(ctx, timeline.reader(), repo, "", "")
+	snap, err := timeline.snapshot(ctx, timeline.reader(), repo, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,5 +292,29 @@ func TestMovedRepositoryDecisionKeepsOriginalProvenance(t *testing.T) {
 	}
 	if source := set.Inputs[key].DecisionSources["settings-choice"]; source == nil || source.Repository != repo {
 		t.Fatal("immutable original decision provenance lost")
+	}
+	// Nor is it stored, even with a linked pull request that touches its file.
+	f.exec(`INSERT INTO pull_request(repository,number,title,body,state,head_ref,head_sha,base_ref,base_sha,created_at,updated_at,paths_head_sha,paths_json,default_branch)
+VALUES('acme/other',1,'Other','','open','b','h','main','base',0,0,'h','["shared.go"]','main')`)
+	f.exec(`INSERT INTO pull_commit(repository,number,sha,committed_at)VALUES('acme/other',1,'o1',0)`)
+	f.exec(`INSERT INTO session_commit(agent,session_id,repository,sha,method,confidence)VALUES('claude-code','mixed','acme/other','o1','checkpoint',1)`)
+	f.exec(`INSERT INTO feature_pull(version_id,repository,number,feature_id,assigned_by,assigned_at)VALUES(?,'acme/other',1,'other','assigner',0)`, version)
+	place := func() map[string]placement {
+		t.Helper()
+		if _, err := f.store.PlaceDecisions(ctx, "acme/other"); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := placements(ctx, f.store.db, version, "acme/other")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	if rows := place(); len(rows) != 0 {
+		t.Fatalf("another repository's decisions placed %+v", rows)
+	}
+	f.exec(`UPDATE decision SET repository='acme/other' WHERE decision_id='publish-test'`)
+	if rows := place(); len(rows) != 1 || rows["publish-test"].FeatureID != "other" {
+		t.Fatalf("the repository's own decision placed %+v", rows)
 	}
 }

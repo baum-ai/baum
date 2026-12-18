@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,7 +35,9 @@ type scriptBackend struct {
 	// batch, merge and split answer a build's and consolidation's calls.
 	batch, merge, split func(user string) (string, error)
 	attribute           func(string) (string, error)
-	calls               map[string]int
+	// areas answers the areas' suggestion.
+	areas func(user string) (string, error)
+	calls map[string]int
 	// usage, when set, is reported instead of a small call's.
 	usage  *agent.Usage
 	onCall func()
@@ -140,6 +144,9 @@ func (b *scriptBackend) record(req agent.CompleteRequest) (agent.Completion, fun
 			data, err := json.Marshal(reply)
 			return string(data), err
 		}
+	case strings.Contains(schema, `"areas"`) && b.areas != nil:
+		b.calls["areas"]++
+		return out, func() (string, error) { return b.areas(user) }
 	case strings.Contains(schema, `"assignments"`):
 		b.calls["batch"]++
 		b.batchSystems = append(b.batchSystems, req.System)
@@ -385,6 +392,253 @@ func TestPlacementMergedAndUpdated(t *testing.T) {
 	}
 }
 
+// A pull request a person pinned in a feature is not placed again on a
+// large update or its merge; one pinned in none is never placed.
+func TestPlacementPinnedPullStays(t *testing.T) {
+	f := newFeatureFixture(t)
+	f.clock.now = t0.Add(time.Hour)
+	f.pull(1, "Export widgets", t0.Add(time.Minute), "h1", []string{"a", "b", "c", "d"})
+	f.assign(FeatureOptions{})
+	feature, version := f.featureOf(1), f.live()
+	f.exec(`INSERT INTO feature_pull_pin(version_id, repository, number, login, at) VALUES (?,?,1,'paul',?)`, version, repo, f.clock.now.UnixMilli())
+	f.pull(1, "Export widgets", t0.Add(time.Minute), "h2", []string{"a", "x", "y", "z"})
+	if got := f.pending(); len(got) != 0 {
+		t.Fatalf("a pinned pull request's large update is pending: %v", got)
+	}
+	f.exec(`UPDATE pull_request SET state='closed', merged_at=? WHERE number=1`, f.clock.now.UnixMilli())
+	if got := f.pending(); len(got) != 0 {
+		t.Fatalf("a pinned pull request's merge is pending: %v", got)
+	}
+	f.pull(2, "Import widgets", t0.Add(2*time.Minute), "h3", []string{"m"})
+	f.pull(3, "Sync widgets", t0.Add(3*time.Minute), "h4", []string{"n"})
+	f.exec(`INSERT INTO feature_pull_pin(version_id, repository, number, login, at) VALUES (?,?,2,'paul',?)`, version, repo, f.clock.now.UnixMilli())
+	if got := f.pending(); !slices.Equal(got, []string{"opened:3"}) {
+		t.Fatalf("pending = %v, want only the unpinned pull request", got)
+	}
+	f.assign(FeatureOptions{})
+	if f.featureOf(1) != feature || f.featureOf(2) != "" {
+		t.Fatalf("pull request 1 in %q, 2 in %q", f.featureOf(1), f.featureOf(2))
+	}
+}
+
+// A retry places a pull request again without the features a person
+// rejected it from, records where it ended, and later triggers keep
+// excluding them; the person's note is never shown to the model.
+func TestPlacementRetryExcludesRejected(t *testing.T) {
+	f := newFeatureFixture(t)
+	var inputs []string
+	pick := func(title string) func(string) (string, error) { return pickTitle(&inputs, title) }
+	offered := func(user, title string) bool { return offered(t, user, title) }
+	widgets, sync, version := f.twoFeatures()
+	f.pull(3, "Export more widgets", t0.Add(3*time.Minute), "h3", []string{"a", "b"})
+	f.backend.assign = pick("Widgets")
+	f.assign(FeatureOptions{})
+	if f.featureOf(3) != widgets {
+		t.Fatalf("pull request 3 in %s, want %s", f.featureOf(3), widgets)
+	}
+	// Wrong, place again: the placement goes, a rejection to retry stays.
+	const note = "Secret note about pull request three"
+	f.exec(`DELETE FROM feature_pull WHERE number=3`)
+	f.exec(`INSERT INTO feature_rejection(version_id, repository, kind, item, rejected_feature, note, login, at, retry) VALUES (?,?,'pull','3',?,?,'paul',?,1)`,
+		version, repo, widgets, note, f.clock.now.UnixMilli())
+	var rejection int64
+	if err := f.store.db.QueryRow(`SELECT id FROM feature_rejection`).Scan(&rejection); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.pending(); !slices.Equal(got, []string{"retry:3"}) {
+		t.Fatalf("pending = %v, want the retry alone", got)
+	}
+	inputs = nil
+	f.backend.assign = pick("Widget sync")
+	if report := f.assign(FeatureOptions{}); len(report.Items) != 1 || report.Items[0].Trigger != TriggerRetry || report.Items[0].Outcome != FeatureAssigned {
+		t.Fatalf("report = %+v", report)
+	}
+	if len(inputs) != 1 || offered(inputs[0], "Widgets") || !offered(inputs[0], "Widget sync") {
+		t.Fatalf("retry input = %v", inputs)
+	}
+	var final string
+	if err := f.store.db.QueryRow(`SELECT final_feature FROM feature_rejection WHERE id=?`, rejection).Scan(&final); err != nil || final != sync || f.featureOf(3) != sync {
+		t.Fatalf("final feature %q (%v), pull request 3 in %s", final, err, f.featureOf(3))
+	}
+	if got := f.pending(); len(got) != 0 {
+		t.Fatalf("pending after the retry: %v", got)
+	}
+	var detail struct {
+		RetryOf int64 `json:"retry_of"`
+	}
+	changes := f.changes()
+	if err := json.Unmarshal(changes[0].Detail, &detail); err != nil || changes[0].Kind != ChangePullPlaced || changes[0].Actor != ActorModel || detail.RetryOf != rejection {
+		t.Fatalf("record = %+v", changes[0])
+	}
+	// A later large update still leaves the rejected feature out.
+	f.pull(3, "Export more widgets", t0.Add(3*time.Minute), "h4", []string{"a", "x", "y", "z"})
+	if got := f.pending(); !slices.Equal(got, []string{"updated:3"}) {
+		t.Fatalf("pending after an update = %v", got)
+	}
+	f.assign(FeatureOptions{})
+	if len(inputs) != 2 || offered(inputs[1], "Widgets") {
+		t.Fatalf("update input = %v", inputs[1:])
+	}
+	for _, user := range inputs {
+		if strings.Contains(user, note) {
+			t.Fatalf("the note reached the model: %s", user)
+		}
+	}
+}
+
+// pickTitle answers a placement with the candidate titled title, else a new
+// feature of that title, keeping each input.
+func pickTitle(inputs *[]string, title string) func(string) (string, error) {
+	return func(user string) (string, error) {
+		*inputs = append(*inputs, user)
+		var input struct {
+			Candidates []struct{ ID, Title string } `json:"candidates"`
+		}
+		_ = json.Unmarshal([]byte(user), &input)
+		for _, c := range input.Candidates {
+			if c.Title == title {
+				return choose("existing", c.ID, ""), nil
+			}
+		}
+		return choose("new", "", title), nil
+	}
+}
+
+// offered reports whether a placement input offers the feature titled title.
+func offered(t *testing.T, user, title string) bool {
+	t.Helper()
+	var input struct {
+		Candidates []struct{ Title string } `json:"candidates"`
+	}
+	if err := json.Unmarshal([]byte(user), &input); err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(input.Candidates, func(c struct{ Title string }) bool { return c.Title == title })
+}
+
+// twoFeatures places pull request 1 in "Widgets" (paths a, b) and 2 in
+// "Widget sync" (path q), and returns them and the version.
+func (f *featureFixture) twoFeatures() (widgets, sync string, version int64) {
+	f.t.Helper()
+	f.clock.now = t0.Add(time.Hour)
+	var inputs []string
+	f.pull(1, "Export widgets", t0.Add(time.Minute), "h1", []string{"a", "b"})
+	f.backend.assign = pickTitle(&inputs, "Widgets")
+	f.assign(FeatureOptions{})
+	f.pull(2, "Widget sync", t0.Add(2*time.Minute), "h2", []string{"q"})
+	f.backend.assign = pickTitle(&inputs, "Widget sync")
+	f.assign(FeatureOptions{})
+	return f.featureOf(1), f.featureOf(2), f.live()
+}
+
+// reject records a person's rejection of the pull request from feature, to
+// be placed again when retry, and returns its id.
+func (f *featureFixture) reject(number int, feature string, retry bool) int64 {
+	f.t.Helper()
+	result, err := f.store.db.Exec(`INSERT INTO feature_rejection(version_id, repository, kind, item, rejected_feature, login, at, retry) VALUES (?,?,'pull',?,?,'paul',?,?)`,
+		f.live(), repo, fmt.Sprint(number), feature, f.clock.now.UnixMilli(), retry)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	id, _ := result.LastInsertId()
+	return id
+}
+
+// A pull request whose feature a person rejected is placed as if in none: a
+// skip leaves the feature.
+func TestPlacementSkipLeavesRejectedFeature(t *testing.T) {
+	f := newFeatureFixture(t)
+	widgets, _, _ := f.twoFeatures()
+	before := f.membership(widgets)
+	f.reject(1, widgets, false)
+	f.pull(1, "Export widgets", t0.Add(time.Minute), "h3", []string{"x", "y", "z"})
+	var inputs []string
+	f.backend.assign = func(user string) (string, error) { inputs = append(inputs, user); return choose("skip", "", ""), nil }
+	if report := f.assign(FeatureOptions{}); len(report.Items) != 1 || report.Items[0].Outcome != FeatureSkipped {
+		t.Fatalf("report = %+v", report)
+	}
+	if offered(t, inputs[0], "Widgets") || f.featureOf(1) != "" || f.membership(widgets) != before+1 || len(f.pending()) != 0 {
+		t.Fatalf("pull request 1 in %q, membership %d, pending %v", f.featureOf(1), f.membership(widgets), f.pending())
+	}
+}
+
+// A feature rejected for a pull request and merged since leaves the feature
+// it was merged into out too.
+func TestPlacementRejectionFollowsMerges(t *testing.T) {
+	f := newFeatureFixture(t)
+	widgets, _, version := f.twoFeatures()
+	f.feature(version, "Z")
+	f.exec(`UPDATE feature SET merged_into=? WHERE id='Z'`, widgets)
+	f.reject(3, "Z", false)
+	var inputs []string
+	f.pull(3, "Export more widgets", t0.Add(3*time.Minute), "h3", []string{"a", "b"})
+	f.backend.assign = pickTitle(&inputs, "Widget sync")
+	f.assign(FeatureOptions{})
+	if len(inputs) != 1 || offered(t, inputs[0], "Widgets") || !offered(t, inputs[0], "Widget sync") {
+		t.Fatalf("inputs = %v", inputs)
+	}
+}
+
+// A retry of a pinned pull request leaves it unpinned, so later triggers
+// place it again; a retry that keeps it where it is is still a record.
+func TestPlacementRetryUnpins(t *testing.T) {
+	f := newFeatureFixture(t)
+	var inputs []string
+	widgets, sync, version := f.twoFeatures()
+	f.exec(`INSERT INTO feature_pull_pin(version_id, repository, number, at) VALUES (?,?,1,0)`, version, repo)
+	retry := f.reject(1, widgets, true)
+	if got := f.pending(); !slices.Equal(got, []string{"retry:1"}) {
+		t.Fatalf("pending = %v", got)
+	}
+	f.backend.assign = pickTitle(&inputs, "Widget sync")
+	f.assign(FeatureOptions{})
+	var pins int
+	_ = f.store.db.QueryRow(`SELECT count(*) FROM feature_pull_pin`).Scan(&pins)
+	if f.featureOf(1) != sync || pins != 0 {
+		t.Fatalf("pull request 1 in %s, pins %d", f.featureOf(1), pins)
+	}
+	f.pull(1, "Export widgets", t0.Add(time.Minute), "h3", []string{"x", "y", "z"})
+	if got := f.pending(); !slices.Equal(got, []string{"updated:1"}) {
+		t.Fatalf("pending after an update = %v", got)
+	}
+	f.assign(FeatureOptions{})
+	// A second retry the model answers with the feature it is in.
+	again := f.reject(1, widgets, true)
+	f.assign(FeatureOptions{})
+	var detail struct {
+		From    string `json:"from"`
+		RetryOf int64  `json:"retry_of"`
+	}
+	changes := f.changes()
+	if err := json.Unmarshal(changes[0].Detail, &detail); err != nil || changes[0].Kind != ChangePullPlaced || detail.From != sync || detail.RetryOf != again || again == retry {
+		t.Fatalf("record = %+v", changes[0])
+	}
+}
+
+// A retry given up on ends, and the pull request's other triggers place it
+// again.
+func TestPlacementRetryGivenUp(t *testing.T) {
+	f := newFeatureFixture(t)
+	widgets, _, _ := f.twoFeatures()
+	f.pull(3, "Export more widgets", t0.Add(3*time.Minute), "h3", []string{"a", "b"})
+	retry := f.reject(3, widgets, true)
+	if got := f.pending(); !slices.Equal(got, []string{"retry:3"}) {
+		t.Fatalf("pending = %v", got)
+	}
+	f.backend.assign = func(string) (string, error) { return "", errors.New("boom") }
+	for range 3 {
+		f.assign(FeatureOptions{})
+		f.clock.now = f.clock.now.Add(FeatureBackoff + time.Second)
+	}
+	var final string
+	if err := f.store.db.QueryRow(`SELECT final_feature FROM feature_rejection WHERE id=?`, retry).Scan(&final); err != nil || final != "" {
+		t.Fatalf("final feature %q (%v)", final, err)
+	}
+	if got := f.pending(); !slices.Equal(got, []string{"opened:3"}) {
+		t.Fatalf("pending after the retry was given up = %v", got)
+	}
+}
+
 // A small change in no feature stays in none until its head changes.
 func TestPlacementSkipSettlesForTheHead(t *testing.T) {
 	f := newFeatureFixture(t)
@@ -548,6 +802,86 @@ func TestPlacementMarksTouchedFeatures(t *testing.T) {
 	}
 }
 
+// A live placement that changes a pull request's feature is the model's
+// change record: a feature started, a pull request placed or moved. An
+// identical placement and a build's write none.
+func TestPlacementLogsEntries(t *testing.T) {
+	f := newFeatureFixture(t)
+	f.clock.now = t0.Add(time.Hour)
+	byTitle := func(title string) func(string) (string, error) {
+		return func(user string) (string, error) {
+			var input struct {
+				Candidates []struct{ ID, Title string } `json:"candidates"`
+			}
+			_ = json.Unmarshal([]byte(user), &input)
+			for _, c := range input.Candidates {
+				if c.Title == title {
+					return choose("existing", c.ID, ""), nil
+				}
+			}
+			return "", errors.New("no candidate " + title)
+		}
+	}
+	type entry struct {
+		Kind, Actor, PromptVersion, Model, Reason string
+		Feature, From                             string
+		Pull                                      int
+	}
+	entries := func() []entry {
+		t.Helper()
+		var out []entry
+		for _, c := range f.changes() {
+			var d struct {
+				Feature string `json:"feature"`
+				From    string `json:"from"`
+				Pull    int    `json:"pull_request"`
+			}
+			if err := json.Unmarshal(c.Detail, &d); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, entry{c.Kind, c.Actor, c.PromptVersion, c.Model, c.Reason, d.Feature, d.From, d.Pull})
+		}
+		slices.Reverse(out)
+		return out
+	}
+	f.pull(1, "Export widgets", t0.Add(time.Minute), "h1", []string{"a", "b"})
+	f.assign(FeatureOptions{})
+	widgets := f.featureOf(1)
+	f.pull(2, "Export more widgets", t0.Add(2*time.Minute), "h2", []string{"a", "b"})
+	f.backend.assign = byTitle("Widgets")
+	f.assign(FeatureOptions{})
+	f.pull(3, "Widget sync", t0.Add(3*time.Minute), "h3", []string{"q"})
+	f.backend.assign = func(string) (string, error) { return choose("new", "", "Widget sync"), nil }
+	f.assign(FeatureOptions{})
+	sync := f.featureOf(3)
+	f.pull(2, "Export more widgets", t0.Add(2*time.Minute), "h4", []string{"q", "r", "s"})
+	f.backend.assign = byTitle("Widget sync")
+	f.assign(FeatureOptions{})
+	model := func(kind, feature, from string, pull int) entry {
+		return entry{kind, ActorModel, LiveAssignVersion, "claude-haiku-5-5", "r", feature, from, pull}
+	}
+	want := []entry{model(ChangeFeatureStarted, widgets, "", 1), model(ChangePullPlaced, widgets, "", 2),
+		model(ChangeFeatureStarted, sync, "", 3), model(ChangePullMoved, sync, widgets, 2)}
+	if got := entries(); !slices.Equal(got, want) {
+		t.Fatalf("entries = %+v\nwant %+v", got, want)
+	}
+	// Placed again in the feature it is in: no record.
+	f.pull(2, "Export more widgets", t0.Add(2*time.Minute), "h5", []string{"x", "y", "z"})
+	f.assign(FeatureOptions{})
+	if f.featureOf(2) != sync || len(f.pending()) != 0 || len(entries()) != len(want) {
+		t.Fatalf("an identical placement: in %s, pending %v, entries %+v", f.featureOf(2), f.pending(), entries())
+	}
+	// A build's placements: none.
+	f.pull(4, "Import widgets", t0.Add(4*time.Minute), "h6", []string{"m"})
+	f.backend.assign = func(string) (string, error) { return choose("new", "", "Widget import"), nil }
+	if report := f.assign(FeatureOptions{building: true, Manual: true}); len(report.Items) == 0 || report.Items[0].Outcome != FeatureCreated {
+		t.Fatalf("build report = %+v", report)
+	}
+	if got := entries(); len(got) != len(want) {
+		t.Fatalf("a build's placement is a record: %+v", got)
+	}
+}
+
 // Candidates rank as the hosted weighted ranking does.
 func TestRankCandidates(t *testing.T) {
 	feature := func(id string, last int64, paths ...string) *candidateFeature {
@@ -603,6 +937,66 @@ func TestPlacementCandidateLinks(t *testing.T) {
 	for _, want := range []string{`"stacked":[1]`, `"mentioned":[2]`, `"shared_sessions":[3]`} {
 		if !strings.Contains(seen, want) {
 			t.Fatalf("the input lacks %s: %s", want, seen)
+		}
+	}
+}
+
+// The pull requests sharing a session are those the plain join of the
+// linked commits finds, read from the item's own commits first and never
+// through all of the repository's.
+func TestSharedSessionPullsMatchThePlainJoin(t *testing.T) {
+	f := newFeatureFixture(t)
+	const plain = `SELECT DISTINCT other.number FROM pull_commit item
+JOIN session_commit linked ON linked.repository=item.repository AND linked.sha=item.sha
+JOIN session_commit shared ON shared.repository=linked.repository AND shared.agent=linked.agent AND shared.session_id=linked.session_id
+JOIN pull_commit other ON other.repository=shared.repository AND other.sha=shared.sha
+WHERE item.repository=?1 AND item.number=?2 AND other.number != item.number`
+	// Commits held by several pull requests, sessions of two agents with one
+	// id, and the same numbers, commits and sessions in two repositories.
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 120 {
+		r := []string{repo, "acme/other"}[rng.IntN(2)]
+		f.exec(`INSERT OR IGNORE INTO pull_commit VALUES (?,?,?,0)`, r, rng.IntN(25), fmt.Sprint("sha", rng.IntN(90)))
+		f.exec(`INSERT OR IGNORE INTO session_commit VALUES (?,?,?,?,'trailer',1)`, []string{"claude-code", "codex"}[rng.IntN(2)],
+			fmt.Sprint("s", rng.IntN(25)), r, fmt.Sprint("sha", rng.IntN(90)))
+	}
+	linked, unlinked := 0, 0
+	for number := range 26 {
+		want, err := collect(scanInt)(f.store.db.Query(plain, repo, number))
+		if err != nil {
+			t.Fatal(err)
+		}
+		links, err := f.store.pullLinks(context.Background(), repo, number, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(want)
+		if got := slices.Sorted(maps.Keys(links["sessions"])); !slices.Equal(got, want) {
+			t.Errorf("pull request %d shares sessions with %v, want %v", number, got, want)
+		}
+		if len(want) > 0 {
+			linked++
+		} else {
+			unlinked++
+		}
+	}
+	if linked < 5 || unlinked < 2 {
+		t.Fatalf("%d pull requests linked, %d not", linked, unlinked)
+	}
+	for _, statistics := range []bool{false, true} {
+		if statistics {
+			f.exec(`ANALYZE`)
+		}
+		got := f.plan(sharedSessionPulls, repo, 1)
+		at := -1
+		for _, step := range []string{"SEARCH item USING COVERING INDEX sqlite_autoindex_pull_commit_1 (repository=? AND number=?)",
+			"SEARCH linked USING COVERING INDEX sqlite_autoindex_session_commit_1 (repository=? AND sha=?)",
+			"SEARCH shared USING INDEX session_commit_session (agent=? AND session_id=?)", "SEARCH other USING INDEX pull_commit_sha (repository=? AND sha=?)"} {
+			i := strings.Index(got, step)
+			if i <= at {
+				t.Fatalf("statistics %v, at %q:\n%s", statistics, step, got)
+			}
+			at = i
 		}
 	}
 }

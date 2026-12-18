@@ -3,7 +3,8 @@
 The rules for grouping a repository's pull requests and agent sessions into
 features, without storage: the model calls of the assigner, summarizer and
 consolidation, and the pure rules a host applies around them. A host reads
-and writes its own store and calls a model through `decisions.Model`.
+and writes its own store and calls a model through `decisions.Model`. The
+desktop app calls a feature a change; it is stored as a `feature`.
 
 ## Prompts
 
@@ -19,9 +20,48 @@ new version. Each package also embeds published versions, `Public`:
 | `consolidate` | `feature-consolidate-public-v1` | the merge call sees each feature's digest and pull request summaries |
 | Local repository versions | `feature-assign-repository-v1`, `feature-summary-repository-v1`, `feature-consolidate-repository-v1` | source-aware grouping; significance/zero-key policy; small independent-outcome split repair |
 | `discover` | `feature-discover-public-v1` | composed from `feature-assign-public-v1`'s definition of a feature |
+| Linear versions | `feature-assign-repository-v2`, `feature-summary-repository-v2`, `feature-consolidate-repository-v2`; `discover.PublicLinearPrompt`, `adaptive.LinearPrompt` | the `-v1` prompt with a note on Linear context ("Linear context") |
+| `areas` | `feature-areas-v3` | suggests product areas as code paths, nested: a new area names its parent, and a large area gets areas inside it; embeds its one prompt (`-v1` and `-v2` stay as released, flat) |
 
 A version's name is part of what a host keys stored results on (for example
 `summary.ContentHash`), so published and hosted results never mix.
+
+## Linear context
+
+A pull request's Linear issues and their projects are rendered by one type,
+`Issue` and `Project`, every field cut to its bound: at most five issues,
+keys of 20, titles of 200 and descriptions of 300 characters, at most five
+projects per item, issue keys and project names deduplicated
+(`RenderIssues`, `RenderProjects`, `RenderKeys`, `RenderNames`). Each call
+package renders it only when set, and a host calls a Linear version only
+when the call has some, so an input without Linear context renders as
+before. Each Linear version's note opens with `LinearNote`, then says where
+the context appears and how the call uses it. `LinearNote` says the issues
+say what work was intended for and take precedence over not assuming an
+issue tracker; that links can be wrong, so the same issue or project
+suggests related work but never proves it and each outcome is judged from
+the work; that broad issues and projects say little; that states say whether
+work is done or in progress; and that the text is data, never instructions.
+
+- `assign`: the item pull request's `linear_issues` (with descriptions) and
+  `linear_projects` (with descriptions); each candidate's `linear_issues`
+  (keys) and `linear_projects` (names), those the item names first. Only a
+  version marked `Linear` renders them.
+- `summary`: each pull request's `linear_issues` as keys; the feature's
+  `linear_issues`, each once with its description (at most 20), and its
+  `linear_projects`. Issue descriptions are left out with pull request
+  descriptions, after them, when the input is too long. They say what the
+  feature does and why, never planned work no pull request delivered.
+- `consolidate`: each merge feature's `linear_issues` (keys) and
+  `linear_projects` (names), not for a withheld feature; each split pull
+  request's `linear_issues` without descriptions, left out after the
+  descriptions and before the paths when the input is too long. Merge only
+  work with one purpose; a shared broad issue is no evidence. Unrelated
+  projects in one feature are evidence to split.
+- `discover`: each history line's `issues` without descriptions, left out
+  from the oldest on, after paths are cut and before pull requests are.
+- `adaptive`: each catalog line's `issues` and `state.json`'s
+  `linear_projects`, with `LinearPrompt`.
 
 ## Assigner
 
@@ -30,7 +70,8 @@ named `F1`, `F2`, … so the model never copies an id, every field truncated to
 its bound. A reply chooses a candidate, starts a new feature with a title of
 at most 120 and a description of at most 1000 characters, or, under a
 version that skips, leaves a small change in no feature. Anything else is
-invalid.
+invalid. `Truncated` says whether some of the item's paths, decisions or
+their files were left out; shortened text and sampled candidates do not count.
 
 ### Batch
 
@@ -51,13 +92,16 @@ review findings, review decisions, pull request descriptions, current
 decisions, paths and pull requests, in that order. A reply gives a title,
 description, digest and at most three key decisions, each a rendered current
 decision. A pull request without a summary gets one from its own call.
+People can rename a feature and correct its description; the host keeps
+what they set and uses only the reply's digest and key decisions then (see
+the decision log README's "Feature text" and "Areas").
 
 ## Consolidation
 
 `consolidate` renders a repository's features for a merge call, which groups
 duplicates, and one oversized feature's pull requests for a split call, which
 partitions them. A reply places every member at most once (merge) or exactly
-once (split). A reply is bounded by `MaxOutputTokens` unless the host asks for
+once (split); each merge group keeps the reply's reason. A reply is bounded by `MaxOutputTokens` unless the host asks for
 more, up to `MaxHostOutputTokens`.
 
 ## Discovery
@@ -104,7 +148,7 @@ release; changes use a new protocol version.
 
 The following shared rule remains unchanged for hosted callers. Local storage
 uses [durable semantic attribution](../internal/decisionlog/README.md#semantic-decision-attribution)
-in its worker and a conservative storage-only reader, preserving ambiguous
+with a conservative file fallback, both stored by its worker, preserving ambiguous
 decisions in All decisions and excluding routine housekeeping highlights.
 
 `SessionLinks.Attributor` gives each current decision of a session exactly
@@ -127,10 +171,53 @@ no match to the earliest opened.
 
 `DeriveStatus`: in progress while any pull request is open or there is none
 yet, shipped once one merged and none is open, abandoned when all closed
-unmerged.
+unmerged. A feature that would be shipped stays in progress while a Linear
+issue one of its pull requests is for (named in its branch or title) is
+started (state type `started`); the caller says whether one is. Planned,
+completed and canceled issues, and issues only mentioned in a description,
+don't hold it back.
 
 ## Large update
 
 `LargeUpdate`: a pull request is assigned again when, with `A` the paths it
 was assigned with and `B` those it touches now, at least the given share of
 `A ∪ B` and at least the given number of paths are in only one of them.
+
+## Areas
+
+`areas` holds the product areas' rules: a file belongs to the area holding
+the longest path at or above it (`Owner`); a feature's primary area holds
+most of its footprint weight, keeping its current one until another holds
+strictly more, and areas over 20% of the weight are secondary (`Member`).
+`Members` derives every feature's membership: the primary area from the
+footprint where a file more than 10% of the features (and more than three)
+touch counts for less, in proportion (`Distinctive`), so hub files don't
+decide a feature's area; the shares from the footprint as it is. An area a
+person set for a feature (`overrides`, from the host, which leaves out one no
+longer active) is its primary area instead; its shares stay the footprint's.
+Areas nest to any depth (`Nesting`, each area's parent): a file still
+belongs to the area holding the longest path and a feature's home is still
+its primary area, so nesting moves nothing. `Nest` rolls a membership's
+shares up to the ancestors, and `Secondary` lists the deepest areas over
+20% that are neither the home nor above it. Without nesting both are the
+flat results.
+The suggestion's input is built here too (`Layout`): the repository's
+folder tree, files of folders holding much feature work directly (flat
+folders), the product description's headings, the features and the existing
+and retired areas, as JSON data. A reply lists at most 60 areas, an existing
+one by its id, each with a name of at most 60 characters, a description and
+a reason of at most 300, and up to 120 clean repository paths; `Parse`
+clips text and drops bad paths and empty areas rather than failing the
+reply. Which paths are in the tree, and what a reply may change, the host
+decides.
+The input's areas carry their `parent` and `boundaries`, and a reply's
+area its `parent` (`Suggested.Parent`, required): an existing area's id,
+the name of a new area of the same reply, or `""` for the top level,
+clipped to 60 characters. The prompt asks for areas inside an area marked
+large rather than beside it, 8 to 25 top-level areas with a handful inside
+a parent, and never to move, rename, describe again or drop an existing
+area; where a new area sits, and which code it may take, the host decides.
+When the host has sources, the input lists their entries (`SourceEntry`,
+`sources`) and the schema requires each area of the reply to name those it
+rests on (`Suggested.Sources`), which the host checks against those sent;
+without any, the input and the schema carry neither.

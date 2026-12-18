@@ -37,7 +37,27 @@ and first 50 comments by its identifier (`Issue`, served as
 the identifier to look like one and the returned URL to be on linear.app. An
 unknown issue answers 404 and a failed read, such as during an outage, 502.
 Both reads share one query and hold the provider's lock only while they get the
-token, so a slow Linear never holds up another read. Run
+token, so a slow Linear never holds up another read.
+
+The feature log links many pull requests at once (`LinkPulls`) with the same
+linking and team-key check, minus commit subjects, which the feature log does
+not keep. It reads their identifiers together with an `issues` filter by team
+and number, archived issues included, up to 50 a request, so an identifier
+that names no issue costs nothing extra, and an issue that moved to another
+identifier is not found.
+Identifiers are written as Linear writes them, without leading zeros. It
+reads each issue's key, title, description, state, URL and project (name,
+description, status, URL), where the pull request names it (`NamedIn`: its
+branch, else its title, else only its description), and keeps at most twelve
+issues per pull request. `Disconnect` also calls `Forget`, set by the daemon
+to drop what the feature log read with the connection.
+Without the team keys it reads nothing. Without a connection, or with one
+Linear refuses, it answers `ErrNotConnected`. A store found without a
+credential is not read again until the person connects, and one that failed
+to read is read again for `LinkPulls` only hourly, so a disconnected daemon
+does not read the OS keyring on every feature log pass.
+
+Run
 `just oss-go test -race ./internal/integrations/...` to exercise callback
 handling, refresh and lookup with a simulated Linear API.
 

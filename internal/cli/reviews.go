@@ -274,7 +274,7 @@ func newReviewsCommand() *cobra.Command {
 	set.Flags().String("pull-requests", "", "which pull requests get automatic reviews: authored, requested, both, all, or inboxes (those in a saved inbox with automatic reviews on)")
 	set.Flags().String("updates", "", "how automatic reviews follow later pushes: always, on_open (review once) or on_change (review again only when the agent finds the push changes the review)")
 	set.Flags().Int("max-lines", 0, "largest pull request, in changed lines, reviewed automatically (0 for no limit; the default is 10000)")
-	set.Flags().String("decisions-backend", "", "backend for data extraction, the decisions of agent sessions and the feature log: claude or codex (empty follows reviews again)")
+	set.Flags().String("decisions-backend", "", "backend for data extraction, the decisions of agent sessions and grouping pull requests into changes: claude or codex (empty follows reviews again)")
 	set.Flags().String("decisions-model", "", "model for data extraction (empty uses the backend's default)")
 	set.Flags().Bool("session-scope", true, "extract what each agent session set out to do, for review units (--session-scope=false turns it off)")
 	root.AddCommand(show, set)

@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/baum-ai/baum/decisions"
+	"github.com/baum-ai/baum/features"
 )
 
 // Version is a released prompt version: its feature and pull request
@@ -136,6 +137,8 @@ type PullRequestInfo struct {
 	Summary string
 	// Review is its current review; nil when it has none.
 	Review *Review
+	// Issues are the Linear issues it names.
+	Issues []features.Issue
 }
 
 // Review is what a feature's text takes from a pull request's review.
@@ -164,6 +167,8 @@ type FeatureInput struct {
 	PullRequests []PullRequestInfo
 	Decisions    []Decision
 	Paths        []string
+	// Projects are the Linear projects of its pull requests' issues.
+	Projects []features.Project
 }
 
 type renderedPullRequest struct {
@@ -173,6 +178,7 @@ type renderedPullRequest struct {
 	Body    string          `json:"description"`
 	Summary string          `json:"summary"`
 	Review  *renderedReview `json:"review,omitempty"`
+	Issues  []string        `json:"linear_issues,omitempty"`
 }
 
 type renderedReview struct {
@@ -204,7 +210,15 @@ type renderedFeature struct {
 	PullRequests []renderedPullRequest `json:"pull_requests"`
 	Decisions    []renderedDecision    `json:"decisions"`
 	Paths        []string              `json:"paths"`
+	// Issues are its pull requests' Linear issues, each once with its
+	// description; a pull request names them by key.
+	Issues   []features.Issue   `json:"linear_issues,omitempty"`
+	Projects []features.Project `json:"linear_projects,omitempty"`
 }
+
+// maxFeatureIssues bounds the distinct Linear issues a feature's input
+// describes.
+const maxFeatureIssues = 20
 
 // Cut counts what was left out of a feature's input to keep it within its
 // bound, in the order it is left out.
@@ -213,6 +227,7 @@ type Cut struct {
 	ReviewFindings          int
 	ReviewDecisions         int
 	PullRequestDescriptions int
+	IssueDescriptions       int
 	Decisions               int
 	Paths                   int
 	PullRequests            int
@@ -220,7 +235,7 @@ type Cut struct {
 
 // Total is everything left out.
 func (c Cut) Total() int {
-	return c.SupersededDecisions + c.ReviewFindings + c.ReviewDecisions + c.PullRequestDescriptions +
+	return c.SupersededDecisions + c.ReviewFindings + c.ReviewDecisions + c.PullRequestDescriptions + c.IssueDescriptions +
 		c.Decisions + c.Paths + c.PullRequests
 }
 
@@ -250,15 +265,27 @@ var ErrTooLarge = errors.New("the feature's input does not fit its bound")
 // every field truncated to its bound, and at most maxBytes long. When it is
 // longer, superseded decisions are left out first, earliest first; then
 // review findings and then review decisions, of the earliest pull request
-// first; then pull request descriptions, earliest first; then current
+// first; then pull request descriptions, earliest first, and Linear issue
+// descriptions, earliest named first; then current
 // decisions, earliest first; then paths; then pull requests, earliest first.
 func RenderFeature(input FeatureInput, maxBytes int) (RenderedFeature, error) {
-	feature := renderedFeature{PullRequests: []renderedPullRequest{}, Decisions: []renderedDecision{}, Paths: []string{}}
+	feature := renderedFeature{PullRequests: []renderedPullRequest{}, Decisions: []renderedDecision{}, Paths: []string{},
+		Projects: features.RenderProjects(input.Projects, features.MaxProjects)}
 	pullIndex := []int{}
+	var issues []features.Issue
+	for _, pull := range input.PullRequests {
+		for _, issue := range pull.Issues {
+			if !slices.ContainsFunc(issues, func(i features.Issue) bool { return i.Key == issue.Key }) {
+				issues = append(issues, issue)
+			}
+		}
+	}
+	feature.Issues = features.RenderIssues(issues, maxFeatureIssues, true)
 	for i, pull := range input.PullRequests {
 		rendered := renderedPullRequest{
 			Number: pull.Number, State: truncate(pull.State, maxShortRunes), Title: truncate(pull.Title, maxTitleRunes),
 			Body: truncate(pull.Body, maxBodyRunes), Summary: truncate(pull.Summary, maxSummaryRunes),
+			Issues: features.RenderKeys(issueKeys(pull.Issues)),
 		}
 		if pull.Review != nil {
 			review := &renderedReview{Findings: []string{}, Decisions: []renderedReviewDecision{}}
@@ -329,6 +356,14 @@ func RenderFeature(input FeatureInput, maxBytes int) (RenderedFeature, error) {
 	return result, nil
 }
 
+func issueKeys(issues []features.Issue) []string {
+	keys := make([]string, len(issues))
+	for i, issue := range issues {
+		keys[i] = issue.Key
+	}
+	return keys
+}
+
 func renderDecision(decision Decision) renderedDecision {
 	files := []string{}
 	for _, file := range decision.Files[:min(len(decision.Files), maxDecisionFiles)] {
@@ -373,6 +408,14 @@ func cutOne(feature *renderedFeature, pullIndex *[]int, cut *Cut) (int, bool) {
 			removed := elementSize(pull.Body) - 2
 			pull.Body = ""
 			cut.PullRequestDescriptions++
+			return removed, true
+		}
+	}
+	for i := range feature.Issues {
+		if issue := &feature.Issues[i]; issue.Description != "" {
+			removed := elementSize(issue.Description) + len(`,"description":`)
+			issue.Description = ""
+			cut.IssueDescriptions++
 			return removed, true
 		}
 	}

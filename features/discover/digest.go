@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/baum-ai/baum/features"
 )
 
 // The history digest is a repository's pull request history as feature
@@ -28,6 +30,8 @@ type HistoryPullRequest struct {
 	Title  string
 	Branch string
 	Paths  []string
+	// Issues are the Linear issues it names.
+	Issues []features.Issue
 }
 
 // HistoryDigestHeader is the digest's first line.
@@ -43,17 +47,25 @@ type HistoryDigestHeader struct {
 type HistoryDigestTrimmed struct {
 	Branches     int `json:"branches"`
 	Paths        int `json:"paths"`
+	Issues       int `json:"issues,omitempty"`
 	PullRequests int `json:"pull_requests"`
 }
 
 // HistoryDigestLine is one pull request's line.
 type HistoryDigestLine struct {
-	N      int32    `json:"n"`
-	Opened string   `json:"opened"`
-	State  string   `json:"state"`
-	Title  string   `json:"title"`
-	Branch string   `json:"branch,omitempty"`
-	Paths  []string `json:"paths"`
+	N      int32            `json:"n"`
+	Opened string           `json:"opened"`
+	State  string           `json:"state"`
+	Title  string           `json:"title"`
+	Branch string           `json:"branch,omitempty"`
+	Paths  []string         `json:"paths"`
+	Issues []features.Issue `json:"issues,omitempty"`
+}
+
+// HasLinear reports whether any of pulls names a Linear issue: a host
+// discovers with LinearPrompt only then.
+func HasLinear(pulls []HistoryPullRequest) bool {
+	return slices.ContainsFunc(pulls, func(p HistoryPullRequest) bool { return len(p.Issues) > 0 })
 }
 
 // HistoryDigest is the history digest of pulls, in their order, within
@@ -64,8 +76,9 @@ func HistoryDigest(repository string, pulls []HistoryPullRequest) []byte {
 
 // HistoryDigestWithin is the history digest of pulls within maxBytes: over
 // it, it drops every branch, then replaces each pull request's files with the
-// directories holding most of them from the oldest on, then drops the oldest
-// pull requests, each until it fits.
+// directories holding most of them from the oldest on, then drops their
+// Linear issues from the oldest on, then drops the oldest pull requests, each
+// until it fits.
 func HistoryDigestWithin(repository string, pulls []HistoryPullRequest, maxBytes int) []byte {
 	header := HistoryDigestHeader{Repository: repository, PullRequests: len(pulls)}
 	lines := make([]HistoryDigestLine, len(pulls))
@@ -90,7 +103,7 @@ func HistoryDigestWithin(repository string, pulls []HistoryPullRequest, maxBytes
 		}
 		lines[i] = HistoryDigestLine{
 			N: pull.Number, Opened: pull.Opened.UTC().Format(time.DateOnly), State: state,
-			Title: pull.Title, Branch: pull.Branch, Paths: paths,
+			Title: pull.Title, Branch: pull.Branch, Paths: paths, Issues: features.RenderIssues(pull.Issues, features.MaxIssues, false),
 		}
 		encode(i)
 	}
@@ -109,6 +122,13 @@ func HistoryDigestWithin(repository string, pulls []HistoryPullRequest, maxBytes
 			lines[i].Paths = prefixes
 			encode(i)
 			header.Trimmed.Paths++
+		}
+	}
+	for i := 0; i < len(lines) && !fits(); i++ {
+		if lines[i].Issues != nil {
+			lines[i].Issues = nil
+			encode(i)
+			header.Trimmed.Issues++
 		}
 	}
 	dropped := 0

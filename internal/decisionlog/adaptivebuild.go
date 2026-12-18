@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/baum-ai/baum/agent"
+	"github.com/baum-ai/baum/features"
 	"github.com/baum-ai/baum/features/adaptive"
 	"github.com/baum-ai/baum/internal/config"
 	"github.com/baum-ai/baum/internal/generate"
@@ -263,6 +264,8 @@ type adaptiveCatalogRow struct {
 	Selected bool    `json:"selected,omitempty"`
 	Scope    *string `json:"scope,omitempty"`
 	Title    string  `json:"title"`
+	// Issues are the Linear issues it names.
+	Issues []features.Issue `json:"issues,omitempty"`
 }
 
 // adaptiveCatalogFile names the catalog beside state.json. It is one compact
@@ -270,13 +273,21 @@ type adaptiveCatalogRow struct {
 // many to read as indented JSON inside the state.
 const adaptiveCatalogFile = "catalog.jsonl"
 
-func (b *adaptiveRun) catalogLines() ([]byte, map[string]int, error) {
+// catalogLines are the catalog's lines, its counts by week and its Linear
+// context.
+func (b *adaptiveRun) catalogLines(ctx context.Context) ([]byte, map[string]int, linearContext, error) {
 	a := b.state
 	var out bytes.Buffer
 	weeks := map[string]int{}
-	for _, n := range adaptiveScopeNumbers(a) {
+	numbers := adaptiveScopeNumbers(a)
+	linear, err := b.w.Store.linearContext(ctx, b.repository, numbers)
+	if err != nil {
+		return nil, nil, linear, err
+	}
+	for _, n := range numbers {
 		p := a.Catalog[n]
-		row := adaptiveCatalogRow{Number: n, Title: p.Title, State: p.State, Opened: p.CreatedAt.UTC().Format(time.DateOnly), Selected: a.Selected[n]}
+		row := adaptiveCatalogRow{Number: n, Title: p.Title, State: p.State, Opened: p.CreatedAt.UTC().Format(time.DateOnly), Selected: a.Selected[n],
+			Issues: features.RenderIssues(linear.issues[n], features.MaxIssues, false)}
 		if p.MergedAt != nil {
 			row.State, row.Merged = "merged", p.MergedAt.UTC().Format(time.DateOnly)
 		}
@@ -285,17 +296,20 @@ func (b *adaptiveRun) catalogLines() ([]byte, map[string]int, error) {
 		}
 		line, err := json.Marshal(row)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, linear, err
 		}
 		out.Write(line)
 		out.WriteByte('\n')
 		y, w := p.UpdatedAt.ISOWeek()
 		weeks[fmt.Sprintf("%d-W%02d", y, w)]++
 	}
-	return out.Bytes(), weeks, nil
+	return out.Bytes(), weeks, linear, nil
 }
 
-func (b *adaptiveRun) taskInput(weeks map[string]int, details, code, decisions map[int]string) any {
+// adaptiveLinearProjects bounds the Linear projects state.json describes.
+const adaptiveLinearProjects = 100
+
+func (b *adaptiveRun) taskInput(weeks map[string]int, details, code, decisions map[int]string, projects []features.Project) any {
 	a := b.state
 	return struct {
 		Decisions         map[int]string              `json:"decisions"`
@@ -308,7 +322,8 @@ func (b *adaptiveRun) taskInput(weeks map[string]int, details, code, decisions m
 		Assignments       map[int]adaptive.Assignment `json:"assignments"`
 		ExplorationClosed bool                        `json:"exploration_closed"`
 		Feedback          string                      `json:"feedback"`
-	}{decisions, a.coverage(), adaptiveCatalogFile, weeks, details, code, a.Scopes, a.Assignments, a.ExplorationClosed, a.Feedback}
+		LinearProjects    []features.Project          `json:"linear_projects,omitempty"`
+	}{decisions, a.coverage(), adaptiveCatalogFile, weeks, details, code, a.Scopes, a.Assignments, a.ExplorationClosed, a.Feedback, projects}
 }
 
 func (b *adaptiveRun) step(ctx context.Context) (adaptive.Reply, error) {
@@ -316,11 +331,20 @@ func (b *adaptiveRun) step(ctx context.Context) (adaptive.Reply, error) {
 	if err != nil {
 		return adaptive.Reply{}, err
 	}
-	catalog, weeks, err := b.catalogLines()
+	catalog, weeks, linear, err := b.catalogLines(ctx)
 	if err != nil {
 		return adaptive.Reply{}, err
 	}
-	data, err := json.MarshalIndent(b.taskInput(weeks, details, code, decisions), "", "  ")
+	// A step whose catalog names Linear issues describes them.
+	prompt, projects := adaptive.Prompt, []features.Project(nil)
+	if linear.shown() {
+		prompt = adaptive.LinearPrompt
+		for _, name := range linear.order {
+			projects = append(projects, linear.projects[name])
+		}
+		projects = features.RenderProjects(projects, adaptiveLinearProjects)
+	}
+	data, err := json.MarshalIndent(b.taskInput(weeks, details, code, decisions, projects), "", "  ")
 	if err != nil {
 		return adaptive.Reply{}, err
 	}
@@ -336,7 +360,7 @@ func (b *adaptiveRun) step(ctx context.Context) (adaptive.Reply, error) {
 	}
 	p, reason := b.calls.plan(ctx, b.prefs, b.options.Backend, b.options.Model, 1, FeatureConsolidateOutputTokens)
 	if reason != "" {
-		return adaptive.Reply{}, fmt.Errorf("feature build backend: %s", reason)
+		return adaptive.Reply{}, fmt.Errorf("the build's backend: %s", reason)
 	}
 	selected, err := generate.SelectDesktop(ctx, config.Backend(p.Backend), p.Model, p.backends, io.Discard)
 	if err != nil {
@@ -360,7 +384,7 @@ func (b *adaptiveRun) step(ctx context.Context) (adaptive.Reply, error) {
 	// There is no outer run deadline. This unit can recover at the last accepted
 	// checkpoint if a provider/tool stalls or its generous context limit is hit.
 	out, document, runErr := generate.RunTask(ctx, generate.TaskOptions{Backend: selected.Backend, Redactor: b.w.redactor,
-		Task: agent.Task{Directory: b.source.Directory, Label: fmt.Sprintf("feature-step-%d", b.state.Sequence), Prompt: sessions.GenerationRunMarker + "\n" + adaptive.Prompt, Schema: adaptive.Schema, Check: check,
+		Task: agent.Task{Directory: b.source.Directory, Label: fmt.Sprintf("feature-step-%d", b.state.Sequence), Prompt: sessions.GenerationRunMarker + "\n" + prompt, Schema: adaptive.Schema, Check: check,
 			Budgets: agent.Budgets{WallClock: time.Duration(cmp.Or(cfg.Budgets.PassTimeout, config.Default().Budgets.PassTimeout)), MaxCalls: cfg.Budgets.MaxCalls, MaxTokens: cfg.Budgets.MaxTokens, MaxProviderAttempts: 3, MaxRepairAttempts: 2, StallTimeout: 2 * time.Minute, ToolTimeout: 5 * time.Minute}}})
 	cost := b.calls.prices.BackendOutcomeCost(p.Backend, cmpModel(out.Model, p.Model), out)
 	state, why := AttemptSucceeded, ""
@@ -530,8 +554,17 @@ func (b *adaptiveRun) apply(ctx context.Context, reply adaptive.Reply) (bool, er
 			a.Feedback += fmt.Sprintf(" Host note: this finish was saved as a checkpoint, not promoted: %d of the %d catalogued pull requests are unselected, and the result replaces the repository's whole feature history. Lines of catalog.jsonl without \"selected\" are the unselected ones. Select and assign those that belong to substantial outcomes, in large checkpoints, then finish. If every one of them is small unrelated maintenance, finish again and the result stands.", unselected, len(a.Catalog))
 			return true, b.w.Store.saveAdaptive(ctx, b.version, b.repository, a, false, b.w.now())
 		}
+		if err := b.w.Store.saveAdaptive(ctx, b.version, b.repository, a, false, b.w.now()); err != nil {
+			return false, err
+		}
+		b.w.placeBuilt(ctx, b.version, b.repository)
 		a.Complete = true
-		return true, b.w.Store.saveAdaptive(ctx, b.version, b.repository, a, true, b.w.now())
+		if err := b.w.Store.saveAdaptive(ctx, b.version, b.repository, a, true, b.w.now()); err != nil {
+			return true, err
+		}
+		// The switch moved what people set: the decisions follow.
+		b.w.placeBuilt(ctx, b.version, b.repository)
+		return true, nil
 	}
 	if err := b.w.Store.saveAdaptive(ctx, b.version, b.repository, a, false, b.w.now()); err != nil {
 		return false, err

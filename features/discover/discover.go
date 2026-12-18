@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/baum-ai/baum/features"
 	"github.com/baum-ai/baum/features/assign"
 )
 
@@ -51,15 +52,28 @@ const PublicVersion = "feature-discover-public-v1"
 //go:embed prompts/feature-discover-public-v1-frame.txt
 var publicFrame string
 
-// PublicPrompt is the published discovery prompt.
-var PublicPrompt = func() string {
+// PublicPrompt is the published discovery prompt, and PublicLinearPrompt
+// its form for a history with Linear issues (HasLinear).
+var (
+	PublicPrompt       = composePublic(publicFrame)
+	PublicLinearPrompt = composePublic(publicFrame + linearNote)
+)
+
+func composePublic(frame string) string {
 	single, _ := assign.Public.Prompt(assign.PublicVersion)
-	prompt, err := ComposePrompt(publicFrame, single)
+	prompt, err := ComposePrompt(frame, single)
 	if err != nil {
 		panic(err)
 	}
 	return prompt
-}()
+}
+
+// linearNote describes the Linear issues a Linear version's history holds.
+const linearNote = `
+# Linear context
+
+` + features.LinearNote + ` A line of history.jsonl may have "issues", the Linear issues the pull request names, each with its "key", "title", "state" and "project". Search the history for an issue key or project name to find related work, then judge each outcome.
+`
 
 // Under reports whether a repository path is under a taxonomy path prefix:
 // the prefix itself or in the folder it names, with or without a trailing

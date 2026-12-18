@@ -181,6 +181,10 @@ func TestAdaptiveCatalogChoosesHistoryAndPersistsScopes(t *testing.T) {
 			if strings.Contains(string(in["catalog"]), `"number":2`) {
 				t.Fatal("old merged PR eagerly catalogued")
 			}
+			// Without Linear issues, the prompt and inputs are as before.
+			if strings.Contains(req.Prompt, "Linear") || strings.Contains(string(in["catalog"]), "issues") || in["linear_projects"] != nil {
+				t.Fatal("Linear context without Linear")
+			}
 			if !strings.Contains(string(in["catalog"]), `"number":3`) {
 				t.Fatal("old open PR missing")
 			}
@@ -956,5 +960,27 @@ func TestAdaptiveReportOmitsCoverageWhenDurableStateCannotBeRead(t *testing.T) {
 	report, err := f.worker.Build(context.Background(), repo, dir, BuildOptions{Adaptive: true})
 	if err == nil || report.Current || report.Coverage != nil || report.Placed != 0 || report.PullRequests != 0 {
 		t.Fatalf("unreadable durable state reported working coverage %+v %v", report, err)
+	}
+}
+
+// A step whose catalog names Linear issues uses the Linear prompt: its
+// catalog lines carry their issues and state.json their projects.
+func TestAdaptiveBuildShowsLinearContext(t *testing.T) {
+	f, dir, _ := adaptiveFixture(t)
+	f.linkIssue(1, "TEAM-1", "Export widgets", "Exports")
+	f.backend.task = func(req agent.Request) (agent.Result, error) {
+		in := adaptiveInput(t, req)
+		if !strings.Contains(req.Prompt, adaptive.LinearPrompt) {
+			t.Fatal("not the Linear prompt")
+		}
+		if !strings.Contains(string(in["catalog"]), `"title":"PR 1","issues":[{"key":"TEAM-1","title":"Export widgets","state":"Done","project":"Exports"}]`) ||
+			string(in["linear_projects"]) != `[{"name":"Exports","description":"Goal of Exports","status":"In Progress"}]` {
+			t.Fatalf("Linear context missing: %s %s", in["catalog"], in["linear_projects"])
+		}
+		return adaptiveTaskReply(t, adaptive.Reply{Action: "finish", Reason: "No substantial work exists"}), nil
+	}
+	report, err := f.worker.Build(context.Background(), repo, dir, BuildOptions{Adaptive: true})
+	if err != nil || !report.Current || report.Coverage.Protocol != adaptive.Version {
+		t.Fatalf("report %+v %v", report, err)
 	}
 }

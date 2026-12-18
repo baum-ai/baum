@@ -714,9 +714,14 @@ func localApplication(paths daemon.Paths, log *slog.Logger) func(context.Context
 				capture = &decisionlog.Scheduler{Tracker: live, Source: events.service.Store, Log: log, Changed: timelineChanged,
 					Worker: &decisionlog.Capturer{Store: decisionStore, Registry: registry, Config: cfg, Log: log, Changed: timelineChanged},
 					Scope:  scopes, Units: unitScopers}
-				featureLog = &decisionlog.FeatureWorker{Store: decisionStore, Registry: registry, GitHub: githubReaders(cfg), Config: cfg, Log: log, Changed: func() { timelineChanged(); decisionStore.Changed() }}
+				// The feature log's areas and the Timeline count a layout once
+				// per commit.
+				mapLayouts := &decisionlog.MapLayouts{}
+				// Disconnecting Linear forgets the issues the feature log read.
+				linearProvider.Forget = decisionStore.ForgetLinear
+				featureLog = &decisionlog.FeatureWorker{Store: decisionStore, Registry: registry, GitHub: githubReaders(cfg), Config: cfg, Linear: linearProvider, Layouts: mapLayouts, Log: log, Changed: func() { timelineChanged(); decisionStore.Changed() }}
 				builds.worker.Store(featureLog)
-				features := &decisionlog.Timeline{Store: decisionStore, Registry: registry, Clone: decisionlog.LocalClones(registry), Transcripts: transcripts,
+				features := &decisionlog.Timeline{Store: decisionStore, Registry: registry, Clone: decisionlog.LocalClones(registry), Transcripts: transcripts, Layouts: mapLayouts, Changed: timelineChanged, Wake: featureLog.Wake,
 					Login: func(ctx context.Context) string { return viewerLogin(ctx, registry, discover.Cached, connectionLogin) }}
 				timeline = features.Handler()
 				// A unit's review reads its sessions and features from the

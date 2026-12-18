@@ -203,7 +203,7 @@ func TestChooseAPersonsUnitWins(t *testing.T) {
 	if ids := chosenIDs(got); !slices.Equal(ids, []string{"m", "m2", "s", "w"}) {
 		t.Fatalf("chosen %v", ids)
 	}
-	if got[1].Choice != `A person changed it. Chosen over "Issue" (issue), "Merged" (feature).` {
+	if got[1].Choice != `A person changed it. Chosen over "Issue" (issue), "Merged" (change).` {
 		t.Fatalf("choice %q", got[1].Choice)
 	}
 }
@@ -363,7 +363,7 @@ func TestChooseLeavesAPersonsUnitTheyChoseAgainst(t *testing.T) {
 	got := Choose([]Unit{before, between, now, candidate("s", "session", "Session", 2), done}, openPulls(1, 2))
 	if ids := chosenIDs(got); !slices.Equal(ids, []string{"n"}) ||
 		got[0].Choice != between.Choice || got[1].Choice != between.Choice || got[4].Choice != keptChoice ||
-		got[2].Choice != `A person changed it. Chosen over "Mine before" (feature, yours), "Between" (sprint, yours), "Session" (agent session).` {
+		got[2].Choice != `A person changed it. Chosen over "Mine before" (change, yours), "Between" (sprint, yours), "Session" (agent session).` {
 		t.Fatalf("chosen %v: %+v", ids, got)
 	}
 }
@@ -605,7 +605,7 @@ func TestUsingAGroupingAgainRenamesWhatTheKeptUnitsLostTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"feature" (feature, yours) was chosen over it. ` + personWins
+	want := `"feature" (change, yours) was chosen over it. ` + personWins
 	for _, u := range units {
 		if u.ID != ids[2] && u.Choice != want {
 			t.Errorf("%s: choice %q, want %q", u.Title, u.Choice, want)

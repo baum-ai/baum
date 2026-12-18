@@ -45,7 +45,7 @@ func (s *Server) pullExtraTools() []Tool {
 	}, {
 		Name: "pull_request_decisions",
 		Description: "The decisions captured from the agent sessions of the pull request, as its page lists them under Decisions: each linked session (agent, whether it is live, whether capture ran) with its decisions, and which were made after the saved review was generated (provisional). " +
-			"The Timeline's decisions tool lists decisions across a repository instead.",
+			"The Changes page's decisions tool lists decisions across a repository instead.",
 		InputSchema: targetSchema(""),
 		Scope:       ScopeRepository,
 		Reads:       []string{"/api/decisions"},

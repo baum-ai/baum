@@ -223,7 +223,7 @@ func (x FeatureSource) Gather(ctx context.Context, unit reviewgroups.Unit) (revi
 	}
 	reader := t.reader()
 	for _, id := range ids[:min(len(ids), maxUnitFeatures)] {
-		snap, err := t.snapshot(ctx, reader, repository, "", id)
+		snap, err := t.snapshot(ctx, reader, repository, id)
 		if err != nil {
 			return got, err
 		}

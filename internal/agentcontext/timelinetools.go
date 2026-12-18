@@ -32,7 +32,7 @@ func (s *Server) timelineTools() []Tool {
 	}
 	return []Tool{{
 		Name: "decisions",
-		Description: "The Timeline's All decisions list: the decisions agents and people made in captured sessions, newest first, each with who made it (human, agent_proposed_human_approved, agent), its category, summary, session, date and files. " +
+		Description: "The decisions agents and people made in captured sessions, as the Changes page's Key decisions tab lists them (importance=key for the key ones alone), newest first, each with who made it (human, agent_proposed_human_approved, agent), its category, summary, session, date, files and whether it is key (a consequential choice for its change). " +
 			"Narrow it as the page's filters do (who, repository, file, category, person, dates, words); the page's own filters apply unless given.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + repository + `,` +
 			`"who":{"type":"array","maxItems":3,"items":{"type":"string","enum":["human","agent_proposed_human_approved","agent"]},"description":"Only decisions made by these. Default: the page's."},` +
@@ -41,47 +41,50 @@ func (s *Server) timelineTools() []Tool {
 			`"person":{"type":"string","maxLength":200,"description":"Only this person's, by email."},` +
 			`"q":{"type":"string","maxLength":200,"description":"Words to look for in the decisions."},` +
 			`"superseded":{"type":"boolean","description":"Include decisions a later one replaced."},` +
+			`"importance":{"type":"string","enum":["key","all"],"description":"key: only key decisions (the consequential choices for their change); all: every decision. Default: the page's."},` +
 			day("from") + `,` + day("to") + `,` + paging + `},"additionalProperties":false}`),
 		Scope: ScopeRepository,
 		Reads: []string{"/api/timeline/decisions"},
 		Call:  callDecisions,
 	}, {
 		Name:        "decision",
-		Description: "One decision as the Timeline's decision page shows it: its session's current decisions with their files and rejected alternatives, the prompts they cite, and the pull requests the session's commits are in.",
+		Description: "One decision as the Changes page shows it: its session's current decisions with their files and rejected alternatives, the prompts they cite, and the pull requests the session's commits are in.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","description":"The decision's id, from decisions."}},"required":["id"],"additionalProperties":false}`),
 		Scope:       ScopeRepository,
 		Reads:       []string{"/api/timeline/decisions"},
 		Call:        callDecision,
 	}, {
 		Name: "features",
-		Description: "The Timeline's Features list: a repository's features of its current version, newest first, each with its title, status (in_progress, shipped or abandoned), people, pull request, session and decision counts and its key decisions. " +
+		Description: "The Changes page's list: a repository's changes (the app's word for features) of its current version, newest first unless sorted otherwise, each with its title, status (in_progress, shipped or abandoned), people, pull request, session and decision counts, its key and other decision counts, its top key decision and the key decisions its text names. " +
 			"The page's own filters apply unless given.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + repository + `,` +
-			`"status":{"type":"array","maxItems":3,"items":{"type":"string","enum":["in_progress","shipped","abandoned"]},"description":"Only features with these statuses. Default: the page's."},` +
-			`"file":{"type":"string","maxLength":500,"description":"Only features touching this file or folder."},` +
-			`"person":{"type":"string","maxLength":200,"description":"Only features this person is among the people of, by email."},` +
-			`"q":{"type":"string","maxLength":200,"description":"Words to look for in the features."},` +
+			`"status":{"type":"array","maxItems":3,"items":{"type":"string","enum":["in_progress","shipped","abandoned"]},"description":"Only changes with these statuses. Default: the page's."},` +
+			`"file":{"type":"string","maxLength":500,"description":"Only changes touching this file or folder."},` +
+			`"person":{"type":"string","maxLength":200,"description":"Only changes this person is among the people of, by email."},` +
+			`"view":{"type":"string","enum":["all","in_progress","changed_week","shipped_recent","older","abandoned"],"description":"Only changes in progress, active in the last 7 days, shipped (merged) in the last 30 days, shipped earlier than that, or abandoned. Stale work in progress stays in_progress. Default: the page's (all once the repository has areas, else in_progress)."},` +
+			`"sort":{"type":"string","enum":["recent","key","title"],"description":"Most recent activity first, most key decisions first, or by title. Default: the page's sort, else most recent activity (the area tree's share of area is read as most recent)."},` +
+			`"q":{"type":"string","maxLength":200,"description":"Words to look for in the changes."},` +
 			day("from") + `,` + day("to") + `,` + paging + `},"additionalProperties":false}`),
 		Scope: ScopeRepository,
 		Reads: []string{"/api/timeline/features"},
 		Call:  callFeatures,
 	}, {
 		Name:        "feature",
-		Description: "One feature as its page shows it: the title, description and digest, its pull requests with their decisions and its sessions with theirs. Defaults to the open feature page's.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","description":"The feature's id. Default: the page's feature."}},"additionalProperties":false}`),
+		Description: "One change (a feature, by id) as its page shows it: the title, description and digest, its pull requests (with when they opened and merged) with their decisions and its sessions with theirs; each decision says whether it is key and why it was chosen. Read a decision for what it was chosen instead of, its files and its prompts. Defaults to the open change's.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","description":"The change's id. Default: the page's change."}},"additionalProperties":false}`),
 		Scope:       ScopeRepository,
 		Reads:       []string{"/api/timeline/features"},
 		Call:        callFeature,
 	}, {
 		Name:        "feature_build",
-		Description: "Whether a repository's features are being built for the first time, how far (pull requests placed of the total, what was spent), why a build stopped, whether it has features and since when its current version has been current.",
+		Description: "Whether a repository's changes are being built for the first time, how far (pull requests placed of the total, what was spent), why a build stopped, whether it has changes and since when its current version has been current.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"repository":{"type":"string","description":"The repository as owner/name. Default: the page's, or for an action its own."}},"additionalProperties":false}`),
 		Scope:       ScopeRepository,
 		Reads:       []string{"/api/timeline/build"},
 		Call:        callFeatureBuild,
 	}, {
 		Name: "file_history",
-		Description: "The files and folders the repository's current decisions cite that start with a prefix, with how many decisions cite each, as the Timeline's file filter offers them: most cited first, folders before files. " +
+		Description: "The files and folders the repository's current decisions cite that start with a prefix, with how many decisions cite each, as the Key decisions tab's file filter offers them: most cited first, folders before files. " +
 			"Read decisions with file set to one of them for the decisions themselves.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` + repository + `,` +
 			`"prefix":{"type":"string","maxLength":500,"description":"The path they start with. Default: all."},` +
@@ -91,7 +94,7 @@ func (s *Server) timelineTools() []Tool {
 		Call:  callFileHistory,
 	}, {
 		Name: "timeline_transcript",
-		Description: "A captured session's transcript as the Timeline shows it, whether or not the session is still running: its prompts in order with the agent's replies, effects and cost. Images pasted with a prompt are never returned. " +
+		Description: "A captured session's transcript as the Changes page shows it, whether or not the session is still running: its prompts in order with the agent's replies, effects and cost. Images pasted with a prompt are never returned. " +
 			"The prompts come limit at a time (default 20, at most 100) from turn from_turn; the result names the next turn.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"session":{"type":"string","description":"The session as agent:id, as a decision names it (session_id). Default: the page's session."},` +
@@ -116,7 +119,7 @@ func (c CallContext) timelineRepositories(named string) ([]string, error) {
 		return []string{repository}, nil
 	}
 	var out []string
-	for part := range strings.SplitSeq(c.pageFilter("repo", PageTimeline, PageFeature), ",") {
+	for part := range strings.SplitSeq(c.pageFilter("repo", PageFeatures, PageFeature), ",") {
 		if part = strings.TrimSpace(part); part != "" {
 			repository, _, err := c.Target(part, 0)
 			if err != nil {
@@ -166,7 +169,7 @@ func (c CallContext) timelineQuery(args json.RawMessage, repository string, list
 			}
 		} else if name != "limit" && name != "cursor" {
 			// The page's own filter, in the address's words.
-			value = c.pageFilter(name, PageTimeline, PageFeature)
+			value = c.pageFilter(name, PageFeatures, PageFeature)
 			if name == "superseded" && value != "1" {
 				value = ""
 			}
@@ -182,7 +185,7 @@ func (c CallContext) timelineQuery(args json.RawMessage, repository string, list
 	} else {
 		query.Set("limit", strconv.Itoa(defaultTimelineRows))
 	}
-	if query.Get("who") == "" && c.pageFilter("agent", PageTimeline, PageFeature) == "hide" && containsName(listed, "who") {
+	if query.Get("who") == "" && c.pageFilter("agent", PageFeatures, PageFeature) == "hide" && containsName(listed, "who") {
 		query.Set("who", "human,agent_proposed_human_approved")
 	}
 	return query, nil
@@ -208,13 +211,13 @@ func (c CallContext) readTimeline(ctx context.Context, path string, query url.Va
 		return "", errors.New("not found: it does not exist, or its repository has decisions turned off")
 	}
 	if disabled(body) {
-		return "", errors.New("the Timeline is unavailable: the daemon has none")
+		return "", errors.New("the decision log is unavailable: the daemon has none")
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return "", errors.New("the Timeline answer is not readable")
+		return "", errors.New("the decision log answer is not readable")
 	}
 	scrub(v, func(key string) bool { return key == "avatar_url" || key == "email" })
 	return compactJSON(v)
@@ -227,7 +230,7 @@ func callDecisions(ctx context.Context, c CallContext, args json.RawMessage) (st
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", err
 	}
-	query, err := c.timelineQuery(args, a.Repository, "q", "who", "category", "file", "person", "superseded", "from", "to", "limit", "cursor")
+	query, err := c.timelineQuery(args, a.Repository, "q", "who", "category", "file", "person", "superseded", "importance", "from", "to", "limit", "cursor")
 	if err != nil {
 		return "", err
 	}
@@ -241,9 +244,13 @@ func callFeatures(ctx context.Context, c CallContext, args json.RawMessage) (str
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", err
 	}
-	query, err := c.timelineQuery(args, a.Repository, "q", "status", "file", "person", "from", "to", "limit", "cursor")
+	query, err := c.timelineQuery(args, a.Repository, "q", "status", "file", "person", "view", "sort", "from", "to", "limit", "cursor")
 	if err != nil {
 		return "", err
+	}
+	// The area tree's order by share is its own: the list reads newest first.
+	if query.Get("sort") == "share" {
+		query.Del("sort")
 	}
 	return c.readTimeline(ctx, "/api/timeline/features", query)
 }
@@ -272,7 +279,7 @@ func callFeature(ctx context.Context, c CallContext, args json.RawMessage) (stri
 		a.ID = c.Page.Feature
 	}
 	if a.ID == "" {
-		return "", errors.New("name a feature: no feature page is open")
+		return "", errors.New("name a change: no change's page is open")
 	}
 	if err := segment("feature", a.ID); err != nil {
 		return "", err

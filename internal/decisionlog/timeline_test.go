@@ -286,11 +286,13 @@ func TestTimelineFeatureDetail(t *testing.T) {
 			Digest *string `json:"digest"`
 		} `json:"feature"`
 		PullRequests []struct {
-			Number      int     `json:"number"`
-			State       string  `json:"state"`
-			Merged      bool    `json:"merged"`
-			ReviewState string  `json:"review_state"`
-			Summary     *string `json:"summary"`
+			Number      int        `json:"number"`
+			State       string     `json:"state"`
+			Merged      bool       `json:"merged"`
+			ReviewState string     `json:"review_state"`
+			OpenedAt    *time.Time `json:"opened_at"`
+			MergedAt    *time.Time `json:"merged_at"`
+			Summary     *string    `json:"summary"`
 			Decisions   []timelineDecision
 		} `json:"pull_requests"`
 		Sessions []timelineSession `json:"sessions"`
@@ -304,6 +306,10 @@ func TestTimelineFeatureDetail(t *testing.T) {
 	if newest.Number != 2 || !newest.Merged || newest.State != "closed" || *newest.Summary != "Adds the button." || len(newest.Decisions) != 0 {
 		t.Fatalf("PR 2 = %+v", newest)
 	}
+	// The feature page's history dates them by when they opened and merged.
+	if newest.OpenedAt == nil || newest.MergedAt == nil || oldest.OpenedAt == nil || (oldest.MergedAt != nil) != oldest.Merged {
+		t.Fatalf("PR dates = %+v, %+v", newest, oldest)
+	}
 	if oldest.ReviewState != "current" || *oldest.Summary != "Reviewed export." || len(oldest.Decisions) != 1 || oldest.Decisions[0].ID != "d-s1" ||
 		oldest.Decisions[0].Vendor != "claude_code" || oldest.Decisions[0].Person.Email != "me@example.com" {
 		t.Fatalf("PR 1 = %+v", oldest)
@@ -316,10 +322,15 @@ func TestTimelineFeatureDetail(t *testing.T) {
 	if len(detail.Sessions) != 1 || detail.Sessions[0].ID != "claude-code:s2" || detail.Sessions[0].Branch != "draft" || len(detail.Sessions[0].Decisions) != 2 {
 		t.Fatalf("F2 sessions = %+v", detail.Sessions)
 	}
-	// Every list is an array, empty ones too: the viewer reads them.
+	// Every list is an array, empty ones too: the viewer reads them. A
+	// pull request's linked Linear issues are listed on it and on its
+	// feature.
+	f.exec(`INSERT INTO pull_request_issue(repository, number, key, position, title, url, read_at) VALUES (?, 1, 'TEAM-7', 0, 'Export', 'https://linear.app/acme/issue/TEAM-7', 0)`, repo)
 	w := httptest.NewRecorder()
 	f.handler.ServeHTTP(w, httptest.NewRequest("GET", "/api/timeline/features/F1", nil))
-	if !strings.Contains(w.Body.String(), `"summary":"Adds the button.","decisions":[]`) || !strings.Contains(w.Body.String(), `"sessions":[]`) {
+	if !strings.Contains(w.Body.String(), `"summary":"Adds the button.","decisions":[],"issues":[]`) || !strings.Contains(w.Body.String(), `"sessions":[]`) ||
+		strings.Count(w.Body.String(), `"issues":[{"key":"TEAM-7","title":"Export","url":"https://linear.app/acme/issue/TEAM-7","state":"","named":false}]`) != 2 ||
+		!strings.Contains(w.Body.String(), `"footprint":{"weight":0,"file_count":0,"folders":[],"files":[]}`) || !strings.Contains(w.Body.String(), `"related":[]`) {
 		t.Fatalf("F1 = %s", w.Body)
 	}
 	if code := f.get("/api/timeline/features/nope", nil, nil); code != http.StatusNotFound {
@@ -436,9 +447,14 @@ func TestTimelineListsShareASnapshot(t *testing.T) {
 	f.clock.now = f.clock.now.Add(listMaxAge)
 	list()
 	built(first + 3)
-	// A search reads the store itself.
-	f.get("/api/timeline/features", url.Values{"repository": {repo}, "q": {"export"}}, nil)
-	built(first + 4)
+	// A search lists from the shared snapshot: it reads only the ids it
+	// matches.
+	var page featurePage
+	f.get("/api/timeline/features", url.Values{"repository": {repo}, "q": {"export"}}, &page)
+	built(first + 3)
+	if len(page.Features) == 0 || len(page.Features) == len(list().Features) {
+		t.Fatalf("search listed %d features", len(page.Features))
+	}
 }
 
 // Every list reads the repositories asked for, or every one served, merged
@@ -617,7 +633,9 @@ func TestTimelineFilesAndFilters(t *testing.T) {
 		return page.ids()
 	}
 	// A pull request's path, or a decision's file, or anything under it.
+	f.exec(`UPDATE pull_request SET paths_json='["button.go","web/app_x/a.ts"]' WHERE number=2`)
 	for query, want := range map[string]string{"file=export.go": "F1", "file=button.go": "F1", "file=count.go": "G1", "file=cmd": "",
+		"file=web": "F1", "file=web/app_x/": "F1", "file=web/app": "", "file=web/app-x": "", "file=Web": "",
 		"from=2026-01-01": "F1,F2,G1", "from=2027-01-01": "", "to=2026-01-01T00:00:00Z": "", "status=shipped&status=abandoned": "", "status=shipped&status=in_progress": "F1,F2,G1"} {
 		q, _ := url.ParseQuery(query)
 		if got := features(q); got != want {

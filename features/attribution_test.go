@@ -45,12 +45,15 @@ func TestAttributorGivesEachDecisionOneFeature(t *testing.T) {
 func TestDeriveStatus(t *testing.T) {
 	for _, tc := range []struct {
 		pulls, open, merged int
+		started             bool
 		want                Status
 	}{
-		{0, 0, 0, StatusInProgress}, {2, 1, 1, StatusInProgress}, {2, 0, 1, StatusShipped}, {2, 0, 0, StatusAbandoned},
+		{0, 0, 0, false, StatusInProgress}, {2, 1, 1, false, StatusInProgress}, {2, 0, 1, false, StatusShipped}, {2, 0, 0, false, StatusAbandoned},
+		// A started Linear issue holds back only what would be shipped.
+		{2, 0, 2, true, StatusInProgress}, {2, 0, 0, true, StatusAbandoned},
 	} {
-		if got := DeriveStatus(tc.pulls, tc.open, tc.merged); got != tc.want {
-			t.Fatalf("DeriveStatus(%d, %d, %d) = %s, want %s", tc.pulls, tc.open, tc.merged, got, tc.want)
+		if got := DeriveStatus(tc.pulls, tc.open, tc.merged, tc.started); got != tc.want {
+			t.Fatalf("DeriveStatus(%d, %d, %d, %t) = %s, want %s", tc.pulls, tc.open, tc.merged, tc.started, got, tc.want)
 		}
 	}
 }

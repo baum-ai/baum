@@ -1517,7 +1517,7 @@ func jobField(job map[string]json.RawMessage, key string) string {
 func jobLabel(job map[string]json.RawMessage) (string, []SummaryField) {
 	var fields []SummaryField
 	kind := jobField(job, "kind")
-	what, known := map[string]string{"": "review", "fix": "fix", "details": "details retry", "feature_build": "feature build", "chat": "chat turn"}[kind]
+	what, known := map[string]string{"": "review", "fix": "fix", "details": "details retry", "feature_build": "changes build", "chat": "chat turn"}[kind]
 	if !known {
 		what = "job"
 		fields = quoted(fields, "Kind", kind, false)

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/baum-ai/baum/features"
 	"github.com/baum-ai/baum/internal/gitlocal"
+	"github.com/baum-ai/baum/internal/integrations/linear"
 	"github.com/baum-ai/baum/internal/livesessions"
 	"github.com/baum-ai/baum/internal/repos"
 	"github.com/baum-ai/baum/internal/store"
@@ -98,6 +100,15 @@ type Timeline struct {
 	// Transcripts serves a captured session's transcript, tracked or ended;
 	// nil serves none.
 	Transcripts *livesessions.Transcripts
+	// Layouts is the repositories' layouts, shared with the feature worker;
+	// nil reads each again.
+	Layouts *MapLayouts
+	// Changed is called after a person's edit or response; nil calls
+	// nothing.
+	Changed func()
+	// Wake wakes the feature log, for a pull request a person asked to be
+	// placed again; nil wakes nothing.
+	Wake func()
 
 	prompts timelinePrompts
 	selfMu  sync.Mutex
@@ -108,6 +119,9 @@ type Timeline struct {
 	// repository's build never holds up another's.
 	listMu sync.Mutex
 	lists  map[string]*listEntry
+	// branchTrees is the last local branch's tree the areas were viewed
+	// from (localTree).
+	branchTrees branchTrees
 }
 
 // listMaxAge bounds how long a list's snapshot is served while the
@@ -157,6 +171,8 @@ type timelineDecision struct {
 	Summary    string              `json:"summary"`
 	Superseded bool                `json:"superseded"`
 	FileCount  int                 `json:"file_count"`
+	Key        bool                `json:"key"`
+	Rationale  *string             `json:"rationale,omitempty"`
 }
 
 type timelineKeyDecision struct {
@@ -182,6 +198,12 @@ type timelineFeature struct {
 	SessionCount     int                   `json:"session_count"`
 	DecisionCount    int                   `json:"decision_count"`
 	KeyDecisions     []timelineKeyDecision `json:"key_decisions"`
+	// IssueKeys are the keys of the Linear issues its pull requests name,
+	// so Go to finds the feature by one.
+	IssueKeys      []string          `json:"issue_keys"`
+	KeyCount       int               `json:"key_count"`
+	OtherCount     int               `json:"other_count"`
+	TopKeyDecision *timelineDecision `json:"top_key_decision"`
 }
 
 type timelinePull struct {
@@ -191,8 +213,11 @@ type timelinePull struct {
 	Draft       bool               `json:"draft"`
 	Merged      bool               `json:"merged"`
 	ReviewState string             `json:"review_state"`
+	OpenedAt    *time.Time         `json:"opened_at,omitempty"`
+	MergedAt    *time.Time         `json:"merged_at,omitempty"`
 	Summary     *string            `json:"summary"`
 	Decisions   []timelineDecision `json:"decisions"`
+	Issues      []IssueLink        `json:"issues"`
 }
 
 type timelineSession struct {
@@ -268,6 +293,19 @@ func (t *Timeline) Handler() http.Handler {
 			writeTimeline(w, map[string]any{"people": people})
 		})
 	}
+	mux.HandleFunc("GET /api/timeline/facets", func(w http.ResponseWriter, r *http.Request) {
+		repositories, err := t.scope(r.Context(), r.URL.Query()["repository"])
+		if err != nil {
+			timelineError(w, err)
+			return
+		}
+		answer, err := t.facets(r.Context(), repositories, r.URL.Query())
+		if err != nil {
+			timelineError(w, err)
+			return
+		}
+		writeTimeline(w, answer)
+	})
 	mux.HandleFunc("GET /api/timeline/sessions/{session}/transcript", t.sessionTranscript)
 	mux.HandleFunc("GET /api/timeline/features/{id}", func(w http.ResponseWriter, r *http.Request) {
 		detail, err := t.feature(r.Context(), r.PathValue("id"))
@@ -320,6 +358,7 @@ func (t *Timeline) Handler() http.Handler {
 		}
 		writeTimeline(w, detail)
 	})
+	t.areaRoutes(mux)
 	return mux
 }
 
@@ -602,12 +641,14 @@ type snapshotFeature struct {
 	row          timelineFeature
 	createdAt    time.Time
 	digest       string
-	matched      bool
 	pulls        []snapshotPull
 	sessions     []SessionKey
 	ownSessions  []SessionKey
 	decisions    []attributedDecision
 	keyDecisions []keyDecision
+	// issueStarted is set while a Linear issue one of its pull requests is
+	// for (named in its branch or title) is started.
+	issueStarted bool
 }
 
 type snapshotPull struct {
@@ -616,8 +657,7 @@ type snapshotPull struct {
 	author                 string
 	draft, merged, bot     bool
 	createdAt, activeUntil time.Time
-	// paths are the files it touches, nil while not read.
-	paths []string
+	mergedAt               time.Time
 }
 
 type attributedDecision struct {
@@ -632,20 +672,42 @@ type attributedDecision struct {
 // those not merged into another, with their attributed decisions.
 type timelineSnapshot struct {
 	repository string
-	features   map[string]*snapshotFeature
-	branches   map[SessionKey]string
-	clone      TimelineClone
-	self       *Person
+	// version is the feature version it read, 0 without one.
+	version  int64
+	features map[string]*snapshotFeature
+	branches map[SessionKey]string
+	clone    TimelineClone
+	self     *Person
 }
 
-func (s *timelineSnapshot) matched() []*snapshotFeature {
-	list := make([]*snapshotFeature, 0, len(s.features))
-	for _, f := range s.features {
-		if f.matched {
+// matched are its features q matches, every one with no searchable word in
+// q, as on the decisions list. The search reads only the matching ids, so a
+// search lists from the shared snapshot rather than building its own.
+func (t *Timeline) matched(ctx context.Context, snap *timelineSnapshot, q string) ([]*snapshotFeature, error) {
+	list := make([]*snapshotFeature, 0, len(snap.features))
+	match := matchQuery(q)
+	if match == "" || len(snap.features) == 0 {
+		for _, f := range snap.features {
+			list = append(list, f)
+		}
+		return list, nil
+	}
+	number, _ := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(q), "#"))
+	ids, err := collect(scanString)(t.Store.db.QueryContext(ctx, `SELECT id FROM feature WHERE version_id=?1 AND repository=?2
+AND (rowid IN (SELECT rowid FROM feature_search WHERE feature_search MATCH ?3)
+ OR id IN (SELECT fp.feature_id FROM feature_pull fp JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
+  WHERE fp.version_id=?1 AND fp.repository=?2 AND (p.number=?4 OR p.rowid IN (SELECT rowid FROM pull_search WHERE pull_search MATCH ?3)
+   OR EXISTS(SELECT 1 FROM pull_request_issue i WHERE i.repository=p.repository AND i.number=p.number AND i.key=?5))))`,
+		snap.version, snap.repository, match, number, linear.CanonicalKey(q)))
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if f := snap.features[id]; f != nil {
 			list = append(list, f)
 		}
 	}
-	return list
+	return list, nil
 }
 
 // featureOrder is the features list's: last activity (else creation)
@@ -661,16 +723,24 @@ func lastActive(f *snapshotFeature) time.Time {
 	return f.createdAt.Truncate(time.Millisecond)
 }
 
-// snapshot reads the repository's features, or with only that one. With q,
-// those it does not match are read but not matched: the list leaves them
-// out.
-func (t *Timeline) snapshot(ctx context.Context, reader *timelineReader, repository, q, only string) (*timelineSnapshot, error) {
+// placedDecisions follows a SELECT of the current decisions of version ?1 of
+// repository ?2 placed in a feature: fd is the placement, f the feature it
+// names, which may since be merged into another, d the decision and cs its
+// session.
+const placedDecisions = ` FROM feature_decision fd JOIN feature f ON f.id=fd.feature_id
+JOIN current_decision d ON d.decision_id=fd.decision_id
+JOIN capture_session cs ON cs.agent=d.agent AND cs.session_id=d.session_id AND cs.repository=fd.repository
+WHERE fd.version_id=?1 AND fd.repository=?2 AND fd.context_version IN ('` + attributionVersion + `', '` + fallbackVersion + `')`
+
+// snapshot reads the repository's features, or with only that one.
+func (t *Timeline) snapshot(ctx context.Context, reader *timelineReader, repository, only string) (*timelineSnapshot, error) {
 	db := t.Store.db
 	snap := &timelineSnapshot{repository: repository, features: map[string]*snapshotFeature{}, branches: map[SessionKey]string{}}
 	version, err := liveVersion(ctx, db, repository, false, t.Store.now())
 	if err != nil || version == 0 {
 		return snap, err
 	}
+	snap.version = version
 	// ?3 names the one feature read, '' every one.
 	type featureRow struct {
 		id, title, description, digest, keys string
@@ -686,8 +756,9 @@ FROM feature WHERE version_id=?1 AND repository=?2 AND merged_into IS NULL AND (
 		return nil, err
 	}
 	for _, f := range rows {
-		feature := &snapshotFeature{createdAt: time.UnixMilli(f.created), digest: f.digest, matched: true}
-		feature.row = timelineFeature{Repository: repositoryRef(repository), ID: f.id, People: []Person{}, KeyDecisions: []timelineKeyDecision{}}
+		feature := &snapshotFeature{createdAt: time.UnixMilli(f.created), digest: f.digest}
+		feature.row = timelineFeature{Repository: repositoryRef(repository), ID: f.id, People: []Person{}, KeyDecisions: []timelineKeyDecision{},
+			IssueKeys: []string{}}
 		// Text not written yet reads as pending while the feature is
 		// behind its members, else as missing; older text stays shown.
 		if f.title != "" {
@@ -703,34 +774,19 @@ FROM feature WHERE version_id=?1 AND repository=?2 AND merged_into IS NULL AND (
 	if len(snap.features) == 0 {
 		return snap, nil
 	}
-	// A query with no searchable word filters nothing, as on the decisions list.
-	if match := matchQuery(q); match != "" {
-		number, _ := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(q), "#"))
-		matched, err := collect(scanString)(db.QueryContext(ctx, `SELECT id FROM feature WHERE version_id=?1 AND repository=?2
-AND (rowid IN (SELECT rowid FROM feature_search WHERE feature_search MATCH ?3)
- OR id IN (SELECT fp.feature_id FROM feature_pull fp JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
-  WHERE fp.version_id=?1 AND fp.repository=?2 AND (p.number=?4 OR p.rowid IN (SELECT rowid FROM pull_search WHERE pull_search MATCH ?3))))`,
-			version, repository, match, number))
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range snap.features {
-			f.matched = slices.Contains(matched, f.row.ID)
-		}
-	}
 	type pullRow struct {
 		feature string
 		pull    snapshotPull
 		created int64
 		updated int64
-		paths   sql.NullString
+		merged  int64
 	}
 	pulls, err := collect(func(rows *sql.Rows) (pullRow, error) {
 		var p pullRow
 		return p, rows.Scan(&p.feature, &p.pull.number, &p.pull.title, &p.pull.state, &p.pull.head, &p.pull.author, &p.pull.draft,
-			&p.pull.merged, &p.pull.bot, &p.created, &p.updated, &p.paths)
+			&p.pull.merged, &p.pull.bot, &p.created, &p.updated, &p.merged)
 	})(db.QueryContext(ctx, `SELECT fp.feature_id, p.number, p.title, p.state, p.head_sha, p.author, p.draft, p.merged_at IS NOT NULL, p.bot,
-p.created_at, p.updated_at, p.paths_json FROM feature_pull fp JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
+p.created_at, p.updated_at, COALESCE(p.merged_at, 0) FROM feature_pull fp JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
 WHERE fp.version_id=?1 AND fp.repository=?2 AND (?3='' OR fp.feature_id=?3) ORDER BY p.created_at DESC, p.number DESC`, version, repository, only))
 	if err != nil {
 		return nil, err
@@ -738,16 +794,40 @@ WHERE fp.version_id=?1 AND fp.repository=?2 AND (?3='' OR fp.feature_id=?3) ORDE
 	for _, p := range pulls {
 		if f := snap.features[p.feature]; f != nil {
 			p.pull.createdAt, p.pull.activeUntil = time.UnixMilli(p.created), time.UnixMilli(p.updated)
-			if p.paths.Valid {
-				if err := json.Unmarshal([]byte(p.paths.String), &p.pull.paths); err != nil {
-					return nil, err
-				}
+			if p.merged > 0 {
+				p.pull.mergedAt = time.UnixMilli(p.merged)
 			}
 			f.pulls = append(f.pulls, p.pull)
 		}
 	}
+	// The Linear issues its pull requests name (README.md, "Linear issues"):
+	// their keys, and whether one a pull request is for, named in its branch
+	// or title, is started, which holds its status.
+	type issueRow struct {
+		feature, key string
+		holds        bool
+	}
+	issues, err := collect(func(rows *sql.Rows) (issueRow, error) {
+		var i issueRow
+		return i, rows.Scan(&i.feature, &i.key, &i.holds)
+	})(db.QueryContext(ctx, `SELECT fp.feature_id, i.key, i.state_type='started' AND i.named_in IN ('branch','title') FROM feature_pull fp
+JOIN pull_request_issue i ON i.repository=fp.repository AND i.number=fp.number
+WHERE fp.version_id=?1 AND fp.repository=?2 AND (?3='' OR fp.feature_id=?3) ORDER BY i.number DESC, i.position`, version, repository, only))
+	if err != nil {
+		return nil, err
+	}
+	for _, i := range issues {
+		if f := snap.features[i.feature]; f != nil {
+			if !slices.Contains(f.row.IssueKeys, i.key) {
+				f.row.IssueKeys = append(f.row.IssueKeys, i.key)
+			}
+			f.issueStarted = f.issueStarted || i.holds
+		}
+	}
 	// The repository's captured sessions only: a session captured under
-	// another repository is not this Timeline's.
+	// another repository is not this Timeline's. The join's order and index are
+	// named: without statistics the planner pairs every linked commit with
+	// every pull request.
 	type sessionRow struct {
 		feature string
 		key     SessionKey
@@ -757,11 +837,11 @@ WHERE fp.version_id=?1 AND fp.repository=?2 AND (?3='' OR fp.feature_id=?3) ORDE
 	sessions, err := collect(func(rows *sql.Rows) (sessionRow, error) {
 		var s sessionRow
 		return s, rows.Scan(&s.feature, &s.key.Agent, &s.key.ID, &s.branch, &s.own)
-	})(db.QueryContext(ctx, `SELECT DISTINCT fp.feature_id, sc.agent, sc.session_id, cs.branch, 0 FROM feature_pull fp
-JOIN pull_commit pc ON pc.repository=fp.repository AND pc.number=fp.number
-JOIN session_commit sc ON sc.repository=pc.repository AND sc.sha=pc.sha
+	})(db.QueryContext(ctx, `SELECT DISTINCT fp.feature_id, sc.agent, sc.session_id, cs.branch, 0 FROM session_commit sc
+CROSS JOIN pull_commit pc INDEXED BY pull_commit_sha ON pc.repository=sc.repository AND pc.sha=sc.sha
+JOIN feature_pull fp ON fp.version_id=?1 AND fp.repository=pc.repository AND fp.number=pc.number
 JOIN capture_session cs ON cs.agent=sc.agent AND cs.session_id=sc.session_id AND cs.repository=?2
-WHERE fp.version_id=?1 AND fp.repository=?2 AND (?3='' OR fp.feature_id=?3)
+WHERE sc.repository=?2 AND (?3='' OR fp.feature_id=?3)
 UNION SELECT fs.feature_id, fs.agent, fs.session_id, cs.branch, 1 FROM feature_session fs
 JOIN capture_session cs ON cs.agent=fs.agent AND cs.session_id=fs.session_id AND cs.repository=?2
 WHERE fs.version_id=?1 AND fs.repository=?2 AND (?3='' OR fs.feature_id=?3) ORDER BY 2, 3, 1`, version, repository, only))
@@ -769,84 +849,106 @@ WHERE fs.version_id=?1 AND fs.repository=?2 AND (?3='' OR fs.feature_id=?3) ORDE
 		return nil, err
 	}
 	var keys []SessionKey
+	hold := func(f *snapshotFeature, key SessionKey, branch string) {
+		if !slices.Contains(f.sessions, key) {
+			f.sessions = append(f.sessions, key)
+		}
+		if _, seen := snap.branches[key]; !seen {
+			keys = append(keys, key)
+		}
+		snap.branches[key] = branch
+	}
 	for _, s := range sessions {
 		f := snap.features[s.feature]
 		if f == nil {
 			continue
 		}
-		if !slices.Contains(f.sessions, s.key) {
-			f.sessions = append(f.sessions, s.key)
-		}
+		hold(f, s.key, s.branch)
 		if s.own {
 			f.ownSessions = append(f.ownSessions, s.key)
 		}
-		if _, seen := snap.branches[s.key]; !seen {
-			keys = append(keys, s.key)
+	}
+	// Each decision goes where it was placed (PlaceDecisions), with its
+	// session: a placement can outlive the link it was made from until the
+	// worker places it again.
+	type placedRow struct {
+		feature, id, branch string
+		key                 SessionKey
+		pull                int
+		keyEligible         bool
+	}
+	rowsPlaced, err := collect(func(rows *sql.Rows) (placedRow, error) {
+		var p placedRow
+		return p, rows.Scan(&p.feature, &p.id, &p.key.Agent, &p.key.ID, &p.branch, &p.keyEligible, &p.pull)
+	})(db.QueryContext(ctx, `SELECT COALESCE(f.merged_into, f.id), fd.decision_id, d.agent, d.session_id, cs.branch, fd.key_eligible,
+COALESCE((SELECT fp.number FROM feature_pull fp WHERE fp.version_id=fd.version_id AND fp.repository=fd.repository AND fp.number=fd.pull_number
+  AND fp.feature_id=COALESCE(f.merged_into, f.id)), 0)`+placedDecisions+` AND (?3='' OR COALESCE(f.merged_into, f.id)=?3)`, version, repository, only))
+	if err != nil {
+		return nil, err
+	}
+	placed, ids := make(map[string]placedRow, len(rowsPlaced)), make([]string, 0, len(rowsPlaced))
+	for _, p := range rowsPlaced {
+		if f := snap.features[p.feature]; f != nil {
+			hold(f, p.key, p.branch)
+			placed[p.id], ids = p, append(ids, p.id)
 		}
-		snap.branches[s.key] = s.branch
 	}
-	// Each session's decisions go to one feature each, as its text reads
-	// them, and under that feature's pull request the attributor chooses.
-	links, err := t.Store.sessionLinksOf(ctx, version, repository, keys)
-	if err != nil {
-		return nil, err
-	}
-	current, err := t.Store.currentOf(ctx, keys)
-	if err != nil {
-		return nil, err
-	}
-	resolutions, err := t.Store.attributionSet(ctx, version, repository, keys, current, links)
+	current, err := t.Store.decisionsByID(ctx, keys, nil, ids)
 	if err != nil {
 		return nil, err
 	}
 	for _, key := range keys {
 		for _, d := range current[key] {
-			resolution := resolveDecision(d, links[key], resolutions.Resolved)
-			id := resolution.FeatureID
-			f := snap.features[id]
-			if f == nil {
-				continue
-			}
-			f.decisions = append(f.decisions, attributedDecision{Decision: d, pull: resolution.Pull, keyEligible: resolution.KeyEligible})
+			p := placed[d.ID]
+			f := snap.features[p.feature]
+			f.decisions = append(f.decisions, attributedDecision{Decision: d, pull: p.pull, keyEligible: p.keyEligible})
 		}
 	}
 	snap.clone = reader.clone(ctx, repository)
 	snap.self = reader.self(ctx)
 	for _, f := range snap.features {
 		f.summarize(snap.self)
+		f.countKeys(repository, snap.self)
 	}
 	return snap, nil
 }
 
-// features is a page of the repositories' features, merged in featureOrder.
+// features is a page of the repositories' features, merged in featureOrder,
+// or in the view and sort asked for (directory).
 func (t *Timeline) features(ctx context.Context, repositories []string, q url.Values, page listPage) (map[string]any, error) {
 	statuses := multi(q, "status")
 	listed, err := t.listed(ctx, repositories, q)
 	if err != nil {
 		return nil, err
 	}
+	order, err := t.directory(&listed, q)
+	if err != nil {
+		return nil, err
+	}
 	var after *snapshotFeature
 	if page.after != nil {
-		after = &snapshotFeature{createdAt: page.after.at, row: timelineFeature{ID: page.after.id}}
+		if after, err = order.after(page.after); err != nil {
+			return nil, err
+		}
 	}
 	rows := []timelineFeature{}
 	var last *snapshotFeature
 	var next *string
 	for _, f := range listed {
-		if after != nil && featureOrder(f, after) <= 0 {
+		if after != nil && order.compare(f, after) <= 0 {
 			continue
 		}
 		if len(statuses) > 0 && !slices.Contains(statuses, string(f.row.Status)) {
 			continue
 		}
 		if len(rows) == page.limit {
-			next = cursorOf(lastActive(last), last.row.ID)
+			next = order.cursor(last)
 			break
 		}
 		rows = append(rows, f.row)
 		last = f
 	}
-	return map[string]any{"features": rows, "next_cursor": next, "order": "newest"}, nil
+	return map[string]any{"features": rows, "next_cursor": next, "order": order.order()}, nil
 }
 
 // listed is the repositories' features a list's filters keep, in
@@ -856,19 +958,26 @@ func (t *Timeline) features(ctx context.Context, repositories []string, q url.Va
 func (t *Timeline) listed(ctx context.Context, repositories []string, q url.Values) ([]*snapshotFeature, error) {
 	reader := t.reader()
 	var listed []*snapshotFeature
+	file := strings.TrimSuffix(strings.TrimSpace(q.Get("file")), "/")
 	for _, repository := range repositories {
-		snap, err := t.listSnapshot(ctx, reader, repository, q.Get("q"))
+		snap, err := t.listSnapshot(ctx, reader, repository)
 		if err != nil {
 			return nil, err
 		}
-		listed = append(listed, snap.matched()...)
+		matched, err := t.matched(ctx, snap, q.Get("q"))
+		if err != nil {
+			return nil, err
+		}
+		if file != "" {
+			if matched, err = t.touching(ctx, snap, matched, file); err != nil {
+				return nil, err
+			}
+		}
+		listed = append(listed, matched...)
 	}
 	from, to, err := timeBounds(q)
 	if err != nil {
 		return nil, err
-	}
-	if file := strings.TrimSuffix(strings.TrimSpace(q.Get("file")), "/"); file != "" {
-		listed = slices.DeleteFunc(listed, func(f *snapshotFeature) bool { return !f.touches(file) })
 	}
 	if from != nil || to != nil {
 		// The features whose activity, else creation, overlaps [from, to).
@@ -893,15 +1002,12 @@ func (t *Timeline) listed(ctx context.Context, repositories []string, q url.Valu
 	return listed, nil
 }
 
-// listSnapshot is the repository's snapshot for a list. Without a search, as
-// the review index is, it is built once and shared by every list until the
+// listSnapshot is the repository's snapshot for a list. As the review index
+// is, it is built once and shared by every list, searches too, until the
 // repository's revision moves, the user's identity is read again (selfTTL)
 // or it is listMaxAge old; readers never change it, and wait for a build
 // under way.
-func (t *Timeline) listSnapshot(ctx context.Context, reader *timelineReader, repository, q string) (*timelineSnapshot, error) {
-	if q != "" {
-		return t.snapshot(ctx, reader, repository, q, "")
-	}
+func (t *Timeline) listSnapshot(ctx context.Context, reader *timelineReader, repository string) (*timelineSnapshot, error) {
 	t.listMu.Lock()
 	if t.lists == nil {
 		t.lists = map[string]*listEntry{}
@@ -920,13 +1026,13 @@ func (t *Timeline) listSnapshot(ctx context.Context, reader *timelineReader, rep
 	if err != nil {
 		// No revision to key on (a store opened read-only before the table
 		// existed): build without keeping.
-		return t.snapshot(ctx, reader, repository, "", "")
+		return t.snapshot(ctx, reader, repository, "")
 	}
 	now := t.Store.now()
 	if entry.snap != nil && entry.revision == revision && entry.snap.self == reader.self(ctx) && now.Sub(entry.at) < listMaxAge {
 		return entry.snap, nil
 	}
-	snap, err := t.snapshot(ctx, reader, repository, "", "")
+	snap, err := t.snapshot(ctx, reader, repository, "")
 	if err != nil {
 		return nil, err
 	}
@@ -939,20 +1045,22 @@ func under(path, file string) bool {
 	return path == file || strings.HasPrefix(path, file+"/")
 }
 
-// touches reports whether one of the feature's pull requests touches file,
-// or one of its decisions cites it, or anything under it.
-func (f *snapshotFeature) touches(file string) bool {
-	for _, p := range f.pulls {
-		if slices.ContainsFunc(p.paths, func(path string) bool { return under(path, file) }) {
-			return true
-		}
+// touching keeps the snapshot's features with a pull request that touches
+// file, or a decision that cites it, or anything under it. The pull requests'
+// paths are read here, for this filter alone.
+func (t *Timeline) touching(ctx context.Context, snap *timelineSnapshot, listed []*snapshotFeature, file string) ([]*snapshotFeature, error) {
+	ids, err := collect(scanString)(t.Store.db.QueryContext(ctx, `SELECT fp.feature_id FROM feature_pull fp
+JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
+WHERE fp.version_id=?1 AND fp.repository=?2 AND EXISTS (SELECT 1 FROM json_each(p.paths_json) WHERE value=?3 OR substr(value, 1, length(?3)+1)=?3||'/')`,
+		snap.version, snap.repository, file))
+	if err != nil {
+		return nil, err
 	}
-	for _, d := range f.decisions {
-		if slices.ContainsFunc(d.Files, func(path string) bool { return under(path, file) }) {
-			return true
-		}
-	}
-	return false
+	return slices.DeleteFunc(listed, func(f *snapshotFeature) bool {
+		return !slices.Contains(ids, f.row.ID) && !slices.ContainsFunc(f.decisions, func(d attributedDecision) bool {
+			return slices.ContainsFunc(d.Files, func(path string) bool { return under(path, file) })
+		})
+	}), nil
 }
 
 // timeBounds reads from (inclusive) and to (exclusive): RFC 3339 times, or
@@ -1012,25 +1120,7 @@ func (t *Timeline) featurePeople(ctx context.Context, repositories []string) ([]
 	if err != nil {
 		return nil, err
 	}
-	counts := map[string]*personCount{}
-	for _, f := range listed {
-		for _, p := range f.row.People {
-			key := strings.ToLower(p.Email)
-			if counts[key] == nil {
-				zero := 0
-				counts[key] = &personCount{Person: p, FeatureCount: &zero}
-			}
-			*counts[key].FeatureCount++
-		}
-	}
-	people := make([]personCount, 0, len(counts))
-	for _, p := range counts {
-		people = append(people, *p)
-	}
-	slices.SortFunc(people, func(a, b personCount) int {
-		return cmp.Or(cmp.Compare(*b.FeatureCount, *a.FeatureCount), strings.Compare(strings.ToLower(a.Email), strings.ToLower(b.Email)))
-	})
-	return people, nil
+	return countPeople(listed), nil
 }
 
 // summarize fills the feature's row from its members.
@@ -1087,7 +1177,7 @@ func (f *snapshotFeature) summarize(self *Person) {
 	if !first.IsZero() {
 		f.row.FirstActivityAt, f.row.LastActivityAt = &first, &last
 	}
-	f.row.Status = features.DeriveStatus(len(f.pulls), open, merged)
+	f.row.Status = features.DeriveStatus(len(f.pulls), open, merged, f.issueStarted)
 	f.row.PullRequestCount, f.row.SessionCount, f.row.DecisionCount = len(f.pulls), len(f.sessions), len(f.decisions)
 	for _, key := range f.keyDecisions {
 		current, ok := currentKeys([]keyDecision{key}, earliest)
@@ -1126,7 +1216,7 @@ func (t *Timeline) feature(ctx context.Context, id string) (any, error) {
 		return map[string]bool{"archived": true}, nil
 	}
 	id = resolved.ID
-	snap, err := t.snapshot(ctx, t.reader(), repository, "", id)
+	snap, err := t.snapshot(ctx, t.reader(), repository, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1136,9 +1226,14 @@ func (t *Timeline) feature(ctx context.Context, id string) (any, error) {
 	}
 	type featureRow struct {
 		timelineFeature
-		Digest *string `json:"digest"`
+		featureHome
+		Digest *string     `json:"digest"`
+		Issues []IssueLink `json:"issues"`
 	}
 	row := featureRow{timelineFeature: f.row}
+	if row.featureHome, err = t.Store.featureHome(ctx, id); err != nil {
+		return nil, err
+	}
 	if f.digest != "" {
 		row.Digest = &f.digest
 	}
@@ -1147,7 +1242,7 @@ func (t *Timeline) feature(ctx context.Context, id string) (any, error) {
 		pull := pullOf(ctx, snap.clone, p)
 		for _, d := range f.decisions {
 			if d.pull == p.number {
-				pull.Decisions = append(pull.Decisions, summaryRow(d.Decision, repository, snap.self))
+				pull.Decisions = append(pull.Decisions, d.row(repository, snap.self))
 			}
 		}
 		pulls = append(pulls, pull)
@@ -1157,7 +1252,7 @@ func (t *Timeline) feature(ctx context.Context, id string) (any, error) {
 		var held []timelineDecision
 		for _, d := range f.decisions {
 			if d.pull == 0 && d.Agent == key.Agent && d.SessionID == key.ID {
-				held = append(held, summaryRow(d.Decision, repository, snap.self))
+				held = append(held, d.row(repository, snap.self))
 			}
 		}
 		if len(held) == 0 && !slices.Contains(f.ownSessions, key) {
@@ -1170,7 +1265,19 @@ func (t *Timeline) feature(ctx context.Context, id string) (any, error) {
 	if err := t.pullSummaries(ctx, repository, pulls); err != nil {
 		return nil, err
 	}
-	return map[string]any{"repository": repositoryRef(repository), "feature": row, "pull_requests": pulls, "sessions": sessions}, nil
+	if row.Issues, err = t.pullIssues(ctx, repository, pulls); err != nil {
+		return nil, err
+	}
+	footprint, related, err := t.Store.FeatureFootprint(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	detail := map[string]any{"repository": repositoryRef(repository), "feature": row, "pull_requests": pulls, "sessions": sessions,
+		"footprint": footprint, "related": related}
+	if resolved.Rebuilt {
+		detail["rebuilt"] = true
+	}
+	return detail, nil
 }
 
 func sessionOf(key SessionKey, branch string, person *Person) timelineSession {
@@ -1186,7 +1293,13 @@ func pullOf(ctx context.Context, clone TimelineClone, p snapshotPull) timelinePu
 		state = "open"
 	}
 	pull := timelinePull{Number: p.number, Title: p.title, State: state, Draft: p.draft, Merged: p.merged, ReviewState: "none",
-		Decisions: []timelineDecision{}}
+		Issues: []IssueLink{}, Decisions: []timelineDecision{}}
+	if !p.createdAt.IsZero() {
+		pull.OpenedAt = &p.createdAt
+	}
+	if p.merged && !p.mergedAt.IsZero() {
+		pull.MergedAt = &p.mergedAt
+	}
 	if clone != nil {
 		summary, review := clone.Review(ctx, p.number, p.head)
 		pull.ReviewState = cmp.Or(review, "none")
@@ -1222,6 +1335,47 @@ func (t *Timeline) pullSummaries(ctx context.Context, repository string, pulls [
 	return nil
 }
 
+// pullIssues gives the pull requests their stored Linear issues, and says
+// all of them, each once: those a pull request is for (named in its branch
+// or title) first, then those only mentioned, each in the order the pull
+// requests name them.
+func (t *Timeline) pullIssues(ctx context.Context, repository string, pulls []timelinePull) ([]IssueLink, error) {
+	numbers := make([]int, len(pulls))
+	for i, p := range pulls {
+		numbers[i] = p.Number
+	}
+	stored, err := t.Store.pullIssues(ctx, repository, numbers)
+	if err != nil {
+		return nil, err
+	}
+	all := []IssueLink{}
+	for i := range pulls {
+		for _, l := range stored[pulls[i].Number] {
+			pulls[i].Issues = append(pulls[i].Issues, l)
+			// By key: two pull requests' copies of one issue can differ in
+			// title when read at different times. One named by any of them
+			// is named.
+			if at := slices.IndexFunc(all, func(seen IssueLink) bool { return seen.Key == l.Key }); at >= 0 {
+				all[at].Named = all[at].Named || l.Named
+			} else {
+				all = append(all, l)
+			}
+		}
+	}
+	// The issues its pull requests are for first, then those they only
+	// mention.
+	slices.SortStableFunc(all, func(a, b IssueLink) int {
+		switch {
+		case a.Named && !b.Named:
+			return -1
+		case b.Named && !a.Named:
+			return 1
+		}
+		return 0
+	})
+	return all, nil
+}
+
 type timelineFile struct {
 	Path          string `json:"path"`
 	Kind          string `json:"kind"`
@@ -1237,13 +1391,7 @@ func (t *Timeline) files(ctx context.Context, repositories []string, prefix stri
 	if len(repositories) == 0 {
 		return out, nil
 	}
-	cited, err := collect(func(rows *sql.Rows) ([2]string, error) {
-		var f [2]string
-		return f, rows.Scan(&f[0], &f[1])
-	})(t.Store.db.QueryContext(ctx, `SELECT f.decision_id, f.path FROM decision_file f JOIN decision d ON d.decision_id=f.decision_id
-JOIN capture_session cs ON cs.agent=d.agent AND cs.session_id=d.session_id
-WHERE d.obsolete_at IS NULL AND cs.repository `+inList(len(repositories))+` AND f.path LIKE ? ESCAPE '\'`,
-		append(anyOf(repositories), likeEscape(prefix)+"%")...))
+	cited, err := t.Store.citedFiles(ctx, repositories, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -1272,6 +1420,18 @@ WHERE d.obsolete_at IS NULL AND cs.repository `+inList(len(repositories))+` AND 
 		return cmp.Or(cmp.Compare(b.DecisionCount, a.DecisionCount), cmp.Compare(b.Kind, a.Kind), cmp.Compare(a.Path, b.Path))
 	})
 	return out[:min(len(out), limit)], nil
+}
+
+// citedFiles are the (decision, path) pairs of the repositories' current
+// decisions citing paths that start with prefix.
+func (s *Store) citedFiles(ctx context.Context, repositories []string, prefix string) ([][2]string, error) {
+	return collect(func(rows *sql.Rows) ([2]string, error) {
+		var f [2]string
+		return f, rows.Scan(&f[0], &f[1])
+	})(s.db.QueryContext(ctx, `SELECT f.decision_id, f.path FROM decision_file f JOIN decision d ON d.decision_id=f.decision_id
+JOIN capture_session cs ON cs.agent=d.agent AND cs.session_id=d.session_id
+WHERE d.obsolete_at IS NULL AND cs.repository `+inList(len(repositories))+` AND f.path LIKE ? ESCAPE '\'`,
+		append(anyOf(repositories), likeEscape(prefix)+"%")...))
 }
 
 // inList is "IN (?,?…)" for n values.
@@ -1320,6 +1480,18 @@ func (t *Timeline) decisions(ctx context.Context, repositories []string, q url.V
 	if superseded := get("superseded"); superseded != "1" && superseded != "true" {
 		where = append(where, "d.superseded=0")
 	}
+	keys, err := t.keyDecisions(ctx, repositories)
+	if err != nil {
+		return nil, err
+	}
+	switch get("importance") {
+	case "", "all":
+	case "key":
+		ids, _ := json.Marshal(slices.Collect(maps.Keys(keys)))
+		where, args = append(where, "d.decision_id IN (SELECT value FROM json_each(?))"), append(args, string(ids))
+	default:
+		return nil, errTimelineQuery
+	}
 	from, to, err := timeBounds(q)
 	if err != nil {
 		return nil, err
@@ -1355,7 +1527,7 @@ WHERE `+strings.Join(where, " AND ")+` ORDER BY d.decided_at DESC, d.decision_id
 	for _, r := range rows[:min(len(rows), page.limit)] {
 		d := r.decision
 		d.Repository, d.ID, d.SessionID, d.Vendor = repositoryRef(r.repository), r.id, sessionID(r.agent, r.session), harness(r.agent)
-		d.DecidedAt, d.Person = time.UnixMilli(r.decided), self
+		d.DecidedAt, d.Person, d.Key = time.UnixMilli(r.decided), self, keys[r.id]
 		list = append(list, d)
 	}
 	if len(rows) > page.limit {
@@ -1455,6 +1627,12 @@ JOIN capture_session cs ON cs.agent=d.agent AND cs.session_id=d.session_id WHERE
 		RejectedAlternative *string   `json:"rejected_alternative"`
 		Superseded          bool      `json:"superseded"`
 		Files               []string  `json:"files"`
+		Key                 bool      `json:"key"`
+		Rationale           *string   `json:"rationale"`
+	}
+	keys, err := t.keyDecisions(ctx, []string{repository})
+	if err != nil {
+		return nil, err
 	}
 	list := make([]detailDecision, 0, len(current))
 	var cited []int
@@ -1462,9 +1640,12 @@ JOIN capture_session cs ON cs.agent=d.agent AND cs.session_id=d.session_id WHERE
 		cited = append(cited, d.Turns...)
 		row := summaryRow(d, "", nil)
 		each := detailDecision{ID: d.ID, Turn: row.Turn, Turns: d.Turns, DecidedAt: d.DecidedAt, Who: row.Who, Category: row.Category,
-			Summary: d.Summary, Superseded: d.Superseded, Files: d.Files}
+			Summary: d.Summary, Superseded: d.Superseded, Files: d.Files, Key: keys[d.ID]}
 		if d.RejectedAlternative != "" {
 			each.RejectedAlternative = &d.RejectedAlternative
+		}
+		if d.Rationale != "" {
+			each.Rationale = &d.Rationale
 		}
 		list = append(list, each)
 	}
@@ -1484,6 +1665,9 @@ WHERE sc.agent=? AND sc.session_id=? AND sc.repository=? ORDER BY p.number DESC`
 	for i, p := range pulls {
 		listed[i] = pullOf(ctx, clone, p)
 		listed[i].Summary = nil
+	}
+	if _, err := t.pullIssues(ctx, repository, listed); err != nil {
+		return nil, err
 	}
 	// The cited prompts, read from the session's transcript while it is on
 	// this computer; withheld once it is not.

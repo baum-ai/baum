@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,68 +39,24 @@ type teamKeys struct {
 // with their descriptions and comments. Identifiers of other trackers find
 // nothing.
 func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle.ContextItem, error) {
-	text := []string{pr.Title, pr.Body}
-	for _, c := range pr.Commits {
-		text = append(text, c.Subject)
-	}
-	joined := strings.Join(text, "\n")
 	workspace, token, ok, err := p.access(ctx)
 	if !ok {
 		return nil, nil
 	}
-	// Links name this workspace's issues. The branch and text only name
-	// candidates, kept when their team is one of the workspace's, so a Jira
-	// key or a version string is never looked up.
-	var linked, named []string
-	for _, m := range links.FindAllStringSubmatch(joined, 64) {
-		if strings.EqualFold(m[1], workspace) {
-			linked = append(linked, strings.ToUpper(m[2]))
-		}
-	}
-	for _, k := range branchKeys.FindAllString(pr.HeadRef, 8) {
-		named = append(named, strings.ToUpper(k))
-	}
-	// A link names its workspace, so its identifier is not read again.
-	named = append(named, keys.FindAllString(links.ReplaceAllString(joined, ""), 64)...)
+	linked, named := names(pr, workspace)
 	if len(linked)+len(named) == 0 {
 		return nil, nil
 	}
-	p.mu.Lock()
-	teams := p.teams
-	p.mu.Unlock()
 	// Without the team keys, which only filter identifiers in text, links
 	// are still read, and the last keys read for the workspace still serve.
+	var teams *teamKeys
 	var teamsErr error
-	if err == nil && len(named) > 0 && (teams == nil || teams.workspace != workspace || time.Since(teams.at) > time.Hour) {
-		var data struct {
-			Teams struct{ Nodes []struct{ Key string } }
-		}
-		if teamsErr = p.query(ctx, token, `query{teams(first:250){nodes{key}}}`, nil, &data); teamsErr == nil {
-			teams = &teamKeys{workspace: workspace, at: time.Now(), keys: map[string]bool{}}
-			for _, t := range data.Teams.Nodes {
-				teams.keys[strings.ToUpper(t.Key)] = true
-			}
-			p.mu.Lock()
-			p.teams = teams
-			p.mu.Unlock()
-		} else if teamsErr == errReconnect {
-			p.refused(token)
+	if err == nil && len(named) > 0 {
+		if teams, teamsErr = p.workspaceTeams(ctx, workspace, token); teamsErr == errReconnect {
 			err = teamsErr
 		}
 	}
-	if teams != nil && teams.workspace != workspace {
-		teams = nil
-	}
-	var candidates []string
-	seen := map[string]bool{}
-	for n, key := range append(linked, named...) {
-		team, _, _ := strings.Cut(key, "-")
-		if seen[key] || len(seen) >= maxCandidates || n >= len(linked) && (teams == nil || !teams.keys[team]) {
-			continue
-		}
-		seen[key] = true
-		candidates = append(candidates, key)
-	}
+	candidates := candidates(linked, named, teams)
 	// One request per identifier, a few at a time: issue(id:) is non-null,
 	// so in one shared request a single identifier that names no issue
 	// would void every answer. Here it is answered with an error and only
@@ -144,6 +101,90 @@ func (p *Provider) Context(ctx context.Context, pr bundle.PullRequest) ([]bundle
 		return items, fmt.Errorf("Linear issues named in text unavailable: %w", teamsErr)
 	}
 	return items, nil
+}
+
+// names are the identifiers the pull request names: linked, by links to the
+// workspace's issues in its title, description or commits, and named, in its
+// branch (in any case) and as written in that text.
+func names(pr bundle.PullRequest, workspace string) (linked, named []string) {
+	text := []string{pr.Title, pr.Body}
+	for _, c := range pr.Commits {
+		text = append(text, c.Subject)
+	}
+	joined := strings.Join(text, "\n")
+	for _, m := range links.FindAllStringSubmatch(joined, 64) {
+		if strings.EqualFold(m[1], workspace) {
+			linked = append(linked, strings.ToUpper(m[2]))
+		}
+	}
+	for _, k := range branchKeys.FindAllString(pr.HeadRef, 8) {
+		named = append(named, strings.ToUpper(k))
+	}
+	// A link names its workspace, so its identifier is not read again.
+	named = append(named, keys.FindAllString(links.ReplaceAllString(joined, ""), 64)...)
+	return linked, named
+}
+
+// workspaceTeams are the workspace's team keys, read at most hourly. When a
+// read fails, the last keys read for the workspace, or nil, come with the
+// error.
+func (p *Provider) workspaceTeams(ctx context.Context, workspace, token string) (*teamKeys, error) {
+	p.mu.Lock()
+	teams := p.teams
+	p.mu.Unlock()
+	if teams != nil && teams.workspace != workspace {
+		teams = nil
+	}
+	if teams != nil && time.Since(teams.at) <= time.Hour {
+		return teams, nil
+	}
+	var data struct {
+		Teams struct{ Nodes []struct{ Key string } }
+	}
+	if err := p.query(ctx, token, `query{teams(first:250){nodes{key}}}`, nil, &data); err != nil {
+		if err == errReconnect {
+			p.refused(token)
+		}
+		return teams, err
+	}
+	teams = &teamKeys{workspace: workspace, at: time.Now(), keys: map[string]bool{}}
+	for _, t := range data.Teams.Nodes {
+		teams.keys[strings.ToUpper(t.Key)] = true
+	}
+	p.mu.Lock()
+	p.teams = teams
+	p.mu.Unlock()
+	return teams, nil
+}
+
+// CanonicalKey is an issue identifier as Linear writes it, in upper case
+// and without leading zeros (team-012 is TEAM-12); "" when it is none.
+func CanonicalKey(key string) string {
+	team, digits, ok := strings.Cut(strings.ToUpper(strings.TrimSpace(key)), "-")
+	number, err := strconv.Atoi(digits)
+	if !ok || team == "" || err != nil || number < 0 || strings.ContainsAny(digits, "+-") {
+		return ""
+	}
+	return team + "-" + strconv.Itoa(number)
+}
+
+// candidates are the identifiers to look up, at most maxCandidates, each
+// once: every linked one, and a named one only when its team is one of
+// teams, so a Jira key or a version string is never looked up. Each is
+// written as Linear writes it, without leading zeros.
+func candidates(linked, named []string, teams *teamKeys) []string {
+	var out []string
+	seen := map[string]bool{}
+	for n, key := range append(linked, named...) {
+		key = CanonicalKey(key)
+		team, _, _ := strings.Cut(key, "-")
+		if key == "" || seen[key] || len(seen) >= maxCandidates || n >= len(linked) && (teams == nil || !teams.keys[team]) {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	return out
 }
 
 // issueBody is the description, then the newest comments that fit in

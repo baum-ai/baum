@@ -111,7 +111,7 @@ type StoppedError struct {
 }
 
 func (e *StoppedError) Error() string {
-	message := "the feature build stopped (" + e.Reason + ")"
+	message := "the build of changes stopped (" + e.Reason + ")"
 	if e.Err != nil {
 		message += ": " + e.Err.Error()
 	}

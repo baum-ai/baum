@@ -62,6 +62,34 @@ func TestRenderIsBoundedByTheCandidates(t *testing.T) {
 	}
 }
 
+// Truncated is set when paths or decisions are left out, not for cut text.
+func TestTruncated(t *testing.T) {
+	paths := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("p%d", i)
+		}
+		return out
+	}
+	long := strings.Repeat("é", maxItemBodyRunes)
+	for name, c := range map[string]struct {
+		item Item
+		want bool
+	}{
+		"at the bounds":      {Item{PullRequest: &PullRequest{Title: "t", Body: long, Paths: paths(maxItemPaths)}}, false},
+		"long description":   {Item{PullRequest: &PullRequest{Body: long + "é"}}, false},
+		"many paths":         {Item{PullRequest: &PullRequest{Paths: paths(maxItemPaths + 1)}}, true},
+		"session":            {Item{Session: &Session{Decisions: make([]Decision, maxDecisions)}}, false},
+		"many decisions":     {Item{Session: &Session{Decisions: make([]Decision, maxDecisions+1)}}, true},
+		"many cited files":   {Item{Session: &Session{Decisions: []Decision{{Files: paths(maxDecisionFiles + 1)}}}}, true},
+		"long decision text": {Item{Session: &Session{Decisions: []Decision{{Summary: long}}}}, false},
+	} {
+		if got := Truncated(c.item); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 func TestRenderNamesCandidatesByReferenceAndListsSharedPathsFirst(t *testing.T) {
 	item := Item{PullRequest: &PullRequest{Title: "Add export", Paths: []string{"export/csv.go"}}}
 	rendered, err := testPrompts.Render(PublicVersion, item, []Candidate{

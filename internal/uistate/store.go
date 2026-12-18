@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -383,9 +384,19 @@ func validate(kind string, raw []byte) error {
 				Query string `json:"query"`
 				Sort  string `json:"sort"`
 			} `json:"tabs"`
+			Features struct {
+				Views    []string `json:"views"`
+				People   []string `json:"people"`
+				HideSelf bool     `json:"hide_self"`
+			} `json:"features"`
 		}
-		if json.Unmarshal(raw, &value) != nil || value.Pages == nil || len(*value.Pages) > 64 || len(value.Sorts) > 64 || len(value.Tabs) > MaxTabs {
+		if json.Unmarshal(raw, &value) != nil || value.Pages == nil || len(*value.Pages) > 64 || len(value.Sorts) > 64 || len(value.Tabs) > MaxTabs || len(value.Features.Views) > 20 || len(value.Features.People) > 200 {
 			return ErrInvalid
+		}
+		for _, listed := range slices.Concat(value.Features.Views, value.Features.People) {
+			if listed == "" || !inboxes.ValidQuery(listed) {
+				return ErrInvalid
+			}
 		}
 		for page, sort := range value.Sorts {
 			if !filterPage.MatchString(page) || sort == nil || !inboxes.ValidSort(*sort) {

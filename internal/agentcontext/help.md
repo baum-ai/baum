@@ -10,9 +10,9 @@ The Inbox is the first page. It shows the saved inboxes, each a query over pull 
 
 Pull requests lists every pull request of the picked repositories in tabs: Open, any saved tabs the person made (each a saved filter), and Closed. A filter narrows the list, and a sort orders each bucket by the same keys as an inbox's (each saved tab has its own). Opening a row opens the pull request page.
 
-## timeline
+## features
 
-The Timeline shows what was decided and built, from the person's agent sessions. Its Features tab lists features, each a group of related pull requests, sessions and decisions; its All decisions tab lists every decision. It opens on human decisions. The filter takes repo, who (human or agent), category, person, file, date, status (Features tab only) and words.
+The Changes page shows what was decided and built, from the person's agent sessions. Its Changes tab is a directory of changes, each a piece of work: a group of related pull requests, sessions and decisions: a view (view: all, in_progress, changed_week (active this week), shipped_recent, older (shipped more than 30 days ago) or abandoned) and a person picked down the left (a few are listed there; Add view and Add person list others, and a right click removes one), a search, a filter (repo, status, file, date) and a sort (sort: recent, key for most key decisions, or title), shown as a list or as cards (layout=cards), 30 at a time. Once a repository has product areas, the directory opens as the area tree (layout=areas) on the all view, sorted by share of area (sort=share): each area, heaviest first, with its description, its count of changes and its first five changes (Show more lists the rest), then the areas inside it, folded with it and to any depth, and last the changes in no area. An area's count includes the areas inside it; a change is listed once, in the innermost area holding its code. Over several repositories each has its own heading, the one with most changes first: its areas under it or, without areas, its changes, folded; its branch picker and its menu (New area, Map history) are on that heading. Before then the default view is in_progress and the list is the default layout. People edit the areas in place from each area's menu (edit, add a child area, split, move under another area or to the top level, merge, retire) and New area; Map history (map=changes; over several repositories map_repo names the one shown, which a picker changes), there once a repository has changes, is the log of one repository's areas and changes: the retired areas, each to restore, then an entry for everything the model, people or the code did to them, newest first, under the tabs All, New (the changes and areas made in the last 14 days, not by people) and Unsure (the model's placements of pull requests that their evidence does not back and no one has answered, each with why on its line; answering one takes it off the tab). An entry opens in place to who made it, what it touched and the answers people gave it; what a rebuild of the history carried over of people's edits is one entry, listing what was kept, what waits for a later rebuild and what was not carried, with why. An entry's menu answers it with those of Keep, Move, Undo and Wrong it takes; answering is optional. Its Key decisions tab (tab=all) lists the key decisions, or every decision with importance=all. The Key decisions filter takes repo, who (human or agent), category, person, file, date and words.
 
 ## sessions
 
@@ -24,7 +24,7 @@ Analytics charts agent activity, usage and the pull request flow over a window o
 
 ## jobs
 
-Jobs lists the background runs of baum: reviews, fixes, chats and feature builds, with their state (queued, running, completed or failed), cost and transcript. A job opens on its own page.
+Jobs lists the background runs of baum: reviews, fixes, chats and builds of changes, with their state (queued, running, completed or failed), cost and transcript. A job opens on its own page.
 
 ## repositories
 
@@ -62,7 +62,7 @@ A job page shows everything kept about one job and its transcript, for a fix or 
 
 ## feature
 
-A feature is open in the Timeline's side panel: its title, summary, status, people, pull requests, sessions and key decisions.
+A change is open on its own page, over the Changes page: once its repository has areas, its area line (its area under the areas holding it, each leading back to it in the tree, and the other areas holding much of its code, with their share), its title, whose menu has Rename, Edit description and, once its repository has areas, Set area and, for an area a person set, Use the code's area, which gives it back to the area holding most of its code (what people set stays, also over a rebuild), status, people, activity span and repository; then its tabs (feature_tab: decisions, pulls, code or history; Overview without it). Overview: what it does, its Linear issues and its latest key decisions. Decisions: every key decision, then the others by category; a decision opens in place (open) to what it was chosen instead of, why, who decided and when, its files, its cited prompt and its session. Pull requests: its pull requests and sessions with their decisions. Code: the folders and files its work touched, and the changes sharing them. History, by date: pull requests opening and merging, sessions and key decisions.
 
 ## words
 
@@ -72,10 +72,10 @@ A feature is open in the Timeline's side panel: its title, summary, status, peop
 - **review**: baum's saved, generated review of a pull request at one head commit; a push makes a new version.
 - **fix**: an agent run that changes a pull request's branch to resolve review threads, failing checks or conflicts; it is a job.
 - **session**: one run of a coding agent on this computer, seen through its hooks.
-- **job**: a background run by baum: a review, fix, chat or feature build.
-- **timeline**: the page of features and decisions drawn from sessions.
+- **job**: a background run by baum: a review, fix, chat or build of changes.
+- **key decision**: a decision that shaped its change; the others are routine. The Changes page shows the key ones first.
 - **decision**: a choice made in an agent session, with who made it (human or agent), its category and summary.
-- **feature**: what a set of related pull requests, sessions and decisions built, kept in the feature log.
+- **change**: one piece of work, made from its related pull requests, sessions and decisions. Tools and addresses call it a feature; say change to the person. An area of the map is long-lived; a change is in progress, then shipped or abandoned.
 - **prompt**: the instructions baum gives an agent for a task; Settings and each repository can customise them.
 - **tile type**: the definition of a custom tile: its component, the schema of its data, how to fill it and when to use it. baum's own are built in; a chat can propose saving one to the person's tile library, and tile_type reads one in full.
 - **tile library**: the person's own saved tile types, on this computer, each with versions, synthetic samples and Undo for deleting. propose_tile_type adds or changes one, and nothing is saved until the person clicks Save in the panel; saved reviews keep the definitions they were made with. Types come from a tile's check and are never changed from repository content.
@@ -87,17 +87,17 @@ Mod is Cmd on a Mac and Ctrl elsewhere; the Settings page can choose another mod
 
 Anywhere:
 
-- `Mod+K`: Go to a page, pull request or session.
+- `Mod+K`: Go to a page, pull request, session or change.
 - `Mod+.`: actions for the focused row, as a right click.
 - `Mod+R`: refresh the page.
 - `⌃N`, `⌃P` on a Mac, `Ctrl+N`, `Ctrl+P` elsewhere: down and up in any list or menu.
-- `Mod+1` to `Mod+8`: the sidebar's pages in order: Inbox, Sessions, Timeline, Pull requests, Analytics, Repositories, Jobs, Settings. `Mod+,` opens Settings.
+- `Mod+1` to `Mod+8`: the sidebar's pages in order: Inbox, Sessions, Changes, Pull requests, Analytics, Repositories, Jobs, Settings. `Mod+,` opens Settings.
 - `⌘[` and `⌘]` on a Mac, `Alt+←` and `Alt+→` elsewhere: back and forward.
 - `?`: the help menu, then the shortcuts list, or hide it.
 - `⌥ Option` on a Mac, `Alt` elsewhere: hold to show the page's keys.
 - `Escape`: close the list.
 
-Lists (Inbox, Pull requests, Sessions, Jobs, Repositories, Timeline):
+Lists (Inbox, Pull requests, Sessions, Jobs, Repositories, Changes):
 
 - `j`, `↓`: next row. `k`, `↑`: previous row. `g`, `Home`: first row. `G`, `End`: last row.
 - `Enter`, `o`: open the row (the Inbox's Up next takes `Enter` only).
@@ -146,7 +146,7 @@ The session panel:
 
 Repositories: `a`: add repositories, or finish adding; `/`: search GitHub repositories while adding.
 
-Timeline: `/`: search the features or decisions; `Enter` opens or closes one.
+Changes: `/`: search the changes or decisions; `Enter` opens a change, or opens or closes a decision; `[` and `]`: the previous and next view in the left column.
 
 Settings:
 

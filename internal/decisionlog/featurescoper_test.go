@@ -67,9 +67,9 @@ func TestFeatureScoperMakesAUnitPerFeatureOfItsOpenPullRequests(t *testing.T) {
 	if search.Kind != reviewgroups.KindFeature || search.Intent != "Find notes fast." || !slices.Equal(search.PullRequests(), []int{1}) || search.Members[0].Method != MethodInFeature {
 		t.Fatalf("search %+v", search)
 	}
-	first, second := byTitle["Unnamed feature (1 of 2)"], byTitle["Unnamed feature (2 of 2)"]
+	first, second := byTitle["Untitled work (1 of 2)"], byTitle["Untitled work (2 of 2)"]
 	if !slices.Equal(first.PullRequests(), []int{4, 5, 6, 7, 8}) || !slices.Equal(second.PullRequests(), []int{9, 10, 11, 12, 13}) ||
-		second.Reasons[len(second.Reasons)-1] != "The feature's open work (10 pull requests) is cut into 2 parts; this is part 2." {
+		second.Reasons[len(second.Reasons)-1] != "The change's open work (10 pull requests) is cut into 2 parts; this is part 2." {
 		t.Fatalf("parts %+v %+v", first, second)
 	}
 	// #1 merges and #14 joins the feature: the unit goes on under its ID.

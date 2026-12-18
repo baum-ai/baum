@@ -73,7 +73,7 @@ func TestParseMergeReplyPlacesEveryFeatureAtMostOnce(t *testing.T) {
 	if err != nil || dropped != 0 {
 		t.Fatal(dropped, err)
 	}
-	if len(groups) != 1 || groups[0].Survivor != 1 || !slices.Equal(groups[0].Duplicates, []int{3, 0}) {
+	if len(groups) != 1 || groups[0].Survivor != 1 || !slices.Equal(groups[0].Duplicates, []int{3, 0}) || groups[0].Reason != "same" {
 		t.Fatalf("groups = %+v", groups)
 	}
 	if groups, dropped, err := ParseMergeReply([]byte(`{"groups":[]}`), rendered); err != nil || len(groups) != 0 || dropped != 0 {
@@ -290,7 +290,7 @@ func TestRequestRoundTripsItsVersionAndKind(t *testing.T) {
 	if _, err := testPrompts.Request(PublicVersion, "other", "{}", 0); err == nil {
 		t.Fatal("an unknown kind built a request")
 	}
-	if !Public.KnownPromptVersion(PublicVersion) || !slices.Equal(Public.PromptVersions(), []string{PublicVersion, RepositoryVersion}) {
+	if !Public.KnownPromptVersion(PublicVersion) || !slices.Equal(Public.PromptVersions(), []string{PublicVersion, RepositoryVersion, RepositoryLinearVersion}) {
 		t.Fatalf("prompt versions = %v", Public.PromptVersions())
 	}
 }
