@@ -810,12 +810,21 @@ export function FeaturesDirectory<S>({
           ? `${pending ? "Code only on other branches" : "Code under no area"}: ${folders.join(", ")}`
           : "";
       const rest = group.count - group.features.length;
-      // What a Show more adds: AREA_PAGE more of each group it opens.
+      // What a Show more adds: each group it opens lists up to the next
+      // multiple of AREA_PAGE.
       const next = (
         group.heading
           ? areaTree.groups.filter((each) => each.repository === group.repository)
           : [group]
-      ).reduce((sum, each) => sum + Math.min(each.count - each.features.length, AREA_PAGE), 0);
+      ).reduce(
+        (sum, each) =>
+          sum +
+          Math.min(
+            each.count - each.features.length,
+            AREA_PAGE - (each.features.length % AREA_PAGE),
+          ),
+        0,
+      );
       const folded = isFolded(key);
       // An area counts the features at or below it.
       const total = groupTotal(group);

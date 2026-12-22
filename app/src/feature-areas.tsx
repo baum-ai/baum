@@ -374,8 +374,8 @@ export function AreaField({
 
 /** The features each area lists before its Show more. */
 export const AREA_TOP = 5;
-/** The features each Show more of an area adds, as the daemon lists them
- *  for each `open` naming it (`AreaGroupMax`). */
+/** The features an area lists for each `open` naming it, as the daemon
+ *  lists them (`AreaGroupMax`): each Show more reads up to the next multiple. */
 export const AREA_PAGE = 500;
 
 /** The area tree as the address asks (`directoryQuery`), each repository's

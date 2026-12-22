@@ -2135,13 +2135,13 @@ test("the tree reads each area's first features, however many there are", async 
   expect(reads).toEqual([]);
 });
 
-test("an area of more than 500 changes reads 500 more at each Show more", async ({ page }) => {
+test("an area of more than 500 changes reads up to 500 at each Show more", async ({ page }) => {
   await mockAreas(page, { count: 1800 });
   await openFeatures(page);
   const search = page.getByRole("region", { name: "Search" });
   await expect(search.locator(".list-heading-count")).toHaveText("515");
   await search.getByRole("button", { name: /^Search/ }).click();
-  await search.getByRole("button", { name: "Show 500 more" }).click();
+  await search.getByRole("button", { name: "Show 495 more" }).click();
   await expect(search.locator("li[data-row-id]")).toHaveCount(500);
   await search.getByRole("button", { name: "Show 15 more" }).click();
   await expect(search.locator("li[data-row-id]")).toHaveCount(515);
