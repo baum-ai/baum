@@ -1348,6 +1348,9 @@ export function MapChanges({
     read("", abort.signal, Math.min(shown.current, 500)).then(
       (first) => {
         if (abort.signal.aborted) return;
+        // A page asked for while this was read went on from the list before.
+        generation.current++;
+        setLoading("idle");
         setChanges(first.page);
         setMore(first.more);
       },

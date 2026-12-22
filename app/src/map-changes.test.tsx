@@ -81,3 +81,30 @@ it("drops a later page read for the list a log change read again", async () => {
   expect(node.textContent).not.toContain("Record old");
   expect(button("Show 100 more")).toBeDefined();
 });
+
+it("drops a later page asked for while the list is read again", async () => {
+  let first: (value: unknown) => void = () => {};
+  let late: (value: unknown) => void = () => {};
+  read.mockImplementation((path: string) => {
+    const before = new URLSearchParams(path.split("?")[1]).get("before");
+    if (before === "old100")
+      return new Promise((resolve) => {
+        late = resolve;
+      });
+    if (read.mock.calls.length === 1) return Promise.resolve(page("old", 1, 100));
+    return new Promise((resolve) => {
+      first = resolve;
+    });
+  });
+  await act(async () => root.render(<Harness revision={0} />));
+  // The log changed: while the first page is read again, Show more is asked.
+  await act(async () => root.render(<Harness revision={1} />));
+  await act(async () => button("Show 100 more")!.click());
+  await act(async () =>
+    first({ changes: [...page("new", 1, 3).changes, ...page("old", 1, 97).changes] }),
+  );
+  await act(async () => late(page("old", 101, 100)));
+  expect(entries()).toHaveLength(100);
+  expect(node.textContent).not.toContain("Record old101");
+  expect(button("Show 100 more")).toBeDefined();
+});
