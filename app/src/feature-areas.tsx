@@ -1319,10 +1319,9 @@ export function MapChanges({
     else openedRecords.delete(id);
     setOpened(new Set(openedRecords));
   };
-  // What the list is of, so a page read for another is dropped.
-  const listKey = `${repository}\n${filter}`;
-  const current = useRef(listKey);
-  current.current = listKey;
+  // Counts the reads of the first page, for another filter or after a log
+  // change, so a later page read for the list before is dropped.
+  const generation = useRef(0);
   // Read again, the list keeps as many records as it showed.
   const shown = useRef(CHANGES_PAGE);
   const read = useCallback(
@@ -1343,7 +1342,9 @@ export function MapChanges({
   );
   useEffect(() => {
     const abort = new AbortController();
+    generation.current++;
     setFailed(false);
+    setLoading("idle");
     read("", abort.signal, Math.min(shown.current, 500)).then(
       (first) => {
         if (abort.signal.aborted) return;
@@ -1357,11 +1358,11 @@ export function MapChanges({
     return () => abort.abort();
   }, [read, revision, again]);
   const loadMore = () => {
-    const asked = listKey;
+    const asked = generation.current;
     setLoading("loading");
     void read(changes!.at(-1)!.id).then(
       (next) => {
-        if (current.current !== asked) return;
+        if (generation.current !== asked) return;
         setChanges((was) => {
           const all = [...(was ?? []), ...next.page];
           shown.current = all.length;
@@ -1371,7 +1372,7 @@ export function MapChanges({
         setLoading("idle");
       },
       () => {
-        if (current.current === asked) setLoading("failed");
+        if (generation.current === asked) setLoading("failed");
       },
     );
   };

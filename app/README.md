@@ -2044,7 +2044,7 @@ and areas of the last 14 days people did not make) and **Unsure**
 (`filter=unsure`: the model's placements a check fails and no other check
 supports, until answered; the decision log README's "Placement evidence");
 switching reads the list again in place, and a later page read for another
-filter is dropped. An entry is one line (`src/change-line.tsx`): what changed
+filter, or before the list was read again, is dropped. An entry is one line (`src/change-line.tsx`): what changed
 and why, its kind (pull request placed or moved, change started, merged,
 split, renamed or described, besides the areas' kinds) with the last answer to
 it, the number of the pull request it is about, which opens it, and when. The
