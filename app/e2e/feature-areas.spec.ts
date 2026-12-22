@@ -2141,7 +2141,7 @@ test("an area of more than 500 changes reads 500 more at each Show more", async 
   const search = page.getByRole("region", { name: "Search" });
   await expect(search.locator(".list-heading-count")).toHaveText("515");
   await search.getByRole("button", { name: /^Search/ }).click();
-  await search.getByRole("button", { name: "Show 510 more" }).click();
+  await search.getByRole("button", { name: "Show 500 more" }).click();
   await expect(search.locator("li[data-row-id]")).toHaveCount(500);
   await search.getByRole("button", { name: "Show 15 more" }).click();
   await expect(search.locator("li[data-row-id]")).toHaveCount(515);

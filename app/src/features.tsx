@@ -47,6 +47,7 @@ import {
 import {
   type Areas,
   type AreasView,
+  AREA_PAGE,
   type AreaTree,
   type AreaTreeGroup,
   type AreaTreeNode,
@@ -809,6 +810,12 @@ export function FeaturesDirectory<S>({
           ? `${pending ? "Code only on other branches" : "Code under no area"}: ${folders.join(", ")}`
           : "";
       const rest = group.count - group.features.length;
+      // What a Show more adds: AREA_PAGE more of each group it opens.
+      const next = (
+        group.heading
+          ? areaTree.groups.filter((each) => each.repository === group.repository)
+          : [group]
+      ).reduce((sum, each) => sum + Math.min(each.count - each.features.length, AREA_PAGE), 0);
       const folded = isFolded(key);
       // An area counts the features at or below it.
       const total = groupTotal(group);
@@ -877,7 +884,7 @@ export function FeaturesDirectory<S>({
                     )
                   }
                 >
-                  Show {formatCount(rest)} more
+                  Show {formatCount(next)} more
                 </Button>
               </div>
             ) : null

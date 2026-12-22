@@ -374,10 +374,13 @@ export function AreaField({
 
 /** The features each area lists before its Show more. */
 export const AREA_TOP = 5;
+/** The features each Show more of an area adds, as the daemon lists them
+ *  for each `open` naming it (`AreaGroupMax`). */
+export const AREA_PAGE = 500;
 
 /** The area tree as the address asks (`directoryQuery`), each repository's
  *  viewed from its `branchOf`: each area's first AREA_TOP features and its
- *  count, an area opened by `open` 500 more each time. In the shape of a list's
+ *  count, an area opened by `open` AREA_PAGE more each time. In the shape of a list's
  *  pages, read again with the log and after an edit. Each repository is read
  *  on its own, so opening an area or picking a branch reads that one's alone,
  *  and one that fails (`failed`) leaves the others' groups, and its own last
