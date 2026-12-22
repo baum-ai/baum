@@ -209,6 +209,26 @@ func TestNestedAreaGroups(t *testing.T) {
 	}
 }
 
+// Each time a group is named in open lists AreaGroupMax more of it, so a
+// group of more than AreaGroupMax is read to its end.
+func TestOpenedGroupPages(t *testing.T) {
+	f := newFeatureFixture(t)
+	version := f.live()
+	for n := 1; n <= AreaGroupMax+1; n++ {
+		f.pull(n, fmt.Sprint("Pull ", n), t0, fmt.Sprint("h", n), nil)
+		f.feature(version, fmt.Sprint("f", n), n)
+	}
+	names := map[string]string{"": "none"}
+	none := "&open=none:" + repo
+	for query, want := range map[string]string{
+		"&per=1": "none<none:0:501/501:1", "&per=1" + none: "none<none:0:501/501:500", "&per=1" + none + none: "none<none:0:501/501:501",
+	} {
+		if got := groupsOf(t, f, names, query); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s: %v, want %s", query, got, want)
+		}
+	}
+}
+
 // A store from before nesting, before the change log, or before both gets
 // the columns it lacks once, whichever build made it, keeping its rows; its
 // areas read as top-level ones.

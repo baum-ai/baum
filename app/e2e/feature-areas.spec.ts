@@ -634,8 +634,8 @@ async function mockAreas(
     });
   });
   // The tree's read: the areas by their features, most first (heaviest
-  // first on a tie), each with its count and first `per` features (all of
-  // an opened one's), then those under no area.
+  // first on a tie), each with its count and first `per` features (500 more
+  // of an opened one's each time it is opened), then those under no area.
   await page.route("**/api/timeline/areas/features?*", (route: Route) => {
     const params = new URL(route.request().url()).searchParams;
     const per = Number(params.get("per") ?? 5);
@@ -662,7 +662,11 @@ async function mockAreas(
       ...(parent_id ? { parent_id, depth: 1 } : {}),
       ...(key.startsWith("pending:") ? { not_on_branch: true } : {}),
       count: members.length,
-      features: members.slice(0, opened.includes(key) ? 500 : per),
+      // Each time it is opened lists 500 more.
+      features: members.slice(
+        0,
+        opened.includes(key) ? 500 * opened.filter((each) => each === key).length : per,
+      ),
     });
     const homed = new Set(shown.flatMap((each) => each.features.map((f) => f.id)));
     const groups = [
@@ -2129,6 +2133,19 @@ test("the tree reads each area's first features, however many there are", async 
   await search.getByRole("button", { name: /^Search/ }).click();
   await expect(search.getByRole("button", { name: "Show 173 more" })).toBeVisible();
   expect(reads).toEqual([]);
+});
+
+test("an area of more than 500 changes reads 500 more at each Show more", async ({ page }) => {
+  await mockAreas(page, { count: 1800 });
+  await openFeatures(page);
+  const search = page.getByRole("region", { name: "Search" });
+  await expect(search.locator(".list-heading-count")).toHaveText("515");
+  await search.getByRole("button", { name: /^Search/ }).click();
+  await search.getByRole("button", { name: "Show 510 more" }).click();
+  await expect(search.locator("li[data-row-id]")).toHaveCount(500);
+  await search.getByRole("button", { name: "Show 15 more" }).click();
+  await expect(search.locator("li[data-row-id]")).toHaveCount(515);
+  await expect(search.getByRole("button", { name: /more/ })).toHaveCount(0);
 });
 
 test("before any area the directory is the list it was, with its change log", async ({ page }) => {

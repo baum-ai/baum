@@ -1994,7 +1994,7 @@ each area, those with most changes first, is a folding `ListSection` with its na
 count (0 too, with a line saying no change has code under its paths), its
 description (its paths in the description's title) and its first five
 changes, each once, under its primary area, as the list's rows; **Show N
-more** reads the rest of that area. The areas open folded, so the tree is an
+more** reads up to 500 more of that area, as often as it has more. The areas open folded, so the tree is an
 overview; under a view other than All, a person, a search or a filter they
 open on what matched, whatever was folded before. Folding or opening one by
 hand holds until that view, person, search or filter changes; cleared, the

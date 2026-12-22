@@ -246,7 +246,7 @@ const AreaGroupMax = TimelineMaxPage
 // whatever the filters keep, so the order holds while a search is typed;
 // then its features under no area, then
 // those under none with no code on the branch viewed. per bounds each
-// group's features, AreaGroupMax those of the groups opened; byShare
+// group's features, AreaGroupMax for each time a group is opened; byShare
 // orders an area's features by the share of their code it holds.
 func (t *Timeline) areaGroups(ctx context.Context, repositories []string, q url.Values, per int, opened []string, byShare bool, branch string) ([]AreaGroup, error) {
 	listed, err := t.listed(ctx, repositories, q)
@@ -301,6 +301,11 @@ func (t *Timeline) areaGroups(ctx context.Context, repositories []string, q url.
 			groups = append(groups, AreaGroup{Repository: repository, NotOnBranch: true})
 		}
 	}
+	// Each time a group is named in opened lists AreaGroupMax more of it.
+	shown := map[string]int{}
+	for _, key := range opened {
+		shown[key]++
+	}
 	members := make([][]*snapshotFeature, len(groups))
 	for _, f := range listed {
 		at, ok := homes[f.row.ID]
@@ -320,8 +325,8 @@ func (t *Timeline) areaGroups(ctx context.Context, repositories []string, q url.
 			slices.SortStableFunc(in, func(a, b *snapshotFeature) int { return cmp.Compare(homes[b.row.ID].share, homes[a.row.ID].share) })
 		}
 		limit := per
-		if slices.Contains(opened, groups[i].key()) {
-			limit = AreaGroupMax
+		if n := shown[groups[i].key()]; n > 0 {
+			limit = n * AreaGroupMax
 		}
 		groups[i].Count = len(in)
 		groups[i].Total += len(in)

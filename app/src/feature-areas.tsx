@@ -377,7 +377,7 @@ export const AREA_TOP = 5;
 
 /** The area tree as the address asks (`directoryQuery`), each repository's
  *  viewed from its `branchOf`: each area's first AREA_TOP features and its
- *  count, an area opened by `open` all of them. In the shape of a list's
+ *  count, an area opened by `open` 500 more each time. In the shape of a list's
  *  pages, read again with the log and after an edit. Each repository is read
  *  on its own, so opening an area or picking a branch reads that one's alone,
  *  and one that fails (`failed`) leaves the others' groups, and its own last

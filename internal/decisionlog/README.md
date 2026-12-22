@@ -2323,7 +2323,8 @@ store's one connection and take turns on it.
   heaviest (`tree_weight`) on a tie, then by name, and each area's group has its
   `parent_id`, `depth` and `total`, the features the filters keep at or
   below it, while `count` and `features` stay its own; a group named by `open` (its area id, or
-  `none:owner/name`, `pending:owner/name` for the last) lists up to 500.
+  `none:owner/name`, `pending:owner/name` for the last) lists up to 500 for
+  each time it is named, so naming it again reads 500 more.
 - **`GET /areas/changes?repository=&before=&limit=&filter=`**: the change
   records of areas and features (`id`, `at`, `kind`, `actor`, `login`,
   `prompt_version`, `model`, `area_id`, `reason`, `detail`, `unsure` when
