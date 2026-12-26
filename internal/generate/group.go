@@ -236,8 +236,9 @@ var memberSectionNumber = regexp.MustCompile(`^sec_pr([0-9]+)_`)
 // citing its hunks where the merged diff places them. Two members may make
 // the same change at different lines, and the merged diff keeps the
 // first's; the lines a section of the other cites, in its text and its
-// tiles, move there (reviewv2.Shifts). A section with a hunk the merged
-// diff gives another line count is written again. Nil when none is left.
+// tiles, move there (reviewv2.Shifts); a citation of a hunk the merged
+// diff gives another line count cites the whole hunk. Nil when none is
+// left.
 func placedMemberSections(document []byte, members []assemble.GroupMember, merged []bundle.Hunk) []byte {
 	if len(document) == 0 {
 		return nil
@@ -259,7 +260,7 @@ func placedMemberSections(document []byte, members []assemble.GroupMember, merge
 		}
 		number, _ := strconv.Atoi(match[1])
 		shift, ok := shifts[number]
-		if !ok || !shift.Placed(section.Hunks) {
+		if !ok {
 			continue
 		}
 		var owned []int

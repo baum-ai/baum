@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,6 +77,9 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 	}
 	if o.KeepRunDir {
 		result.RunDir = runDir
+	}
+	if v.OnlyFailed {
+		assembled.Bundle, assembled.JSON = savedImagesOnly(assembled.Bundle, assembled.JSON, v.Previous)
 	}
 	b := assembled.Bundle
 	prompts := v.Prompts
@@ -346,4 +350,36 @@ func unitContext(runCtx context.Context, read func(context.Context, *bundle.Bund
 			return ""
 		}
 	}
+}
+
+// savedImagesOnly keeps, of a details retry's bundle (b, and its encoding),
+// the images the version it completes (previous) lists in its index: the
+// retry puts sections into that version, which stores only those images,
+// so its agents are offered no other. The bundle as it is when previous
+// does not read.
+func savedImagesOnly(b bundle.Bundle, encoded, previous []byte) (bundle.Bundle, []byte) {
+	doc, err := reviewv2.Read(previous)
+	if err != nil {
+		return b, encoded
+	}
+	saved := reviewv2.RefsOfIndex(doc.Index).Attachments
+	kept := slices.DeleteFunc(slices.Clone(b.Attachments), func(a bundle.Attachment) bool { return !saved[a.ID] })
+	if len(kept) == len(b.Attachments) {
+		return b, encoded
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(encoded, &fields) != nil {
+		return b, encoded
+	}
+	if len(kept) == 0 {
+		delete(fields, "attachments")
+	} else if fields["attachments"], err = json.Marshal(kept); err != nil {
+		return b, encoded
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return b, encoded
+	}
+	b.Attachments = kept
+	return b, out
 }

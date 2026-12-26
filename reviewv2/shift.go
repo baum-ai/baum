@@ -13,7 +13,8 @@ import (
 // Lines are, by hunk ID, how many lines each hunk both place with the same
 // line count moved on the new side (only those that moved). Misplaced are
 // the hunks both place with another line count: their lines cannot be
-// moved with them, so text citing them is written again.
+// moved with them, so a citation of one cites the whole hunk instead (as
+// baum.review/1's FitPreviousHunkAnchors does).
 type Shifts struct {
 	Lines     map[string]int
 	Misplaced map[string]bool
@@ -41,25 +42,16 @@ func ShiftsOf(before, after *Refs) Shifts {
 	return s
 }
 
-// Placed reports whether every hunk of hunks keeps its lines when moved:
-// none is misplaced.
-func (s Shifts) Placed(hunks []string) bool {
-	for _, h := range hunks {
-		if s.Misplaced[h] {
-			return false
-		}
-	}
-	return true
-}
-
 // Section moves the lines a section's text and its tiles name to where
 // their hunks stand now: the lines of each hunk citation in its body's
 // points and its risks, and in each tile's cites and data (a citation
 // object anywhere in it, the citation shape library and native tiles share,
-// and a code tile's lines and focus). The section's text is copied before
-// it changes; the tiles are changed in place.
+// and a code tile's lines and focus). A misplaced hunk's citations lose
+// their lines, and a code tile of it its lines and focus, so it shows the
+// whole hunk. The section's text is copied before it changes; the tiles are
+// changed in place.
 func (s Shifts) Section(sec *Section, tiles []Tile) {
-	if len(s.Lines) == 0 {
+	if len(s.Lines) == 0 && len(s.Misplaced) == 0 {
 		return
 	}
 	sec.Body, sec.Risks = slices.Clone(sec.Body), slices.Clone(sec.Risks)
@@ -101,10 +93,14 @@ func (s Shifts) code(data json.RawMessage) json.RawMessage {
 		return data
 	}
 	by, ok := s.Lines[code.Hunk]
-	if !ok {
+	switch {
+	case s.Misplaced[code.Hunk]:
+		code.Lines, code.Focus = nil, nil
+	case ok:
+		code.Lines, code.Focus = moved(code.Lines, by), moved(code.Focus, by)
+	default:
 		return data
 	}
-	code.Lines, code.Focus = moved(code.Lines, by), moved(code.Focus, by)
 	encoded, err := json.Marshal(code)
 	if err != nil {
 		return data
@@ -124,7 +120,8 @@ func moved(lines []int, by int) []int {
 }
 
 // raw moves the lines of every hunk citation in v, a citation or data
-// holding them; v as it was when none moved.
+// holding them, and drops a misplaced hunk's; v as it was when none
+// changed.
 func (s Shifts) raw(v json.RawMessage) json.RawMessage {
 	if len(v) == 0 || !bytes.Contains(v, []byte(`"lines"`)) {
 		return v
@@ -145,8 +142,8 @@ func (s Shifts) raw(v json.RawMessage) json.RawMessage {
 	return encoded
 }
 
-// walk moves the lines of the hunk citations in value and reports whether
-// it moved any.
+// walk moves (or, for a misplaced hunk, drops) the lines of the hunk
+// citations in value and reports whether it changed any.
 func (s Shifts) walk(value any) bool {
 	changed := false
 	switch value := value.(type) {
@@ -157,6 +154,10 @@ func (s Shifts) walk(value any) bool {
 	case map[string]any:
 		if kind, _ := value["type"].(string); kind == "hunk" {
 			id, _ := value["id"].(string)
+			if _, has := value["lines"]; has && s.Misplaced[id] {
+				delete(value, "lines")
+				return true
+			}
 			lines, _ := value["lines"].([]any)
 			by, ok := s.Lines[id]
 			if !ok || len(lines) != 2 {
