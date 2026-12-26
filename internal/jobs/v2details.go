@@ -15,16 +15,15 @@ import (
 
 // completeV2Details writes again the failed sections of a baum.review/2
 // version, p.Version, and updates it in place, as completeDetails does a
-// staged one's. The levels run over the version itself as the previous
-// version, so its complete sections are reused without a call
-// (orchestrate.Run.Previous) and only its failed ones are written, with the
-// map and the overview. Only those sections, and the tiles they own, are
+// staged one's. The run keeps the version's own map
+// (orchestrate.Run.OnlyFailed), so only its failed sections and their tiles
+// are written, over the same hunks. Only those sections, and the tiles they own, are
 // spliced into the stored bytes (spliceV2Sections), so the rest of the
-// version, its overview and its metadata stay as they were. A section the
-// new map keeps with other hunks, or that fails again, stays failed.
+// version, its overview and its metadata stay as they were. A section that
+// fails again stays failed.
 func (l *Local) completeV2Details(ctx context.Context, versions *store.Store, manager *githubauth.Manager, key store.Key, p Prepared, o generate.Options, latest store.Version) (generate.Result, error) {
 	v := *o.V2
-	v.Previous, v.PreviousVersion, v.NoReuse = latest.Document, p.Version-1, false
+	v.Previous, v.PreviousVersion, v.NoReuse, v.OnlyFailed = latest.Document, p.Version-1, false, true
 	o.V2 = &v
 	o.Request.Previous = nil
 	if p.Version > 1 {

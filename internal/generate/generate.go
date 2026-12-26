@@ -345,7 +345,12 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 		label += ", model " + o.Model
 	}
 	progress("running %s", label)
+	// most is the longest the run may take: a single pull request's review
+	// grows its limit, up to this, when its sections need longer
+	// (orchestrate.Run.Limit).
+	most := o.Budgets.WallClock
 	if o.Group == nil && o.Budgets.WallClock > 0 {
+		most = SizedMaxFactor * o.Budgets.WallClock
 		// A large pull request takes longer to read and write about: its
 		// limit grows with its size, as a group's does with its members.
 		sized := SizedWallClock(o.Budgets.WallClock, b.ChangedLines())
@@ -362,7 +367,7 @@ func Run(ctx context.Context, o Options) (result Result, err error) {
 	}
 	runCtx, cancel := ctx, context.CancelFunc(func() {})
 	if o.Budgets.WallClock > 0 {
-		runCtx, cancel = context.WithTimeout(ctx, o.Budgets.WallClock)
+		runCtx, cancel = context.WithTimeout(ctx, most)
 	}
 	defer cancel()
 	if o.Group == nil {

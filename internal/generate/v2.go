@@ -42,6 +42,9 @@ type V2 struct {
 	Previous []byte
 	// NoReuse writes every section, as Options.NoReuse.
 	NoReuse bool
+	// OnlyFailed writes just Previous's failed sections over its own map
+	// (orchestrate.Run.OnlyFailed).
+	OnlyFailed bool
 	// MCP mints the run's MCP token, once per run; nil runs without it.
 	MCP ReviewMCP
 	// Clone is the person's clone the run's git worktree is added from, at
@@ -126,6 +129,7 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 	run := orchestrate.Run{
 		Generator: g, Bundle: &b, EncodedBundle: assembled.JSON, Directory: runDir, Budgets: o.Budgets,
 		Prompts: prompts, FillPrompts: fills, Registry: orchestrate.NewRegistry(entries), Always: always, Previous: v.Previous, NoReuse: v.NoReuse || o.NoReuse,
+		OnlyFailed: v.OnlyFailed, Limit: o.Budgets.WallClock,
 		Concurrency: v.Concurrency, Complete: v.Complete, CompleteInput: completeInput, Record: v.Record,
 		Step: func(text string) {
 			progress("%s", text)

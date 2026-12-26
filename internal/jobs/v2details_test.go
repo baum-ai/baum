@@ -121,8 +121,10 @@ func TestCompleteDetailsRetriesAV2VersionInPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ran := calls(); slices.Contains(ran, "section-sec-one") || !slices.Contains(ran, "section-sec-two") {
-			t.Errorf("calls %v: the complete section was written again or the failed one not", ran)
+		// A new map could group the hunks differently, and the section
+		// written would not fit the version.
+		if ran := calls(); slices.Contains(ran, "map") || slices.Contains(ran, "section-sec-one") || !slices.Contains(ran, "section-sec-two") {
+			t.Errorf("calls %v: want only the failed section written", ran)
 		}
 		latest, _ := versions.Latest(ctx, key)
 		if failed, _ := generate.Gaps(latest.Document); len(failed) != 0 || len(result.FailedSections) != 0 {
