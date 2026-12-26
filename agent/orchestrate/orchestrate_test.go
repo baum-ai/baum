@@ -644,6 +644,120 @@ func TestLevelTimeShares(t *testing.T) {
 	}
 }
 
+// lateFake answers the sections after a delay longer than their share of the
+// limit.
+type lateFake struct {
+	*fake
+	delay time.Duration
+}
+
+func (l *lateFake) Run(ctx context.Context, r agent.Request) (agent.Result, error) {
+	if strings.HasPrefix(r.Stage, "section-") {
+		select {
+		case <-time.After(l.delay):
+		case <-ctx.Done():
+			return agent.Result{}, ctx.Err()
+		}
+	}
+	return l.fake.Run(ctx, r)
+}
+
+// The limit grows to fit the sections, as far as the context's deadline, and
+// the levels after them keep their time.
+func TestLimitGrowsToFitTheSections(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		most   time.Duration
+		failed string
+	}{
+		{"room to grow", 30 * time.Second, ""},
+		{"no room", time.Second, "failed"},
+	} {
+		run := testRun(t, nil)
+		run.Generator = &agent.Generator{Backend: &lateFake{fake: fullFake(), delay: 1200 * time.Millisecond}}
+		run.Limit = time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), c.most)
+		out, doc, err := Generate(ctx, run)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if doc.Sections[0].Details != c.failed || doc.Sections[1].Details != c.failed {
+			t.Errorf("%s: sections %q %q, want %q", c.name, doc.Sections[0].Details, doc.Sections[1].Details, c.failed)
+		}
+		if out.Generation.Overview.Status != StatusRan {
+			t.Errorf("%s: overview %+v", c.name, out.Generation.Overview)
+		}
+	}
+}
+
+func TestExtraTime(t *testing.T) {
+	start := time.Date(2026, 12, 17, 11, 43, 0, 0, time.UTC)
+	end := start.Add(6*time.Minute + 30*time.Second)
+	for _, c := range []struct {
+		name            string
+		now             time.Duration
+		sections, slots int
+		want            time.Duration
+	}{
+		{"nothing to write", 7 * time.Minute, 0, 4, 0},
+		{"fits", 2 * time.Minute, 4, 4, 0},
+		{"a second round", 2 * time.Minute, 5, 4, 3*time.Minute + 30*time.Second},
+		{"a slow map", 285 * time.Second, 8, 4, 6*time.Minute + 15*time.Second},
+		{"one at a time", 2 * time.Minute, 3, 1, 7*time.Minute + 30*time.Second},
+	} {
+		if got := extraTime(start.Add(c.now), end, c.sections, c.slots); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+// A retry writes only the failed sections and their tiles, over the
+// version's own map.
+func TestOnlyFailedKeepsTheMap(t *testing.T) {
+	first := fullFake()
+	delete(first.replies, "section-sec-retry")
+	_, doc, err := Generate(context.Background(), testRun(t, first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Sections[0].Details != "failed" || doc.Context == nil {
+		t.Fatalf("the first version: %+v", doc.Sections[0])
+	}
+
+	f := fullFake()
+	run := testRun(t, f)
+	run.Previous, run.OnlyFailed = encodeDoc(t, doc), true
+	_, again, err := Generate(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if called := slices.Sorted(maps.Keys(f.requests)); !slices.Equal(called, []string{"section-sec-retry", "tile-tl-backoff"}) {
+		t.Errorf("calls: %v", called)
+	}
+	if s := again.Sections[0]; s.Details != "" || len(s.Body) == 0 || !slices.Equal(s.Hunks, doc.Sections[0].Hunks) {
+		t.Errorf("the retried section: %+v", s)
+	}
+	if again.Context == nil || len(again.Sections) != len(doc.Sections) || again.Sections[1].Body[0].Text != doc.Sections[1].Body[0].Text {
+		t.Error("the rest of the version changed")
+	}
+
+	// A failed section over a hunk the pull request no longer has is mapped
+	// again.
+	gone := doc
+	gone.Sections = slices.Clone(doc.Sections)
+	gone.Sections[0].Hunks = []string{"h_eeeeeeeeeeee"}
+	f = fullFake()
+	run = testRun(t, f)
+	run.Previous, run.OnlyFailed = encodeDoc(t, gone), true
+	if _, _, err := Generate(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	if _, mapped := f.requests["map"]; !mapped {
+		t.Error("a version over other hunks kept its map")
+	}
+}
+
 func TestMapTimeFloor(t *testing.T) {
 	start := time.Date(2026, 11, 18, 14, 0, 0, 0, time.UTC)
 	for _, c := range []struct {

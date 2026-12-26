@@ -5445,7 +5445,10 @@ it does (a job whose start could not be journaled waits until then), and tries
 once more at shutdown after the workers stop.
 
 A run's time limit is its only bound by default: `budgets.review_timeout` (10
-minutes) for a review of a pull request and `budgets.run_timeout`
+minutes; it grows with the pull request's changed lines, `SizedWallClock`, and
+once the map is in with the sections to write, `orchestrate.SectionTime` for
+each time they fill the concurrency slots, up to three times the limit) for a
+review of a pull request and `budgets.run_timeout`
 (30 minutes) for every other agent run, a fix, a question to a review's agent
 or a feature build. A turn of the session panel has its own,
 `budgets.session_timeout`, which is zero, no limit, by default (see "Session
@@ -5579,7 +5582,7 @@ moved from the version's base commit (likewise), `version_changed` when the vers
 the latest, and `nothing_to_retry` when no section of it failed. Retrying an
 earlier `baum.review/1` version is refused with a message asking to regenerate
 instead. For `baum.review/2`, `completeV2Details` runs the v2 orchestration
-with the stored version as `Previous` so complete sections are reused and only
+with the stored version as `Previous` and its own map (`Run.OnlyFailed`), so only
 the failed sections (and their owned tiles) are written again, then splices the
 newly written sections and tiles into the stored version in place
 (`spliceV2Sections`) with `store.Store.CompleteCurrent`, fenced like
@@ -5595,9 +5598,10 @@ for the automatic scheduler. A section that fails again stays `failed`. A
 failed retry's notice is `details_failed`; a completed one has none.
 
 A retry of a `baum.review/2` version (its metadata's schema) runs the levels
-(`completeV2Details`) with the version itself as the previous version: its complete sections and their
-tiles are reused without a call, so the map, the failed sections, their
-tiles, the context and the overview run, under the prompts in use now. Only the failed sections the new run
+(`completeV2Details`) with the version itself as the previous version and its
+map as the plan (`orchestrate.Run.OnlyFailed`): only the failed sections and
+their tiles run, under the prompts in use now. A new map could group the hunks
+differently, and a section over other hunks cannot be put in the version. Only the failed sections the new run
 wrote complete over the same hunks, and the tiles they own, are spliced into
 the version's latest bytes by ID (`spliceV2Sections`); its overview, other
 sections and metadata stay, and the write is fenced and retried on a
