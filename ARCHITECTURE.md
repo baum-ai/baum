@@ -2194,9 +2194,13 @@ review of several pull requests, a removed member) can move a reused hunk:
 `reviewv2.Shifts` compares the previous index's `new_range` with the current
 diff and moves the lines each hunk citation names (in points, risks, tile
 cites and any citation object in a tile's data, and a code tile's `lines`
-and `focus`) by how far its hunk moved. A citation of a hunk whose line
-count changed loses its lines and cites the whole hunk (a code tile then
-shows the whole hunk), as `baum.review/1`'s `FitPreviousHunkAnchors` does.
+and `focus`) by how far its hunk moved. Neither placement records where
+the changed lines start inside the hunk, so a hunk counts as moved by its
+offset only when it keeps its line count and neither placement starts at
+line 1 (the only place git cuts a hunk's leading context short). A citation
+of any other moved hunk loses its lines and cites the whole hunk (a code
+tile then shows the whole hunk), as `baum.review/1`'s
+`FitPreviousHunkAnchors` does.
 Revised sections' previous text and tiles, risks handed over with joined
 code, and the previous risks `Complete` carries (mitigated, or kept for a
 failed section) are moved the same way.
@@ -5618,7 +5622,8 @@ the version's latest bytes by ID (`spliceV2Sections`); its overview, other
 sections and metadata stay, and the write is fenced and retried on a
 conflict as described above. The version keeps its own `index.attachments`
 and stored images, so the retry's agents are offered only those images of
-the freshly read pull requests (`generate.savedImagesOnly`); as a backstop,
+the freshly read pull requests (`generate.savedImagesOnly`, which also
+removes the other images' unpacked files from the run directory); as a backstop,
 a written section that names an image the version's index lacks, in its text
 or a tile it owns, is not spliced in and stays failed.
 

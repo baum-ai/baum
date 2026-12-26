@@ -64,6 +64,11 @@ type GroupMember struct {
 	// Done, for a unit's member that is done work, says why: merged, or
 	// approved by the reader (assemble.GroupMember.Done).
 	Done string
+	// SavedIndex is the index of that saved review
+	// (reviewgroups.SavedIndex): where its hunks stood when its sections,
+	// offered in Group.MemberSections, cited them. Nil reads them where the
+	// member's diff places them now.
+	SavedIndex json.RawMessage
 }
 
 // openHunks are the hunks of diff a group's members to review make, those of
@@ -225,7 +230,7 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 	return merged.Result, captured, &groupRun{
 		decorate:       groupDecorator(stack, merged.HunkMembers, merged.Bundle.FileComparisons),
 		hunkMembers:    merged.HunkMembers,
-		memberSections: placedMemberSections(group.MemberSections, members, merged.Bundle.Diff),
+		memberSections: placedMemberSections(group.MemberSections, group.Members, members, merged.Bundle.Diff),
 	}, nil
 }
 
@@ -233,13 +238,15 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 var memberSectionNumber = regexp.MustCompile(`^sec_pr([0-9]+)_`)
 
 // placedMemberSections is the members' sections the review may reuse, each
-// citing its hunks where the merged diff places them. Two members may make
-// the same change at different lines, and the merged diff keeps the
-// first's; the lines a section of the other cites, in its text and its
-// tiles, move there (reviewv2.Shifts); a citation of a hunk the merged
-// diff gives another line count cites the whole hunk. Nil when none is
-// left.
-func placedMemberSections(document []byte, members []assemble.GroupMember, merged []bundle.Hunk) []byte {
+// citing its hunks where the merged diff places them. A section cites them
+// where its member's saved review placed them (GroupMember.SavedIndex; the
+// member's diff now, assembled, when it has none): the member may have
+// moved on since (a rebase), and two members may make the same change at
+// different lines, of which the merged diff keeps the first's. The lines a
+// section cites, in its text and its tiles, move to the merged diff's
+// (reviewv2.Shifts); a citation of a hunk it cannot place so cites the
+// whole hunk. Nil when none is left.
+func placedMemberSections(document []byte, group []GroupMember, assembled []assemble.GroupMember, merged []bundle.Hunk) []byte {
 	if len(document) == 0 {
 		return nil
 	}
@@ -248,9 +255,17 @@ func placedMemberSections(document []byte, members []assemble.GroupMember, merge
 		return nil
 	}
 	placed := reviewv2.RefsOf(&bundle.Bundle{Diff: merged})
+	saved := map[int]json.RawMessage{}
+	for _, m := range group {
+		saved[m.Number] = m.SavedIndex
+	}
 	shifts := map[int]reviewv2.Shifts{}
-	for _, m := range members {
-		shifts[m.Number] = reviewv2.ShiftsOf(reviewv2.RefsOf(&bundle.Bundle{Diff: m.Result.Bundle.Diff}), placed)
+	for _, m := range assembled {
+		cited := reviewv2.RefsOf(&bundle.Bundle{Diff: m.Result.Bundle.Diff})
+		if index := saved[m.Number]; len(index) > 0 {
+			cited = reviewv2.RefsOfIndex(index)
+		}
+		shifts[m.Number] = reviewv2.ShiftsOf(cited, placed)
 	}
 	var kept []reviewv2.Section
 	for _, section := range doc.Sections {

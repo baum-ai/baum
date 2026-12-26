@@ -10,9 +10,11 @@ import (
 // reused, and every line its text and tiles cite moves with it (a point's
 // and a risk's cites, a code tile's lines and focus, a native tile's source
 // and a library tile's citation deep in its data). A cite of a hunk that did
-// not move stays. A section whose hunk now has another line count is
-// reused too, its citations of that hunk citing the whole hunk and its code
-// tile showing all of it.
+// not move stays. A cite of a hunk that moved away from its file's first
+// line cites the whole hunk: its leading context, cut short there, may have
+// grown. A section whose hunk now has another line count is reused too, its
+// citations of that hunk citing the whole hunk and its code tile showing
+// all of it.
 func TestReuseMovesLinesWithTheirHunks(t *testing.T) {
 	d := Document{Schema: Name,
 		Sections: []Section{
@@ -20,6 +22,7 @@ func TestReuseMovesLinesWithTheirHunks(t *testing.T) {
 				Body: []Block{{Type: BlockPoints, Items: []Point{{Text: "Waits.", Cites: []Anchor{
 					json.RawMessage(`{"type":"hunk","id":"h_1","lines":[11,12]}`),
 					json.RawMessage(`{"type":"hunk","id":"h_2","lines":[3,4]}`),
+					json.RawMessage(`{"type":"hunk","id":"h_4","lines":[2,3]}`),
 					json.RawMessage(`{"type":"hunk","id":"h_1"}`)}}}}},
 				Risks: []Risk{{ID: "rsk_wait", Tier: "medium", Text: "Waits forever.", Cites: []Anchor{json.RawMessage(`{"type":"hunk","id":"h_1","lines":[10,13]}`)}}}},
 			{ID: "sec_regrown", Kind: KindLogical, Hunks: []string{"h_3"}, Body: []Block{{Type: BlockProse, Text: "Grown."}},
@@ -32,8 +35,8 @@ func TestReuseMovesLinesWithTheirHunks(t *testing.T) {
 			{ID: "tl_grown", Type: TypeCode, Owner: "sec_regrown", State: TileReady, Data: json.RawMessage(`{"hunk":"h_3","lines":[2,3],"focus":[3],"text":"x"}`)},
 			{ID: "tl_lib", Type: "schema_change", Owner: "sec_moved", State: TileReady, Data: json.RawMessage(`{"tables":[{"name":"t","cite":{"type":"hunk","id":"h_1","lines":[12,13]}}]}`)},
 		},
-		Index: json.RawMessage(`{"hunks":[{"id":"h_1","path":"a.go","new_range":[10,4]},{"id":"h_2","path":"b.go","new_range":[1,5]},{"id":"h_3","path":"c.go","new_range":[1,5]}]}`)}
-	now := placed(map[string]HunkRef{"h_1": {Path: "a.go", Start: 20, Count: 4}, "h_2": {Path: "b.go", Start: 1, Count: 5}, "h_3": {Path: "c.go", Start: 1, Count: 6}})
+		Index: json.RawMessage(`{"hunks":[{"id":"h_1","path":"a.go","new_range":[10,4]},{"id":"h_2","path":"b.go","new_range":[1,5]},{"id":"h_3","path":"c.go","new_range":[1,5]},{"id":"h_4","path":"d.go","new_range":[1,3]}]}`)}
+	now := placed(map[string]HunkRef{"h_1": {Path: "a.go", Start: 20, Count: 4}, "h_2": {Path: "b.go", Start: 1, Count: 5}, "h_3": {Path: "c.go", Start: 1, Count: 6}, "h_4": {Path: "d.go", Start: 5, Count: 3}})
 	reused := ReusableSections(encode(t, d), []Section{logical("sec_moved", "h_1"), logical("sec_regrown", "h_3")}, now)
 	grown, ok := reused["sec_regrown"]
 	if !ok {
@@ -53,7 +56,7 @@ func TestReuseMovesLinesWithTheirHunks(t *testing.T) {
 	for _, c := range r.Section.Body[0].Items[0].Cites {
 		got = append(got, string(c))
 	}
-	want := []string{`{"id":"h_1","lines":[21,22],"type":"hunk"}`, `{"type":"hunk","id":"h_2","lines":[3,4]}`, `{"type":"hunk","id":"h_1"}`}
+	want := []string{`{"id":"h_1","lines":[21,22],"type":"hunk"}`, `{"type":"hunk","id":"h_2","lines":[3,4]}`, `{"id":"h_4","type":"hunk"}`, `{"type":"hunk","id":"h_1"}`}
 	if !slices.Equal(got, want) {
 		t.Errorf("point cites %v", got)
 	}
@@ -105,7 +108,7 @@ func TestRevisionMovesLinesWithTheirHunks(t *testing.T) {
 }
 
 // A risk Complete carries from the previous version (here mitigated) cites
-// its hunk where the new diff places it: a rebase moved hunk 1 two lines up.
+// its hunk where the new diff places it: a rebase moved hunk 2 two lines up.
 func TestCompleteMovesCarriedRisks(t *testing.T) {
 	prior := completeFixture(t, authored(t), 1, nil)
 	var index map[string]any
@@ -113,20 +116,18 @@ func TestCompleteMovesCarriedRisks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, h := range index["hunks"].([]any) {
-		if hunk := h.(map[string]any); hunk["id"] == "h_a00000000001" {
-			hunk["new_range"] = []int{3, 12}
+		if hunk := h.(map[string]any); hunk["id"] == "h_a00000000002" {
+			hunk["new_range"] = []int{41, 6}
 		}
 	}
 	prior.Index = encodeAny(t, index)
-	prior.Sections[0].Risks[0].Cites = []Anchor{HunkAnchor("h_a00000000001", []int{8, 11})}
-	next := authored(t)
-	next.Sections[0].Risks = []Risk{}
-	d := completeFixture(t, next, 2, encode(t, prior))
-	risks := d.Sections[0].Risks
+	prior.Sections[1].Risks = []Risk{{ID: "rsk_swallowed", Tier: "low", Category: "correctness", Text: "An error is dropped.", Cites: []Anchor{HunkAnchor("h_a00000000002", []int{42, 44})}}}
+	d := completeFixture(t, authored(t), 2, encode(t, prior))
+	risks := d.Sections[1].Risks
 	if len(risks) != 1 || risks[0].State != "mitigated" {
 		t.Fatalf("risks %+v", risks)
 	}
-	if c := string(risks[0].Cites[0]); c != `{"id":"h_a00000000001","lines":[6,9],"type":"hunk"}` {
+	if c := string(risks[0].Cites[0]); c != `{"id":"h_a00000000002","lines":[40,42],"type":"hunk"}` {
 		t.Errorf("carried risk cites %s", c)
 	}
 }

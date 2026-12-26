@@ -10,11 +10,17 @@ import (
 // A hunk ID hashes its path and changed lines, not where they are, so the
 // same hunk moves when code above it changes (a rebase) or when a review of
 // several pull requests places one member's hunk at another member's lines.
-// Lines are, by hunk ID, how many lines each hunk both place with the same
-// line count moved on the new side (only those that moved). Misplaced are
-// the hunks both place with another line count: their lines cannot be
-// moved with them, so a citation of one cites the whole hunk instead (as
-// baum.review/1's FitPreviousHunkAnchors does).
+// Lines are, by hunk ID, how many lines each moved hunk moved on the new
+// side. Misplaced are the moved hunks whose changed lines may not have
+// moved by as many lines as the hunk did: a citation of one cites the
+// whole hunk instead (as baum.review/1's FitPreviousHunkAnchors does).
+//
+// Neither placement records where the changed lines start within the hunk
+// (a stored index may drop the diff), only its first line and line count.
+// A hunk's leading context is cut short only at its file's first line: the
+// change is that close to it. So when the hunk keeps its line count and
+// neither placement starts at line 1, both have their full leading context
+// and the changed lines moved with it; otherwise it is misplaced.
 type Shifts struct {
 	Lines     map[string]int
 	Misplaced map[string]bool
@@ -33,7 +39,7 @@ func ShiftsOf(before, after *Refs) Shifts {
 		if !ok || was.Start < 1 || now.Start < 1 || was == now {
 			continue
 		}
-		if was.Count != now.Count {
+		if was.Count != now.Count || was.Start == 1 || now.Start == 1 {
 			s.Misplaced[id] = true
 			continue
 		}

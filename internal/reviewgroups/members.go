@@ -233,6 +233,19 @@ func MemberSections(members []MemberReview) ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// SavedIndex is a member's saved review's index (either schema): where the
+// hunks its sections cite stood then, which a review of several pull
+// requests reads to place them (generate.GroupMember.SavedIndex).
+func SavedIndex(document []byte) json.RawMessage {
+	var d struct {
+		Index json.RawMessage `json:"index"`
+	}
+	if json.Unmarshal(document, &d) != nil || string(d.Index) == "null" {
+		return nil
+	}
+	return d.Index
+}
+
 // memberTileID is the ID a member's tile has in a review of several pull
 // requests, within a tile ID's length.
 func memberTileID(number int, id string) string {

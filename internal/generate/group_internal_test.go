@@ -27,8 +27,11 @@ func TestOpenHunks(t *testing.T) {
 // A member's section is offered for reuse citing its hunks where the merged
 // diff places them: the same change at other lines in a later member keeps
 // the first's place, and the lines that member's section and its tiles cite
-// move there. A hunk the merged diff gives another line count can't be
-// moved, so a citation of it cites the whole hunk.
+// move there. They move from where the member's saved review placed them:
+// #8 was rebased since its review, which had the hunk at line 25. A hunk
+// the merged diff gives another line count can't be moved, so a citation of
+// it cites the whole hunk; a member without a saved index (#7, #9) is read
+// at its diff's lines.
 func TestPlacedMemberSections(t *testing.T) {
 	member := func(number int, hunks ...bundle.Hunk) assemble.GroupMember {
 		return assemble.GroupMember{Number: number, Result: assemble.Result{Bundle: bundle.Bundle{Diff: hunks}}}
@@ -39,14 +42,15 @@ func TestPlacedMemberSections(t *testing.T) {
 	own := bundle.Hunk{ID: "h_bbbbbbbbbbbb", Path: "b.go", StartLine: 1, LineCount: 2}
 	members := []assemble.GroupMember{member(7, shared(10, 4)), member(8, shared(30, 4), own), member(9, shared(50, 6))}
 	merged := []bundle.Hunk{shared(10, 4), own}
-	cite := `{"type":"hunk","id":"h_aaaaaaaaaaaa","lines":[31,32]}`
+	cite := `{"type":"hunk","id":"h_aaaaaaaaaaaa","lines":[26,27]}`
+	group := []GroupMember{{Number: 7}, {Number: 8, SavedIndex: json.RawMessage(`{"hunks":[{"id":"h_aaaaaaaaaaaa","path":"a.go","new_range":[25,4]},{"id":"h_bbbbbbbbbbbb","path":"b.go","new_range":[1,2]}]}`)}, {Number: 9}}
 	doc := []byte(`{"schema":"baum.review/2","sections":[` +
 		`{"id":"sec_pr7_retry","hunks":["h_aaaaaaaaaaaa"]},` +
 		`{"id":"sec_pr8_retry","hunks":["h_aaaaaaaaaaaa"],"risks":[{"id":"rsk_a","cites":[` + cite + `]}]},` +
 		`{"id":"sec_pr8_own","hunks":["h_bbbbbbbbbbbb"]},` +
 		`{"id":"sec_pr9_retry","hunks":["h_aaaaaaaaaaaa"],"risks":[{"id":"rsk_b","cites":[{"type":"hunk","id":"h_aaaaaaaaaaaa","lines":[51,52]}]}]}],` +
-		`"tiles":[{"id":"tl_pr8_code","type":"code","owner":"sec_pr8_retry","state":"ready","data":{"hunk":"h_aaaaaaaaaaaa","lines":[31,32],"focus":[32]}}]}`)
-	got, err := reviewv2.Read(placedMemberSections(doc, members, merged))
+		`"tiles":[{"id":"tl_pr8_code","type":"code","owner":"sec_pr8_retry","state":"ready","data":{"hunk":"h_aaaaaaaaaaaa","lines":[26,27],"focus":[27]}}]}`)
+	got, err := reviewv2.Read(placedMemberSections(doc, group, members, merged))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +71,7 @@ func TestPlacedMemberSections(t *testing.T) {
 	if err := json.Unmarshal(got.Tiles[0].Data, &code); err != nil || !slices.Equal(code.Lines, []int{11, 12}) || !slices.Equal(code.Focus, []int{12}) {
 		t.Errorf("code tile %s", got.Tiles[0].Data)
 	}
-	if placedMemberSections(nil, members, merged) != nil {
+	if placedMemberSections(nil, group, members, merged) != nil {
 		t.Error("no document gives sections")
 	}
 }

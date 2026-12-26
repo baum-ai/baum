@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -79,7 +80,9 @@ func v2Run(ctx, runCtx context.Context, o Options, assembled assemble.Result, ca
 		result.RunDir = runDir
 	}
 	if v.OnlyFailed {
-		assembled.Bundle, assembled.JSON = savedImagesOnly(assembled.Bundle, assembled.JSON, v.Previous)
+		if assembled.Bundle, assembled.JSON, err = savedImagesOnly(assembled.Bundle, assembled.JSON, v.Previous, runDir); err != nil {
+			return result, fail(CategoryInternal, fmt.Errorf("leaving out the images the version does not store: %w", err))
+		}
 	}
 	b := assembled.Bundle
 	prompts := v.Prompts
@@ -353,33 +356,43 @@ func unitContext(runCtx context.Context, read func(context.Context, *bundle.Bund
 }
 
 // savedImagesOnly keeps, of a details retry's bundle (b, and its encoding),
-// the images the version it completes (previous) lists in its index: the
-// retry puts sections into that version, which stores only those images,
-// so its agents are offered no other. The bundle as it is when previous
-// does not read.
-func savedImagesOnly(b bundle.Bundle, encoded, previous []byte) (bundle.Bundle, []byte) {
+// the images the version it completes (previous) lists in its index, and
+// removes the others' files from the run directory: the retry puts
+// sections into that version, which stores only those images, so its
+// agents are offered no other. The bundle as it is when previous does not
+// read.
+func savedImagesOnly(b bundle.Bundle, encoded, previous []byte, runDir string) (bundle.Bundle, []byte, error) {
 	doc, err := reviewv2.Read(previous)
 	if err != nil {
-		return b, encoded
+		return b, encoded, nil
 	}
 	saved := reviewv2.RefsOfIndex(doc.Index).Attachments
-	kept := slices.DeleteFunc(slices.Clone(b.Attachments), func(a bundle.Attachment) bool { return !saved[a.ID] })
+	var kept []bundle.Attachment
+	for _, a := range b.Attachments {
+		if saved[a.ID] {
+			kept = append(kept, a)
+			continue
+		}
+		if err := os.Remove(filepath.Join(runDir, "attachments", filepath.Base(a.Path))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return b, encoded, err
+		}
+	}
 	if len(kept) == len(b.Attachments) {
-		return b, encoded
+		return b, encoded, nil
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(encoded, &fields) != nil {
-		return b, encoded
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		return b, encoded, err
 	}
 	if len(kept) == 0 {
 		delete(fields, "attachments")
 	} else if fields["attachments"], err = json.Marshal(kept); err != nil {
-		return b, encoded
+		return b, encoded, err
 	}
 	out, err := json.Marshal(fields)
 	if err != nil {
-		return b, encoded
+		return b, encoded, err
 	}
 	b.Attachments = kept
-	return b, out
+	return b, out, nil
 }
