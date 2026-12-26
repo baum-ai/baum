@@ -211,3 +211,24 @@ func TestSpliceV2Sections(t *testing.T) {
 		t.Errorf("a section over other hunks was put in: %v", done)
 	}
 }
+
+// A retry reads the images again, but the version keeps its own: a written
+// section naming an image the version's index lacks, in its text or in a
+// tile it owns, stays failed; one naming a saved image is put in.
+func TestSpliceV2SectionsKeepsToTheSavedImages(t *testing.T) {
+	saved, added := "att_"+strings.Repeat("a", 32), "att_"+strings.Repeat("b", 32)
+	current := []byte(`{"schema":"baum.review/2","index":{"attachments":[{"id":"` + saved + `","content_type":"image/png"}]},` +
+		`"sections":[{"id":"sec_a","hunks":["h1"],"details":"failed"},{"id":"sec_b","hunks":["h2"],"details":"failed"},{"id":"sec_c","hunks":["h3"],"details":"failed"}],"tiles":[]}`)
+	written := []byte(`{"schema":"baum.review/2","sections":[` +
+		`{"id":"sec_a","hunks":["h1"],"body":[{"type":"points","items":[{"text":"shown","cites":[{"type":"attachment","id":"` + saved + `"}]}]}]},` +
+		`{"id":"sec_b","hunks":["h2"],"body":[{"type":"points","items":[{"text":"new","cites":[{"type":"attachment","id":"` + added + `"}]}]}]},` +
+		`{"id":"sec_c","hunks":["h3"],"body":[{"type":"prose","text":"c"}]}],` +
+		`"tiles":[{"id":"tl_c","owner":"sec_c","data":{"items":[{"attachment":"` + added + `"}]}}]}`)
+	out, done, err := spliceV2Sections(current, written, []string{"sec_a", "sec_b", "sec_c"})
+	if err != nil || !slices.Equal(done, []string{"sec_a"}) {
+		t.Fatalf("done %v: %v", done, err)
+	}
+	if strings.Contains(string(out), added) {
+		t.Errorf("the version names an image it does not store: %s", out)
+	}
+}

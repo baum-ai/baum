@@ -2188,7 +2188,15 @@ owned where the review page placed them.
 
 **Reuse.** `reviewv2.ReusableSections` gives the previous version's sections
 a new map keeps with the same hunks, their body and active risks and their
-ready tiles, so the orchestration writes them without a call.
+ready tiles, so the orchestration writes them without a call. A hunk ID
+hashes its path and changed lines, not where they are, so a rebase (or, in a
+review of several pull requests, a removed member) can move a reused hunk:
+`reviewv2.Shifts` compares the previous index's `new_range` with the current
+diff and moves the lines each hunk citation names (in points, risks, tile
+cites and any citation object in a tile's data, and a code tile's `lines`
+and `focus`) by how far its hunk moved. A section with a hunk whose line
+count changed is not reused. Revised sections' previous text and tiles, and
+risks handed over with joined code, are moved the same way.
 `reviewv2.RevisableSections` gives the logical sections a new map keeps
 under the same ID over other hunks, with a complete body, of a previous
 `baum.review/2` version (a converted `baum.review/1` one gives none): their
@@ -5605,7 +5613,10 @@ differently, and a section over other hunks cannot be put in the version. Only t
 wrote complete over the same hunks, and the tiles they own, are spliced into
 the version's latest bytes by ID (`spliceV2Sections`); its overview, other
 sections and metadata stay, and the write is fenced and retried on a
-conflict as described above.
+conflict as described above. The retry reads the pull requests' images
+again, but the version keeps its own `index.attachments` and stored images:
+a written section that names an image the version's index lacks, in its text
+or a tile it owns, is not spliced in and stays failed.
 
 A group's or unit's Retry (`{"group", "kind": "details", "version"}`)
 completes its `baum.review/2` version the same way, in the group store.

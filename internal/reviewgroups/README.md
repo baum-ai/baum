@@ -697,7 +697,11 @@ prepared and run as below, with its kind, intent and evidence.
    group's own previous version's, then the open members' own reviews'
    (`MemberSections`, a `baum.review/2` document of their complete sections
    under their `MemberSectionID`s, their tiles renamed `tl_pr<number>_…`;
-   a member's `baum.review/1` review is read as one). To every draft and to
+   a member's `baum.review/1` review is read as one). Two members may make
+   the same change at different lines and the merged diff keeps the
+   first's, so the lines a member's section and its tiles cite move to where
+   the merged diff places its hunks (`reviewv2.Shifts`); one whose hunk the
+   merged diff gives another line count is written again. To every draft and to
    the document the host adds `stack` (title: the name on one line, cut at
    a word to 80 characters with "…" (`ShortTitle`, as a stack's suggested
    name is); `members`: number, head SHA and member review version), each
