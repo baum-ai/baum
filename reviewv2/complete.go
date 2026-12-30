@@ -64,7 +64,7 @@ func Complete(authored Document, in CompleteInput) (Document, error) {
 	}
 	d := clone(authored)
 	d.Schema = Name
-	prior, err := previousOf(in.Previous, b.Previous)
+	prior, err := previousOf(in.Previous, b.Previous, RefsOf(&b))
 	if err != nil {
 		return Document{}, err
 	}
@@ -231,8 +231,9 @@ type previous struct {
 }
 
 // previousOf reads the previous version from its stored document, either
-// schema, or else from the bundle's previous version.
-func previousOf(document []byte, fromBundle *bundle.PreviousVersion) (previous, error) {
+// schema, its risks citing their hunks where current places them
+// (ShiftsOf), or else from the bundle's previous version.
+func previousOf(document []byte, fromBundle *bundle.PreviousVersion, current *Refs) (previous, error) {
 	out := previous{sections: map[string]Section{}}
 	if len(document) > 0 {
 		d, err := Read(document)
@@ -244,7 +245,14 @@ func previousOf(document []byte, fromBundle *bundle.PreviousVersion) (previous, 
 		}
 		_ = json.Unmarshal(d.Review, &header)
 		out.version = header.Version
+		// The risks carried over (mitigated, or kept for a failed section)
+		// cite their hunks where they stand now.
+		shifts := ShiftsOf(RefsOfIndex(d.Index), current)
 		for _, s := range d.Sections {
+			s.Risks = slices.Clone(s.Risks)
+			for i := range s.Risks {
+				s.Risks[i].Cites = shifts.anchors(s.Risks[i].Cites)
+			}
 			out.sections[s.ID] = s
 		}
 		return out, nil

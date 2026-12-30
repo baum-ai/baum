@@ -273,7 +273,8 @@ func (u unitRun) run(ctx context.Context, r *unitResult) error {
 		if err == nil && merged {
 			done = reviewgroups.StateMerged
 		}
-		group.Members = append(group.Members, generate.GroupMember{Number: number, Head: latest.Metadata.Head, ReviewVersion: latest.Metadata.Version, Done: done})
+		group.Members = append(group.Members, generate.GroupMember{Number: number, Head: latest.Metadata.Head, ReviewVersion: latest.Metadata.Version, Done: done,
+			SavedIndex: reviewgroups.SavedIndex(latest.Document)})
 		reviews = append(reviews, reviewgroups.MemberReview{Number: number, Head: latest.Metadata.Head, Version: latest.Metadata.Version, Document: latest.Document, Status: done})
 		unit.Members = append(unit.Members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(number)})
 		size := sizeOf(latest.Document)

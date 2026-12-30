@@ -21,6 +21,11 @@ type Reused struct {
 // risks); the map's fields (title, gist, level) are the new map's. A
 // reusable section's tiles are its ready tiles in the previous version.
 //
+// Its hunks may stand at other lines now (a rebase moved them; current
+// places them, the previous version's index placed them then): the lines
+// its text and tiles cite move with them (Shifts.Section); a citation of a
+// hunk whose line count changed cites the whole hunk.
+//
 // A section renamed over exactly a previous baum.review/2 section's hunks
 // (RenamedSections; sections is then every section of the new map, its
 // hunks placed by current) is reusable too: it takes that section's text
@@ -41,6 +46,7 @@ func ReusableSections(previous []byte, sections []Section, current *Refs) map[st
 	if IsV2(previous) {
 		renamed = renames(prior, sections, current)
 	}
+	shifts := ShiftsOf(RefsOfIndex(prior.Index), current)
 	out := map[string]Reused{}
 	for _, s := range sections {
 		from := s.ID
@@ -58,6 +64,7 @@ func ReusableSections(previous []byte, sections []Section, current *Refs) map[st
 		for i := range tiles {
 			tiles[i].Owner = s.ID
 		}
+		shifts.Section(&reused, tiles)
 		out[s.ID] = Reused{Section: reused, Tiles: tiles}
 	}
 	return out
@@ -181,6 +188,8 @@ type versions struct {
 	hunks      map[string][]string
 	renamed    map[string]string
 	successor  map[string]string
+	// shifts move the previous text's lines to where its hunks are now.
+	shifts Shifts
 }
 
 // predecessor is the previous section a new section continues: the one of
@@ -213,7 +222,7 @@ func compare(previous []byte, sections []Section, current *Refs) (*versions, boo
 		return nil, false
 	}
 	v := &versions{prior: prior, byID: map[string]Section{}, priorOwner: map[string]string{}, owner: map[string]string{}, hunks: map[string][]string{},
-		renamed: renames(prior, sections, current), successor: map[string]string{}}
+		renamed: renames(prior, sections, current), successor: map[string]string{}, shifts: ShiftsOf(RefsOfIndex(prior.Index), current)}
 	for next, old := range v.renamed {
 		v.successor[old] = next
 	}
@@ -257,6 +266,7 @@ func (v *versions) joined(s Section) Joined {
 		for _, risk := range active {
 			cited := CitedHunks(risk.Cites)
 			if heir(cited, v.owner) == s.ID && HandedOver(cited, v.stayed(other.ID), func(h string) bool { return took[h] }) {
+				risk.Cites = v.shifts.anchors(risk.Cites)
 				out.Risks = append(out.Risks, JoinedRisk{From: other.ID, Risk: risk})
 			}
 		}
@@ -269,7 +279,9 @@ func (v *versions) joined(s Section) Joined {
 // and not empty and that a new map (sections, every section of it, its
 // hunks placed by current) gives, logical with hunks, under the same ID
 // over other hunks, or under a new ID over its code (RenamedSections; its
-// Previous then has the old ID and title). A section ReusableSections
+// Previous then has the old ID and title). The lines its previous text
+// and tiles cite are moved to where their hunks stand now
+// (Shifts.Section). A section ReusableSections
 // returns never is one; a baum.review/1 previous version gives none.
 func RevisableSections(previous []byte, sections []Section, current *Refs) map[string]Revised {
 	v, ok := compare(previous, sections, current)
@@ -286,6 +298,7 @@ func RevisableSections(previous []byte, sections []Section, current *Refs) map[s
 		r := Revised{Previous: Section{ID: old.ID, Title: old.Title, Kind: old.Kind, Hunks: slices.Clone(old.Hunks)}}
 		r.Previous.Body, r.Previous.Risks = writtenText(old)
 		r.Tiles = readyTiles(v.prior, old.ID)
+		v.shifts.Section(&r.Previous, r.Tiles)
 		j := v.joined(s)
 		r.Joined, r.JoinedRisks = j.Hunks, j.Risks
 		for _, h := range s.Hunks {
@@ -348,10 +361,11 @@ func JoinedSections(previous []byte, sections []Section, current *Refs) map[stri
 // both. Shared paths alone say too little: two parts of a change often edit
 // one file. Lines and the one file count only for an edit: a hunk new to
 // this diff against one gone from it (matchCode). A previous section
-// without a complete text (pending, failed or empty) is never continued. The best pairs are taken first: most shared hunks, then most
-// overlapping hunks, then most shared paths, then the earlier section of the
-// new map and then of the previous version. A section on either side is in
-// at most one pair.
+// without a complete text (pending, failed or empty) is never continued.
+// The best pairs are taken first: most shared hunks, then most overlapping
+// hunks, then most shared paths, then the earlier section of the new map
+// and then of the previous version. A section on either side is in at most
+// one pair.
 func RenamedSections(previous []byte, sections []Section, current *Refs) map[string]string {
 	if len(previous) == 0 || !IsV2(previous) {
 		return nil

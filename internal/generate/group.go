@@ -21,6 +21,7 @@ import (
 	"github.com/baum-ai/baum/internal/reviewgroups"
 	"github.com/baum-ai/baum/internal/store"
 	"github.com/baum-ai/baum/review"
+	"github.com/baum-ai/baum/reviewv2"
 )
 
 // Group asks Run for the review of several pull requests, a review group's
@@ -63,6 +64,11 @@ type GroupMember struct {
 	// Done, for a unit's member that is done work, says why: merged, or
 	// approved by the reader (assemble.GroupMember.Done).
 	Done string
+	// SavedIndex is the index of that saved review
+	// (reviewgroups.SavedIndex): where its hunks stood when its sections,
+	// offered in Group.MemberSections, cited them. Nil reads them where the
+	// member's diff places them now.
+	SavedIndex json.RawMessage
 }
 
 // openHunks are the hunks of diff a group's members to review make, those of
@@ -224,63 +230,71 @@ func assembleGroup(ctx context.Context, o Options, archives, runDir string, fail
 	return merged.Result, captured, &groupRun{
 		decorate:       groupDecorator(stack, merged.HunkMembers, merged.Bundle.FileComparisons),
 		hunkMembers:    merged.HunkMembers,
-		memberSections: placedMemberSections(group.MemberSections, members, merged.Bundle.Diff),
+		memberSections: placedMemberSections(group.MemberSections, group.Members, members, merged.Bundle.Diff),
 	}, nil
 }
 
 // memberSectionNumber reads the member's number from a MemberSectionID.
 var memberSectionNumber = regexp.MustCompile(`^sec_pr([0-9]+)_`)
 
-// placedMemberSections is the members' sections the review may reuse: those
-// whose hunks the merged diff places where the member's own diff did. Two
-// members may make the same change at different lines, and the merged diff
-// keeps the first's; a section of the other cites lines its hunks no
-// longer have there, so it is written again. Nil when none is left.
-func placedMemberSections(document []byte, members []assemble.GroupMember, merged []bundle.Hunk) []byte {
+// placedMemberSections is the members' sections the review may reuse, each
+// citing its hunks where the merged diff places them. A section cites them
+// where its member's saved review placed them (GroupMember.SavedIndex; the
+// member's diff now, assembled, when it has none): the member may have
+// moved on since (a rebase), and two members may make the same change at
+// different lines, of which the merged diff keeps the first's. The lines a
+// section cites, in its text and its tiles, move to the merged diff's
+// (reviewv2.Shifts); a citation of a hunk it cannot place so cites the
+// whole hunk. Nil when none is left.
+func placedMemberSections(document []byte, group []GroupMember, assembled []assemble.GroupMember, merged []bundle.Hunk) []byte {
 	if len(document) == 0 {
 		return nil
 	}
-	at := func(diff []bundle.Hunk) map[string][2]int {
-		out := map[string][2]int{}
-		for _, h := range diff {
-			out[h.ID] = [2]int{h.StartLine, h.LineCount}
-		}
-		return out
-	}
-	placed, own := at(merged), map[int]map[string][2]int{}
-	for _, m := range members {
-		own[m.Number] = at(m.Result.Bundle.Diff)
-	}
-	var doc map[string]any
-	if json.Unmarshal(document, &doc) != nil {
+	doc, err := reviewv2.Read(document)
+	if err != nil {
 		return nil
 	}
-	sections, _ := doc["sections"].([]any)
-	kept := sections[:0]
-	for _, value := range sections {
-		section, _ := value.(map[string]any)
-		id, _ := section["id"].(string)
-		match := memberSectionNumber.FindStringSubmatch(id)
+	placed := reviewv2.RefsOf(&bundle.Bundle{Diff: merged})
+	saved := map[int]json.RawMessage{}
+	for _, m := range group {
+		saved[m.Number] = m.SavedIndex
+	}
+	shifts := map[int]reviewv2.Shifts{}
+	for _, m := range assembled {
+		cited := reviewv2.RefsOf(&bundle.Bundle{Diff: m.Result.Bundle.Diff})
+		if index := saved[m.Number]; len(index) > 0 {
+			cited = reviewv2.RefsOfIndex(index)
+		}
+		shifts[m.Number] = reviewv2.ShiftsOf(cited, placed)
+	}
+	var kept []reviewv2.Section
+	for _, section := range doc.Sections {
+		match := memberSectionNumber.FindStringSubmatch(section.ID)
 		if match == nil {
 			continue
 		}
 		number, _ := strconv.Atoi(match[1])
-		hunks, _ := section["hunks"].([]any)
-		fits := own[number] != nil
-		for _, h := range hunks {
-			hunk, _ := h.(string)
-			if mine, ok := own[number][hunk]; ok && mine != placed[hunk] {
-				fits = false
+		shift, ok := shifts[number]
+		if !ok {
+			continue
+		}
+		var owned []int
+		var tiles []reviewv2.Tile
+		for i, t := range doc.Tiles {
+			if t.Owner == section.ID {
+				owned, tiles = append(owned, i), append(tiles, t)
 			}
 		}
-		if fits {
-			kept = append(kept, section)
+		shift.Section(&section, tiles)
+		for i, at := range owned {
+			doc.Tiles[at] = tiles[i]
 		}
+		kept = append(kept, section)
 	}
 	if len(kept) == 0 {
 		return nil
 	}
-	doc["sections"] = kept
+	doc.Sections = kept
 	encoded, err := json.Marshal(doc)
 	if err != nil {
 		return nil

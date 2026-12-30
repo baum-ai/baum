@@ -213,7 +213,7 @@ func (l *Local) groupRequest(ctx context.Context, p Prepared, versions *store.St
 		if err != nil {
 			return nil, nil, err
 		}
-		members[i].ReviewVersion = latest.Metadata.Version
+		members[i].ReviewVersion, members[i].SavedIndex = latest.Metadata.Version, reviewgroups.SavedIndex(latest.Document)
 		reviews = append(reviews, reviewgroups.MemberReview{Number: member.Number, Head: member.Head, Version: latest.Metadata.Version, Document: latest.Document, Status: done[member.Number]})
 	}
 	if len(missing) > 0 {

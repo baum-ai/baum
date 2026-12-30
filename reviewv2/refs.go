@@ -3,6 +3,7 @@ package reviewv2
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 
@@ -275,4 +276,18 @@ func HunkAnchor(id string, lines []int) Anchor {
 	}
 	encoded, _ := json.Marshal(value)
 	return encoded
+}
+
+// attachmentID matches an attachment's ID wherever text or a tile's data
+// names one (a cite, an images item).
+var attachmentID = regexp.MustCompile(`att_[0-9a-f]{32}`)
+
+// NamedAttachments are the attachment IDs encoded JSON names anywhere in
+// it, in order, each as often as it is named.
+func NamedAttachments(encoded []byte) []string {
+	var out []string
+	for _, id := range attachmentID.FindAll(encoded, -1) {
+		out = append(out, string(id))
+	}
+	return out
 }

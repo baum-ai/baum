@@ -19,7 +19,8 @@ import (
 // failed sections and their tiles are written, over the same hunks. Only
 // those sections, and the tiles they own, are spliced into the stored bytes
 // (spliceV2Sections), so the rest of the version, its overview and its
-// metadata stay as they were. A section that fails again stays failed. A
+// metadata stay as they were. A section that fails again stays failed, as
+// does one that names an image the version does not store. A
 // group's or a unit's version is completed the same way.
 func completeV2Details(ctx context.Context, versions detailVersions, manager *githubauth.Manager, p Prepared, o generate.Options, latest store.Version) (generate.Result, error) {
 	v := *o.V2
@@ -107,9 +108,11 @@ func (v pullVersions) CompleteCurrent(ctx context.Context, previous store.Versio
 // spliceV2Sections puts into current, a stored baum.review/2 document, the
 // sections of ids that written has complete (no details state) over the
 // same hunks, each with the tiles it owns in written in place of those it
-// owned in current. It returns the document and the ids it put in; with
-// none, current as it is. A written tile whose id another kept tile has is
-// left out (the section's body then does not place it).
+// owned in current. A section that, in its text or a tile it owns, names an
+// attachment current's index does not list is left out: the version stores
+// only the images of its index. It returns the document and the ids it put
+// in; with none, current as it is. A written tile whose id another kept
+// tile has is left out (the section's body then does not place it).
 func spliceV2Sections(current, written []byte, ids []string) ([]byte, []string, error) {
 	var cur, next map[string]json.RawMessage
 	if err := json.Unmarshal(current, &cur); err != nil {
@@ -144,6 +147,19 @@ func spliceV2Sections(current, written []byte, ids []string) ([]byte, []string, 
 	for _, raw := range nextSections {
 		writtenByID[read(raw).ID] = raw
 	}
+	// The retry read the pull requests' images again, but the version keeps
+	// its own index and stored images: a section naming one it lacks, in
+	// its text or a tile it owns, would draw a broken image, so it stays
+	// failed.
+	saved := reviewv2.RefsOfIndex(cur["index"]).Attachments
+	lacking := func(raw json.RawMessage) bool {
+		return slices.ContainsFunc(reviewv2.NamedAttachments(raw), func(id string) bool { return !saved[id] })
+	}
+	for _, raw := range nextTiles {
+		if lacking(raw) {
+			delete(writtenByID, read(raw).Owner)
+		}
+	}
 	var done []string
 	for i, raw := range curSections {
 		was := read(raw)
@@ -151,7 +167,7 @@ func spliceV2Sections(current, written []byte, ids []string) ([]byte, []string, 
 			continue
 		}
 		replacement, ok := writtenByID[was.ID]
-		if !ok {
+		if !ok || lacking(replacement) {
 			continue
 		}
 		now := read(replacement)

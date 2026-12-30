@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -521,10 +520,6 @@ func (o *orchestration) sameDefinition(t reviewv2.Tile) bool {
 	return json.Compact(&a, t.Definition) == nil && json.Compact(&b, kind.Entry.Encoded) == nil && bytes.Equal(a.Bytes(), b.Bytes())
 }
 
-// attachmentID matches an attachment's ID wherever reused text or a tile's
-// data names one (a cite, an images item).
-var attachmentID = regexp.MustCompile(`att_[0-9a-f]{32}`)
-
 // missingAttachment reports whether v names an attachment the run's bundle
 // does not offer.
 func (o *orchestration) missingAttachment(v any) bool {
@@ -532,8 +527,8 @@ func (o *orchestration) missingAttachment(v any) bool {
 	if err != nil {
 		return true
 	}
-	for _, id := range attachmentID.FindAll(encoded, -1) {
-		if !o.facts.refs.Attachments[string(id)] {
+	for _, id := range reviewv2.NamedAttachments(encoded) {
+		if !o.facts.refs.Attachments[id] {
 			return true
 		}
 	}
