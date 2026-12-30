@@ -120,7 +120,8 @@ export type ShortcutsPlace =
   | "sessions"
   | "jobs"
   | "repositories"
-  | "timeline"
+  | "features"
+  | "feature"
   | "settings"
   | "panel"
   | "page";
@@ -393,6 +394,17 @@ let tabbed = false;
 /** A list row, which keeps the keys while it has the focus. */
 const ROW = "[data-row-id], [data-row]";
 
+/** Whether keys typed at an element are its own: a text field's or a
+ *  select's. */
+function takesTyping(target: Element | null) {
+  return (
+    (target instanceof HTMLElement && target.isContentEditable) ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLInputElement && !["checkbox", "radio"].includes(target.type))
+  );
+}
+
 /** Whether a keydown belongs to something else: a modified key (the browser's
  *  or the app's own), typing, or an open dialog. Checkboxes and radios take
  *  no text, so the keys still work after one was clicked. Once Tab is in use
@@ -403,10 +415,7 @@ export function shouldIgnore(event: KeyboardEvent, allowSheet = false) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return true;
   const target = event.target;
   if (target instanceof HTMLElement) {
-    if (target.isContentEditable || target instanceof HTMLTextAreaElement) return true;
-    if (target instanceof HTMLSelectElement) return true;
-    if (target instanceof HTMLInputElement && !["checkbox", "radio"].includes(target.type))
-      return true;
+    if (takesTyping(target)) return true;
     if (
       tabbed &&
       (event.key === "Enter" || event.key === " ") &&
@@ -533,7 +542,8 @@ export function useLastRow(name: string, list?: RefObject<HTMLElement | null>) {
  *  of sight: to the middle when a list comes back on its last row, which may
  *  be far down, and just enough as the keys move it. The list's first row
  *  (`first`) takes it back to the top, with what is above the row, such as
- *  its heading. */
+ *  its heading. A field being typed in keeps the focus: a row that is listed
+ *  again as a search changes only shows as the selected one. */
 export function useFocusRow(
   focused: string | null,
   rowLink: (id: string) => HTMLElement | null | undefined,
@@ -541,7 +551,7 @@ export function useFocusRow(
 ) {
   const returning = useRef(focused !== null);
   useEffect(() => {
-    if (!focused) return;
+    if (!focused || takesTyping(document.activeElement)) return;
     const target = rowLink(focused);
     target?.focus({ preventScroll: true });
     const row = target?.closest<HTMLElement>("[data-row-id]");
@@ -762,13 +772,20 @@ const TABBABLE = [
   "[tabindex]",
 ].join(", ");
 
+/** Whether an element can take the focus: laid out, not in a closed
+ *  `<details>` (whose content still has its boxes) nor under a page that
+ *  hides it, as a feature's page does the directory. */
+const isShown = (element: HTMLElement) =>
+  element.getClientRects().length > 0 &&
+  element.checkVisibility?.() !== false &&
+  getComputedStyle(element).visibility !== "hidden";
+
 /** What Tab can reach inside `root`, in document order: shown, enabled, not
  *  taken out of the order, and one radio of each group (the checked one). */
 function tabbables(root: ParentNode, all = false) {
   return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE)).filter((element) => {
     if ((!all && element.tabIndex < 0) || element.closest("[inert]")) return false;
-    if (element.getClientRects().length === 0 || getComputedStyle(element).visibility === "hidden")
-      return false;
+    if (!isShown(element)) return false;
     if (element instanceof HTMLInputElement && element.type === "radio" && element.name) {
       const group = Array.from(
         (element.form ?? document).querySelectorAll<HTMLInputElement>(
@@ -781,14 +798,15 @@ function tabbables(root: ParentNode, all = false) {
   });
 }
 
-/** Where Tab lands in a place: a list's selected row, else its first; the
- *  sidebar's current page; else the place's first control. */
+/** Where Tab lands in a place: a list's selected row, else its first, of the
+ *  rows shown; the sidebar's current page; else the place's first control. */
 function entry(place: HTMLElement, rows: boolean) {
   if (rows) {
-    const selected = place.querySelector<HTMLElement>(
-      ":is([data-row-id], [data-row])[data-focused]",
-    );
-    for (const row of [selected, place.querySelector<HTMLElement>(ROW)]) {
+    const selected = Array.from(
+      place.querySelectorAll<HTMLElement>(":is([data-row-id], [data-row])[data-focused]"),
+    ).find(isShown);
+    const first = tabbables(place).find((element) => element.closest(ROW));
+    for (const row of [selected, first?.closest<HTMLElement>(ROW)]) {
       const link = row?.querySelector<HTMLElement>(ROW_LINK) ?? (row && tabbables(row)[0]);
       if (link) return link;
     }
@@ -906,7 +924,7 @@ function shortcutGroups(
       place: "anywhere",
       title: "Anywhere",
       rows: [
-        { keys: [`${COMMAND}K`], label: "Go to a page, pull request or session" },
+        { keys: [`${COMMAND}K`], label: "Go to a page, pull request, session or change" },
         {
           keys: [PANEL_KEY_LABEL],
           label: "Show the session panel or write in it; from its composer, hide it",
@@ -1093,15 +1111,30 @@ function shortcutGroups(
       ],
     },
     {
-      place: "timeline",
-      title: "Timeline",
+      place: "features",
+      title: "Changes",
       rows: [
         ...LIST_SHORTCUTS.map((row) =>
           row.keys.includes("Enter")
-            ? { ...row, label: "Open or close the feature or decision" }
+            ? { ...row, label: "Open the change, or open or close the decision" }
             : row,
         ),
-        { keys: ["/"], label: "Search the features or decisions", short: "search" },
+        { keys: ["/"], label: "Search the changes or decisions", short: "search" },
+        { keys: ["[", "]"], label: "Previous or next view in the left column", short: "views" },
+      ],
+    },
+    {
+      place: "feature",
+      title: "A change",
+      rows: [
+        { keys: ["j"], label: "Next decision, on Overview and Decisions", short: "next" },
+        { keys: ["k"], label: "Previous decision", short: "previous" },
+        { keys: ["Enter"], label: "Open or close the decision", short: "open" },
+        {
+          keys: ["Escape", "u"],
+          label: "Back to the changes; Escape closes an open decision first",
+          short: "back",
+        },
       ],
     },
     { place: "settings", title: "Settings", rows: SETTINGS_SHORTCUTS },
@@ -1163,7 +1196,7 @@ function shortcutGroups(
 }
 
 /** Where a row menu opens with ⌘.: the lists. */
-const LISTS: ShortcutsPlace[] = ["pulls", "sessions", "jobs", "repositories"];
+const LISTS: ShortcutsPlace[] = ["pulls", "sessions", "jobs", "repositories", "features"];
 
 /** The keys of where the person is, in one line along the foot of the page,
  *  shown while Alt (Option on a Mac) is held, with the keys on buttons

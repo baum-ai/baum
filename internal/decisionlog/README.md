@@ -160,16 +160,17 @@ the transcript changes; other skips only when it changes.
   dated by its first cited turn's time, else the date its ID had, else the
   extraction's time.
 - `timeline_revision`: per repository, a counter the Timeline's snapshot is
-  keyed on (see Timeline API). Triggers move it, in the same transaction, on
-  every insert or delete of, and every change of a column the snapshot reads
-  in, `feature_version`, `feature`, `feature_pull`, `feature_session`,
-  `pull_request`, `pull_commit`, `session_commit`, `capture_session`,
-  `decision`, `decision_file`, source provenance, durable scopes and local
+  keyed on (see Timeline API), and placing decisions waits on. Triggers move
+  it, in the same transaction, on every insert or delete of, and every change
+  of a column the snapshot or attribution reads in, `feature_version`,
+  `feature`, `feature_pull`, `feature_session`, `pull_request`,
+  `pull_commit`, `session_commit`, `capture_session`, `decision`,
+  `decision_file`, source provenance, durable scopes and local
   semantic attribution; for the feature tables only rows of the
   current version count, a building version moves it when it is switched in.
   A decision moves the revision of its own repository and of its session's.
-  A write to anything else in `app.sqlite`, or to a column the snapshot does
-  not read, leaves it alone. A writer that deletes and inserts the same rows
+  A write to anything else in `app.sqlite`, or to a column neither reads,
+  leaves it alone. A writer that deletes and inserts the same rows
   again (a relink, a path refresh, a re-extraction's files) moves it
   although nothing differs. The triggers are named after a hash of their
   definitions and replaced, in one transaction, when a build opens a store
@@ -324,6 +325,12 @@ the ledger (`Store.Ledger`) under baum's work.
 
 ## Feature log
 
+People see each as a change, a time-bound piece of work, as against the
+long-lived areas of the map; it is stored as a `feature`, the name used here.
+Sentences written for people, refusals and the reasons of change records
+included, say change, and call a record an entry of Map history; stored
+sentences are never rewritten, so older ones may say feature.
+
 The feature log groups a repository's pull requests and sessions into
 features as the hosted feature log does, with the `features` package's rules
 and published prompts. Its choices are in `featureconfig.go`, and it shares
@@ -380,6 +387,81 @@ minutes.
 - The gate is read again before the fetch, before each pull request and
   before linking; a repository turned off during a pass stops there, and
   its commits are not linked in that pass.
+
+### Linear issues
+
+With the person's own Linear connection (`internal/integrations/linear`), the
+feature log keeps the Linear issues each pull request names and each issue's
+project. Without one, nothing is read or stored and the feature log works
+as before.
+
+- Pull requests are linked to issues as reviews link them: links to the
+  connected workspace's issues and identifiers (`DEMO-123`) in the title and
+  description, and in the branch name in any case (`sam/demo-123-…`), an
+  identifier kept only when its team key is one of the workspace's. Commit
+  subjects are not read: the feature log keeps none. At most twelve issues
+  are kept per pull request, in the order it names them.
+- Each pass after the sync, and after the history is listed for a build,
+  reads the issues of pull requests never read, read with another
+  workspace, changed since (their `updated_at` moved), or read over six
+  hours ago with an issue not yet
+  completed or canceled, so an issue's state stays current. 200 pull
+  requests are read at a time; their identifiers are read together, one
+  request per team for up to 50.
+- An issue keeps its key, title, description (cut to 600 bytes), state,
+  state type, URL and where the pull request names it (`named_in`: `branch`,
+  `title`, or `text` for its description only). A project keeps its name,
+  description, status, status type and URL. A read replaces the pull request's issues, dropping those it
+  no longer names. A failed read, such as during an outage or a rate limit,
+  is tried on the next pass and logged once until reads succeed again; a
+  connection Linear refuses counts as none. Without the team keys nothing is
+  read. Identifiers are read as Linear writes them (`DEMO-012` is `DEMO-12`).
+  An identifier whose issue moved to another team finds nothing.
+- A feature that would be shipped stays in progress while an issue one of
+  its pull requests is for, named in its branch or title, has state type
+  `started` (`features.DeriveStatus`). An issue only mentioned in a
+  description doesn't hold it: an epic ("Part of DEMO-1") stays started for
+  months and would hold every feature under it. Planned (`unstarted`,
+  `backlog`, `triage`), completed and canceled issues don't either. The
+  stored issues are read with the snapshot, so a row, its detail, the views
+  and their counts agree, and `pull_request_issue` moves the revision.
+  Without stored issues, status is as before.
+- Disconnecting Linear (`linear.Provider.Forget`, `ForgetLinear`)
+  deletes every stored issue, project and read, so status, the feature page
+  and the models' inputs are as without Linear; a read the disconnect
+  overtakes is dropped too. A store from before `named_in` gets the column
+  and reads every pull request again.
+- Without a connection, the OS credential store is read once, not on every
+  pass, until the person connects. A store that fails to read, such as a
+  locked keyring, is read again for the feature log only hourly.
+
+#### Linear context
+
+The stored issues and projects are context for the feature models, as data,
+never instructions (`features`, "Linear context"). A call whose pull
+requests have any of it uses its prompt's Linear version; a call without it
+is the same call as before, so a repository without Linear builds and places
+exactly as it did.
+
+- Placement (`feature-assign-repository-v2`): the pull request's issues (key,
+  title, short description, state, project) and their projects (name, short
+  description, status); each candidate's issue keys and projects, those the
+  pull request names first, then those most of its pull requests name.
+- Feature text (`feature-summary-repository-v2`): each pull request's issue
+  keys, the feature's issues once each with their descriptions, and its
+  projects. Its input hash is under the version called. Existing text is
+  written again with Linear context only when the feature's members change.
+- Consolidation (`feature-consolidate-repository-v2`): each feature's issue
+  keys and projects in the merge call; each pull request's issues, without
+  descriptions, in the split call. Which call version ran is not part of the
+  fingerprint or the reconcile record.
+- Discovery, when a pull request in its history has a stored issue, and each
+  adaptive build step, when one in its catalog has: issues without
+  descriptions on each line of `history.jsonl` and `catalog.jsonl`, and, in
+  the build's `state.json`, `linear_projects`, the catalog's projects (at
+  most 100), with the prompt's Linear note. The build's protocol stays
+  `feature-build-public-v1`. A catalogued pull request has the issues stored
+  for it, so one outside the feature log's synced pull requests has none.
 
 ### Sessions linked to pull requests
 
@@ -453,7 +535,8 @@ a missing backend stops the stage until its next run, with no failure counted.
 ### Placement
 
 After the sync and the linking, each run places at most 100 pending items,
-oldest trigger first, one task each with `feature-assign-repository-v1`. An
+oldest trigger first, one task each with `feature-assign-repository-v1` (`-v2`
+with Linear context, "Linear context"). An
 item is pending when:
 
 - a pull request is in no feature, was opened at or after the activation and
@@ -467,7 +550,21 @@ item is pending when:
 - a captured session with current decisions, extracted in the last 7 days
   and not since 15 minutes ago, is in no feature and linked to no pull
   request's commit. A session linked to one is never placed on its own: it
-  follows that pull request's feature.
+  follows that pull request's feature;
+- a person said a pull request is not in its feature and asked for it to be
+  placed again (a `feature_rejection` with `retry` and no `final_feature`):
+  a retry, once for its latest rejection, in place of the pull request's
+  other pending triggers.
+
+A pull request a person pinned (`feature_pull_pin`), in a feature or in
+none, is pending only on a retry: no opened, merged or updated trigger
+moves it. A placement is not written for a pull request a person pinned while
+the call ran, one with a retry they asked for that the call is not, one
+whose retry they closed meanwhile, nor into a feature they rejected it
+from (followed to the one it was merged into). Such an item is reported
+as `held`. A reply skipping a pull request that was in no feature is still
+reported as `skipped`, with its judgment and settlement recorded; the
+person's placement and pin stay.
 
 Its candidates are at most 16 features of the live version not merged into
 another, changed in the last 90 days (a change to the feature, or one of its
@@ -495,7 +592,12 @@ follow consolidation merges to valid targets. Direct links, matching examples,
 purpose-word relevance and source/path evidence affect retrieval; broad paths
 and a direct link do not establish a common outcome. A chosen placement or
 explicit skip records its reason, incoming source and separate map context in
-`feature_judgment` under `repository-placement-v1`.
+`feature_judgment` under `repository-placement-v1`. A feature a person
+said a pull request is not in, followed to the feature it was merged into,
+is never its candidate, on a retry and on every later trigger; a pull
+request still in such a feature is placed as if in none, and a skip takes
+it out of that feature. A person's note on a rejection is never part of a
+call.
 
 The reply joins a candidate, starts a feature with its provisional text, or
 skips a small change. A session only joins: with no candidate it is settled
@@ -504,7 +606,14 @@ skipped pull request in no feature is settled for its head; one already in
 a feature stays in it, as if the reply chose it. Settled items wait for
 their next trigger (`feature_settle`). A failed call, an invalid reply or a
 failed write after a call backs the item off for 10 minutes; after 3 counted
-failures for one trigger it waits for the next.
+failures for one trigger it waits for the next. A retry records, in the
+transaction of its placement, the feature it placed the pull request in as
+the `final_feature` of its rejection and the pull request's earlier open
+ones, or `''` when the reply skipped it in no feature or the retry was
+given up on (its other triggers then place it again). A skipped pull
+request in no feature is settled for its head. A retry unpins the pull
+request, and its placement is a record naming the rejection (`retry_of`),
+even when it stays in the feature it is in.
 
 The preferences and the repository's settings are read again before each
 item, so a repository turned off stops the run. A call cut short by the daemon stopping counts no
@@ -520,6 +629,71 @@ commits, when its commits or paths change; and when the sessions linked to
 a commit change, the features holding a pull request with it and the
 features of those sessions (an unchanged re-link marks none). Marking
 raises `membership_version` and sets `dirty_since` and `changed_at`.
+
+### Placement evidence
+
+When the reply puts an item in a feature, checks compare the choice with what
+the ranking read (`assessPlacement`, `featureevidence.go`). They make no call
+and the model never rates itself. Every feature the item may join counts,
+also one past the 16 offered. A feature holds the files its pull requests and
+its sessions on their own touched (for a pull request stored without any,
+those read since), not those under the folders a map build gave its scope; a
+source-only scope holds none, and a placement in one starts a feature. A pull
+request's own earlier placement is no evidence for the feature it is in. Each
+check supports the placement, fails, or is silent (`placement-checks-v1`):
+
+| Check | Compares | Supports | Fails |
+| --- | --- | --- | --- |
+| `code` | for an existing feature, each feature's share of the item's paths, a path counting one over the features holding it | the chosen feature holds more than any other | another holds at least twice its share and at least 3 of the files that are no hub, more than the chosen one; never when some of the chosen one's pull requests have files not read |
+| `links` | each feature's pull requests stacked with the item or sharing a session with it (direct), and, between features with as many of those, those mentioned as `#N` | the chosen feature has at least 1 and is ahead of every other | another has more direct ones and at least twice as many; or as many, and at least 2 mentioned and twice as many |
+| `linear` | each feature's pull requests naming one of the item's Linear issues, and, between features with as many of those, only one of its projects | the chosen feature has at least 1 by issue, or 2 by project, and is ahead of every other | another has at least 2 naming one of its issues, and at least twice as many as the chosen one; a project never fails it |
+| `close_call` | the two features with most evidence, code first | never | the chosen one is one of them; code, direct links and issues are each within 1.25 times; the chosen one is not more than 1.25 times ahead in mentions or projects; and the other holds a file that is no hub, or links or issues enough to count against a placement |
+| `new_unit` | for a feature the placement starts, how many of the item's files that are no hub each existing feature holds, shared or not | no feature counts against it and the item has known files that are no hub; with none it is silent | one holds at least half, and at least 3 |
+| `missing_input` | what the model could not read | never | a session had no source of its own or cites no files, a pull request's paths were not read (having none is no failure), or some of the paths, decisions or their files were left out (`assign.Truncated`); a shortened text does not count |
+
+A hub file is one that more than 3, and more than 10%, of the features the
+item may join hold (`areas.HubBound`, as for the areas).
+
+A placement is unsure when a check other than `close_call` fails and no check
+supports it. So nothing supporting a placement does not make it unsure when
+nothing fails, a failed check does not count when another supports the
+placement, and a close call is only recorded. The first failed check, in the
+order `new_unit`, `code`, `links`, `linear`, `missing_input`, gives the
+one-line reason ("Placed in Review units, but most of its code is in Session
+capture") and the favoured feature, the other one it compared;
+`missing_input` favours none.
+
+The checks are made once and stored, never made again for a stored placement:
+in full in its `feature_judgment` (`evidence`), and for a pull request's
+change record in its `unsure` column and its detail (`checks_version`,
+`checks`, and when unsure `unsure_reason`, `favoured` and `favoured_title`).
+Only the model's placement records can be unsure: what code decides from
+paths, people's changes and responses never are. A session's placement has
+no change record, so its checks are in its judgment only. A build's
+placements, and an item placed in no feature, have none.
+
+Map history's Unsure filter (`AreaChanges` with `ChangeFilterUnsure`)
+lists the records stored as unsure that still need an answer, whatever the
+rule that made them unsure. An entry leaves it:
+
+- once any response answers it (Keep, Move, Undo or Wrong, whether put
+  elsewhere or retried); a retry's own record is listed if it is unsure too;
+- once a later record names the same pull request: the model placed or moved
+  it again, or a person answered another of its records. So a pull request is
+  listed at most once, and an entry does not come back after that, also when
+  the pull request returns to its feature;
+- once the pull request is no longer in the feature the record put it in,
+  followed to the one that was merged into, in the repository's current
+  version: a split moved it, it is in none, or a rebuild replaced the
+  version. A merge alone leaves the entry. A split and a merge name no single
+  pull request, so when a split moves it out and a merge brings it back, the
+  entry is listed again;
+- once a person pinned the pull request by answering another record, such as
+  a merge.
+
+So each entry listed is one Keep can still answer. All keeps them all, each
+still `unsure`. A later placement in the same feature writes no record, so
+it does not change the entry.
 
 ### Semantic decision attribution
 
@@ -551,7 +725,8 @@ They put a feature's text behind without restarting its 15-minute membership
 debounce, so a quiet feature gets text after each quantum rather than only once
 its backlog has drained.
 
-Timeline and `summarySource` share one bulk storage-only resolver. A current
+`PlaceDecisions` stores where every current decision is shown, with one bulk
+storage-only resolver that `summarySource` shares. A current
 semantic answer wins, including explicit none. While absent/stale, only file
 evidence supporting exactly one feature is accepted; multiple positively
 supported features, ties, no match and fileless/own-session guesses remain in
@@ -559,10 +734,27 @@ All decisions. No dominant or earliest-feature fallback runs locally. Until a
 semantic answer establishes significance, fallback decisions cannot be keys.
 The shared hosted `features.Attributor` keeps its published behavior.
 
+A fallback is a `feature_decision` row with the context version
+`file-support-v1`, so it never counts as a semantic answer, which replaces it.
+It needs no model call: it stays while the task backs off or cannot run. Rows
+are written only when they change. A fallback does not put a feature's text
+behind: what moved the decision did, or its next semantic answer does, for the
+feature the last answer named too. Decisions are placed after a capture saves
+them, after a person's response moves pull requests (those of its sessions,
+before the response is answered), when an attribution pass starts, in a built
+version just before it goes live and again once it is (carry-over may have
+moved pull requests), and, while the repository's
+`timeline_revision` moved since, when the feature worker wakes, before any
+network or model call; that also covers stores from earlier versions, what a
+pass merged or split, and repositories whose stages are paused or have no
+clone. The Timeline reads the stored rows as they are: until the next placing,
+a decision whose pull requests changed stays under its previous feature, or
+under the one that feature was merged into.
+
 ### Feature text
 
 Each run writes the text of at most 50 features behind their members, not
-changed for 15 minutes, longest behind first, 4 at once, with `feature-summary-repository-v1`. A stop or an error starts no further feature; those being
+changed for 15 minutes, longest behind first, 4 at once, with `feature-summary-repository-v1` (`-v2` with Linear context). A stop or an error starts no further feature; those being
 written finish. A feature's input is its pull requests, earliest opened first
 (title, description, state, and the summary of the latest review saved in
 the clone, else a generated one), the current decisions of its sessions that
@@ -592,12 +784,14 @@ three key decisions are kept by ID. A feature with neither pull requests nor
 decisions keeps its text, loses its key decisions and is marked clean. A
 failed pull request summary still writes the text, leaving the feature
 behind; failures back off and count as placement's do, per membership
-version.
+version. A title or description a person set (`pinned_json`) is never
+written over, by the text or a split; the digest and key decisions still
+are.
 
 ### Consolidation
 
 After the text, a repository's features are consolidated with the local
-`feature-consolidate-repository-v1` repository task, at most once every 7 days (from the
+`feature-consolidate-repository-v1` repository task (`-v2` with Linear context), at most once every 7 days (from the
 start of the last pass) and only when their fingerprint (every feature's id,
 membership and text versions and `merged_into`, merged ones included)
 changed since the last pass (`feature_consolidation`). A pass's own merges
@@ -614,6 +808,14 @@ first build's features needs the room.
   sessions move to it as `consolidation`'s, the duplicate gets `merged_into`
   (and so do the features merged into it before), both are marked, and a
   link to the duplicate resolves to the survivor (`ResolveFeature`).
+  A duplicate holding a pull request a person pinned, a title or
+  description a person set or an area they set that the survivor is not set
+  to too, or a pair a person said are not one feature (a
+  `feature_rejection` of kind `feature`, either way round), or a pair one
+  of which holds a pull request a person rejected from the other, is not
+  merged: it is dropped from the reply as the split hold drops one, and
+  checked again when the merge is written. Rejected features are followed
+  to the features they were merged into.
 - **Split hold.** For four weeks after a split, a merge of one of its parts
   with the feature it was split from, or of two of its parts, is dropped
   from the reply; the merge call marks such a part with its origin. A part
@@ -630,8 +832,12 @@ first build's features needs the room.
   to the part with the earliest opened pull request), and each other part
   becomes a new feature with the reply's text, recording `split_from` and
   `split_at`, its pull requests moved as `consolidation`'s at the head and
-  paths they were placed with; sessions in it on their own stay. The parts
-  are recorded as checked.
+  paths they were placed with; sessions in it on their own stay. Pull
+  requests a person pinned stay with the keeper, and a part left with none
+  is dropped; an area a person set holds for every part; a reply left with one part is kept whole (and checked), and
+  a split left so by a pin since the pass's calls is skipped as a changed
+  one is.
+  The parts are recorded as checked.
   Small mixed groups may split into one-PR parts when they represent independent
   substantial outcomes. Shared paths do not force a join; stages, tests and
   follow-ups of one outcome stay together. `feature_reconcile` keys checked
@@ -659,6 +865,458 @@ first build's features needs the room.
   and unchecked. A call that cannot be made (a backend reason)
   also writes nothing; the pass is made again on the next run.
 
+### Footprints
+
+A feature's footprint is the files it touched, each with a weight and the
+pull requests and decisions behind it (`featurefootprint.go`). It is
+derived by code after consolidation, on every pass of the worker, for the
+repository's current version:
+
+- **Inputs.** The same union as placement's candidates
+  (`Store.candidateFeatures`): each pull request's placed paths
+  (`feature_pull.assigned_paths_json`) and the files cited by the decisions
+  of its sessions on their own. A scope's directory paths are left out.
+- **Counted files.** Code, tests and migrations only
+  (`bundle.RoleForPath`).
+- **Weights.** Each pull request, and each session on its own, weighs 1,
+  spread evenly over the files it counts; one counting none adds nothing.
+  A large refactor does not drown a feature's own files.
+- **Stored.** `feature_footprint`, one row per feature, version and file
+  with its pull requests and decisions. Each pass derives every feature's
+  footprint again and rewrites only those that changed, so the same
+  placements write nothing. A feature merged into another keeps none: the
+  one it went into holds its pull requests, and a split part has its own.
+- **Folders.** Read with the footprint, its files are grouped by the folder
+  each is directly in (`.` for the repository's top): a plain directory
+  grouping, not the layout's packages, and no folder counts the files
+  of the folders below it.
+- **Updated.** Each pass derives them whether or not an earlier stage of
+  the pass failed (they read only the store); not when the sync stopped.
+- **Related features.** Those of the same version sharing files with it,
+  by the weight they share (the smaller of the two on each file).
+
+### Areas
+
+An area is a part of the product with a stable id, a name, a one-line
+description and a set of paths (`featurearea*.go`, rules in
+`features/areas`). A path covers the file it names or the files under the
+folder it names; a file belongs to the active area holding the longest path
+at or above it. Areas are never attached to features: features follow their
+footprints.
+
+- **Membership.** Derived for the current version on every pass, after the
+  footprints, and after every edit: a feature's primary area holds most of
+  its footprint weight, where a file more than 10% of the version's
+  features (and more than three) touch counts for less, in proportion
+  (`areas.Distinctive`), so a shared API client or stylesheet does not
+  decide a feature's area; it keeps its area until
+  another holds strictly more (a tie between two others goes to the first
+  by id). Weight under no area never makes a primary area: a feature with
+  none in any area is in "no area". Shares are of its footprint weight as
+  it is, unscaled; other areas holding more than 20% of it are secondary.
+  Only changed features are written (`feature_area_member`, per version).
+  An area a person set comes first (see "Set areas").
+- **Change records.** Every change to the map is a record
+  (`feature_area_change`): who (`person` with their login, `model` with its
+  prompt version and model, or `code`), when, what (`kind`, the area, a
+  detail) and why. A feature whose primary area changed is one: when pull
+  requests were added to it since, a record naming them and the area path
+  they changed ("Moved from Inbox to Reviews: #12 changed app/reviews");
+  for a feature merged into another, or a part split from one, a record
+  from its area to the other's; otherwise, as when the map changed or a
+  file they share became a hub, one record for all of them ("moved to
+  another area after an edit of the map or of the code they share"). The derivation reads and writes in one
+  transaction, and a person's edit is derived in the edit's; before any
+  area exists every feature is in no area. The
+  first derivation of a new version (a rebuild) is one record. A pass that
+  changes nothing writes nothing.
+- **Feature records.** Changes to features are records in the same log,
+  with no area and the feature in the detail. A live placement that changes
+  a pull request's feature is the model's record with the assign prompt
+  version, the model and the reply's reason: `feature_started` (a new
+  feature for it), `pull_placed` (from no feature) or `pull_moved` (`from`
+  and `to`), with its checks ("Placement evidence"); a placement into
+  the feature it is in, and a build's
+  placements, write none. A consolidation merge is the model's
+  `feature_merged` with the merge group's reason and what an undo needs
+  (`survivor`, `duplicate`, their `titles`, the `pulls` moved with their
+  previous `assigned_by` and `assigned_at`, the `sessions` moved with their
+  previous `assigned_at`, the `aliases` merged into the duplicate before,
+  and the survivor's previous split origin, `survivor_split` `{from, at}`);
+  a split is the model's `feature_split` with a reason code writes ("Split
+  into 2 changes") and its `feature`, its `previous` title,
+  description and set area (`area_override`, when one was set), and the `parts`, each `{id, title, pulls}`. Each is written in the transaction
+  of the change. `feature_renamed` and `feature_described` are a person's
+  edit of a feature's title or description (`{feature, from, to}`), which
+  pins the field.
+- **Responses.** A person answers a record with Keep, Move, Undo or Wrong
+  (`featureresponse.go`). The response is their record (`kept`, `moved`,
+  `undone` or `wrong`), naming the record it answers (`responds_to`), with
+  the area of that record and a detail of what it did. It is written in the
+  transaction of what it does. Only the model's records take Move, Undo and
+  Wrong, and an area seeded from a history build (`create` by `code`), which no
+  person made either; a person's or the code's other records take Keep, which
+  only records it, so a person's edit of the tree (`nest`, `merge`, `split`,
+  `retire`, `restore`) is reverted by another edit. Two kinds are exceptions:
+  a person's `feature_area_set` also takes Undo, as setting a feature's area
+  is one value with one before it, and the code's `feature_moved` also takes
+  Move, as a person can say where the feature belongs. A response is not
+  answered.
+  - *A pull request's placement* (`feature_started`, `pull_placed`,
+    `pull_moved`). Keep pins it in the feature the record put it in.
+    Undo puts it back where it was (`from`; none for `""`). Move puts it in
+    the target: a feature, a new one titled as the pull request, or none.
+    Each pins it (`feature_pull_pin`), and a placement is `assigned_by`
+    `person`. Wrong records a `feature_rejection` (`pull`, the pull request,
+    the record's feature as rejected, the person's login, when, their note).
+    Then it either puts the pull request in a target, as Move does, which is
+    the rejection's `final_feature`, or (`retry`) takes it out of the
+    rejected feature, unpinned, with `retry` and no `final_feature`, for
+    placement to place it again (see "Placement"); the daemon wakes the
+    feature log at once. The target is never the rejected feature, followed
+    to the one it was merged into. A person's placement ends a retry they
+    asked for before, in its target. A feature
+    the pull request leaves empty (no pull requests, sessions, text or area a
+    person set or features merged into it) is deleted, such as one the model
+    started for it. Keep and Wrong need the pull request still in the
+    record's feature, followed to the one it was merged into; Undo needs it
+    in that feature itself.
+  - *A merge* (`feature_merged`). Keep pins its moved pull requests in the
+    survivor. Undo and Wrong separate the two as the detail says they were:
+    the duplicate is no longer merged, the features merged into it before
+    point at it again, its pull requests (their `assigned_by` and
+    `assigned_at` as before, pinned) and sessions go back to it, and the
+    survivor's split origin is restored. A `feature_rejection` of kind
+    `feature` (the duplicate, the survivor rejected, the duplicate final)
+    holds them apart, with Wrong's note. Both need the duplicate still
+    merged into the survivor, which is merged into nothing, and every pull
+    request and session the merge moved still in it.
+  - *A split* (`feature_split`). Keep pins each part's pull requests in
+    it. Undo moves the other parts' pull requests back to the feature
+    split, pins them all, deletes the parts and restores its title and
+    description unless a person set them; it needs the feature still
+    holding its part and the other parts exactly as the split left them.
+    A split takes no Move or Wrong.
+  - *The model's area changes* (`create`, a seeded area's too, `paths`, model
+    `split`), through the area edits, so features' areas are derived again in
+    the same transaction. Keep pins the paths, and all the fields of an area it
+    created; for a split, also the paths of the areas they went to. Undo does,
+    by the record's kind:
+    - *`create`*: retires the area. It must have no pin, except of its paths
+      by Undo alone, no area merged into it, and the paths it was created
+      with, except those Undo of the same suggestion's split gave back to the
+      area split, which still holds them. The areas inside it move to its
+      parent as in a retirement (the detail adds `children` and `parent`; an
+      area moved up so is still unpinned). Each path the same suggestion's
+      `split` records say it got (`to`) goes back to the area split, pinned,
+      when that is active, the undone area held the path, itself or under a
+      folder of its own, and no other area has that exact path (one covering
+      it by a folder above does not keep it), a `paths` record answering the
+      same record. Undo of a creation undone already does nothing.
+    - *`paths`*: removes the paths added, pinned, giving those split out of
+      another area back in the same way. The area must still hold them,
+      except those Undo of the same suggestion's split gave back already.
+    - *`split`*: gives back the paths it took, pinned. An area the same
+      suggestion created that this leaves empty is undone too, when it meets
+      the conditions for `create` and every path it was created with is back:
+      an `undone` record answering its `create`, the area keeping those paths
+      for a restore. It stays, empty, when a person set it as a feature's
+      area. Undo is refused when a path is in an area the same suggestion
+      created and a person kept or restored since.
+
+    `feature_area.paths_pinned_by` tells those pins apart: `undo`, or the
+    `paths` or `split` record whose Keep alone pinned the paths, which Undo of
+    that record turns into a pin by Undo (an Undo of another record leaves it);
+    empty for any other, as a person's edit. The model takes no pinned path,
+    whoever pinned it. So the model's area changes can be undone from newest to
+    oldest, unless what a person did in between, or the code following a path
+    to a new name, breaks a condition above. Other than in those, what a person
+    did to an area there before a split or added paths does not refuse their
+    Undo, which takes the paths back also when the person kept, moved in or
+    restored them there. Keep and Undo of a split need each path still in the area
+    the record's `to` names, as its own path or under a folder of its own; for
+    Undo it may be back already.
+    Move and Wrong put its paths in another active area, pinned: an area it
+    created is merged into it with the paths it holds now and the areas inside
+    it, as a person's merge does, so a target inside it first takes its place
+    (the detail adds `children` and `parent_from`; the reason names the area
+    when it holds no paths). Wrong also records a
+    `feature_rejection` of kind `area` (the paths, the area rejected, the area
+    chosen, the note). A split takes no Wrong, as the area it took paths from
+    is not where they went, and a retry for areas is not offered. Paths a
+    response takes from other areas are records answering the same record.
+  - *A set area* (`feature_area_set`). Undo sets back the area set before,
+    or the code's. It needs the feature not merged into another, and its area
+    not set or given back since, by a record or a response, even to the same
+    area; a later record that was itself undone does not count. One record is
+    undone once.
+  - *A feature the code moved* (`feature_moved`). Keep sets the area it moved
+    to, which must still be its home (followed to the area that one was merged
+    into); a move to no area is only recorded, as no area cannot be set. Move
+    sets the target, an active area. The feature is followed to the one it was
+    merged into; one of a retired version is refused. The response's detail is
+    that of a `feature_area_set`.
+
+  A response whose record's result changed since is refused, and so is
+  one that cannot be made, each with why.
+- **Set areas.** A person can set a feature's area (`feature.area_override`,
+  `featureoverride.go`), at any depth. It is the feature's primary area, and
+  so its home, ahead of the one its code gives it, also when the area holds
+  none of its code; pull requests never move it. Shares, secondary areas and
+  an area's weights stay the code's. Setting it, and giving it back to its
+  code, are each a person's `feature_area_set`, with the area set (`""` for
+  the code's) and a detail `{feature, title, area_override, previous, from,
+  to}`: the area set and the one set before, and the feature's home before
+  and after. No `feature_moved` is written with it. Given back, its area is
+  worked out afresh; Undo of a set area keeps it in the home it had before
+  on a tie.
+  - *The map changes.* What is stored is the area picked. While that is
+    merged into another, the feature is in the one merged into, over as many
+    merges as there were. While it is retired, or undone, the feature is in
+    the area of its code. Once restored, it is in the area picked again.
+    Features that move so are in the `features_followed` record of the change,
+    from no area too, never in a `feature_moved` naming pull requests.
+  - *Features change.* A feature whose area a person set is not merged into
+    another by consolidation, as one whose text they set is not, unless the
+    other is set to the same area; a survivor keeps its own. The areas picked
+    are compared, not the ones they were merged into: restoring a merged area
+    would put the two features in different areas again. The parts of a
+    split start with the area set for the feature split. Undo of the split
+    needs the parts' area unchanged since and leaves the feature the area it
+    has now. A feature left empty is kept while its area is set,
+    and deleted when that is given back or undone.
+- **Suggestion.** A model suggests areas with one call (stage
+  `feature_areas`, the feature calls' backend and model, a reply of at most
+  32,000 tokens) and its reply applies at once, as the model's records. It
+  runs when the repository has feature work in the default branch's tree
+  but no area; later only when more than 10% of that work is under no area
+  (leaving out the paths of retired areas), or an area holds more than 40%
+  of it with at least 30 features, and what that is about changed since
+  the last suggestion. Only footprint files in the tree count. A failed
+  call, and the one after a first map, which completes it, wait 10
+  minutes; one after any other successful call, also one that applied
+  nothing, a week. Its input: the folders of the default
+  branch's code (at most 4 deep, holding 0.2% of its lines or a feature
+  weight of 1, at most 400 of them, each with its files, lines, feature
+  weight and README's opening), the files with most feature
+  work of folders holding much of it directly, not yet under an area, `PRODUCT.md`'s headings,
+  the top README's opening, the features (title, description, heaviest
+  folders as membership weighs them, Linear projects when stored), the existing areas with what a
+  person pinned, the areas a person retired, and the folders under no area.
+  The input is data, never instructions. A reply's text is clipped to its
+  bounds and bad paths and areas are dropped, as the prompt states.
+- **What the model may change.** It creates areas and adds paths to
+  existing ones; it may move paths out of an area marked large into new
+  areas (the large area's `split` record names the area each path went to,
+  `to`). A new area it names as an active one, in any case, adds its paths
+  to that one. It never renames, describes again or retires an area, and never
+  changes what a person pinned: code held by an area whose paths a person
+  set stays there, though the model may add code under no area to it; code
+  of an area not marked large stays there too. Left out are paths not in
+  the default branch's tree; a path at or above a folder whose files the
+  input lists one by one, when the reply gives some of them to another
+  area, so a shared folder never becomes a catch-all; a new area holding no
+  feature work, or that no feature would be in once the reply applies,
+  read as membership reads it (an area of docs, or of code features only
+  share), the reply then read again without it so its paths can go to
+  another of its areas; and a new area named as a retired one. A path the
+  area would hold already through a folder above it (`site/src` beside
+  `site`) is left out.
+- **People's edits.** Create, rename, describe, add and remove paths,
+  merge, split, retire and restore (Timeline API). Each is a person's record
+  and pins the fields it touched (`name`, `description`, `paths`, `state`); a
+  path added to an area leaves the area holding it, whose paths are pinned
+  too. A merge retires the merged area, `merged_into` the other. A restore
+  makes a retired area active again and takes its paths back from the areas
+  holding them. A name is 1 to 60 characters, a description at most 300, and
+  no two active areas share a name in any case.
+- **Renames.** When the default branch moves, an area path that left its
+  tree follows git's rename detection over the range: when most of its
+  renamed files went to one path no area holds, the area takes that path
+  too, and keeps the old one, which the pull requests behind its features
+  name. Without a clear rename, or to a path in another area's code, the record
+  says so and the new code is the next suggestion's. A range that cannot be
+  read is read again next time, from the same commit.
+- **Branches.** The map is one set of plain paths; a path names no branch.
+  It is viewed from a branch (`featureareabranch.go`), which only decides
+  which paths exist, with no checkout: the default branch's tree (the
+  clone's layout, with the files of pull requests merged in the last 30
+  days whose merge the clone has not fetched yet); a branch with an open
+  pull request, its head's tree when the clone fetched the head
+  (`refs/baum/pull`), else the default branch's and the files its stored
+  file lists name, deletions unknown; a local branch without one committed
+  to in the last 30 days (at most 20, newest first), its head's tree. A
+  head's tree is read as how it differs from the default branch's and kept
+  by commit. A file under no area that the branch viewed lacks and another
+  branch holds is apart from the gaps, and so is a feature under no area
+  none of whose files the branch holds and one of which another does ("Not
+  on main yet"); code no branch holds, such as files since deleted, is in
+  neither. Features are filed by their files whatever the view, so a path
+  added on a branch files that branch's features everywhere. An area's path
+  the view lacks names the branches holding it: the default branch, else
+  the others that add it; none for a path no branch holds, such as one only
+  a branch closed unmerged had, which stays until a person removes it.
+  Model passes read the default branch only: a path not in its tree is
+  never proposed nor taken from an area, and rename following leaves it be.
+- **Survive rebuilds.** Areas, records and their state (`feature_area`,
+  `feature_area_change`, `feature_area_state`) are per repository and
+  outlive feature versions; only `feature_area_member` is per version.
+  People's pins of pull requests, the feature text they set and their
+  rejections are per feature version (`feature_pull_pin`,
+  `feature.pinned_json`, `feature_rejection`), as are the areas they set for
+  features (`feature.area_override`): a rebuild carries them over to its new
+  version (see "Carry-over").
+
+#### Nesting
+
+The map is a tree of any depth (`featureareatree.go`, rules in
+`areas.Nesting`): an area may sit in another (`parent_id`, `""` at the
+top), and an area and a capability are the same kind of node at different
+depths. An area whose parent is not active, or that sits in a loop of
+parents, reads as top-level. Nesting only rolls up; it never moves code or
+features, so a flat map reads exactly as before:
+
+- **Files** belong to the active area holding the longest path at or above
+  them, whatever its depth.
+- **Home.** A feature's home is its primary area, derived as above from the
+  areas' own paths, with the same rule for keeping it, or the area a person
+  set. A feature is listed
+  once, under its home.
+- **Roll-up.** An area's share of a feature is that of the weight at or
+  below it. The primary row holds the home's rolled share. Secondary areas
+  are the deepest areas holding more than 20% of the weight, other than the
+  home and its ancestors: an area is left out when one below it also holds
+  that much.
+- **Columns.** `feature_area` has `parent_id`, `boundaries` (what the area
+  leaves to others), `examples_json` (pull request numbers typical of it)
+  and `paths_pinned_by` (see "Responses"); `feature_area_state` has
+  `seeded_version`. For sources (below), `feature_area` has `sources_json` and
+  `feature_area_state` `sources_seen_json`. A store from before them gets them
+  when it is next opened read-write.
+- **Edits.** A person moves an area into another or to the top level
+  (`parent_id`): never into itself, one inside it or one not active. A
+  move pins `parent` and is one `nest` record (detail `from`, `from_name`,
+  `to`, `to_name`; "Moved Billing under Invoices", "Moved Billing to the
+  top level"); the same parent again is no change. Features keep their
+  homes, so no feature record follows. A new area sits where it is
+  created, and a split beside the area split unless told where, the area
+  itself to sit inside it; both pin `parent`. Names stay unique across the
+  whole tree.
+- **Merge, retire, restore.** A merge works at any level: the area merged
+  into takes the other's paths and the areas inside it, and when it sat
+  inside the other it first takes the other's place, unpinned, the
+  record's detail naming where it sat (`parent_from`); the detail adds
+  `children`. A retirement moves the areas inside to the retired
+  area's parent, unpinned, and the retired area keeps its own parent; the
+  detail adds `children` and `parent`. A restore of an area last retired
+  by a retirement (its newest retire, undo of its creation, restore or
+  merge-away record is a retire or that undo) takes back each child that record
+  lists still active and still in the parent it was moved to; after a merge it
+  takes back none. The restored area sits in its parent when that is active,
+  else the first active area up through retired ones (an area merged into, else
+  the parent), else the top level, and at the top level when that area sits
+  inside one it takes back; the detail adds `children`.
+- **Suggestion** (`feature-areas-v3`). The input's areas carry their
+  `parent` (as the nesting reads it) and `boundaries`; a reply's area
+  carries `parent`: an existing area's id, the name of a new area of the
+  same reply (in any case; an active area's name is read too), or `""`. An
+  area marked large holds too much directly, and the prompt asks for areas
+  inside it rather than beside it; its 8 to 25 areas are the top-level ones,
+  with a handful inside a parent. The thresholds that make a suggestion due
+  are unchanged. Applying it: an existing area's `parent` is ignored, as the
+  model never moves, renames, describes again or retires one. A new area
+  sits in the parent it names when that is an active area or a new area of
+  the reply; one left out passes its children to its own parent; an unknown
+  parent, or a loop of parents among the reply's new areas, puts each area
+  of it at the top level. A new top-level area whose code all comes from one
+  large area sits inside it. An area, new or existing, may take a path
+  strictly below the paths of an area above it, even one whose paths a
+  person pinned, and that area keeps its paths, the deeper path winning for
+  its files; taking such an area's exact path, or code of an area not above
+  it, keeps the rule above (only from a large area whose paths no person
+  pinned). The `create` record's detail adds `parent`.
+
+#### Sources
+
+A source (`AreaSource`, `featureareasource.go`) is a list of named entries
+with code paths that the suggestion is given beside the code and features.
+`FeatureWorker.AreaSources` holds the sources; none is registered yet, and
+without one the suggestion's input, schema and timing are those above.
+
+- **Reading.** A source says that the repository has none (absent), fails,
+  or gives its entries, each with an id lasting within the source, a name, a
+  detail and paths. The input's `sources` lists them as `{id, kind, name,
+  detail, paths, new}`: the id prefixed with the source's kind (`kind:id`),
+  the texts clipped, only paths in the default branch's tree, and `new` on
+  those no successful suggestion was sent. Entries left without a name or a
+  path are dropped. At most 200 are sent, new ones first. A source whose read
+  failed counts as not read and is read again after 10 minutes.
+- **When.** A new entry makes a suggestion due, in one call with whatever else
+  is due. It waits as any suggestion does, except that a source never read
+  before needs only 10 minutes since the last one; its entries past the 200
+  sent then wait as those of any source. A
+  suggestion only sources asked for leaves `suggest_key` as it is, so code
+  under no area or a large area asked about before does not ask again; the
+  next waits a week, or 10 minutes when it failed.
+- **Seen.** `feature_area_state.sources_seen_json` holds, by kind, the entry
+  ids sent (`seen`), and how a suggestion only sources asked for ended
+  (`last`). Entries are marked in the transaction applying the reply, only for
+  the sources read: a failed read or call marks none, and entries past the
+  200 stay new. An entry stays seen
+  when it leaves its source and comes back.
+- **Applying.** With sources in the input, each of a reply's areas has
+  `sources`, the entry ids it rests on; ids that were not sent are dropped.
+  They are kept on the area (`feature_area.sources_json`, added to when it
+  gets paths) and in the detail of its `create` or `paths` record
+  (`sources`, there also when empty in a suggestion only sources asked for).
+  What the model may change, and what a person pinned, is as
+  above.
+- **Held back.** What a person undid does not come back from a later
+  suggestion (`heldBack`), whatever its reply names and also when no source
+  was read: a path at or below one of a retired area made from sources (its
+  `create` record has `sources`), or one at or below a path sources added to
+  an area (a `paths` record with `sources`) that a person undid, or that Undo
+  of a split gave back when the area its `to` names got it from sources (that
+  area's record of the same suggestion has `sources`). Such code
+  does not count as under no area when a suggestion is due, and people can
+  still map it: once an active area holds exactly that path, it holds nothing
+  back, so areas can be suggested below it. An area whose paths Undo alone
+  pinned (`paths_pinned_by`) does not count: Undo gave the path back, and no
+  person mapped it; one a person restored counts. So does one whose paths a
+  person's edit, or a Keep of another record not undone, pinned before that
+  Undo or after it: the hold ends though only Undo put the path there. For an
+  area naming an entry, and in a suggestion only sources asked for, the paths of other retired areas are held as for seeding too: at
+  or below those of one seeded from a scope, exactly those of one the model
+  created. In other suggestions these may be mapped again. An area a person
+  made holds none back.
+
+#### Seeding from scopes
+
+A history build's scopes (`feature_scope`, `featureareaseed.go`) become
+capabilities inside the areas their features live in, once per feature
+version. At the end of every areas' pass, when the repository has active
+areas and `feature_area_state.seeded_version` is not the live version, each
+scope, in feature id order, whose feature is in the live version, not merged
+and titled, and has a home, makes an area inside that home: named as the
+scope's title, described as its purpose (both clipped), with its boundaries
+and examples, unpinned. Its paths are the scope's, clean and in the default
+branch's tree, kept only when above no area's path and under no area or
+strictly below a path the home holds, and never one at or below a path of a
+retired area that was seeded, so a capability a person undid, retired or put in
+another area does not come back from a rebuild under another name and key,
+though a broader folder may; nor the exact path of a retired area the model
+created, nor a path from sources that is held back ("Sources"). An area a person made and retired holds no path back. Left out is a
+scope named as any area, active or retired, in any case, one whose key or
+feature already made an area (a `create` record with `source: "scope"`, so a
+renamed capability is not made again), or one fewer than two features would
+live in, read as membership reads it; a later scope reads the areas and homes
+the earlier ones left. Each is one `create` record by `code`, the detail
+`{source: "scope", scope, feature, version, build}` (the build's source
+revision) with the name, description, paths and `parent`. The version is marked
+seeded in the same transaction, also when no scope made an area, but not while
+the default branch's layout has no files; and the pass's report counts the
+areas made (`seeded`).
+
 ### Adaptive requested build
 
 Adaptive task inputs reference immutable per-PR evidence files, so later steps
@@ -670,7 +1328,8 @@ compact line per pull request (number, state, dates, title, `selected`, and
 repository can be read in parts and the unsettled work found by searching.
 
 New builds requested from the desktop Timeline use `BuildOptions.Adaptive` and
-`features/adaptive`'s published `feature-build-public-v1` protocol. A code-capable
+`features/adaptive`'s published `feature-build-public-v1` protocol (with a
+Linear note when its catalog names issues, "Linear context"). A code-capable
 Claude Code/Codex task reads a pinned, read-only `head/` checkout, `source.json`
 and `state.json`. It can inspect source itself; host-mediated evidence requests
 are valid task replies, separate from structured-output validation repairs.
@@ -851,7 +1510,83 @@ with no estimate, as every requested run does.
   nothing, each write checking the version in its own transaction. Work the
   live stages placed in the old version is in no feature of the new one;
   placement takes what is within its lookback. A retired version is kept,
-  and a link to one of its features resolves as archived.
+  and a link to one of its features resolves to the feature it was carried
+  over to, else as archived.
+- **Carry-over.** What people set on the features of the version replaced is
+  put on the rebuilt ones (`carryOver`), in the transaction of the switch,
+  an adaptive build's too, so edits made while the build ran are included
+  and a build that does not switch changes nothing. Features have no id
+  across versions: they are found by their pull requests.
+  - *Matching.* Each old feature not merged into another is matched to one
+    rebuilt feature, one to one, that is its continuation: at least half of
+    the rebuilt one's pull requests came from it, or the rebuilt one has at
+    least half of all it had, placed or not, and no other old feature has
+    more in it (`minCarryShare`). Of several, it prefers those with most of
+    its pinned pull requests, then with most of all of them, then the
+    smaller; when another has the first, it has the next. Two old features
+    are both continued by one only when as many pull requests of each are in
+    it: it goes to one a person set something on, then to one without
+    pinned pull requests, then to the one with the lowest pull request
+    number. When the work of one with pinned pull requests went to one
+    rebuilt feature, only that one can be its continuation, not one with just
+    some of its pinned pull requests or a small part of the rest. The work
+    went to the one with at least half of its pull requests nobody pinned,
+    placed or not, and more of them than any other. When another has more of
+    all its pull requests, the pinned ones included, it went to that one if
+    that has at least half of them and more than any other, else to no one.
+  - *Pins.* Every pinned pull request is put in its old feature's match, and
+    one pinned in no feature is taken out of the one it landed in. Those of an
+    old feature without a match, which the rebuild merged into another, follow
+    its work there, still pinned. They stay together in the old feature, made
+    again with just those, when its work went to no one feature (the rest is
+    spread out, left out, or all are pinned), when a person set its title,
+    description or area, also one that waited and whose continuation it was
+    before the rebuild, which it then gets (see *Text and areas*), and when a
+    person holds it apart from another old feature that is in the same rebuilt
+    one (see *Rejections*). A rebuilt feature this leaves empty is deleted.
+  - *Text and areas.* The title and description a person set and the area
+    they set go to the match. Without one they wait (`feature.waiting_json`,
+    on the old feature), and each later rebuild tries them again on the
+    feature that continues the old one by then. Each field waits on its own:
+    it is put there unless a person set that same field there. A waiting
+    field is given up once a person sets the same field on the feature with
+    most, and at least half, of its pull requests. Giving an area back to the
+    code counts as setting one, so it gives up a waiting area; an undone
+    setting does not count.
+  - *Rejections.* Their features become the rebuilt ones, also one that
+    another old feature was matched to. An unpinned pull request that landed
+    where it was rejected from is to be placed again, and one waiting to be
+    placed again still is, even when the feature it was rejected from is gone.
+    Two features a person holds apart, or a feature and the one a pull
+    request rejected from it is pinned in, that would be the same rebuilt
+    feature are not: the one it does not continue is made again, with its
+    pinned pull requests, or without any with all it has there. When it
+    continues neither, the one with pinned pull requests is made again, also
+    when it has more there, and without any the one with fewer there; of two
+    with pinned pull requests, both are. Pinned pull requests do not follow
+    either when any pull request of one feature was rejected from the other.
+  - *Not carried.* Rejections whose feature is gone; text and an area of a
+    feature without pull requests, or given up. No feature is made for them.
+  - *Record.* One `carried_over` record by `code` lists the `features` with
+    something a person set (`from`, `feature`, `title`, `created` when made
+    again, `pull_requests` pinned or split off, `fields`, `area_override`;
+    several have one `feature` when pinned pull requests followed into it, or
+    when text or an area that waited, listed `from` the feature it waited on,
+    was put on it), the pull requests pinned in none (`no_feature`), the
+    `rejections`, with the titles of the features they name (`title`,
+    `item_title`), and what was `not_carried`, each with a `reason` and
+    `waiting` for what a later rebuild tries again, which only the first record
+    lists. There is none when there is nothing to tell.
+  - *Links and responses.* `feature.carried_from` names the old feature each
+    match is of, and `feature.carried_into`, on an old feature, the rebuilt
+    one its pinned pull requests followed into. A link to it, and a response
+    to a record of a pull request's placement, of a set area or of a feature
+    that moved, follow it over any number of rebuilds and merges. One that
+    followed was merged into another: its link says so, and a setting of its
+    area cannot be undone. Text that waited and is carried to another old
+    feature's match leaves that one's lineage, so a link to its own old
+    feature stays archived. A merge or a split before a rebuild cannot be
+    undone after it.
 - **Stopping.** A build stops before a call that cannot be made
   (`disabled` or a backend reason; `failed` for a store error), when a fetch
   cannot sign in to the remote because the credential needs a key passphrase
@@ -884,7 +1619,7 @@ paths as a build does.
   (read-only), the history digest of the pull requests a build places:
   titles, branches and paths, no descriptions.
 - It runs as a review's agent task (`generate.RunTask`): the published
-  prompt `feature-discover-public-v1`, the discovery schema and the
+  prompt `feature-discover-public-v1` (with a Linear note when its history names issues), the discovery schema and the
   taxonomy's bounds as its check, and a review run's budgets: the
   configuration's run timeout, calls and tokens (by default 45 minutes, 40
   calls and 2,000,000 tokens), 3 provider attempts and 2 repairs, whatever
@@ -902,12 +1637,40 @@ paths as a build does.
   re-links under newer rules that could not read every commit range.
 - `session_commit`: each session linked to a commit, with the method and
   confidence.
+- `pull_request_issue`, `linear_project`, `pull_issue_read`: each pull
+  request's linked Linear issues in order, their projects, and when each
+  pull request's issues were last read and at which `updated_at`
+  ("Linear issues"). They stay on this computer.
 - `feature_judgment`, `feature_decision`, `feature_reconcile`,
   `feature_scope_target`: local source/decision
   context, durable semantic answers and prompt-aware reconciliation checks.
 - `feature_version`, `feature`, `feature_pull`, `feature_session`,
   `feature_settle`, `pr_summary`, `feature_consolidation`: the tables
-  placement, text, consolidation and a build write.
+  placement, text, consolidation and a build write. `feature_footprint`:
+  each feature's footprint, derived from them (see "Footprints").
+- `feature_area`, `feature_area_change`, `feature_area_state`: the areas,
+  the change records of areas and features (a response's `responds_to`,
+  the record it answers; `unsure`, a model placement a check counts
+  against and none supports) and when their paths were checked and last
+  suggested, per repository; `feature_area_member`: each feature's areas,
+  per version (see "Areas").
+- `feature.pinned_json`, `feature.area_override`, `feature_pull_pin`,
+  `feature_rejection`: the fields of a feature a person set (`title`,
+  `description`); the area they set for it, `""` for its code's; a person's
+  pin of a pull request, in the feature its `feature_pull` row names or,
+  without one, in none (a person's placement is `assigned_by` `person`);
+  and the features a person said an item does not belong in (`kind`
+  `pull`, a pull request; `feature`, a feature; `area`, paths and areas),
+  with who, when, the feature it ended in, their note and whether it is
+  to be placed again. Placement, text and consolidation respect them (see
+  "Placement", "Feature text" and "Consolidation"); no model call and no
+  API answer reads the note. They are per feature version, and a rebuild
+  carries them into its new version. `feature.carried_from`: the feature of
+  the version before that a feature was carried over from;
+  `feature.carried_into`: the feature of the next version its pinned pull
+  requests followed into, when it was carried over to none of its own;
+  `feature.waiting_json`: the fields a person set (`title`, `description`,
+  `area`) that no rebuilt feature could take yet (see "Carry-over").
 - `feature_build_state`: adaptive protocol/version, sequence and durable pinned
   catalog, source context, evidence, scopes, selections, assignments and pending
   request. `feature_scope`: stable scope identities and definitions retained
@@ -919,9 +1682,19 @@ paths as a build does.
   place that chooses the version a stage uses (the live stages' current
   one, made when first needed, and a build's building one).
 
-These rows are not pruned. Only placement, text, consolidation and a build
-write features, except `SeedSample`, which fills a store of the tour's sample
+These rows are not pruned. Only placement, text, consolidation, a build
+and people's edits and responses (Timeline API) write features, except `SeedSample`, which fills a store of the tour's sample
 project (`internal/sampleapp`) as a build would have left it.
+
+## Repository layout
+
+The feature areas read a repository's layout (the `maps` package's rules)
+at its clone's default branch (`refs/remotes/<remote>/HEAD`, else `HEAD`),
+so switching branches changes no input: every text file's line count
+(`gitlocal.LineCounts`, one `git grep -c` over the commit) placed in
+packages by `maps.NewLayout`, generated and vendored files left out.
+`MapLayouts`, which the daemon shares between the feature worker and the
+Timeline, counts a repository's layout once per commit.
 
 ## Session scope signals
 
@@ -1322,9 +2095,9 @@ no model call.
   issue scopers cut one, into the fewest even parts of consecutive numbers,
   titled "(1 of 2)" and so on.
 - **Text.** The kind is `feature`; the title is the feature's (else
-  "Unnamed feature" while its text is not written) and the intent its
-  description, cut as a Linear issue's is (else "The open work of the
-  feature …").
+  "Untitled work" while its text is not written) and the intent its
+  description, cut as a Linear issue's is (else "The open work of
+  …").
 - **Identity.** A unit keeps the ID of the current unit, else of the
   removed one, it shares most pull requests with, so each part of a cut
   feature keeps its own. A unit sharing none takes the ID of one whose pull
@@ -1424,13 +2197,15 @@ people or models wrote in it is quoted.
 `Timeline` serves the app's Timeline page under `/api/timeline/`, mounted in
 the local API behind its authentication, in the view models of the review
 viewer's decision log (`oss/viewer/src/decision-log.ts`). It reads the store
-and never writes it. As the review index does, the feature lists and their
+and writes only people's area and feature edits and their responses to
+change records. As the review index does, the feature lists and their
 people share one snapshot of each repository's features, built once and kept
 until the repository's `timeline_revision` moves (a write, by any
 connection or process, to a row or column the snapshot reads; writes
 elsewhere in `app.sqlite` do not count), the user's identity is read again,
-or it is 30 seconds old (a bound for what the revision does not cover); a
-search builds its own. Each repository builds under its own lock, so one
+or it is 30 seconds old (a bound for what the revision does not cover). A
+search reads only the ids of the features it matches and lists them from
+that snapshot. Each repository builds under its own lock, so one
 repository's build does not wait for another's; their queries still share the
 store's one connection and take turns on it.
 
@@ -1445,7 +2220,7 @@ store's one connection and take turns on it.
   a detail is found in any of them, and is a 404 in another. Every row and
   detail names its repository, `{"id","full_name"}`, both the registry's
   name.
-- **`GET /features?repository=&q=&person=&file=&from=&to=&status=&cursor=&limit=`**: the
+- **`GET /features?repository=&q=&person=&file=&from=&to=&status=&view=&sort=&cursor=&limit=`**: the
   repositories' features of their current versions not merged into
   another, merged in one order: by last activity (else creation) newest
   first, then id, 50 a page (`limit`, at most 500). `cursor` is the last
@@ -1458,25 +2233,162 @@ store's one connection and take turns on it.
   hosted) filter before paging. A row has its title and
   description (null while none is written; `summary_pending` while it is
   behind its members), the status (`features.DeriveStatus` over its pull
-  requests), the first and last activity (its pull requests' opening and
-  last update and its decisions' times), `people` (the user, when it has a
+  requests and their Linear issues, "Linear issues"), `issue_keys` (the
+  keys of those issues, newest pull request first), the first and last
+  activity (its pull requests' opening and last update and its decisions' times), `people` (the user, when it has a
   session or a pull request they opened, then its other pull requests'
   authors not opened by a bot, by login), the counts of pull requests, sessions (the
   repository's captured sessions linked to its pull requests' commits, or in
   it on their own) and decisions, and
   its key decisions, read as the text names them (`currentKeys`). A
-  session's decisions are attributed as the feature's text attributes them
-  (`features.Attributor`), each to one feature and, within it, to the pull
-  request `Attributor.PullRequest` chooses.
-- **`GET /features/{id}`**: the row with `digest`, its pull requests newest
-  first (state, draft, merged, the latest saved review's state against the
+  session's decisions are shown where their stored placements put them, each
+  under at most one feature and, within it, at most one of its pull requests
+  (see "Semantic decision attribution").
+  A row also has `key_count` and `other_count`, its key decisions (below)
+  and the rest that no later decision superseded, and `top_key_decision`:
+  of its key decisions the newest its text names, else the newest; null
+  without one.
+  `view` keeps one view of the directory, against now: `in_progress` and
+  `abandoned` by status (stale work in progress stays in progress),
+  `changed_week` last active (else created) at or after 7 days ago,
+  `shipped_recent` shipped with its last pull request merged at or after 30
+  days ago, and `older` (shown as "Shipped earlier") shipped and merged
+  before then; absent or `all` keeps every feature. `sort` is `recent` (the
+  order above, the default), `key` (most key decisions first) or `title`
+  (without case, untitled last), ties in the recent order; `order` in the
+  answer is `newest`, `key` or `title`. Both apply after the filters and
+  before paging. Of `key` and `title` the cursor also holds the value the
+  row is ordered by, so a page follows on from its place whatever left the
+  list. Another value of either is a 400.
+- **`GET /features/{id}`**: the row with `digest`, `area_id` (its home, `""`
+  for none) and `area_set_by_person` (whether a person set that area, false
+  while it is the code's because the one set is retired), its pull requests newest
+  first (state, draft, merged, when it was opened and merged, `opened_at`
+  and `merged_at`, the latest saved review's state against the
   head and its summary, else the generated one, and the decisions shown
-  under each) and its sessions: those in it on their own, and any whose
+  under each, and its linked Linear issues' `key`, `title`, `url`, `state`
+  and `named` as `issues`), `issues`, every issue its pull requests name,
+  once: those one is for (`named`, in its branch or title) first, then those
+  only mentioned in a description, and its sessions:
+  those in it on their own, and any whose
   attributed decisions fall under none of its pull requests. The id is
   resolved by `Store.ResolveFeature`: a feature merged into another answers
-  with the survivor's detail, one of a retired version `{"archived": true}`,
+  with the survivor's detail, one a rebuild carried over with the rebuilt
+  feature's and `rebuilt: true` (not once either was merged into another, as
+  by a rebuild its pinned pull requests followed), another of a retired
+  version `{"archived": true}`,
   and one of a version being built, or a chain of merges too long to follow
-  (`ErrMergeChain`), is not found.
+  (`ErrMergeChain`), is not found. `footprint` is its footprint (see
+  "Footprints"): `weight`, the total; `file_count`; `folders`, the files
+  grouped by the folder they are in, each with its `weight` and `files`;
+  and `files`, the 100 heaviest, each with its `weight` and
+  `pull_requests`; both heaviest first. `related` lists up
+  to 6 features sharing its files (`id`, `title`, `shared_weight`,
+  `shared_files`), most shared first. Both are empty until its version's
+  footprints are derived.
+- **`GET /areas?repository=&branch=`** (exactly one): the repository's
+  areas (see "Areas") for its current version, viewed from `branch` (the
+  default branch when empty or not one of `branches`): `areas`, the active
+  ones by name, each with its `paths`, `pinned` fields, `weight` (the
+  feature work its paths hold), `features` (those whose primary area it is)
+  and `secondary`, each `{id, title, share, area_set_by_person}` by share
+  (the last true for a primary area a person set for the feature), and `elsewhere`, its
+  paths the branch lacks, each `{path, branches}`; with nesting (see
+  "Nesting") in pre-order, siblings by name, each with `parent_id` when it
+  has one (as the nesting reads it: none under a retired area or in a
+  loop), `depth` (0 at the top), `tree_count`, the features homed at or below
+  it, and `tree_weight`, the feature work at or below it; `retired`, with
+  `merged_into`; `unmapped`: the `weight` and `share` of the feature work
+  under no area on the branch, the `features` in no area with a file on it,
+  and up to 50 `folders` holding that work, heaviest first;
+  `not_on_branch`, the same of the work and features under no area the
+  branch lacks; `default_branch`; `branch`, the one viewed (`""` for the
+  default); and `branches`, those with an open pull request (`{name, pull,
+  title, fork}`, newest first; a fork's is its pull request's own,
+  `<branch> (#N)`), then the clone's recent local ones without one that
+  have commits the default branch lacks (`{name}`), the last committed to
+  first.
+- **`GET /areas/features?repository=&per=&open=`**: the area tree, under
+  `/features`' filters, view and sort (`sort=share` orders each area's
+  features by the share of their code it holds): `groups`, each
+  repository's areas by their features (`features` of `/areas`), most
+  first, heaviest first on a tie, whatever the filters keep, so the order
+  holds while a search is typed; then its features under no area (no `area_id`; a repository without areas has
+  only this group); then, when any, those under no area the branch viewed
+  (`branch=`, as `/areas` reads it) lacks and another holds
+  (`not_on_branch`). Each group has its `repository`, `area_id`, `count` (the
+  features the filters keep) and its first `per` `features` (5 by default, 1 to 500) as
+  `/features` lists them; with nesting, areas come in pre-order, siblings
+  by the features at or below them (`tree_count` of `/areas`), most first,
+  heaviest (`tree_weight`) on a tie, then by name, and each area's group has its
+  `parent_id`, `depth` and `total`, the features the filters keep at or
+  below it, while `count` and `features` stay its own; a group named by `open` (its area id, or
+  `none:owner/name`, `pending:owner/name` for the last) lists up to 500 for
+  each time it is named, so naming it again reads 500 more.
+- **`GET /areas/changes?repository=&before=&limit=&filter=`**: the change
+  records of areas and features (`id`, `at`, `kind`, `actor`, `login`,
+  `prompt_version`, `model`, `area_id`, `reason`, `detail`, `unsure` when
+  true, and a response's `responds_to`), newest first by `at` then `id`, at
+  most `limit` (1 to 500, 100 by default), those after the record whose `id`
+  is `before`. `filter=new` keeps only the creations of the last 14 days people
+  did not make: the model's (`create`, `feature_started`, `feature_split`) and
+  the areas seeded from a history build. `filter=unsure` keeps the unsure
+  placements that still need an answer (see "Placement evidence"). Any other
+  filter is a 400. A page shorter than `limit` is the last, and `before`
+  may be a record that has left the filter since. A response is not listed on
+  its own: each record carries the `responses` answering it, oldest first.
+- **`POST /areas/changes/{id}/respond`** `{action, target, retry, note}`:
+  a person's response to the record (see "Responses" under "Areas"):
+  `action` is `keep`, `move`, `undo` or `wrong`; `target`, for `move` and
+  `wrong`, a feature id, `new` or `none` for a pull request's placement,
+  an area id for an area's change or a feature the code moved; `retry`, on `wrong` instead of a target,
+  asks the model to place the pull request again; `note`, on `wrong`, at
+  most 2,000 characters, is stored with the rejection and never answered.
+  It answers `{change}`, the record with its `responses`. A record not
+  found, or of a repository the Timeline does not serve, is a 404; a
+  response that cannot be made a 400, and one whose record's result
+  changed since a 409, each with a JSON `message` saying why. A response
+  that moves pull requests places their sessions' decisions again (see
+  "Semantic decision attribution"), then calls `Timeline.Changed`, as every
+  response made does, and a retry `Timeline.Wake`, which the
+  daemon wires to the feature log's wake.
+- **`PATCH /features/{id}`** `{title, description, area_id}` (each
+  optional; one absent or `null` changes nothing): a
+  person's rename, description and area of the feature (followed to the one it
+  was merged into), each changed field pinned and a record
+  (`feature_renamed`, `feature_described`, `feature_area_set`) under the
+  user's login, as area edits name them, all made or none. `area_id` is an
+  active area of the repository, otherwise a 400; `""` gives the feature back
+  the area of its code (see "Set areas"). A title is 1 to 120 characters, a description at most
+  1,000; otherwise a 400 with a JSON `message`. A feature not found, of a
+  retired version or of a repository not served is a 404. It answers
+  `{id, title, description, pinned, area_id, area_set_by_person}` (the last two
+  as `GET /features/{id}`), or `{id, deleted: true}` for a feature without
+  members that only its set area kept, and calls `Timeline.Changed`.
+- **Area edits**, each a person's change record under the user's login, or
+  without one the name (else the address) the clones' git identity gives
+  (JSON bodies, each with an optional `reason`; an empty body is `{}`):
+  each answers `{area, unknown_paths, elsewhere, taken}`, the area it made
+  or null; of the paths given that the branch the edit names (`?branch=`,
+  as `/areas` reads it) lacks, when the clone is available, those other
+  branches hold (`elsewhere`, `{path, branches}`) and those none does
+  (`unknown_paths`); and `taken`, each path given that another active area
+  held, at or above it, before the edit (`{path, from}`, `from` that area's name;
+  a restore, the area's own paths). `POST /areas?repository=` `{name,
+  description, paths, parent_id}`; `PATCH /areas/{id}` `{name, description, add_paths, remove_paths, parent_id}`; `POST
+  /areas/{id}/merge` `{into}`; `POST /areas/{id}/split` `{name,
+  description, paths, parent_id}`, each path the area's own or one under it; `POST
+  /areas/{id}/retire`; `POST /areas/{id}/restore`, of a retired area. An
+  area not active is a 404 (for a restore, one that is not retired a 400), an
+  invalid edit, such as a name another active area has, a 400 whose JSON
+  `message` says why as a sentence, as for a `parent_id` that is not an
+  active area, the area itself or one inside it ("Billing is inside
+  Invoices"). `parent_id` is the area to sit in, `""` for the top level;
+  left out or `null`, a `PATCH` leaves where the area sits as it is, a new
+  area is top-level and a split sits beside the area split (see
+  "Nesting"). The create and split records' detail has the `parent`. A path
+  both added and removed, as when respelled, stays. An edit made calls `Timeline.Changed`, which the
+  daemon publishes as the `timeline` event, so open pages read again.
 - **`GET /build?repository=`** (exactly one): `building`, the repository's first build in
   progress (its `building` version: pull requests `placed` of `total`, why
   it `stopped`, `""` while it may go on, and `spent_usd` over all its
@@ -1484,13 +2396,15 @@ store's one connection and take turns on it.
   has a feature not merged into another; and `current_since`, when it
   became current (null without one). A building version's features are
   not listed until it is current.
-- **`GET /decisions?repository=&q=&person=&file=&who=&category=&superseded=&from=&to=&cursor=&limit=`**:
+- **`GET /decisions?repository=&q=&person=&file=&who=&category=&superseded=&importance=&from=&to=&cursor=&limit=`**:
   the current decisions of the repositories' captured sessions, newest first
   and then by id, paged as features are, with `coverage`, summed over the
   repositories: their sessions extracted, skipped by reason, and being read
   (a capture attempt pending). `file` is the path or anything
   under it; `who` and `category` repeat or are comma separated; superseded
-  decisions show only with `superseded=1` (or `true`). On both lists `from`
+  decisions show only with `superseded=1` (or `true`). Each says whether it
+  is `key`; `importance=key` keeps only key ones (absent or `all` every one,
+  another value is a 400). On both lists `from`
   (inclusive) and `to` (exclusive) are RFC 3339 times or dates, a date
   being the local day's start; another value is a 400.
 - **`GET /files?repository=&prefix=&limit=`**: `files`, the paths the
@@ -1502,8 +2416,10 @@ store's one connection and take turns on it.
   (`limit`, at most 50).
 - **`GET /decisions/{id}`**: its session (`<agent>:<id>`, as the app's
   session page names it, branch and person), the session's current
-  decisions (summary, category, who, rejected alternative, files, turns)
-  and the pull requests its linked commits are in. A decision a later
+  decisions (summary, category, who, rejected alternative, rationale,
+  `key`, files, turns)
+  and the pull requests its linked commits are in, each with its linked
+  Linear `issues` (`key`, `title`, `url`). A decision a later
   capture replaced (obsolete, kept for good) still opens, as on the hosted
   Timeline: with the decisions replaced with it and `replaced: true`. `turns` are
   the human prompts the decisions cite (`ordinal`, `triggered_at`, `text`),
@@ -1515,7 +2431,7 @@ store's one connection and take turns on it.
   prompts are kept by its transcript's version (`Location.Version`), the 16
   sessions last read. When the transcript is no longer on this computer,
   cannot be read, or its files are over capture's `MaxTranscriptBytes`, `prompts_withheld` is true and `turns` empty. No
-  rationale or evidence is served.
+  evidence is served.
 - **`GET /sessions/{agent}:{id}/transcript`**: a captured session's
   transcript, as `GET /api/live-sessions/{agent}/{id}/transcript` answers
   it, whether the tracker still lists the session or it ended long ago
@@ -1527,7 +2443,8 @@ store's one connection and take turns on it.
 SQLite FTS5 (the `unicode61` tokenizer, diacritics folded, no stemming, so
 a prefix matches as typed): a decision's title and summary; a feature's
 title, description and digest or a pull request's title, or a pull
-request's number. The index (`decision_search`, `feature_search`,
+request's number, or the key of a Linear issue one of its pull requests
+names, whole, ignoring case and leading zeros (`demo-012` is `DEMO-12`). The index (`decision_search`, `feature_search`,
 `pull_search`) is kept by triggers on those tables and built from the rows
 already stored when a store without it is opened.
 
@@ -1549,26 +2466,40 @@ pull request's author is named by their login's address.
 - **`GET /features/people?repository=`**: `people`, everyone among the
   repositories' features' people with `feature_count`, most first, then by
   address.
+- **`GET /facets?repository=&q=&person=&file=&from=&to=&status=&view=`**:
+  the counts beside the features directory, under the same filters as
+  `/features`: `views`, each view's count (`all` and the five above) under
+  every filter but `view`, `people`, as `/features/people`, under every
+  filter but `person`, and `repositories`, All's count by repository (those
+  with none left out). Picking a person changes the view counts and picking
+  a view the people's.
 - `person=` (an address, any case) on `/features` keeps the features that
   person is among the people of: the user (by any of their addresses) those
   with their sessions or pull requests, anyone else those with a pull
   request they opened. On `/decisions` the user keeps every decision, anyone
   else none.
 
-A request reads its features' sessions' current decisions and links in a
-few set queries (`Store.Current` and `SessionLinks` read the same way), a
+A decision is **key** when its stored placement
+(`feature_decision.key_eligible`, see "Semantic decision attribution") marked
+it for the feature it is shown under, and no later decision
+superseded it. The decisions list, a decision's detail and a feature's list
+row and detail read it from the same rows, so they agree; a decision
+under no listed feature is not key. A feature's detail sends each decision's
+`rationale` (left out without one). No read runs a model.
+
+A request reads its features' pull requests, sessions and placed decisions in a
+few set queries, and pull requests' paths only for `file=`; a
 feature's detail only that feature's, and opens each repository's clone at
 most once (`LocalClones`): its git identity and its review store are each
 read at most once.
 
 `Changed` is called by the capturer once a capture's call is recorded as
 pending, by the capture scheduler after a capture that saved decisions,
-recorded a skip or settled an attempt, and by the feature worker once a
+recorded a skip or settled an attempt, by the feature worker once a
 repository's pass, consolidation included, listed pull requests, linked
 sessions, placed an item, wrote a feature's text, or merged or split a
-feature. The daemon publishes a `timeline` event on
-the app's event stream then, at most once a second, and after a settings
-change.
+feature. The daemon publishes a `timeline` event on the app's event stream
+then, at most once a second, and after a settings change.
 
 ## Verification
 

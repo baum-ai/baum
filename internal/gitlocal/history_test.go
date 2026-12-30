@@ -3,6 +3,7 @@ package gitlocal
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -225,6 +226,49 @@ func TestFirstParentLogListsWhatLandedOnTheBranch(t *testing.T) {
 		t.Fatalf("%v %+v", shas, got)
 	}
 	if _, _, err := r.FirstParentLog(ctx, merge, time.Time{}, time.Now(), 0); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal(err)
+	}
+}
+
+// LineCounts counts each text file's lines at a commit and leaves binary
+// files out.
+func TestLineCounts(t *testing.T) {
+	f := newHistoryFixture(t)
+	write(t, f.dir, "dir/c.go", "package c\n\nfunc C() {}\n", 0o644)
+	write(t, f.dir, "image.png", "\x89PNG\x00\x01\n", 0o644)
+	c5 := commit(t, f.dir, "more files")
+	r := open(t, f.dir, Options{})
+	ctx := context.Background()
+	counts, err := r.LineCounts(ctx, c5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]int{"b.txt": 3, "dir/c.go": 3}; !maps.Equal(counts, want) {
+		t.Fatalf("counts = %v", counts)
+	}
+	if _, err := r.LineCounts(ctx, "HEAD"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal(err)
+	}
+	if _, err := r.LineCounts(ctx, strings.Repeat("a", 40)); !errors.Is(err, ErrObjectNotFound) {
+		t.Fatal(err)
+	}
+}
+
+// DefaultBranchCommit reads refs/remotes/<remote>/HEAD, and is empty
+// without it.
+func TestDefaultBranchCommit(t *testing.T) {
+	f := newHistoryFixture(t)
+	r := open(t, f.dir, Options{})
+	ctx := context.Background()
+	if got, err := r.DefaultBranchCommit(ctx, "origin"); err != nil || got != "" {
+		t.Fatal(got, err)
+	}
+	git(t, f.dir, "update-ref", "refs/remotes/origin/main", f.c2)
+	git(t, f.dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	if got, err := r.DefaultBranchCommit(ctx, "origin"); err != nil || got != f.c2 {
+		t.Fatal(got, err)
+	}
+	if _, err := r.DefaultBranchCommit(ctx, "--all"); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal(err)
 	}
 }

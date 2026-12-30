@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS feature_scope(
 CREATE INDEX IF NOT EXISTS feature_scope_version ON feature_scope(version_id, repository);
 CREATE UNIQUE INDEX IF NOT EXISTS feature_version_active_building ON feature_version(repository) WHERE state IN ('building','building_adaptive');`
 
-var errBuildConcurrent = errors.New("feature build changed concurrently; resume from its saved checkpoint")
+var errBuildConcurrent = errors.New("another build changed the saved progress; resume from its checkpoint")
 var errWorkflowMismatch = errors.New("an existing build uses a different workflow; explicitly resume that workflow before starting another")
 
 // FeatureScope keeps source-derived purpose and boundaries after members join.
@@ -289,14 +289,17 @@ func (s *Store) saveAdaptive(ctx context.Context, version int64, repository stri
 		if _, err := tx.ExecContext(ctx, `DELETE FROM feature WHERE version_id=? AND NOT EXISTS(SELECT 1 FROM feature_pull fp WHERE fp.feature_id=feature.id) AND NOT EXISTS(SELECT 1 FROM feature_session fs WHERE fs.feature_id=feature.id)`, version); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE feature_version SET state=? WHERE repository=? AND state=?`, VersionRetired, repository, VersionCurrent); err != nil {
+		previous, err := retireCurrent(ctx, tx, repository)
+		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE feature_version SET state=?,switched_at=?,stopped='' WHERE id=?`, VersionCurrent, now.UnixMilli(), version); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM feature_consolidation WHERE repository=?`, repository)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM feature_consolidation WHERE repository=?`, repository); err != nil || previous == 0 {
+			return err
+		}
+		return carryOver(ctx, tx, repository, previous, version, now)
 	})
 	if err == nil {
 		a.Sequence++

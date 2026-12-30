@@ -50,9 +50,9 @@ test("the session goals switch turns scope extraction off and on, and stays afte
     await page.reload();
     await expect(page.getByRole("switch", { name: "Extract session goals" })).not.toBeChecked();
     // Capture off stops scope extraction too, so the switch waits for it.
-    await page.getByRole("switch", { name: "Extract decisions and features" }).click();
+    await page.getByRole("switch", { name: "Extract decisions and changes" }).click();
     await expect(page.getByRole("switch", { name: "Extract session goals" })).toBeDisabled();
-    await page.getByRole("switch", { name: "Extract decisions and features" }).click();
+    await page.getByRole("switch", { name: "Extract decisions and changes" }).click();
     const on = saved(page, "/api/settings/decisions", { enabled: true, scope: true });
     await page.getByRole("switch", { name: "Extract session goals" }).click();
     await on;

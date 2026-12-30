@@ -141,7 +141,7 @@ func TestSearchFindsWhatGoToFinds(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v (hits %v)", key, g, want, kinds)
 		}
 	}
-	if dec := got["decision:Retry only idempotent calls"]; dec.Page != PageTimeline || dec.Filters["q"] != "Retry" {
+	if dec := got["decision:Retry only idempotent calls"]; dec.Page != PageFeatures || dec.Filters["q"] != "Retry" {
 		t.Errorf("decision opens %+v", dec)
 	}
 	// Every hit's page feeds link, as the page fields current_page uses.
@@ -244,8 +244,8 @@ func TestLinkBuildsTheAppsAddresses(t *testing.T) {
 		{map[string]any{"page": "inbox", "inbox": "0123456789abcdef0123456789abcdef"}, "?page=inbox&inbox=0123456789abcdef0123456789abcdef"},
 		{map[string]any{"page": "pulls"}, "?page=pulls"},
 		{map[string]any{"page": "pulls", "filters": map[string]string{"filter": "history", "repo": "acme/web"}}, "?page=pulls&filter=history&repo=acme%2Fweb"},
-		{map[string]any{"page": "timeline"}, "?page=timeline&who=human"},
-		{map[string]any{"page": "timeline", "filters": map[string]string{"tab": "all"}}, "?page=timeline&tab=all"},
+		{map[string]any{"page": "features"}, "?page=features"},
+		{map[string]any{"page": "features", "filters": map[string]string{"tab": "all"}}, "?page=features&tab=all"},
 		{map[string]any{"page": "sessions"}, "?page=sessions"},
 		{map[string]any{"page": "analytics", "filters": map[string]string{"days": "30"}}, "?page=analytics&days=30"},
 		{map[string]any{"page": "jobs"}, "?page=jobs"},
@@ -257,7 +257,7 @@ func TestLinkBuildsTheAppsAddresses(t *testing.T) {
 		{map[string]any{"page": "group", "group": "g 1"}, "?group=g+1"},
 		{map[string]any{"page": "session", "session": "claude:s-1"}, "?page=sessions&session=claude%3As-1"},
 		{map[string]any{"page": "job", "job": "j-1"}, "?page=jobs&job=j-1"},
-		{map[string]any{"page": "feature", "feature": "f-1"}, "?page=timeline&feature=f-1"},
+		{map[string]any{"page": "feature", "feature": "f-1"}, "?page=features&feature=f-1"},
 	} {
 		text, failed := data(t, s, token, "link", tt.args)
 		var out struct{ Page, Address string }
@@ -316,7 +316,7 @@ func TestAppHelp(t *testing.T) {
 	if failed || !strings.Contains(whole, "## shortcuts") || !strings.Contains(whole, "## sessions") {
 		t.Fatalf("whole help: %.200s", whole)
 	}
-	for topic, want := range map[string]string{"sessions": "agent sessions", "shortcuts": "`Mod+K`", "Pull_Request": "Earlier questions", "up next": "queue of pull requests", "decision": "choice made"} {
+	for topic, want := range map[string]string{"sessions": "agent sessions", "shortcuts": "`Mod+K`", "Pull_Request": "Earlier questions", "up next": "queue of pull requests", "decision": "choice made", "changes": "The Changes page", "change": "one piece of work"} {
 		text, failed := data(t, s, token, "app_help", map[string]any{"topic": topic})
 		if failed || !strings.Contains(text, want) || strings.Contains(text, "## inbox") {
 			t.Errorf("%s: %.200s", topic, text)
@@ -459,6 +459,30 @@ func appPages(t *testing.T) []string {
 	return pages
 }
 
+// keyedAppPages are PAGES' pages that take a digit: those whose entry does
+// not set unkeyed.
+func keyedAppPages(t *testing.T) []string {
+	t.Helper()
+	_, table, _ := strings.Cut(appSource(t, "pages.ts"), "export const PAGES")
+	table, _, _ = strings.Cut(table, "\n];")
+	starts := regexp.MustCompile(`\{\s*page:\s*"(\w+)"`).FindAllStringSubmatchIndex(table, -1)
+	unkeyed := regexp.MustCompile(`\bunkeyed:\s*true\b`)
+	var pages []string
+	for i, m := range starts {
+		end := len(table)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		if !unkeyed.MatchString(table[m[0]:end]) {
+			pages = append(pages, table[m[2]:m[3]])
+		}
+	}
+	if len(pages) == 0 || len(pages) == len(appPages(t)) && strings.Contains(table, "unkeyed") {
+		t.Fatalf("could not tell the keyed pages from PAGES: %v", pages)
+	}
+	return pages
+}
+
 // shortcutKeys are the keys shortcuts.tsx lists, as the help writes them.
 func shortcutKeys(t *testing.T) []string {
 	t.Helper()
@@ -539,7 +563,7 @@ func TestHelpAndLinkCoverTheAppsSources(t *testing.T) {
 			}
 		}
 	}
-	for _, word := range []string{"inbox", "up next", "group", "review", "fix", "session", "job", "timeline", "decision", "feature", "prompt"} {
+	for _, word := range []string{"inbox", "up next", "group", "review", "fix", "session", "job", "key decision", "decision", "change", "prompt"} {
 		if !strings.Contains(sections["words"], "- **"+word+"**") {
 			t.Errorf("the help does not explain %q", word)
 		}
@@ -571,7 +595,7 @@ func TestLinkFiltersCannotNameTheSubject(t *testing.T) {
 	action, _, revoke := mint(t, s, Consumer{Kind: Action, Repository: "acme/web", PullRequest: 12})
 	defer revoke()
 	for _, key := range []string{"repository", "clone", "pr", "group", "session", "job", "feature", "section", "inbox", "page"} {
-		for _, page := range []string{"inbox", "repositories", "settings", "timeline"} {
+		for _, page := range []string{"inbox", "repositories", "settings", "features"} {
 			args := map[string]any{"page": page, "filters": map[string]string{key: "evil/secrets"}}
 			for who, tok := range map[string]string{"chat": token, "action": action} {
 				if text, failed := data(t, s, tok, "link", args); !failed {
@@ -593,12 +617,12 @@ func TestLinkFiltersCannotNameTheSubject(t *testing.T) {
 	}
 	// A filter that names repositories is another repository to an action.
 	for _, repo := range []string{"evil/secrets", "acme/web,evil/secrets"} {
-		text, failed := data(t, s, action, "link", map[string]any{"page": "timeline", "filters": map[string]string{"repo": repo}})
+		text, failed := data(t, s, action, "link", map[string]any{"page": "features", "filters": map[string]string{"repo": repo}})
 		if !failed || !strings.Contains(text, errOtherRepository.Error()) {
 			t.Errorf("an action linked the timeline of %s: %s", repo, text)
 		}
 	}
-	if text, failed := data(t, s, action, "link", map[string]any{"page": "timeline", "filters": map[string]string{"repo": "acme/web"}}); failed {
+	if text, failed := data(t, s, action, "link", map[string]any{"page": "features", "filters": map[string]string{"repo": "acme/web"}}); failed {
 		t.Errorf("an action's own repository filter: %s", text)
 	}
 	if text, failed := data(t, s, token, "link", map[string]any{"page": "analytics", "filters": map[string]string{"repo": "any/thing"}}); failed {
@@ -702,8 +726,9 @@ func TestHelpHasTheKeysNamedByIdentifiers(t *testing.T) {
 			t.Errorf("the help lacks %s", tt.key)
 		}
 	}
-	// The page keys run to the number of sidebar pages.
-	if want := fmt.Sprintf("`Mod+1` to `Mod+%d`", len(appPages(t))); !strings.Contains(shortcuts, want) {
+	// The page keys run to the number of sidebar pages that take one.
+	keyed := len(keyedAppPages(t))
+	if want := fmt.Sprintf("`Mod+1` to `Mod+%d`", keyed); !strings.Contains(shortcuts, want) {
 		t.Errorf("the help lacks %s", want)
 	}
 	// The pull request tabs' keys are a literal table.

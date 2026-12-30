@@ -172,7 +172,7 @@ func TestTheNewPagesListTheirTools(t *testing.T) {
 		PagePulls:    {"pull_requests", "propose_review", "propose_refresh", "propose_create_group"},
 		PageSessions: {"live_sessions", "live_session_transcript", "agent_requests", "agent_messages", "propose_answer_request", "propose_send_message", "propose_queue_message", "propose_end_session", "propose_focus_session"},
 		PageSession:  {"live_sessions", "live_session_transcript", "agent_requests", "agent_messages", "propose_answer_request", "propose_send_message", "propose_queue_message", "propose_end_session", "propose_focus_session"},
-		PageTimeline: {"decisions", "decision", "features", "feature", "feature_build", "file_history", "timeline_transcript"},
+		PageFeatures: {"decisions", "decision", "features", "feature", "feature_build", "file_history", "timeline_transcript"},
 		PageFeature:  {"decisions", "decision", "features", "feature", "feature_build", "file_history", "timeline_transcript"},
 	}
 	for page, tools := range want {
@@ -509,7 +509,7 @@ func TestTimelineTools(t *testing.T) {
 		return u.Query()
 	}
 	// The page's filters apply to what it lists.
-	setPage(t, s, id, PageContext{Page: PageTimeline, Filters: map[string]string{"repo": "acme/web, other/api", "who": "human", "q": "local", "file": "a.go", "category": "architecture", "tab": "all"}})
+	setPage(t, s, id, PageContext{Page: PageFeatures, Filters: map[string]string{"repo": "acme/web, other/api", "who": "human", "q": "local", "file": "a.go", "category": "architecture", "tab": "all"}})
 	text, failed := data(t, s, token, "decisions", nil)
 	if failed || !strings.Contains(text, `"summary":"Keep it local"`) || !strings.Contains(text, `"next_cursor":"1|d1"`) {
 		t.Fatalf("decisions: %v %s", failed, text)
@@ -534,7 +534,7 @@ func TestTimelineTools(t *testing.T) {
 		t.Errorf("who robot: %v %s", failed, text)
 	}
 	// Hiding the agents' own decisions, as the page's address does.
-	setPage(t, s, id, PageContext{Page: PageTimeline, Filters: map[string]string{"agent": "hide"}})
+	setPage(t, s, id, PageContext{Page: PageFeatures, Filters: map[string]string{"agent": "hide"}})
 	data(t, s, token, "decisions", nil)
 	if query().Get("who") != "human,agent_proposed_human_approved" {
 		t.Errorf("hidden agents: %v", query())
@@ -587,7 +587,7 @@ func TestTimelineTools(t *testing.T) {
 		t.Errorf("limit 51: %v %s", failed, text)
 	}
 	// Without a page and a repository, the build has none to read.
-	setPage(t, s, id, PageContext{Page: PageTimeline})
+	setPage(t, s, id, PageContext{Page: PageFeatures})
 	if text, failed := data(t, s, token, "feature_build", nil); !failed || !strings.Contains(text, "name a repository") {
 		t.Errorf("build without a repository: %v %s", failed, text)
 	}

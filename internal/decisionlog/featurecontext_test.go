@@ -83,7 +83,7 @@ func TestLiveTaskRetainsSourceScopesAndIncomingRevision(t *testing.T) {
 	for _, id := range []string{"reserved", "survivor"} {
 		expected[id] = int64(f.membership(id))
 	}
-	if done, err := f.store.mergeFeature(ctx, version, repo, "survivor", "reserved", expected, f.clock.now); err != nil || !done {
+	if done, err := f.store.mergeFeature(ctx, version, repo, "survivor", "reserved", expected, AreaChange{}, f.clock.now); err != nil || !done {
 		t.Fatalf("merge %v %v", done, err)
 	}
 	candidates, err := f.store.candidateFeatures(ctx, version, repo, time.Time{}, "")

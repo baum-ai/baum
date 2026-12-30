@@ -251,6 +251,8 @@ type plannedSplit struct {
 	// checked records the feature as checked: kept whole or too large.
 	checked bool
 	source  *SourceContext
+	// who is the split call's model, for the change record.
+	who AreaChange
 }
 
 // consolidate makes one pass over the run's version (README.md,
@@ -297,14 +299,24 @@ func (r *featureRun) consolidate(ctx context.Context, gated bool) (ConsolidateRe
 
 	// The merge call.
 	var groups []consolidate.Group
+	var merger AreaChange
 	if len(found) >= 2 {
 		inputs := make([]consolidate.Feature, len(found))
 		index := map[string]int{}
 		for i, f := range found {
 			index[f.ID] = i
 		}
+		pulls := make([][]int, len(found))
+		for i, f := range found {
+			pulls[i] = pullNumbers(f.pulls, func(p consolidationPull) int { return p.Number })
+		}
+		linear, err := r.w.Store.linearContext(ctx, r.repository, slices.Concat(pulls...))
+		if err != nil {
+			return report, err
+		}
 		for i, f := range found {
 			inputs[i] = consolidate.Feature{Title: f.Title, Description: f.Description, Digest: f.Digest, Paths: f.Paths, Sessions: f.sessions}
+			inputs[i].Issues, inputs[i].Projects = linear.keys(pulls[i], nil)
 			for _, p := range f.pulls {
 				inputs[i].PullRequests = append(inputs[i].PullRequests, consolidate.PullRequestTitle{
 					Number: int32(p.Number), Title: p.Title, Summary: r.reviewSummary(ctx, p.Number)})
@@ -317,7 +329,11 @@ func (r *featureRun) consolidate(ctx context.Context, gated bool) (ConsolidateRe
 		if err != nil {
 			return report, err
 		}
-		request, err := consolidate.Public.Request(ConsolidateVersion, consolidate.Merge, rendered.Input, FeatureConsolidateOutputTokens)
+		version := ConsolidateVersion
+		if linear.shown() {
+			version = ConsolidateLinearVersion
+		}
+		request, err := consolidate.Public.Request(version, consolidate.Merge, rendered.Input, FeatureConsolidateOutputTokens)
 		if err != nil {
 			return report, err
 		}
@@ -347,21 +363,27 @@ func (r *featureRun) consolidate(ctx context.Context, gated bool) (ConsolidateRe
 			return r.consolidationFailed(ctx, report, fingerprint, 1, err)
 		}
 		report.InvalidMerges = dropped
+		merger = AreaChange{Actor: ActorModel, PromptVersion: version, Model: result.Model}
 		// The split hold: a duplicate that would undo a recent split, of the
-		// survivor or of a duplicate kept before it, is dropped.
+		// survivor or of a duplicate kept before it, is dropped, as is one a
+		// person's choices hold apart from the survivor.
 		kept := groups[:0]
 		for _, g := range groups {
 			members := []int{g.Survivor}
 			var duplicates []int
 			for _, d := range g.Duplicates {
-				if slices.ContainsFunc(members, func(m int) bool { return heldApart(found[m], found[d], r.now) }) {
+				held, err := mergeHeld(ctx, s.db, r.version, found[g.Survivor].ID, found[d].ID)
+				if err != nil {
+					return report, err
+				}
+				if held || slices.ContainsFunc(members, func(m int) bool { return heldApart(found[m], found[d], r.now) }) {
 					report.HeldMerges++
 					continue
 				}
 				members, duplicates = append(members, d), append(duplicates, d)
 			}
 			if len(duplicates) > 0 {
-				kept = append(kept, consolidate.Group{Survivor: g.Survivor, Duplicates: duplicates})
+				kept = append(kept, consolidate.Group{Survivor: g.Survivor, Duplicates: duplicates, Reason: g.Reason})
 			}
 		}
 		groups = kept
@@ -410,9 +432,13 @@ func (r *featureRun) consolidate(ctx context.Context, gated bool) (ConsolidateRe
 		}
 		f, pulls := found[i], after[i]
 		input := consolidate.SplitInput{Title: f.Title, Description: f.Description}
+		linear, err := r.w.Store.linearContext(ctx, r.repository, pullNumbers(pulls, func(p consolidationPull) int { return p.Number }))
+		if err != nil {
+			return report, err
+		}
 		for _, p := range pulls {
 			input.PullRequests = append(input.PullRequests, consolidate.PullRequest{Number: int32(p.Number), Title: p.Title, Body: p.Body,
-				Summary: r.reviewSummary(ctx, p.Number), State: p.State, OpenedAt: p.Opened, Paths: p.Paths})
+				Summary: r.reviewSummary(ctx, p.Number), State: p.State, OpenedAt: p.Opened, Paths: p.Paths, Issues: linear.issues[p.Number]})
 		}
 		rendered, err := consolidate.RenderSplit(input, consolidate.DefaultMaxInputBytes)
 		if errors.Is(err, consolidate.ErrTooLarge) {
@@ -426,7 +452,11 @@ func (r *featureRun) consolidate(ctx context.Context, gated bool) (ConsolidateRe
 		if err != nil {
 			return report, err
 		}
-		request, err := consolidate.Public.Request(ConsolidateVersion, consolidate.Split, rendered.Input, FeatureConsolidateOutputTokens)
+		version := ConsolidateVersion
+		if linear.shown() {
+			version = ConsolidateLinearVersion
+		}
+		request, err := consolidate.Public.Request(version, consolidate.Split, rendered.Input, FeatureConsolidateOutputTokens)
 		if err != nil {
 			return report, err
 		}
@@ -468,7 +498,13 @@ func (r *featureRun) consolidate(ctx context.Context, gated bool) (ConsolidateRe
 			r.w.logger().Warn("feature log: split not made", "repository", r.repository, "error", err)
 			continue
 		}
-		planned := plannedSplit{feature: f, pulls: pulls, checked: len(partition.Parts) == 1, source: result.Source}
+		pinned, err := pinnedPulls(ctx, s.db, r.version, r.repository)
+		if err != nil {
+			return report, err
+		}
+		partition = keepPinned(partition, pulls, pinned)
+		planned := plannedSplit{feature: f, pulls: pulls, checked: len(partition.Parts) == 1, source: result.Source,
+			who: AreaChange{Actor: ActorModel, PromptVersion: version, Model: result.Model}}
 		if planned.checked {
 			report.KeptWhole++
 		} else {
@@ -491,8 +527,10 @@ func (r *featureRun) consolidate(ctx context.Context, gated bool) (ConsolidateRe
 		expected[f.ID] = f.membership
 	}
 	for _, g := range groups {
+		who := merger
+		who.Reason = g.Reason
 		for _, d := range g.Duplicates {
-			done, err := s.mergeFeature(write, r.version, r.repository, found[g.Survivor].ID, found[d].ID, expected, r.now)
+			done, err := s.mergeFeature(write, r.version, r.repository, found[g.Survivor].ID, found[d].ID, expected, who, r.now)
 			if err != nil {
 				return r.consolidationFailed(write, report, fingerprint, 0, err)
 			}
@@ -513,7 +551,7 @@ ON CONFLICT(feature_id) DO UPDATE SET prompt_version=excluded.prompt_version,che
 			}
 			continue
 		}
-		created, err := s.splitFeature(write, r.version, r.repository, f.ID, planned.pulls, *planned.parts, expected, r.now, planned.source)
+		created, err := s.splitFeature(write, r.version, r.repository, f.ID, planned.pulls, *planned.parts, expected, planned.who, r.now, planned.source)
 		if err != nil {
 			return r.consolidationFailed(write, report, fingerprint, 0, err)
 		}
@@ -595,8 +633,11 @@ func writable(ctx context.Context, tx *sql.Tx, version int64) (bool, error) {
 // membership versions expected and neither is merged: its pull requests and
 // sessions move to the survivor as consolidation's, it points at the
 // survivor (as do the features merged into it), and a more recent split
-// origin passes to the survivor. It reports whether it merged.
-func (s *Store) mergeFeature(ctx context.Context, version int64, repository, survivor, duplicate string, expected map[string]int64, now time.Time) (bool, error) {
+// origin passes to the survivor. A duplicate holding a pull request or text
+// a person pinned or an area they set that is not also the survivor's, or a
+// pair a person held apart, is not merged. It is a change record by who,
+// with what an undo needs. It reports whether it merged.
+func (s *Store) mergeFeature(ctx context.Context, version int64, repository, survivor, duplicate string, expected map[string]int64, who AreaChange, now time.Time) (bool, error) {
 	done := false
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if live, err := writable(ctx, tx, version); err != nil || !live {
@@ -613,12 +654,57 @@ func (s *Store) mergeFeature(ctx context.Context, version int64, repository, sur
 				return err
 			}
 		}
-		moved, err := collect(scanInt)(tx.QueryContext(ctx, `SELECT number FROM feature_pull WHERE version_id=? AND feature_id=?`, version, duplicate))
+		// The pass checked this before its calls; a person may have changed
+		// it since.
+		if held, err := mergeHeld(ctx, tx, version, survivor, duplicate); err != nil || held {
+			return err
+		}
+		// What an undo needs: each member's assignment and the survivor's
+		// split origin as they were before.
+		type movedPull struct {
+			Number     int    `json:"number"`
+			AssignedBy string `json:"assigned_by"`
+			AssignedAt int64  `json:"assigned_at"`
+		}
+		type movedSession struct {
+			Session    string `json:"session"`
+			AssignedAt int64  `json:"assigned_at"`
+		}
+		pulls, err := collect(func(rows *sql.Rows) (movedPull, error) {
+			var p movedPull
+			return p, rows.Scan(&p.Number, &p.AssignedBy, &p.AssignedAt)
+		})(tx.QueryContext(ctx, `SELECT number, assigned_by, assigned_at FROM feature_pull WHERE version_id=? AND feature_id=? ORDER BY number`, version, duplicate))
 		if err != nil {
 			return err
 		}
+		moved := make([]int, len(pulls))
+		for i, p := range pulls {
+			moved[i] = p.Number
+		}
 		linked, err := movedSessionFeatures(ctx, tx, version, repository, moved)
 		if err != nil {
+			return err
+		}
+		sessions, err := collect(func(rows *sql.Rows) (movedSession, error) {
+			var m movedSession
+			return m, rows.Scan(&m.Session, &m.AssignedAt)
+		})(tx.QueryContext(ctx, `SELECT agent || '/' || session_id, assigned_at FROM feature_session WHERE version_id=? AND feature_id=? ORDER BY agent, session_id`, version, duplicate))
+		if err != nil {
+			return err
+		}
+		var survivorSplit struct {
+			From string `json:"from"`
+			At   int64  `json:"at"`
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(split_from, ''), COALESCE(split_at, 0) FROM feature WHERE id=?`, survivor).Scan(&survivorSplit.From, &survivorSplit.At); err != nil {
+			return err
+		}
+		aliases, err := collect(scanString)(tx.QueryContext(ctx, `SELECT id FROM feature WHERE merged_into=? ORDER BY id`, duplicate))
+		if err != nil {
+			return err
+		}
+		var survivorTitle, duplicateTitle string
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT title FROM feature WHERE id=?), (SELECT title FROM feature WHERE id=?)`, survivor, duplicate).Scan(&survivorTitle, &duplicateTitle); err != nil {
 			return err
 		}
 		for _, query := range []string{
@@ -633,6 +719,12 @@ WHERE feature.id=?1 AND d.id=?2 AND d.split_at > COALESCE(feature.split_at, 0) A
 			}
 		}
 		done = true
+		who.Kind = ChangeFeatureMerged
+		if err := addChange(ctx, tx, repository, who, map[string]any{"survivor": survivor, "duplicate": duplicate,
+			"titles": map[string]string{"survivor": survivorTitle, "duplicate": duplicateTitle},
+			"pulls":  orEmpty(pulls), "sessions": orEmpty(sessions), "aliases": orEmpty(aliases), "survivor_split": survivorSplit}, now); err != nil {
+			return err
+		}
 		return markExpected(ctx, tx, append([]string{survivor, duplicate}, linked...), expected, now)
 	})
 	return done, err
@@ -644,11 +736,15 @@ WHERE feature.id=?1 AND d.id=?2 AND d.split_at > COALESCE(feature.split_at, 0) A
 // other part becomes a new feature with the part's text, recording the
 // feature split from and when, its pull requests moved as consolidation's
 // at the head and paths they were placed with. Sessions in the feature on
-// their own stay with it. Each part is recorded as checked, so it is not
-// offered again until it changes. It returns the new features, -1 when the
-// feature changed.
+// their own stay with it. Pull requests a person pinned stay with the
+// keeper, as does text a person pinned; an area a person set
+// holds for every part. A split left with one part (by a pin since the pass
+// planned it) is not made. Each part is recorded as checked, so it is not
+// offered again until it changes. It is a change record by who, with the feature's text before
+// and the parts, for an undo. It returns the new features, -1 when the
+// feature changed or no split is left.
 func (s *Store) splitFeature(ctx context.Context, version int64, repository, id string, pulls []consolidationPull, partition consolidate.Partition,
-	expected map[string]int64, now time.Time, sources ...*SourceContext) (int, error) {
+	expected map[string]int64, who AreaChange, now time.Time, sources ...*SourceContext) (int, error) {
 	created := -1
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if live, err := writable(ctx, tx, version); err != nil || !live {
@@ -674,11 +770,29 @@ func (s *Store) splitFeature(ctx context.Context, version int64, repository, id 
 		if slices.Sort(want); !slices.Equal(held, want) {
 			return nil
 		}
+		pinned, err := pinnedPulls(ctx, tx, version, repository)
+		if err != nil {
+			return err
+		}
+		if partition = keepPinned(partition, pulls, pinned); len(partition.Parts) < 2 {
+			return nil
+		}
+		var previous struct {
+			Title       string `json:"title"`
+			Description string `json:"description"`
+			// The area a person set, which the parts start with.
+			AreaOverride string `json:"area_override,omitempty"`
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT title, description, area_override FROM feature WHERE id=?`, id).
+			Scan(&previous.Title, &previous.Description, &previous.AreaOverride); err != nil {
+			return err
+		}
 		ids := []string{id}
 		partIDs := make([]string, len(partition.Parts))
 		partIDs[partition.Keeper] = id
 		keeper := partition.Parts[partition.Keeper]
-		if _, err := tx.ExecContext(ctx, `UPDATE feature SET title=?,description=?,digest='',summary_input_hash='',key_decisions_json='[]' WHERE id=?`, keeper.Title, keeper.Description, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE feature SET title=`+unlessPinned("title", "?1")+`,description=`+unlessPinned("description", "?2")+`,
+digest='',summary_input_hash='',key_decisions_json='[]' WHERE id=?3`, keeper.Title, keeper.Description, id); err != nil {
 			return err
 		}
 		var moved []int
@@ -688,8 +802,8 @@ func (s *Store) splitFeature(ctx context.Context, version int64, repository, id 
 			}
 			part := part
 			newID := uuid.NewString()
-			if _, err := tx.ExecContext(ctx, `INSERT INTO feature(id, version_id, repository, title, description, split_from, split_at, changed_at, created_at, updated_at)
-VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?7,?7)`, newID, version, repository, part.Title, part.Description, id, now.UnixMilli()); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO feature(id, version_id, repository, title, description, split_from, split_at, changed_at, created_at, updated_at, area_override)
+VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?7,?7,?8)`, newID, version, repository, part.Title, part.Description, id, now.UnixMilli(), previous.AreaOverride); err != nil {
 				return err
 			}
 			ids = append(ids, newID)
@@ -725,19 +839,100 @@ VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?7,?7)`, newID, version, repository, part.Title,
 		if err := rehomeSplitScopes(ctx, tx, version, repository, id, pulls, partition, partIDs, source); err != nil {
 			return err
 		}
+		type part struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+			Pulls []int  `json:"pulls"`
+		}
+		parts := make([]part, len(partition.Parts))
+		for i, p := range partition.Parts {
+			parts[i] = part{ID: partIDs[i], Title: p.Title, Pulls: []int{}}
+			for _, index := range p.PullRequests {
+				parts[i].Pulls = append(parts[i].Pulls, pulls[index].Number)
+			}
+		}
+		who.Kind = ChangeFeatureSplit
+		who.Reason = cmp.Or(who.Reason, fmt.Sprintf("Split into %s", featureCount(len(parts))))
+		if err := addChange(ctx, tx, repository, who, map[string]any{"feature": id, "previous": previous, "parts": parts}, now); err != nil {
+			return err
+		}
 		created = len(ids) - 1
 		return nil
 	})
 	return created, err
 }
 
+// mergeHeld reports whether a person's choices hold duplicate apart from
+// survivor: the duplicate holds a pull request they pinned, text they set or
+// an area they set that is not also set for the survivor, one of either's
+// pull requests was rejected from the other, or they said the two are not
+// one feature. Rejected features are followed to the features they were
+// merged into.
+func mergeHeld(ctx context.Context, q scopeQuerier, version int64, survivor, duplicate string) (bool, error) {
+	var held bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM feature_pull fp JOIN feature_pull_pin pin
+  ON pin.version_id=fp.version_id AND pin.repository=fp.repository AND pin.number=fp.number WHERE fp.version_id=?1 AND fp.feature_id=?3)
+OR EXISTS (SELECT 1 FROM feature f, json_each(f.pinned_json) WHERE f.id=?3)
+OR EXISTS (SELECT 1 FROM feature f, feature s WHERE f.id=?3 AND s.id=?2 AND f.area_override NOT IN ('', s.area_override))
+OR EXISTS (SELECT 1 FROM feature_pull fp JOIN feature_rejection r ON r.version_id=fp.version_id AND r.repository=fp.repository
+  AND r.kind=?4 AND r.item=CAST(fp.number AS TEXT) LEFT JOIN feature rf ON rf.id=r.rejected_feature
+  WHERE fp.version_id=?1 AND fp.feature_id=?3 AND COALESCE(rf.merged_into, r.rejected_feature)=?2)
+OR EXISTS (SELECT 1 FROM feature_pull fp JOIN feature_rejection r ON r.version_id=fp.version_id AND r.repository=fp.repository
+  AND r.kind=?4 AND r.item=CAST(fp.number AS TEXT) LEFT JOIN feature rf ON rf.id=r.rejected_feature
+  WHERE fp.version_id=?1 AND fp.feature_id=?2 AND COALESCE(rf.merged_into, r.rejected_feature)=?3)
+OR EXISTS (SELECT 1 FROM feature_rejection r LEFT JOIN feature a ON a.id=r.item LEFT JOIN feature b ON b.id=r.rejected_feature
+  WHERE r.version_id=?1 AND r.kind=?5 AND (COALESCE(a.merged_into, r.item)=?2 AND COALESCE(b.merged_into, r.rejected_feature)=?3
+    OR COALESCE(a.merged_into, r.item)=?3 AND COALESCE(b.merged_into, r.rejected_feature)=?2))`,
+		version, survivor, duplicate, kindPull, kindFeature).Scan(&held)
+	return held, err
+}
+
+// pinnedPulls are the pull requests a person pinned in the version.
+func pinnedPulls(ctx context.Context, q scopeQuerier, version int64, repository string) ([]int, error) {
+	return collect(scanInt)(q.QueryContext(ctx, `SELECT number FROM feature_pull_pin WHERE version_id=? AND repository=?`, version, repository))
+}
+
+// keepPinned moves the pinned pull requests of the partition's other parts
+// to its keeper and drops the parts left without any.
+func keepPinned(partition consolidate.Partition, pulls []consolidationPull, pinned []int) consolidate.Partition {
+	if len(pinned) == 0 {
+		return partition
+	}
+	keeper := slices.Clone(partition.Parts[partition.Keeper].PullRequests)
+	out := consolidate.Partition{}
+	for i, part := range partition.Parts {
+		if i != partition.Keeper {
+			part.PullRequests = slices.DeleteFunc(slices.Clone(part.PullRequests), func(index int) bool {
+				if slices.Contains(pinned, pulls[index].Number) {
+					keeper = append(keeper, index)
+					return true
+				}
+				return false
+			})
+			if len(part.PullRequests) == 0 {
+				continue
+			}
+		} else {
+			out.Keeper = len(out.Parts)
+		}
+		out.Parts = append(out.Parts, part)
+	}
+	slices.Sort(keeper)
+	out.Parts[out.Keeper].PullRequests = keeper
+	return out
+}
+
 // ResolvedFeature is what a link to a feature shows.
 type ResolvedFeature struct {
-	// ID is the feature, followed to the one it was merged into.
+	// ID is the feature, followed to the one it was merged into and, over a
+	// rebuild, the one it was carried over to.
 	ID         string `json:"id"`
 	Repository string `json:"repository"`
-	// Archived is a feature of a retired version.
+	// Archived is a feature of a retired version carried over to none.
 	Archived bool `json:"archived,omitempty"`
+	// Rebuilt is a feature carried over and not merged into another since
+	// or before: ID is the same feature, as a rebuild made it.
+	Rebuilt bool `json:"rebuilt,omitempty"`
 }
 
 // ErrMergeChain is a feature merged into others too many times over to
@@ -745,11 +940,13 @@ type ResolvedFeature struct {
 var ErrMergeChain = errors.New("merged too many times over")
 
 // ResolveFeature is the feature a link to id shows: followed to the feature
-// it was merged into, archived when its version was retired.
+// it was merged into and, when its version was retired, the one a rebuild
+// carried it over to; archived without one.
 // sql.ErrNoRows for an unknown feature or one of a version being built.
 func (s *Store) ResolveFeature(ctx context.Context, id string) (ResolvedFeature, error) {
 	var out ResolvedFeature
-	for range 16 {
+	carried := false
+	for merges := 0; merges < 16; {
 		var into sql.NullString
 		var state string
 		if err := s.db.QueryRowContext(ctx, `SELECT f.repository, f.merged_into, v.state FROM feature f JOIN feature_version v ON v.id=f.version_id
@@ -759,11 +956,19 @@ WHERE f.id=?`, id).Scan(&out.Repository, &into, &state); err != nil {
 		if state == VersionBuilding {
 			return out, sql.ErrNoRows
 		}
-		out.ID, out.Archived = id, state == VersionRetired
-		if !into.Valid {
-			return out, nil
+		out.ID, out.Archived, out.Rebuilt = id, state == VersionRetired, carried && merges == 0
+		if into.Valid {
+			id, merges = into.String, merges+1
+			continue
 		}
-		id = into.String
+		next, merged, err := carriedTo(ctx, s.db, id)
+		if err != nil || next == id {
+			return out, err
+		}
+		if merged {
+			merges++
+		}
+		id, carried = next, true
 	}
 	return out, fmt.Errorf("feature %s: %w", strconv.Quote(id), ErrMergeChain)
 }

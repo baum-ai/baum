@@ -2711,7 +2711,7 @@ function JobConcurrencyRow() {
         error ? (
           <Alert>{error}</Alert>
         ) : (
-          "How many reviews, fixes and feature builds run in parallel. Lower it if they slow this computer down; running jobs are not stopped."
+          "How many reviews, fixes and builds of changes run in parallel. Lower it if they slow this computer down; running jobs are not stopped."
         )
       }
     >
@@ -2835,7 +2835,7 @@ function TimeLimitRows() {
         "run_time_limit_minutes",
         "run-time-limit",
         "Fix time limit",
-        "How long a fix or a question to a review's agent may run before it stops. Feature builds save progress between separately bounded steps.",
+        "How long a fix or a question to a review's agent may run before it stops. Builds of changes save progress between separately bounded steps.",
       )}
       {row(
         "session_time_limit_minutes",
@@ -2995,17 +2995,17 @@ function DecisionSettingsSection({
       <SectionHead
         id="decisions-heading"
         title="Data extraction"
-        detail="The agent that records the decisions of your agent sessions and keeps the feature log, in the background. A small model keeps this cheap."
+        detail="The agent that records the decisions of your agent sessions and groups your pull requests into changes, in the background. A small model keeps this cheap."
         status={status}
       />
       {error ? <Alert>{error}</Alert> : null}
       <div className="local-panel settings-list">
         <SettingRow
-          label="Extract decisions and features"
+          label="Extract decisions and changes"
           htmlFor="decisions-enabled"
           detail={
             <>
-              Shows the decisions beside each pull request and the features in Timeline.
+              Shows the decisions beside each pull request and the changes on the Changes page.
               {automaticOn ? null : <span className="settings-caution"> {PAUSED_EXTRACTION}</span>}
             </>
           }
@@ -3049,7 +3049,7 @@ function DecisionSettingsSection({
           detail={
             !fallback ? (
               <span className="settings-caution">
-                Reviews use {harnessName(backend)}, which can't extract decisions and features.
+                Reviews use {harnessName(backend)}, which can't extract decisions and changes.
                 Choose another agent.
               </span>
             ) : !saved.effective_backend && !draft.backend ? (
@@ -3057,7 +3057,7 @@ function DecisionSettingsSection({
                 "The agent extraction uses could not be determined: its check did not answer in time."
               ) : (
                 <span className="settings-caution">
-                  No agent that can extract decisions and features is available on this computer, so
+                  No agent that can extract decisions and changes is available on this computer, so
                   extraction does not run.
                 </span>
               )

@@ -15,12 +15,23 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/baum-ai/baum/features"
 )
 
+// Version is the published protocol.
 const Version = "feature-build-public-v1"
 
 //go:embed prompt.txt
 var Prompt string
+
+// LinearPrompt is Prompt for a step whose catalog names Linear issues: its
+// catalog lines have their issues and state.json their projects.
+var LinearPrompt = Prompt + linearNote
+
+const linearNote = `
+Linear context: ` + features.LinearNote + ` A catalog line may have "issues", the Linear issues the pull request names, each with its "key", "title", "state" and "project"; state.json's linear_projects describes those projects (name, short description, status). Search the catalog for an issue key or project name to find related work, then judge each outcome; the issues can inform a scope's purpose and boundaries.
+`
 
 // Scope defines one outcome independently of its current members.
 type Scope struct {

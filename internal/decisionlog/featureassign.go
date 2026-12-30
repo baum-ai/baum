@@ -35,6 +35,9 @@ const (
 	TriggerMerged  = "merged"
 	TriggerUpdated = "updated"
 	TriggerQuiet   = "quiet"
+	// TriggerRetry places a pull request again that a person said is not in
+	// its feature and asked to be placed again.
+	TriggerRetry = "retry"
 )
 
 // Outcomes of an item placed or a feature's text.
@@ -44,7 +47,9 @@ const (
 	FeatureSkipped  = "skipped"
 	FeatureDeferred = "deferred"
 	FeatureGivenUp  = "given_up"
-	FeatureDryRun   = "dry_run"
+	// FeatureHeld is a reply not written: a person answered during the call.
+	FeatureHeld   = "held"
+	FeatureDryRun = "dry_run"
 )
 
 // Ledger stages of the feature log's calls.
@@ -57,15 +62,27 @@ const (
 // assignedByAssigner marks a placement the assigner made.
 const assignedByAssigner = "assigner"
 
+// errPlacementHeld is a model's placement a person's choice holds off:
+// nothing was written.
+var errPlacementHeld = errors.New("held by a person's choice")
+
+// notPinned keeps the pull requests p a person did not pin in the version
+// parameter names.
+func notPinned(version string) string {
+	return `NOT EXISTS (SELECT 1 FROM feature_pull_pin pin WHERE pin.version_id=` + version + ` AND pin.repository=p.repository AND pin.number=p.number)`
+}
+
 // assignItem is a pull request or session to place, and why.
 type assignItem struct {
 	Kind, Trigger string
-	// Key is the trigger's: a pull request's head, "merged", or a session's
-	// extraction.
+	// Key is the trigger's: a pull request's head, "merged", a retry's
+	// rejection, or a session's extraction.
 	Key     string
 	Number  int
 	Session SessionKey
 	at      int64
+	// retryOf is a retry's rejection.
+	retryOf int64
 }
 
 func (i assignItem) name() string {
@@ -149,6 +166,14 @@ func (w *FeatureWorker) Assign(ctx context.Context, repository, dir string, o Fe
 			return report, nil
 		}
 		placed, err := r.place(ctx, item)
+		if err == nil && item.Trigger == TriggerRetry && placed.Outcome == FeatureGivenUp {
+			// A retry given up on ends in no new placement, so the pull
+			// request's other triggers place it again.
+			write := context.WithoutCancel(ctx)
+			err = w.Store.inTx(write, func(tx *sql.Tx) error {
+				return endRetry(write, tx, r.version, repository, item.Number, item.retryOf, "")
+			})
+		}
 		if placed.Cost != nil {
 			report.Spent += *placed.Cost
 		}
@@ -169,9 +194,10 @@ func (w *FeatureWorker) Assign(ctx context.Context, repository, dir string, o Fe
 }
 
 // pendingPlacements are the items to place, oldest trigger first, without
-// those settled for their trigger, backing off or given up on. An open pull
-// request's head that changed too little is recorded as checked (once,
-// before the items are chosen) and counted.
+// those settled for their trigger, backing off or given up on. A pull
+// request a person pinned is placed only on a retry, which replaces its
+// other triggers. An open pull request's head that changed too little is
+// recorded as checked (once, before the items are chosen) and counted.
 func (r *featureRun) pendingPlacements(ctx context.Context, activated time.Time) ([]assignItem, int, error) {
 	s, version := r.w.Store, r.version
 	opened := later(activated, r.now.Add(-FeatureLookback))
@@ -182,7 +208,7 @@ func (r *featureRun) pendingPlacements(ctx context.Context, activated time.Time)
 		return item, rows.Scan(&item.Number, &item.Key, &item.at)
 	})(s.db.QueryContext(ctx, `SELECT number, head_sha, created_at FROM pull_request p WHERE repository=?1 AND bot=0
 AND created_at >= ?2 AND ((paths_head_sha = head_sha AND paths_json IS NOT NULL) OR created_at <= ?3)
-AND NOT EXISTS (SELECT 1 FROM feature_pull fp WHERE fp.version_id=?4 AND fp.repository=p.repository AND fp.number=p.number)`,
+AND NOT EXISTS (SELECT 1 FROM feature_pull fp WHERE fp.version_id=?4 AND fp.repository=p.repository AND fp.number=p.number) AND `+notPinned("?4"),
 		r.repository, opened.UnixMilli(), r.now.Add(-FeatureQuiet).UnixMilli(), version))
 	if err != nil {
 		return nil, 0, err
@@ -193,8 +219,8 @@ AND NOT EXISTS (SELECT 1 FROM feature_pull fp WHERE fp.version_id=?4 AND fp.repo
 		return item, rows.Scan(&item.Number, &item.at)
 	})(s.db.QueryContext(ctx, `SELECT p.number, p.merged_at FROM feature_pull fp
 JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
-WHERE fp.version_id=?1 AND fp.repository=?2 AND fp.assigned_by IN (?3,'adaptive') AND fp.assigned_merged=0 AND p.merged_at IS NOT NULL`,
-		version, r.repository, assignedByAssigner))
+WHERE fp.version_id=?1 AND fp.repository=?2 AND fp.assigned_by IN (?3,'adaptive') AND fp.assigned_merged=0 AND p.merged_at IS NOT NULL
+AND `+notPinned("?1"), version, r.repository, assignedByAssigner))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -213,7 +239,8 @@ WHERE fp.version_id=?1 AND fp.repository=?2 AND fp.assigned_by IN (?3,'adaptive'
 	})(s.db.QueryContext(ctx, `SELECT p.number, p.head_sha, p.paths_json, fp.assigned_paths_json, p.updated_at FROM feature_pull fp
 JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
 WHERE fp.version_id=?1 AND fp.repository=?2 AND p.state='open' AND p.merged_at IS NULL AND p.head_sha != fp.assigned_head_sha
-AND p.head_sha != fp.checked_head_sha AND p.paths_head_sha = p.head_sha AND p.paths_json IS NOT NULL`, version, r.repository))
+AND p.head_sha != fp.checked_head_sha AND p.paths_head_sha = p.head_sha AND p.paths_json IS NOT NULL
+AND `+notPinned("?1"), version, r.repository))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -251,6 +278,25 @@ AND NOT EXISTS (SELECT 1 FROM session_commit sc JOIN pull_commit pc ON pc.reposi
 		return nil, 0, err
 	}
 	items = append(items, sessions...)
+	// A pull request a person asked to be placed again, once for its latest
+	// rejection; its other triggers wait for the retry.
+	retries, err := collect(func(rows *sql.Rows) (assignItem, error) {
+		item := assignItem{Kind: kindPull, Trigger: TriggerRetry}
+		err := rows.Scan(&item.retryOf, &item.Number, &item.at)
+		item.Key = "retry:" + strconv.FormatInt(item.retryOf, 10)
+		return item, err
+	})(s.db.QueryContext(ctx, `SELECT max(r.id), p.number, max(r.at) FROM feature_rejection r
+JOIN pull_request p ON p.repository=r.repository AND p.number=CAST(r.item AS INTEGER)
+WHERE r.version_id=? AND r.repository=? AND r.kind=? AND r.retry=1 AND r.final_feature IS NULL GROUP BY p.number`, version, r.repository, kindPull))
+	if err != nil {
+		return nil, 0, err
+	}
+	retried := map[int]bool{}
+	for _, item := range retries {
+		retried[item.Number] = true
+	}
+	items = slices.DeleteFunc(items, func(item assignItem) bool { return item.Kind == kindPull && retried[item.Number] })
+	items = append(items, retries...)
 
 	settled, err := s.settleRows(ctx, version, r.repository)
 	if err != nil {
@@ -275,9 +321,14 @@ type placedPull struct {
 	Number                        int
 	Title, Body, HeadRef, HeadSHA string
 	Paths                         []string
-	Merged                        bool
-	// Feature is the feature it is in, "" for none.
-	Feature string
+	// PathsKnown is set once its paths were read, also when it has none.
+	PathsKnown, Merged bool
+	// Feature is the feature it is in, "" for none or one it was rejected
+	// from, which is Left.
+	Feature, Left string
+	// Rejected are the features a person said it is not in, each followed
+	// to the feature it was merged into: never its candidates.
+	Rejected []string
 }
 
 func (s *Store) placedPull(ctx context.Context, version int64, repository string, number int) (placedPull, error) {
@@ -291,9 +342,17 @@ WHERE p.repository=?2 AND p.number=?3`, version, repository, number).
 	if err != nil {
 		return p, err
 	}
-	p.Merged, p.Paths = merged.Valid, []string{}
+	p.Merged, p.PathsKnown, p.Paths = merged.Valid, paths.Valid, []string{}
 	if paths.Valid {
-		err = json.Unmarshal([]byte(paths.String), &p.Paths)
+		if err := json.Unmarshal([]byte(paths.String), &p.Paths); err != nil {
+			return p, err
+		}
+	}
+	p.Rejected, err = collect(scanString)(s.db.QueryContext(ctx, `SELECT DISTINCT COALESCE(f.merged_into, r.rejected_feature) FROM feature_rejection r
+LEFT JOIN feature f ON f.id=r.rejected_feature WHERE r.version_id=? AND r.repository=? AND r.kind=? AND r.item=?`, version, repository, kindPull, strconv.Itoa(number)))
+	if slices.Contains(p.Rejected, p.Feature) {
+		// Placed as if in no feature: a skip leaves the rejected one.
+		p.Left, p.Feature = p.Feature, ""
 	}
 	return p, err
 }
@@ -305,6 +364,7 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 	out := PlacedItem{Kind: item.Kind, Trigger: item.Trigger, Number: item.Number, Candidates: []string{}}
 	var input assign.Item
 	var pull placedPull
+	var itemLinear linearContext
 	switch item.Kind {
 	case kindPull:
 		var err error
@@ -313,6 +373,10 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 		}
 		out.Title = pull.Title
 		input.PullRequest = &assign.PullRequest{Title: pull.Title, Body: pull.Body, Branch: pull.HeadRef, Paths: pull.Paths}
+		if itemLinear, err = r.w.Store.linearContext(ctx, r.repository, []int{pull.Number}); err != nil {
+			return out, err
+		}
+		input.PullRequest.Issues, input.PullRequest.Projects = itemLinear.of([]int{pull.Number})
 	default:
 		out.Session = item.name()
 		current, err := r.w.Store.Current(ctx, item.Session)
@@ -330,10 +394,11 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 		}
 		input.Session = session
 	}
-	candidates, err := r.candidates(ctx, input, pull)
+	ranked, err := r.scoredCandidates(ctx, input, pull)
 	if err != nil {
 		return out, err
 	}
+	candidates := ranked.shown
 	for _, c := range candidates {
 		out.Candidates = append(out.Candidates, c.Title)
 	}
@@ -341,7 +406,12 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 		// A session only joins a feature: with none to join, no call.
 		return r.settle(ctx, item, out, "no_candidates")
 	}
-	rendered, err := assign.Public.Render(LiveAssignVersion, input, candidates)
+	// Candidates name Linear issues only when their pull requests have some.
+	version := LiveAssignVersion
+	if itemLinear.shown() || slices.ContainsFunc(candidates, func(c assign.Candidate) bool { return len(c.Issues) > 0 }) {
+		version = LiveAssignLinearVersion
+	}
+	rendered, err := assign.Public.Render(version, input, candidates)
 	if err != nil {
 		return out, err
 	}
@@ -358,7 +428,7 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 		out.Outcome = FeatureDryRun
 		return out, nil
 	}
-	request, err := assign.Public.Request(LiveAssignVersion, rendered, assign.MaxOutputTokens)
+	request, err := assign.Public.Request(version, rendered, assign.MaxOutputTokens)
 	if err != nil {
 		return out, err
 	}
@@ -372,7 +442,7 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 	defer source.close()
 	result, callErr := r.calls.completeRepository(ctx, r.opts.Backend, r.opts.Model,
 		Attempt{Repository: r.repository, Stage: StageAssign, Item: item.Kind + ":" + item.name()}, request, source, func(data []byte) error {
-			_, err := assign.Public.ParseReply(LiveAssignVersion, data, candidates)
+			_, err := assign.Public.ParseReply(version, data, candidates)
 			return err
 		})
 	out.Cost = result.Cost
@@ -388,7 +458,7 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 		out.Error = callErr.Error()
 		return out, err
 	}
-	choice, err := assign.Public.ParseReply(LiveAssignVersion, result.JSON, candidates)
+	choice, err := assign.Public.ParseReply(version, result.JSON, candidates)
 	if err != nil {
 		// Paid for, and never written.
 		out.Error = err.Error()
@@ -404,17 +474,30 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 	if choice.Skip && pull.Feature == "" {
 		// A small change continuing no feature stays in none until its head
 		// changes.
+		if !r.opts.DryRun && (pull.Left != "" || item.retryOf != 0) {
+			if err := r.w.Store.leavePull(context.WithoutCancel(ctx), r.version, r.repository, pull, item.retryOf, r.now); err != nil {
+				return out, err
+			}
+		}
+		// Settled for its head, so its opened trigger waits too.
+		item.Key = pull.HeadSHA
 		return r.settle(ctx, item, out, "small_change")
 	}
-	target := placeTarget{FeatureID: choice.FeatureID, Context: out.judgment}
+	target := placeTarget{FeatureID: choice.FeatureID, Context: out.judgment, RetryOf: item.retryOf}
 	out.Outcome = FeatureAssigned
 	switch {
 	case choice.Skip:
 		// A pull request already in a feature stays in it.
 		target.FeatureID = pull.Feature
 	case choice.New != nil:
-		target = placeTarget{Title: choice.New.Title, Description: choice.New.Description, Context: out.judgment}
+		target = placeTarget{Title: choice.New.Title, Description: choice.New.Description, Context: out.judgment, RetryOf: item.retryOf}
 		out.Outcome, out.FeatureTitle = FeatureCreated, choice.New.Title
+	}
+	if !r.opts.building {
+		assessed := assessPlacement(ranked.evidence(input, pull, itemLinear.issues[item.Number], target.FeatureID, target.Title, result.Source))
+		out.judgment.Evidence = &assessed
+		// A build's placements are its one rebuild record.
+		target.Log = &AreaChange{Actor: ActorModel, PromptVersion: version, Model: result.Model, Reason: choice.Reason}
 	}
 	write := context.WithoutCancel(ctx)
 	if item.Kind == kindPull {
@@ -426,6 +509,9 @@ func (r *featureRun) place(ctx context.Context, item assignItem) (PlacedItem, er
 		// A build's switch retired the version: the run stops.
 		out.Reason = ReasonVersionRetired
 		return out, nil
+	}
+	if errors.Is(err, errPlacementHeld) {
+		out.Outcome, out.FeatureTitle, err = FeatureHeld, "", nil
 	}
 	if err != nil {
 		// Paid for but not kept.
@@ -474,7 +560,10 @@ type candidateFeature struct {
 	materialized                   bool
 	// PullRequests are its pull requests, earliest opened first.
 	PullRequests []candidatePull
-	Links        assign.Links
+	// Cited are the decisions of its sessions on their own and the paths
+	// they cite, by session.
+	Cited map[SessionKey][]citedPath
+	Links assign.Links
 
 	score                   float64
 	current, linked, byPath bool
@@ -483,28 +572,56 @@ type candidateFeature struct {
 type candidatePull struct {
 	Number int
 	Title  string
+	// Paths are those it was placed with, and recorded those read since
+	// when it was placed with none, as a map build may; unread is set when
+	// none were read at all.
+	Paths, recorded []string
+	unread          bool
 }
 
-// candidates are the item's candidate features as the call shows them
-// (rankCandidates), each with its digest and its pull requests' summaries.
-func (r *featureRun) candidates(ctx context.Context, input assign.Item, pull placedPull) ([]assign.Candidate, error) {
-	candidates, _, err := r.scoredCandidates(ctx, input, pull)
-	return candidates, err
+// citedPath is a path a decision cites.
+type citedPath struct{ Decision, Path string }
+
+// rankedCandidates are an item's candidate features: those the call shows
+// (rankCandidates), each with its digest and its pull requests' summaries,
+// with each one's path score, and what the ranking read of every feature
+// the item may join, which the placement is checked against.
+type rankedCandidates struct {
+	shown  []assign.Candidate
+	scores []float64
+	found  []*candidateFeature
+	// linear is the Linear context of found's pull requests, in a build
+	// only of shown's.
+	linear linearContext
 }
 
-// scoredCandidates are candidates with each one's path score; the run's
-// excluded features (a build's unjoined seeds) are left out of the ranking.
-func (r *featureRun) scoredCandidates(ctx context.Context, input assign.Item, pull placedPull) ([]assign.Candidate, []float64, error) {
+// scopedPaths are the paths under the scope's.
+func scopedPaths(scope FeatureScope, paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		for _, prefix := range scope.Paths {
+			if p == prefix || strings.HasPrefix(p, strings.TrimSuffix(prefix, "/")+"/") {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// scoredCandidates ranks the item's candidate features; the run's excluded
+// features (a build's unjoined seeds) and those a person rejected for the
+// pull request are left out.
+func (r *featureRun) scoredCandidates(ctx context.Context, input assign.Item, pull placedPull) (rankedCandidates, error) {
 	s := r.w.Store
 	found, err := s.candidateFeatures(ctx, r.version, r.repository, r.now.Add(-FeatureCandidateWindow), pull.Feature)
-	found = slices.DeleteFunc(found, func(f *candidateFeature) bool { return r.exclude[f.ID] })
+	found = slices.DeleteFunc(found, func(f *candidateFeature) bool { return r.exclude[f.ID] || slices.Contains(pull.Rejected, f.ID) })
 	if err != nil || len(found) == 0 {
-		return nil, nil, err
+		return rankedCandidates{}, err
 	}
 	if input.PullRequest != nil {
 		links, err := s.pullLinks(ctx, r.repository, pull.Number, assign.MentionedPullRequests(pull.Title, pull.Body))
 		if err != nil {
-			return nil, nil, err
+			return rankedCandidates{}, err
 		}
 		for _, f := range found {
 			for kind, list := range map[string]*[]int32{"stacked": &f.Links.Stacked, "sessions": &f.Links.SharedSessions, "mentioned": &f.Links.Mentioned} {
@@ -521,13 +638,7 @@ func (r *featureRun) scoredCandidates(ctx context.Context, input assign.Item, pu
 	for _, f := range found {
 		f.relevance = scopeRelevance(assign.SearchQuery(input), f.Scopes)
 		for _, scope := range f.Scopes {
-			for _, p := range input.Paths() {
-				for _, prefix := range scope.Paths {
-					if p == prefix || strings.HasPrefix(p, strings.TrimSuffix(prefix, "/")+"/") {
-						f.Paths = append(f.Paths, p)
-					}
-				}
-			}
+			f.Paths = append(f.Paths, scopedPaths(scope, input.Paths())...)
 			for _, n := range scope.Examples {
 				if slices.Contains(assign.MentionedPullRequests(pull.Title, pull.Body), int32(n)) {
 					f.Links.Mentioned = append(f.Links.Mentioned, int32(n))
@@ -554,11 +665,34 @@ func (r *featureRun) scoredCandidates(ctx context.Context, input assign.Item, pu
 			sampled[f.PullRequests[j].Number] = true
 		}
 	}
+	pulls := make([][]int, len(ranked))
+	for i, f := range ranked {
+		pulls[i] = pullNumbers(f.PullRequests, func(p candidatePull) int { return p.Number })
+	}
+	read := ranked
+	if !r.opts.building {
+		read = found
+	}
+	var numbers []int
+	for _, f := range read {
+		numbers = append(numbers, pullNumbers(f.PullRequests, func(p candidatePull) int { return p.Number })...)
+	}
+	linear, err := s.linearContext(ctx, r.repository, numbers)
+	if err != nil {
+		return rankedCandidates{}, err
+	}
+	var named []features.Issue
+	if input.PullRequest != nil {
+		named = input.PullRequest.Issues
+	}
+	for i := range ranked {
+		out[i].Issues, out[i].Projects = linear.keys(pulls[i], named)
+	}
 	var generated map[int]generatedSummary
 	if r.opts.building && !r.opts.adaptive {
 		generated, err = s.pullSummaries(ctx, r.repository, slices.Collect(maps.Keys(sampled)))
 		if err != nil {
-			return nil, nil, err
+			return rankedCandidates{}, err
 		}
 	}
 	for i, f := range ranked {
@@ -569,7 +703,7 @@ func (r *featureRun) scoredCandidates(ctx context.Context, input assign.Item, pu
 			}
 		}
 	}
-	return out, scores, nil
+	return rankedCandidates{shown: out, scores: scores, found: found, linear: linear}, nil
 }
 
 // rankCandidates ranks features for an item touching paths, as the hosted
@@ -670,11 +804,13 @@ WHERE f.version_id=?1 AND f.repository=?2 AND f.merged_into IS NULL GROUP BY f.i
 		feature string
 		pull    candidatePull
 		paths   string
+		known   sql.NullString
 	}
 	members, err := collect(func(rows *sql.Rows) (member, error) {
 		var m member
-		return m, rows.Scan(&m.feature, &m.pull.Number, &m.pull.Title, &m.paths)
-	})(s.db.QueryContext(ctx, `SELECT fp.feature_id, p.number, p.title, fp.assigned_paths_json FROM feature_pull fp
+		return m, rows.Scan(&m.feature, &m.pull.Number, &m.pull.Title, &m.paths, &m.known)
+	})(s.db.QueryContext(ctx, `SELECT fp.feature_id, p.number, p.title, fp.assigned_paths_json,
+CASE WHEN fp.assigned_paths_json='[]' THEN p.paths_json ELSE '[]' END FROM feature_pull fp
 JOIN pull_request p ON p.repository=fp.repository AND p.number=fp.number
 WHERE fp.version_id=? AND fp.repository=? ORDER BY p.created_at, p.number`, version, repository))
 	if err != nil {
@@ -694,29 +830,40 @@ WHERE fp.version_id=? AND fp.repository=? ORDER BY p.created_at, p.number`, vers
 		if f == nil {
 			continue
 		}
-		f.PullRequests = append(f.PullRequests, m.pull)
-		var held []string
-		if err := json.Unmarshal([]byte(m.paths), &held); err != nil {
+		m.pull.unread = !m.known.Valid
+		if err := errors.Join(json.Unmarshal([]byte(m.paths), &m.pull.Paths), json.Unmarshal([]byte(cmp.Or(m.known.String, "[]")), &m.pull.recorded)); err != nil {
 			return nil, err
 		}
-		hold(m.feature, held...)
+		f.PullRequests = append(f.PullRequests, m.pull)
+		hold(m.feature, m.pull.Paths...)
 	}
-	cited, err := collect(func(rows *sql.Rows) ([2]string, error) {
-		var pair [2]string
-		return pair, rows.Scan(&pair[0], &pair[1])
-	})(s.db.QueryContext(ctx, `SELECT DISTINCT fs.feature_id, df.path FROM feature_session fs
+	type cite struct {
+		feature string
+		session SessionKey
+		citedPath
+	}
+	cited, err := collect(func(rows *sql.Rows) (cite, error) {
+		var c cite
+		return c, rows.Scan(&c.feature, &c.session.Agent, &c.session.ID, &c.Decision, &c.Path)
+	})(s.db.QueryContext(ctx, `SELECT DISTINCT fs.feature_id, fs.agent, fs.session_id, d.decision_id, df.path FROM feature_session fs
 JOIN capture_session cs ON cs.agent=fs.agent AND cs.session_id=fs.session_id
 JOIN current_decision d ON d.agent=fs.agent AND d.session_id=fs.session_id
 JOIN decision_file df ON df.decision_id=d.decision_id
 WHERE fs.version_id=?1 AND fs.repository=?2 AND NOT EXISTS (SELECT 1 FROM session_commit sc
-  JOIN pull_commit pc ON pc.repository=sc.repository AND pc.sha=sc.sha
+  CROSS JOIN pull_commit pc INDEXED BY pull_commit_sha ON pc.repository=sc.repository AND pc.sha=sc.sha
   JOIN feature_pull fp ON fp.version_id=?1 AND fp.repository=pc.repository AND fp.number=pc.number
   WHERE sc.repository=fs.repository AND sc.agent=fs.agent AND sc.session_id=fs.session_id)`, version, repository))
 	if err != nil {
 		return nil, err
 	}
-	for _, pair := range cited {
-		hold(pair[0], pair[1])
+	for _, c := range cited {
+		hold(c.feature, c.Path)
+		if f := byID[c.feature]; f != nil {
+			if f.Cited == nil {
+				f.Cited = map[SessionKey][]citedPath{}
+			}
+			f.Cited[c.session] = append(f.Cited[c.session], c.citedPath)
+		}
 	}
 	for _, f := range found {
 		f.Paths = slices.Sorted(maps.Keys(paths[f.ID]))
@@ -728,6 +875,18 @@ WHERE fs.version_id=?1 AND fs.repository=?2 AND NOT EXISTS (SELECT 1 FROM sessio
 	}
 	return found, nil
 }
+
+// sharedSessionPulls are the other pull requests (?1 the repository, ?2 the
+// number) sharing a session with the item's commits. CROSS JOIN and INDEXED BY
+// keep SQLite to this order and index: the store has no statistics, without
+// which it joins every commit of the repository with every linked one first.
+const sharedSessionPulls = `SELECT DISTINCT other.number FROM (
+  SELECT DISTINCT linked.agent, linked.session_id FROM pull_commit item
+  CROSS JOIN session_commit linked ON linked.repository=item.repository AND linked.sha=item.sha
+  WHERE item.repository=?1 AND item.number=?2) session
+CROSS JOIN session_commit shared ON shared.repository=?1 AND shared.agent=session.agent AND shared.session_id=session.session_id
+CROSS JOIN pull_commit other INDEXED BY pull_commit_sha ON other.repository=?1 AND other.sha=shared.sha
+WHERE other.number != ?2`
 
 // pullLinks are the repository's pull requests linked to pull request
 // number, by kind ("stacked", "sessions", "mentioned"): those it is stacked
@@ -748,11 +907,7 @@ AND ((o.head_ref = i.base_ref AND i.base_ref NOT IN ('', i.default_branch))
   OR (o.base_ref = i.head_ref AND i.head_ref NOT IN ('', i.default_branch)))
 AND (SELECT COUNT(*) FROM pull_request same WHERE same.repository=i.repository
   AND same.head_ref = CASE WHEN o.head_ref = i.base_ref THEN i.base_ref ELSE i.head_ref END) = 1`,
-		"sessions": `SELECT DISTINCT other.number FROM pull_commit item
-JOIN session_commit linked ON linked.repository=item.repository AND linked.sha=item.sha
-JOIN session_commit shared ON shared.repository=linked.repository AND shared.agent=linked.agent AND shared.session_id=linked.session_id
-JOIN pull_commit other ON other.repository=shared.repository AND other.sha=shared.sha
-WHERE item.repository=?1 AND item.number=?2 AND other.number != item.number`,
+		"sessions": sharedSessionPulls,
 	} {
 		numbers, err := collect(scanInt)(s.db.QueryContext(ctx, query, repository, number))
 		if err != nil {
@@ -767,7 +922,7 @@ WHERE item.repository=?1 AND item.number=?2 AND other.number != item.number`,
 
 // errVersionRetired is a write to a feature version a build's switch
 // retired.
-var errVersionRetired = errors.New("the feature version was retired")
+var errVersionRetired = errors.New("the changes were rebuilt meanwhile")
 
 // ReasonVersionRetired stops a live run whose version a build's switch
 // retired; the next run uses the new current version.
@@ -788,6 +943,14 @@ type placeTarget struct {
 	FeatureID          string
 	Title, Description string
 	Context            *placementContext
+	// By is the placement's assigned_by, the assigner's when empty.
+	By string
+	// Log, when set, is who placed it: a placement that changed the pull
+	// request's feature writes a change record as them.
+	Log *AreaChange
+	// RetryOf is the rejection a retry places it for: the placement ends its
+	// rejections up to it, unpins it and is always a record.
+	RetryOf int64
 }
 
 // target resolves an existing feature, followed to the feature it was
@@ -827,50 +990,207 @@ VALUES (?,?,?,?,?,?,?,?)`, id, version, repository, t.Title, t.Description, now.
 
 // placePull puts the pull request in the target at its head and paths,
 // marking every feature that changed: the target, the one it left and the
-// features of its linked sessions. An identical placement marks nothing.
+// features of its linked sessions. An identical placement marks nothing. A
+// model's placement a person's choice holds off is errPlacementHeld, with
+// the feature the pull request is in.
 func (s *Store) placePull(ctx context.Context, version int64, repository string, pull placedPull, t placeTarget, now time.Time) (string, error) {
+	var id string
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		id, err = placePullTx(ctx, tx, version, repository, pull, t, now)
+		return err
+	})
+	return id, err
+}
+
+// placePullTx is placePull within the transaction tx.
+func placePullTx(ctx context.Context, tx *sql.Tx, version int64, repository string, pull placedPull, t placeTarget, now time.Time) (string, error) {
+	current := ""
+	if t.By != assignedByPerson {
+		// A person may have answered while the model was asked.
+		held, in, err := personHeld(ctx, tx, version, repository, pull.Number, t.RetryOf)
+		if err != nil {
+			return "", err
+		}
+		if held {
+			return in, errPlacementHeld
+		}
+		current = in
+	}
 	paths, err := json.Marshal(pull.Paths)
 	if err != nil {
 		return "", err
 	}
-	var id string
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		if id, err = target(ctx, tx, version, repository, t, now); err != nil {
-			return err
+	if t.By != assignedByPerson && t.FeatureID != "" {
+		// Never back into a feature a person rejected it from.
+		var rejected bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM feature_rejection r LEFT JOIN feature rf ON rf.id=r.rejected_feature
+LEFT JOIN feature tf ON tf.id=?4 WHERE r.version_id=?1 AND r.repository=?2 AND r.kind=?3 AND r.item=?5
+AND COALESCE(rf.merged_into, r.rejected_feature)=COALESCE(tf.merged_into, ?4))`,
+			version, repository, kindPull, t.FeatureID, strconv.Itoa(pull.Number)).Scan(&rejected); err != nil {
+			return "", err
 		}
-		if err = saveJudgment(ctx, tx, version, repository, kindPull, strconv.Itoa(pull.Number), t.Context); err != nil {
-			return err
+		if rejected {
+			return current, errPlacementHeld
 		}
-		var previous, head, held string
-		err := tx.QueryRowContext(ctx, `SELECT feature_id, assigned_head_sha, assigned_paths_json FROM feature_pull
+	}
+	id, err := target(ctx, tx, version, repository, t, now)
+	if err != nil {
+		return "", err
+	}
+	if err = saveJudgment(ctx, tx, version, repository, kindPull, strconv.Itoa(pull.Number), t.Context); err != nil {
+		return "", err
+	}
+	var previous, head, held string
+	err = tx.QueryRowContext(ctx, `SELECT feature_id, assigned_head_sha, assigned_paths_json FROM feature_pull
 WHERE version_id=? AND repository=? AND number=?`, version, repository, pull.Number).Scan(&previous, &head, &held)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO feature_pull(version_id, repository, number, feature_id, assigned_by, assigned_at,
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO feature_pull(version_id, repository, number, feature_id, assigned_by, assigned_at,
 assigned_head_sha, assigned_paths_json, assigned_merged) VALUES (?,?,?,?,?,?,?,?,?)
 ON CONFLICT(version_id, repository, number) DO UPDATE SET feature_id=excluded.feature_id, assigned_by=excluded.assigned_by,
 assigned_at=excluded.assigned_at, assigned_head_sha=excluded.assigned_head_sha, assigned_paths_json=excluded.assigned_paths_json,
 assigned_merged=excluded.assigned_merged, checked_head_sha=''`,
-			version, repository, pull.Number, id, assignedByAssigner, now.UnixMilli(), pull.HeadSHA, string(paths), pull.Merged); err != nil {
+		version, repository, pull.Number, id, cmp.Or(t.By, assignedByAssigner), now.UnixMilli(), pull.HeadSHA, string(paths), pull.Merged); err != nil {
+		return "", err
+	}
+	if t.RetryOf != 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM feature_pull_pin WHERE version_id=? AND repository=? AND number=?`, version, repository, pull.Number); err != nil {
+			return "", err
+		}
+		if err := endRetry(ctx, tx, version, repository, pull.Number, t.RetryOf, id); err != nil {
+			return "", err
+		}
+	}
+	if t.Log != nil && (previous != id || t.RetryOf != 0) {
+		if err := logPlacement(ctx, tx, repository, pull, t, previous, id, now); err != nil {
+			return "", err
+		}
+	}
+	if previous == id && head == pull.HeadSHA && held == string(paths) {
+		return id, nil
+	}
+	marked := []string{id, previous}
+	sessions, err := collect(scanSession)(tx.QueryContext(ctx, `SELECT DISTINCT sc.agent, sc.session_id FROM pull_commit pc
+JOIN session_commit sc ON sc.repository=pc.repository AND sc.sha=pc.sha WHERE pc.repository=? AND pc.number=?`, repository, pull.Number))
+	if err != nil {
+		return "", err
+	}
+	linked, err := sessionFeatures(ctx, tx, version, repository, sessions)
+	if err != nil {
+		return "", err
+	}
+	return id, markFeatures(ctx, tx, append(marked, linked...), now)
+}
+
+// logPlacement records a pull request placed in feature id, from previous
+// ("" for none): a feature started for it, placed (or kept by a retry), or
+// moved, with its checks.
+func logPlacement(ctx context.Context, tx *sql.Tx, repository string, pull placedPull, t placeTarget, previous, id string, now time.Time) error {
+	c := *t.Log
+	var title, from string
+	if err := tx.QueryRowContext(ctx, `SELECT title, COALESCE((SELECT title FROM feature WHERE id=?), '') FROM feature WHERE id=?`, previous, id).Scan(&title, &from); err != nil {
+		return err
+	}
+	switch {
+	case t.FeatureID == "":
+		c.Kind = ChangeFeatureStarted
+	case previous == "" || previous == id:
+		c.Kind = ChangePullPlaced
+	default:
+		c.Kind = ChangePullMoved
+	}
+	detail := map[string]any{"feature": id, "title": title, "pull_request": pull.Number, "pull_title": pull.Title,
+		"from": previous, "from_title": from, "to": id}
+	if t.RetryOf != 0 {
+		detail["retry_of"] = t.RetryOf
+	}
+	if t.Context != nil && t.Context.Evidence != nil {
+		e := t.Context.Evidence
+		c.Unsure = e.Unsure
+		detail["checks_version"], detail["checks"] = e.Version, e.results()
+		if e.Unsure {
+			detail["unsure_reason"] = e.Reason
+		}
+		if e.Favoured != nil {
+			detail["favoured"], detail["favoured_title"] = e.Favoured.ID, e.Favoured.Title
+		}
+	}
+	return addChange(ctx, tx, repository, c, detail, now)
+}
+
+// endRetry records the feature the retry of rejection retryOf placed the
+// pull request in, "" for none, on it and the pull request's earlier open
+// retries.
+func endRetry(ctx context.Context, tx *sql.Tx, version int64, repository string, number int, retryOf int64, feature string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE feature_rejection SET final_feature=? WHERE version_id=? AND repository=? AND kind=? AND item=?
+AND retry=1 AND final_feature IS NULL AND id<=?`, feature, version, repository, kindPull, strconv.Itoa(number), retryOf)
+	return err
+}
+
+// leavePull settles a skipped pull request in no feature: it leaves the
+// feature it was rejected from (marking it and its linked sessions'
+// features) and, for a retry, is unpinned and ends the retry.
+func (s *Store) leavePull(ctx context.Context, version int64, repository string, pull placedPull, retryOf int64, now time.Time) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if live, err := writable(ctx, tx, version); err != nil || !live {
 			return err
 		}
-		if previous == id && head == pull.HeadSHA && held == string(paths) {
+		if held, _, err := personHeld(ctx, tx, version, repository, pull.Number, retryOf); err != nil || held {
+			return err
+		}
+		if pull.Left != "" {
+			if _, err := removePull(ctx, tx, version, repository, pull.Number, pull.Left, now); err != nil {
+				return err
+			}
+		}
+		if retryOf == 0 {
 			return nil
 		}
-		marked := []string{id, previous}
-		sessions, err := collect(scanSession)(tx.QueryContext(ctx, `SELECT DISTINCT sc.agent, sc.session_id FROM pull_commit pc
-JOIN session_commit sc ON sc.repository=pc.repository AND sc.sha=pc.sha WHERE pc.repository=? AND pc.number=?`, repository, pull.Number))
-		if err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM feature_pull_pin WHERE version_id=? AND repository=? AND number=?`, version, repository, pull.Number); err != nil {
 			return err
 		}
-		linked, err := sessionFeatures(ctx, tx, version, repository, sessions)
-		if err != nil {
-			return err
-		}
-		return markFeatures(ctx, tx, append(marked, linked...), now)
+		return endRetry(ctx, tx, version, repository, pull.Number, retryOf, "")
 	})
-	return id, err
+}
+
+// personHeld reports whether a person's choice holds the pull request
+// where it is against a model's placement: a pin, a retry they asked for
+// that this placement is not (a later one than retryOf), or for a retry of
+// rejection retryOf, that rejection no longer open. It returns the feature
+// the pull request is in, "" for none.
+func personHeld(ctx context.Context, tx *sql.Tx, version int64, repository string, number int, retryOf int64) (bool, string, error) {
+	var held bool
+	var current string
+	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN ?4 = 0
+  THEN EXISTS (SELECT 1 FROM feature_pull_pin WHERE version_id=?1 AND repository=?2 AND number=?3)
+  ELSE NOT EXISTS (SELECT 1 FROM feature_rejection WHERE id=?4 AND final_feature IS NULL) END
+OR EXISTS (SELECT 1 FROM feature_rejection WHERE version_id=?1 AND repository=?2 AND kind=?5 AND item=?6 AND retry=1
+  AND final_feature IS NULL AND id > ?4),
+COALESCE((SELECT feature_id FROM feature_pull WHERE version_id=?1 AND repository=?2 AND number=?3), '')`,
+		version, repository, number, retryOf, kindPull, strconv.Itoa(number)).Scan(&held, &current)
+	return held, current, err
+}
+
+// removePull takes the pull request out of its feature, only of feature
+// when that is set, marking the feature and its linked sessions' features.
+// It returns the feature it left, "" when it was in none.
+func removePull(ctx context.Context, tx *sql.Tx, version int64, repository string, number int, feature string, now time.Time) (string, error) {
+	var left string
+	err := tx.QueryRowContext(ctx, `DELETE FROM feature_pull WHERE version_id=?1 AND repository=?2 AND number=?3 AND (?4 = '' OR feature_id=?4) RETURNING feature_id`,
+		version, repository, number, feature).Scan(&left)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	linked, err := movedSessionFeatures(ctx, tx, version, repository, []int{number})
+	if err != nil {
+		return "", err
+	}
+	return left, markFeatures(ctx, tx, append(linked, left), now)
 }
 
 // placeSession puts a session in no feature's pull request in an existing

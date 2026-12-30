@@ -144,9 +144,9 @@ export function timelineFields({
   ];
 }
 
-/** The Timeline's filter for `FilterButton` and `FilterBar`. */
+/** The Features page's filter for `FilterButton` and `FilterBar`. */
 export function timelineFilter(fields: readonly Field[]): PageFilter {
-  return { label: "Filter the Timeline", fields, problem: (query) => problem(query, fields) };
+  return { label: "Filter the Changes page", fields, problem: (query) => problem(query, fields) };
 }
 
 /** Why the query cannot be applied, or "". */
@@ -157,7 +157,7 @@ function problem(query: string, fields: readonly Field[]): string {
   const seen = new Set<string>();
   for (const item of items) {
     if (item.kind !== "term" && item.kind !== "text")
-      return "The Timeline's filters must all hold: write no OR, - or parentheses.";
+      return "These filters must all hold: write no OR, - or parentheses.";
     if (item.kind !== "term") continue;
     const twice = `${item.key}${item.op}`;
     if (seen.has(twice))

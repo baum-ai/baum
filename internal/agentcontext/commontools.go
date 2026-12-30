@@ -38,7 +38,7 @@ func withCommonTools(names []string) []string {
 func (s *Server) commonTools() []Tool {
 	return []Tool{{
 		Name:        "search",
-		Description: "Finds pull requests, review groups, running sessions, repositories, features and decisions by words, as the app's Go to (Ctrl or Cmd+K) does: every word must be in the item's title, repository, kind or keywords, ignoring case; a title that starts with the words comes first. Each hit names its kind and the page it opens (the page fields current_page uses). The first hits only: pass limit (at most 50) for more or narrow the words.",
+		Description: "Finds pull requests, review groups, running sessions, repositories, changes (kind feature) and decisions by words, as the app's Go to (Ctrl or Cmd+K) does: every word must be in the item's title, repository, kind or keywords, ignoring case; a title that starts with the words comes first. Each hit names its kind and the page it opens (the page fields current_page uses). The first hits only: pass limit (at most 50) for more or narrow the words.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"query":{"type":"string","minLength":1,"maxLength":200,"description":"The words to look for, such as \"checkout 42\" or \"retry\"."},` +
 			`"kinds":{"type":"array","maxItems":6,"items":{"type":"string","enum":["pull_request","group","session","repository","feature","decision"]},"description":"Only these kinds. Default: all."},` +
@@ -50,15 +50,15 @@ func (s *Server) commonTools() []Tool {
 		Call:  callSearch,
 	}, {
 		Name:        "link",
-		Description: "The address the baum app uses for a page and what it shows, as a relative query string such as ?page=pulls or ?repository=acme/web&pr=42. The chat panel turns it into a link the person can click, so write it as a Markdown link. Reads nothing. Pages: inbox (inbox, a saved inbox's id from the inboxes tool, opens that inbox), pulls, timeline, sessions, analytics, jobs, repositories, settings (all take filters, a map of the page's own address parameters such as repo or who), and pull_request (repository, pull_request), group (group), session (session as agent:id), job (job), feature (feature). settings takes a section; repositories takes a repository and then a section.",
+		Description: "The address the baum app uses for a page and what it shows, as a relative query string such as ?page=pulls or ?repository=acme/web&pr=42. The chat panel turns it into a link the person can click, so write it as a Markdown link. Reads nothing. Pages: inbox (inbox, a saved inbox's id from the inboxes tool, opens that inbox), pulls, features (the Changes page), sessions, analytics, jobs, repositories, settings (all take filters, a map of the page's own address parameters such as repo or who), and pull_request (repository, pull_request), group (group), session (session as agent:id), job (job), feature (feature: one change). settings takes a section; repositories takes a repository and then a section.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"page":{"type":"string","enum":["inbox","pulls","timeline","sessions","analytics","jobs","repositories","settings","pull_request","group","session","job","feature"],"description":"The page to link to."},` +
+			`"page":{"type":"string","enum":["inbox","pulls","features","sessions","analytics","jobs","repositories","settings","pull_request","group","session","job","feature"],"description":"The page to link to."},` +
 			`"repository":{"type":"string","description":"owner/name: for pull_request, or repositories to open one repository's page; context only (not in the address) for group, session, job and feature."},` +
 			`"pull_request":{"type":"integer","minimum":1,"description":"The pull request number, for pull_request."},` +
 			`"group":{"type":"string","description":"The group id, for group."},` +
 			`"session":{"type":"string","description":"The session as agent:id, for session."},` +
 			`"job":{"type":"string","description":"The job id, for job."},` +
-			`"feature":{"type":"string","description":"The feature id, for feature."},` +
+			`"feature":{"type":"string","description":"The change's id, for feature."},` +
 			`"inbox":{"type":"string","description":"A saved inbox's id from the inboxes tool, for inbox. Without it the inbox page opens on the person's first inbox."},` +
 			`"section":{"type":"string","description":"The settings section (general, appearance, reviews, fixes, panel, connections, computer, prompts, tiles) or, with a repository, its section (reviews, prompts, registration)."},` +
 			`"filters":{"type":"object","additionalProperties":{"type":"string"},"description":"Address parameters of a list page, such as {\"repo\":\"acme/web\"}."}},` +
@@ -69,8 +69,8 @@ func (s *Server) commonTools() []Tool {
 		Call:  callLink,
 	}, {
 		Name:        "app_help",
-		Description: "What the baum app is and how to use it: each page, the words it uses (inbox, up next, group, review, fix, session, job, timeline, decision, feature, prompt) and its keyboard shortcuts. Pass topic to get one section: a page name, a word, or shortcuts. Reads nothing.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"topic":{"type":"string","maxLength":64,"description":"One section: a page (inbox, pulls, timeline, sessions, analytics, jobs, repositories, settings, pull_request, group, session, job, feature), a word, or shortcuts. Default: the whole help."}},"additionalProperties":false}`),
+		Description: "What the baum app is and how to use it: each page, the words it uses (inbox, up next, group, review, fix, session, job, decision, change, prompt) and its keyboard shortcuts. Pass topic to get one section: a page name, a word, or shortcuts. Reads nothing.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"topic":{"type":"string","maxLength":64,"description":"One section: a page (inbox, pulls, features or changes, sessions, analytics, jobs, repositories, settings, pull_request, group, session, job, feature), a word, or shortcuts. Default: the whole help."}},"additionalProperties":false}`),
 		Scope:       ScopeRepository,
 		Call:        callAppHelp,
 	}, {
@@ -375,7 +375,7 @@ func featureCandidates(body json.RawMessage, _ string) []candidate {
 			repository = f.Repository.FullName
 		}
 		if f.ID != "" && f.Title != "" {
-			out = append(out, candidateOf("feature", f.Title, repository, "", PageContext{Page: PageFeature, Repository: repository, Feature: f.ID}))
+			out = append(out, candidateOf("feature", f.Title, repository, "change", PageContext{Page: PageFeature, Repository: repository, Feature: f.ID}))
 		}
 	}
 	return out
@@ -405,9 +405,10 @@ func decisionCandidates(body json.RawMessage, query string) []candidate {
 		if d.ID == "" || d.Summary == "" {
 			continue
 		}
-		// A decision has no page of its own: the Timeline's All decisions
-		// tab, filtered to its words, shows it.
-		opens := PageContext{Page: PageTimeline, Filters: map[string]string{"tab": "all", "q": query}}
+		// A decision has no page of its own: the Features page's Key
+		// decisions tab, showing every decision and filtered to its words,
+		// shows it.
+		opens := PageContext{Page: PageFeatures, Filters: map[string]string{"tab": "all", "importance": "all", "q": query}}
 		if repository != "" {
 			opens.Filters["repo"] = repository
 		}
@@ -421,7 +422,7 @@ func decisionCandidates(body json.RawMessage, query string) []candidate {
 var pageSubjects = map[string][]string{
 	PageInbox:        {"inbox", "filters"},
 	PagePulls:        {"filters"},
-	PageTimeline:     {"filters"},
+	PageFeatures:     {"filters"},
 	PageSessions:     {"filters"},
 	PageAnalytics:    {"filters"},
 	PageJobs:         {"filters"},
@@ -528,7 +529,7 @@ func linkOf(page, repository string, pullRequest int, group, session, job, featu
 		query.Set("page", "jobs")
 		query.Set("job", job)
 	case PageFeature:
-		query.Set("page", "timeline")
+		query.Set("page", "features")
 		query.Set("feature", feature)
 	case PageSettings:
 		query.Set("page", "settings")
@@ -545,10 +546,6 @@ func linkOf(page, repository string, pullRequest int, group, session, job, featu
 		}
 	default:
 		query.Set("page", page)
-		// The Timeline opens on human decisions unless an address says otherwise.
-		if page == PageTimeline && len(filters) == 0 {
-			query.Set("who", "human")
-		}
 		if inbox != "" {
 			query.Set("inbox", inbox)
 		}
@@ -658,6 +655,9 @@ func callAppHelp(_ context.Context, _ CallContext, args json.RawMessage) (string
 	}
 	names, sections := helpSections()
 	topic = strings.ReplaceAll(topic, " ", "_")
+	if topic == "changes" {
+		topic = PageFeatures
+	}
 	for _, name := range names {
 		if strings.ReplaceAll(name, " ", "_") == topic {
 			return sections[name], nil

@@ -253,7 +253,7 @@ func (u *UnitScopers) Disconnected(ctx context.Context, repository string) error
 // telling the app, so it is not sent to read the units between a scoper's
 // run and the choice, while two of them may hold the same work.
 func (u *UnitScopers) choose(ctx context.Context, repository string, before []reviewgroups.Unit) error {
-	open, err := u.Store.openPulls(ctx, repository)
+	open, err := u.Store.openPullNumbers(ctx, repository)
 	if err == nil {
 		_, err = u.Units.ChooseUnits(ctx, repository, open)
 	}
@@ -284,8 +284,8 @@ func sameChoices(a, b []reviewgroups.Unit) bool {
 	return len(a) == len(b)
 }
 
-// openPulls are the numbers of the repository's open pull requests.
-func (s *Store) openPulls(ctx context.Context, repository string) (map[int]bool, error) {
+// openPullNumbers are the numbers of the repository's open pull requests.
+func (s *Store) openPullNumbers(ctx context.Context, repository string) (map[int]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT number FROM pull_request WHERE repository=? COLLATE NOCASE AND state='open'`, repository)
 	if err != nil {
 		return nil, err

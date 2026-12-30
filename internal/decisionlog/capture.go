@@ -424,7 +424,7 @@ func (c *Capturer) Capture(ctx context.Context, t Target, o Options) (Report, er
 		}
 		extraction.Decisions = decisions.Identified(options.Existing)
 		report.Decisions = len(extraction.Decisions)
-		return report, c.Store.Save(ctx, extraction)
+		return report, c.save(ctx, extraction)
 	}
 	calls := caller{store: c.Store, config: c.Config, backends: c.Backends, prices: c.prices(), redactor: c.redactor, log: c.logger(), now: now,
 		timeout: c.CallTimeout, prefs: prefs, begun: c.Changed}
@@ -501,7 +501,19 @@ func (c *Capturer) Capture(ctx context.Context, t Target, o Options) (Report, er
 		extraction.Model = result.Model
 	}
 	report.Outcome, report.Decisions = OutcomeExtracted, len(extraction.Decisions)
-	return report, c.Store.Save(write, extraction)
+	return report, c.save(write, extraction)
+}
+
+// save stores the extraction and places its decisions in features; the
+// feature worker places them on its next pass when that fails.
+func (c *Capturer) save(ctx context.Context, e Extraction) error {
+	if err := c.Store.Save(ctx, e); err != nil {
+		return err
+	}
+	if _, err := c.Store.PlaceDecisions(ctx, e.Repository, SessionKey{Agent: e.Agent, ID: e.ID}); err != nil {
+		c.logger().Warn("decision capture: decisions not placed in features", "agent", e.Agent, "error", err)
+	}
+	return nil
 }
 
 // debugFile writes data to name in dir, a private directory it creates, as a

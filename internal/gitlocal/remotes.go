@@ -150,6 +150,29 @@ func (r *Repo) HeadCommit(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// DefaultBranchCommit is the id of the commit the remote's default branch
+// names in the clone (refs/remotes/<remote>/HEAD, as clone and
+// "git remote set-head" record it); "" when the clone has no such ref.
+func (r *Repo) DefaultBranchCommit(ctx context.Context, remote string) (string, error) {
+	if remote == "" || strings.HasPrefix(remote, "-") || strings.Contains(remote, "..") {
+		return "", ErrInvalidInput
+	}
+	done, err := r.begin()
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	out, err := run(ctx, runSpec{dir: r.dir, env: userEnv(), limit: 8 << 10, timeout: r.opts.CommandTimeout},
+		"rev-parse", "--verify", "--quiet", "refs/remotes/"+remote+"/HEAD^{commit}")
+	if err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+			return "", nil
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // RemoteFetchURL is the URL git fetches the named remote from, with the
 // user's url.<base>.insteadOf rewrites applied, or "" when the clone has no
 // such remote. It reads configuration only and never contacts the remote.

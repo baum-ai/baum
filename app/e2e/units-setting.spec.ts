@@ -10,8 +10,8 @@ import { launchURL } from "./inbox-helpers";
 const SHOTS = process.env.UNITS_SETTING_SHOTS ?? "";
 // UNITS_SETTING_VIDEO=1 records each test, for a pull request's walkthrough.
 test.use({ video: process.env.UNITS_SETTING_VIDEO ? "on" : "off" });
-const GROUPINGS = ["Agent sessions", "Features", "Issues", "Projects", "Sprints"];
-const OFF_BY_DEFAULT = ["Features", "Sprints"];
+const GROUPINGS = ["Agent sessions", "Changes", "Issues", "Projects", "Sprints"];
+const OFF_BY_DEFAULT = ["Changes", "Sprints"];
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -91,10 +91,10 @@ test("the groupings are switches under a heading that persist, and all off says 
   await expect(page.getByText("Connect Linear")).toHaveCount(0);
   await shoot(page, "units-connected");
 
-  await grouping(page, "Features").click();
+  await grouping(page, "Changes").click();
   await expect.poll(() => stored.unit_scopers).toEqual(["session", "feature", "issue", "project"]);
   await page.reload();
-  await expect(grouping(page, "Features")).toBeChecked();
+  await expect(grouping(page, "Changes")).toBeChecked();
   await expect(grouping(page, "Sprints")).not.toBeChecked();
 
   // Every grouping off is allowed, with a line saying what it means.
@@ -178,21 +178,21 @@ test("Settings and the repository page change the same groupings and stay in ste
   await change.click();
   await expect(change).toHaveAttribute("aria-expanded", "true");
   const switches = row.getByRole("group", { name: "Review units of acme/demo" });
-  await switches.getByRole("switch", { name: "Features", exact: true }).click();
+  await switches.getByRole("switch", { name: "Changes", exact: true }).click();
   await expect.poll(() => stored.unit_scopers).toEqual(["session", "feature", "issue", "project"]);
-  await expect(row).toContainText("Agent sessions, Features, Issues, Projects");
+  await expect(row).toContainText("Agent sessions, Changes, Issues, Projects");
 
   // Its page shows the change, reached by the row's link without a reload.
   const loads: string[] = [];
   page.on("load", () => loads.push(page.url()));
   await row.getByRole("link", { name: "acme/demo", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Review units" })).toBeVisible();
-  await expect(grouping(page, "Features")).toBeChecked();
+  await expect(grouping(page, "Changes")).toBeChecked();
   // And the reverse: a change on the page shows back in Settings.
   await grouping(page, "Agent sessions").click();
   await expect.poll(() => stored.unit_scopers).toEqual(["feature", "issue", "project"]);
   await page.goBack();
-  await expect(row).toContainText("Features, Issues, Projects");
+  await expect(row).toContainText("Changes, Issues, Projects");
   await expect(row).not.toContainText("Agent sessions");
   expect(loads).toEqual([]);
 });

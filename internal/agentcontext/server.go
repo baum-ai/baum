@@ -205,7 +205,7 @@ func New(opts Options) *Server {
 	s.pages[PageJob] = PageSpec{Name: PageJob, Tools: withCommonTools(slices.Concat(jobPage, []string{"job_transcript"}))}
 	s.pages[PageRepositories] = PageSpec{Name: PageRepositories, Tools: withCommonTools(slices.Concat(byName(repositories, "repositories", "clones_found", "github_repositories", "clone_target"), names(repositoryPage)))}
 	s.pages[PageSettings] = PageSpec{Name: PageSettings, Tools: withCommonTools(slices.Concat(names(settings), byName(repositories, "diagnostics_summary")))}
-	s.pages[PageTimeline] = PageSpec{Name: PageTimeline, Tools: withCommonTools(names(timeline))}
+	s.pages[PageFeatures] = PageSpec{Name: PageFeatures, Tools: withCommonTools(names(timeline))}
 	s.pages[PageFeature] = PageSpec{Name: PageFeature, Tools: withCommonTools(names(timeline))}
 	// The pages that save something list their propose_* tools, and take
 	// proposals through the proposer given for them.

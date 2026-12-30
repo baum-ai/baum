@@ -184,6 +184,10 @@ func (w *Workspace) build(ctx context.Context, now time.Time) (http.Handler, err
 	if err := linkSessions(ctx, p, decided, now); err != nil {
 		return nil, fmt.Errorf("linking the sessions: %w", err)
 	}
+	// No feature worker runs on the sample to place them.
+	if _, err := decided.PlaceDecisions(ctx, repository); err != nil {
+		return nil, fmt.Errorf("placing the decisions: %w", err)
+	}
 
 	live := &livesessions.Tracker{Source: events, Linker: linker(p), StateDir: filepath.Join(dir, "live")}
 	live.Rebuild(ctx)

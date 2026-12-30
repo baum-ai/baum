@@ -10,7 +10,9 @@
       "query": "page=pulls&filter=all&q=author%3A%40me",
       "context": { "page": "pulls", "filters": { "filter": "all", "q": "author:@me" } }
     },
-    { "query": "page=timeline&who=human", "context": { "page": "timeline", "filters": { "who": "human" } } },
+    { "query": "page=timeline&who=human", "context": { "page": "features", "filters": { "who": "human", "view": "in_progress" } } },
+    { "query": "page=features&tab=all", "context": { "page": "features", "filters": { "tab": "all", "importance": "key" } } },
+    { "query": "page=features&view=older&sort=key", "context": { "page": "features", "filters": { "view": "older", "sort": "key" } } },
     { "query": "page=sessions", "context": { "page": "sessions" } },
     { "query": "page=sessions&peek=claude-code%3As1", "context": { "page": "sessions" } },
     { "query": "page=analytics", "context": { "page": "analytics" } },

@@ -2,6 +2,7 @@ package sampleapp
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -110,7 +111,10 @@ func TestWorkspaceServesEveryPage(t *testing.T) {
 	}
 
 	var features struct {
-		Features []struct{ Title string } `json:"features"`
+		Features []struct {
+			Title         string
+			DecisionCount int `json:"decision_count"`
+		} `json:"features"`
 	}
 	get("api/timeline/features?repository="+repo, &features)
 	var decided struct {
@@ -119,6 +123,13 @@ func TestWorkspaceServesEveryPage(t *testing.T) {
 	get("api/timeline/decisions?repository="+repo, &decided)
 	if len(features.Features) != 3 || len(decided.Decisions) < 6 {
 		t.Fatalf("timeline has %d features and %d decisions", len(features.Features), len(decided.Decisions))
+	}
+	counts := map[string]int{}
+	for _, f := range features.Features {
+		counts[f.Title] = f.DecisionCount
+	}
+	if want := map[string]int{"Note order": 2, "Search": 1, "Tags": 6}; !maps.Equal(counts, want) {
+		t.Fatalf("the features hold %v decisions, want %v", counts, want)
 	}
 
 	var live struct {

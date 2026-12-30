@@ -417,9 +417,12 @@ func (b *buildRun) run(ctx context.Context) error {
 	if err := b.deleteEmptySeeds(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
+	b.w.placeBuilt(context.WithoutCancel(ctx), b.version, b.repository)
 	if err := b.w.Store.switchVersion(context.WithoutCancel(ctx), b.repository, b.version, b.now); err != nil {
 		return err
 	}
+	// The switch moved what people set: the decisions follow.
+	b.w.placeBuilt(context.WithoutCancel(ctx), b.version, b.repository)
 	b.report.Current = true
 	return nil
 }
@@ -553,11 +556,11 @@ func (b *buildRun) callBatch(ctx context.Context, items []buildItem) error {
 			return &buildWriteError{err}
 		}
 		input := assign.Item{PullRequest: &assign.PullRequest{Title: pull.Title, Body: pull.Body, Branch: pull.HeadRef, Paths: pull.Paths}}
-		candidates, scores, err := b.scoredCandidates(ctx, input, pull)
+		candidates, err := b.scoredCandidates(ctx, input, pull)
 		if err != nil {
 			return &buildWriteError{err}
 		}
-		pulls, ranked = append(pulls, pull), append(ranked, withSeeds(candidates, scores, b.seeds, pull.Paths))
+		pulls, ranked = append(pulls, pull), append(ranked, withSeeds(candidates.shown, candidates.scores, b.seeds, pull.Paths))
 	}
 	var union []assign.Candidate
 	offered := map[string]bool{}
@@ -640,6 +643,10 @@ func (b *buildRun) callBatch(ctx context.Context, items []buildItem) error {
 			}
 		}
 		id, err := s.placePull(write, b.version, b.repository, pull, target, b.now)
+		if errors.Is(err, errPlacementHeld) {
+			b.report.Skipped++
+			continue
+		}
 		if err != nil {
 			return &buildWriteError{err}
 		}
@@ -660,7 +667,8 @@ func (b *buildRun) callBatch(ctx context.Context, items []buildItem) error {
 // version on its next run.
 func (s *Store) switchVersion(ctx context.Context, repository string, version int64, now time.Time) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE feature_version SET state=? WHERE repository=? AND state=?`, VersionRetired, repository, VersionCurrent); err != nil {
+		previous, err := retireCurrent(ctx, tx, repository)
+		if err != nil {
 			return err
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE feature_version SET state=?, switched_at=?, stopped='' WHERE id=? AND state=?`,
@@ -674,7 +682,20 @@ func (s *Store) switchVersion(ctx context.Context, repository string, version in
 		if _, err := tx.ExecContext(ctx, `DELETE FROM feature_settle WHERE version_id=? AND outcome=?`, version, outcomeLeftOut); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM feature_consolidation WHERE repository=?`, repository)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM feature_consolidation WHERE repository=?`, repository); err != nil || previous == 0 {
+			return err
+		}
+		return carryOver(ctx, tx, repository, previous, version, now)
 	})
+}
+
+// retireCurrent retires the repository's current version for a switch and
+// returns it, 0 without one.
+func retireCurrent(ctx context.Context, tx *sql.Tx, repository string) (int64, error) {
+	var previous int64
+	err := tx.QueryRowContext(ctx, `UPDATE feature_version SET state=? WHERE repository=? AND state=? RETURNING id`, VersionRetired, repository, VersionCurrent).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return previous, err
 }

@@ -1,11 +1,57 @@
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { FilterBar, FilterButton, SaveButton } from "./filter-menu";
+import { AddMenu, FilterBar, FilterButton, SaveButton } from "./filter-menu";
 import { useReadlineArrows } from "./shortcuts";
 import type { Entry } from "./api";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+it("picks with the keys from Add's options, also after a refresh left fewer", async () => {
+  Element.prototype.scrollIntoView ??= () => {};
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  const picked = vi.fn();
+  const show = (names: string[]) =>
+    act(async () =>
+      root.render(
+        <AddMenu
+          label="Add person"
+          placeholder=""
+          options={names.map((name) => ({ value: name, label: name }))}
+          onPick={picked}
+        />,
+      ),
+    );
+  const press = (key: string) =>
+    act(async () => {
+      node
+        .querySelector("input")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+  const active = () => node.querySelector('[aria-selected="true"]')?.textContent;
+  await show(["Ada", "Grace", "Alan"]);
+  await act(async () => node.querySelector("summary")!.click());
+  await press("ArrowUp");
+  expect(active()).toBe("Alan");
+  await press("ArrowDown");
+  expect(active()).toBe("Ada");
+  await press("ArrowUp");
+  await show(["Ada", "Grace"]);
+  expect(active()).toBe("Grace");
+  await show([]);
+  await press("ArrowDown");
+  await press("Enter");
+  expect(picked).not.toHaveBeenCalled();
+  await show(["Ada", "Grace"]);
+  await press("ArrowDown");
+  await press("Enter");
+  expect(picked.mock.calls).toEqual([["Grace"]]);
+  expect(node.querySelector("input")).toBeNull();
+  await act(async () => root.unmount());
+  node.remove();
+});
 
 it("focuses Save's choices and keeps navigation keys inside its menu", async () => {
   const node = document.createElement("div");

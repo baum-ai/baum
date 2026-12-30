@@ -540,7 +540,8 @@ it("lists exactly the keys that work in the sheet", async () => {
     "Sessions",
     "Jobs",
     "Repositories",
-    "Timeline",
+    "Changes",
+    "A change",
     "Settings",
     "Session panel",
     "A session or job transcript",
@@ -661,7 +662,7 @@ it("lists exactly the keys that work in the sheet", async () => {
   expect(listed("Sessions")).toEqual([...list, "p", "r", "f", "Space", "1–9"]);
   expect(listed("Jobs")).toEqual([...list, "t"]);
   expect(listed("Repositories")).toEqual([...list, "a", "/"]);
-  expect(listed("Timeline")).toEqual([...list, "/"]);
+  expect(listed("Changes")).toEqual([...list, "/", "[", "]"]);
   expect(listed("A session or job transcript")).toEqual([
     "u",
     "Esc",
@@ -763,7 +764,8 @@ it("lists the keys of where the sheet was opened first", async () => {
     "Sessions",
     "Jobs",
     "Repositories",
-    "Timeline",
+    "Changes",
+    "A change",
     "Settings",
     "Session panel",
     "A session or job transcript",
@@ -911,6 +913,31 @@ it("moves through a list's rows and opens the focused one", async () => {
   await press("Escape", {}, document.activeElement!);
   expect(focusedRow()).toBeUndefined();
   expect(document.activeElement).toBe(document.body);
+});
+
+it("leaves the focus in a field being typed in when the selected row is listed again", async () => {
+  const draw = (ids: string[]) =>
+    act(async () =>
+      root.render(
+        <>
+          <input type="search" />
+          <List ids={ids} />
+        </>,
+      ),
+    );
+  await draw(["a", "b"]);
+  await press("j");
+  expect(document.activeElement?.textContent).toBe("a");
+  const field = node.querySelector("input")!;
+  await act(async () => field.focus());
+  await draw(["b"]);
+  await draw(["a", "b"]);
+  expect(document.activeElement).toBe(field);
+  // The row is the selected one still, and the keys go on from it.
+  expect(node.querySelector<HTMLElement>("[data-focused]")?.dataset.rowId).toBe("a");
+  await act(async () => field.blur());
+  await press("j");
+  expect(document.activeElement?.textContent).toBe("b");
 });
 
 it("comes back to a list on the row it left from", async () => {

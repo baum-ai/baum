@@ -16,6 +16,13 @@ import (
 )
 
 const placementContextVersion = "repository-placement-v1"
+
+// Resolutions of a session's source that is not its own.
+const (
+	resolutionMap        = "feature_map_context"
+	resolutionRepository = "current_repository_context"
+)
+
 const judgmentSchema = `CREATE TABLE IF NOT EXISTS feature_judgment(
  version_id INTEGER NOT NULL, repository TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL,
  context_version TEXT NOT NULL, reason TEXT NOT NULL, context_json TEXT NOT NULL,
@@ -28,6 +35,9 @@ type placementContext struct {
 	Reason  string         `json:"reason"`
 	Source  *SourceContext `json:"source"`
 	Scopes  []FeatureScope `json:"scopes"`
+	// Evidence is a placement's checks; nil when the item was placed
+	// nowhere.
+	Evidence *placementAssessment `json:"evidence,omitempty"`
 }
 
 func saveJudgment(ctx context.Context, tx *sql.Tx, version int64, repository, kind, item string, judgment *placementContext) error {
@@ -86,10 +96,10 @@ func (r *featureRun) itemSource(ctx context.Context, item assignItem, pull place
 			}
 			if source != nil {
 				revision, branch = source.Revision, source.Branch
-				resolution = "feature_map_context"
+				resolution = resolutionMap
 			} else {
 				branch = ""
-				resolution = "current_repository_context"
+				resolution = resolutionRepository
 			}
 			limitation = "Historical session source was not recorded. This explicitly contextual committed snapshot is not claimed to be session-time code."
 		}

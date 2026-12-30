@@ -147,6 +147,24 @@ func (f *featureFixture) markAll(id string) {
 	}
 }
 
+// A title a person pinned stays when the feature's text is written again;
+// the rest of the text still changes.
+func TestFeatureTextKeepsPinnedTitle(t *testing.T) {
+	f := newFeatureFixture(t)
+	feature := f.placed()
+	f.exec(`UPDATE feature SET title='Chosen title', pinned_json='["title"]' WHERE id=?`, feature)
+	if report := f.summarize(FeatureOptions{Manual: true}); report.Features[0].Outcome != FeatureSummarized {
+		t.Fatalf("report = %+v", report)
+	}
+	var description, digest string
+	if err := f.store.db.QueryRow(`SELECT description, digest FROM feature WHERE id=?`, feature).Scan(&description, &digest); err != nil {
+		t.Fatal(err)
+	}
+	if title, keys, clean := f.text(feature); title != "Chosen title" || keys == "[]" || !clean || description != "Lets people export widgets." || digest != "Exports widgets." {
+		t.Fatalf("text %q %q %q keys %s clean %v", title, description, digest, keys, clean)
+	}
+}
+
 // Text is stored only when the feature's members did not change during the
 // call; otherwise it stays behind for the next run.
 func TestFeatureTextStoredOnlyIfUnchanged(t *testing.T) {

@@ -63,7 +63,7 @@ func SessionKey(agent, id string) string { return agent + ":" + id }
 const (
 	PageInbox        = "inbox"
 	PagePulls        = "pulls"
-	PageTimeline     = "timeline"
+	PageFeatures     = "features"
 	PageSessions     = "sessions"
 	PageAnalytics    = "analytics"
 	PageJobs         = "jobs"
@@ -77,7 +77,7 @@ const (
 )
 
 var pageNames = map[string]bool{
-	PageInbox: true, PagePulls: true, PageTimeline: true, PageSessions: true, PageAnalytics: true,
+	PageInbox: true, PagePulls: true, PageFeatures: true, PageSessions: true, PageAnalytics: true,
 	PageJobs: true, PageRepositories: true, PageSettings: true, PagePullRequest: true,
 	PageGroup: true, PageSession: true, PageJob: true, PageFeature: true,
 }

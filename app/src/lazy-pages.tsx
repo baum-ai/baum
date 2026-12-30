@@ -30,7 +30,7 @@ export const AnalyticsPage = inSuspense(
 );
 export const TimelinePage = inSuspense(
   lazy(() => import("./timeline").then((m) => ({ default: m.TimelinePage }))),
-  "Loading timeline…",
+  "Loading changes…",
 );
 export const SessionTranscriptPage = inSuspense(
   lazy(() => import("./session-transcript").then((m) => ({ default: m.SessionTranscriptPage }))),

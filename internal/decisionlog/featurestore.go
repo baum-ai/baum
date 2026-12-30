@@ -28,6 +28,17 @@ CREATE TABLE IF NOT EXISTS pull_request(
   paths_head_sha TEXT NOT NULL DEFAULT '', paths_json TEXT,
   paths_failures INTEGER NOT NULL DEFAULT 0, paths_retry_at INTEGER,
   PRIMARY KEY(repository, number));
+CREATE TABLE IF NOT EXISTS pull_issue_read(
+  repository TEXT NOT NULL, number INTEGER NOT NULL, workspace TEXT NOT NULL, pull_updated_at INTEGER NOT NULL, read_at INTEGER NOT NULL,
+  PRIMARY KEY(repository, number));
+CREATE TABLE IF NOT EXISTS pull_request_issue(
+  repository TEXT NOT NULL, number INTEGER NOT NULL, key TEXT NOT NULL, position INTEGER NOT NULL,
+  title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '', state_type TEXT NOT NULL DEFAULT '',
+  project_id TEXT NOT NULL DEFAULT '', url TEXT NOT NULL, read_at INTEGER NOT NULL, named_in TEXT NOT NULL DEFAULT 'text',
+  PRIMARY KEY(repository, number, key));
+CREATE TABLE IF NOT EXISTS linear_project(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
+  state_type TEXT NOT NULL DEFAULT '', url TEXT NOT NULL, read_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pull_commit(
   repository TEXT NOT NULL, number INTEGER NOT NULL, sha TEXT NOT NULL, committed_at INTEGER NOT NULL,
   PRIMARY KEY(repository, number, sha));
@@ -57,7 +68,9 @@ CREATE TABLE IF NOT EXISTS feature(
   membership_version INTEGER NOT NULL DEFAULT 0, summarized_version INTEGER NOT NULL DEFAULT 0,
   dirty_since INTEGER, changed_at INTEGER NOT NULL, summary_input_hash TEXT NOT NULL DEFAULT '',
   merged_into TEXT, split_from TEXT, split_at INTEGER, split_checked_version INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, pinned_json TEXT NOT NULL DEFAULT '[]',
+  area_override TEXT NOT NULL DEFAULT '', carried_from TEXT NOT NULL DEFAULT '', waiting_json TEXT NOT NULL DEFAULT '[]',
+  carried_into TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS feature_version_repository ON feature(version_id, repository);
 CREATE TABLE IF NOT EXISTS feature_pull(
   version_id INTEGER NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL, feature_id TEXT NOT NULL,
@@ -65,6 +78,14 @@ CREATE TABLE IF NOT EXISTS feature_pull(
   assigned_paths_json TEXT NOT NULL DEFAULT '[]', assigned_merged INTEGER NOT NULL DEFAULT 0, checked_head_sha TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(version_id, repository, number));
 CREATE INDEX IF NOT EXISTS feature_pull_feature ON feature_pull(feature_id);
+CREATE TABLE IF NOT EXISTS feature_pull_pin(
+  version_id INTEGER NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL, login TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
+  PRIMARY KEY(version_id, repository, number));
+CREATE TABLE IF NOT EXISTS feature_rejection(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, version_id INTEGER NOT NULL, repository TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL,
+  rejected_feature TEXT NOT NULL DEFAULT '', final_feature TEXT, note TEXT NOT NULL DEFAULT '', login TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL, retry INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS feature_rejection_item ON feature_rejection(version_id, repository, kind, item);
 CREATE TABLE IF NOT EXISTS feature_session(
   version_id INTEGER NOT NULL, repository TEXT NOT NULL, agent TEXT NOT NULL, session_id TEXT NOT NULL,
   feature_id TEXT NOT NULL, assigned_at INTEGER NOT NULL,
@@ -265,21 +286,47 @@ link_failed_version=?1 WHERE repository=?2 RETURNING link_failures`, LinkVersion
 	return failures >= FeaturePathTries, err
 }
 
-// addLinkVersionColumns adds pull_sync.link_version, link_failures and
-// link_failed_version to a store created before they existed.
-func addLinkVersionColumns(ctx context.Context, db *sql.DB) error {
-	for _, column := range []string{"link_version", "link_failures", "link_failed_version"} {
-		var found int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('pull_sync') WHERE name=?`, column).Scan(&found); err != nil {
+// addColumn adds a column to a table of a store created before it existed.
+func addColumn(ctx context.Context, db *sql.DB, table, column, ddl string) error {
+	var found int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, table, column).Scan(&found); err != nil || found > 0 {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+ddl)
+	return err
+}
+
+// addColumns adds the columns later builds added to a store created before
+// them, and the indexes of some, which an older store can only have once it
+// has the columns.
+func addColumns(ctx context.Context, db *sql.DB) error {
+	for _, c := range []struct{ table, column, ddl string }{
+		{"pull_sync", "link_version", "INTEGER NOT NULL DEFAULT 0"},
+		{"pull_sync", "link_failures", "INTEGER NOT NULL DEFAULT 0"},
+		{"pull_sync", "link_failed_version", "INTEGER NOT NULL DEFAULT 0"},
+		{"feature", "pinned_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"feature", "area_override", "TEXT NOT NULL DEFAULT ''"},
+		{"feature", "carried_from", "TEXT NOT NULL DEFAULT ''"},
+		{"feature", "waiting_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"feature", "carried_into", "TEXT NOT NULL DEFAULT ''"},
+		{"feature_area_change", "responds_to", "TEXT NOT NULL DEFAULT ''"},
+		{"feature_area_change", "unsure", "INTEGER NOT NULL DEFAULT 0"},
+		{"feature_area", "parent_id", "TEXT NOT NULL DEFAULT ''"},
+		{"feature_area", "boundaries", "TEXT NOT NULL DEFAULT ''"},
+		{"feature_area", "examples_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"feature_area", "paths_pinned_by", "TEXT NOT NULL DEFAULT ''"},
+		{"feature_area_state", "seeded_version", "INTEGER NOT NULL DEFAULT 0"},
+		{"feature_area", "sources_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"feature_area_state", "sources_seen_json", "TEXT NOT NULL DEFAULT '{}'"},
+	} {
+		if err := addColumn(ctx, db, c.table, c.column, c.ddl); err != nil {
 			return err
 		}
-		if found == 0 {
-			if _, err := db.ExecContext(ctx, `ALTER TABLE pull_sync ADD COLUMN `+column+` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return err
-			}
-		}
 	}
-	return nil
+	_, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS feature_area_change_responds_to ON feature_area_change(responds_to) WHERE responds_to != '';
+CREATE INDEX IF NOT EXISTS feature_area_change_unsure ON feature_area_change(repository, at, id) WHERE unsure != 0;
+CREATE INDEX IF NOT EXISTS feature_carried_from ON feature(carried_from) WHERE carried_from != ''`)
+	return err
 }
 
 // SavePulls upserts the listed pull requests, marking the feature of one
@@ -787,23 +834,52 @@ func (s *Store) sessionLinksOf(ctx context.Context, version int64, repository st
 		key    SessionKey
 		pull   features.LinkedPullRequest
 		opened int64
-		paths  string
-		then   string
 		sha    string
 	}
 	rows, err := collect(func(rows *sql.Rows) (linkRow, error) {
 		var r linkRow
-		return r, rows.Scan(&r.key.Agent, &r.key.ID, &r.pull.FeatureID, &r.pull.Number, &r.opened, &r.paths, &r.then, &r.sha)
-	})(s.db.QueryContext(ctx, `SELECT sc.agent, sc.session_id, fp.feature_id, pr.number, pr.created_at, COALESCE(pr.paths_json, '[]'), fp.assigned_paths_json, sc.sha
+		return r, rows.Scan(&r.key.Agent, &r.key.ID, &r.pull.FeatureID, &r.pull.Number, &r.opened, &r.sha)
+	})(s.db.QueryContext(ctx, `SELECT sc.agent, sc.session_id, fp.feature_id, pr.number, pr.created_at, sc.sha
 FROM session_commit sc
 JOIN capture_session cs ON cs.agent=sc.agent AND cs.session_id=sc.session_id
-JOIN pull_commit pc ON pc.repository=sc.repository AND pc.sha=sc.sha
+CROSS JOIN pull_commit pc INDEXED BY pull_commit_sha ON pc.repository=sc.repository AND pc.sha=sc.sha
 JOIN feature_pull fp ON fp.version_id=?1 AND fp.repository=pc.repository AND fp.number=pc.number
 JOIN pull_request pr ON pr.repository=pc.repository AND pr.number=pc.number
 WHERE sc.repository=?2 AND (sc.agent, sc.session_id)`+inSessions+`
 ORDER BY sc.agent, sc.session_id, pr.number, sc.sha`, version, repository, set))
 	if err != nil {
 		return nil, err
+	}
+	// The paths each touches now and those it was assigned with, read once
+	// per pull request: the rows above repeat it for every linked commit.
+	numbers := []int32{}
+	for _, r := range rows {
+		numbers = append(numbers, r.pull.Number)
+	}
+	slices.Sort(numbers)
+	encoded, err := json.Marshal(slices.Compact(numbers))
+	if err != nil {
+		return nil, err
+	}
+	type pathRow struct {
+		number    int32
+		now, then string
+	}
+	pathRows, err := collect(func(rows *sql.Rows) (r pathRow, err error) {
+		return r, rows.Scan(&r.number, &r.now, &r.then)
+	})(s.db.QueryContext(ctx, `SELECT pr.number, COALESCE(pr.paths_json, '[]'), fp.assigned_paths_json FROM feature_pull fp
+JOIN pull_request pr ON pr.repository=fp.repository AND pr.number=fp.number
+WHERE fp.version_id=? AND fp.repository=? AND fp.number IN (SELECT value FROM json_each(?))`, version, repository, string(encoded)))
+	if err != nil {
+		return nil, err
+	}
+	paths := map[int32][]string{}
+	for _, r := range pathRows {
+		var now, then []string
+		if err := errors.Join(json.Unmarshal([]byte(r.now), &now), json.Unmarshal([]byte(r.then), &then)); err != nil {
+			return nil, err
+		}
+		paths[r.number] = slices.Compact(slices.Sorted(slices.Values(append(now, then...))))
 	}
 	byNumber := map[SessionKey]map[int32]int{}
 	for _, r := range rows {
@@ -813,13 +889,8 @@ ORDER BY sc.agent, sc.session_id, pr.number, sc.sha`, version, repository, set))
 		}
 		i, seen := byNumber[r.key][r.pull.Number]
 		if !seen {
-			// The paths it touches now and those it was assigned with.
-			var now, then []string
-			if err := errors.Join(json.Unmarshal([]byte(r.paths), &now), json.Unmarshal([]byte(r.then), &then)); err != nil {
-				return nil, err
-			}
 			pull := r.pull
-			pull.Paths = slices.Compact(slices.Sorted(slices.Values(append(now, then...))))
+			pull.Paths = paths[pull.Number]
 			pull.PullRequestID, pull.OpenedAt = strconv.Itoa(int(pull.Number)), time.UnixMilli(r.opened)
 			i = len(links.PullRequests)
 			byNumber[r.key][pull.Number] = i

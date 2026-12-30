@@ -657,7 +657,8 @@ address.
 
 - `DecisionRow` is one decision as a disclosure: time (and day with
   `withDate`), who decided, the author with their `Avatar`, the category's
-  dot, an optional repository name and the summary. Its panel holds whatever
+  dot, an optional repository name and the summary; with `markKey`, a key
+  decision wears `KeyBadge`, the inverse Key pill. Its panel holds whatever
   the host passes, usually `DecisionDetailBody`.
 - `DecisionDetailBody` draws a decision's detail from a `DetailState`
   (loading, failed with a retry, missing, ready): the rejected alternative,
@@ -687,6 +688,14 @@ address.
   `DecisionOpening` from the host says which decision is open, toggles it and
   renders its detail, and the group holding the open decision opens and
   scrolls it into view. `pullRequestHref` opens a pull request as above.
+  `withDigest={false}` leaves the digest to a page that shows it elsewhere,
+  `markKey` marks the key decisions, and `linkTitles` makes a pull request's
+  title the link that opens it, the rest of its header still showing its
+  decisions, in place of the "Open pull request" line.
+- `DetailNotReady` (a detail read loading, failed with a retry, or gone),
+  `FileChips`, `CitedPrompts`, `OpenSession`, `People`, `FeatureTitle` and
+  `TimelineDate` are the detail's and the timeline's parts, for a host that
+  lays a feature out on its own page (the desktop app's feature page).
 
 - `DecisionFilterControls` (`@baum/viewer/components/decision-filters`) is
   the log's filter bar after the host's own scope picker, as a fragment the
@@ -725,7 +734,7 @@ address.
   open feature (`feature`); opening and closing replace the history entry.
   A host whose keys move through the rows names the row they are on
   (`focusedRow`), which the feature or decision marks `data-focused` for
-  the host to style; `KeywordSearch` is the shared search box.
+  the host to style; `markKey` marks the key decisions among the rows; `KeywordSearch` is the shared search box.
   A shared link's row or feature scrolls into view once, a feature merged
   into another opens the one it went into, and an opened decision or feature
   the list does not hold shows above it. The host reads the lists and hands

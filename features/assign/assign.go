@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/baum-ai/baum/decisions"
+	"github.com/baum-ai/baum/features"
 )
 
 // Version is a released single-item prompt version. A released prompt is
@@ -32,6 +33,9 @@ type Version struct {
 	// Lists marks a version whose input shows each candidate's digest, its
 	// number of pull requests and a sample of them with their summaries.
 	Lists bool
+	// Linear marks a version whose input shows the item pull request's
+	// Linear issues and projects and each candidate's projects.
+	Linear bool
 }
 
 // Prompts are a host's released prompt versions, single-item and batch
@@ -101,6 +105,10 @@ const (
 type PullRequest struct {
 	Title, Body, Branch string
 	Paths               []string
+	// Issues are the Linear issues it names, and Projects their projects;
+	// a Linear version shows them.
+	Issues   []features.Issue
+	Projects []features.Project
 }
 
 // Decision is one of a session's current decisions, as the model sees it:
@@ -157,6 +165,10 @@ type Candidate struct {
 	// Links are its pull requests linked to the item pull request, which a
 	// listing version shows.
 	Links Links
+	// Issues are the keys of the Linear issues its pull requests name, and
+	// Projects their projects: those the item names first, then those of
+	// most pull requests. A Linear version shows them.
+	Issues, Projects []string
 }
 
 // Links are a candidate's pull requests, by number, that the item pull
@@ -191,6 +203,8 @@ type renderedItem struct {
 	Branch    string             `json:"branch,omitempty"`
 	Decisions []renderedDecision `json:"decisions,omitempty"`
 	Paths     []string           `json:"paths"`
+	Issues    []features.Issue   `json:"linear_issues,omitempty"`
+	Projects  []features.Project `json:"linear_projects,omitempty"`
 }
 
 type renderedDecision struct {
@@ -211,6 +225,8 @@ type renderedCandidate struct {
 	PullRequestCount *int                  `json:"pull_request_count,omitempty"`
 	PullRequests     []renderedCandidatePR `json:"pull_requests,omitempty"`
 	Links            *renderedLinks        `json:"links,omitempty"`
+	Issues           []string              `json:"linear_issues,omitempty"`
+	Projects         []string              `json:"linear_projects,omitempty"`
 }
 
 type renderedCandidatePR struct {
@@ -231,7 +247,7 @@ type renderedInput struct {
 // its history and always including its latest. A withheld candidate's
 // digest and summaries are never shown.
 func (p *Prompts) Render(version string, item Item, candidates []Candidate) (string, error) {
-	listing := p.single[version].Lists
+	listing, linear := p.single[version].Lists, p.single[version].Linear
 	itemPaths := item.Paths()
 	input := renderedInput{Candidates: make([]renderedCandidate, len(candidates))}
 	switch {
@@ -240,6 +256,9 @@ func (p *Prompts) Render(version string, item Item, candidates []Candidate) (str
 		input.Item = renderedItem{
 			Kind: "pull_request", Title: truncate(pull.Title, maxItemTitleRunes), Body: truncate(pull.Body, maxItemBodyRunes),
 			Branch: truncate(pull.Branch, maxItemBranchRunes), Paths: boundPaths(itemPaths, nil, maxItemPaths),
+		}
+		if linear {
+			input.Item.Issues, input.Item.Projects = features.RenderIssues(pull.Issues, features.MaxIssues, true), features.RenderProjects(pull.Projects, features.MaxProjects)
 		}
 	case item.Session != nil:
 		input.Item = renderedItem{Kind: "session", Paths: boundPaths(itemPaths, nil, maxItemPaths), Decisions: []renderedDecision{}}
@@ -254,6 +273,9 @@ func (p *Prompts) Render(version string, item Item, candidates []Candidate) (str
 	}
 	for i, candidate := range candidates {
 		input.Candidates[i] = renderCandidate(i, candidate, itemPaths, listing)
+		if linear && !candidate.Withheld {
+			input.Candidates[i].Issues, input.Candidates[i].Projects = features.RenderKeys(candidate.Issues), features.RenderNames(candidate.Projects)
+		}
 		if links := candidate.Links; listing && len(links.Stacked)+len(links.SharedSessions)+len(links.Mentioned) > 0 {
 			input.Candidates[i].Links = &renderedLinks{
 				Stacked: boundNumbers(links.Stacked), SharedSessions: boundNumbers(links.SharedSessions),
@@ -268,6 +290,17 @@ func (p *Prompts) Render(version string, item Item, candidates []Candidate) (str
 		return "", fmt.Errorf("rendering the assignment input: %w", err)
 	}
 	return strings.TrimSuffix(encoded.String(), "\n"), nil
+}
+
+// Truncated reports whether Render leaves out some of the item's paths, or
+// of a session's decisions or the files they cite. Text cut to its bound
+// does not count, nor do candidates, which are always shown as a sample.
+func Truncated(item Item) bool {
+	if s := item.Session; s != nil && (len(s.Decisions) > maxDecisions ||
+		slices.ContainsFunc(s.Decisions, func(d Decision) bool { return len(d.Files) > maxDecisionFiles })) {
+		return true
+	}
+	return len(item.Paths()) > maxItemPaths
 }
 
 // renderCandidate is candidate i as the input shows it, its paths in first

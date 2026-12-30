@@ -37,7 +37,7 @@ func (s *Server) analyticsTools() []Tool {
 		Call:  s.callPlanUsage,
 	}, {
 		Name: "job_list",
-		Description: "The Jobs page's list across every repository, newest first: each background job's type (review, review group, fix, question, details, feature build), state (queued, running, completed, failed, cancelled, interrupted), phase, repository and pull request or group, why it ended, who started it, its backend and model, tokens and cost, and when it was queued, started and last changed. " +
+		Description: "The Jobs page's list across every repository, newest first: each background job's type (review, review group, fix, question, details, changes build), state (queued, running, completed, failed, cancelled, interrupted), phase, repository and pull request or group, why it ended, who started it, its backend and model, tokens and cost, and when it was queued, started and last changed. " +
 			"Pass state or repository to narrow; limit (at most 200) and before (the next a result ended with) page back. jobs lists one pull request's.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"state":{"type":"string","enum":["queued","running","completed","failed","cancelled","interrupted"],"description":"Only jobs in this state."},` +
@@ -288,7 +288,7 @@ type rawJob struct {
 }
 
 // jobTypes name a job's kind as the Jobs page's tag does.
-var jobTypes = map[string]string{"fix": "fix", "chat": "question", "details": "details", "feature_build": "feature build"}
+var jobTypes = map[string]string{"fix": "fix", "chat": "question", "details": "details", "feature_build": "changes build"}
 
 func (j rawJob) view() jobView {
 	kind := jobTypes[j.Kind]

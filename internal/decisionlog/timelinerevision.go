@@ -39,8 +39,10 @@ type revisionTrigger struct {
 const currentVersions = `(SELECT id FROM feature_version WHERE state='current')`
 
 // timelineInputs are the tables the snapshot reads, with the columns it
-// reads of those updated in place. A table or column the snapshot starts to
-// read must be added here; the triggers are installed again when this
+// reads of those updated in place, and those attributionSet reads, whose
+// change places decisions again (FeatureWorker.place) and discards an answer
+// under way (saveAttribution). A table or column either starts to read must be
+// added here; the triggers are installed again when this
 // changes (the names carry a hash of their definitions).
 var timelineInputs = []revisionTrigger{
 	{table: "feature_decision", live: true, updates: []string{"input_hash", "context_version", "feature_id", "pull_number", "key_eligible", "reason"}},
@@ -52,6 +54,9 @@ var timelineInputs = []revisionTrigger{
 	{table: "feature_pull", live: true, updates: []string{"feature_id", "assigned_paths_json"}},
 	{table: "feature_session", live: true, updates: []string{"feature_id"}},
 	{table: "pull_request", updates: []string{"title", "state", "head_sha", "body", "author", "draft", "merged_at", "bot", "created_at", "updated_at", "paths_json"}},
+	// A started issue a pull request is for holds a feature's status; its
+	// key finds the feature.
+	{table: "pull_request_issue", updates: []string{"key", "title", "state_type", "named_in"}},
 	{table: "pull_commit"},
 	{table: "session_commit"},
 	{table: "capture_source", updates: []string{"source_json"}, repositories: []string{"COALESCE((SELECT repository FROM capture_session WHERE agent=%s.agent AND session_id=%s.session_id), '')"}},

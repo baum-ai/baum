@@ -143,7 +143,7 @@ ORDER BY updated_at DESC LIMIT 1`, r.repository).Scan(&branch)
 	if err != nil {
 		return report, taxonomy, err
 	}
-	runDir, revision, err := r.discoveryDir(ctx, p.cfg, branch)
+	runDir, revision, linear, err := r.discoveryDir(ctx, p.cfg, branch)
 	if runDir != "" {
 		// The unpacked checkout's directories are read-only.
 		defer generate.RemoveTree(runDir)
@@ -158,10 +158,14 @@ ORDER BY updated_at DESC LIMIT 1`, r.repository).Scan(&branch)
 	if err != nil {
 		return report, taxonomy, err
 	}
+	prompt := discover.PublicPrompt
+	if linear {
+		prompt = discover.PublicLinearPrompt
+	}
 	outcome, document, runErr := generate.RunTask(ctx, generate.TaskOptions{
 		Backend: p.selected.Backend, Redactor: r.w.redactor,
 		// The marker keeps the run's own session out of session evidence.
-		Task: agent.Task{Directory: runDir, Prompt: sessions.GenerationRunMarker + "\n" + discover.PublicPrompt,
+		Task: agent.Task{Directory: runDir, Prompt: sessions.GenerationRunMarker + "\n" + prompt,
 			Schema: discover.Schema, Check: discover.Check, Budgets: p.budgets},
 	})
 	report.Calls = outcome.Calls
@@ -210,56 +214,57 @@ func cmpModel(reported, configured string) string {
 
 // discoveryDir fetches the default branch's head into gitlocal.DefaultRef
 // and writes the run directory: the head's checkout as a review's is
-// bounded, in head/, and history.jsonl, read-only.
-func (r *featureRun) discoveryDir(ctx context.Context, cfg config.Config, branch string) (dir, revision string, err error) {
+// bounded, in head/, and history.jsonl, read-only. Linear reports whether
+// the history names Linear issues.
+func (r *featureRun) discoveryDir(ctx context.Context, cfg config.Config, branch string) (dir, revision string, linear bool, err error) {
 	caps, err := cfg.EffectiveCaps()
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	checkout := assemble.LimitsFrom(caps).Checkout
 	clone, remote, err := openClone(ctx, r.dir, r.repository)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	defer func() { _ = clone.Close() }()
 	if revision, err = clone.FetchBranch(ctx, remote, branch); err != nil {
-		return "", "", fmt.Errorf("fetching the default branch: %w", err)
+		return "", "", false, fmt.Errorf("fetching the default branch: %w", err)
 	}
 	archives, err := os.MkdirTemp("", "baum-discover-*")
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	defer func() { _ = os.RemoveAll(archives) }()
 	archive := filepath.Join(archives, "checkout.tar.gz")
 	file, err := os.OpenFile(archive, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	compressed := gzip.NewWriter(file)
 	_, err = bundle.NewCheckoutBuilder(checkout).WriteArchive(ctx, clone, revision, "", nil, compressed)
 	if err = errors.Join(err, compressed.Close(), file.Close()); err != nil {
-		return "", "", fmt.Errorf("writing the checkout: %w", err)
+		return "", "", false, fmt.Errorf("writing the checkout: %w", err)
 	}
 	if dir, err = os.MkdirTemp("", agent.RunDirPrefix+"*"); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	if err := bundle.UnpackHeadCheckout(ctx, archive, dir, checkout); err != nil {
-		return dir, "", fmt.Errorf("unpacking the checkout: %w", err)
+		return dir, "", false, fmt.Errorf("unpacking the checkout: %w", err)
 	}
 	pulls, err := r.w.Store.historyPulls(ctx, r.repository)
 	if err != nil {
-		return dir, "", err
+		return dir, "", false, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "history.jsonl"), discover.HistoryDigest(r.repository, pulls), 0o400); err != nil {
-		return dir, "", err
+		return dir, "", false, err
 	}
-	return dir, revision, nil
+	return dir, revision, discover.HasLinear(pulls), nil
 }
 
 // historyPulls are the pull requests a build places, merged or open and not
 // a bot's, in the order they were opened, with their paths.
 func (s *Store) historyPulls(ctx context.Context, repository string) ([]discover.HistoryPullRequest, error) {
-	return collect(func(rows *sql.Rows) (discover.HistoryPullRequest, error) {
+	pulls, err := collect(func(rows *sql.Rows) (discover.HistoryPullRequest, error) {
 		var p discover.HistoryPullRequest
 		var opened int64
 		var paths sql.NullString
@@ -275,6 +280,14 @@ func (s *Store) historyPulls(ctx context.Context, repository string) ([]discover
 		return p, nil
 	})(s.db.QueryContext(ctx, `SELECT number, created_at, merged_at IS NOT NULL, title, head_ref, paths_json FROM pull_request
 WHERE repository=? AND bot=0 AND (state='open' OR merged_at IS NOT NULL) ORDER BY created_at, number`, repository))
+	if err != nil {
+		return nil, err
+	}
+	linear, err := s.linearContext(ctx, repository, pullNumbers(pulls, func(p discover.HistoryPullRequest) int { return int(p.Number) }))
+	for i, p := range pulls {
+		pulls[i].Issues = linear.issues[int(p.Number)]
+	}
+	return pulls, err
 }
 
 // saveTaxonomy stores a taxonomy and returns its id.

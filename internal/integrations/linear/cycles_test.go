@@ -16,7 +16,9 @@ func TestCyclesReadsATeamsCycles(t *testing.T) {
 		t.Fatal(err)
 	}
 	credential, _ := json.Marshal(credential{Access: "a", Refresh: "r", Workspace: "w", Expires: time.Now().Add(time.Hour)})
-	p.store = &memoryStore{value: credential}
+	// A store found empty is not read again until the provider connects:
+	// a new store stands for a fresh provider.
+	p.store, p.absent = &memoryStore{value: credential}, false
 	var asked string
 	p.client = &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(r.Body)

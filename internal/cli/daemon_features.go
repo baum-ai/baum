@@ -26,7 +26,7 @@ type featureBuilder struct {
 	worker atomic.Pointer[decisionlog.FeatureWorker]
 }
 
-var errFeatureLogOff = errors.New("the feature log is off: its store did not open")
+var errFeatureLogOff = errors.New("changes are off: their store did not open")
 
 func (b *featureBuilder) PlanFeatureBuild(ctx context.Context, repository, dir, mode string) (jobs.FeatureBuildPlan, error) {
 	w := b.worker.Load()

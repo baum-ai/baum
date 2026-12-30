@@ -49,7 +49,15 @@ type FeatureWorker struct {
 	Config   config.Config
 	Backends generate.Backends
 	Prices   func() *pricing.List
-	Now      func() time.Time
+	// Linear reads the issues pull requests name; nil, or not connected,
+	// stores none.
+	Linear LinearIssues
+	// Layouts is the repositories' layouts, which the areas read; nil reads each
+	// again.
+	Layouts *MapLayouts
+	// AreaSources are the sources the area suggestion is given.
+	AreaSources []AreaSource
+	Now         func() time.Time
 	// Tick is how often the stages run; zero is FeatureTick.
 	Tick time.Duration
 	// Window is how far back the first sync lists pull requests; zero is
@@ -70,17 +78,27 @@ type FeatureWorker struct {
 	// build indexes from a job's goroutine while Run's goroutine does.
 	mu                    sync.Mutex
 	windowLinked, retryAt map[string]time.Time
+	// placedAt is each repository's revision at which its decisions were last
+	// found placed; guarded by mu.
+	placedAt map[string]int64
+	// sourceRetryAt is when an area source whose read failed is read again,
+	// by repository and kind; guarded by mu.
+	sourceRetryAt map[string]time.Time
 	// linkMu guards linked, what each repository's last links were made
 	// from, and is held across their write, so it describes the last writer.
-	linkMu       sync.Mutex
-	linked       map[string]string
-	commitRanges featureCommitCache
+	linkMu sync.Mutex
+	linked map[string]string
+	// linearFailing is set while Linear reads fail, so a lasting outage is
+	// logged once; guarded by mu.
+	linearFailing bool
+	commitRanges  featureCommitCache
 }
 
 func (w *FeatureWorker) init() {
 	w.once.Do(func() {
 		w.wake = make(chan struct{}, 1)
 		w.windowLinked, w.retryAt, w.linked = map[string]time.Time{}, map[string]time.Time{}, map[string]string{}
+		w.placedAt = map[string]int64{}
 		w.redactor, w.initErr = bundle.NewRedactor()
 	})
 }
@@ -132,7 +150,7 @@ func (w *FeatureWorker) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs the stages (sync, index, placement, text and consolidation) for every
+// RunOnce runs the stages (sync, index, placement, text, consolidation, footprints and areas) for every
 // repository whose decisions are captured and that has a clone. A repository turned off is not read and makes no
 // GitHub call.
 func (w *FeatureWorker) RunOnce(ctx context.Context) {
@@ -146,6 +164,11 @@ func (w *FeatureWorker) RunOnce(ctx context.Context) {
 	if err != nil {
 		w.logger().Warn("feature log: repositories not read", "error", err)
 		return
+	}
+	// Every repository the Timeline serves, before any stage's network or model
+	// call: also one whose stages are paused, backing off or without a clone.
+	for _, repository := range servedRepositories(prefs, repositories) {
+		w.place(ctx, repository)
 	}
 	for _, repository := range repositories {
 		if ctx.Err() != nil {
@@ -164,9 +187,10 @@ func (w *FeatureWorker) RunOnce(ctx context.Context) {
 		dir := repository.Clones[i].Path
 		synced, err := w.Sync(ctx, repository.Repository, dir)
 		// The gate again: a repository turned off meanwhile has no
-		// sessions read.
+		// sessions or Linear issues read.
 		var indexed IndexReport
 		if err == nil && !synced.Stopped && w.enabled(ctx, repository.Repository) {
+			w.linkIssues(ctx, repository.Repository)
 			indexed, err = w.Index(ctx, repository.Repository, dir, synced.commits, false)
 		}
 		var assigned AssignReport
@@ -181,8 +205,24 @@ func (w *FeatureWorker) RunOnce(ctx context.Context) {
 		if err == nil && !synced.Stopped {
 			consolidated, err = w.Consolidate(ctx, repository.Repository, dir, FeatureOptions{})
 		}
+		// Footprints read only the store: they follow whatever the stages
+		// placed, even when one of them failed.
+		var footprints int
+		if !synced.Stopped {
+			var ferr error
+			footprints, ferr = w.Store.RefreshFootprints(ctx, repository.Repository)
+			err = errors.Join(err, ferr)
+		}
+		// The areas follow the footprints.
+		var inAreas AreasReport
+		if !synced.Stopped && ctx.Err() == nil {
+			var aerr error
+			inAreas, aerr = w.Areas(ctx, repository.Repository, dir)
+			err = errors.Join(err, aerr)
+		}
 		if w.Changed != nil && (synced.Listed > 0 || indexed.Sessions > 0 || len(assigned.Items) > 0 || len(summarized.Features) > 0 ||
-			consolidated.Merged > 0 || consolidated.Split > 0) {
+			consolidated.Merged > 0 || consolidated.Split > 0 || footprints > 0 || inAreas.Moved > 0 || inAreas.Created > 0 || inAreas.Changed > 0 ||
+			inAreas.Renamed > 0 || inAreas.Gone > 0 || inAreas.Seeded > 0) {
 			w.Changed()
 		}
 		if err != nil && ctx.Err() == nil {
@@ -191,6 +231,43 @@ func (w *FeatureWorker) RunOnce(ctx context.Context) {
 			w.mu.Unlock()
 			w.logger().Warn("feature log: repository not brought up to date", "repository", repository.Repository, "error", err)
 		}
+	}
+}
+
+// place brings the repository's placed decisions up to date (PlaceDecisions)
+// unless its revision is the one they were last found so at.
+func (w *FeatureWorker) place(ctx context.Context, repository string) {
+	// Read before the placements: a write they race moves it again.
+	revision, err := w.Store.revision(ctx, repository)
+	w.mu.Lock()
+	at, known := w.placedAt[repository]
+	w.mu.Unlock()
+	if err == nil && known && at == revision {
+		return
+	}
+	n := 0
+	if err == nil {
+		n, err = w.Store.PlaceDecisions(ctx, repository)
+	}
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			w.logger().Warn("feature log: decisions not placed in features", "repository", repository, "error", err)
+		}
+	case n == 0:
+		w.mu.Lock()
+		w.placedAt[repository] = revision
+		w.mu.Unlock()
+	case w.Changed != nil:
+		w.Changed()
+	}
+}
+
+// placeBuilt places the decisions of a built version about to go live, and
+// again once it is, so it shows them at once; what is missed the worker's next pass places.
+func (w *FeatureWorker) placeBuilt(ctx context.Context, version int64, repository string) {
+	if _, err := w.Store.placeVersion(ctx, version, repository); err != nil {
+		w.logger().Warn("feature build: decisions not placed in features", "repository", repository, "error", err)
 	}
 }
 
@@ -407,7 +484,12 @@ func (w *FeatureWorker) ListHistory(ctx context.Context, repository string) (His
 		w.logger().Warn("feature log: the least recently updated pull requests skipped, too many to list", "repository", repository, "listed", len(list.Pulls))
 	}
 	report.Listed = true
-	return report, w.Store.SaveHistoryPulls(ctx, repository, list.Pulls)
+	if err := w.Store.SaveHistoryPulls(ctx, repository, list.Pulls); err != nil {
+		return report, err
+	}
+	// A first build reads the history's issues before it places it.
+	w.linkIssues(ctx, repository)
+	return report, nil
 }
 
 // openClone opens the clone in dir and names its remote for repository.

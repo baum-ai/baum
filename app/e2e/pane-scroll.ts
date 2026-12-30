@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 /** On a page whose panes scroll on their own (the Inbox and a stack's page,
- *  Settings, the Timeline's list), each pane has the only scroll bar it
+ *  Settings, the Features list), each pane has the only scroll bar it
  *  needs: the page itself never scrolls, and nothing absolutely placed in a
  *  pane is placed against something outside it, where it would neither
  *  scroll nor clip with the pane and could lengthen the page instead. */

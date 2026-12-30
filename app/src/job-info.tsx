@@ -13,7 +13,7 @@ export function jobTarget(job: Job) {
 }
 /** What kind of run a job is, as its tag says. */
 export function jobType(job: Job) {
-  if (job.kind === "feature_build") return "Feature build";
+  if (job.kind === "feature_build") return "Changes build";
   if (job.kind === "fix") return fixName(job.fix ?? {});
   if (job.kind === "chat") return "Question";
   if (job.kind === "details") return "Details";

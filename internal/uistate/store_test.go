@@ -71,6 +71,22 @@ func TestFiltersArePerPageQueriesAndSavedTabs(t *testing.T) {
 	if got, err := (&Store{Path: s.Path}).Read("filters", ""); err != nil || string(got.Value) != sorted {
 		t.Fatalf("sorted reopen: %+v %v", got, err)
 	}
+	column := `{"pages":{},"tabs":[` + tab + `],"features":{"views":["in_progress","older"],"people":[],"hide_self":true}}`
+	save(t, s, "filters", "", 2, "mutation-00000006", column)
+	if got, err := (&Store{Path: s.Path}).Read("filters", ""); err != nil || string(got.Value) != column {
+		t.Fatalf("column reopen: %+v %v", got, err)
+	}
+	for name, bad := range map[string]string{
+		"column shape": `{"pages":{},"features":{"views":"older"}}`,
+		"hidden shape": `{"pages":{},"features":{"hide_self":"me@example.com"}}`,
+		"blank view":   `{"pages":{},"features":{"views":[""]}}`,
+		"long person":  `{"pages":{},"features":{"people":["` + strings.Repeat("a", 501) + `"]}}`,
+		"many people":  `{"pages":{},"features":{"people":["a"` + strings.Repeat(`,"a"`, 200) + `]}}`,
+	} {
+		if _, err := s.Replace("filters", "", 3, "mutation-00000007:1", json.RawMessage(bad)); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	for name, bad := range map[string]string{
 		"long sort":     `{"pages":{},"sorts":{"pulls":"` + strings.Repeat("a", 201) + `"}}`,
 		"sort page":     `{"pages":{},"sorts":{"timeline":"risk"}}`,

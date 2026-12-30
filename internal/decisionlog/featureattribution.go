@@ -18,6 +18,12 @@ import (
 
 const attributionVersion = "feature-attribution-repository-v1"
 const StageAttribution = "feature_attribution"
+
+// fallbackVersion is the context version of a feature_decision row placed by
+// file evidence (resolveDecision) rather than by a semantic answer, so it is
+// never read as one.
+const fallbackVersion = "file-support-v1"
+
 const attributionSchema = `CREATE TABLE IF NOT EXISTS feature_decision(
  version_id INTEGER NOT NULL,repository TEXT NOT NULL,decision_id TEXT NOT NULL,input_hash TEXT NOT NULL,
  context_version TEXT NOT NULL,feature_id TEXT NOT NULL,pull_number INTEGER NOT NULL,key_eligible INTEGER NOT NULL,
@@ -73,8 +79,8 @@ func attributionHash(input attributionInput, d Decision) string {
 	return hash(string(data))
 }
 
-// attributionSet reads all resolution inputs together. It is pure storage work;
-// the Timeline and summary input reader never call an agent or inspect a clone.
+// attributionSet reads all resolution inputs together. It is pure storage work:
+// it never calls an agent or inspects a clone.
 func (s *Store) attributionSet(ctx context.Context, version int64, repository string, keys []SessionKey, current map[SessionKey][]Decision, links map[SessionKey]features.SessionLinks) (attributionSet, error) {
 	out := attributionSet{Inputs: map[SessionKey]attributionInput{}, Resolved: map[string]decisionResolution{}}
 	if len(keys) == 0 {
@@ -217,20 +223,7 @@ func (s *Store) attributionSet(ctx context.Context, version int64, repository st
 	if err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='feature_decision')`).Scan(&exists); err != nil || !exists {
 		return out, err
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT decision_id,input_hash,feature_id,pull_number,key_eligible,reason FROM feature_decision WHERE version_id=? AND repository=? AND context_version=?`, version, repository, attributionVersion)
-	if err != nil {
-		return out, err
-	}
-	stored := map[string]decisionResolution{}
-	for rows.Next() {
-		var r decisionResolution
-		if err = rows.Scan(&r.DecisionID, &r.Hash, &r.FeatureID, &r.Pull, &r.KeyEligible, &r.Reason); err != nil {
-			_ = rows.Close()
-			return out, err
-		}
-		stored[r.DecisionID] = r
-	}
-	err = errors.Join(rows.Err(), rows.Close())
+	stored, err := placements(ctx, s.db, version, repository)
 	if err != nil {
 		return out, err
 	}
@@ -239,8 +232,8 @@ func (s *Store) attributionSet(ctx context.Context, version int64, repository st
 			if _, blocked := out.Resolved[d.ID]; blocked {
 				continue
 			}
-			if r, ok := stored[d.ID]; ok && r.Hash == attributionHash(input, d) {
-				out.Resolved[d.ID] = r
+			if r := stored[d.ID]; r.version == attributionVersion && r.Hash == attributionHash(input, d) {
+				out.Resolved[d.ID] = r.decisionResolution
 			}
 		}
 	}
@@ -313,6 +306,132 @@ func resolveDecision(d Decision, links features.SessionLinks, resolutions map[st
 	return out
 }
 
+// placement is a stored feature_decision row: where the Timeline shows a
+// decision.
+type placement struct {
+	version string
+	// answered is the feature of the decision's last semantic answer, which a
+	// fallback keeps: that feature's text may cite the decision until the next.
+	answered string
+	decisionResolution
+}
+
+func placements(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, version int64, repository string) (map[string]placement, error) {
+	rows, err := collect(func(rows *sql.Rows) (placement, error) {
+		var p placement
+		return p, rows.Scan(&p.version, &p.answered, &p.DecisionID, &p.Hash, &p.FeatureID, &p.Pull, &p.KeyEligible, &p.Reason)
+	})(q.QueryContext(ctx, `SELECT context_version,CASE context_version WHEN ?3 THEN COALESCE(json_extract(source_json,'$.answered'),'') ELSE feature_id END,decision_id,input_hash,feature_id,pull_number,key_eligible,reason FROM feature_decision WHERE version_id=?1 AND repository=?2`, version, repository, fallbackVersion))
+	out := make(map[string]placement, len(rows))
+	for _, p := range rows {
+		out[p.DecisionID] = p
+	}
+	return out, err
+}
+
+func storePlacement(ctx context.Context, tx *sql.Tx, version int64, repository string, p placement, source string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO feature_decision(version_id,repository,decision_id,input_hash,context_version,feature_id,pull_number,key_eligible,reason,source_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(version_id,repository,decision_id) DO UPDATE SET input_hash=excluded.input_hash,context_version=excluded.context_version,feature_id=excluded.feature_id,pull_number=excluded.pull_number,key_eligible=excluded.key_eligible,reason=excluded.reason,source_json=excluded.source_json`, version, repository, p.DecisionID, p.Hash, p.version, p.FeatureID, p.Pull, p.KeyEligible, p.Reason, source)
+	return err
+}
+
+// PlaceDecisions stores where the repository's current decisions, or only
+// those of the sessions given, are shown: a decision's semantic answer stands
+// while current, else it is placed by file evidence (resolveDecision). It
+// writes only the rows that change, and returns how many did.
+func (s *Store) PlaceDecisions(ctx context.Context, repository string, sessions ...SessionKey) (int, error) {
+	version, err := liveVersion(ctx, s.db, repository, false, s.now())
+	if err != nil || version == 0 {
+		return 0, err
+	}
+	return s.placeVersion(ctx, version, repository, sessions...)
+}
+
+// placeVersion is PlaceDecisions in the feature version version.
+func (s *Store) placeVersion(ctx context.Context, version int64, repository string, sessions ...SessionKey) (int, error) {
+	if len(sessions) == 0 {
+		var err error
+		if sessions, err = s.decidedSessions(ctx, repository); err != nil {
+			return 0, err
+		}
+	}
+	_, n, err := s.placeDecisions(ctx, version, repository, sessions)
+	return n, err
+}
+
+// decidedSessions are the repository's captured sessions with a current
+// decision, earliest extracted first.
+func (s *Store) decidedSessions(ctx context.Context, repository string) ([]SessionKey, error) {
+	return collect(scanSession)(s.db.QueryContext(ctx, `SELECT cs.agent,cs.session_id FROM capture_session cs WHERE cs.repository=? AND EXISTS(SELECT 1 FROM current_decision d WHERE d.agent=cs.agent AND d.session_id=cs.session_id) ORDER BY cs.extracted_at,cs.agent,cs.session_id`, repository))
+}
+
+// placeDecisions places the sessions' decisions in version, and returns the
+// resolution inputs it read too.
+func (s *Store) placeDecisions(ctx context.Context, version int64, repository string, keys []SessionKey) (attributionSet, int, error) {
+	var set attributionSet
+	before, err := placements(ctx, s.db, version, repository)
+	if err != nil {
+		return set, 0, err
+	}
+	current, err := s.currentOf(ctx, keys)
+	if err != nil {
+		return set, 0, err
+	}
+	links, err := s.sessionLinksOf(ctx, version, repository, keys)
+	if err != nil {
+		return set, 0, err
+	}
+	if set, err = s.attributionSet(ctx, version, repository, keys, current, links); err != nil {
+		return set, 0, err
+	}
+	var changed []placement
+	for _, key := range keys {
+		for _, d := range current[key] {
+			old, stored := before[d.ID]
+			p := placement{fallbackVersion, old.answered, resolveDecision(d, links[key], set.Resolved)}
+			// Only a current semantic answer has a hash, and it is stored. No
+			// row reads as one without a feature.
+			if p.Hash == "" && p != old && (stored || p.FeatureID != "") {
+				changed = append(changed, p)
+			}
+		}
+	}
+	n, err := s.storeFallbacks(ctx, version, repository, before, changed)
+	return set, n, err
+}
+
+// storeFallbacks stores the placements, except over a row written since
+// before was read: a semantic answer, say, is newer. It marks no feature: the
+// writers that move a decision to another (a link, a membership, a merge, a
+// split or a capture) did, and a stale answer's successor does.
+func (s *Store) storeFallbacks(ctx context.Context, version int64, repository string, before map[string]placement, changed []placement) (int, error) {
+	if len(changed) == 0 {
+		return 0, nil
+	}
+	written := 0
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		now, err := placements(ctx, tx, version, repository)
+		if err != nil {
+			return err
+		}
+		for _, p := range changed {
+			if now[p.DecisionID] != before[p.DecisionID] {
+				continue
+			}
+			source, err := json.Marshal(map[string]string{"answered": p.answered})
+			if err != nil {
+				return err
+			}
+			if err := storePlacement(ctx, tx, version, repository, p, string(source)); err != nil {
+				return err
+			}
+			written++
+		}
+		return nil
+	})
+	return written, err
+}
+
 type AttributionReport struct {
 	Sessions, Decisions int
 	Spent               float64
@@ -327,21 +446,18 @@ func (w *FeatureWorker) AttributeDecisions(ctx context.Context, repository, dir 
 	if err != nil {
 		return report, err
 	}
-	keys, err := collect(scanSession)(w.Store.db.QueryContext(ctx, `SELECT cs.agent,cs.session_id FROM capture_session cs WHERE cs.repository=? AND EXISTS(SELECT 1 FROM current_decision d WHERE d.agent=cs.agent AND d.session_id=cs.session_id AND d.superseded=0) ORDER BY cs.extracted_at,cs.agent,cs.session_id`, repository))
+	keys, err := w.Store.decidedSessions(ctx, repository)
 	if err != nil {
 		return report, err
 	}
-	current, err := w.Store.currentOf(ctx, keys)
+	// Every decision has its file evidence's placement before any call, and
+	// keeps it when the calls back off.
+	initial, placed, err := w.Store.placeDecisions(ctx, r.version, repository, keys)
 	if err != nil {
 		return report, err
 	}
-	links, err := w.Store.sessionLinksOf(ctx, r.version, repository, keys)
-	if err != nil {
-		return report, err
-	}
-	initial, err := w.Store.attributionSet(ctx, r.version, repository, keys, current, links)
-	if err != nil {
-		return report, err
+	if placed > 0 && w.Changed != nil {
+		w.Changed()
 	}
 	limit := FeatureAttributionRunLimit
 	if o.AttributionLimit > 0 {
@@ -528,20 +644,19 @@ func (s *Store) saveAttribution(ctx context.Context, version int64, repository s
 		if state == VersionRetired {
 			return errVersionRetired
 		}
+		stored, err := placements(ctx, tx, version, repository)
+		if err != nil {
+			return err
+		}
 		dirty := []string{}
 		for _, r := range resolutions {
 			i := slices.IndexFunc(fresh.Decisions, func(d Decision) bool { return d.ID == r.DecisionID })
 			if i < 0 || r.Hash != attributionHash(fresh, fresh.Decisions[i]) {
 				continue
 			}
-			var old string
-			err := tx.QueryRowContext(ctx, `SELECT feature_id FROM feature_decision WHERE version_id=? AND repository=? AND decision_id=?`, version, repository, r.DecisionID).Scan(&old)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			dirty = append(dirty, old, r.FeatureID)
-			_, err = tx.ExecContext(ctx, `INSERT INTO feature_decision(version_id,repository,decision_id,input_hash,context_version,feature_id,pull_number,key_eligible,reason,source_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(version_id,repository,decision_id) DO UPDATE SET input_hash=excluded.input_hash,context_version=excluded.context_version,feature_id=excluded.feature_id,pull_number=excluded.pull_number,key_eligible=excluded.key_eligible,reason=excluded.reason,source_json=excluded.source_json`, version, repository, r.DecisionID, r.Hash, attributionVersion, r.FeatureID, r.Pull, r.KeyEligible, r.Reason, string(data))
-			if err != nil {
+			old := stored[r.DecisionID]
+			dirty = append(dirty, old.FeatureID, old.answered, r.FeatureID)
+			if err = storePlacement(ctx, tx, version, repository, placement{attributionVersion, r.FeatureID, r}, string(data)); err != nil {
 				return err
 			}
 		}

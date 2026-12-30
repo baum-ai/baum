@@ -76,7 +76,7 @@ async function walk(
     "You're all set!",
     "Your Inbox",
     "A pull request's review",
-    "Timeline",
+    "Changes",
     "Sessions",
     "Make baum your own",
   ]);
@@ -107,14 +107,14 @@ test("the tour walks the Inbox, a pull request and the other pages", async ({ pa
       width === 1280 ? `own-${scheme}` : "",
       {
         // ← and → step between the cards, wherever the focus is.
-        Timeline: async () => {
+        Changes: async () => {
           const title = page.locator(".tour-card h2");
           await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
           await page.keyboard.press("ArrowLeft");
           await expect(title).toHaveText("A pull request's review");
           await expect(page).toHaveURL(/[?&]pr=\d+/);
           await page.keyboard.press("ArrowRight");
-          await expect(title).toHaveText("Timeline");
+          await expect(title).toHaveText("Changes");
         },
       },
       width !== 1280,
@@ -176,7 +176,7 @@ test("the welcome and its actions fit when the window is zoomed in", async ({ pa
   await page.keyboard.press("End");
   await expect.poll(() => copy.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   await page.keyboard.press("ArrowRight");
-  const timeline = page.getByRole("dialog", { name: "Timeline" });
+  const timeline = page.getByRole("dialog", { name: "Changes" });
   await expect(timeline).toBeVisible();
   expect(await timeline.locator("p").evaluate((element) => element.scrollTop)).toBe(0);
 });

@@ -64,13 +64,20 @@ func browserTimeline(t *testing.T, home string, registry *repos.Registry) *decis
 	}{
 		{"timeline-1", "feature", day(1, 10), []decisions.Decision{
 			{ID: "dec-local", Summary: "Serve the Timeline from the daemon's own decision store", Category: decisions.CategoryArchitecture,
-				Who: decisions.WhoHuman, Turns: []int{1}, RejectedAlternative: "Sync the hosted log down", Files: []string{"internal/decisionlog/timeline.go"}},
+				Who: decisions.WhoHuman, Turns: []int{1}, RejectedAlternative: "Sync the hosted log down",
+				Rationale: "Captured decisions stay on this computer, so the app reads them where they are.", Files: []string{"internal/decisionlog/timeline.go"}},
 			{ID: "dec-viewer", Summary: "Draw it with the review viewer's decision log components", Category: decisions.CategoryInterface,
-				Who: decisions.WhoApproved, Turns: []int{2}, Files: []string{"app/src/timeline.tsx"}},
+				Who: decisions.WhoApproved, Turns: []int{2}, Rationale: "The review page already draws decisions; one look across both.",
+				Files: []string{"app/src/timeline.tsx"}},
 		}},
 		{"timeline-2", "search", day(3, 15), []decisions.Decision{
 			{ID: "dec-fts", Summary: "Match keywords with SQLite FTS5", Category: decisions.CategoryImplementation, Who: decisions.WhoAgent,
-				Turns: []int{1}, Files: []string{"internal/decisionlog/featurestore.go"}},
+				Turns: []int{1}, Rationale: "FTS5 ships with SQLite, so search needs no other service.", Files: []string{"internal/decisionlog/featurestore.go"}},
+			// Superseded: attribution leaves it out, so it is never key.
+			{ID: "dec-fts-like", Summary: "Match keywords with LIKE", Category: decisions.CategoryImplementation, Who: decisions.WhoAgent,
+				Turns: []int{1}, Superseded: true, Files: []string{"internal/decisionlog/featurestore.go"}},
+			{ID: "dec-fts-prefix", Summary: "Read each word as a prefix", Category: decisions.CategoryBehavior, Who: decisions.WhoAgent,
+				Turns: []int{2}, Files: []string{"internal/decisionlog/featurestore.go"}},
 		}},
 		{"timeline-3", "hosted", day(9, 11), []decisions.Decision{
 			{ID: "dec-hosted", Summary: "Try a hosted-only Timeline first", Category: decisions.CategoryScope, Who: decisions.WhoHuman,
@@ -135,6 +142,14 @@ VALUES (?,?,?,?,'author',?,'base',?,?,?)`, repo, number, title, state, "head-"+t
 	pull(12, "Serve the decision log locally", "closed", &shipped, day(2, 9), shipped)
 	pull(7, "Reuse the existing PR page", "open", nil, day(1, 9), day(1, 12))
 	pull(13, "A hosted-only Timeline", "closed", nil, day(10, 9), day(8, 9))
+	// Shipped two weeks ago, and long ago: the directory's Shipped recently
+	// and Older views.
+	shippedRecently, shippedLongAgo := day(14, 16), day(60, 16)
+	pull(20, "Export the decision log as Markdown", "closed", &shippedRecently, day(16, 9), shippedRecently)
+	pull(21, "Capture Codex sessions", "closed", &shippedLongAgo, day(62, 9), shippedLongAgo)
+	// Merged, but its Linear issue is still started: in progress.
+	shippedLinear := day(5, 16)
+	pull(22, "Link features to their Linear issues", "closed", &shippedLinear, day(6, 9), shippedLinear)
 	// The user opened pull request 12: their login folds it into them.
 	exec(`UPDATE pull_request SET author='ada-l' WHERE number=12`)
 	feature := func(id, title, description, keys string, behind bool, updated time.Time) {
@@ -151,6 +166,13 @@ changed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)`, id, versi
 	feature("feature-search", "Keyword search over decisions", "Finds decisions and features by the words in them.", `[]`, false, day(3, 9))
 	feature("feature-hosted", "Hosted-only Timeline", "An earlier attempt that kept the Timeline on the hosted service.", `[]`, false, day(10, 9))
 	feature("feature-pending", "", "", `[]`, true, day(4, 9))
+	feature("feature-markdown", "Markdown export", "Exports a repository's decisions as a Markdown file.", `[]`, false, day(16, 9))
+	feature("feature-linear", "Linear issue links", "Lists a feature's Linear issues and finds it by their keys.", `[]`, false, day(6, 9))
+	feature("feature-codex", "Codex session capture", "Reads Codex sessions' decisions as well as Claude Code's.", `[]`, false, day(62, 9))
+	// An early search feature the weekly consolidation merged into the
+	// current one: a link to it opens a page that says so.
+	feature("feature-search-early", "Search the decision log", "An early search feature.", `[]`, false, day(20, 9))
+	exec(`UPDATE feature SET merged_into='feature-search' WHERE id='feature-search-early'`)
 	member := func(number int, id string) {
 		exec(`INSERT INTO feature_pull(version_id, repository, number, feature_id, assigned_by, assigned_at) VALUES (?,?,?,?,'assigner',?)`,
 			version, repo, number, id, ms(day(1, 9)))
@@ -158,6 +180,21 @@ changed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)`, id, versi
 	member(12, "feature-local")
 	member(7, "feature-local")
 	member(13, "feature-hosted")
+	member(20, "feature-markdown")
+	member(21, "feature-codex")
+	member(22, "feature-linear")
+	issue := func(number int, key, title, state, stateType, namedIn string) {
+		exec(`INSERT INTO pull_request_issue(repository, number, key, position, title, state, state_type, url, read_at, named_in)
+VALUES (?,?,?,(SELECT count(*) FROM pull_request_issue WHERE repository=? AND number=?),?,?,?,?,?,?)`,
+			repo, number, key, repo, number, title, state, stateType, "https://linear.app/acme/issue/"+key, ms(day(1, 9)), namedIn)
+	}
+	issue(12, "DEMO-41", "Serve the decision log from the daemon", "Done", "completed", "branch")
+	issue(22, "DEMO-52", "Feature status from Linear", "In Progress", "started", "branch")
+	issue(22, "DEMO-53", "Area tree from Linear projects", "Todo", "unstarted", "title")
+	// Only mentioned in its description: listed behind "N more".
+	issue(22, "DEMO-1", "Get familiar with Linear", "Done", "completed", "text")
+	issue(22, "DEMO-9", "Decision log roadmap", "In Progress", "started", "text")
+	issue(22, "DEMO-30", "Desktop app epic", "Backlog", "backlog", "text")
 	own := func(session, id string) {
 		exec(`INSERT INTO feature_session(version_id, repository, agent, session_id, feature_id, assigned_at) VALUES (?,?,'claude-code',?,?,?)`,
 			version, repo, session, id, ms(day(3, 9)))
@@ -165,9 +202,12 @@ changed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)`, id, versi
 	own("timeline-2", "feature-search")
 	own("timeline-3", "feature-hosted")
 	exec(`UPDATE pull_request SET head_sha=?,base_sha=?,paths_head_sha=?,paths_json='["internal/decisionlog/timeline.go"]' WHERE number=12`, head, head, head)
-	exec(`UPDATE feature_pull SET assigned_head_sha=?,assigned_paths_json='["internal/decisionlog/timeline.go"]' WHERE number=12`, head)
+	exec(`UPDATE feature_pull SET assigned_head_sha=?,assigned_paths_json='["internal/decisionlog/timeline.go","internal/decisionlog/timeline_test.go","internal/decisionlog/store.go","README.md"]' WHERE number=12`, head)
 	exec(`UPDATE pull_request SET head_sha=?,base_sha=?,paths_head_sha=?,paths_json='["app/src/timeline.tsx"]' WHERE number=7`, head, head, head)
 	exec(`UPDATE feature_pull SET assigned_head_sha=?,assigned_paths_json='["app/src/timeline.tsx"]' WHERE number=7`, head)
+	// The Markdown export shares the Timeline's server: the features' pages
+	// show each other under Code.
+	exec(`UPDATE feature_pull SET assigned_paths_json='["internal/decisionlog/timeline.go","internal/decisionlog/markdown.go"]' WHERE number=20`)
 	exec(`INSERT INTO pull_commit(repository,number,sha,committed_at) VALUES (?,12,?,?)`, repo, head, ms(day(1, 11)))
 	exec(`INSERT INTO pull_commit(repository,number,sha,committed_at) VALUES (?,7,?,?)`, repo, head, ms(day(1, 11)))
 	exec(`INSERT INTO session_commit(agent,session_id,repository,sha,method,confidence) VALUES ('claude-code','timeline-1',?,?,'checkpoint',1)`, repo, head)
@@ -177,8 +217,11 @@ changed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)`, id, versi
 	backend := &timelineAttributionBackend{t: t}
 	worker := &decisionlog.FeatureWorker{Store: store, Registry: registry, Config: config.Default(), Backends: generate.Backends{Claude: func(string) generate.CheckedBackend { return backend }}}
 	report, err := worker.AttributeDecisions(ctx, repo, sourceRepo.Dir, decisionlog.FeatureOptions{Manual: true, Backend: "claude", Model: "claude-haiku-5-5", AttributionLimit: 4})
-	if err != nil || report.Decisions != 4 || backend.calls == 0 {
+	if err != nil || report.Decisions != 5 || backend.calls == 0 {
 		t.Fatalf("fixture semantic attribution %+v calls%d %v", report, backend.calls, err)
+	}
+	if _, err := store.RefreshFootprints(ctx, repo); err != nil {
+		t.Fatal(err)
 	}
 	return &decisionlog.Timeline{Store: store, Registry: registry, Home: home,
 		Clone: func(context.Context, string) decisionlog.TimelineClone { return fixtureClone{} },
@@ -242,6 +285,9 @@ func (b *timelineAttributionBackend) Run(_ context.Context, req agent.Request) (
 		case "dec-viewer":
 			feature, pull, key = "feature-local", 7, true
 		case "dec-fts":
+			// Key, though the feature's text names no key decision.
+			feature, key = "feature-search", true
+		case "dec-fts-prefix":
 			feature = "feature-search"
 		}
 		resolutions = append(resolutions, map[string]any{"decision_id": d.ID, "feature_id": feature, "pull_number": pull, "key_eligible": key, "reason": "The captured choice directly supports the named local outcome; no feature is inferred for unsupported work."})

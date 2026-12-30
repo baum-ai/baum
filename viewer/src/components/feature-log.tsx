@@ -43,7 +43,9 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 export type FeatureState =
   | { status: "loading" }
   | { status: "ready"; detail: FeatureDetail }
-  | { status: "moved"; id: string }
+  /** It was merged into another, or a rebuild made it again as that one
+   *  (`rebuilt`). */
+  | { status: "moved"; id: string; rebuilt?: boolean }
   | { status: "archived" }
   | { status: "missing" }
   | { status: "failed" };
@@ -67,7 +69,7 @@ const PEOPLE_SHOWN = 4;
 
 /** Who worked on a feature, as a row of pictures named for assistive
  *  technology and on hover. */
-function People({ people }: { people: DecisionPerson[] }) {
+export function People({ people }: { people: DecisionPerson[] }) {
   if (people.length === 0) return null;
   const names = people.map(personLabel);
   const extra = people.length - PEOPLE_SHOWN;
@@ -98,10 +100,17 @@ function People({ people }: { people: DecisionPerson[] }) {
 
 /** A feature with its text withheld or not generated yet reads as neither a
  *  title nor stale text. */
-function FeatureTitle({ feature }: { feature: FeatureSummary }) {
+export function FeatureTitle({
+  feature,
+  noun = "feature",
+}: {
+  feature: FeatureSummary;
+  /** What the host calls a feature. */
+  noun?: string;
+}) {
   if (feature.summary_pending)
     return <span className="text-secondary italic">Summary being updated</span>;
-  if (!feature.title) return <span className="text-secondary italic">Untitled feature</span>;
+  if (!feature.title) return <span className="text-secondary italic">Untitled {noun}</span>;
   return <InlineMarkdown className="font-medium text-primary">{feature.title}</InlineMarkdown>;
 }
 
@@ -136,7 +145,7 @@ export function TimelineRail({ children }: { children?: ReactNode }) {
 
 /** The date column from `md`: the day, level with the entry's mark, on the
  *  first entry of each day only, so a day's entries read as one run. */
-function TimelineDate({ day }: { day?: string | null }) {
+export function TimelineDate({ day }: { day?: string | null }) {
   return (
     <div className="hidden pt-3.5 text-right md:block">
       {day ? (
@@ -423,28 +432,41 @@ export function FeatureSidePanel({
  *  to it, whatever the filters. */
 export function FeatureDrillDown({
   state,
+  noun = "feature",
   decisions,
   pullRequestHref,
   onRetry,
+  withDigest = true,
+  markKey = false,
+  linkTitles = false,
 }: {
   state: FeatureState | undefined;
+  /** What the host calls a feature. */
+  noun?: string;
   decisions: DecisionOpening;
   /** Where the host opens one of the feature's pull requests, by number. */
   pullRequestHref: (number: number) => string;
   onRetry: () => void;
+  /** Leads with the digest; a page that shows it elsewhere leaves it out. */
+  withDigest?: boolean;
+  /** Marks the key decisions among each group's. */
+  markKey?: boolean;
+  /** A pull request's title opens it, in place of a link under its header;
+   *  the rest of the header still shows its decisions. */
+  linkTitles?: boolean;
 }) {
   if (!state || state.status === "loading" || state.status === "moved") {
     return (
       <p className="flex items-center gap-2 py-2 text-base text-tertiary italic">
         <Spinner />
-        Loading this feature…
+        Loading this {noun}…
       </p>
     );
   }
   if (state.status === "failed") {
     return (
       <p role="alert" className="flex flex-wrap items-center gap-2 py-2 text-base">
-        <span className="text-status-critical">This feature could not be loaded.</span>
+        <span className="text-status-critical">This {noun} could not be loaded.</span>
         <Button variant="secondary" size="tiny" onClick={onRetry}>
           Try again
         </Button>
@@ -454,34 +476,46 @@ export function FeatureDrillDown({
   if (state.status === "missing") {
     return (
       <p role="status" className="py-2 text-base text-secondary">
-        This feature no longer exists.
+        This {noun} no longer exists.
       </p>
     );
   }
   if (state.status === "archived") {
     return (
       <p role="status" className="py-2 text-base text-secondary">
-        This feature is archived: it is from an earlier grouping of this repository&rsquo;s work.
+        This {noun} is archived: it is from an earlier grouping of this repository&rsquo;s work.
       </p>
     );
   }
   return (
     <FeatureContents
+      noun={noun}
       detail={state.detail}
       decisions={decisions}
       pullRequestHref={pullRequestHref}
+      withDigest={withDigest}
+      markKey={markKey}
+      linkTitles={linkTitles}
     />
   );
 }
 
 function FeatureContents({
+  noun,
   detail,
   decisions,
   pullRequestHref,
+  withDigest,
+  markKey,
+  linkTitles,
 }: {
+  noun: string;
   detail: FeatureDetail;
   decisions: DecisionOpening;
   pullRequestHref: (number: number) => string;
+  withDigest: boolean;
+  markKey: boolean;
+  linkTitles: boolean;
 }) {
   const { open } = decisions;
   const located = open ? locateDecision(detail, open) : null;
@@ -522,6 +556,7 @@ function FeatureContents({
               decision={decision}
               expanded={isOpen}
               withDate
+              markKey={markKey}
               onToggle={() => {
                 // The reader opened it here, where they are already looking.
                 if (!isOpen) scrolledFor.current = `${decision.id}|${decisions.reveals}`;
@@ -545,7 +580,7 @@ function FeatureContents({
   const { feature } = detail;
   return (
     <div className="flex min-w-0 flex-col gap-4 pt-1">
-      {feature.summary_pending ? (
+      {!withDigest ? null : feature.summary_pending ? (
         <p role="status" className="text-base text-tertiary italic">
           Summary being updated. The pull requests and decisions below are current.
         </p>
@@ -566,17 +601,25 @@ function FeatureContents({
                 kind="pull"
                 expanded={expanded(pullGroup(pull.number))}
                 onToggle={() => toggle(pullGroup(pull.number))}
-                header={<PullHeader pull={pull} />}
+                header={
+                  <PullHeader
+                    pull={pull}
+                    href={linkTitles ? pullRequestHref(pull.number) : undefined}
+                  />
+                }
+                linked={linkTitles}
                 aside={
-                  <ViewerLink
-                    href={pullRequestHref(pull.number)}
-                    className={cn(
-                      "w-fit rounded-sm text-xs text-secondary hover:text-primary hover:underline",
-                      FOCUS_RING,
-                    )}
-                  >
-                    Open pull request #{pull.number}
-                  </ViewerLink>
+                  linkTitles ? null : (
+                    <ViewerLink
+                      href={pullRequestHref(pull.number)}
+                      className={cn(
+                        "w-fit rounded-sm text-xs text-secondary hover:text-primary hover:underline",
+                        FOCUS_RING,
+                      )}
+                    >
+                      Open pull request #{pull.number}
+                    </ViewerLink>
+                  )
                 }
               >
                 {pull.summary ? (
@@ -614,7 +657,7 @@ function FeatureContents({
 
       {detail.pull_requests.length === 0 && detail.sessions.length === 0 ? (
         <p className="text-base text-tertiary">
-          Nothing this repository can show is in this feature yet.
+          Nothing this repository can show is in this {noun} yet.
         </p>
       ) : null}
     </div>
@@ -627,6 +670,7 @@ function Group({
   expanded,
   onToggle,
   header,
+  linked = false,
   aside,
   children,
 }: {
@@ -634,41 +678,70 @@ function Group({
   expanded: boolean;
   onToggle: () => void;
   header: ReactNode;
+  /** The header holds a link: the button then lies under the header, named by
+   *  it, so the two are separate controls. */
+  linked?: boolean;
   /** Shown under the header whether or not it is expanded. */
   aside?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
+  const disclosure = {
+    type: "button",
+    "aria-expanded": expanded,
+    "aria-controls": `${id}-panel`,
+    onClick: onToggle,
+  } as const;
+  const chevron = (
+    <ChevronDownIcon
+      size={14}
+      className={cn(
+        "mt-1 flex-none text-tertiary transition-transform motion-reduce:transition-none",
+        !expanded && "-rotate-90",
+      )}
+    />
+  );
   return (
     <li
       data-feature-group={kind}
       className="min-w-0 rounded-md border border-subtle bg-surface-card"
     >
-      <button
-        type="button"
-        id={`${id}-button`}
-        aria-expanded={expanded}
-        aria-controls={`${id}-panel`}
-        onClick={onToggle}
-        className={cn(
-          "flex w-full cursor-pointer items-start gap-2 rounded-md px-3 py-2 text-left hover:bg-surface-hover",
-          FOCUS_RING,
-        )}
-      >
-        <ChevronDownIcon
-          size={14}
+      {linked ? (
+        <div className="relative">
+          <button
+            {...disclosure}
+            aria-labelledby={`${id}-header`}
+            className={cn(
+              "absolute inset-0 cursor-pointer rounded-md hover:bg-surface-hover",
+              FOCUS_RING,
+            )}
+          />
+          <div
+            id={`${id}-header`}
+            className="pointer-events-none relative flex items-start gap-2 px-3 py-2 [&_a]:pointer-events-auto"
+          >
+            {chevron}
+            <span className="min-w-0 flex-1">{header}</span>
+          </div>
+        </div>
+      ) : (
+        <button
+          {...disclosure}
+          id={`${id}-header`}
           className={cn(
-            "mt-1 flex-none text-tertiary transition-transform motion-reduce:transition-none",
-            !expanded && "-rotate-90",
+            "flex w-full cursor-pointer items-start gap-2 rounded-md px-3 py-2 text-left hover:bg-surface-hover",
+            FOCUS_RING,
           )}
-        />
-        <span className="min-w-0 flex-1">{header}</span>
-      </button>
+        >
+          {chevron}
+          <span className="min-w-0 flex-1">{header}</span>
+        </button>
+      )}
       {aside ? <div className="flex flex-col gap-1.5 px-3 pb-2 pl-8">{aside}</div> : null}
       <div
         id={`${id}-panel`}
         role="region"
-        aria-labelledby={`${id}-button`}
+        aria-labelledby={`${id}-header`}
         hidden={!expanded}
         className="px-2 pb-2 sm:px-3 sm:pb-3"
       >
@@ -678,14 +751,29 @@ function Group({
   );
 }
 
-function PullHeader({ pull }: { pull: FeaturePullRequest }) {
+/** `href` makes its title the link that opens it. */
+function PullHeader({ pull, href }: { pull: FeaturePullRequest; href?: string }) {
+  const title = (
+    <>
+      <span className="text-tertiary tabular-nums">#{pull.number}</span> {pull.title}
+    </>
+  );
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
       <span className="min-w-0 break-words text-primary">
-        <span className="text-tertiary tabular-nums">#{pull.number}</span> {pull.title}
+        {href ? (
+          <ViewerLink href={href} className={cn("rounded-xs hover:underline", FOCUS_RING)}>
+            {title}
+          </ViewerLink>
+        ) : (
+          title
+        )}
       </span>
-      <PullRequestState pull={pull} />
-      <DecisionCount count={pull.decisions.length} />
+      {/* Beside a long title these go to the next line together. */}
+      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+        <PullRequestState pull={pull} />
+        <DecisionCount count={pull.decisions.length} />
+      </span>
     </span>
   );
 }

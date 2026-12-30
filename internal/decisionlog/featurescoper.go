@@ -112,23 +112,23 @@ ORDER BY f.id, fp.number`, version, repository)
 		if len(f.open) == 0 {
 			continue
 		}
-		title := cmp.Or(strings.TrimSpace(f.title), "Unnamed feature")
+		title := cmp.Or(strings.TrimSpace(f.title), "Untitled work")
 		reasons := []string{
-			"The open pull requests of a feature of the feature log; its merged pull requests are read as context.",
-			"The title and intent are the feature's.",
+			"The open pull requests of a change; its merged pull requests are read as context.",
+			"The title and intent are the change's.",
 		}
 		parts := (len(f.open) + reviewgroups.MaxUnitPullRequests - 1) / reviewgroups.MaxUnitPullRequests
 		size := (len(f.open) + parts - 1) / parts
 		for part := range parts {
 			u := reviewgroups.Unit{Repository: repository, Kind: reviewgroups.KindFeature, Title: title,
-				Intent: cmp.Or(brief(f.description), "The open work of the feature "+title+"."), Reasons: reasons}
+				Intent: cmp.Or(brief(f.description), "The open work of "+title+"."), Reasons: reasons}
 			for _, number := range f.open[part*size : min(len(f.open), (part+1)*size)] {
 				u.Members = append(u.Members, reviewgroups.Member{Ref: reviewgroups.PullRequestRef(number), Method: MethodInFeature, Confidence: 1,
-					Reason: "The feature log placed it in this feature."})
+					Reason: "baum placed it in this change."})
 			}
 			if parts > 1 {
 				u.Title = fmt.Sprintf("%s (%d of %d)", title, part+1, parts)
-				u.Reasons = append(reasons[:2:2], fmt.Sprintf("The feature's open work (%d pull requests) is cut into %d parts; this is part %d.",
+				u.Reasons = append(reasons[:2:2], fmt.Sprintf("The change's open work (%d pull requests) is cut into %d parts; this is part %d.",
 					len(f.open), parts, part+1))
 			}
 			units = append(units, u)

@@ -45,6 +45,9 @@ type credential struct {
 	Workspace string
 }
 type Provider struct {
+	// Forget, when set, forgets what was read with the connection, once
+	// Disconnect removed it. Set it before the provider is served.
+	Forget func(context.Context) error
 	// A rotated token must survive a temporary OS keyring failure.
 	rotated    *credential
 	mu         sync.Mutex
@@ -57,11 +60,17 @@ type Provider struct {
 	message    string
 	reconnect  bool
 	cache      map[string]cachedIssue
+	teams      *teamKeys
+	// absent is a store found without a credential, remembered until this
+	// provider connects, so a disconnected daemon does not read the OS
+	// keyring on every feature log pass; storeFailed is when reading it
+	// last failed otherwise, such as while it is locked.
+	absent      bool
+	storeFailed time.Time
 	// Connected, when set, is called after a sign-in completes;
 	// Disconnected after a person disconnects, not when Linear only needs
 	// reconnecting or the credential store is locked.
 	Connected, Disconnected func()
-	teams                   *teamKeys
 }
 
 func New(ctx context.Context, clientID string) *Provider {
@@ -73,7 +82,15 @@ func (p *Provider) load(ctx context.Context) error {
 	if p.credential != nil {
 		return nil
 	}
+	if p.absent {
+		return credentialstore.ErrNotConnected
+	}
 	raw, err := p.store.Load(ctx)
+	if errors.Is(err, credentialstore.ErrNotConnected) {
+		p.absent = true
+	} else if err != nil {
+		p.storeFailed = time.Now()
+	}
 	if err != nil {
 		return err
 	}
@@ -94,6 +111,7 @@ func (p *Provider) save(ctx context.Context, c credential) error {
 	}
 	p.credential = &c
 	p.rotated = nil
+	p.absent = false
 	return nil
 }
 func (p *Provider) Status(ctx context.Context) integrations.Connection {
@@ -123,18 +141,23 @@ func (p *Provider) Status(ctx context.Context) integrations.Connection {
 }
 func (p *Provider) Disconnect(ctx context.Context) error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.stop()
 	if err := p.store.Delete(ctx); err != nil {
+		p.mu.Unlock()
 		return err
 	}
 	p.credential = nil
+	p.absent = true
 	p.rotated = nil
 	p.cache = nil
 	p.message = ""
 	p.reconnect = false
+	p.mu.Unlock()
 	if p.Disconnected != nil {
 		go p.Disconnected()
+	}
+	if p.Forget != nil {
+		return p.Forget(ctx)
 	}
 	return nil
 }

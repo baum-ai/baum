@@ -156,7 +156,7 @@ func (c caller) completeRepository(ctx context.Context, backend, model string, a
 	m.taskPrompt, m.taskCheck = repositoryTaskPrompt, check
 	response, callErr := m.Complete(ctx, req)
 	_, spent, _, ledgerErr := c.finish(context.WithoutCancel(ctx), id, m, callErr, ctx.Err() != nil)
-	result := callResult{JSON: response.JSON, Called: m.called, Cost: spent, Source: &m.source.Context}
+	result := callResult{JSON: response.JSON, Called: m.called, Cost: spent, Source: &m.source.Context, Model: cmp.Or(response.Model, m.model)}
 	if b := c.build; b != nil && m.called {
 		b.add(context.WithoutCancel(ctx), c.store, c.log, spent)
 	}

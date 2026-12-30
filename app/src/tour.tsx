@@ -130,10 +130,10 @@ const STOPS: Stop[] = [
     at: "review",
   },
   {
-    title: "Timeline",
-    body: "Each feature you're building, read from your agent sessions: its status, the people on it and its pull requests. All decisions shows the choices behind the code.",
+    title: "Changes",
+    body: "Each change you're building, read from your agent sessions: its status, the people on it and its key decisions. Key decisions shows the choices behind the code.",
     target: ".local-main",
-    at: href("timeline"),
+    at: href("features"),
   },
   {
     title: "Sessions",

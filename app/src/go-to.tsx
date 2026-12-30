@@ -14,6 +14,7 @@ export type GoToItem = {
     | "Review unit"
     | "Stack"
     | "Session"
+    | "Change"
     | "Action";
   label: string;
   /** What tells it apart from others like it: a repository and number. */
@@ -96,7 +97,7 @@ export function GoTo({
         aria-controls={`${id}-list`}
         aria-activedescendant={matches[marked] ? `${id}-${marked}` : undefined}
         aria-autocomplete="list"
-        placeholder="Go to a page, pull request or session…"
+        placeholder="Go to a page, pull request, session or change…"
         spellCheck={false}
         value={query}
         onChange={(event) => {

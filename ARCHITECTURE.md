@@ -69,6 +69,7 @@ bundle types to resolve anchors and carry history; `bundle` never imports
 | `sessions`, `linkage` | session discovery and commit-to-session matching, used by `bundle` sources |
 | `decisions` | the decisions an agent session made: the decision schema, the cleaned transcript a model reads, the strict reply schema and parser, the citation validator, and the published extraction prompt |
 | `features` | grouping work into features: the assigner, summarizer and consolidation model calls with their published prompt versions, decision attribution, status and the large-update rule; [rules](features/README.md) |
+| `maps` | a repository's layout: what a package is and which package each file belongs to, for the feature areas |
 | `validation/commitlabel` | deterministic validation-run commit labels from supplied session events and verified Git objects; [rule and limits](validation/commitlabel/README.md) |
 | `redact` | the one redaction engine used for input, output and logs; `redact.Shared` compiles it once per process (again only if `redact.Config` changes), and `redact.Memo` remembers masked text by a salted hash of its input, for text masked again unchanged, such as the live sessions' lines (`transcript.Renderer.Mask`) every second |
 | `githubapi` | GitHub API plumbing every host shares: the GraphQL transport that turns primary and secondary rate limits into a typed error with the reset time, and GitHub's `BigInt` and `GitObjectID` scalars |
@@ -7649,10 +7650,10 @@ stores input-hashed semantic answers and key eligibility under a repository inpu
 revision guard inside the transaction. One attribution task precedes each default
 text pass, so backlog work yields to useful summaries. `feature_scope_target`
 reconciles live scope targets after a split without rewriting original map
-definitions; unsupported/conflicting lineage is inactive. Timeline and
-`summarySource` bulk-read the
-same resolver, never call models, and accept only single-feature positive file
-support while an answer is stale. Hosted attribution stays unchanged.
+definitions; unsupported/conflicting lineage is inactive. `PlaceDecisions`
+stores each decision's current answer or, while it is missing or stale, its
+single-feature positive file support; the Timeline reads those rows alone, and
+`summarySource` the same resolver. Neither calls a model. Hosted attribution stays unchanged.
 `FeatureWorker.Summarize` refreshes attribution first, then writes dirty text
 without live per-PR summary fanout; explicit legacy builds retain that fallback, and at most weekly, when the features'
 fingerprint changed, consolidates them (`FeatureWorker.Consolidate`,
@@ -7922,10 +7923,10 @@ pull request's (`byKey`, with the action's pull request in the reader). Any othe
 refused. The table holds:
 
 - by `repository` (only the parameters listed, no `pr`): `GET /api/timeline/decisions`
-  (`q`, `who`, `category`, `file`, `person`, `superseded`, `from`, `to`, `limit`,
-  `cursor`), `/api/timeline/features` (`q`, `status`, `file`, `person`, `from`,
-  `to`, `limit`, `cursor`), `/api/timeline/build` and `/api/timeline/files`
-  (`prefix`, `limit`), whose handler reads every `repository` value and serves
+  (`q`, `who`, `category`, `file`, `person`, `superseded`, `importance`, `from`,
+  `to`, `limit`, `cursor`), `/api/timeline/features` (`q`, `status`, `file`,
+  `person`, `view`, `sort`, `from`, `to`, `limit`, `cursor`), `/api/timeline/build`
+  and `/api/timeline/files` (`prefix`, `limit`), whose handler reads every `repository` value and serves
   only those, and exactly one value is allowed;
 - by `repository` (parameters `pr`, and as listed): `GET /api/jobs`,
   `/api/prs/description`, `/api/prs/checks` (`head_sha`),
@@ -8069,9 +8070,9 @@ and avatar.
 | `live_session_transcript` | global | `/api/live-sessions/{agent}/{id}/transcript`: the prompts from `from_turn`, `limit` at a time, with the next turn named; no images (the answer's `images`, and any key beginning `image`, are dropped, and `/transcript/images/` is never readable by any reader), no working directory and no address |
 | `agent_requests` | global | the `requests` of `/api/agent-requests`: pending permission requests and questions; never its `settings` |
 | `agent_messages` | global | the `messages` of `/api/agent-requests`: the messages queued for running sessions |
-| `decisions` | repository | `/api/timeline/decisions`, filtered by `who`, `category`, `file`, `person`, `q`, `superseded`, dates and `repository`; the page's `repo`, `who`, `agent=hide` and other filters apply unless given; `cursor` is the result's `next_cursor` |
+| `decisions` | repository | `/api/timeline/decisions`, filtered by `who`, `category`, `file`, `person`, `q`, `superseded`, `importance` (key decisions only), dates and `repository`; the page's `repo`, `who`, `agent=hide` and other filters apply unless given; `cursor` is the result's `next_cursor` |
 | `decision` | repository | `/api/timeline/decisions/{id}` |
-| `features` | repository | `/api/timeline/features`, by `status`, `file`, `person`, `q`, dates and `repository` |
+| `features` | repository | `/api/timeline/features`, by `status`, `file`, `person`, `q`, `view`, dates and `repository`, in the `sort` asked for |
 | `feature` | repository | `/api/timeline/features/{id}`; defaults to the feature page's |
 | `feature_build` | repository | `/api/timeline/build` |
 | `file_history` | repository | `/api/timeline/files` |

@@ -102,6 +102,7 @@ import {
   useReadlineArrows,
 } from "./shortcuts";
 import { GoTo, type GoToItem } from "./go-to";
+import { useFeatureGoTo, useTreeShown } from "./feature-links";
 import { Tour, TOUR_HREF, useTour } from "./tour";
 import { PAGES, type Page } from "./pages";
 import { DecisionsRevision } from "./decisions";
@@ -1038,7 +1039,20 @@ function Workspace({ url }: { url: UrlState }) {
         entry.pull_request.repository.toLowerCase() === requestedRepository.toLowerCase(),
     );
   const groupId = url.search.get("group");
-  const requestedPage = url.search.get("page") ?? "inbox";
+  // The Features page was the Timeline: its old addresses open it, their
+  // repositories and filters kept.
+  const askedPage = url.search.get("page") ?? "inbox";
+  const requestedPage = askedPage === "timeline" ? "features" : askedPage;
+  useEffect(() => {
+    if (askedPage === "timeline")
+      url.update(
+        (current) => {
+          current.set("page", "features");
+          return current;
+        },
+        { replace: true },
+      );
+  }, [askedPage]);
   // The pages that make and change inboxes need a daemon that has them.
   const inboxPage =
     requestedPage === "inbox-new" || requestedPage === "inbox-edit" || requestedPage === "inboxes";
@@ -1052,7 +1066,7 @@ function Workspace({ url }: { url: UrlState }) {
     "repositories",
     "sessions",
     "analytics",
-    "timeline",
+    "features",
     "settings",
     "diagnostics",
   ];
@@ -1132,7 +1146,7 @@ function Workspace({ url }: { url: UrlState }) {
     page === "repositories" ||
     page === "sessions" ||
     page === "analytics" ||
-    page === "timeline" ||
+    page === "features" ||
     page === "pulls"
       ? page
       : page === "settings" || page === "diagnostics"
@@ -1478,7 +1492,7 @@ function Workspace({ url }: { url: UrlState }) {
     Boolean(error) &&
     (revision === 0 || (page === "repositories" && Boolean(clonesError) && picked.length === 0)) &&
     !inboxPage &&
-    !["settings", "diagnostics", "sessions", "timeline", "analytics"].includes(page);
+    !["settings", "diagnostics", "sessions", "features", "analytics"].includes(page);
   const hasRepositories = picked.length > 0 || clones.length > 0;
   // Before the first read there is nothing to refresh.
   const listBusy = refreshing > 0 || (loading && revision === 0);
@@ -1503,18 +1517,21 @@ function Workspace({ url }: { url: UrlState }) {
       ? "review"
       : (page === "sessions" && openSession) || openJob || openRepository
         ? "page"
-        : page === "inbox" ||
-            page === "sessions" ||
-            page === "jobs" ||
-            page === "repositories" ||
-            page === "timeline" ||
-            page === "settings"
-          ? page
-          : "anywhere";
+        : page === "features" && url.search.get("feature")
+          ? "feature"
+          : page === "inbox" ||
+              page === "sessions" ||
+              page === "jobs" ||
+              page === "repositories" ||
+              page === "features" ||
+              page === "settings"
+            ? page
+            : "anywhere";
   // What the person has open, as the session panel reports it to the daemon
   // and names it in its bar, with its subject's name where the app has it,
   // and the part of a pull request's review an Ask picked.
   const panel = useSessionPanel();
+  const tree = useTreeShown();
   const pageContext = useMemo(
     () =>
       withPicked(
@@ -1522,11 +1539,12 @@ function Workspace({ url }: { url: UrlState }) {
           url.search,
           (id) => clones.find((clone) => clone.id === id)?.repository,
           location.hash,
+          tree,
         ),
         panel.ask,
       ),
     // The hash is a pull request's anchor: read again whenever the page draws.
-    [url.search, clones, location.hash, panel.ask],
+    [url.search, clones, location.hash, panel.ask, tree],
   );
   const pageTitle =
     pageContext.page === "pull_request"
@@ -1564,6 +1582,7 @@ function Workspace({ url }: { url: UrlState }) {
   };
   // Everywhere Go to can open, pages first, then what waits on the person,
   // then the rest of the pull requests, the review groups and the sessions.
+  const featureGoTo = useFeatureGoTo(goingTo);
   const goToItems = (): GoToItem[] => {
     const queued = new Set(inbox.queue.map((item) => rowKey(item.entry)));
     const pulls = indexedEntries
@@ -1646,6 +1665,7 @@ function Workspace({ url }: { url: UrlState }) {
         detail: [agentName(s.agent), s.repository, s.branch].filter(Boolean).join(" · "),
         href: transcriptHref(s),
       })),
+      ...featureGoTo,
     ];
   };
   const inboxPageProps = {
@@ -1991,7 +2011,7 @@ function Workspace({ url }: { url: UrlState }) {
             />
           ) : page === "analytics" ? (
             <AnalyticsPage Link={LocalLink} />
-          ) : page === "timeline" ? (
+          ) : page === "features" ? (
             <TimelinePage
               revision={timelineTick}
               jobs={jobs}
@@ -2948,7 +2968,7 @@ function jobPRTitle(entries: Entry[], job: Job | undefined) {
 }
 /** How a job is named to assistive technology and in its menu. */
 function jobLabel(job: Job) {
-  if (job.kind === "feature_build") return `Feature build of ${job.repository}`;
+  if (job.kind === "feature_build") return `Build of changes: ${job.repository}`;
   if (job.group && job.kind === "details")
     return `${jobName(job)}, ${job.unit ? "review unit" : "review group"}`;
   if (job.group)

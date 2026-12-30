@@ -202,10 +202,10 @@ the heading, as Settings' sections are; **Review units**, under its own
 subheading that says how baum picks one unit per piece of work where groupings
 overlap, is a switch per unit scoper the repository runs side by side,
 `unit_scopers` (when absent, agent sessions and issues and projects
-on, sprints and features off), each saying what it groups: agent
-sessions, features, **Issues** and **Projects** (of the connected issue
+on, sprints and changes off), each saying what it groups: agent
+sessions, changes, **Issues** and **Projects** (of the connected issue
 tracker, which their rows name: Linear, the one supported) and sprints (agent sessions
-and features say "Needs Capture decisions." while decision capture is off for
+and changes say "Needs Capture decisions." while decision capture is off for
 the repository, as both are made from it, or, while it is on, that they
 are paused while automatic reviews are set to Never in Settings; agent
 sessions also say when Extract session goals is off in Settings, as only
@@ -575,8 +575,8 @@ its name, “Fix from this answer” (its `fix.chat` is the conversation's id), 
 its refusals (`chat_unavailable`, `chat_changed`, `chat_outdated`) still read in
 words.
 
-The Jobs page lists a repository's first feature build (`kind:
-"feature_build"`, `pr` 0) tagged "Feature build" beside its repository, with no link; it
+The Jobs page lists a repository's first build of changes (`kind:
+"feature_build"`, `pr` 0) tagged "Changes build" beside its repository, with no link; it
 starts at once when asked for, like any other run.
 
 Every job has a page, `?page=jobs&job=<id>` (`JobPage` and `JobTranscript` in
@@ -586,8 +586,8 @@ kind, repository, pull request or group, branch, head commit, review version,
 who or what started it, when it was queued, started and finished, its run
 time, agent and model, model calls and repairs, sections published without
 details and the job id; then a fix's thread replies, open, and its usage.
-Fix, question, review and details jobs keep the agent's transcript (a feature
-build does not). A review's has every model call it made, each marked by a
+Fix, question, review and details jobs keep the agent's transcript (a build of
+changes does not). A review's has every model call it made, each marked by a
 `call` entry named for its stage and repair ("Outline", "Details · repair 1",
 "Codebase context"; "Review" for a one-pass review), and each step names its
 `call`; where stages run at once their steps interleave, so a step whose call
@@ -695,7 +695,7 @@ records the merge, so the lists drop it at once, and the dialog closes without
 waiting for the reload. The daemon then re-reads the repository's pull requests
 in the background and the lists reload again when that read lands.
 
-Refreshing a page: the Inbox, Pull requests, Timeline, Sessions, Analytics,
+Refreshing a page: the Inbox, Pull requests, Changes, Sessions, Analytics,
 Repositories, Jobs, and a pull request's or review group's page end their bar
 (the Inbox its list's head; a pull request the review's title row through the
 viewer's `actions` header slot) with a
@@ -707,8 +707,8 @@ daemon again, one repository at a time and each such refresh after the one
 before it, unless pressed again (below). A page's latest refresh names the
 repositories that failed in an alert, if the page is still shown. The other
 pages read their own data again, and a page whose reads an effect makes
-(Timeline, Analytics) settles the refresh when the read made for it ends
-(`useReread`); the Timeline's lists count as read once the open tab's list
+(Changes, Analytics) settles the refresh when the read made for it ends
+(`useReread`); the Changes page's lists count as read once the open tab's list
 holds a read at the refresh's revision. With the Repositories picker open, the
 refresh also reads the picker's list from GitHub again. Until the refresh
 settles, and on the Inbox and Pull requests while any refresh from GitHub runs
@@ -737,7 +737,7 @@ the sheet read). Every page is reached from the keyboard. With the command key
 Option on a Mac, Ctrl or Alt elsewhere; the sidebar, its tooltips and the sheet
 show the chosen one, and the other app-wide keys keep the command key)
 (Inbox, which opens the saved inbox last shown in this browser while it
-exists, else the first one, Sessions, Timeline, Pull requests,
+exists, else the first one, Sessions, Changes, Pull requests,
 Analytics, Repositories, Jobs, Settings; digits
 are read by their place on the keyboard, so layouts that shift them work),
 `,` opens Settings, `K` opens **Go to** (`src/go-to.tsx`) and `R` refreshes
@@ -763,7 +763,8 @@ panel, or hides it from its composer, anywhere, and with Shift
 Tab (`useTabStops`) reaches every control without leaving the keys' model
 behind. On a page it moves by place: the sidebar is one stop, on the current
 page, where `↑` and `↓` move through its links, and so is each Analytics
-chart, whose bars they move through; all of a page's list rows are one stop,
+chart, whose bars they move through; all of a page's list rows that show (not
+those of the directory under a change's page) are one stop,
 landing on the focused or selected row (else the first, which becomes the
 focused row), so `j`, `k`, `Enter` and the row's keys go on from there, and a row's other controls stay with its keys (`x`,
 ⌘. for its ⋯) except a form opened in it, such as a repository's clone form in
@@ -784,7 +785,7 @@ link or button clicked with the pointer gives up its focus
 rows, tabs, menus, dialogs and Settings keep a click's focus, being where the
 keys act. Rings show only for the keyboard (`:focus-visible`). `Esc` in a text
 field gives it up, as before. On a pull request, a group, a job's
-transcript or a session, `Esc` and `u` go back to the page it was opened from
+transcript, a session or a change, `Esc` and `u` go back to the page it was opened from
 (an inbox, Pull requests, a group), past moves within it (the earlier
 questions): each history entry the app adds records its
 place and the entry it was opened from (`writeHistory`, `backToOpener`). A window
@@ -824,7 +825,7 @@ top, so the review's header shows again (`scrollToTop` in the viewer).
 risk's details, a decision; `toggleActiveBlock`), and still presses a focused
 button or link. `Enter` opens the marked block where it opens somewhere (its
 `data-block-open` control, as a commit row's subject; `openActiveBlock`). The
-arrows then no longer scroll the review. Sessions, Jobs, Repositories and the Timeline share the list keys
+arrows then no longer scroll the review. Sessions, Jobs, Repositories and Changes share the list keys
 (`useRowFocus` and `listKeys`): `j`/`↓` and `k`/`↑` move, `g`/`Home` and
 `G`/`End` go to the first and last row, `Enter` or `o` opens
 the row (a session's transcript, a job's page, a repository's
@@ -832,9 +833,10 @@ settings) and `Esc` clears the focus. On Sessions the three sections are one
 list and `p` opens the focused session's pull request; on Jobs `t` opens the
 transcript (Watch while a fix runs); on Repositories `a` opens or closes the
 picker and `/` searches it (the search takes the focus when the picker opens,
-and `Esc` in an empty search leaves it); on the Timeline `Enter` or `o` opens or
-closes the feature or decision, an open feature's side panel follows the
-focus, and `/` focuses the search box (its hint shows inside the box). In Settings, as on a
+and `Esc` in an empty search leaves it); on Changes `Enter` or `o` opens the
+change or opens or closes the decision, `/` focuses the search box (its
+hint shows inside the box) and `[` and `]` change the view; on a change's
+page `j` and `k` step through its key decisions and `Esc` or `u` goes back. In Settings, as on a
 review page, `Shift+J`/`Shift+↓` and `Shift+K`/`Shift+↑` move to the next or
 previous section from anywhere, and `1` to `6` jump to one. `j`/`↓` and `k`/`↑`
 step through the shown section's controls; from the section list `j` goes to
@@ -869,7 +871,7 @@ when the focus goes elsewhere (`data-focused`); focus moves to the row's own
 link, so screen readers follow, and the row scrolls into view only when any
 of it is out of sight; the list's first row takes it back to the top, with
 its heading. Each list (Pull requests, Inbox, Sessions, Jobs, Repositories,
-Timeline) keeps its focused or selected row for as long as the app runs
+Changes) keeps its focused or selected row for as long as the app runs
 (`useLastRow`), and a link clicked in a row, or a row button that opens it in
 place, keeps that row too, so coming back from what a row opened
 (`Esc`, `u`, Back or the sidebar) lands on the same row, scrolled to the middle.
@@ -1151,7 +1153,7 @@ daemon does not have (as one just deleted) and the start-up and the end of
 setup all open the first inbox in the sidebar's order. The address is replaced
 by `?inbox=<first id>` in the same history entry, so Back does not return to
 the root, and its other parameters stay. An address naming no page counts as the root. A pull request or group
-link with no `inbox` (from the Timeline, Go to or a session) keeps its address,
+link with no `inbox` (from Changes, Go to or a session) keeps its address,
 and while its pull request is not in the index the page behind it is the first
 inbox's queue, never empty. Until the first read of the inboxes has
 answered the page says "Loading inboxes…", and after a first read that failed it
@@ -1533,7 +1535,7 @@ offers **Create tab** from it too). A right click on a saved tab offers
 **Edit…**, which opens the menu with the tab's name and **Done** at its foot,
 and **Delete…**, which asks (only the tab goes; its pull requests stay under
 Open or Closed), then returns to Open or Closed; an unknown tab opens Open. A
-link to Pull requests with `repo=` (Analytics and Timeline keep their own
+link to Pull requests with `repo=` (Analytics and Changes keep their own
 `repo=`), once the saved filters are read, replaces the page's filter with
 `repo=<that repository>`, and the address drops `repo=`.
 Collapsing keeps selections, and Select all selects only currently expanded
@@ -1934,79 +1936,341 @@ ChatGPT; otherwise they come from its last session and, once older than 15
 minutes, say how old they are.
 See the daemon's [plan usage README](../internal/planusage/README.md).
 
-The app's sidebar leads to the saved inboxes under an Inbox heading, Sessions, Timeline, Pull requests, Analytics, Repositories, Jobs
+The app's sidebar leads to the saved inboxes under an Inbox heading, Sessions, Changes, Pull requests, Analytics, Repositories, Jobs
 and Settings; the Inbox heading shows how many things wait on the person there (a heading, not a link; its inboxes are nested beneath it), and Sessions shows the number of agent sessions waiting on the person (in the caution tone), or
 else the number working now. The sidebar and the page's panel stay in place:
 the panel's notices and each page's bar (`PageBar`) stay at its top, and only
 what is under them scrolls (`.local-main`, which pages scroll through
 `pageScroll` rather than the window); pages with panes of their own (the Inbox,
-Settings, the Timeline) scroll each pane instead.
+Settings, Changes) scroll each pane instead.
 
-The Timeline page (`?page=timeline&repo=&tab=all&q=&person=&file=&from=&to=&status=&category=&feature=&open=`,
-`src/timeline.tsx`) is the hosted Timeline over the local decision log. It reads
-the daemon's `api/timeline` routes (see the
-[decision log README](../internal/decisionlog/README.md#timeline-api)) and draws
-them with the hosted Timeline's own page, the viewer's `TimelinePage` (see the
-[viewer README](../viewer/README.md#decision-log)): the tabs, lists, paging and
-empty states, the opened decision and feature and the address they live in are
-the same code. The app supplies the lists, details and authors, its own bar
-in place of the shared controls, the lines above each list, the empty lists'
-wording and the session a decision opens. It shows every picked repository whose decisions are
-on, as the hosted Timeline shows all of an organisation's, or those named by
-`repo=` (repeated). The page's name, its bar and the tabs stay at the top of
-the panel; only the open tab's list scrolls, and the opened feature's panel
-stays beside it. The bar holds a search box for the text (`q`) and the
+The Changes page (`?page=features`, `src/timeline.tsx` wiring
+`src/features.tsx`) draws the local decision log. What it calls a change, a piece of work
+made from pull requests, is a `feature` in the code, the API and the
+addresses. It reads the daemon's
+`api/timeline` routes (see the
+[decision log README](../internal/decisionlog/README.md#timeline-api)). An
+old `?page=timeline` address opens it with the rest of its address. Its bar
+names the repository, or how many of those shown hold changes (the one, by
+name, when only one does; `repositories` of `api/timeline/facets`), and how
+many changes they hold;
+it shows every picked repository whose decisions are on, or those named by
+`repo=` (repeated). The bar, the line of the build of changes and the two tabs,
+Changes and Key decisions (drawn as Pull requests' Open and Closed are), stay
+at the top; only the list under them scrolls.
+
+The Changes tab is a directory. Down the left are its views with their
+counts (`view=`: All, In progress, Active this week, Shipped
+recently (the last 30 days), Shipped earlier and Abandoned; In progress is
+the default until a repository shown has areas, then All, decided in
+one place, `defaultView` in `src/feature-links.ts`, which the page context
+reads too) and people
+with theirs (`person=`); both counts come from `api/timeline/facets` with the
+view, so a view's count
+follows the person picked and a person's the view. The column lists All, In
+progress, Active this week and the user (the one person of
+`api/timeline/people`; nobody while not known). **Add view** and **Add
+person** (`AddMenu` in `src/filter-menu.tsx`) search the others, each with its
+count; picking one lists it and shows it. Each but All is removed from its ⋯,
+a right click or `⌘.`; removing the view or the person shown goes back to All
+or everyone. What was added and removed is kept for every repository at once
+(`features` of `ui/filters`, `useFeatureColumn`): the views listed, the people
+added and whether the user was removed, so adding someone while the user is
+not known does not take the user out. Someone who is not among the
+people of the repositories shown is left out. A view or a person the address
+names is listed while shown, without being kept. On a page too narrow for both, in
+a narrow window or beside the session panel, they stack over the list: the views
+and the people are a row each, scrolled to the one shown and to what the keys
+focus. Above the list are a search box (`q`), the Inbox's filter
+menu with the Changes fields of `src/timeline-filter.ts` (`repo=`,
+`status=`, `person=`, `file=`, `date>=`, `date<=`), the order (`sort=`: recent
+activity, most key decisions, A–Z) and List or Cards (`layout=cards`);
+everything lives in the address, defaults left out.
+
+Once a repository shown has areas (`api/timeline/areas`, read for each, see the
+[decision log README](../internal/decisionlog/README.md#areas);
+`src/feature-areas.tsx`), the directory opens as the area tree: Areas is
+the default of List and Cards (`layout=list` names the list) and Share of
+area the default order. The tree reads by area (`api/timeline/areas/features`)
+in place of the list, waiting for the areas, which decide the default view:
+each area, those with most changes first, is a folding `ListSection` with its name, its
+count (0 too, with a line saying no change has code under its paths), its
+description (its paths in the description's title) and its first five
+changes, each once, under its primary area, as the list's rows; **Show N
+more** reads the next N of that area, at most 500 at a time, until it has no more. The areas open folded, so the tree is an
+overview; under a view other than All, a person, a search or a filter they
+open on what matched, whatever was folded before. Folding or opening one by
+hand holds until that view, person, search or filter changes; cleared, the
+tree is as it was folded without them. While an area's form is open, the
+area and the headings above it stay, open, whatever is searched or folded. "Not in an area" comes after the areas and names
+the folders of code under no area; "Not on main yet" (named after the
+default branch) last holds the changes under no area whose code is only on
+other branches, with those folders. A **Branch** picker, on one row with
+the sort (`branch=`, shown once the repository has open pull requests or
+recent local branches; `useAreas` and `useAreaTree` send it) views the map
+from the default branch, a branch with an open pull request (`name · #N`; a
+fork's name carries its number) or a recent local branch, each kind under
+its own heading: that branch's code is real there, its changes
+under no area are "Not in an area", and edits send it, so its paths are
+known. An area's paths the branch viewed lacks are said under its
+description ("app/sync: only on daniel/sync", or "not in any open
+branch" for one no branch holds); the editor lists them under the
+paths, each of the latter with **Remove**, which takes it out of the paths
+to Save. The tree does not say "Showing X of Y"; a failed read of the areas
+says so with a Retry. Views, people, search, the filters and the other orders
+apply over it, each area's count following; under any of them an area with
+none shown is left out. The keys
+walk the headings and the open areas' rows in the tree's order; `Enter` on
+a heading folds or opens it. An area's ⋯ (Edit
+area, Split area…, Merge into…, Retire area…), faint at rest and full while
+its heading is pointed at or focused, and **New area** edit the map
+in place: editing, splitting and creating open a form under the heading
+(name, description and paths, one per line; Escape closes it) and apply on
+Save; merging asks which area in a dialog and retiring asks first, as both
+take an area off the map. Paths are sent as the server keeps them (no
+leading `./` or trailing `/`). A name another area has, in any case, is
+refused with the server's sentence. Each edit is an entry of Map history, a person's;
+a line at the area it leaves in place (the one edited, made or merged into;
+at the top for a retirement, pointing to Map history) says what it did, the paths it took from other
+areas ("Took app/sync from Search."), those only on other branches
+("app/sync is only on daniel/sync.") and those on none, and
+that area is scrolled into view under the filters once the tree is read
+again, as an area a change page's breadcrumb leads to is. The daemon's
+`timeline` event reads the page again. **Map history**
+(`map=changes`, under Areas in the left column, shown once a repository has
+changes or areas) is the log of one repository's areas and changes. It
+lists the retired areas first, each restored from its ⋯ (Restore area, also
+on a right click), then its entries, newest first, 100 at a time
+(read again with as many as were shown; a failed **Show 100 more** says so
+with a Retry), under the tabs **All**, **New** (`filter=new`: the new changes
+and areas of the last 14 days people did not make) and **Unsure**
+(`filter=unsure`: the model's placements a check fails and no other check
+supports, until answered; the decision log README's "Placement evidence");
+switching reads the list again in place, and a later page read for another
+filter, or before the list was read again, is dropped. An entry is one line (`src/change-line.tsx`): what changed
+and why, its kind (pull request placed or moved, change started, merged,
+split, renamed or described, besides the areas' kinds) with the last answer to
+it, the number of the pull request it is about, which opens it, and when. The
+title of one naming a change (a move, a placement, a merge's survivor, a
+split, a rename, an area set for it; not an area's own entry) opens it: after a
+rebuild, the change that took its place; one deleted since says so on its
+page. The rest of the line opens the entry in place: who (the login, the model
+with its prompt version, or the code), its kind and area, the paths it added,
+removed or made the area with, where a change whose area was set was and is
+("Search → Invoices"), and the responses answering it ("Kept #12 in Search by
+paul · 2h ago"), as answering it does too. What a rebuild of the history carried
+over is one entry, whose lists it opens to (`src/carried-over.tsx`): what is
+kept on changes, out of any change and out of where it does not belong, what waits
+for a later rebuild and what is not carried over, with why, each naming its
+changes and showing 6 lines before a **Show N more**. What was opened stays so
+when the log is left and opened again. An unsure placement
+says why under its line, open or not ("Unsure: Placed in Review units, but most
+of its code is in Session capture", `detail.unsure_reason`), under every
+filter, until it is answered. Answered under Unsure it leaves the list at once,
+the focus going to the next entry's ⋯ (the filter after the last), and a page
+with every entry answered reads the next; nothing counts the unsure ones. Its ⋯ (also a right
+click) offers the responses the entry takes (`src/change-responses.tsx`,
+`allowedResponses`): what a person or the code did, a move of an area
+included, only Keep, but an area made from a history build's scope (a `create`
+by `code`) what the model's takes, an area a person set for a change Keep and
+Undo, and a change the code moved to another area Keep and Move…; the model's
+placement of a pull request and its new or added area paths Keep, Move…, Undo
+and Wrong…; a merge no Move; a split of changes Keep and Undo; a split of an
+area no Wrong; nothing once a response undid it; only Move… once one moved it
+(Move or Wrong), for a pull request, a change's area or an area's added or
+split paths, to correct where they went; and no second Keep, nor Undo of a
+created area once kept, as Keep pins it. Keep and Undo apply at once, and the
+server's refusal (a 400, or a
+409 when the result changed since, which also reads the list again) is said
+under the entry. Move… and Wrong… open a dialog: for a pull request, a
+**Change to put it in** list (**New change**, **None**, then the changes the server finds
+for what is typed, `q`, not the one it is in; a pick the search leaves out is
+dropped; it opens on the change an unsure placement's checks favoured,
+`detail.favoured`, listed first, or the change a rebuild made of it, unless
+that was merged or removed since, else on none), for a change the code moved
+an **Area**, opening on the one it left, for what was done to an area an **Area**,
+listed as the tree, each a step in below the one holding it (an area created
+leaves the map, its paths and the areas inside it moving there), the areas read
+again after an answer; Wrong offers **Put it in…** or, for a pull request,
+**Let the model retry**, and takes an optional note, which is sent with the
+rejection and never shown back. A merge's Wrong only separates the changes
+again. Responding is optional:
+everything in the log applies without one. The changes that followed a person's edit
+(the code's `features_followed` record written with it, `mapEntries`) are part
+of that edit's entry ("Changes moved:"), each named, with its areas, and
+opening it; after the model's pass, which may write several records, they stay
+an entry of their own. The list reads 30 changes at a time (`usePages`),
+**Show 30 more** reading the next 30 from `next_cursor`, and saying "Couldn't
+load more changes" with a Retry that reads that page again when it fails; an
+update of the log reads as many again, in requests of at most 500; while a
+first page reads, the last rows stay, dimmed (not while more load), and another
+query's rows start at the top of the list. It says "Showing X of Y", Y being
+the view's count. In recent order it sits under This week, This month and
+Earlier. A row shows the title, which opens the change, over a muted line with
+how many key decisions it has, its top key decision and, over several
+repositories holding changes, its repository, then in fixed columns its status
+and when it was last active (stacked in one column once the list is narrower than
+40rem, beside the views or the session panel; when it was last active left out on a
+phone or as narrow a page); its ⋯ menu, which a right click and `⌘.` also open, offers Open change
+and Copy link. A card shows the status, the activity span, the people, the
+title, one line of description, up to two key decisions and "N key · M other".
+The keys move through the rows (`j`/`k` and the arrows), `Enter` opens, `/`
+focuses the search (so the Filter button names no `/`; `slashOpens={false}`)
+and `[` and `]` go to the previous or next view the column lists. Every way of opening a change
+goes through `src/feature-links.ts`. Go to (Ctrl+K) lists the changes as well,
+read when it opens, each found by its Linear issue keys too.
+
+When areas sit inside others (`parent_id`, `depth`, `tree_count` of
+`api/timeline/areas`; the tree's groups in pre-order with `parent_id` and
+`total`), the tree nests them (`nestGroups` in `src/feature-areas.tsx`): an
+area's section holds its own changes, its **Show N more**, which reads the
+rest of that area alone, then the sections of the areas inside it, a step
+in. Each area folds on its own, those inside folded by default as the top
+level is, and its count is `total`, the changes the filters keep at or
+below it, so a folded area says how many it holds. Each change is listed
+once, under its home. Under a view, a person, a search or a filter, a branch
+with none shown is left out and the areas above what matched open. "Not in
+an area" and "Not on main yet" stay at the top level. The keys walk the
+headings and the rows of the open areas only (`treeRowIds`), skipping
+everything inside a folded one. An area's ⋯ adds **Add child area…** (the
+form under its heading, creating with `parent_id`), **Move under…** (a
+dialog picking the top level or an active area other than itself and those
+inside it; `PATCH` with `parent_id`) and, once nested, **Move to top level**;
+a move is said at the area moved, its new parent opened to show it, and a
+refusal shows the server's sentence. Map history names a move's `nest`
+entry "Moved". A change's page names its area with the areas above it
+("Area Billing › Invoices › PDF export"), each leading back to that area in
+the tree, opened with those above it. A map without nesting reads as before.
+
+When several repositories shown have changes or areas, and one of them has
+areas, the tree has a heading for each (`repositoryNodes`), a band with its
+name and the count of all its changes, the one with most changes first
+whatever the filters. Under it are its areas, "Not in an area" and "Not on
+main yet", or, for a repository without areas, its first five changes and
+**Show N more**. One with areas starts open, its areas folded; one without
+starts folded; under a view, a person, a search or a filter, all open on what
+matched and one with none shown is left out. The keys walk the repositories'
+headings too. What the page has for one repository is on each heading instead:
+its **Branch** picker (`branch=owner/name:branch`, repeated; a plain `branch=`
+views every repository that has it, `branchIn`) and a ⋯ with **New area**, once
+it has areas, and **Map history**. The form and what an edit said are under that
+repository. Map history opens from the left column on the one with most
+changes, and a picker beside its title changes the repository
+(`map_repo=`). Each repository's areas and tree are read on their own: one that
+fails says so under its heading with a Retry, the others as they were, and
+**Show N more** or a branch picked reads that repository's tree alone; in the
+list and cards it is named at the top.
+
+A change opens as its own page (`src/feature-page.tsx`, `feature=<id>`, a
+new history entry, a place of its own; links name the change by its ID
+only). It lies over the directory, under the page's bar and tabs; the
+directory stays laid out and hidden underneath (`feature-open`), so **Back
+to** the view, `Esc` or `u` return where it was opened from (`backToOpener`;
+the directory when the window opened on the change) with its view, filters,
+rows shown and scroll as they were, the focus back on the row. The page
+takes the focus on its title. `Esc` closes the open decision's prompt or
+session, then the decision, before going back, and is left to them when the
+focus is inside one; text fields keep it. Above its tabs is a
+header with the back link, its areas once the repository has them (its
+primary area, or Not in an area, then "Also in" the areas holding over 20%
+of its code, with their share; an area leads back to it in the tree; "Set by a
+person" after one a person set),
+title, status, people, activity span, repository
+and counts. The title's ⋯ (also a right click on it, and `⌘.`) holds
+**Rename…** and **Edit description…**, each a dialog that
+sends `PATCH api/timeline/features/{id}` (`src/feature-edit.tsx`; the
+server's sentence when it refuses) and shows the text saved at once, then
+reads the page again so the directory has it too; what a person sets the
+model keeps. Once the repository has areas the menu also holds **Set
+area…**, which picks its area from the tree in a dialog and which new pull
+requests then do not change, and, while a person's is set, **Use the code's
+area**, which gives it back, the page saying so until it is done (`area_id`, "" for
+the code's; a change only its
+set area kept is removed with it, which leads back to the directory with a
+toast saying so, unless another page is open by then). These and the area line
+are of the change's own repository (`areasIn`), whose areas the page reads
+itself when that repository is not shown; an area then leads to its tree
+(`repo=`). The tabs (`feature_tab=`, a new history entry each, left behind
+with the change: `withoutFeature`) are always all five, an empty one saying
+so:
+
+- **Overview**, the default, left out of the address: what the change does
+  (description and digest); its **Linear issues**, when its pull requests
+  name any, each a plain link (key and title) opening the issue in the
+  browser; and its latest five key decisions, **Show all N** leading to
+  Decisions when there are more.
+- **Decisions** (`decisions`): every key decision, newest first, then the
+  others under "N other decisions", by category. Superseded decisions are
+  left out of both.
+- **Pull requests** (`pulls`): its pull requests and sessions, as the
+  viewer's `FeatureDrillDown` draws them with `linkTitles`: a pull request's
+  title opens it, the rest of its row shows its decisions, key ones marked.
+- **Code** (`code`): the folders its files are directly in, up
+  to 6, heaviest first, each with its file count and its share of the
+  change's work (the caption and each share's title say so), then its files
+  under "N files", the 100 heaviest (each filtering the directory by it), and
+  the changes it shares code with ("Shares code with", by the share of its
+  work they share, each opening its page), from the detail's `footprint` and
+  `related`; paths wrap only after a `/`.
+- **History** (`history`): a vertical timeline by date of its pull requests
+  opening and merging (`opened_at`, `merged_at`), its sessions, those without
+  a pull request and those behind its pull requests' decisions (when they
+  started, else at their first decision), and its key decisions.
+
+On Overview and Decisions a decision is one line: the choice, its category
+(who made it, for the others) and its date. It opens in place (`open=`, one at
+a time), which is when its detail is read
+(`api/timeline/decisions/<id>`), to who decided and when, Instead of (the
+detail's rejected alternative), Why (its rationale) and its files (each
+filtering the directory by it); **Show prompt** draws the cited prompts in
+place (left out when none is cited), and **Open session at turn N** opens the
+session's `TranscriptCard` there. Until the detail is read, or when the read
+fails or the decision is gone, the viewer's `DetailNotReady` says so, and with
+the transcript gone the withheld note stands in their place. An address with
+`open=` shows the decision in the tab it names when that tab lists it, else in
+the first that does, scrolled into view (`featureTabOf`); a superseded one, or
+one the change does not list, shows under Pull requests. A refresh that
+brings newer decisions leaves the reader on their tab, Overview listing the
+open decision after the latest five until it is closed. `j` and `k` move
+between the decisions the tab lists and `Enter` opens or closes one. A change
+merged into another says so and links to it; one of before a rebuild opens the
+rebuilt change in its place, on the same tab; an archived or missing one says
+so.
+
+The Key decisions tab (`tab=all`) is the viewer's `TimelinePage` (see the
+[viewer README](../viewer/README.md#decision-log)) over
+`api/timeline/decisions?importance=key`; **All** (`importance=all`) lists
+every decision, the key ones marked (`markKey`). Its bar holds a search box for the text (`q`) and the
 Inbox's filter menu and query (`FilterButton` and `FilterBar` from
-`src/filter-menu.tsx`, with the Timeline's fields from
-`src/timeline-filter.ts`): `repo=`, `person=`, `file=` (whose values follow
-the path typed, from `api/timeline/files`), `date>=` and `date<=`, on
-Features `status=`, and on All decisions `who=` (`who!=agent` hides the
+`src/filter-menu.tsx`, with the fields from `src/timeline-filter.ts`):
+`repo=`, `person=`, `file=` (whose values follow the path typed, from
+`api/timeline/files`), `date>=`, `date<=`, `who=` (`who!=agent` hides the
 agents' own decisions), `category=` and `is=superseded`; any other word is
-the text. The query is written into the address the shared page reads (`q`,
-`file`, `person`, `who`, `category`, `from`, `to`, `superseded`, `agent`,
-`status`) and read back from it. The server applies the filter to each page it
-reads, so every term must hold and each field is named once (`who=a,b` for
-either): OR, `-` and parentheses are refused with a reason, and the last
-filter stays. The sidebar, its key and
-Go to open it on human decisions (`who=human`), as the hosted rail does;
-clearing the filters there shows every decision. The app supplies its
-file and folder suggestions from `api/timeline/files` and its authors from
-`api/timeline/people` on All decisions and `api/timeline/features/people` on
-Features (the user is one person, whichever address or login names them),
-and sends the filters as the viewer's `decisionQuery` and `featureQuery`
-read them, with the repositories. A file picked from a decision's detail
-filters the tab shown. Everything lives in the address. Over several
-repositories each row names its repository and links its pull requests to
-that repository's PR page. Features groups them by
-month and day of last activity; on a screen 96rem wide the opened feature sits
-in a panel beside the timeline, otherwise it opens in place. A feature merged
-into another opens the survivor. All decisions lists the current decisions by
-day, with a line of what capture made of the repository's sessions (read,
-skipped by reason, being read); a decision opened by address but not listed
-shows above the list. A decision a later capture replaced opens with a line
-saying so. A decision's detail shows the prompts it cites, read from the
-session's transcript on this computer, or says "The session's transcript is
-no longer on this computer." once it is gone. **Open session at turn N**
-opens the session in the detail, at that turn, ended or not
-(`api/timeline/sessions/<agent>:<id>/transcript`): the same card the Sessions
-page draws (`TranscriptCard` in `src/session-transcript.tsx`), with the cited
-turn marked and scrolled to, and "Turn N is not among the prompts shown for
-this session." when the transcript does not list it. A pull request links to its PR page
-(`?repository=&pr=`). Opening or closing a decision or feature, and the
-redirect from a merged feature, replace the history entry rather than add one,
-as hosted. Only the tab shown reads its list, 50 rows at a time with a button
-for more. The app's event stream counts `timeline` events and
-every connection after the first; on each the page reads its repositories, list
-(as many rows as it had loaded, in requests of at most 500) and open details
-again. A load of more rows or a detail still under way from before is dropped,
-so an older answer never replaces a newer one. A feature in the address that
-the loaded list does not hold (further down, filtered out, archived or gone)
-shows above the list as the opened feature. With no features yet, the page
-explains that features appear as pull requests and sessions are placed and
-offers **Build feature history** (in a view of one repository) and All
-decisions. The feature build below belongs to a view of one repository. The
-kebab menu at the end of the filter bar offers a quieter **Rebuild feature
-history**: over several repositories always, over one when it has features at
+the text. The server applies the filter to each page it reads, so every term
+must hold and each field is named once (`who=a,b` for either): OR, `-` and
+parentheses are refused with a reason, and the last filter stays. Its authors
+come from `api/timeline/people` (the user is one person, whichever address or
+login names them). Decisions are listed by day, with a line of what capture
+made of the repository's sessions (read, skipped by reason, being read); a
+decision opened by address but not listed shows above the list. A decision a
+later capture replaced opens with a line saying so. A decision's detail shows
+the prompts it cites, read from the session's transcript in its agent's store on this computer,
+or says "The session's transcript is no longer on this computer." once it is
+gone. **Open session at turn N** opens the session in the detail, at that
+turn, ended or not (`api/timeline/sessions/<agent>:<id>/transcript`): the same card the Sessions page draws (`TranscriptCard` in
+`src/session-transcript.tsx`), with the cited turn marked and scrolled to, and
+"Turn N is not among the prompts shown for this session." when the transcript
+does not list it. A pull request links to its PR page (`?repository=&pr=`).
+A change merged into another opens the survivor. Only the tab shown reads
+its list. The app's event stream counts `timeline` events and every
+connection after the first; on each the page reads its repositories, lists
+(as many rows as they show) and open details again, keeping what it shows
+until the answer comes, so an older answer never replaces a newer one. With no changes yet, the page
+explains that changes appear as pull requests and sessions are placed and
+offers **Build changes from history** (in a view of one repository) and the key
+decisions. The build of changes below belongs to a view of one repository. The
+kebab menu at the end of the filter bar offers a quieter **Rebuild changes
+from history**: over several repositories always, over one when it has changes at
 all (whatever the filters). Over several it starts one build for each
 repository with a local clone, and says for how many of them when some have
 none; a start the daemon refuses names its repository and the others still
@@ -2020,20 +2284,20 @@ stopped resumes it, as **Resume build** does. New builds explore a committed
 repository snapshot and recent pull request metadata, including older open work.
 The agent chooses the history window and requests descriptions, selected code
 and captured decision evidence as needed. It saves accepted progress between
-steps and completes its selected work before replacing the current Timeline.
+steps and completes its selected work before replacing the current changes.
 There is no fixed PR-count default or whole-run performance deadline.
 
 The existing build panel and Jobs show metadata available, evidence requested,
 selected/completed/remaining work, the updated-since horizon, listing truncation
 and committed source revision/omissions when provided. Available titles do not
 prove every title was read. A completed recent window is not called full history;
-Last build coverage remains visible after completion, including when no substantial features
+Last build coverage remains visible after completion, including when no substantial changes
 were found. A GitHub wait shows its retry time and disables an early Resume.
 Older daemon responses without these optional fields retain the prior display.
 
 A stopped legacy build explicitly says it covers full history and Resume keeps
 its original workflow. **Start new build** replaces the stopped build's saved
-progress and starts recent discovery again; current features stay until the new
+progress and starts recent discovery again; current changes stay until the new
 selected work completes. It uses the same `POST api/jobs` with
 `feature_build_mode: "fresh"` on its feature-build item, through the normal
 namespace and CSRF checks. Admission never archives a candidate. A queued/running
@@ -2047,7 +2311,7 @@ candidate, assignments and source. A distinct Start new build deliberately
 replaces it. Old journals without the mode retain ordinary Resume behavior.
 
 The button reads "Starting…" while the request is under way; a refused start
-says why above the page. The panel links to Jobs and keeps current features
+says why above the page. The panel links to Jobs and keeps current changes
 usable throughout. A latest job stopped before creating a version offers
 Try again until a newer version is current or the person dismisses it. A failed
 build-state read keeps the last display for that repository; switching repositories
@@ -2058,7 +2322,7 @@ existing explanations.
 The Analytics page (`?page=analytics&days=7|30|90&repo=&agent=`, `src/analytics.tsx`)
 reads `GET api/analytics` (see the daemon's [analytics README](../internal/analytics/README.md)).
 Its bar holds the window (7, 30 or 90 days, as a segmented control) and the
-repository and agent selects, bordered like the Timeline's filters; all three
+repository and agent selects, bordered like the Changes page's filters; all three
 live in the address. The page uses the shared palette as the Inbox does, and
 its charts the hosted dashboard's warm series (forest, then `--data-caramel`,
 `--data-sage` and `--data-espresso` from `../viewer/src/palette.css`). A new
@@ -2075,7 +2339,7 @@ overflow. Tab to the overflowing table and use the arrow keys to reach its
 hidden columns. Other cards cover pull requests, yours or the team's (one
 switch), created and shipped as bars side by side, then the merge rate and the
 median time to merge as lines on their own axes (left and right) beneath, by day over 7 days and by week otherwise, read
-from the pull requests the Timeline's feature log keeps (a repository it does
+from the pull requests the decision log keeps (a repository it does
 not read, with decisions off or no clone, is named as not counted); delivery
 from GitHub ("Loading from GitHub…" for that card only while the daemon
 searches) beside the busiest hours; plan usage over time per provider, with
@@ -2345,7 +2609,7 @@ signed in (`baum hooks status`). **Connections** holds the GitHub connection and
 desktop app, the Agent hooks card with installation, enablement, update
 (to the latest plugin, without removing it first; shown with the installed
 plugin version) and removal for each agent. **This computer** holds the diagnostics, the background
-daemon note, **Jobs at once** (how many reviews, fixes and feature builds run
+daemon note, **Jobs at once** (how many reviews, fixes and builds of changes run
 in parallel, 1–4 and 4 by default, saved with `PUT
 api/settings/job-concurrency` and reported as `job_concurrency` by `GET
 api/settings`; the daemon applies it at once, and lowering it lets running jobs
@@ -2410,7 +2674,7 @@ remembered locally across picker reopens and app reloads; picking it again is
 always available.
 
 Each Jobs row tags its kind (Review, Review group, the fix's name, Question,
-Details, Feature build) beside the repository, then names the pull request by
+Details, Changes build) beside the repository, then names the pull request by
 number and, when baum still lists it, its title, cut to one line. In place of
 calls it shows when the job started (`started_at`, set when it first leaves
 the queue and kept across a requeue) and how long it took or has taken so far;
@@ -2499,7 +2763,7 @@ is under; the alternative it rejected is not shown. The row is not drawn while n
 decisions, a capture state or a capture in flight. It reads again on the `decisions`
 event, which carries no data (events within 250 ms make one read), and when
 the event stream opens or resets or the automatic switch changes. Settings' **Data extraction** section, in
-Reviews, holds the switch for decision capture and the feature log, the agent
+Reviews, holds the switch for decision capture and for grouping pull requests into changes, the agent
 ("Same as reviews", the default, or Claude Code, Codex or the Anthropic API)
 and the model (the harness's cheap default, or another of its models; a new
 agent starts over at its default; unlike the other Model rows it has no
@@ -2646,7 +2910,7 @@ in the section's tone, its name and count, folding where the list is long), and 
 rows are `list-row`s spanning the panel between hairlines, with no boxed panels. The
 row the keyboard is on, and the Inbox's selected pull request, take the same bar and
 fill. Jobs groups its jobs under Running now and Finished, newest first in each. The
-Timeline and Analytics keep their own layouts.
+Changes and Analytics keep their own layouts.
 
 A row carries no buttons. Its title opens it (a pull request, a job's pull
 request, a repository's settings, an inbox's editor), and everything else it
@@ -3331,7 +3595,7 @@ agent always knows the current page. The page context (`src/page-context.ts`,
 address's other parameters, as the MCP server's links take them), a pull
 request (repository and whole number, from its clone when the address names
 one, with its anchor as the focus), a group, a session, a
-job, a feature, Settings with its section and a repository's page with its
+job, a change, Settings with its section and a repository's page with its
 section (an unknown one is General, or Reviews, as the pages open it). A
 subject longer than the MCP server takes (1 KiB) is left out. `hrefOf` is its
 inverse, the MCP server's `link`.

@@ -146,17 +146,17 @@ export function BuildStatus({
     const counted = building && building.total > 0;
     const evidence = building?.coverage ?? job?.build_coverage;
     return (
-      <section aria-label="Feature build" className="local-job-outcome flex-wrap">
+      <section aria-label="Changes build" className="local-job-outcome flex-wrap">
         <LiveDot />
         <div className="min-w-0 flex-1 basis-56">
           <p role="status" className="font-medium">
             {job!.state === "queued"
-              ? "Feature history build queued"
+              ? "Build of changes queued"
               : evidence
-                ? "Building feature history…"
+                ? "Building changes from history…"
                 : counted
-                  ? `Building feature history… ${formatCount(building.placed)} of ${formatCount(building.total)} pull requests placed`
-                  : "Building feature history…"}
+                  ? `Building changes from history… ${formatCount(building.placed)} of ${formatCount(building.total)} pull requests placed`
+                  : "Building changes from history…"}
           </p>
           {evidence ? <BuildCoverageSummary coverage={evidence} /> : null}
         </div>
@@ -176,18 +176,18 @@ export function BuildStatus({
       (!job?.updated_at || Date.parse(job.updated_at) < Date.parse(state.currentSince));
     if (!ended || job!.state === "cancelled" || stale || closed.includes(job!.id))
       return state.currentCoverage ? (
-        <section aria-label="Feature build coverage" className="local-job-outcome flex-wrap">
+        <section aria-label="Changes build coverage" className="local-job-outcome flex-wrap">
           <div className="min-w-0 flex-1 basis-56">
             <p className="font-medium">Last build coverage</p>
-            {!state.hasFeatures ? <p>No substantial features found in this window</p> : null}
+            {!state.hasFeatures ? <p>No substantial changes found in this window</p> : null}
             <BuildCoverageSummary coverage={state.currentCoverage} />
           </div>
         </section>
       ) : null;
     return (
-      <section aria-label="Feature build" className="local-job-outcome flex-wrap">
+      <section aria-label="Changes build" className="local-job-outcome flex-wrap">
         <p role="status" className="min-w-0 flex-1 font-medium">
-          The last feature history build stopped before it made a version. {buildReasonText(ended)}
+          The last build of changes stopped before it made a version. {buildReasonText(ended)}
         </p>
         <ViewerLink href={jobHref(job!)}>View in Jobs</ViewerLink>
         {action("Try again")}
@@ -204,14 +204,14 @@ export function BuildStatus({
   }
   const reason = job?.state === "cancelled" ? "cancelled" : building.stopped || ended;
   return (
-    <section aria-label="Feature build" className="local-job-outcome flex-wrap">
+    <section aria-label="Changes build" className="local-job-outcome flex-wrap">
       <div className="min-w-0 flex-1 basis-56">
         <p role="status" className="font-medium">
           {waiting && retry
             ? `Waiting for GitHub until ${formatDateTime(retry)}.`
             : reason
-              ? `The feature history build stopped. ${buildReasonText(reason)}`
-              : "A feature history build is in progress or stopped"}
+              ? `The build of changes stopped. ${buildReasonText(reason)}`
+              : "A build of changes is in progress or stopped"}
         </p>
         {building.workflow === "legacy" ? (
           <p className="text-xs text-tertiary">
@@ -223,8 +223,7 @@ export function BuildStatus({
           {!building.coverage && building.total > 0
             ? `${formatCount(building.placed)} of ${formatCount(building.total)} pull requests placed, `
             : null}
-          {cost(building.spent_usd)} at API prices so far. The features shown stay until it
-          finishes.
+          {cost(building.spent_usd)} at API prices so far. The changes shown stay until it finishes.
           {reason ? null : " Resuming goes on with the same build."}
         </p>
       </div>
@@ -236,7 +235,7 @@ export function BuildStatus({
       {onNewBuild ? (
         <p className="w-full text-xs text-tertiary">
           Starting a new build replaces this build's saved progress and chooses recent work again.
-          Current features stay until it finishes.
+          Current changes stay until it finishes.
         </p>
       ) : null}
     </section>

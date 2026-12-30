@@ -339,7 +339,7 @@ func (s *Store) storeSummary(ctx context.Context, featureID string, version int6
 	if err != nil {
 		return false, err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE feature SET title=?1, description=?2, digest=?3, key_decisions_json=?4, summary_input_hash=?5,
+	result, err := s.db.ExecContext(ctx, `UPDATE feature SET title=`+unlessPinned("title", "?1")+`, description=`+unlessPinned("description", "?2")+`, digest=?3, key_decisions_json=?4, summary_input_hash=?5,
 summarized_version=CASE WHEN ?6 THEN ?7 ELSE summarized_version END, dirty_since=CASE WHEN ?6 THEN NULL ELSE dirty_since END
 WHERE id=?8 AND membership_version=?7 AND version_id IN (SELECT id FROM feature_version WHERE state != 'retired')`, text.Title, text.Description, text.Digest, string(keys), text.InputHash, complete, version, featureID)
 	if err != nil {
@@ -358,6 +358,12 @@ WHERE id=?8 AND membership_version=?7 AND version_id IN (SELECT id FROM feature_
 		return false, errVersionRetired
 	}
 	return false, nil
+}
+
+// unlessPinned is SQL that sets a feature's field to value unless a person
+// pinned it.
+func unlessPinned(field, value string) string {
+	return `CASE WHEN EXISTS (SELECT 1 FROM json_each(pinned_json) WHERE value='` + field + `') THEN ` + field + ` ELSE ` + value + ` END`
 }
 
 // storePullSummary keeps a pull request's generated summary with the hash
@@ -405,13 +411,18 @@ func (r *featureRun) summarize(ctx context.Context, featureID string) (Summarize
 	if err != nil {
 		return out, err
 	}
+	linear, err := s.linearContext(ctx, r.repository, numbers)
+	if err != nil {
+		return out, err
+	}
 	input := summary.FeatureInput{Paths: src.Paths}
+	_, input.Projects = linear.of(numbers)
 	var pullErr error
 	failed := 0
 	for _, pull := range src.Pulls {
 		out.PullRequests = append(out.PullRequests, pull.Number)
 		info := summary.PullRequestInfo{Number: int32(pull.Number), State: pull.State, Title: pull.Title, Body: pull.Body,
-			Summary: r.reviewSummary(ctx, pull.Number)}
+			Summary: r.reviewSummary(ctx, pull.Number), Issues: linear.issues[pull.Number]}
 		if info.Summary == "" && generated[pull.Number].Summary != "" {
 			rendered, _, err := summary.RenderPullRequest(pullSummaryInput(src, pull))
 			if err != nil {
@@ -467,7 +478,11 @@ func (r *featureRun) summarize(ctx context.Context, featureID string) (Summarize
 	for _, p := range src.Pulls {
 		heads = append(heads, strconv.Itoa(p.Number)+":"+p.HeadSHA)
 	}
-	inputHash := hash(featureInputHash(rendered, src.Decisions) + attributionVersion + string(eligibility) + strings.Join(heads, ","))
+	version := SummaryVersion
+	if linear.shown() {
+		version = SummaryLinearVersion
+	}
+	inputHash := hash(featureInputHash(version, rendered, src.Decisions) + attributionVersion + string(eligibility) + strings.Join(heads, ","))
 	out.Decisions, out.InputBytes = len(rendered.Rendered), len(rendered.Input)
 	if hash := featureTextHash(inputHash, src.Text, src.Decisions); pullErr == nil && hash != "" && hash == src.Text.InputHash && src.Text.Title != "" {
 		// Written from this input already: a call would differ only in its
@@ -507,7 +522,7 @@ func (r *featureRun) summarize(ctx context.Context, featureID string) (Summarize
 		return out, err
 	}
 	callInput = string(encoded)
-	request, err := summary.Public.Request(SummaryVersion, summary.Feature, callInput, summary.MaxOutputTokens)
+	request, err := summary.Public.Request(version, summary.Feature, callInput, summary.MaxOutputTokens)
 	if err != nil {
 		return out, err
 	}
@@ -629,15 +644,15 @@ func addressOf(d Decision) decisionAddress {
 	return decisionAddress{Agent: d.Agent, Session: d.SessionID, Turn: turn}
 }
 
-// featureInputHash identifies a feature's rendered input under the prompt
+// featureInputHash identifies a feature's rendered input under prompt
 // version together with the decisions it renders, in order, by address.
-func featureInputHash(rendered summary.RenderedFeature, decisions []Decision) string {
+func featureInputHash(version string, rendered summary.RenderedFeature, decisions []Decision) string {
 	addresses := make([]decisionAddress, 0, len(rendered.Rendered))
 	for _, index := range rendered.Rendered {
 		addresses = append(addresses, addressOf(decisions[index]))
 	}
 	encoded, _ := json.Marshal(addresses)
-	return summary.ContentHash(SummaryVersion, rendered.Input+"\n"+string(encoded))
+	return summary.ContentHash(version, rendered.Input+"\n"+string(encoded))
 }
 
 // featureTextHash binds an input hash to the text written from it, its key

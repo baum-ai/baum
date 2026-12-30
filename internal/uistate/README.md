@@ -11,7 +11,7 @@ reviews are outside this store.
 | Document | Contents |
 | --- | --- |
 | `ui/inbox` | local day; per-PR seen/cleared records; time-based snoozes; head-based snoozes; archives (`archived`, optional); after-merge steps ticked done, by PR, each by its text (`steps: {<key>: [text]}`, optional, at most 20 per PR) |
-| `ui/filters` | each page's filter query and the saved Pull requests tabs and sort (`{pages: {<page>: query}, sorts?: {<page>: sort}, tabs: [{id, name, view, query, sort?}]}`) |
+| `ui/filters` | each page's filter query and the saved Pull requests tabs and sort, and what the Features page's left column lists (`{pages: {<page>: query}, sorts?: {<page>: sort}, tabs: [{id, name, view, query, sort?}], features?: {views?: [name], people?: [address], hide_self?: true}}`) |
 | `ui/activity` | per-PR what happened since its page was last open: `{prs: {<key>: {at, last: {head, versions, unresolved, review, updated, answers}, unread: {<kind>: count}}}}`, at most 2000 pull requests |
 | `ui/tour` | whether this computer has finished or skipped the app's first-run tour (`{seen}`) |
 | `ui/review` | per repository/PR, the comments and summary of the reader's own review until it is sent, and the reviews sent from the app |
@@ -25,7 +25,10 @@ characters, a `view` (`open` or `history`, Closed), a query and an optional
 page (the same page keys as `pages`, plus `tab:<tab id>`; at most 64); a sort
 is one line of at most 200 characters, a comma-separated list of keys each
 optionally prefixed with `-` (`opened,-risk`), which the daemon never parses.
-A document without `sorts` or tab sorts is still valid. A stored filters document in another shape
+A document without `sorts` or tab sorts is still valid. `features` holds at
+most 20 views and 200 people, each one line of at most 500 characters. Views
+left out are the app's default; `people` are those added to the user, whom the
+app lists unless `hide_self` is set. A stored filters document in another shape
 reads as none (at its revision), and the next save replaces it.
 
 A review key is `owner/repository#number` (optionally prefixed with an
