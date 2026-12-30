@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "2026-11-26",
+  "version": "2026-12-30",
   "models": {
     "claude-fable-5": {
       "input": 10,
@@ -188,6 +188,21 @@
       },
       "source": "litellm"
     },
+    "claude-opus-5-6": {
+      "input": 4,
+      "output": 20,
+      "cache_read": 0.2,
+      "cache_write": 5,
+      "cache_write_1h": 8,
+      "fast": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write": 10,
+        "cache_write_1h": 16
+      },
+      "source": "litellm"
+    },
     "claude-sonnet-3": {
       "input": 3,
       "output": 15,
@@ -249,6 +264,14 @@
       "source": "litellm"
     },
     "claude-sonnet-5-5": {
+      "input": 2,
+      "output": 10,
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "cache_write_1h": 4,
+      "source": "litellm"
+    },
+    "claude-sonnet-5-6": {
       "input": 2,
       "output": 10,
       "cache_read": 0.1,
@@ -437,29 +460,29 @@
       "litellm_key": "gpt-5.6-luna"
     },
     "gpt-5-6-sol": {
-      "input": 4,
-      "output": 20,
-      "cache_read": 0.4,
-      "cache_write": 5,
+      "input": 5,
+      "output": 30,
+      "cache_read": 0.5,
+      "cache_write": 6.25,
       "above": {
         "prompt_tokens": 272000,
-        "input": 8,
-        "output": 30,
-        "cache_read": 0.8,
-        "cache_write": 10
+        "input": 10,
+        "output": 45,
+        "cache_read": 1,
+        "cache_write": 12.5
       },
       "fast": {
-        "input": 8,
-        "output": 40,
-        "cache_read": 0.8,
-        "cache_write": 10
+        "input": 10,
+        "output": 60,
+        "cache_read": 1,
+        "cache_write": 12.5
       },
       "fast_above": {
         "prompt_tokens": 272000,
-        "input": 16,
-        "output": 60,
-        "cache_read": 1.6,
-        "cache_write": 20
+        "input": 20,
+        "output": 90,
+        "cache_read": 2,
+        "cache_write": 25
       },
       "source": "litellm",
       "litellm_key": "gpt-5.6-sol"
@@ -644,29 +667,29 @@
       "source": "litellm"
     },
     "gpt-5.6": {
-      "input": 4,
-      "output": 20,
-      "cache_read": 0.4,
-      "cache_write": 5,
+      "input": 5,
+      "output": 30,
+      "cache_read": 0.5,
+      "cache_write": 6.25,
       "above": {
         "prompt_tokens": 272000,
-        "input": 8,
-        "output": 30,
-        "cache_read": 0.8,
-        "cache_write": 10
+        "input": 10,
+        "output": 45,
+        "cache_read": 1,
+        "cache_write": 12.5
       },
       "fast": {
-        "input": 8,
-        "output": 40,
-        "cache_read": 0.8,
-        "cache_write": 10
+        "input": 10,
+        "output": 60,
+        "cache_read": 1,
+        "cache_write": 12.5
       },
       "fast_above": {
         "prompt_tokens": 272000,
-        "input": 16,
-        "output": 60,
-        "cache_read": 1.6,
-        "cache_write": 20
+        "input": 20,
+        "output": 90,
+        "cache_read": 2,
+        "cache_write": 25
       },
       "source": "litellm"
     },
@@ -856,6 +879,33 @@
         "output": 30,
         "cache_read": 0.4,
         "cache_write": 10
+      },
+      "source": "litellm"
+    },
+    "gpt-6.3-astra": {
+      "input": 8,
+      "output": 40,
+      "cache_read": 0.4,
+      "cache_write": 10,
+      "above": {
+        "prompt_tokens": 272000,
+        "input": 16,
+        "output": 60,
+        "cache_read": 0.8,
+        "cache_write": 20
+      },
+      "fast": {
+        "input": 16,
+        "output": 80,
+        "cache_read": 0.8,
+        "cache_write": 20
+      },
+      "fast_above": {
+        "prompt_tokens": 272000,
+        "input": 32,
+        "output": 120,
+        "cache_read": 1.6,
+        "cache_write": 40
       },
       "source": "litellm"
     },

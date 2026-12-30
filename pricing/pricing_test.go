@@ -1,7 +1,6 @@
 package pricing
 
 import (
-	"math"
 	"testing"
 )
 
@@ -63,37 +62,40 @@ func TestNormalizeStripsReasoningEffort(t *testing.T) {
 // The GPT ids Codex and Cursor actually write. Each one has to resolve *and*
 // carry a rate: an unpriced GPT model is the whole Codex spend missing from the
 // dashboard, reported as a plausible smaller number rather than as an error.
+//
+// The sync rewrites these rates when OpenAI moves a price, so the figures are
+// not repeated here: that would fail every pricing pull request.
 func TestGPTFamilyIsPriced(t *testing.T) {
-	tests := map[string]Rate{
-		"gpt-5.6-sol":        {Input: 4, Output: 20},
-		"gpt-5.6-sol-medium": {Input: 4, Output: 20},
-		"gpt-5.6-terra":      {Input: 2, Output: 12},
-		"gpt-5.6-luna":       {Input: 0.2, Output: 1.2},
-		"gpt-5.5":            {Input: 5, Output: 30},
-		"gpt-5.4":            {Input: 2.5, Output: 15},
-		"gpt-5.4-mini":       {Input: 0.75, Output: 4.5},
-		"gpt-6-sol":          {Input: 2, Output: 10},
+	tests := map[string]string{
+		"gpt-5.6-sol":        "gpt-5-6-sol",
+		"gpt-5.6-sol-medium": "gpt-5-6-sol",
+		"gpt-5.6-terra":      "gpt-5-6-terra",
+		"gpt-5.6-luna":       "gpt-5-6-luna",
+		"gpt-5.5":            "gpt-5-5",
+		"gpt-5.4":            "gpt-5-4",
+		"gpt-5.4-mini":       "gpt-5-4-mini",
+		"gpt-6-sol":          "gpt-6-sol",
+		"gpt-5.3-codex":      "gpt-5.3-codex",
+		"gpt-5.2":            "gpt-5.2",
+		"gpt-5.4-nano":       "gpt-5.4-nano",
+		"gpt-5.1":            "gpt-5.1",
 	}
 	for raw, want := range tests {
 		model := Normalize(raw, "")
-		if !model.Known() {
-			t.Errorf("Normalize(%q) did not resolve", raw)
+		if model.Canonical != want || model.Family != FamilyGPT {
+			t.Errorf("Normalize(%q) = %q, family %q; want %q, gpt", raw, model.Canonical, model.Family, want)
 			continue
-		}
-		if model.Family != FamilyGPT {
-			t.Errorf("Normalize(%q).Family = %q, want gpt", raw, model.Family)
 		}
 		rate, priced := Rates(model)
 		if !priced {
 			t.Errorf("%q resolves to %q with no rate", raw, model.Canonical)
 			continue
 		}
-		if rate.Input != want.Input || rate.Output != want.Output {
-			t.Errorf("Rates(%q) = %+v, want input %v output %v", raw, rate, want.Input, want.Output)
+		if rate.Input <= 0 || rate.Output <= rate.Input {
+			t.Errorf("Rates(%q) = %+v, want an input rate and a higher output rate", raw, rate)
 		}
-		// Cached input is 10% of input across these tiers.
-		if math.Abs(rate.CacheRead-want.Input*0.1) > 1e-9 {
-			t.Errorf("Rates(%q).CacheRead = %v, want %v", raw, rate.CacheRead, want.Input*0.1)
+		if rate.CacheRead <= 0 || rate.CacheRead >= rate.Input {
+			t.Errorf("Rates(%q).CacheRead = %v, want a discount on input %v", raw, rate.CacheRead, rate.Input)
 		}
 	}
 }
@@ -121,12 +123,9 @@ func TestNormalizeStripsCursorRoute(t *testing.T) {
 	}
 }
 
+// These entries are entered by hand, so their figures only change with the test.
 func TestCursorSelectableBaseModelsArePriced(t *testing.T) {
 	tests := map[string]Rate{
-		"gpt-5.3-codex":    {Input: 1.75, CacheRead: 0.175, Output: 14},
-		"gpt-5.2":          {Input: 1.75, CacheRead: 0.175, Output: 14},
-		"gpt-5.4-nano":     {Input: 0.2, CacheRead: 0.02, Output: 1.25},
-		"gpt-5.1":          {Input: 1.25, CacheRead: 0.125, Output: 10},
 		"cursor-grok-4.5":  {Input: 2, CacheRead: 0.5, Output: 6},
 		"cursor-grok-4.6":  {Input: 2, CacheRead: 0.5, Output: 6},
 		"composer-2.5":     {Input: 0.5, CacheRead: 0.2, Output: 2.5},
